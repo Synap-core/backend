@@ -11,6 +11,7 @@ import {
   CELL_BRIDGE_CONTRACT_VERSION,
   CELL_BRIDGE_LIST_PARAMS,
   COMMAND_BAR_CONTEXT_FIELDS,
+  COMMAND_BAR_MESSAGE_FIELDS,
   FRAME_COMMAND_BAR_MESSAGE_TYPES,
   CELL_FRAME_INPUTS,
   CELL_FRAME_PROPOSED_CONTENT_FORMATS,
@@ -76,6 +77,8 @@ import {
  * `chat.members`, the live op
  * `chat.send` and its turn messages (`turn`), and the two size limits
  * (`maxViewBytes`, `maxPackBytes`).
+ * 35 adds the command bar's show message fields (`commandBarMessage`:
+ * `open`, `context` and the handed words `query`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -111,6 +114,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   32: "eb7601d559a471eb92097e8d0c0c8410f6b90b66bb10d5300c2834034c3af314",
   33: "f55b3459365dfe51b6f77c036d7c107b15474fbaa5581b0b38e94e56400626bd",
   34: "fb860971cad9b05a4d2b0ab0df77d6642a1d7158da6e2aa973e29075c7ca0123",
+  35: "PENDING",
 };
 
 describe("the frame contract's version", () => {
@@ -145,6 +149,7 @@ describe("the frame contract's version", () => {
             ...COMMAND_BAR_CONTEXT_FIELDS,
           ],
           blockActions: BLOCK_ACTION_SLUGS,
+          commandBarMessage: COMMAND_BAR_MESSAGE_FIELDS,
         })
       )
       .digest("hex");

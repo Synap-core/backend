@@ -1,12 +1,14 @@
 /**
- * The command bar's contract (frame contract 22): the messages between the
- * host and the warm frame, and the lean answers of what a bar reads.
+ * The command bar's contract (frame contract 22; the handed words, 35): the
+ * messages between the host and the warm frame, and the lean answers of what
+ * a bar reads.
  */
 import { describe, expect, it } from "vitest";
 import {
   CELL_BRIDGE_LIST_PARAMS,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_READ_OPS,
+  COMMAND_BAR_QUERY_MAX,
   COMMAND_BAR_SLOT,
   FRAME_COMMAND_BAR_DISMISS_TYPE,
   FRAME_COMMAND_BAR_TYPE,
@@ -16,6 +18,8 @@ import {
   commandsListAnswer,
   entitiesRecentAnswer,
   isCommandBarDismiss,
+  isCommandBarMessage,
+  parseCommandBarMessage,
   pickBridgeParams,
   playbookParamsAnswer,
   searchRecordsAnswer,
@@ -49,6 +53,74 @@ describe("the command bar's messages", () => {
         anchor: { kind: "entity", id: "" },
       }).context
     ).toEqual({ workspaceId: null, projectId: null, anchor: null });
+  });
+
+  it("a show carries the words handed to it (frame contract 35); a hide, or no words, carries none", () => {
+    const page = { workspaceId: "w-1", projectId: null, anchor: null };
+    expect(commandBarMessage(true, page, "crm")).toEqual({
+      type: FRAME_COMMAND_BAR_TYPE,
+      open: true,
+      context: page,
+      query: "crm",
+    });
+    expect(commandBarMessage(true, page, "")).not.toHaveProperty("query");
+    expect(commandBarMessage(true, page)).not.toHaveProperty("query");
+    expect(commandBarMessage(false, page, "crm")).not.toHaveProperty("query");
+    expect(
+      commandBarMessage(true, page, "x".repeat(COMMAND_BAR_QUERY_MAX + 9)).query
+    ).toHaveLength(COMMAND_BAR_QUERY_MAX);
+  });
+
+  it("the frame parses a show / hide: the host's own messages, and nothing else", () => {
+    const page = { workspaceId: "w-1", projectId: null, anchor: null };
+    // What the host sends, read back as sent.
+    for (const sent of [
+      commandBarMessage(true, page, "crm"),
+      commandBarMessage(true, page),
+      commandBarMessage(false, page),
+    ]) {
+      expect(parseCommandBarMessage(sent)).toEqual(sent);
+      expect(isCommandBarMessage(sent)).toBe(true);
+    }
+    // A context's ids are checked as the host checks them.
+    expect(
+      parseCommandBarMessage({
+        type: FRAME_COMMAND_BAR_TYPE,
+        open: true,
+        context: { workspaceId: "", projectId: 7, anchor: { kind: "entity" } },
+        query: "",
+      })
+    ).toEqual({
+      type: FRAME_COMMAND_BAR_TYPE,
+      open: true,
+      context: { workspaceId: null, projectId: null, anchor: null },
+    });
+    // Words on a hide are no words.
+    expect(
+      parseCommandBarMessage({
+        ...commandBarMessage(false, page),
+        query: "crm",
+      })
+    ).toEqual(commandBarMessage(false, page));
+    for (const other of [
+      null,
+      "synap:command-bar",
+      [commandBarMessage(true, page)],
+      { type: FRAME_COMMAND_BAR_DISMISS_TYPE, open: true, context: page },
+      { type: FRAME_COMMAND_BAR_TYPE, open: "true", context: page },
+      { type: FRAME_COMMAND_BAR_TYPE, open: true },
+      { type: FRAME_COMMAND_BAR_TYPE, open: true, context: [page] },
+      { type: FRAME_COMMAND_BAR_TYPE, open: true, context: page, query: 42 },
+      {
+        type: FRAME_COMMAND_BAR_TYPE,
+        open: true,
+        context: page,
+        query: "x".repeat(COMMAND_BAR_QUERY_MAX + 1),
+      },
+    ]) {
+      expect(parseCommandBarMessage(other)).toBeNull();
+      expect(isCommandBarMessage(other)).toBe(false);
+    }
   });
 
   it("only the exact dismiss type closes the bar", () => {

@@ -13,8 +13,11 @@
  *    boot: ⌘K opens pod admin's bar, never an empty overlay (rules out "a
  *    failed boot is an empty bar");
  *  - the frame's own dismiss and ⌘K close the bar; another window's do not;
- *  - words handed to the bar (Home's pill) open pod admin's bar ON them, even
- *    with the cell ready (rules out "the bar opens empty and drops them");
+ *  - words handed to the bar (Home's pill) open the CELL with them when it is
+ *    ready (frame contract 35: its show message carries them as `query`),
+ *    pod admin's bar ON them when it is not (rules out "the old bar opens for
+ *    handed words" and "the bar opens empty and drops them");
+ *  - the real frame's show message carries the handed words, a hide none;
  *  - a new page's pending read keeps the warm frame mounted, and ⌘K still
  *    opens the cell (rules out "the frame boots again on every first visit");
  *  - on a project page the cell is told, and its frame reads and writes in,
@@ -38,7 +41,21 @@ const h = vi.hoisted(() => ({
   contextAsked: [] as unknown[],
   // The lens each frame host was built with.
   hostLenses: [] as unknown[],
+  // What the host posted to the frame (`postToFrame`).
+  posted: [] as unknown[],
 }));
+
+vi.mock("@synap-core/types/cell-bridge", async (importOriginal) => {
+  const real =
+    await importOriginal<typeof import("@synap-core/types/cell-bridge")>();
+  return {
+    ...real,
+    postToFrame: (...args: Parameters<typeof real.postToFrame>) => {
+      h.posted.push(args[1]);
+      real.postToFrame(...args);
+    },
+  };
+});
 
 vi.mock("../../../lib/trpc", () => ({
   trpc: {
@@ -114,6 +131,7 @@ vi.mock("../../(admin)/components/search-modal", () => ({
 
 import {
   FRAME_COMMAND_BAR_DISMISS_TYPE,
+  FRAME_COMMAND_BAR_TYPE,
   type CommandBarContext,
 } from "@synap-core/types/cell-bridge";
 import {
@@ -162,6 +180,7 @@ afterEach(() => {
   h.projectContext = undefined;
   h.contextAsked = [];
   h.hostLenses = [];
+  h.posted = [];
   vi.useRealTimers();
 });
 
@@ -198,6 +217,7 @@ function withProbeFrame(
   };
   function ProbeFrame(props: {
     open: boolean;
+    query?: string;
     context: CommandBarContext;
     onState: (s: CommandBarFrameState) => void;
   }) {
@@ -206,7 +226,12 @@ function withProbeFrame(
     useEffect(() => {
       report.mounts += 1;
     }, []);
-    return <span data-probe-frame={props.open ? "open" : "warm"} />;
+    return (
+      <span
+        data-probe-frame={props.open ? "open" : "warm"}
+        data-query={props.query ?? ""}
+      />
+    );
   }
   function Pill() {
     report.controls = useCommandBar();
@@ -284,9 +309,26 @@ describe("the resolved bar in the provider", () => {
     expect(q("[data-builtin]")?.getAttribute("data-builtin")).toBe("open");
   });
 
-  it("words handed over (Home's pill) open pod admin's bar ON them, even with the cell ready", () => {
+  it("words handed over (Home's pill) open the CELL with them when it is ready, never pod admin's bar", () => {
     const frame = withProbeFrame({ kind: "cell", cellKey: KEY });
     frame.set!("ready");
+    act(() => frame.controls!.open("crm"));
+    const cell = q("[data-probe-frame]")!;
+    expect(cell.getAttribute("data-probe-frame")).toBe("open");
+    expect(cell.getAttribute("data-query")).toBe("crm");
+    expect(q("[data-builtin]")?.getAttribute("data-builtin")).toBe("closed");
+    // Closed, a bare ⌘K opens the cell again, empty.
+    act(() => frame.controls!.close());
+    pressCommandK();
+    expect(q("[data-probe-frame]")?.getAttribute("data-probe-frame")).toBe(
+      "open"
+    );
+    expect(q("[data-probe-frame]")?.getAttribute("data-query")).toBe("");
+    expect(q("[data-builtin]")?.getAttribute("data-builtin")).toBe("closed");
+  });
+
+  it("words handed over before the cell is ready open pod admin's bar ON them", () => {
+    const frame = withProbeFrame({ kind: "cell", cellKey: KEY });
     act(() => frame.controls!.open("crm"));
     const builtin = q("[data-builtin]")!;
     expect(builtin.getAttribute("data-builtin")).toBe("open");
@@ -294,13 +336,6 @@ describe("the resolved bar in the provider", () => {
     expect(q("[data-probe-frame]")?.getAttribute("data-probe-frame")).toBe(
       "warm"
     );
-    // Closed, a bare ⌘K opens the cell again, empty.
-    act(() => frame.controls!.close());
-    pressCommandK();
-    expect(q("[data-probe-frame]")?.getAttribute("data-probe-frame")).toBe(
-      "open"
-    );
-    expect(q("[data-builtin]")?.getAttribute("data-builtin")).toBe("closed");
   });
 
   it("a new page's pending read keeps the warm frame mounted, and ⌘K opens the cell", () => {
@@ -355,11 +390,13 @@ describe("the real overlay frame", () => {
   const draw = (
     open: boolean,
     onClose = () => undefined,
-    context: CommandBarContext = CONTEXT
+    context: CommandBarContext = CONTEXT,
+    query?: string
   ) => (
     <CommandBarFrame
       cellKey={KEY}
       open={open}
+      query={query}
       context={context}
       onClose={onClose}
       onState={(s) => states.push(s)}
@@ -464,6 +501,51 @@ describe("the real overlay frame", () => {
       act(() => guard.focus());
       expect(document.activeElement).toBe(iframe);
     }
+  });
+
+  it("its show tells the cell the words the opening was handed; its hide tells none", () => {
+    h.cell = {
+      data: {
+        rendererType: "frame",
+        rendererSource: "export default function Bar() { return null; }",
+      },
+      error: null,
+    };
+    h.modules = {
+      state: "ready",
+      setSha256: "a",
+      modules: MODULES,
+      kitExports: [],
+    };
+    mount(draw(false, undefined, CONTEXT, "crm"));
+    // The cell says it is mounted: the host now tells it shown or hidden.
+    const win = (q("iframe") as HTMLIFrameElement).contentWindow!;
+    const mounted = new MessageEvent("message", {
+      data: { type: "synap:mounted" },
+      origin: "null",
+    });
+    Object.defineProperty(mounted, "source", { value: win });
+    act(() => {
+      window.dispatchEvent(mounted);
+    });
+    const shows = () =>
+      h.posted.filter(
+        (m) => (m as { type?: unknown }).type === FRAME_COMMAND_BAR_TYPE
+      );
+    expect(shows().at(-1)).toEqual({
+      type: FRAME_COMMAND_BAR_TYPE,
+      open: false,
+      context: CONTEXT,
+    });
+    act(() => root!.render(draw(true, undefined, CONTEXT, "crm")));
+    expect(shows().at(-1)).toEqual({
+      type: FRAME_COMMAND_BAR_TYPE,
+      open: true,
+      context: CONTEXT,
+      query: "crm",
+    });
+    act(() => root!.render(draw(false, undefined, CONTEXT, "crm")));
+    expect(shows().at(-1)).not.toHaveProperty("query");
   });
 
   it("a cell whose read fails is a failed boot, with no frame", () => {

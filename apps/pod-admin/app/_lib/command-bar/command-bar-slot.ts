@@ -126,22 +126,18 @@ export function commandBarScopeOf(
  * not take it over.
  *
  * An opening that was HANDED words (Home's pill: Enter with what was typed)
- * is pod admin's bar, which opens on them: the cell's open message carries
- * no query (`synap:command-bar` is `{ open, context }`, and a message that
- * gains a field is a frame contract bump, `contract-version.ts`), so the
- * cell would open empty and drop them.
+ * picks its bar the same way: each bar opens on them (the cell is told them
+ * as the show message's `query`, frame contract 35; pod admin's bar takes
+ * them as `initialQuery`).
  */
 export function barForOpening(input: {
   isOpen: boolean;
   cellReady: boolean;
   cellFailed: boolean;
-  /** Words were handed to this opening. */
-  handed?: boolean;
   current: "cell" | "builtin" | null;
 }): "cell" | "builtin" | null {
   if (!input.isOpen) return null;
   if (input.current === "cell" && input.cellFailed) return "builtin";
   if (input.current) return input.current;
-  if (input.handed) return "builtin";
   return input.cellReady && !input.cellFailed ? "cell" : "builtin";
 }

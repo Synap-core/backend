@@ -211,5 +211,14 @@
  *      (`RENDERER_BUNDLE_MAX_PACK_BYTES`, 256 MB), where 33 held the whole
  *      bundle to 16 MB. A pod on 33 would refuse a pack past 16 MB, so it
  *      holds it; from 34 the shape also holds both limits.
+ *  35  words handed to ⌘K (founder, 16 Dec 2026, finding 8ecd9ad8): the
+ *      command bar's show message `synap:command-bar` gains `query`, the
+ *      words an opening was handed (Home's pill), at most
+ *      `COMMAND_BAR_QUERY_MAX` characters (`parseCommandBarMessage`); the
+ *      cell opens with them typed instead of empty, so pod admin opens the
+ *      cell for a handed opening too. A bundle built for 35 reads it; a pod
+ *      on 34 would never send it (the cell would open empty and drop the
+ *      words), so it holds the bundle. From 35 the shape also holds the
+ *      message's fields (`COMMAND_BAR_MESSAGE_FIELDS`).
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 34;
+export const CELL_BRIDGE_CONTRACT_VERSION = 35;

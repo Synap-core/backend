@@ -12,9 +12,10 @@
  *     cell (`createModuleFrameHost`): reads go through THE frame read door as
  *     the cell's type, stamped with the page's lens (never the cell's), and
  *     writes through the governed doors (`synap:mutate`).
- *   - Shown or hidden, it is told so with the page's context
- *     (`synap:command-bar`); it asks to close with `synap:command-bar:dismiss`,
- *     and ⌘K inside it closes it too. An object it opens (`synap:navigate`,
+ *   - Shown or hidden, it is told so with the page's context and, on a show,
+ *     the words the opening was handed (`synap:command-bar`, its `query`); it
+ *     asks to close with `synap:command-bar:dismiss`, and ⌘K inside it
+ *     closes it too. An object it opens (`synap:navigate`,
  *     `synap:surface:open`, through the frame link door) closes it.
  *   - Escape on the overlay, or a click outside the bar, closes it.
  *   - It reports `ready` once the cell says so, and `failed` when the cell
@@ -80,6 +81,7 @@ export function closesCommandBar(
 export function CommandBarFrame({
   cellKey,
   open,
+  query = "",
   context,
   onClose,
   onState,
@@ -87,6 +89,12 @@ export function CommandBarFrame({
   cellKey: string;
   /** Shown now. */
   open: boolean;
+  /**
+   * The words this opening was handed (Home's pill), told to the cell with
+   * the show (`synap:command-bar` `query`, frame contract 35): it opens with
+   * them typed. Empty: it opens empty.
+   */
+  query?: string;
   /** The page the person is on: told to the cell, and the lens of its reads. */
   context: CommandBarContext;
   onClose: () => void;
@@ -211,15 +219,16 @@ export function CommandBarFrame({
   const linkDoor = useFrameLinkDoor(frameRef, live, 0);
   useFrameModuleDoor(frameRef, live, 0);
 
-  // Shown or hidden: the cell is told, with the page it is on.
+  // Shown or hidden: the cell is told, with the page it is on and, on a
+  // show, the words it was handed.
   const contextKey = JSON.stringify(context);
   useEffect(() => {
     if (status !== "ready") return;
     const frame = frameRef.current?.contentWindow;
     if (!frame) return;
-    postToFrame(frame, commandBarMessage(open, JSON.parse(contextKey)));
+    postToFrame(frame, commandBarMessage(open, JSON.parse(contextKey), query));
     if (open) frameRef.current?.focus({ preventScroll: true });
-  }, [open, status, contextKey]);
+  }, [open, status, contextKey, query]);
 
   useEffect(() => {
     const frame = frameRef.current?.contentWindow;

@@ -276,17 +276,4 @@ describe("which bar one opening shows", () => {
     expect(at(true, true, false, "builtin")).toBe("builtin");
     expect(at(true, false, true, "cell")).toBe("builtin");
   });
-
-  it("words handed to the opening: pod admin's bar, which opens on them, even with the cell ready", () => {
-    const handed = (current: "cell" | "builtin" | null) =>
-      barForOpening({
-        isOpen: true,
-        cellReady: true,
-        cellFailed: false,
-        handed: true,
-        current,
-      });
-    expect(handed(null)).toBe("builtin");
-    expect(handed("builtin")).toBe("builtin");
-  });
 });
