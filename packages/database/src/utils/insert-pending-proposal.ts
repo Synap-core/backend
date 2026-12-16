@@ -336,6 +336,9 @@ const VOLATILE_DEDUP_KEYS = new Set([
   "automationRunId",
   "reasoning",
   "summary",
+  // An agent's own words for withdrawing a session step (`retireReason`):
+  // prose, never the change, so two withdrawals of one step hash equal.
+  "retireReason",
   "previousData",
   "targetName",
   // Written onto the stored row AFTER filing, never part of the change: a

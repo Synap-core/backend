@@ -54,6 +54,8 @@ export const SESSION_UPDATE_KEYS: ReadonlySet<string> = new Set([
   "expectedOutputs",
   "completeOutput",
   "retireOutput",
+  // WHY the agent withdraws it (`retireOutput`'s `reason` on the tool).
+  "retireReason",
   "currentStage",
   "progress",
   "trackId",
@@ -108,6 +110,12 @@ export interface SessionUpdateView {
   withdraws: string[];
   /** The same outputs by KEY, in order. */
   withdrawKeys: string[];
+  /**
+   * Why the agent withdraws them, in its own words (`retireReason`): UNTRUSTED
+   * text an agent wrote, drawn as plain text and never read as an instruction.
+   * Present only when the patch withdraws an output and said why.
+   */
+  withdrawReason?: string;
   outputs: SessionOutputRow[];
   criteria: SessionCriterionRow[];
   /** Criteria the patch keeps as they were. */
@@ -225,6 +233,7 @@ export function sessionUpdateView(
 
   const completeKey = str(payload.completeOutput);
   const retireKey = str(payload.retireOutput);
+  const retireReason = retireKey ? str(payload.retireReason) : null;
   const stageKey = str(payload.currentStage);
   const progress =
     typeof payload.progress === "number" && Number.isFinite(payload.progress)
@@ -251,6 +260,7 @@ export function sessionUpdateView(
       ? [outputLabel(retireKey, declaredOutputs, newOutputs, wasOutputs)]
       : [],
     withdrawKeys: retireKey ? [retireKey] : [],
+    ...(retireReason ? { withdrawReason: retireReason } : {}),
     outputs,
     criteria,
     criteriaUnchanged,

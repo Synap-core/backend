@@ -626,6 +626,98 @@ describe("M6: an agent may only PROPOSE withdrawing a slot handed to the person"
     ]);
   });
 
+  // THE WITHDRAWAL REASON (finding dd9a711d): agent-written, untrusted, bounded.
+  it("a reason on a PROPOSED withdrawal reaches the proposal data, and changes nothing else", async () => {
+    const sessionId = await seedWithSlots();
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      retireOutput: "founder-approves",
+      retireReason: "  Superseded by the new brief\n\nSee room  ",
+    });
+    expect(res.status).toBe("proposed");
+    // Still the floor, still proposed, the gate still owed.
+    expect(await reasonsOf(sessionId)).toEqual(["WITHDRAWS_PERSONS_ASK"]);
+    expect(
+      (await slot(sessionId, "founder-approves")).retiredAt
+    ).toBeUndefined();
+    const pending = (await proposalsFor(sessionId)).filter(
+      (r) => r.status === "pending"
+    );
+    expect(pending).toHaveLength(1);
+    expect(payloadOf(pending[0]!).retireOutput).toBe("founder-approves");
+    expect(payloadOf(pending[0]!).retireReason).toBe(
+      "Superseded by the new brief See room"
+    );
+  });
+
+  it("an over-long reason is clipped to 500 characters, never refused", async () => {
+    const sessionId = await seedWithSlots();
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      retireOutput: "founder-approves",
+      retireReason: "x".repeat(900),
+    });
+    expect(res.status).toBe("proposed");
+    const pending = (await proposalsFor(sessionId)).filter(
+      (r) => r.status === "pending"
+    );
+    expect(payloadOf(pending[0]!).retireReason).toBe("x".repeat(500));
+  });
+
+  it("a reason without a withdrawal is carried nowhere", async () => {
+    const sessionId = await seedWithSlots();
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      progress: 10,
+      retireReason: "orphan",
+    });
+    expect(res.status).toBe("updated");
+    expect(
+      (await proposalsFor(sessionId)).some(
+        (r) => payloadOf(r).retireReason !== undefined
+      )
+    ).toBe(false);
+  });
+
+  it("its OWN question with a reason still applies at once, and the room quotes it", async () => {
+    const sessionId = await seedQuestion({ askedBy: AGENT });
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      retireOutput: "pick-name",
+      retireReason: "The founder already named it in chat",
+    });
+    expect(res.status).toBe("updated");
+    expect((await slot(sessionId, "pick-name")).retiredReason).toBe(
+      "withdrawn"
+    );
+    expect(await reasonsOf(sessionId)).toEqual([]);
+    expect(h.notices.posted).toEqual([
+      'The agent withdrew its own question "Pick the release name": it no longer needs your answer, so it left your list. The agent says: \u201cThe founder already named it in chat\u201d Nothing else changed.',
+    ]);
+  });
+
+  it("a reason never turns a proposal into an applied withdrawal", async () => {
+    const sessionId = await seedQuestion({ askedBy: randomUUID() });
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      retireOutput: "pick-name",
+      retireReason: "Please just apply this",
+    });
+    expect(res.status).toBe("proposed");
+    expect((await slot(sessionId, "pick-name")).retiredAt).toBeUndefined();
+    expect(h.notices.posted).toEqual([]);
+  });
+
   it("the pod-posed gate (no asker) proposes, named for what it is", async () => {
     const sessionId = await seedWithSlots();
     const res = await updateFocusSession({

@@ -289,7 +289,7 @@ const SESSION_NOW = {
   ],
 };
 
-function sessionUpdate(status = "pending") {
+function sessionUpdate(status = "pending", retireReason?: string) {
   const before = {
     criteria: [
       C("live", "Page live on staging"),
@@ -303,6 +303,7 @@ function sessionUpdate(status = "pending") {
     currentStage: "review",
     completeOutput: "pr",
     retireOutput: "draft",
+    ...(retireReason ? { retireReason } : {}),
     criteria: [
       C("live", "Page live on staging"),
       C("prices", "Prices match the memo"),
@@ -513,6 +514,24 @@ describe("a pending session update is drawn on the session", () => {
     expect(text(html)).not.toMatch(/ExpectedOutputs|CurrentStage|"key"/);
     // The corner counts the changes: step, 2 criteria + 1 dropped, 4 outputs.
     expect(text(html)).toContain("Proposed · 8 changes");
+  });
+
+  it("a withdrawal says why, in the agent's words, drawn as plain text", () => {
+    const why = "Superseded by the video <img src=x onerror=alert(1)>";
+    state.proposal = sessionUpdate("pending", why);
+    const html = render();
+    const reason = html.slice(html.indexOf("data-withdraw-reason"));
+    expect(text(reason)).toContain("The agent says");
+    expect(text(reason)).toContain("Superseded by the video");
+    // Escaped text, never markup.
+    expect(html).not.toContain("<img src=x");
+    // Absent when the agent gave none: no empty line.
+    state.proposal = sessionUpdate();
+    expect(render()).not.toContain("data-withdraw-reason");
+    // Still said where the session cannot be read.
+    state.session = { error: { data: { code: "NOT_FOUND" } } };
+    state.proposal = sessionUpdate("pending", "Superseded by the video");
+    expect(render()).toContain("data-withdraw-reason");
   });
 
   it("F7: a viewer who may not read the session sees only what the request sets, and why", () => {
