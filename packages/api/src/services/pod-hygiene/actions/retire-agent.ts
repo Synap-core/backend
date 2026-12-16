@@ -59,7 +59,7 @@ import { resolveAgentReachMany } from "../../agent-dispatch/agent-binding.js";
 import { isMachineRevoked, loadMachineNames } from "../../machine-roster.js";
 import { setAgentPaused } from "../../agent-dispatch/agent-assignment.js";
 import { agentWearsRole } from "../../personalities/agent-personalities.js";
-import { registerCleanupAction } from "./registry.js";
+import { registerCleanupAction, type CleanupInspection } from "./registry.js";
 
 /** An agent with any activity in this many days is not idle. */
 export const AGENT_IDLE_DAYS = 30;
@@ -148,7 +148,10 @@ async function dutyLabelOf(
 registerCleanupAction({
   action: "retire_agent",
 
-  async inspect({ ownerUserId, subjectId }) {
+  async inspect({
+    ownerUserId,
+    subjectId,
+  }): Promise<CleanupInspection<"retire_agent">> {
     const [agent] = await db
       .select({
         name: users.name,

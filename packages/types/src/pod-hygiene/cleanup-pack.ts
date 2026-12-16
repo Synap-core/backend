@@ -343,7 +343,11 @@ export interface CleanupPackItemV2 {
   };
   /** True only when a user-reachable inverse door exists. See CLEANUP_ACTION_REVERSIBLE. */
   reversible: boolean;
-  risk: "low" | "irreversible";
+  /**
+   * `medium`: undoable, but it stops something the person used lately (a
+   * `same_place` agent used in the last day, 0530); said in the item's reason.
+   */
+  risk: "low" | "medium" | "irreversible";
   /** Apply-time re-validation baseline. */
   snapshot: { updatedAt: string; revisionCount?: number };
 }
@@ -910,7 +914,12 @@ function parseItem(raw: unknown, schema: 2 | 3): CleanupPackItemV3 | null {
       return null;
   }
   if (typeof raw.reversible !== "boolean") return null;
-  if (raw.risk !== "low" && raw.risk !== "irreversible") return null;
+  if (
+    raw.risk !== "low" &&
+    raw.risk !== "medium" &&
+    raw.risk !== "irreversible"
+  )
+    return null;
   if (
     !isObj(snapshot) ||
     !isIso(snapshot.updatedAt) ||

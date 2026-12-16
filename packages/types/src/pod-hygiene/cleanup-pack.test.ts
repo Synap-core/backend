@@ -749,6 +749,16 @@ describe("retire_agent and move_agent reasons", () => {
     );
   });
 
+  it("reads a medium-risk item back (a same_place agent used in the last day)", () => {
+    const item: CleanupPackItemV3 = {
+      ...agentItem("same_place", [{ key: "usedWithinDay", value: "yes" }]),
+      risk: "medium",
+    };
+    const read = readPackItems({ schema: 3, items: [item] });
+    expect(read.unreadable).toBe(0);
+    expect(read.items[0]?.item?.risk).toBe("medium");
+  });
+
   it("says what pausing and removing it costs: work of the last day, a role the one kept lacks (en + fr)", () => {
     const costly = agentItem("same_place", [
       { key: "keptName", value: "Claude Code" },
