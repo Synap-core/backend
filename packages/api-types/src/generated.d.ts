@@ -18423,16 +18423,21 @@ export interface Capability {
 	 * — a distinction the read-model previously omitted, leaving agents to infer it
 	 * from `governance`, which is an approval fact, not a connection fact.
 	 *
-	 * `connected` is the LAST-KNOWN state from the connection registry (kept fresh
-	 * by the disconnect self-heal + lazy reconciler), NOT a live Nango probe — the
-	 * authoritative live state and the connect/disconnect actions live behind the
-	 * connectors door. Absent for capabilities that need no external connection
-	 * (builtins, skills, commands, verb-less non-provider tools).
+	 * `connected` for a brokered provider is the broker's LIVE list for the
+	 * person (the same read as the connectors door and dispatch); for a
+	 * vault-backed one, whether its stored secret exists. `unverified` is set
+	 * when the broker could not be read: `connected: false` then means "not
+	 * seen", never "not connected". Absent for capabilities that need no external
+	 * connection (builtins, skills, commands, verb-less non-provider tools).
 	 */
 	connection?: {
 		connected: boolean;
 		provider: string;
 		required: boolean;
+		unverified?: {
+			message: string;
+			reason: string;
+		};
 	};
 }
 /**
@@ -45050,6 +45055,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							connected: boolean;
 							provider: string;
 							required: boolean;
+							unverified?: {
+								message: string;
+								reason: string;
+							};
 						};
 						containerId: string | null;
 						containerName: string | null;
