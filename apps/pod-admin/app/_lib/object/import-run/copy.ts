@@ -73,6 +73,20 @@ export const en = {
   "folders.summary":
     "{notes, plural, one {# folder has a folder note} other {# folders have a folder note}}; the other folders became tags on their notes.",
   "folders.items": "{n, plural, one {# item} other {# items}}",
+  // What the run made (its result page, decision 99b638b1).
+  "made.title": "What it made",
+  "made.total": "{n, plural, one {# record} other {# records}}",
+  "made.kind": "{n} {noun}",
+  "made.reused": "Already in your pod",
+  "made.home": "Create this vault’s home",
+  "made.home.opened": "Its home is being made",
+  "made.home.proposed": "Making its home waits for review before it runs",
+  "made.home.draft": "Making its home is a draft until you accept it",
+  "made.home.blocked": "Its home can’t be made yet",
+  "made.home.blockedSkills": "Enable {skills} in Tools, then try again.",
+  "made.home.notStarted": "Making its home didn’t start",
+  "made.home.failed": "Making its home wasn’t started. Try again.",
+  "made.home.open": "Open",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -139,6 +153,22 @@ export const fr: Catalog<typeof en> = {
   "folders.summary":
     "{notes, plural, one {# dossier a une note de dossier} other {# dossiers ont une note de dossier}} ; les autres dossiers sont devenus des étiquettes sur leurs notes.",
   "folders.items": "{n, plural, one {# élément} other {# éléments}}",
+  "made.title": "Ce qu’il a créé",
+  "made.total": "{n, plural, one {# fiche} other {# fiches}}",
+  "made.kind": "{n} {noun}",
+  "made.reused": "Déjà dans votre pod",
+  "made.home": "Créer l’accueil de ce coffre",
+  "made.home.opened": "Son accueil est en cours de création",
+  "made.home.proposed":
+    "La création de son accueil attend d’être examinée avant de démarrer",
+  "made.home.draft":
+    "La création de son accueil est un brouillon jusqu’à ce que vous l’acceptiez",
+  "made.home.blocked": "Son accueil ne peut pas encore être créé",
+  "made.home.blockedSkills": "Activez {skills} dans Outils, puis réessayez.",
+  "made.home.notStarted": "La création de son accueil n’a pas démarré",
+  "made.home.failed":
+    "La création de son accueil n’a pas été lancée. Réessayez.",
+  "made.home.open": "Ouvrir",
 };
 
 /** The Items section's translator, in the ambient catalog locale. */
