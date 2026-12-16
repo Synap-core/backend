@@ -3566,11 +3566,11 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       "What a person reads before approving ONE result of a session, in one " +
       "read (the same bundle as tRPC `focusSessions.reviewBundle`). " +
       "`output`: the declared output (`outputKey`), `reviewKind` `code` (a " +
-      "pull request or branch the session recorded) or `pod_data`, and its " +
-      "outcome. `changed`: its work unit with the PR state the pod recorded, " +
+      "code change the session recorded) or `pod_data`, and its " +
+      "outcome. `changed`: its work unit with the change state the pod recorded, " +
       "the records produced for it, and every proposal that claims it " +
       "(`data.expectedKey`, else `data.expectedLabel`). `checks`: the " +
-      "criteria that check it, with their verdicts, and the session's devbox " +
+      "criteria that check it, with their verdicts, and the session's check " +
       "jobs. `run`: the newest run (verdict, exit, model, provider), the " +
       "completion summary and the room's last lines. `decision`: the pending " +
       "proposals that claim it (each title says what approving it does) and " +
@@ -3601,7 +3601,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
             records: z.unknown(),
             proposals: z.unknown(),
           }),
-          checks: z.object({ criteria: z.unknown(), devboxJobs: z.unknown() }),
+          checks: z.object({ criteria: z.unknown() }),
           run: z.object({
             latest: z.unknown(),
             completion: z.unknown(),
