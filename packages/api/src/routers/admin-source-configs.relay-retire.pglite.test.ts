@@ -112,10 +112,7 @@ function ddlFor(table: PgTable): string {
   return `create table "${cfg.name}" (${columns.join(", ")});`;
 }
 
-type Db = Parameters<typeof insertSourceConfigWithSecrets>[0] & {
-  insert: (typeof import("@synap/database"))["db"]["insert"];
-  query: (typeof import("@synap/database"))["db"]["query"];
-};
+type Db = (typeof import("@synap/database"))["db"];
 
 /** An unsigned JWT-shaped string — raw, non-JSON plaintext like the CP relay key. */
 function relayJwt(issuedDaysAgo = 0): string {
@@ -155,7 +152,7 @@ const userId = randomUUID();
 /** The relay credential exactly as the control plane seeds it. */
 function seedRelay(relayKey: string) {
   return db.transaction((tx) =>
-    insertSourceConfigWithSecrets(tx as unknown as Db, {
+    insertSourceConfigWithSecrets(tx, {
       userId,
       providerType: "cp-relay",
       name: CP_RELAY_SOURCE_NAME,
@@ -191,7 +188,7 @@ describe("a seeded relay credential retires the ones it supersedes", () => {
   it("leaves one live credential row, moves its subscriptions, and spares the feeds", async () => {
     const first = await seedRelay(relayJwt(40));
     const archetype = await db.transaction((tx) =>
-      insertSourceConfigWithSecrets(tx as unknown as Db, {
+      insertSourceConfigWithSecrets(tx, {
         userId,
         providerType: "cp-relay",
         name: "[Archetype] Feed — leads",
@@ -235,7 +232,7 @@ describe("a seeded relay credential retires the ones it supersedes", () => {
   it("any other source config retires nothing", async () => {
     const relay = await seedRelay(relayJwt(0));
     const rss = await db.transaction((tx) =>
-      insertSourceConfigWithSecrets(tx as unknown as Db, {
+      insertSourceConfigWithSecrets(tx, {
         userId,
         providerType: "rss-direct",
         name: "Hacker News",
@@ -252,7 +249,7 @@ describe("sources list leaves the relay credential out", () => {
   it("lists the relay's feeds and other sources, never its credential", async () => {
     await seedRelay(relayJwt(0));
     const feed = await db.transaction((tx) =>
-      insertSourceConfigWithSecrets(tx as unknown as Db, {
+      insertSourceConfigWithSecrets(tx, {
         userId,
         providerType: "cp-relay",
         name: "[Archetype] Feed — press",
@@ -264,7 +261,7 @@ describe("sources list leaves the relay credential out", () => {
       })
     );
     const rss = await db.transaction((tx) =>
-      insertSourceConfigWithSecrets(tx as unknown as Db, {
+      insertSourceConfigWithSecrets(tx, {
         userId,
         providerType: "rss-direct",
         name: "Hacker News",
