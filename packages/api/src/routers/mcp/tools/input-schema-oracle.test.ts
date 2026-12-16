@@ -256,6 +256,8 @@ const ACCEPTED: Record<string, string> = {
   ),
   "synap_ask_person.properties.urgency.enum": ASK_URGENCY_NOW,
   "synap_ask_person.properties.urgency.description": ASK_URGENCY_NOW,
+  "synap_list_agents.properties.detail":
+    "the lean roster (orchestration lane L2, plan 50e1ee8e §4, backend#1996): `detail: 'lean'` names each row's role so 50 agents fit one reply, after the manifest was frozen",
 };
 
 /** Key order, `required` order and an empty `required` carry no meaning. */
