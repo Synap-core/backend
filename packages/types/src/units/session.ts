@@ -178,9 +178,6 @@ function agentAtWork(
           // A run that ended wins over the work clock, as it does over the
           // activity window (finding 6a5973e9). Runners not read (an older
           // pod) or a failed read: not measured, the clock stands.
-          ...(live.runner != null
-            ? { runEnded: sessionRunEnded(live) !== null }
-            : {}),
         },
         now
       );

@@ -414,7 +414,6 @@ export function needsYouAgentWorking(
   now: Date | number = Date.now()
 ): boolean {
   if (session.turnInFlight) return true;
-  if (session.runEnded === true) return false;
   const at = now instanceof Date ? now.getTime() : now;
   const work = timeOf(
     session.lastAgentWorkAt === undefined

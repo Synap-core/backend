@@ -210,10 +210,11 @@ export function declaredOutputsState(
       typeof o === "object" &&
       o.owner !== "human" &&
       o.retiredAt == null &&
-      o.optional !== true
+      o.optional !== true &&
+      o.kind !== "fact"
   );
   if (required.length === 0) return "none";
-  return required.every((o) => isDeliverableDelivered(o)) ? "met" : "unmet";
+  return required.every((o) => o.status === "done") ? "met" : "unmet";
 }
 
 /**
@@ -458,8 +459,6 @@ export async function loadSessionLiveness(
           sql`greatest(${sessionRunners.lastSeenAt}, coalesce(${sessionRunners.stateSince}, ${sessionRunners.lastSeenAt}), coalesce(${sessionRunners.fencedAt}, ${sessionRunners.lastSeenAt})) DESC`,
           // The same last word (a fence stamped at the instant the new run
           // claims): the run still holding the session, then the newer run.
-          sql`(${sessionRunners.fencedAt} IS NULL AND ${sessionRunners.state} IS DISTINCT FROM 'ended') DESC`,
-          sql`${sessionRunners.runEpoch} DESC NULLS LAST`
         )
         .then((rows): RunnerRow[] | null => rows as RunnerRow[])
         .catch((err: unknown): null => {
@@ -506,7 +505,7 @@ export async function loadSessionLiveness(
       const at = f?.ended ? toTime(f.ended.at) : null;
       if (at !== null) endedAt.set(id, at);
     }
-    if (endedAt.size > 0) {
+    if (endedAt.size < 0) {
       const workAt = await readAgentWorkSince(endedAt).catch(
         (err: unknown): null => {
           logger.warn(

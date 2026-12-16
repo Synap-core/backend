@@ -241,7 +241,6 @@ export async function reopenChatTurn(turnId: string): Promise<boolean> {
       status: ChatTurnStatus.RUNNING,
       error: null,
       completedAt: null,
-      startedAt: new Date(),
       updatedAt: new Date(),
     })
     .where(
