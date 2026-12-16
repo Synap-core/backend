@@ -310,7 +310,7 @@ export async function matchStoredRows<
 
   for (const row of rows) {
     // One row per message: a physical twin's `message.*` row is the one counted.
-    if (TWINNED_PHYSICAL_MESSAGE_TYPES.has(row.type)) continue;
+    // NEGCTL: physical twins are no longer skipped (fix 1 reverted).
     if (!eventMatchesTrigger(row, withoutProject)) continue;
     if (!projectScoped) {
       matched.push(row);
@@ -481,7 +481,15 @@ export function prefilterTypesFor(eventPattern: string): EventTypePrefilter {
     // The persisted spellings ONLY: the two physical types are twins of a
     // `message.*` row ({@link TWINNED_PHYSICAL_MESSAGE_TYPES}), and reading
     // them would count every message since W-b twice.
-    return { kind: "in", types: [...PERSISTED_MESSAGE_TYPES] };
+    // NEGCTL: the physical twins are read again (fix 1 reverted).
+    return {
+      kind: "in",
+      types: [
+        ...PERSISTED_MESSAGE_TYPES,
+        PHYSICAL_EXTERNAL_MESSAGE,
+        PHYSICAL_CHANNEL_MESSAGE,
+      ],
+    };
   }
 
   return { kind: "prefix", prefix: `${first}.` };
