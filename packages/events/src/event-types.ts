@@ -753,6 +753,9 @@ const EmittedEventTypes = {
     source: "pod",
     class: "fact",
     reach: "fan-out",
+    // What someone wrote in a channel: listed subscriptions only (decision
+    // 712468b1: a catch-all no longer receives it, deliberately).
+    webhookOptIn: true,
     waitable: true,
   },
 
@@ -791,6 +794,9 @@ const EmittedEventTypes = {
     source: "connector:*",
     class: "fact",
     reach: "fan-out",
+    // What someone outside wrote to the person: listed subscriptions only
+    // (decision 712468b1).
+    webhookOptIn: true,
     waitable: true,
   },
   // REMOVED 2026-09-08 — `external_channel.created.completed` had ZERO
@@ -1247,6 +1253,9 @@ const EmittedEventTypes = {
     source: "connector:*",
     class: "fact",
     reach: "fan-out",
+    // What the person wrote to someone outside: listed subscriptions only
+    // (decision 712468b1).
+    webhookOptIn: true,
     waitable: true,
   },
   // A device's push registration (`notifications/push-devices.ts`).
@@ -1632,14 +1641,56 @@ export type OperationalEventType =
   (typeof OperationalEventTypes)[keyof typeof OperationalEventTypes]["type"];
 
 /**
- * The types a webhook receives only by LISTING them (`webhookOptIn`): never
- * through a catch-all subscription. Derived from the catalog.
+ * The chat producer's types a webhook receives only by LISTING them. They
+ * are not catalog facts: `@synap/api`'s `emitChatEvent` sends them to
+ * webhooks as `chat.v1` (`utils/chat-realtime-broadcast.ts`). `chat:message`
+ * is a message someone wrote in a channel (decision 712468b1).
  */
-export const WEBHOOK_OPT_IN_ONLY_TYPES: ReadonlySet<string> = new Set(
-  Object.values(OperationalEventTypes as Record<string, EventDefinition>)
+export const CHAT_WEBHOOK_OPT_IN_TYPES = ["chat:message"] as const;
+
+/**
+ * The types a webhook receives only by LISTING them (`webhookOptIn`): never
+ * through a catch-all subscription. Derived from the catalog, plus the chat
+ * producer's {@link CHAT_WEBHOOK_OPT_IN_TYPES}.
+ */
+export const WEBHOOK_OPT_IN_ONLY_TYPES: ReadonlySet<string> = new Set([
+  ...Object.values(OperationalEventTypes as Record<string, EventDefinition>)
     .filter((e) => e.webhookOptIn === true)
-    .map((e) => e.type)
-);
+    .map((e) => e.type),
+  ...CHAT_WEBHOOK_OPT_IN_TYPES,
+]);
+
+/** The catalogued types an automation can match (`reach: "fan-out"`). */
+const FAN_OUT_TYPES: readonly string[] = Object.values(
+  OperationalEventTypes as Record<string, EventDefinition>
+)
+  .filter((e) => e.reach === "fan-out")
+  .map((e) => e.type);
+
+/**
+ * Does an automation trigger `pattern` that is NOT the type itself reach an
+ * opt-in-only type (follow-up F1 of decision 712468b1)? Only when the
+ * pattern names an opt-in-only family: every fan-out type it covers is
+ * opt-in (`external_message.*`, the `message.received` alias). A wider
+ * pattern (`focus_session.*`, `channel_message.*`, `*`) never does: whoever
+ * wrote it asked for moves, not for what a person wrote or was asked. A
+ * trigger that names the type exactly always matches (the caller checks that
+ * first). `covers` is the caller's own pattern match (the matcher's
+ * `matchPattern` without this rule), so the two can never disagree on what a
+ * pattern covers.
+ */
+export function patternReachesOptInTypes(
+  pattern: string,
+  covers: (eventType: string, pattern: string) => boolean
+): boolean {
+  let any = false;
+  for (const type of FAN_OUT_TYPES) {
+    if (!covers(type, pattern)) continue;
+    if (!WEBHOOK_OPT_IN_ONLY_TYPES.has(type)) return false;
+    any = true;
+  }
+  return any;
+}
 
 /**
  * Convenience: get the type string from a catalog key.
