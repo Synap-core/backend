@@ -34,6 +34,11 @@
  *      before. A pod candidate an earlier keyed import read from a DIFFERENT
  *      file (its `sourcePath`, import-stable-identity) is not a name match
  *      either; a pod entity with no `sourcePath` is unchanged.
+ *   5. a row read from its own file and an EARLIER row of this import with no
+ *      file (a record drawn out of another note under the same name, e.g. a
+ *      `[[X]]` mention before file X): the earlier row folds into the file's,
+ *      never the other way round. The file always keeps its body.
+ * Paths compare in Unicode NFC (a macOS file name is often NFD).
  * A pod link also fills what the row knows and the existing entity lacks (an
  * empty property only — never overwrites) through a visible `update_entity` op.
  *
@@ -118,7 +123,11 @@ function podSourcePath(
   properties: Record<string, unknown>
 ): string | undefined {
   const path = properties.sourcePath;
-  return typeof path === "string" && path.length > 0 ? path : undefined;
+  // NFC: a path stored by an earlier run in another Unicode form (NFD from a
+  // macOS file name) is the same file.
+  return typeof path === "string" && path.length > 0
+    ? path.normalize("NFC")
+    : undefined;
 }
 
 /** The row's properties the existing entity lacks (never an overwrite). */
@@ -219,7 +228,7 @@ export function planImportIdentities(args: {
     const k = key(op.profileSlug, op.title);
     if (op.existingEntityId) return;
     const signals = identitySignalsOf(op.properties, op.profileSlug);
-    const source = args.sourceByRef?.get(op.ref);
+    const source = args.sourceByRef?.get(op.ref)?.normalize("NFC");
     const decision: ImportIdentityDecision = { ref: op.ref, title: op.title };
     const record = (matchedBy: "signal" | "name", target: string) => {
       decision.target = target;
@@ -265,6 +274,51 @@ export function planImportIdentities(args: {
       mergedInto.set(op.ref!, target.ref!);
       record(matchedBy, target.ref!);
     };
+    // The FILE wins (rule 5): this row was read from its own file and the
+    // earlier same-name row was not (a record drawn out of another note, e.g.
+    // a `[[X]]` mention, before file X itself). Folding the file into it kept
+    // the mention's empty body and dropped the file's (S3, 15 Dec 2026: 5
+    // files lost 5,391 characters). The earlier row folds into this one.
+    const foldEarlierIntoThis = (
+      entry: Extract<Earlier, { rowIndex: number }>,
+      matchedBy: "signal" | "name"
+    ) => {
+      const earlierOp = operations[entry.rowIndex] as Extract<
+        CompositeProposalOperation,
+        { op: "create_entity" }
+      >;
+      const extra = missingProperties(
+        earlierOp.properties,
+        op.properties ?? {}
+      );
+      operations[index] =
+        Object.keys(extra).length > 0
+          ? { ...op, properties: { ...(op.properties ?? {}), ...extra } }
+          : op;
+      operations[entry.rowIndex] = null;
+      mergedInto.set(earlierOp.ref!, op.ref!);
+      // Decisions already recorded as folded into the earlier row now name
+      // this one (`foldedInto` reads them).
+      for (const d of [...plan.linkedBySignal, ...plan.matchedByName]) {
+        if (d.target === earlierOp.ref) d.target = op.ref!;
+      }
+      const folded: ImportIdentityDecision = {
+        ref: earlierOp.ref!,
+        title: earlierOp.title,
+        target: op.ref!,
+        matchedBy,
+      };
+      (matchedBy === "signal" ? plan.linkedBySignal : plan.matchedByName).push(
+        folded
+      );
+      const list = earlier.get(k) ?? [];
+      earlier.set(
+        k,
+        list.map((e) =>
+          e === entry ? { rowIndex: index, signals, source } : e
+        )
+      );
+    };
 
     const hit = args.signalHits.get(op.ref);
     if (hit) return linkPod(hit, "signal");
@@ -299,6 +353,9 @@ export function planImportIdentities(args: {
     if (pick) {
       const matchedBy = pick.verdict === "same" ? "signal" : "name";
       if ("pod" in pick.e) return linkPod(pick.e.pod, matchedBy);
+      if (source !== undefined && pick.e.source === undefined) {
+        return foldEarlierIntoThis(pick.e, matchedBy);
+      }
       return foldInto(pick.e.rowIndex, matchedBy);
     }
 
@@ -321,8 +378,15 @@ export function planImportIdentities(args: {
     remember(k, { rowIndex: index, signals, source });
   });
 
-  // A folded row's relations land on the row it was folded into.
-  const retarget = (ref: string) => mergedInto.get(ref) ?? ref;
+  // A folded row's relations land on the row it was folded into (through a
+  // chain: a row folded into one that then folded into its file).
+  const retarget = (ref: string) => {
+    let at = ref;
+    for (let hops = 0; hops < 64 && mergedInto.has(at); hops++) {
+      at = mergedInto.get(at)!;
+    }
+    return at;
+  };
   const kept = operations
     .filter((op): op is CompositeProposalOperation => op !== null)
     .map((op) =>

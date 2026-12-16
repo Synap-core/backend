@@ -30,7 +30,10 @@ import {
   withEffectiveProperties,
   type AccessibleProfileLike,
 } from "../../routers/capture.js";
-import { completeKnowledgeProperties } from "@synap/database";
+import {
+  completeKnowledgeProperties,
+  PROJECT_PLACEMENT_EXPLICIT_ONLY,
+} from "@synap/database";
 import {
   parseCsvTable,
   type CsvTablePlan,
@@ -210,6 +213,9 @@ export function buildImportGraphProposalData(input: {
     operations: input.operations,
     source: input.source,
     sourceId: input.sourceId,
+    // An import files into a project only when its caller named one
+    // (`projectId`), never into the project of the session that ran it.
+    ...PROJECT_PLACEMENT_EXPLICIT_ONLY,
     ...(idempotencyKey ? { idempotencyKey } : {}),
     ...(input.sourceDocumentIds?.length
       ? { sourceDocumentIds: input.sourceDocumentIds }

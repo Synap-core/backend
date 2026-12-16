@@ -15,6 +15,7 @@ import {
   flattenChatTranscript,
 } from "./import-parsers.js";
 import type { ImportItem, ImportLink } from "./import-items.js";
+import { dailyNoteDate } from "./import-items.js";
 import {
   extractIdentitySignals,
   isJunkEntityTitle,
@@ -134,11 +135,18 @@ export function obsidianNoteToImportItem(
     typeof frontmatter?.type === "string" ? frontmatter.type : undefined;
   const inline = extractInlineTags(body);
   const tags = noteTags(frontmatter, inline);
+  // A daily note (`2024-03-05.md`) is about that day: its date is data, so a
+  // calendar or a timeline can place it. Its own frontmatter `date` wins.
+  const day = dailyNoteDate(title);
+  const metadata =
+    day && (frontmatter?.date === undefined || frontmatter?.date === null)
+      ? { ...(frontmatter ?? {}), date: day }
+      : (frontmatter ?? {});
   return {
     title,
     path: segments,
     sourceFile: path,
-    metadata: frontmatter ?? {},
+    metadata,
     body,
     links: extractWikilinks(body),
     labels: inline,

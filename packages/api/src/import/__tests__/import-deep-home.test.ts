@@ -180,6 +180,8 @@ describe("deepStructureImportItems multi-home stamping", () => {
               tempId: "t1",
               profileSlug: "note",
               title: "From Path",
+              // A record of its own (a title alone is not made: extracted-records.ts).
+              description: "Its own words, not a copy of the note.",
               confidence: 1,
             },
           ],
@@ -218,6 +220,8 @@ describe("deepStructureImportItems multi-home stamping", () => {
               tempId: "t1",
               profileSlug: "note",
               title: "Lonely",
+              // A record of its own (a title alone is not made: extracted-records.ts).
+              description: "Its own words, not a copy of the note.",
               confidence: 1,
             },
           ],
@@ -255,6 +259,8 @@ describe("deepStructureImportItems: a named run space, a failed note, same-title
             tempId: "t1",
             profileSlug: "note",
             title: "Extracted",
+            // A record of its own (a title alone is not made: extracted-records.ts).
+            description: "Its own words, not a copy of the note.",
             confidence: 1,
           },
         ],
@@ -296,7 +302,13 @@ describe("deepStructureImportItems: a named run space, a failed note, same-title
         if (text.includes("LONG")) return null; // timeout, twice
         return {
           entities: [
-            { tempId: "t1", profileSlug: "note", title: "Atom", confidence: 1 },
+            {
+              tempId: "t1",
+              profileSlug: "note",
+              title: "Atom",
+              description: "Its own words, not a copy of the note.",
+              confidence: 1,
+            },
           ],
           relations: [],
         };
@@ -437,6 +449,8 @@ describe("a note longer than the structure door reads", () => {
               tempId: "t2",
               profileSlug: "note",
               title: `Idea ${k}`,
+              // A record of its own (a title alone is not made: extracted-records.ts).
+              description: "Its own words, not a copy of the note.",
               confidence: 1,
             },
           ],

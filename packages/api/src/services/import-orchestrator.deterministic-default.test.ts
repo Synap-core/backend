@@ -78,6 +78,9 @@ beforeEach(() => {
       documentCount: 0,
       degradedToNote: 0,
       degradedByProfile: {},
+      extractedDropped: { "section-copy": 0, "no-own-content": 0 },
+      sectionCopiesRemoved: 0,
+      kindCorrected: {},
       sourceDocCount: 0,
       itemsProcessed: 0,
       itemsFailed: 0,
@@ -89,6 +92,7 @@ beforeEach(() => {
       homesByWorkspace: {},
     },
     structureMeta: null,
+    recordSourceFileByRef: new Map(),
   });
   h.enrich.mockReset().mockResolvedValue({ aiTyped: 0 });
   h.tablePlan.mockReset().mockResolvedValue(null);
