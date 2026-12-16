@@ -18,7 +18,9 @@
  *     {@link LINK_DELETE_REASONS}.
  *
  * Each returns `afterCommit`: the log row under the owed id, the older
- * fan-out (shadow delivery, durable-events plan E2) and the owed dispatch.
+ * fan-out (shadow delivery, durable-events plan E2) and the owed dispatch;
+ * a release's also delivers the link transitions it owes, right after its
+ * own fact (the sweeper only retries what that delivery leaves owed).
  * {@link commitLinkWrite} opens the transaction and runs it for a caller that
  * has none. Callers own the gate (governance, endpoint floors); this door
  * owns the store write and its event. The tripwire `links-one-write-door`
@@ -44,10 +46,26 @@ import {
   liveLinkWhere,
   LINK_UNIQUE_EDGE_CONFLICT,
   playbookAutomations,
+  insertTransitionOutbox,
+  transitionBaseOf,
+  workUnitActorOf,
 } from "@synap/database";
 import type { Link } from "@synap/database/schema";
 import type { LinkInput, LinkEndpointType } from "@synap/playbooks";
-import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import {
+  dispatchLifecycleTransition,
+  dispatchOwed,
+  oweEvent,
+  type OwedEvent,
+} from "@synap/events";
+import type {
+  LinkTransitionPayload,
+  TransitionCause,
+} from "@synap-core/types/lifecycle";
+import {
+  LINK_STATUS_DECLARATION,
+  isTransitioningLinkType,
+} from "@synap-core/types/units";
 import { createLogger } from "@synap-core/core";
 import type { SQL } from "drizzle-orm";
 import { workspaceLensWhere } from "../../utils/user-visible-where.js";
@@ -96,6 +114,15 @@ export type LinkExecutor = Pick<
   typeof db,
   "insert" | "update" | "delete" | "select"
 >;
+
+/**
+ * An OPEN transaction, never the bare pod db: a release owes its fact and its
+ * transition (links plan L3) with the row, so it must commit or roll back with
+ * them. `rollback` is what a transaction has and the db does not. Open one
+ * with {@link commitLinkWrite}, or pass the caller's own.
+ */
+export type LinkTransaction = LinkExecutor &
+  Pick<Parameters<Parameters<typeof db.transaction>[0]>[0], "rollback">;
 
 /** The five columns that name one edge. */
 export interface LinkEdgeKey {
@@ -313,13 +340,15 @@ export async function insertLinks(
  * `replacedBy` names the link that takes its place (plan P2).
  */
 export async function releaseLinks(
-  tx: LinkExecutor,
+  tx: LinkTransaction,
   selector: LinkSelector,
   opts: {
     actor: LinkActor;
     reason: string;
     as?: "released" | "voided";
     replacedBy?: string | null;
+    /** The move that caused this release (a reaction, a Wait). */
+    cause?: TransitionCause | null;
   }
 ): Promise<LinkWrite> {
   const reason = opts.reason.trim();
@@ -340,7 +369,25 @@ export async function releaseLinks(
     })
     .where(and(where, eq(links.state, "active")))
     .returning()) as Link[];
-  return oweLinkFacts(
+  // THE SEVENTH SUBJECT (links plan L3, decision F2): a release or a void of
+  // a type reactions use owes its transition in this same transaction,
+  // through the one transition outbox, so the log and the reactions see it
+  // like any status move.
+  const transitions = released
+    .filter((row) => isTransitioningLinkType(row.linkType))
+    .map((row) =>
+      linkTransitionOf(row, {
+        to: state,
+        actor: opts.actor,
+        reason,
+        cause: opts.cause ?? null,
+      })
+    );
+  await insertTransitionOutbox(
+    tx as unknown as Parameters<typeof insertTransitionOutbox>[0],
+    transitions
+  );
+  const write = await oweLinkFacts(
     tx,
     state === "voided" ? "void" : "release",
     released,
@@ -351,6 +398,68 @@ export async function releaseLinks(
       ...(opts.replacedBy ? { replacedBy: opts.replacedBy } : {}),
     })
   );
+  if (transitions.length === 0) return write;
+  // Delivered once committed, right after the release's own fact, as every
+  // status writer does (move-status, lifecycle-move, hold-resume): never left
+  // to the minute sweeper, which only retries what this delivery leaves owed.
+  return {
+    ...write,
+    afterCommit: async () => {
+      await write.afterCommit();
+      for (const t of transitions) {
+        await dispatchLifecycleTransition(t.transitionId);
+      }
+    },
+  };
+}
+
+/**
+ * A link's transition (`link.transition.completed`): from `active` to its new
+ * state, categories from `LINK_STATUS_DECLARATION`, the edge named. Pure.
+ */
+export function linkTransitionOf(
+  row: Pick<
+    Link,
+    | "id"
+    | "linkType"
+    | "fromType"
+    | "fromId"
+    | "toType"
+    | "toId"
+    | "workspaceId"
+    | "replacedByLinkId"
+  >,
+  move: {
+    to: "released" | "voided";
+    actor: LinkActor;
+    reason: string;
+    cause?: TransitionCause | null;
+  }
+): LinkTransitionPayload {
+  return {
+    ...transitionBaseOf({
+      subjectId: row.id,
+      from: "active",
+      to: move.to,
+      fromCategory: LINK_STATUS_DECLARATION.active.category,
+      category: LINK_STATUS_DECLARATION[move.to].category,
+      actor: workUnitActorOf(move.actor.userId, move.actor.agentUserId),
+      ownerUserId: move.actor.userId,
+      sessionId: move.actor.sessionId ?? null,
+      reason: move.reason,
+      proposalId: move.actor.proposalId ?? null,
+      workspaceId: row.workspaceId,
+      cause: move.cause ?? null,
+    }),
+    property: "state",
+    subjectType: "link",
+    linkType: row.linkType,
+    fromType: row.fromType,
+    fromId: row.fromId,
+    toType: row.toType,
+    toId: row.toId,
+    replacedBy: row.replacedByLinkId ?? null,
+  };
 }
 
 /**
@@ -362,7 +471,7 @@ export async function releaseLinks(
  * was (decision 0180ee35), and an undo, a revert, a mistake or a change has
  * no business erasing it. Only {@link HISTORY_ERASING_REASONS} (purge, merge,
  * uninstall: the thing itself is going) remove history rows too. A delete by
- * `ids` names its rows and takes them as named.
+ * `ids` follows the same rule: naming a released row is no reason to erase it.
  */
 /** The delete reasons that may remove released and voided rows too. */
 export const HISTORY_ERASING_REASONS: ReadonlySet<LinkDeleteReason> = new Set([
@@ -383,10 +492,9 @@ export async function deleteLinks(
   }
   const selected = selectorWhere(selector);
   if (!selected) return NOTHING;
-  const where =
-    "ids" in selector || HISTORY_ERASING_REASONS.has(opts.reason)
-      ? selected
-      : and(selected, eq(links.state, "active"));
+  const where = HISTORY_ERASING_REASONS.has(opts.reason)
+    ? selected
+    : and(selected, eq(links.state, "active"));
   const removed = (await tx.delete(links).where(where).returning()) as Link[];
   return oweLinkFacts(tx, "delete", removed, opts.actor, () => ({
     reason: opts.reason,
@@ -398,7 +506,7 @@ export async function deleteLinks(
  * For a caller with no transaction open.
  */
 export async function commitLinkWrite(
-  write: (tx: LinkExecutor) => Promise<LinkWrite>,
+  write: (tx: LinkTransaction) => Promise<LinkWrite>,
   database: Pick<typeof db, "transaction"> = db
 ): Promise<LinkWrite> {
   const done = await database.transaction((tx) => write(tx));

@@ -35,6 +35,7 @@ export {
   getEventCatalog,
   getFactCatalog,
   getEventType,
+  WEBHOOK_OPT_IN_ONLY_TYPES,
   type EventDefinition,
   type ServedEventDefinition,
   type EventType,
@@ -107,10 +108,13 @@ export {
 // caller's transaction, dispatch after commit, the sweeper for the rest.
 export {
   oweEvent,
+  oweAndDispatch,
   dispatchOwed,
   dispatchDueOwedEvents,
+  MESSAGE_FACT_DOOR,
   type OwedFact,
   type OwedEvent,
+  type OweExecutor,
 } from "./owed-events.js";
 
 // Reactor registry — a new reaction = registerReactor(...), never an edit to

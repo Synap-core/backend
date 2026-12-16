@@ -46,7 +46,10 @@ import { proposals } from "@synap/database/schema";
 import { resolveDailyWriteCeiling } from "@synap/database/agent-governance";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 import type { PropertyDecisionMap } from "@synap/database";
-import { storedSessionSource } from "@synap/database";
+import {
+  storedSessionSource,
+  proposalProjectExplicitOnly,
+} from "@synap/database";
 import type { StoredProposalData } from "@synap-core/types";
 import {
   isDocumentContentProposalData,
@@ -76,7 +79,10 @@ import {
 } from "./failure-classification.js";
 import { recordProposalFault } from "../../services/server-faults/record.js";
 import { assertFreshAuthentication } from "../../utils/device-session.js";
-import { assertPresenceForApproval } from "../../services/presence/gate.js";
+import {
+  assertPresenceForApproval,
+  type ApprovalSetProof,
+} from "../../services/presence/gate.js";
 import type { PresenceProof } from "@synap-core/types/presence";
 import {
   redactDeepForStorage,
@@ -200,6 +206,7 @@ async function stampProjectMembership(
     explicitProjectId: proposal.projectId,
     sessionId: proposal.sessionId,
     sessionSource: storedSessionSource(proposal.data),
+    explicitOnly: proposalProjectExplicitOnly(proposal.data),
   });
   if (!placement.projectId) return;
   for (const entityId of entityIds) {
@@ -628,6 +635,12 @@ export async function applyProposalApproval(args: {
    * (`services/presence/gate.ts`); ignored for an everyday one.
    */
   presence?: PresenceProof | null;
+  /**
+   * ONE proof the batch door verified for a set of approvals, when it covers
+   * THIS one (`setProofCovers`, decision d3bf0b7b). Only `batchApprove`
+   * passes it.
+   */
+  presenceSet?: ApprovalSetProof | null;
   /** Which door approves, for the presence audit. */
   door?: string;
   /**
@@ -673,6 +686,7 @@ export async function applyProposalApproval(args: {
       proof: args.presence,
       door: args.door ?? "applyProposalApproval",
       ...(args.setsActionMode ? { setsActionMode: true } : {}),
+      ...(args.presenceSet ? { setProof: args.presenceSet } : {}),
     });
   }
 
@@ -877,11 +891,20 @@ export function assertProposalMayBeApproved(proposal: {
 }): void {
   const status = proposal.status as ProposalStatus | null | undefined;
   if (!status || canTransitionProposal(status, ProposalStatus.APPROVED)) return;
+  throw alreadyDecidedApprovalError(status);
+}
+
+/**
+ * THE refusal of approving a request someone already decided (CONFLICT): the
+ * status door's (`assertProposalMayBeApproved`) and an in-place approval's
+ * (`proposals.approve` `requireUndecided`), one sentence.
+ */
+export function alreadyDecidedApprovalError(status: string): TRPCError {
   const reopen =
     status === ProposalStatus.REJECTED || status === ProposalStatus.REVERTED
       ? " Reopen it first."
       : "";
-  throw new TRPCError({
+  return new TRPCError({
     code: "CONFLICT",
     message: `This proposal was already decided (${resolveStatusLabel(status)}), so it cannot be approved.${reopen}`,
   });

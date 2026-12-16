@@ -2379,13 +2379,15 @@ async function evaluatePermission(
         // Refused by the agent's own LIMIT (rung 1): recorded like a key's
         // grant refusal, so it files the key's ONE request and its owner sees
         // it, and its Allow widens the limit too (ticket 3b7d2b, runs that
-        // could not run 21c5b6 / 2d35c3). Best-effort, never awaited.
-        if (gov.missingPermission) {
+        // could not run 21c5b6 / 2d35c3). Awaited (it never rejects): a run's
+        // turn end reads this record to fail the run, so it must land before
+        // the refused call answers. A dry run records nothing.
+        if (gov.missingPermission && !dryRun) {
           const missingPermission = gov.missingPermission;
           // An app's key: recorded, no request (an app's access is changed
           // on its page), as at the grant rung.
           const app = !!getRequestGrant()?.clientId;
-          void import("../services/access-requests/refusals.js")
+          await import("../services/access-requests/refusals.js")
             .then(({ noteAccessRefusal }) =>
               noteAccessRefusal({
                 // The calling key, read inside (`getRequestApiKeyId`).
@@ -3563,6 +3565,23 @@ function sessionFilingSummary(data: Record<string, unknown>): string {
 }
 
 /**
+ * " as <label>" for a proposal whose hand names a role (`handedRole`, the
+ * hand-role door's `{slug, label}`); "" when it names none.
+ */
+function handedRoleClause(data: Record<string, unknown>): string {
+  const role = data.handedRole;
+  if (!role || typeof role !== "object") return "";
+  const { label, slug } = role as Record<string, unknown>;
+  const name =
+    typeof label === "string" && label.trim()
+      ? label.trim()
+      : typeof slug === "string" && slug.trim()
+        ? slug.trim()
+        : null;
+  return name ? ` as ${name}` : "";
+}
+
+/**
  * Build a short human-readable summary of what's being proposed.
  * Example: `Create task "Design new onboarding flow"`
  *          `Delete entity ent_abc`
@@ -3680,9 +3699,11 @@ export function buildProposalSummary(
         ? `Take ${agent} off ${noun} "${name}"`
         : `Take ${agent} off a ${noun}`;
     }
+    // The role it wears for this work travels with the hand (`handedRole`).
+    const as = handedRoleClause(data);
     return name
-      ? `Hand ${noun} "${name}" to ${agent}`
-      : `Hand a ${noun} to ${agent}`;
+      ? `Hand ${noun} "${name}" to ${agent}${as}`
+      : `Hand a ${noun} to ${agent}${as}`;
   }
   // WHO IS ON A GOAL (W3) — the goal hand-off (`track/assign_agent`) and an
   // agent's participant change under `track/update`: names the goal, who, and
@@ -3715,7 +3736,11 @@ export function buildProposalSummary(
         ? data.targetName
         : undefined);
     if (goal) {
-      return `Start ${resolveObjectNoun("session").toLowerCase()} "${goal}"`;
+      // A start that hands its agents a role says it (`handedRole`).
+      const as = handedRoleClause(data);
+      return `Start ${resolveObjectNoun("session").toLowerCase()} "${goal}"${
+        as ? `, its agents handed${as}` : ""
+      }`;
     }
   }
 

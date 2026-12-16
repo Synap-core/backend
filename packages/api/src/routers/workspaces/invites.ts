@@ -21,6 +21,7 @@ import {
   or,
   gt,
   ne,
+  isNull,
   workspaces,
   workspaceMembers,
   invites,
@@ -40,18 +41,23 @@ import {
   hasActivePodAccess,
   apiKeys,
   projects,
+  readPodManagedMark,
+  getWorkspaceMembership,
 } from "@synap/database";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import { TRPCError } from "@trpc/server";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import {
   assertMayManageMember,
+  assertPodOwnerForPodAdminSpace,
+  getPodAdminRole,
   isPodAdmin,
   materializePodAdminsIntoWorkspace,
   mayActOnMember,
 } from "../../utils/workspace-role.js";
+import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
-import { acceptInviteFor } from "./accept-invite-for.js";
+import { acceptInviteFor, isOwnershipInvite } from "./accept-invite-for.js";
 import { assertAnchorAdmin } from "../../services/sharing/anchor-admin.js";
 import { readPersonInviteSubject } from "../../services/sharing/share-service.js";
 import {
@@ -83,11 +89,104 @@ import {
  */
 const INVITE_LIST_COLUMNS = { token: false, tokenDigest: false } as const;
 
+/**
+ * Ask the CP to email an invite and record it there; KEEP the email's answer:
+ * the inviter must learn when the email did not go (a refusal is not "sent").
+ * A pod with no Control Plane sends nothing: the link must be copied.
+ */
+async function deliverInvite(args: {
+  type: "workspace" | "pod";
+  email: string;
+  role: string;
+  token: string;
+  workspaceId: string | null;
+  workspaceName: string | null;
+  invitedBy: string;
+  expiresAt: Date;
+}): Promise<CpInviteEmailResult> {
+  // The one body builder (`emailInvite`), shared with the share door's
+  // person invite: never a refusal read as "sent".
+  const email = await emailInvite({
+    type: args.type,
+    email: args.email,
+    role: args.role,
+    inviteToken: args.token,
+    inviterUserId: args.invitedBy,
+    workspaceName: args.workspaceName,
+  });
+
+  void notifyCpInviteSync({
+    type: args.type,
+    inviteToken: args.token,
+    email: args.email,
+    role: args.role,
+    workspaceId: args.workspaceId,
+    workspaceName: args.workspaceName,
+    invitedByUserId: args.invitedBy,
+    expiresAt: args.expiresAt,
+  });
+  return email;
+}
+
+/**
+ * Materialize the pod's admins into every live pod-visible space
+ * (`materializePodAdminsIntoWorkspace`, idempotent and owner-first), so a newly
+ * made pod admin's write reaches the shared spaces. Best-effort: a failure
+ * grants LESS, never more (the 0217 backfill / next trigger reconciles).
+ */
+async function materializePodAdminsIntoPodVisibleSpaces(
+  context: Record<string, unknown>
+): Promise<void> {
+  try {
+    // JUSTIFIED KEEP of the bare pod-visible literal (Sites W2): this is
+    // not a caller-scoped READ, it enumerates EVERY pod-visible workspace
+    // to materialize pod admins into it, after the caller was already
+    // proven allowed to change pod admins. No floor applies.
+    const podVisible = await db.query.workspaces.findMany({
+      where: drizzleSql`${workspaces.settings}->>'workspaceVisibility' IN ('pod_visible', 'pod_joinable')`,
+      columns: { id: true, archivedAt: true },
+    });
+    for (const w of podVisible) {
+      if (w.archivedAt != null) continue;
+      await materializePodAdminsIntoWorkspace(w.id);
+    }
+  } catch (err) {
+    logger.warn(
+      { err, ...context },
+      "Failed to materialize pod admins into pod-visible workspaces (non-fatal)"
+    );
+  }
+}
+
+/** The live ownership invite ("Change the owner"), or undefined. */
+async function findPendingOwnershipInvite() {
+  return db.query.invites.findFirst({
+    where: and(
+      eq(invites.type, "pod"),
+      eq(invites.role, "owner"),
+      gt(invites.expiresAt, new Date())
+    ),
+    columns: INVITE_LIST_COLUMNS,
+    orderBy: [desc(invites.createdAt)],
+  });
+}
+
 /** Who may revoke an invite, or mint a new link for it: one rule for both. */
 async function assertCanManageInvite(
   invite: typeof invites.$inferSelect,
   userId: string
 ): Promise<void> {
+  if (isOwnershipInvite(invite)) {
+    // "Change the owner" is the owner's alone: an admin neither cancels nor
+    // re-sends it (founder, 15 Dec 2026).
+    if ((await getPodAdminRole(userId)) !== "owner") {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Only the pod's owner can manage a change of owner.",
+      });
+    }
+    return;
+  }
   if (invite.type === "project") {
     // A person invite is the share door's: whoever administers its anchor
     // (the people who may share into it, `assertAnchorAdmin`).
@@ -163,6 +262,27 @@ export const inviteProcedures = {
           proposalId: perm.proposalId,
           message: "Member addition requires approval.",
         };
+      }
+
+      // The pod-admin space: only its owner adds anyone there, and never a
+      // second owner (ownership moves only with `changeOwner`; 0528 refuses
+      // the row anyway).
+      await assertPodOwnerForPodAdminSpace({
+        actorId: ctx.userId,
+        workspaceId: input.workspaceId,
+      });
+      if (input.role === "owner") {
+        const ws = await db.query.workspaces.findFirst({
+          where: eq(workspaces.id, input.workspaceId),
+          columns: { systemSlug: true },
+        });
+        if (ws?.systemSlug === POD_ADMIN_SYSTEM_SLUG) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message:
+              "A pod has one owner. Use Change the owner to hand the pod over.",
+          });
+        }
       }
 
       // 2. Direct DB operation
@@ -320,6 +440,12 @@ export const inviteProcedures = {
         targetUserId: input.userId,
         newRole: null,
       });
+      // In the pod-admin space, removing a member removes a pod admin: the
+      // owner's call alone.
+      await assertPodOwnerForPodAdminSpace({
+        actorId: ctx.userId,
+        workspaceId: input.workspaceId,
+      });
 
       // 2. Direct DB operation
       const dbConn = await getDb();
@@ -449,6 +575,12 @@ export const inviteProcedures = {
         targetUserId: input.userId,
         newRole: input.role,
       });
+      // A role in the pod-admin space grants or removes pod admin: the
+      // owner's call alone (admins keep their rights in every other space).
+      await assertPodOwnerForPodAdminSpace({
+        actorId: ctx.userId,
+        workspaceId: input.workspaceId,
+      });
 
       // 2. Direct DB operation
       const dbConn = await getDb();
@@ -492,30 +624,15 @@ export const inviteProcedures = {
       // role; best-effort/non-fatal (fail-closed: a failure grants LESS, never
       // more — the 0217 backfill / next trigger reconciles).
       if (input.role === "admin") {
-        try {
-          const ws = await db.query.workspaces.findFirst({
-            where: eq(workspaces.id, input.workspaceId),
-            columns: { systemSlug: true },
+        const ws = await db.query.workspaces.findFirst({
+          where: eq(workspaces.id, input.workspaceId),
+          columns: { systemSlug: true },
+        });
+        if (ws?.systemSlug === POD_ADMIN_SYSTEM_SLUG) {
+          await materializePodAdminsIntoPodVisibleSpaces({
+            workspaceId: input.workspaceId,
+            userId: input.userId,
           });
-          if (ws?.systemSlug === "pod-admin") {
-            // JUSTIFIED KEEP of the bare pod-visible literal (Sites W2): this is
-            // not a caller-scoped READ, it enumerates EVERY pod-visible
-            // workspace to materialize pod admins into it, after the caller
-            // was already proven a pod-admin member. No floor applies.
-            const podVisible = await db.query.workspaces.findMany({
-              where: drizzleSql`${workspaces.settings}->>'workspaceVisibility' IN ('pod_visible', 'pod_joinable')`,
-              columns: { id: true, archivedAt: true },
-            });
-            for (const w of podVisible) {
-              if (w.archivedAt != null) continue;
-              await materializePodAdminsIntoWorkspace(w.id);
-            }
-          }
-        } catch (err) {
-          logger.warn(
-            { err, workspaceId: input.workspaceId, userId: input.userId },
-            "Failed to materialize newly-promoted pod admin into pod-visible workspaces (non-fatal)"
-          );
         }
       }
 
@@ -560,6 +677,13 @@ export const inviteProcedures = {
             message: "Only owners/admins can invite",
           });
         }
+        // An invite into the pod-admin space makes a pod admin once
+        // accepted: the owner's call alone, as `addMember` (founder,
+        // 15 Dec 2026).
+        await assertPodOwnerForPodAdminSpace({
+          actorId: ctx.userId,
+          workspaceId: input.workspaceId,
+        });
       } else {
         // Pod invite — a POD owner or admin only. Owning an ordinary space
         // is not enough: any signed-in person can create one, and a pod invite
@@ -605,25 +729,14 @@ export const inviteProcedures = {
         workspaceNameForSync = ws?.name ?? "Synap Workspace";
       }
 
-      // Ask the CP to email the invite and KEEP its answer: the inviter must
-      // learn when the email did not go (a refusal is not "sent").
-      const email: CpInviteEmailResult = await emailInvite({
+      const email = await deliverInvite({
         type: input.type,
         email: input.email,
         role: input.role,
-        inviteToken: invite.token,
-        inviterUserId: ctx.userId,
-        workspaceName: workspaceNameForSync,
-      });
-
-      void notifyCpInviteSync({
-        type: input.type,
-        inviteToken: invite.token,
-        email: input.email,
-        role: input.role,
+        token: invite.token,
         workspaceId: input.type === "workspace" ? input.workspaceId : null,
         workspaceName: workspaceNameForSync,
-        invitedByUserId: ctx.userId,
+        invitedBy: ctx.userId,
         expiresAt: invite.expiresAt,
       });
 
@@ -844,6 +957,238 @@ export const inviteProcedures = {
         data: { type: invite.type, change: "link_regenerated" },
       });
       return { id: renewed.id, token, expiresAt: renewed.expiresAt };
+    }),
+
+  /**
+   * "Change the owner" (founder, 15 Dec 2026): the pod's OWNER names the
+   * person who will own the pod. It makes an ownership invite (a pod invite
+   * whose role is `owner`, `isOwnershipInvite`) and emails it like any
+   * invite; the owner can cancel it (`revokeInvite`) or copy a new link
+   * (`regenerateInvite`) until it is accepted. Nothing moves now: the
+   * invitee's own acceptance hands the pod over (`acceptInviteFor` →
+   * `handOverPodOwnership`), and the owner stays as an admin. One at a time.
+   */
+  changeOwner: credentialProcedure
+    .input(z.object({ email: z.string().email() }))
+    .mutation(async ({ input, ctx }) => {
+      if ((await getPodAdminRole(ctx.userId)) !== "owner") {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Only the pod's owner can change the owner.",
+        });
+      }
+      const email = input.email.trim().toLowerCase();
+      const me = await db.query.users.findFirst({
+        where: eq(users.id, ctx.userId),
+        columns: { email: true },
+      });
+      if (me?.email?.toLowerCase() === email) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "You already own this pod.",
+        });
+      }
+      if (await findPendingOwnershipInvite()) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "A change of owner is already waiting. Cancel it before you start another.",
+        });
+      }
+
+      const token = newInviteToken();
+      const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
+      const [invite] = await db
+        .insert(invites)
+        .values({
+          type: "pod",
+          workspaceId: null,
+          email,
+          role: "owner",
+          ...inviteTokenColumns(token),
+          invitedBy: ctx.userId,
+          expiresAt,
+        })
+        .returning();
+
+      const sent = await deliverInvite({
+        type: "pod",
+        email,
+        role: "owner",
+        token,
+        workspaceId: null,
+        workspaceName: null,
+        invitedBy: ctx.userId,
+        expiresAt: invite.expiresAt,
+      });
+
+      auditLog({
+        subjectType: "invite",
+        action: "create",
+        phase: "completed",
+        subjectId: invite.id,
+        userId: ctx.userId,
+        data: { type: "pod", role: "owner", change: "ownership_offered" },
+      });
+
+      return {
+        id: invite.id,
+        // Shown once (decision B2): the owner copies it when no email went.
+        token,
+        expiresAt: invite.expiresAt,
+        emailSent: sent.sent,
+        emailError: sent.sent ? null : sent.reason,
+      };
+    }),
+
+  /**
+   * Where "Change the owner" stands, for People: the waiting ownership invite
+   * (never its link) and the pod's managed mark (who handed it over, since
+   * when). A pod admin's read; `isOwner` says whether the caller may act.
+   */
+  ownerChange: protectedProcedure.query(async ({ ctx }) => {
+    const role = await getPodAdminRole(ctx.userId);
+    if (role === null) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Only pod owners and admins can see this.",
+      });
+    }
+    const pending = await findPendingOwnershipInvite();
+    const mark = await readPodManagedMark(db);
+    const manager = mark
+      ? await db.query.users.findFirst({
+          where: eq(users.id, mark.userId),
+          columns: { name: true, email: true },
+        })
+      : undefined;
+    return {
+      isOwner: role === "owner",
+      pending: pending
+        ? {
+            id: pending.id,
+            email: pending.email,
+            expiresAt: pending.expiresAt,
+            createdAt: pending.createdAt,
+          }
+        : null,
+      managedBy: mark
+        ? {
+            userId: mark.userId,
+            name: manager?.name ?? null,
+            email: manager?.email ?? null,
+            since: mark.since,
+          }
+        : null,
+    };
+  }),
+
+  /**
+   * "Make admin" / "Remove admin" (founder, 15 Dec 2026): only the pod's
+   * OWNER grants or removes pod admin, the `admin` role of the pod-admin
+   * space. A new admin must already be a person on the pod; they are then
+   * materialized into every pod-visible space. Removing takes their
+   * pod-admin membership away (the admin rows a materialization gave them in
+   * pod-visible spaces stay: they cannot be told apart from a space's own
+   * grant).
+   */
+  setPodAdmin: credentialProcedure
+    .input(z.object({ userId: z.string().min(1), admin: z.boolean() }))
+    .mutation(async ({ input, ctx }) => {
+      if ((await getPodAdminRole(ctx.userId)) !== "owner") {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Only the pod's owner can make or remove a pod admin.",
+        });
+      }
+      if (input.userId === ctx.userId) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "You own this pod. To step down, use Change the owner.",
+        });
+      }
+      const podAdminWs = await db.query.workspaces.findFirst({
+        where: and(
+          eq(workspaces.systemSlug, POD_ADMIN_SYSTEM_SLUG),
+          isNull(workspaces.archivedAt)
+        ),
+        columns: { id: true },
+      });
+      if (!podAdminWs) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: "This pod has no pod-admin space.",
+        });
+      }
+      const target = await db.query.users.findFirst({
+        where: eq(users.id, input.userId),
+        columns: { id: true, userType: true },
+      });
+      if (!target || target.userType !== "human") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Only a person on this pod can be a pod admin.",
+        });
+      }
+      const current = await getWorkspaceMembership(
+        db,
+        podAdminWs.id,
+        input.userId
+      );
+
+      const dbConn = await getDb();
+      const memberRepo = new WorkspaceMemberRepository(dbConn, eventRepository);
+      if (input.admin) {
+        if (!hasActivePodAccess(await readPodUserAccess(input.userId, db))) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Invite this person to the pod first.",
+          });
+        }
+        if (current?.role === "admin") return { status: "unchanged" as const };
+        if (current) {
+          await memberRepo.updateRole(
+            {
+              workspaceId: podAdminWs.id,
+              userId: input.userId,
+              newRole: "admin" as "owner" | "editor" | "viewer",
+            },
+            ctx.userId
+          );
+        } else {
+          await memberRepo.add(
+            {
+              workspaceId: podAdminWs.id,
+              userId: input.userId,
+              role: "admin" as "owner" | "editor" | "viewer",
+            },
+            ctx.userId
+          );
+        }
+        await materializePodAdminsIntoPodVisibleSpaces({
+          userId: input.userId,
+        });
+      } else {
+        if (current?.role !== "admin") return { status: "unchanged" as const };
+        await memberRepo.remove(
+          { workspaceId: podAdminWs.id, userId: input.userId },
+          ctx.userId
+        );
+      }
+
+      auditLog({
+        subjectType: "workspaceMember",
+        action: "updateRole",
+        phase: "completed",
+        subjectId: `${podAdminWs.id}-${input.userId}`,
+        userId: ctx.userId,
+        workspaceId: podAdminWs.id,
+        data: {
+          targetUserId: input.userId,
+          change: input.admin ? "pod_admin_granted" : "pod_admin_removed",
+        },
+      });
+      return { status: "updated" as const };
     }),
 
   /**
@@ -1086,6 +1431,20 @@ export const inviteProcedures = {
           columns: { workspaceId: true, role: true },
         }),
       ]);
+
+      // Removing a pod admin from the pod removes their admin: the owner's
+      // call alone (founder, 15 Dec 2026). The owner is protected below
+      // (nobody outranks them, and the last owner stays).
+      const [targetPodRole, myPodRole] = await Promise.all([
+        getPodAdminRole(input.userId),
+        getPodAdminRole(ctx.userId),
+      ]);
+      if (targetPodRole !== null && myPodRole !== "owner") {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Only the pod's owner can remove a pod admin.",
+        });
+      }
 
       const myRoleByWs = new Map(
         myMemberships.map((m) => [m.workspaceId, m.role])

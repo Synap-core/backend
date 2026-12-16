@@ -113,10 +113,25 @@ import {
 // DERIVED from it (below), never hand-copied.
 import {
   ASK_LIMITS,
+  ASK_SUBJECT_KEY_MAX_CHARS,
+  ASK_SUBJECT_KEY_PATTERN,
   ASK_URGENCIES,
   RELAY_SURFACE_MAX_CHARS,
 } from "@synap-core/types/ask";
+
+/**
+ * A question's `subjectKey` on the MCP wire: the SAME bound and format the
+ * slot wire parses (`AskSubjectKeySchema`), stated, so a model is told what
+ * the door accepts. No description on the wire (token budget ratchet): what
+ * the key is for is taught on demand in `system/synap/asks`.
+ */
+const ASK_SUBJECT_KEY_WIRE = z
+  .string()
+  .max(ASK_SUBJECT_KEY_MAX_CHARS)
+  .regex(new RegExp(ASK_SUBJECT_KEY_PATTERN))
+  .optional();
 import { RELAY_DISPOSITIONS } from "../../../services/focus-sessions/session-answer.js";
+import { TIMELINE_PRESETS } from "../handlers/timeline-window.js";
 
 import { automationDataContractSchema } from "../../automations.js";
 import { playbookStageSchema } from "../../../schemas/playbook-stage.js";
@@ -615,6 +630,7 @@ const SESSION_OUTCOMES_INPUT = z
         .describe(
           "Only with owner='human', and expected then: ONE line saying what MOVES when the person answers — the next step, session or PR that waits on the answer ('the EU launch deploy', 'session Pricing page starts'). A hand-over without it lands with 'The agent goes on with this work' and a warning."
         ),
+      subjectKey: ASK_SUBJECT_KEY_WIRE,
       ref: z
         .xor([
           z.strictObject({
@@ -1059,7 +1075,7 @@ export function toolDefinitions() {
       group: "read",
       access: fence.SEAMED,
       narrow:
-        "Read the body in slices: pass `limit` (characters) and `offset` (the previous `nextOffset`).",
+        "Read the body in slices: pass `limit` (characters) and `offset` (the previous `slice.nextOffset`).",
       teaches: ["document.read", "get_document"],
       annotations: {
         title: "Get document",
@@ -1076,8 +1092,16 @@ export function toolDefinitions() {
           .describe(
             "raw (default) = the stored markdown, embeds as directives (what you edit). readable = embeds replaced by their fallback text (what you quote or summarise)."
           ),
-        limit: z.number().optional().describe("Max content chars (slice)"),
-        offset: z.number().optional().describe("Chars to skip (nextOffset)"),
+        limit: z
+          .number()
+          .optional()
+          .describe(
+            "Max content chars (slice). One reply carries about 12k at most: a larger limit returns fewer, and `slice.nextOffset` always points at the first character not returned."
+          ),
+        offset: z
+          .number()
+          .optional()
+          .describe("Chars to skip (the previous `slice.nextOffset`)"),
       }),
     }),
     defineTool({
@@ -1910,7 +1934,7 @@ export function toolDefinitions() {
           .array(z.unknown())
           .optional()
           .describe(
-            'An html page\'s declared reads: [{op, params?}] of window.synap.query; "*" = any. Others are refused.'
+            'An html page\'s declared reads: [{op, params?}] of window.synap.query. `op` must be a frame read op by name (never "*"); in `params`, a value of "*" means any value of that param. Anything else is refused.'
           ),
         reasoning: z
           .string()
@@ -2824,6 +2848,18 @@ export function toolDefinitions() {
               )
           )
         ),
+        role: groupedInput(
+          "sessions",
+          launchInput(
+            "launch",
+            z
+              .string()
+              .optional()
+              .describe(
+                "With agentIds or handToAgentId: the role (personality slug) they wear for this work."
+              )
+          )
+        ),
         templateId: launchInput(
           "launch",
           z
@@ -3164,8 +3200,15 @@ export function toolDefinitions() {
             .string()
             .optional()
             .describe(
-              "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent — re-attaching an agent already on the session writes nothing. Another agent is refused when it cannot take the person's work (paused, not theirs, or its program or computer does not take this kind of work: code or a playbook run)."
+              "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent: re-adding an agent already on it writes nothing, unless `role` differs: it is re-handed (hand time moves). Another agent is refused when it cannot take the person's work (paused, not theirs, or its program or computer does not take this kind of work: code or a playbook run)."
             )
+        ),
+        role: groupedInput(
+          "sessions",
+          z
+            .string()
+            .optional()
+            .describe("With addAgentId: the role (personality slug) it wears.")
         ),
         removeAgentId: groupedInput(
           "sessions",
@@ -3701,6 +3744,7 @@ export function toolDefinitions() {
           .describe(
             "ONE line: what moves once they answer ('the EU launch deploy')."
           ),
+        subjectKey: ASK_SUBJECT_KEY_WIRE,
         blockedReason: z
           .enum(BLOCKED_REASONS)
           .optional()
@@ -4181,14 +4225,23 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "What happened to a goal, a session or a pull request, newest first — read-only. Name exactly ONE: `goalId` (its history: step moves, checks, sessions, decisions, status moves), `sessionId` (its start, its status moves with their `hold`, the dev facts of its PRs and devbox jobs: pr_opened / pr_merged / pr_closed, checks_finished; its decisions and asks; its chain: stage_moved, child_started, runner_seen, room_post (one line, never the body: open the room at refs.messageId)) or `pr` (`owner/name#n` or its url: its PR facts and CI runs). Each event: `id`, `kind`, `at` (when it HAPPENED), `recordedAt` only when the pod recorded it a second or more later (a backdated move, a late webhook), `actor` (named by the pod) and `refs` (doors: sessionId, proposalId, url, messageId, channelId, runnerId). `truncated` = older events exist.",
+        "What happened, newest first — read-only. A RANGE: `from` (ISO, or YYYY-MM-DD in the person's zone) and `to` (default now; a day counts whole), or a `preset`; narrow it to a space (`workspaceId`), a session, `types` or things (`subjectIds`). Range limits scale with scope: a refusal says how to narrow. Page with `nextCursor` as `cursor`. WITHOUT a range, name ONE of `goalId`, `sessionId`, `pr` (`owner/name#n` or url): its history (moves, decisions, asks, PR and CI facts). Items: `id`, `at`, `type`/`kind`, `actor`, `refs`; `truncated` = more. How: `load_skill` `system/synap/lenses`.",
       input: z.object({
-        goalId: z.string().optional().describe("A goal (track) id."),
-        sessionId: z.string().optional().describe("A focus session id."),
-        pr: z
-          .string()
+        goalId: z.string().optional(),
+        sessionId: z.string().optional(),
+        pr: z.string().optional(),
+        from: z.string().optional(),
+        to: z.string().optional(),
+        preset: z.enum(TIMELINE_PRESETS).optional(),
+        workspaceId: z.string().optional(),
+        subjectIds: z.array(z.string()).max(50).optional(),
+        subjectTypes: z
+          .array(z.string())
+          .max(20)
           .optional()
-          .describe("A pull request: `owner/name#n` or its GitHub url."),
+          .describe("Default: entity, document."),
+        types: z.array(z.string()).max(20).optional(),
+        cursor: z.string().optional(),
       }),
     }),
     defineTool({
@@ -7291,7 +7344,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Take a proposal out of the review queue so it never lands. YOUR OWN (pending or failed; matched on your agent identity, not the session) is WITHDRAWN, not scored: a write you now know is wrong (a duplicate, a superseded plan, a mistaken read). Another's is REJECTED (the `reason` is recorded and feeds that agent's scorecard) only by this rule, refused otherwise: An agent may reject its own proposals, and another agent's pending one only when its session has ended or its agent has been inactive for 14 days; a person decides every other one. To replace a failed one with a corrected request, file that request with `supersedes` instead. The reply's `status` says which. " +
+        "Take a proposal out of the review queue so it never lands. YOUR OWN (pending or failed; matched on your agent identity, not the session) is WITHDRAWN, not scored: a write you now know is wrong (a duplicate, a superseded plan, a mistaken read). Another's is REJECTED (the `reason` is recorded and feeds that agent's scorecard) only by this rule, refused otherwise: An agent may reject its own proposals, and another agent's pending one only when its agent has been inactive for 14 days; a person decides every other one. To replace a failed one with a corrected request, file that request with `supersedes` instead. The reply's `status` says which. " +
         "There is NO approve tool: approval is the HUMAN step (an agent approving its own write would be self-approving); point the user at the proposal's review link. Rejecting only PREVENTS a change from landing.",
       input: z.object({
         proposalId: z

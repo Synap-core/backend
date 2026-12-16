@@ -140,6 +140,8 @@ const SAMPLE: Required<
     sessionId: "88888888-8888-4888-8888-888888888888",
     key: "stripe-account",
   },
+  parkedAt: "2026-09-02T09:00:00.000Z",
+  foldedInto: { key: "head", at: "2026-09-02T09:00:00.000Z" },
 };
 
 describe("ExpectedOutput server-owned coverage", () => {

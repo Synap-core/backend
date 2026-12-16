@@ -346,7 +346,9 @@ export function proposalLifetimeHours(
  * `lifetimeHours` forces a surface that wants to show the ephemeral countdown
  * to re-derive the lifetime from a table it does not own, which is how a second
  * (and eventually disagreeing) copy of `CLASS_LIFETIME_HOURS` gets written.
- * `lifetimeHours` is `null` for every class that never expires.
+ * `lifetimeHours` is `null` for every class with no class lifetime; a pending
+ * `objectWork` request still ends unanswered after 14 days untouched (the
+ * fate's `endsAt`, `unansweredEndsAt` in `@synap-core/types/proposals/fate`).
  */
 export interface ProposalClassFields {
   class: ProposalClass;

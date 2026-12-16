@@ -62,6 +62,13 @@ export function roleInSentence(role: string): string {
   return nounInSentence(humanizeToken(role));
 }
 
+/**
+ * An ownership invite ("Change the owner"): the pod's ONE rule
+ * (`isOwnershipInvite`, `@synap-core/types/console`), read by the accept door
+ * too, applied to the two fields the preview answers.
+ */
+export { isOwnershipInvite as isOwnershipSubject } from "@synap-core/types/console";
+
 /** "Join "Studio"" / "Join this pod": what the person is being asked to join. */
 export function inviteTitle(subject: InviteSubject): string {
   if (subject.type === "project") {

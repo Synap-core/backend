@@ -83,7 +83,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db: await h.init(),
     getDb: async () => h.init(),
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
 vi.mock("@synap/jobs", async (importOriginal) => ({

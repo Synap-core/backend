@@ -219,6 +219,36 @@ export async function assertMayManageMember(args: {
 }
 
 /**
+ * In the `pod-admin` system space, only the pod's OWNER changes a role or
+ * removes a member (founder, 15 Dec 2026): a role there IS pod admin, so an
+ * admin who could grant or remove it would hand out or take away the pod
+ * itself. Admins keep their rights in every other space. A no-op for any
+ * other space; called by the doors next to `assertMayManageMember`. Throws
+ * FORBIDDEN; a failed read throws.
+ */
+export async function assertPodOwnerForPodAdminSpace(args: {
+  actorId: string;
+  workspaceId: string;
+}): Promise<void> {
+  const ws = await db.query.workspaces.findFirst({
+    where: eq(workspaces.id, args.workspaceId),
+    columns: { systemSlug: true },
+  });
+  if (ws?.systemSlug !== POD_ADMIN_SYSTEM_SLUG) return;
+  const actor = await getWorkspaceMembership(
+    db,
+    args.workspaceId,
+    args.actorId
+  );
+  if (actor?.role !== "owner") {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Only the pod's owner can make or remove a pod admin.",
+    });
+  }
+}
+
+/**
  * May `userId` manage an MCP server row in this scope? Workspace row → owner or
  * admin of that workspace; pod-wide row (`workspaceId` null) → pod admin.
  */

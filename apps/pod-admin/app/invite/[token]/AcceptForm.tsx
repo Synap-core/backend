@@ -61,6 +61,7 @@ import {
   type SharedRecord,
   inviteLine,
   inviteTitle,
+  isOwnershipSubject,
   joinedHeadline,
   type AcceptRefusal,
   type InviteSubject,
@@ -1048,6 +1049,8 @@ function Shell({
 }
 
 function InviteHeader({ preview }: { preview: OpenInvite }) {
+  const t = inviteT();
+  const owning = isOwnershipSubject(preview);
   return (
     <>
       <span
@@ -1058,10 +1061,15 @@ function InviteHeader({ preview }: { preview: OpenInvite }) {
       </span>
       <div className="flex flex-col gap-1.5">
         <h1 className="font-heading text-[20px] font-medium tracking-tight text-foreground">
-          {inviteTitle(preview)}
+          {owning ? t("owner.title") : inviteTitle(preview)}
         </h1>
         <p className="text-[13.5px] leading-relaxed text-foreground/65">
-          {inviteLine(preview)}
+          {owning
+            ? t("owner.line", {
+                inviter: preview.inviterName,
+                where: podApiHost() ?? t("owner.thisPod"),
+              })
+            : inviteLine(preview)}
         </p>
         <InviteExpiry expiresAt={preview.expiresAt} />
       </div>
@@ -1242,7 +1250,9 @@ function DoneBody({
           tabIndex={-1}
           className="font-heading text-[20px] font-medium text-foreground outline-none"
         >
-          {joinedHeadline(subject, host)}
+          {isOwnershipSubject(subject)
+            ? t("owner.joined", { where: host ?? t("owner.thisPod") })
+            : joinedHeadline(subject, host)}
         </h1>
         <p className="text-[13.5px] leading-relaxed text-foreground/65">
           {signInBefore}

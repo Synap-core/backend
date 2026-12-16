@@ -43,6 +43,11 @@ import { PageFallback, PageShell } from "../../components/page-header";
 import { ResourceRowError } from "../../components/resource-row";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { SpaceMap } from "../../../_lib/space-map/space-map";
+import {
+  HappenedHistory,
+  HappenedSection,
+} from "../../../_lib/happened/happened-section";
+import { DEFAULT_HAPPENED_RANGE } from "../../../_lib/happened/happened-model";
 import { SPACE_MAP_CATALOGS } from "../../../_lib/space-map/copy";
 import { parseMapLayer } from "../../../_lib/space-map/layer";
 import {
@@ -66,6 +71,7 @@ import {
 import { settingsIdentity } from "../../../_lib/identity-mark/identity-mark-model";
 import {
   SPACE_TABS,
+  spaceHistoryHref,
   spacePageWidth,
   spaceTabShown,
   spaceReadMissing,
@@ -218,9 +224,20 @@ function WorkspaceDetailInner() {
                 layer={layer}
               />
             </section>
+            <HappenedSection
+              scope={{ workspaceId: ws.id }}
+              showAllHref={(range) =>
+                spaceHistoryHref(ws.id, range, DEFAULT_HAPPENED_RANGE)
+              }
+            />
           </div>
         )
       ),
+    },
+    history: {
+      key: "history",
+      label: t("space.tab.history"),
+      content: body(ws && <HappenedHistory scope={{ workspaceId: ws.id }} />),
     },
     overview: {
       key: "overview",

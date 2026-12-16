@@ -2,6 +2,7 @@ import {
   drizzleSql,
   focusSessions,
   SESSION_HANDED_AT_KEY,
+  SESSION_HANDED_ROLE_KEY,
   SESSION_STARTED_BY_AGENT_KEY,
   SESSION_WORKSPACE_PLACEMENT_KEY,
 } from "@synap/database";
@@ -87,7 +88,9 @@ export const HOLDER_WAKE_META_KEY = "holderWake";
  * would widen an app grant's reach over the session), and when each agent
  * was put on the roster (`SESSION_HANDED_AT_KEY`, `markHandedAtSql` only — a
  * forged time fakes a hand-back to the worker or hides a session nobody runs
- * from the person). A client or
+ * from the person), and the role each was handed in (`SESSION_HANDED_ROLE_KEY`,
+ * written with its hand time only — a forged one dresses the worker in a role
+ * nobody gave it). A client or
  * agent metadata write never carries them
  * ({@link withoutServerOwnedSessionMetadata}).
  */
@@ -110,6 +113,7 @@ export const SERVER_OWNED_SESSION_METADATA_KEYS = [
   "recalled",
   SESSION_STARTED_BY_AGENT_KEY,
   SESSION_HANDED_AT_KEY,
+  SESSION_HANDED_ROLE_KEY,
   SESSION_WORKSPACE_PLACEMENT_KEY,
 ] as const;
 

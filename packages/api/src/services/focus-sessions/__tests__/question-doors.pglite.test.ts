@@ -74,7 +74,7 @@ vi.mock("../notify-needs-you.js", async (importOriginal) => ({
 }));
 vi.mock("../slot-asked-event.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  logSlotsAsked: async () => 0,
+  oweSlotsAsked: async () => [],
 }));
 vi.mock("../block-guidelines.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -590,7 +590,32 @@ describe("the block door (post_message question, tRPC / Hub block)", () => {
     expect(await askWaitsOf(s)).toEqual([
       { until_ref: `proposal:${p}`, state: "waiting" },
     ]);
-    expect(h.notified).toBe(1);
+    // A ROUTINE question on a machine fact is filed PARKED (A4 check 3):
+    // owed, its Wait born, but no card and no push.
+    expect((await slotOf(s)).parkedAt).toBeTruthy();
+    expect(
+      "warnings" in r && r.warnings?.some((w) => /filed parked/.test(w))
+    ).toBe(true);
+    expect(h.notified).toBe(0);
+  });
+
+  it("CONTROL: a commitment on the same fact is not parked: the person is told", async () => {
+    const s = await session();
+    const p = await proposal(s);
+    const before = h.notified;
+    await blockExpectedOutput({
+      sessionId: s,
+      userId: USER,
+      agentUserId: AGENT_ID,
+      expectedLabel: KEY,
+      blockedReason: "decision",
+      why: "The post goes out on your yes.",
+      unblocks: "the March post",
+      ask: { ...CONFIRM, stakes: "commitment", yes: { recommended: true } },
+      resolvesWhen: { moves: `proposal:${p}` },
+    });
+    expect((await slotOf(s)).parkedAt).toBeUndefined();
+    expect(h.notified - before).toBe(1);
   });
 
   it("already happened: NOT ASKED, nothing handed over, no push", async () => {

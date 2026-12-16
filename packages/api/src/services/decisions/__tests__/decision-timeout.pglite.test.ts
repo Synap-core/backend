@@ -4,7 +4,8 @@
  * (`stampDefaultOptionAuthor`, read off the write's `events` row) and the
  * pure plan. Captured, and why: the decision door (`updateDecisionEntity`:
  * its own suites cover it; here it records the call and lands the props it
- * would land) and the notification write (its own suite covers the door).
+ * would land; a test may make it refuse) and the notification write (its
+ * own suite covers the door; a test may hook it).
  *
  * Each case names the WRONG rule it rules out.
  */
@@ -20,6 +21,10 @@ const h = vi.hoisted(() => ({
   },
   created: [] as Array<Record<string, unknown>>,
   updates: [] as Array<{ id: string; properties: Record<string, unknown> }>,
+  /** The door's next answer instead of a write (a refusal, or a fault). */
+  refuse: null as null | Error,
+  /** Runs inside a notice's write (to move the world mid-sweep). */
+  onNotify: null as null | ((input: Record<string, unknown>) => Promise<void>),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -38,17 +43,20 @@ vi.mock("../../../notifications/NotificationService.js", () => ({
   NotificationService: {
     create: async (input: Record<string, unknown>) => {
       h.created.push(input);
+      await h.onNotify?.(input);
       return "n-1";
     },
   },
 }));
 
-vi.mock("../decision-entity-door.js", () => ({
+vi.mock("../decision-entity-door.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   updateDecisionEntity: async (
     _scope: unknown,
     id: string,
     properties: Record<string, unknown>
   ) => {
+    if (h.refuse) throw h.refuse;
     h.updates.push({ id, properties });
     await h.client!.query(
       `update entities set status = $2, status_category = 'done', properties = properties || $3::jsonb where id = $1`,
@@ -61,9 +69,11 @@ import {
   allSchemaTables,
   pgliteTableDdl,
 } from "../../../__tests__/pglite-ddl.js";
+import { evaluateWait, registerWaitEffect } from "@synap/jobs/workers/waits.js";
 import {
   DECIDED_BY_TIMEOUT_NOTIFICATION_TYPE,
   DECISION_OVERDUE_NOTIFICATION_TYPE,
+  decisionTimeoutWaitEffect,
   authorKindOfEvent,
   planDecisionTimeout,
   stampDefaultOptionAuthor,
@@ -136,6 +146,8 @@ beforeAll(async () => {
 beforeEach(async () => {
   h.created.length = 0;
   h.updates.length = 0;
+  h.refuse = null;
+  h.onNotify = null;
   await q(`delete from entities`);
 });
 
@@ -331,5 +343,175 @@ describe("sweepDecisionTimeouts — past answerBy", () => {
     expect(await sweepDecisionTimeouts(NOW)).toBe(0);
     expect(h.updates).toHaveLength(0);
     expect(h.created).toHaveLength(0);
+  });
+});
+
+describe("the timeout on time, through its Wait (W5c)", () => {
+  /** The decision's timeout Waits, oldest first. */
+  const waitsOf = async (id: string) =>
+    (
+      await q<{
+        id: string;
+        until_ref: string;
+        state: string;
+        outcome_code: string | null;
+        then: Record<string, unknown>;
+      }>(
+        `select id, until_ref, state, outcome_code, "then" from waits
+          where origin = 'decision_timeout' and subject_id = $1 order by created_at`,
+        [id]
+      )
+    ).rows;
+  const AFTER = new Date("2026-11-24T09:00:30.000Z");
+  const due = (waitId: string, at = AFTER) =>
+    evaluateWait({ waitId, eventId: null, why: "due" }, at);
+
+  beforeAll(() => {
+    registerWaitEffect("settle_arms", decisionTimeoutWaitEffect);
+  });
+
+  it("the sweep binds a Wait at answerBy; at its minute the person's default applies, once (the sweep after it does nothing more)", async () => {
+    const id = await decision({ answerBy: FUTURE, defaultOption: "bootstrap" });
+    await stampDefaultOptionAuthor(id, await writeEvent(id, null));
+    expect(await sweepDecisionTimeouts(NOW)).toBe(0);
+    expect(h.updates.filter((u) => u.id === id)).toHaveLength(0);
+    const [wait] = await waitsOf(id);
+    expect(wait).toMatchObject({
+      until_ref: `date:${FUTURE}`,
+      state: "waiting",
+      then: { kind: "settle_arms" },
+    });
+    // A second sweep binds nothing more.
+    await sweepDecisionTimeouts(NOW);
+    expect(await waitsOf(id)).toHaveLength(1);
+
+    expect(await due(wait!.id, new Date("2026-11-24T08:59:00.000Z"))).toBe(
+      "waiting"
+    );
+    expect(await due(wait!.id)).toBe("fired");
+    expect(await statusOf(id)).toBe("accepted");
+    expect(h.updates.filter((u) => u.id === id)).toHaveLength(1);
+    expect(
+      h.created.filter(
+        (n) =>
+          n.sourceId === id && n.type === DECIDED_BY_TIMEOUT_NOTIFICATION_TYPE
+      )
+    ).toHaveLength(1);
+    await sweepDecisionTimeouts(AFTER);
+    expect(h.updates.filter((u) => u.id === id)).toHaveLength(1);
+  });
+
+  it("an agent's default only reminds through the Wait, once per due date (the sweep after it reminds nothing more)", async () => {
+    const id = await decision({ answerBy: FUTURE, defaultOption: "raise" });
+    await stampDefaultOptionAuthor(id, await writeEvent(id, AGENT));
+    await sweepDecisionTimeouts(NOW);
+    const [wait] = await waitsOf(id);
+    expect(await due(wait!.id)).toBe("fired");
+    expect(await statusOf(id)).toBe("proposed");
+    expect(h.updates.filter((u) => u.id === id)).toHaveLength(0);
+    const overdue = () =>
+      h.created.filter(
+        (n) =>
+          n.sourceId === id && n.type === DECISION_OVERDUE_NOTIFICATION_TYPE
+      );
+    expect(overdue()).toHaveLength(1);
+    await sweepDecisionTimeouts(AFTER);
+    expect(overdue()).toHaveLength(1);
+  });
+
+  it("the sweep and the Wait on one due date at once: the person's default applies once", async () => {
+    const id = await decision({ answerBy: FUTURE, defaultOption: "bootstrap" });
+    await stampDefaultOptionAuthor(id, await writeEvent(id, null));
+    await sweepDecisionTimeouts(NOW);
+    const [wait] = await waitsOf(id);
+    await Promise.all([sweepDecisionTimeouts(AFTER), due(wait!.id)]);
+    expect(h.updates.filter((u) => u.id === id)).toHaveLength(1);
+  });
+
+  it("its date moved later: the old Wait ends superseded (answer_by_moved), nothing is decided", async () => {
+    const id = await decision({ answerBy: FUTURE, defaultOption: "bootstrap" });
+    await stampDefaultOptionAuthor(id, await writeEvent(id, null));
+    await sweepDecisionTimeouts(NOW);
+    const [wait] = await waitsOf(id);
+    await q(
+      `update entities set properties = properties || '{"answerBy":"2026-11-30T09:00:00.000Z"}'::jsonb where id = $1`,
+      [id]
+    );
+    expect(await due(wait!.id)).toBe("superseded");
+    expect((await waitsOf(id))[0]).toMatchObject({
+      state: "superseded",
+      outcome_code: "answer_by_moved",
+    });
+    expect(await statusOf(id)).toBe("proposed");
+  });
+  it("the Wait fires after the sweep read its batch, before the loop reaches it: the sweep does not decide it again (review of #2003)", async () => {
+    // A (an agent's default: reminds) comes first in the batch; its notice
+    // fires B's Wait, so B is decided while the sweep still holds B's row
+    // as `proposed`. B's Wait has ended: no claim finds it.
+    const a = await decision({
+      answerBy: "2026-11-24T08:00:00.000Z",
+      defaultOption: "raise",
+    });
+    await stampDefaultOptionAuthor(a, await writeEvent(a, AGENT));
+    const b = await decision({ answerBy: FUTURE, defaultOption: "bootstrap" });
+    await stampDefaultOptionAuthor(b, await writeEvent(b, null));
+    await sweepDecisionTimeouts(NOW);
+    const [waitB] = await waitsOf(b);
+    let fired: string | null = null;
+    h.onNotify = async (n) => {
+      if (n.sourceId !== a || fired) return;
+      fired = await due(waitB!.id);
+    };
+
+    await sweepDecisionTimeouts(AFTER);
+    expect(fired).toBe("fired");
+    expect(await statusOf(b)).toBe("accepted");
+    // ONE decision write, ONE notice, for B.
+    expect(h.updates.filter((u) => u.id === b)).toHaveLength(1);
+    expect(
+      h.created.filter(
+        (n) =>
+          n.sourceId === b && n.type === DECIDED_BY_TIMEOUT_NOTIFICATION_TYPE
+      )
+    ).toHaveLength(1);
+  });
+
+  it("the sweep settles in the Wait's place: the Wait ends fired, never left open", async () => {
+    const id = await decision({ answerBy: FUTURE, defaultOption: "bootstrap" });
+    await stampDefaultOptionAuthor(id, await writeEvent(id, null));
+    await sweepDecisionTimeouts(NOW);
+    expect(await sweepDecisionTimeouts(AFTER)).toBe(1);
+    expect(await statusOf(id)).toBe("accepted");
+    expect((await waitsOf(id))[0]).toMatchObject({
+      state: "fired",
+      outcome_code: "met",
+    });
+  });
+
+  it("the door refuses for good: the Wait ends superseded `refused` (never retried forever); a transient fault leaves it waiting", async () => {
+    const { TRPCError } = await import("@trpc/server");
+    const id = await decision({ answerBy: FUTURE, defaultOption: "bootstrap" });
+    await stampDefaultOptionAuthor(id, await writeEvent(id, null));
+    await sweepDecisionTimeouts(NOW);
+    const [wait] = await waitsOf(id);
+
+    // A fault: thrown, the Wait stays waiting (judged again).
+    h.refuse = new Error("connection terminated unexpectedly");
+    await expect(due(wait!.id)).rejects.toThrow(/connection terminated/);
+    expect((await waitsOf(id))[0]!.state).toBe("waiting");
+
+    // A refusal: an ANSWER, the Wait ends.
+    h.refuse = new TRPCError({ code: "FORBIDDEN", message: "no access" });
+    expect(await due(wait!.id, new Date("2026-11-24T09:10:00.000Z"))).toBe(
+      "superseded"
+    );
+    expect((await waitsOf(id))[0]).toMatchObject({
+      state: "superseded",
+      outcome_code: "refused",
+    });
+    expect(await statusOf(id)).toBe("proposed");
+    expect(h.updates.filter((u) => u.id === id)).toHaveLength(0);
+    // Not decided: its timeout record was given back.
+    expect((await systemOf(id)).decidedByTimeout).toBeUndefined();
   });
 });

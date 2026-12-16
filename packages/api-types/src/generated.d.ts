@@ -994,9 +994,12 @@ export type Ask = z.infer<typeof AskSchema>;
  *   `dies_with_session` — a session-bound draft: retired when its session ends.
  *   `review_later`     — objectWork untouched for 7 days: out of the headline
  *                        count, kept in the Review later pile `since` then,
- *                        until it ends unanswered
+ *                        until it ends unanswered at `endsAt`
  *                        ({@link UNANSWERED_REQUEST_ENDS_AFTER_DAYS}).
- *   `until_decided`    — waits for a decision, with no deadline.
+ *   `until_decided`    — waits for a decision; `endsAt` when it ends
+ *                        unanswered then ({@link unansweredEndsAt}), absent
+ *                        when it waits with no deadline (a gate, a request
+ *                        something waits on, an access question).
  */
 export type ProposalFate = {
 	expiresAt: string;
@@ -1005,8 +1008,10 @@ export type ProposalFate = {
 } | {
 	kind: "dies_with_session";
 } | {
+	endsAt?: string;
 	kind: "until_decided";
 } | {
+	endsAt?: string;
 	kind: "review_later";
 	since: string;
 };
@@ -1205,7 +1210,8 @@ declare const TRANSITION_SUBJECT_TYPES: readonly [
 	"focus_session",
 	"playbook_run",
 	"proposal",
-	"slot"
+	"slot",
+	"link"
 ];
 export type TransitionSubjectType = (typeof TRANSITION_SUBJECT_TYPES)[number];
 /**
@@ -7857,6 +7863,7 @@ declare const COMPOSITE_VIEW_TYPES: readonly [
 	"table",
 	"kanban",
 	"gallery",
+	"calendar",
 	"pipeline",
 	"bento"
 ];
@@ -8127,6 +8134,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "propertyDefs.list": readonly [
 		"profileId"
+	];
+	readonly "proposals.get": readonly [
+		"id"
 	];
 	readonly "relations.from": readonly [
 		"sourceIds",
@@ -12582,6 +12592,7 @@ declare const VIEW_FILTER_OPERATORS: readonly [
 	"not_equals",
 	"contains",
 	"not_contains",
+	"starts_with",
 	"in",
 	"not_in",
 	"greater_than",
@@ -14003,6 +14014,25 @@ export interface CompositeCreateViewOp {
 	containerRef?: string;
 	/** Render config overrides, validated by the views door. */
 	config?: Record<string, unknown>;
+	/**
+	 * A SAVED FILTER instead of a fixed set (an import's views, decision
+	 * 99b638b1): stored as `query.filters`, so the list grows with the next
+	 * import. Never together with `entityRefs`.
+	 */
+	filters?: EntityFilter[];
+	/**
+	 * PIN the view to a project (`views.projectId`): a `create_project` ref of
+	 * this batch or an existing project id. A view pinned to a project that did
+	 * not apply (unticked, failed) is not made.
+	 */
+	projectRef?: string;
+	projectId?: string;
+	/**
+	 * The view's stable identity (`views.metadata.importKey`): a view the pod
+	 * already holds under this key in the same space is reused, never made
+	 * twice (a re-import finds the views its first run made).
+	 */
+	stableKey?: string;
 }
 /**
  * ── UI ops (a playbook's UI, 2026-11-09) ────────────────────────────────────
@@ -14180,6 +14210,16 @@ export interface CompositeCreateProjectOp {
 	evidenceEntityIds?: string[];
 	/** Server-stamped — any caller-supplied value is overwritten. */
 	evidence?: PlanProjectEvidence;
+	/**
+	 * An IMPORT's proposed project (a vault folder, decision 99b638b1): per-op
+	 * RESILIENT like the records beside it, never a plan. A reviewer may untick
+	 * it (a `reject` disposition on its `ref`); then, or when it does not
+	 * apply, its members are filed without it and its views are not made. A
+	 * project of the same name that already exists is reused, its subject
+	 * untouched. A batch whose only plan-kind ops are resilient projects is
+	 * not a plan (`isPlanOperation`).
+	 */
+	resilient?: true;
 }
 /**
  * A GOAL in the plan (pathway plan 368179d7, P7). Materialized through THE
@@ -17914,8 +17954,9 @@ export interface ExpectedOutput {
 	clearedBy?: SlotClearedBy;
 	/**
 	 * WHAT the question is about, as `<namespace>:<what>` (≤200 chars): how
-	 * the same question in another session is found. Optional for an agent,
-	 * derived when missing, required for a system producer (O6).
+	 * the same question in another session is found. The asker's word
+	 * (declarable, A4); none is derived when missing (a key from the `ref`
+	 * would give two questions about one object the same subject).
 	 */
 	subjectKey?: string;
 	/**
@@ -17931,6 +17972,26 @@ export interface ExpectedOutput {
 	resolvedBy?: AskResolvedBy;
 	/** RECEIPT of the open question it was folded into (`retiredReason: 'merged'`). */
 	mergedInto?: AskMergedInto;
+	/**
+	 * PARKED (A4 check 3, lead decision 14 Dec): ISO — when a ROUTINE question
+	 * waiting on a machine fact (`resolvesWhen` on a PR, a thing, a proposal)
+	 * was filed with no card and no push. Still owed: its Wait closes it when
+	 * the fact arrives, or it lapses back to the asker. Counted ("N parked"),
+	 * never invisible. SERVER-STAMPED by the question door.
+	 */
+	parkedAt?: string;
+	/**
+	 * FOLDED (A5 friction, lead decision 14 Dec): the asker passed a soft cap
+	 * (3 open per session, 8 a day), so this ROUTINE question was filed under
+	 * the asker's oldest open question of the same session (`key`): owed, its
+	 * own lapse and Wait, but no card while that head is open. When the head
+	 * closes, the earliest folded one becomes the head and gets its card
+	 * (`isFoldedHidden`, `@synap-core/types/needs-you`). SERVER-STAMPED.
+	 */
+	foldedInto?: {
+		at: string;
+		key: string;
+	};
 }
 /** See {@link ExpectedOutput.lands}. */
 export interface OutputLanding {
@@ -18410,16 +18471,21 @@ export interface Capability {
 	 * — a distinction the read-model previously omitted, leaving agents to infer it
 	 * from `governance`, which is an approval fact, not a connection fact.
 	 *
-	 * `connected` is the LAST-KNOWN state from the connection registry (kept fresh
-	 * by the disconnect self-heal + lazy reconciler), NOT a live Nango probe — the
-	 * authoritative live state and the connect/disconnect actions live behind the
-	 * connectors door. Absent for capabilities that need no external connection
-	 * (builtins, skills, commands, verb-less non-provider tools).
+	 * `connected` for a brokered provider is the broker's LIVE list for the
+	 * person (the same read as the connectors door and dispatch); for a
+	 * vault-backed one, whether its stored secret exists. `unverified` is set
+	 * when the broker could not be read: `connected: false` then means "not
+	 * seen", never "not connected". Absent for capabilities that need no external
+	 * connection (builtins, skills, commands, verb-less non-provider tools).
 	 */
 	connection?: {
 		connected: boolean;
 		provider: string;
 		required: boolean;
+		unverified?: {
+			message: string;
+			reason: string;
+		};
 	};
 }
 /**
@@ -18540,6 +18606,16 @@ export interface EventDefinition {
 	 * `emitted-types-catalogued` derives the set from the emit sites.
 	 */
 	reachesMatcher?: false;
+	/**
+	 * `true` = an outbound webhook receives it ONLY when its subscription
+	 * LISTS the type: a catch-all subscription (an empty `eventTypes`, legacy
+	 * rows only) never does (`WEBHOOK_OPT_IN_ONLY_TYPES`, the match rule in
+	 * `jobs/workers/webhook-worker.ts`). For a type that carries what a person
+	 * was asked or said, or a Wait's internals (plan decision W7): sending it
+	 * to an outside URL takes someone opting in to that type. Absent = a
+	 * catch-all receives it.
+	 */
+	webhookOptIn?: true;
 	/**
 	 * Reserved for event-keyed Waits (Waits plan): the type is a `fact` that
 	 * reaches the `fan-out`, so a Wait MAY key on it once the event-keyed form
@@ -19674,8 +19750,16 @@ declare const OperationalEventTypes: {
 		readonly description: "An agent withdrew a question it had asked the person.";
 		readonly domain: "Focus sessions";
 		readonly label: "Question withdrawn";
-		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
-		readonly reach: "log";
+		readonly payload: import("zod").ZodObject<{
+			expectedLabel: import("zod").ZodNullable<import("zod").ZodString>;
+			handedBack: import("zod").ZodBoolean;
+			note: import("zod").ZodString;
+			questionId: import("zod").ZodNullable<import("zod").ZodString>;
+			sessionId: import("zod").ZodString;
+			withdrawnAt: import("zod").ZodString;
+			withdrawnBy: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
 		readonly source: "pod";
 		readonly subject: {
 			readonly id: "the session";
@@ -19683,6 +19767,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "focus_session.question_withdrawn.completed";
 		readonly waitable: false;
+		readonly webhookOptIn: true;
 	};
 	readonly FOCUS_SESSION_RELAY_CORRECTED: {
 		readonly class: "fact";
@@ -19705,6 +19790,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "focus_session.relay_corrected.completed";
 		readonly waitable: true;
+		readonly webhookOptIn: true;
 	};
 	readonly FOCUS_SESSION_SIGNALED: {
 		readonly class: "fact";
@@ -19774,14 +19860,25 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "focus_session.slot_answered.completed";
 		readonly waitable: true;
+		readonly webhookOptIn: true;
 	};
 	readonly FOCUS_SESSION_SLOT_ASKED: {
 		readonly class: "fact";
 		readonly description: "An agent asked the person something about one of a session's slots.";
 		readonly domain: "Focus sessions";
 		readonly label: "Question asked";
-		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
-		readonly reach: "log";
+		readonly payload: import("zod").ZodObject<{
+			ask: import("zod").ZodUnknown;
+			askFingerprint: import("zod").ZodNullable<import("zod").ZodString>;
+			askedByAgentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			blockedReason: import("zod").ZodNullable<import("zod").ZodString>;
+			decisionId: import("zod").ZodOptional<import("zod").ZodString>;
+			expectedLabel: import("zod").ZodString;
+			kind: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			sessionId: import("zod").ZodString;
+			why: import("zod").ZodNullable<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
 		readonly source: "pod";
 		readonly subject: {
 			readonly id: "the session";
@@ -19789,6 +19886,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "focus_session.slot_asked.completed";
 		readonly waitable: false;
+		readonly webhookOptIn: true;
 	};
 	readonly FOCUS_SESSION_SLOT_ATTESTED: {
 		readonly class: "fact";
@@ -19819,8 +19917,18 @@ declare const OperationalEventTypes: {
 		readonly description: "The person said \"Not mine\" about a slot an agent handed them.";
 		readonly domain: "Focus sessions";
 		readonly label: "Handed back";
-		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
-		readonly reach: "log";
+		readonly payload: import("zod").ZodObject<{
+			askMode: import("zod").ZodNullable<import("zod").ZodString>;
+			askedBy: import("zod").ZodNullable<import("zod").ZodString>;
+			blockedReason: import("zod").ZodNullable<import("zod").ZodString>;
+			expectedLabel: import("zod").ZodString;
+			handedBackAt: import("zod").ZodString;
+			handedBackBy: import("zod").ZodString;
+			kind: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			messageId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			sessionId: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
 		readonly source: "pod";
 		readonly subject: {
 			readonly id: "the session";
@@ -19828,6 +19936,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "focus_session.slot_handed_back.completed";
 		readonly waitable: false;
+		readonly webhookOptIn: true;
 	};
 	readonly FOCUS_SESSION_SPAWNED_PROJECT: {
 		readonly class: "fact";
@@ -19982,7 +20091,10 @@ declare const OperationalEventTypes: {
 		readonly description: "A session's fields changed (title, goal, outputs\u2026).";
 		readonly domain: "Focus sessions";
 		readonly label: "Session updated";
-		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly payload: import("zod").ZodObject<{
+			autoApproved: import("zod").ZodOptional<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			fields: import("zod").ZodArray<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
 		readonly reach: "log";
 		readonly source: "pod";
 		readonly subject: {
@@ -20076,6 +20188,21 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "inbox_item.received.completed";
 		readonly waitable: true;
+	};
+	readonly INVITE_CREATED: {
+		readonly class: "fact";
+		readonly description: "An invitation was sent.";
+		readonly domain: "Members";
+		readonly label: "Invitation created";
+		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the invitation";
+			readonly type: "invite";
+		};
+		readonly type: "invite.create.completed";
+		readonly waitable: false;
 	};
 	readonly INVITE_DELETED: {
 		readonly class: "fact";
@@ -20188,6 +20315,84 @@ declare const OperationalEventTypes: {
 			readonly type: "link";
 		};
 		readonly type: "link.release.completed";
+		readonly waitable: true;
+	};
+	readonly LINK_TRANSITIONED: {
+		readonly class: "fact";
+		readonly description: "Fires when a dependency, a replacement, an assignment or a goal link stops holding (released, or voided as a mistake).";
+		readonly domain: "Links";
+		readonly filterKeys: [
+			"from",
+			"to",
+			"fromCategory",
+			"category",
+			"actorKind",
+			"linkType",
+			"fromType",
+			"toType"
+		];
+		readonly label: "Link released or voided";
+		readonly payload: import("zod").ZodObject<{
+			actorClass: import("zod").ZodEnum<{
+				agent: "agent";
+				app: "app";
+				human: "human";
+				system: "system";
+			}>;
+			actorKind: import("zod").ZodEnum<{
+				agent: "agent";
+				human: "human";
+				system: "system";
+			}>;
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			appId: import("zod").ZodNullable<import("zod").ZodString>;
+			approvedBy: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			backdated: import("zod").ZodBoolean;
+			category: import("zod").ZodEnum<{
+				active: "active";
+				done: "done";
+				lost: "lost";
+				open: "open";
+				paused: "paused";
+			}>;
+			cause: import("zod").ZodOptional<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			from: import("zod").ZodNullable<import("zod").ZodString>;
+			fromCategory: import("zod").ZodNullable<import("zod").ZodEnum<{
+				active: "active";
+				done: "done";
+				lost: "lost";
+				open: "open";
+				paused: "paused";
+			}>>;
+			fromId: import("zod").ZodString;
+			fromType: import("zod").ZodString;
+			hold: import("zod").ZodNullable<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			linkType: import("zod").ZodString;
+			occurredAt: import("zod").ZodString;
+			property: import("zod").ZodString;
+			proposalId: import("zod").ZodNullable<import("zod").ZodString>;
+			reason: import("zod").ZodNullable<import("zod").ZodString>;
+			recordedAt: import("zod").ZodString;
+			replacedBy: import("zod").ZodNullable<import("zod").ZodString>;
+			sessionId: import("zod").ZodNullable<import("zod").ZodString>;
+			staleExpected: import("zod").ZodBoolean;
+			subjectId: import("zod").ZodString;
+			subjectType: import("zod").ZodString;
+			to: import("zod").ZodString;
+			toId: import("zod").ZodString;
+			toType: import("zod").ZodString;
+			transitionId: import("zod").ZodString;
+			userId: import("zod").ZodString;
+			wait: import("zod").ZodOptional<import("zod").ZodObject<{}, import("zod/v4/core").$loose>>;
+			workspaceId: import("zod").ZodNullable<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the `links` row (the edge)";
+			readonly type: "link";
+		};
+		readonly type: "link.transition.completed";
 		readonly waitable: true;
 	};
 	readonly LINK_VOIDED: {
@@ -21906,6 +22111,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "wait.cancelled";
 		readonly waitable: false;
+		readonly webhookOptIn: true;
 	};
 	readonly WAIT_CREATED: {
 		readonly class: "fact";
@@ -21939,6 +22145,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "wait.created";
 		readonly waitable: false;
+		readonly webhookOptIn: true;
 	};
 	readonly WAIT_FIRED: {
 		readonly class: "fact";
@@ -21972,6 +22179,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "wait.fired";
 		readonly waitable: false;
+		readonly webhookOptIn: true;
 	};
 	readonly WAIT_LAPSED: {
 		readonly class: "fact";
@@ -22005,6 +22213,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "wait.lapsed";
 		readonly waitable: false;
+		readonly webhookOptIn: true;
 	};
 	readonly WAIT_SUPERSEDED: {
 		readonly class: "fact";
@@ -22038,6 +22247,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "wait.superseded";
 		readonly waitable: false;
+		readonly webhookOptIn: true;
 	};
 	readonly WORKSPACES_ADMIN_DELETED: {
 		readonly class: "fact";
@@ -26997,9 +27207,17 @@ export interface AccessRequestView {
 	readonly preview: AccessRequestPreview | null;
 }
 export interface AllowAccessRequestResult {
-	/** applied: every gate widened; already: nothing refused it; proposed: nothing changed yet. */
+	/**
+	 * applied: every gate widened; already: nothing refused it; proposed: a
+	 * part waits for an approval (`pendingProposalId`). The key's grant may
+	 * already be widened then (`keyChanged`): say so, never "nothing changed".
+	 */
 	readonly status: "already" | "applied" | "proposed";
 	readonly change: AccessChangeResult | null;
+	/** This Allow widened the key's grant (true even while a limit waits). */
+	readonly keyChanged: boolean;
+	/** The approval the rest of it waits on; null = nothing waits. */
+	readonly pendingProposalId: string | null;
 	readonly request: AccessRequestView;
 }
 /** One line of "Refused lately". */
@@ -29042,6 +29260,13 @@ export interface ContinuationPacket {
 	};
 	userMustDecide: {
 		owedSlots: PacketSection<PacketSlotItem>;
+		/**
+		 * How many of `owedSlots` have no card now: filed PARKED (A4 check 3,
+		 * until their machine fact or their lapse) or FOLDED under an open head
+		 * (A5, until it is the head). Absent when none, so such a question is
+		 * never invisible to the agent.
+		 */
+		parked?: number;
 		pendingProposals: PacketSection<PacketProposalItem>;
 	};
 	aiCanDo: PacketSection<PacketSlotItem>;
@@ -29366,6 +29591,8 @@ export interface PacketEvaluationItem {
 	rationale: string | null;
 	createdAt: string;
 }
+/** The session's check jobs section (`ContinuationPacket.devboxJobs`). */
+export type PacketCheckJobsSection = PacketDevboxJobsSection;
 export interface SessionsOwingGrade {
 	count: number;
 	/** True when the read cap was hit — "at least this many". */
@@ -29714,7 +29941,32 @@ export interface StartHere {
 			 * launch it fresh (with no record of one, launch nothing).
 			 */
 			resume?: true;
+			/**
+			 * The ROLE this agent was handed the work in (a personality the
+			 * person can wear, `hand-role.ts`): wear its instructions and load
+			 * its skills (`roles[slug]`) for this session. Absent when the hand
+			 * named none. `status: "unavailable"` = the roles could not be
+			 * read: the slug is known, its words are not.
+			 */
+			role?: {
+				label: string;
+				slug: string;
+			} | {
+				slug: string;
+				status: "unavailable";
+			};
 			startedAt: string | null;
+		}>;
+		/**
+		 * The words of each role an item names (`items[].role.slug`), ONCE
+		 * per slug: the instructions to wear and the skills to load.
+		 * `available: false` = the person can no longer wear it (archived):
+		 * no instructions. Absent when no item names a readable role.
+		 */
+		roles?: Record<string, {
+			available: boolean;
+			instructions: string | null;
+			skills: string[];
 		}>;
 	}
 	/**
@@ -30447,11 +30699,12 @@ export interface CapabilityVerbStateWithResponseShape extends CapabilityVerbStat
 	 */
 	backingSkillExecutable?: boolean;
 	/**
-	 * The backing skill's AUTHORED `metadata.readOnly` declaration, when it
-	 * declares one. The gate short-circuits to `run` on it, so every door's
-	 * `governance` must see it too — without this the registry displayed
-	 * `propose` for a verb the gate would RUN (observed live on `exa_search`).
-	 * Absent = the skill declares nothing, never `false`.
+	 * The backing skill's AUTHORED `metadata.readOnly` declaration AS THE GATE
+	 * HONOURS IT (`declaredReadRunsUnasked`): `true` only for a declared read
+	 * whose call sends no body it wrote; a declared read that POSTs one (a code
+	 * verb such as `exa_search`, a GraphQL call) reads `false` here because the
+	 * gate asks for it (H1). Every door's `governance` must see what the gate
+	 * does. Absent = the skill declares nothing.
 	 */
 	declaredReadOnly?: boolean;
 	/**
@@ -30513,6 +30766,14 @@ export type RegistryCapability = Omit<Capability, "verbs"> & {
 	match?: TermMatch;
 	/** Skill lifecycle: false for an inactive/errored skill (not launchable). */
 	runnable?: boolean;
+	/**
+	 * Does a run of this `skill` row send a body it wrote to a third party
+	 * (`readCallSendsBody`, read off `skills.kind` + `provider_spec` when the
+	 * row is built)? A declared read that does is outward: the gate asks for it
+	 * (H1), so every door's posture reads this beside `skillMetadata`. Absent on
+	 * every other kind.
+	 */
+	skillCallSendsBody?: boolean;
 	/**
 	 * `skills.kind` (`builtin` | `code` | `declarative`) and `skills.metadata` of
 	 * a runnable `skill` row — the facts `runPosture` classifies a verb from.
@@ -31285,7 +31546,9 @@ export interface RuleDryRunMatch {
 	actualRunCount?: number;
 }
 /** WHEN: the move a reaction listens to. Empty `to` and `category` = any move. */
-export interface ReactionWhen {
+export interface ReactionMoveWhen {
+	/** A move (the default: absent means a move). */
+	on?: "move";
 	subjectType: TransitionSubjectType;
 	/** The move lands on one of these statuses. */
 	to?: readonly string[];
@@ -31296,7 +31559,48 @@ export interface ReactionWhen {
 	 * slug; a role's move, on its facet, is not the kind's). Absent: any.
 	 */
 	profileSlug?: readonly string[];
+	/**
+	 * Things only: the kind's OWN lifecycle, whatever the kind (a role's move,
+	 * on its facet, is not the thing's). `profileSlug` implies it.
+	 */
+	ownLifecycle?: true;
+	/**
+	 * The move does NOT start in one of these categories: a close is a move
+	 * INTO done or lost from an open one, never between two closed options.
+	 */
+	notFromCategory?: readonly LifecycleCategory[];
+	/**
+	 * Things only: the rule is about a thing that CARRIES this property (a
+	 * `repeat`). NOT a move filter: a move's payload holds no properties, so
+	 * the matcher cannot read it; the effect's plan reads it on the row, and a
+	 * reader that holds the row (the status panel) lists the rule only on a
+	 * thing that carries it.
+	 */
+	carries?: string;
 }
+/**
+ * WHEN (R4): a DURABLE FACT a reaction listens to: an event owed through the
+ * event outbox and delivered in full (`oweEvent`, `delivery: "full"`), by
+ * its catalog type (`<subjectType>.<action>.completed`). Only a type the
+ * catalog marks a `fact` that reaches the `fan-out` is ever matched
+ * ({@link isReactableFactType}); a logged-only type, a projection signal or
+ * an uncatalogued string matches nothing.
+ *
+ * Its rule's effect acts on the fact's subject (`via: subject`) and must be
+ * an explicit-target act or move that does not read a move's statuses (the
+ * effects with `planFact`): a fact has no `from` or `to`.
+ *
+ * Not here, on purpose: the watcher's hourly signals and "a date is reached"
+ * (the time plan replaces the watcher's dates with owner-zone date Waits, so
+ * date triggers come as Waits).
+ */
+export interface ReactionFactWhen {
+	on: "fact";
+	/** The catalog types it listens to (`proposal.created.completed`). */
+	type: readonly string[];
+}
+/** WHEN: a move (the default) or a durable fact (R4). */
+export type ReactionWhen = ReactionMoveWhen | ReactionFactWhen;
 /**
  * VIA: the ONE existing link a reaction walks from what moved to what it
  * moves. A closed union: a declaration names a link, never an expression.
@@ -31403,6 +31707,15 @@ export type ReactionDo =
  | {
 	effect: "start_playbook";
 	playbookId: string;
+}
+/**
+ * Make the target's next occurrence: a repeating thing (its `repeat`
+ * property) closed gets its ONE next item through THE next-item door
+ * (`createNextOccurrence`, @synap/database), whose unique index (0523)
+ * lets exactly one exist. It moves nothing itself.
+ */
+ | {
+	effect: "create_next_occurrence";
 };
 export interface ReactionDeclaration {
 	/** Stable: the dedupe key, the log's subject and the cause's `reactionId`. */
@@ -31416,6 +31729,14 @@ export interface ReactionDeclaration {
 	order: number;
 	/** A move this reaction makes may fire further reactions (off by default). */
 	chains?: boolean;
+	/**
+	 * This rule also hears a move that ANOTHER rule made without `chains`
+	 * (a stage's approved work moving its thing to done, a roll-up closing a
+	 * parent). Honoured for its ACTS only (`PlannedWrite.kind: "act"`): an act
+	 * moves no status, so it cannot extend a chain of moves; a move it plans is
+	 * still skipped `not_chained`, and the depth cap applies to both.
+	 */
+	hearsUnchained?: true;
 	/**
 	 * D3: a move into done or lost is PROPOSED unless this says `apply`. The
 	 * reason it is safe to apply goes in `terminalWhy`.
@@ -33085,11 +33406,40 @@ export interface AdminSpaceOverview {
 	/** Space ids whose `settings.defaultSources` point at this space. */
 	feeds: string[];
 }
+/**
+ * Pod Console addresses — the ONE table of console pages a client (the
+ * desktop app, Relay, the app kits) may link to, and the pure builder that
+ * turns a target into a URL.
+ *
+ * Why it lives here: `@synap-core/types` is the only package every client and
+ * pod-admin all import, so a console path is spelled once. pod-admin's own IA
+ * (`apps/pod-admin/lib/console-nav.ts`) stays import-free; the tripwire
+ * `apps/pod-admin/__tripwires__/console-nav.test.ts` proves every path below
+ * is a real console route, that `focus` / `type` are read by the page they are
+ * sent to, and that a page marked `member` never answers a member with
+ * `/forbidden`.
+ *
+ * The console's origin is never guessed: read it from the pod's public
+ * {@link CONSOLE_DOORS_PATH} (`RecoveryDoors.podAdminUrl`) through
+ * {@link publishedConsoleOrigin}. No origin → no console link (hide the verb).
+ *
+ * Pure + dependency-free — safe in browser, React Native, Node and Next.js.
+ */
+/** Who may follow a link: `member` pages open for any signed-in pod user. */
+export type ConsoleAudience = "admin" | "member";
+declare const POD_ADMIN_ROLES: readonly [
+	"owner",
+	"admin"
+];
+/** A pod-admin role (`POD_ADMIN_ROLES`); null for everyone else. */
+export type PodAdminRoleName = (typeof POD_ADMIN_ROLES)[number];
 export type InviteAccepted = {
 	status: "accepted";
 	type: "workspace";
 	workspaceId: string;
 } | {
+	/** An ownership invite: the person now owns the pod. */
+	becameOwner?: true;
 	status: "accepted";
 	type: "pod";
 	workspacesJoined: number;
@@ -33198,33 +33548,6 @@ export type ExternalApp = {
 } | Extract<YourApp, {
 	kind: "website";
 }>;
-/**
- * Pod Console addresses — the ONE table of console pages a client (the
- * desktop app, Relay, the app kits) may link to, and the pure builder that
- * turns a target into a URL.
- *
- * Why it lives here: `@synap-core/types` is the only package every client and
- * pod-admin all import, so a console path is spelled once. pod-admin's own IA
- * (`apps/pod-admin/lib/console-nav.ts`) stays import-free; the tripwire
- * `apps/pod-admin/__tripwires__/console-nav.test.ts` proves every path below
- * is a real console route, that `focus` / `type` are read by the page they are
- * sent to, and that a page marked `member` never answers a member with
- * `/forbidden`.
- *
- * The console's origin is never guessed: read it from the pod's public
- * {@link CONSOLE_DOORS_PATH} (`RecoveryDoors.podAdminUrl`) through
- * {@link publishedConsoleOrigin}. No origin → no console link (hide the verb).
- *
- * Pure + dependency-free — safe in browser, React Native, Node and Next.js.
- */
-/** Who may follow a link: `member` pages open for any signed-in pod user. */
-export type ConsoleAudience = "admin" | "member";
-declare const POD_ADMIN_ROLES: readonly [
-	"owner",
-	"admin"
-];
-/** A pod-admin role (`POD_ADMIN_ROLES`); null for everyone else. */
-export type PodAdminRoleName = (typeof POD_ADMIN_ROLES)[number];
 export interface ConsoleView {
 	/** `owner` / `admin` of the pod-admin space, or null. */
 	podRole: PodAdminRoleName | null;
@@ -34176,8 +34499,8 @@ export interface AgentMoveTargets {
 	} | null;
 	computers: Array<{
 		/**
-		 * The agent already in its place there (same engine, OS user and job),
-		 * so a move there is refused (TAKEN) unless it takes a job; null = free.
+		 * The agent already in its place there (same engine and OS user, any
+		 * duty: 0530), so a move there is refused (TAKEN); null = free.
 		 */
 		holder: {
 			id: string;
@@ -34889,13 +35212,27 @@ export type ImportQualityReport = {
 		 * under-filled a profile's required properties.
 		 */
 		degradedToNote?: number;
+		/** Records drawn out of notes (not a file's own note). */
+		extracted?: number;
+		/** Of those: nothing of their own (no body, description or field). */
+		extractedEmpty?: number;
+		/** Of those: no body and no description. */
+		extractedWithoutBody?: number;
 		/** Empty files: nothing to import, skipped and named. */
 		filesEmpty?: number;
 		filesFailed?: number;
 		/** Files imported as their own note only: the model gave no answer. */
 		filesNotStructured?: number;
 		filesProcessed?: number;
+		foldedFiles?: number;
 		linkedExisting: number;
+		/**
+		 * What the run would lose or blur, counted so a high score cannot hide
+		 * it (audit 9b1fb0bb: 95/100 while 5 files lost their body). Present
+		 * when the caller measured it (`measureImportIntegrity`).
+		 */
+		lostBodies?: number;
+		pathTwins?: number;
 		/** Entities that carry a long-form body (a linked document on materialize). */
 		withContent: number;
 		/** Non-container entities that carry at least one property. */
@@ -34968,19 +35305,6 @@ export interface ReimportSummary {
 	};
 }
 export type ImportRevealSource = "bookmark" | "connector_sync" | "csv" | "json" | "markdown" | "obsidian";
-/** Entities per profile slug — what a run FOUND, not what it read. */
-export type SyncProfileCounts = Record<string, {
-	created: number;
-	merged: number;
-}>;
-export type SyncCounts = {
-	/** Absent on state written before it existed. */
-	byProfile?: SyncProfileCounts;
-	created: number;
-	fetched: number;
-	merged: number;
-	skipped: number;
-};
 export interface ProviderSyncKind {
 	kind: string;
 	profileSlugs: string[];
@@ -35021,6 +35345,19 @@ export interface EnrichmentResult {
 	confidence: number;
 	data: Record<string, unknown>;
 }
+/** Entities per profile slug — what a run FOUND, not what it read. */
+export type SyncProfileCounts = Record<string, {
+	created: number;
+	merged: number;
+}>;
+export type SyncCounts = {
+	/** Absent on state written before it existed. */
+	byProfile?: SyncProfileCounts;
+	created: number;
+	fetched: number;
+	merged: number;
+	skipped: number;
+};
 declare const PUSH_CATEGORIES: readonly [
 	"blocking-ask",
 	"decision-blocking",
@@ -35464,7 +35801,7 @@ export type AlertLevel = "critical" | "ok" | "warning";
 export type ReadingMark = AlertLevel | "neutral" | "unavailable";
 /** Whether the host readings can be believed right now. */
 export type HostReadingsState = "absent" | "fresh" | "stale" | "unreadable";
-export type ReadingKind = "backup" | "console" | "cpuPressure" | "databaseSize" | "disk" | "eventLoop" | "ioPressure" | "load" | "memory" | "memoryPressure" | "postgresConnections" | "readings" | "search" | "swap";
+export type ReadingKind = "backup" | "console" | "cpuPressure" | "databaseSize" | "disk" | "eventLoop" | "extension" | "ioPressure" | "load" | "memory" | "memoryPressure" | "postgresConnections" | "readings" | "scheduledJob" | "search" | "swap";
 export type ReadingUnit = "bytes" | "ms" | "none" | "percent" | "ratio";
 export interface ResourceReading {
 	/** Stable key: the alert metric key (`disk:data`) or the reading kind. */
@@ -36805,6 +37142,105 @@ export type StructureAgainResult = {
 	sourceDocumentId: string;
 	status: "structured";
 } & Omit<RerunItemResult, "door" | "sourceDocumentIds">);
+export type ReviewSection<T> = ({
+	status: "ok";
+} & T) | {
+	reason: string;
+	status: "unavailable";
+};
+/** A proposal that claims the output: what approving it does, and where it stands. */
+export interface ReviewProposalItem {
+	id: string;
+	/** Imperative, through the vocabulary: what approving it WILL do. */
+	title: string;
+	proposalType: string;
+	/** pending | approved | rejected | … (the proposal's own status). */
+	status: string;
+	createdAt: string | null;
+	reviewedAt: string | null;
+}
+/** Proposals of the output: `total` counts every match, `items` the first ones. */
+export type ReviewProposalsSection = ReviewSection<{
+	items: ReviewProposalItem[];
+	total: number;
+	/** More claim-bearing proposals than {@link REVIEW_CLAIMS_READ}: totals are a floor. */
+	truncated: boolean;
+}>;
+/** The newest run of the session, as its runner said. */
+export interface ReviewRunItem {
+	harness: string;
+	agentUserId: string | null;
+	/** Where it ran, as a person reads it; null = unknown. */
+	computer: string | null;
+	model: string | null;
+	provider: string | null;
+	/** What it says it is doing now (`ended` once over). */
+	state: string | null;
+	live: boolean;
+	/** `RUN_VERDICTS` (done | blocked | failed); null = it said none. */
+	verdict: string | null;
+	exitCode: string | null;
+	lastSeenAt: string;
+}
+export interface SessionReviewBundle {
+	version: 1;
+	sessionId: string;
+	/** The output under review: its key and declared label (from the row). */
+	output: {
+		key: string;
+		kind: string;
+		label: string;
+		/** The outcome as every surface reads it (met, metBy, state, evidence). */
+		outcome: ReviewSection<{
+			outcome: SessionOutcome | null;
+		}>;
+		/**
+		 * `code` = the output is a pull request or branch the session recorded;
+		 * `pod_data` = anything else (records, documents, decisions).
+		 */
+		reviewKind: "code" | "pod_data";
+	};
+	changed: {
+		/** Every proposal that claims it, pending first, newest first. */
+		proposals: ReviewProposalsSection;
+		/** The records produced for it (the outcome's evidence). */
+		records: ReviewSection<{
+			items: SessionOutcome["evidence"];
+		}>;
+		/** The output's work unit with the pod's PR facts; `total: 0` for pod data. */
+		workUnits: PacketSection<PacketWorkUnitItem>;
+	};
+	checks: {
+		/** The criteria that check this output, each with its current verdict. */
+		criteria: ReviewSection<{
+			items: OutcomeCriterion[];
+		}>;
+		/** The session's check jobs (session-wide: jobs name no output). */
+		gates: PacketCheckJobsSection;
+	};
+	run: {
+		/** The session's completion record; null = never completed. */
+		completion: ContinuationPacket["lastCompletion"];
+		/** The newest runner; `run: null` = none ever attached. */
+		latest: ReviewSection<{
+			run: ReviewRunItem | null;
+		}>;
+		room: ReviewSection<{
+			channelId: string | null;
+			hasMore: boolean;
+			/** Newest first, at most {@link REVIEW_ROOM_LAST}. */
+			last: PacketRoomMessage[];
+		}>;
+	};
+	decision: {
+		/** Grades and inputs owed to the person on this output. */
+		owed: ReviewSection<{
+			items: SessionInput[];
+		}>;
+		/** The pending proposals that claim the output (their titles say what Approve does). */
+		pending: ReviewProposalsSection;
+	};
+}
 export interface LeanRoomMessage {
 	id: string;
 	at: string;
@@ -37289,6 +37725,33 @@ export interface SessionUsage {
 	/** What the session's latest run spent; null = no run turn reported. */
 	cost: RunCostRead | null;
 }
+export interface ImportRunMade {
+	/** Records created by the run, all kinds. */
+	total: number;
+	byKind: Array<{
+		kind: string;
+		n: number;
+	}>;
+	projects: Array<{
+		id: string;
+		name: string;
+		reused: boolean;
+	}>;
+	views: Array<{
+		id: string;
+		name: string;
+		viewType: string;
+	}>;
+	/** The import's space (where its home is made), when it had one. */
+	workspaceId: string | null;
+	/** The ONE invitation: run this playbook with these params. */
+	homeInvite: {
+		params: {
+			what: string;
+		};
+		playbookId: string;
+	} | null;
+}
 declare const IMPORT_RUN_ITEM_STATUSES: readonly [
 	"failed",
 	"proposed",
@@ -37409,7 +37872,9 @@ export interface ImportRunView {
 		proposals: boolean;
 	};
 }
-export type ImportRunRead = ImportRunView | {
+export type ImportRunRead = (ImportRunView & {
+	made: ImportRunMade | null;
+}) | {
 	sessionId: string;
 	status: "not_import";
 };
@@ -44901,6 +45366,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							connected: boolean;
 							provider: string;
 							required: boolean;
+							unverified?: {
+								message: string;
+								reason: string;
+							};
 						};
 						containerId: string | null;
 						containerName: string | null;
@@ -49598,6 +50067,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				attached?: boolean | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
+				projectId?: string | undefined;
 				search?: string | undefined;
 				type?: "document" | "html" | undefined;
 				workspaceId?: string | null | undefined;
@@ -52183,6 +52653,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				agentId: string;
 				id: string;
 				removeAgentId?: string | undefined;
+				role?: string | undefined;
 			};
 			meta: object;
 			output: {
@@ -53071,6 +53542,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					decisionId?: string | undefined;
 					delegatedAt?: string | undefined;
 					delegatedTo?: string | undefined;
+					foldedInto?: {
+						at: string;
+						key: string;
+					} | undefined;
 					icon?: string | undefined;
 					keptOwedAt?: string | undefined;
 					key?: string | undefined;
@@ -53097,6 +53572,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					owedSince?: string | undefined;
 					owner?: "agent" | "human" | undefined;
 					paramName?: string | undefined;
+					parkedAt?: string | undefined;
 					pendingRelay?: {
 						quote?: string | undefined;
 						quoteDocumentId?: string | undefined;
@@ -53222,6 +53698,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				params?: Record<string, unknown> | undefined;
 				parentSessionId?: string | undefined;
 				projectId?: string | null | undefined;
+				role?: string | undefined;
 				subjectEntityId?: string | null | undefined;
 				targets?: string[] | undefined;
 				templateId?: string | undefined;
@@ -53990,6 +54467,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				reverted: true;
 			};
 		}>;
+		reviewBundle: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				outputKey: string;
+				sessionId: string;
+			};
+			meta: object;
+			output: SessionReviewBundle;
+		}>;
 		runSources: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				sessionId: string;
@@ -54536,6 +55021,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					decisionId?: string | undefined;
 					delegatedAt?: string | undefined;
 					delegatedTo?: string | undefined;
+					foldedInto?: {
+						at: string;
+						key: string;
+					} | undefined;
 					icon?: string | undefined;
 					keptOwedAt?: string | undefined;
 					key?: string | undefined;
@@ -54562,6 +55051,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					owedSince?: string | undefined;
 					owner?: "agent" | "human" | undefined;
 					paramName?: string | undefined;
+					parkedAt?: string | undefined;
 					pendingRelay?: {
 						quote?: string | undefined;
 						quoteDocumentId?: string | undefined;
@@ -63679,6 +64169,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				projectId?: string | undefined;
 				reasoning?: string | undefined;
 				remember?: boolean | undefined;
+				role?: string | undefined;
 				runOn?: "synap_ai" | undefined;
 				runner?: unknown;
 				source?: string | undefined;
@@ -63943,6 +64434,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		update: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				__editBase?: Record<string, string> | undefined;
 				activators?: {
 					cron?: string | undefined;
 					handToAgentId?: string | undefined;
@@ -65269,6 +65761,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		challenge: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				proposalId: string;
+			} | {
+				approvalSet: Record<string, number>;
 			} | {
 				pendingKeyId: string;
 			} | {
@@ -67738,6 +68232,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					action: "refuse";
 				}>> | undefined;
 				proposalId: string;
+				refusePageOnly?: boolean | undefined;
+				requireUndecided?: boolean | undefined;
 				stopAt?: string | undefined;
 			};
 			meta: object;
@@ -67939,6 +68435,39 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					code: string;
 					kind: "recovery_code";
 				}> | undefined;
+				presenceSet?: {
+					proof: {
+						challengeId: string;
+						keyId: string;
+						kind: "device_key";
+						signature: string;
+					} | {
+						challengeId: string;
+						credential: {
+							authenticatorAttachment?: string | null | undefined;
+							clientExtensionResults?: Record<string, unknown> | undefined;
+							id: string;
+							rawId: string;
+							response: {
+								authenticatorData: string;
+								clientDataJSON: string;
+								signature: string;
+								userHandle?: string | null | undefined;
+							};
+							type: "public-key";
+						};
+						kind: "passkey";
+					} | {
+						challengeId: string;
+						code: string;
+						kind: "totp";
+					} | {
+						challengeId: string;
+						code: string;
+						kind: "recovery_code";
+					};
+					set: Record<string, number>;
+				} | undefined;
 				proposalIds: string[];
 				resolutions?: Record<string, {
 					existingEntityId?: string | undefined;
@@ -68389,6 +68918,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		reject: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				expectedRevision?: number | undefined;
 				proposalId: string;
 				reason?: string | undefined;
 				reasonCode?: "bad_data" | "duplicate" | "not_relevant" | "other" | "wrong_entity" | "wrong_kind_or_facet" | "wrong_link_type" | "wrong_workspace" | undefined;
@@ -70680,6 +71210,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				kinds?: ("access-request" | "activity" | "capture" | "convertible-goals" | "draft-asks" | "event" | "live-session" | "notification" | "output" | "owed-slot" | "proposal-cluster" | "rule-run" | "session-permission" | "session-review" | "space-invite")[] | undefined;
 				lens?: "happening" | "history" | "needs-you" | "page" | "produced" | "proposed" | "suggestions" | undefined;
 				limit?: number | undefined;
+				partial?: boolean | undefined;
 				picks?: boolean | undefined;
 				profileSlug?: string | undefined;
 				projectId?: string | undefined;
@@ -70692,6 +71223,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				page?: LensPageWire;
 				signals: Signal[];
+				unreadable?: SignalSubRead[];
 			};
 		}>;
 		needsYou: import("@trpc/server").TRPCQueryProcedure<{
@@ -71338,6 +71870,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		update: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				__editBase?: Record<string, string> | undefined;
 				agentTypes?: string[] | null | undefined;
 				agentUserId?: string | undefined;
 				body?: string | undefined;
@@ -72186,6 +72719,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				cursor?: string | null | undefined;
 				limit?: number | undefined;
+				projectId?: string | null | undefined;
 				slot?: string | null | undefined;
 				workspaceId?: string | null | undefined;
 			} | undefined;
@@ -74445,6 +74979,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
+				projectId?: string | undefined;
 				search?: string | undefined;
 				types?: string[] | undefined;
 				workspaceId?: string | null | undefined;
@@ -74465,6 +75000,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					render: {} | null;
 					type: string;
 				}[];
+				projectSpaceIds: string[] | null;
 				total: number;
 				typeCounts: {
 					count: number;
@@ -75933,6 +76469,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: BackfillTeamPersonBridgeResult;
 		}>;
+		changeOwner: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				email: string;
+			};
+			meta: object;
+			output: {
+				emailError: string | null;
+				emailSent: boolean;
+				expiresAt: Date;
+				id: string;
+				token: string;
+			};
+		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				description?: string | undefined;
@@ -77137,6 +77686,25 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: AdminSpaceOverview[];
 		}>;
+		ownerChange: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				isOwner: boolean;
+				managedBy: {
+					email: string | null;
+					name: string | null;
+					since: string;
+					userId: string;
+				} | null;
+				pending: {
+					createdAt: Date;
+					email: string;
+					expiresAt: Date;
+					id: string;
+				} | null;
+			};
+		}>;
 		preflightFromDefinition: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				definition: Record<string, unknown>;
@@ -77452,6 +78020,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: "updated";
 			};
 		}>;
+		setPodAdmin: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				admin: boolean;
+				userId: string;
+			};
+			meta: object;
+			output: {
+				status: "unchanged";
+			} | {
+				status: "updated";
+			};
+		}>;
 		setPrimarySurface: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				primarySurface: unknown;
@@ -77476,6 +78056,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		update: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				__editBase?: Record<string, string> | undefined;
 				description?: string | undefined;
 				id: string;
 				name?: string | undefined;

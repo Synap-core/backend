@@ -8,7 +8,9 @@
  * captured locals → `ctx` fields) changed.
  */
 
+import { TRPCError } from "@trpc/server";
 import { ASK_SKILL_HINT } from "../tools/ask-wire-schema.js";
+import type { TimelineWindowArgs } from "./timeline-window.js";
 import { projectSessionRecall } from "@synap-core/types/focus-sessions";
 import {
   readTrackStage,
@@ -88,6 +90,7 @@ import {
   OPEN_SESSION_STATUSES,
   type CallToolResult,
   type McpHandlerMap,
+  type McpToolContext,
   pageLimit,
   pageOffset,
   pageSlice,
@@ -286,6 +289,61 @@ function readTemplateIdArg(raw: unknown): string | null | undefined {
 }
 
 const listAgentsLogger = createLogger({ module: "mcp/list-agents" });
+
+/**
+ * `synap_get_timeline` over a range: the person's zone, the
+ * plan (`planTimelineWindow`), then THE happened door, tRPC `events.window`,
+ * as a Hub caller (its caps, gate, floor and paging). Its own refusal (a
+ * range too wide for its scope, a bad cursor) reaches the agent in its words.
+ */
+async function readTimelineWindow(
+  ctx: McpToolContext<TimelineWindowArgs>,
+  plans: typeof import("./timeline-window.js")
+): Promise<CallToolResult> {
+  // Days and presets are cut in the person's own zone (`users.timezone`).
+  const { personTimeZone } = await import("@synap/database");
+  const timeZone = await personTimeZone(db, ctx.userId);
+  const plan = plans.planTimelineWindow(ctx.args, {
+    timeZone,
+    now: new Date(),
+    ...(ctx.confinedWorkspaceId
+      ? { confinedWorkspaceId: ctx.confinedWorkspaceId }
+      : {}),
+  });
+  if (!plan.ok) return toolError(plan.error);
+  const [{ createHubProtocolCallerContext }, { eventsRouter }] =
+    await Promise.all([
+      import("../../hub-protocol/utils.js"),
+      import("../../events.js"),
+    ]);
+  const callerCtx = await createHubProtocolCallerContext(
+    ctx.userId,
+    ctx.apiKeyScopes,
+    plan.scope.workspaceId ?? null,
+    undefined,
+    ctx.sessionId,
+    ctx.agentUserId,
+    ctx.keyType,
+    ctx.keyWorkspaceId
+  );
+  const caller = eventsRouter.createCaller(
+    callerCtx as Parameters<typeof eventsRouter.createCaller>[0]
+  );
+  try {
+    return ok(
+      await plans.runTimelineWindow(
+        plan,
+        (input) => caller.window(input),
+        timeZone
+      )
+    );
+  } catch (err) {
+    if (err instanceof TRPCError && err.code === "BAD_REQUEST") {
+      return toolError(err.message);
+    }
+    throw err;
+  }
+}
 
 export const sessionHandlers = {
   /**
@@ -596,6 +654,8 @@ export const sessionHandlers = {
         correlationId: args.correlationId,
         channelId: args.channelId,
         agentIds: args.agentIds,
+        // The role the handed agents wear (checked by the service).
+        ...(args.role?.trim() ? { role: args.role } : {}),
         // `null` is the explicit opt-out of template matching; absent = match.
         templateId: readTemplateIdArg(args.templateId),
         matchTemplate: true,
@@ -1070,8 +1130,19 @@ export const sessionHandlers = {
         })
       );
     }
+    // THE ROSTER with the role each agent was handed the work in
+    // (`hand-role.ts`, one read): a woken agent reads what it wears here,
+    // each role's words once (`roster.roles`), as the session's own person
+    // can wear them.
+    const rosterOf = () =>
+      import("../../../services/focus-sessions/hand-role.js").then((m) =>
+        m.readSessionRoster(session)
+      );
     if (detail === "lean") {
-      const lean = await readLeanSession(session, { userId });
+      const [lean, roster] = await Promise.all([
+        readLeanSession(session, { userId }),
+        rosterOf(),
+      ]);
       // The session's own header, never its whole row (stages' goals,
       // metadata.prompt and runTurns made a lean read 18,987 characters), and
       // the reply fitted under the cap: a program reads it (finding 69fdd2e6).
@@ -1081,6 +1152,7 @@ export const sessionHandlers = {
             ...projectLeanSessionHeader(await withParentSessionId(session)),
             work: await work(),
           },
+          roster,
           ...lean,
           ...(ambient?.sessionId
             ? { inferred: true, via: ambient.source }
@@ -1097,6 +1169,7 @@ export const sessionHandlers = {
       await import("../../../services/focus-sessions/continuation-packet.js");
     return ok({
       session: { ...(await withParentSessionId(session)), work: await work() },
+      roster: await rosterOf(),
       continuation: await projectContinuationPacket(session, { userId }),
       // OUTCOMES / INPUTS (A4) — the one projection every surface reads
       // (`projectSessionOutcomes` via `listSessionOutputsWithOutcomes`). A
@@ -1489,6 +1562,12 @@ export const sessionHandlers = {
   synap_get_timeline: async (ctx) => {
     const { toolName, userId, apiKeyScopes, agentUserId, keyWorkspaceId } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
+    // A RANGE (`from`/`to`/`preset`): what happened in it, read through THE
+    // happened door, `events.window` (time plan 298c8e20 slice 10, D1).
+    const timelineWindow = await import("./timeline-window.js");
+    if (timelineWindow.asksTimelineWindow(ctx.args)) {
+      return readTimelineWindow(ctx, timelineWindow);
+    }
     const { readTimeline, timelineSubjectOf } =
       await import("../../../services/timeline/read-timeline.js");
     const str = (v: unknown) => (typeof v === "string" ? v : undefined);
@@ -1870,6 +1949,8 @@ export const sessionHandlers = {
         ? { retireOutput: args.retireOutput }
         : {}),
       addAgentId: args.addAgentId,
+      // The role the added agent wears (checked by the service).
+      ...(args.role !== undefined ? { role: args.role } : {}),
       ...(args.removeAgentId !== undefined
         ? { removeAgentId: args.removeAgentId }
         : {}),
@@ -2027,6 +2108,8 @@ export const sessionHandlers = {
           ...(result.retireOutput ? { retireOutput: result.retireOutput } : {}),
           // ONE CARD PER QUESTION: the card the person already has, named.
           ...(result.deduped ? { deduped: result.deduped } : {}),
+          // What asking costs the person (A5 friction): the soft caps.
+          ...(result.askCost ? { askCost: result.askCost } : {}),
           // What answers each question without the person: given, chosen by
           // the door (`derived`), or already happened (`notAsked`: stored
           // closed, never shown; also a top-level `warnings` line).

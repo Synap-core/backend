@@ -193,6 +193,13 @@ beforeAll(async () => {
   );
   if (!index) throw new Error("0395's identity index not found");
   await h.client!.exec(index[0]);
+  // 0530 swaps it for the place index (no role), as a pod has it today.
+  await h.client!.exec(
+    readFileSync(
+      join(MIGRATIONS, "0530_one_agent_per_program_per_computer.sql"),
+      "utf8"
+    )
+  );
 }, 120_000);
 
 describe("1. 0400 backfills the connector's keys and moves their agents to the account seat", () => {

@@ -192,6 +192,8 @@ export {
   type SpaceHealthTier,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
+  CELL_BRIDGE_SYNAP_ONLY_READ_OPS,
+  isCellBridgeSynapOnlyReadOp,
 } from "./read-ops.js";
 export {
   CELL_BRIDGE_ANY_VALUE,
@@ -439,11 +441,18 @@ export {
   cellBridgeAnswer,
   cellBridgeContextAnswer,
   cellBridgeErrorText,
+  cellBridgeFailure,
   createCellBridgeHost,
   type CellBridgeEventLike,
   type CellBridgeHostOptions,
   type CellBridgeTarget,
 } from "./host.js";
+export {
+  CELL_BRIDGE_ERROR_CODES,
+  cellBridgeErrorCode,
+  isCellBridgeErrorCode,
+  type CellBridgeErrorCode,
+} from "./error-codes.js";
 export {
   CELL_BRIDGE_DEFAULT_READ_BUDGET,
   FRAME_READ_LOAD_ID_MAX_CHARS,

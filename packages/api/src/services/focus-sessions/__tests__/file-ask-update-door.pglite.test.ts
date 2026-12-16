@@ -147,18 +147,27 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 }));
 vi.mock("../../messaging/post-message.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  postChannelMessage: async () => ({ messageId: "m-1", ackState: "acked" }),
+  postChannelMessage: async (m: { content: string }) => {
+    (h as unknown as { posted: string[] }).posted.push(m.content);
+    return { messageId: "m-1", ackState: "acked" };
+  },
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { updateFocusSession } from "../update-session.js";
+import { readAskCost } from "../file-ask-context.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
+(h as unknown as { posted: string[] }).posted = [];
+const posted = () => (h as unknown as { posted: string[] }).posted;
 const USER = randomUUID();
 const AGENT = randomUUID();
+// A5's own asker: the suites above pose AGENT's asks for real (owed and
+// delivered), so the day's count starts from zero only for another agent.
+const ASKER = randomUUID();
 const LABEL = "Publish the March post?";
 const SHORT = /short of a full question/;
 
@@ -173,13 +182,13 @@ const bare = (): ExpectedOutput =>
     ask: { mode: "confirm", prompt: LABEL },
   }) as ExpectedOutput;
 
-async function session(): Promise<string> {
+async function session(outputs: ExpectedOutput[] = []): Promise<string> {
   const id = randomUUID();
   await q(
     `insert into focus_sessions
-       (id, user_id, title, goal, status, origin, expected_outputs, criteria, metadata, agent_ids, started_at, created_at, updated_at)
-     values ($1, $2, 'Q', 'Ask a question', 'active', 'agent', '[]'::jsonb, '[]'::jsonb, '{}'::jsonb, '{}', now(), now(), now())`,
-    [id, USER]
+       (id, user_id, title, goal, status, origin, channel_id, expected_outputs, criteria, metadata, agent_ids, started_at, created_at, updated_at)
+     values ($1, $2, 'Q', 'Ask a question', 'active', 'agent', $3, $4::jsonb, '[]'::jsonb, '{}'::jsonb, '{}', now(), now(), now())`,
+    [id, USER, randomUUID(), JSON.stringify(outputs)]
   );
   return id;
 }
@@ -198,6 +207,11 @@ beforeAll(async () => {
     `insert into users (id, name, email, user_type, agent_type, agent_metadata, created_by_user_id)
      values ($1, 'Agent', 'a@x', 'agent', 'claude-code', '{}'::jsonb, $2)`,
     [AGENT, USER]
+  );
+  await q(
+    `insert into users (id, name, email, user_type, agent_type, agent_metadata, created_by_user_id)
+     values ($1, 'Asker', 'k@x', 'agent', 'claude-code', '{}'::jsonb, $2)`,
+    [ASKER, USER]
   );
 }, 120_000);
 
@@ -246,5 +260,304 @@ describe("update_session — the envelope advice reads the question as stamped",
     ).rows;
     const slot = row!.expected_outputs.find((o) => o.label === LABEL);
     expect(slot?.retiredReason).toBe("resolved");
+  });
+});
+
+describe("update_session — the checks before filing read the pod (A4)", () => {
+  it("a confirm about a decision already accepted is not asked, and the reply says so", async () => {
+    const id = await session();
+    const decision = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, title, properties)
+       values ($1, $2, 'decision', 'Adopt the plan', $3::jsonb)`,
+      [decision, USER, JSON.stringify({ decisionStatus: "accepted" })]
+    );
+    const res = await updateFocusSession({
+      sessionId: id,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedOutputs: [
+        {
+          ...bare(),
+          label: "Adopt the plan?",
+          ref: { kind: "entity", id: decision },
+        } as ExpectedOutput,
+      ],
+    });
+    expect(res).toMatchObject({ status: "updated" });
+    const warnings = warningsOf(res);
+    expect(
+      warnings.some((w) => /"Adopt the plan\?" was not asked/.test(w))
+    ).toBe(true);
+    // Never called short: it was not asked at all.
+    expect(warnings.filter((w) => SHORT.test(w))).toEqual([]);
+    const [row] = (
+      await q<{ expected_outputs: ExpectedOutput[] }>(
+        `select expected_outputs from focus_sessions where id = $1`,
+        [id]
+      )
+    ).rows;
+    const slot = row!.expected_outputs.find(
+      (o) => o.label === "Adopt the plan?"
+    );
+    expect(slot?.retiredReason).toBe("answered_elsewhere");
+    expect(slot?.answer).toBeUndefined();
+  });
+
+  it("CONTROL: a decision still proposed is asked", async () => {
+    const id = await session();
+    const decision = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, title, properties)
+       values ($1, $2, 'decision', 'Adopt the plan', $3::jsonb)`,
+      [decision, USER, JSON.stringify({ decisionStatus: "proposed" })]
+    );
+    await updateFocusSession({
+      sessionId: id,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedOutputs: [
+        {
+          ...bare(),
+          label: "Adopt the plan?",
+          ref: { kind: "entity", id: decision },
+        } as ExpectedOutput,
+      ],
+    });
+    const [row] = (
+      await q<{ expected_outputs: ExpectedOutput[] }>(
+        `select expected_outputs from focus_sessions where id = $1`,
+        [id]
+      )
+    ).rows;
+    const slot = row!.expected_outputs.find(
+      (o) => o.label === "Adopt the plan?"
+    );
+    expect(slot?.retiredAt).toBeUndefined();
+    expect(slot?.owner).toBe("human");
+  });
+});
+
+describe("update_session — the same subject, through the real door (A4 1a)", () => {
+  it("a routine question the person answered recently is not asked again, and the room says when and what", async () => {
+    const choice = {
+      mode: "choose",
+      options: [{ label: "EU" }, { label: "US" }],
+    };
+    await session([
+      {
+        kind: "decision",
+        key: "where",
+        // The same question (its words), on the same subject, asked the same way.
+        label: "Which region?",
+        owner: "human",
+        blockedReason: "decision",
+        subjectKey: "deploy-target:eu",
+        ask: choice,
+        answer: {
+          text: "EU",
+          messageId: null,
+          answeredBy: USER,
+          answeredAt: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+        },
+      } as unknown as ExpectedOutput,
+    ]);
+    const id = await session();
+    posted().length = 0;
+    const res = await updateFocusSession({
+      sessionId: id,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedOutputs: [
+        {
+          kind: "decision",
+          label: "Which region?",
+          owner: "human",
+          blockedReason: "decision",
+          unblocks: "The deploy",
+          subjectKey: "deploy-target:eu",
+          ask: choice,
+        } as unknown as ExpectedOutput,
+      ],
+    });
+    expect(res).toMatchObject({ status: "updated" });
+    expect(
+      warningsOf(res).some((w) => /"Which region\?" was not asked/.test(w))
+    ).toBe(true);
+    const [row] = (
+      await q<{ expected_outputs: ExpectedOutput[] }>(
+        `select expected_outputs from focus_sessions where id = $1`,
+        [id]
+      )
+    ).rows;
+    const slot = row!.expected_outputs.find((o) => o.label === "Which region?");
+    expect(slot?.retiredReason).toBe("answered_elsewhere");
+    expect(slot?.subjectKey).toBe("deploy-target:eu");
+    expect(slot?.answer).toBeUndefined();
+    expect(posted().some((c) => /You answered this on .*: EU/.test(c))).toBe(
+      true
+    );
+  });
+});
+
+describe("update_session — fields already on file (A4 check 2, review item 4)", () => {
+  it("a form whose every field is on file is not asked: the reply and the room say the values, and who wrote them", async () => {
+    const id = await session();
+    const contact = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, title, properties, agent_user_id)
+       values ($1, $2, 'person', 'Ada', $3::jsonb, $4)`,
+      [contact, USER, JSON.stringify({ email: "ada@x.io" }), AGENT]
+    );
+    posted().length = 0;
+    const res = await updateFocusSession({
+      sessionId: id,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedOutputs: [
+        {
+          kind: "decision",
+          label: "Ada's email?",
+          owner: "human",
+          blockedReason: "decision",
+          unblocks: "The intro mail",
+          ref: { kind: "entity", id: contact },
+          ask: {
+            mode: "form",
+            form: { fields: [{ key: "email", label: "Email", type: "text" }] },
+          },
+        } as unknown as ExpectedOutput,
+      ],
+    });
+    expect(res).toMatchObject({ status: "updated" });
+    expect(
+      warningsOf(res).some((w) =>
+        /"Ada's email\?" was not asked: every field is already on file \(Email = "ada@x.io" \(written by an agent, not the person\)\)/.test(
+          w
+        )
+      )
+    ).toBe(true);
+    expect(
+      posted().some((c) =>
+        /Already on file: Email: ada@x.io \(written by an agent\)/.test(c)
+      )
+    ).toBe(true);
+  });
+
+  /** A form on `contact`'s email, filed through the real door; returns its warnings. */
+  async function askEmail(contact: string): Promise<string[]> {
+    const id = await session();
+    const res = await updateFocusSession({
+      sessionId: id,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedOutputs: [
+        {
+          kind: "decision",
+          label: "Grace's email?",
+          owner: "human",
+          blockedReason: "decision",
+          unblocks: "The intro mail",
+          ref: { kind: "entity", id: contact },
+          ask: {
+            mode: "form",
+            form: { fields: [{ key: "email", label: "Email", type: "text" }] },
+          },
+        } as unknown as ExpectedOutput,
+      ],
+    });
+    expect(res).toMatchObject({ status: "updated" });
+    return warningsOf(res);
+  }
+
+  it("an entity whose provenance is ai_agent (no agent user on the row) is said written by an agent", async () => {
+    const contact = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, title, properties, created_by_kind)
+       values ($1, $2, 'person', 'Grace', $3::jsonb, 'ai_agent')`,
+      [contact, USER, JSON.stringify({ email: "grace@x.io" })]
+    );
+    const warnings = await askEmail(contact);
+    expect(
+      warnings.some((w) =>
+        /Email = "grace@x\.io" \(written by an agent, not the person\)/.test(w)
+      )
+    ).toBe(true);
+  });
+
+  it("CONTROL: an entity the person wrote is never said written by an agent", async () => {
+    const contact = randomUUID();
+    await q(
+      `insert into entities (id, user_id, type, title, properties, created_by_kind)
+       values ($1, $2, 'person', 'Grace', $3::jsonb, 'human')`,
+      [contact, USER, JSON.stringify({ email: "grace@x.io" })]
+    );
+    const warnings = await askEmail(contact);
+    expect(
+      warnings.some((w) => /"Grace's email\?" was not asked/.test(w))
+    ).toBe(true);
+    expect(warnings.some((w) => /written by an agent/.test(w))).toBe(false);
+  });
+});
+
+describe("update_session — what asking costs (A5)", () => {
+  it("says the cost on a write that poses a question, its own ask counted, and the cap once passed", async () => {
+    const id = await session();
+    // Seven asks this agent already posed today, on record.
+    for (let i = 0; i < 7; i++) {
+      await q(
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id)
+         values ($1, now(), 'focus_session.slot_asked.completed', $2, 'focus_session', $3::jsonb, $4)`,
+        [randomUUID(), id, JSON.stringify({ askedByAgentUserId: ASKER }), USER]
+      );
+    }
+    const res = await updateFocusSession({
+      sessionId: id,
+      userId: USER,
+      agentUserId: ASKER,
+      expectedOutputs: [{ ...bare(), label: "Eighth?" } as ExpectedOutput],
+    });
+    // Its own ask is owed in the write and delivered before the cost reads.
+    expect(res).toMatchObject({
+      status: "updated",
+      askCost: {
+        openInSession: 1,
+        openPerSessionCap: 3,
+        askedTodayByAgent: 8,
+        perAgentPerDayCap: 8,
+      },
+    });
+    // At the cap, not past it: no line.
+    expect(warningsOf(res).some((w) => /soft cap/.test(w))).toBe(false);
+    const again = await updateFocusSession({
+      sessionId: id,
+      userId: USER,
+      agentUserId: ASKER,
+      expectedOutputs: [{ ...bare(), label: "Ninth?" } as ExpectedOutput],
+    });
+    expect(
+      warningsOf(again).some((w) =>
+        /you asked 9 questions today \(soft cap 8\)/.test(w)
+      )
+    ).toBe(true);
+  });
+
+  it("counts this write's owed asks once, delivered or still owed", async () => {
+    const id = await session();
+    const delivered = randomUUID();
+    await q(
+      `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id)
+       values ($1, now(), 'focus_session.slot_asked.completed', $2, 'focus_session', $3::jsonb, $4)`,
+      [delivered, id, JSON.stringify({ askedByAgentUserId: ASKER }), USER]
+    );
+    const before = await readAskCost({ agentUserId: ASKER, outputs: [] });
+    expect(before).not.toBeNull();
+    // One delivered (its row is there: not counted twice), one still owed.
+    const cost = await readAskCost({
+      agentUserId: ASKER,
+      outputs: [],
+      owedAskIds: [delivered, randomUUID()],
+    });
+    expect(cost?.askedTodayByAgent).toBe(before!.askedTodayByAgent + 1);
   });
 });

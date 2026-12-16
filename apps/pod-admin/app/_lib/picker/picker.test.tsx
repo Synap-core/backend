@@ -246,6 +246,22 @@ describe("rows: radios in ONE named radio group, never a listbox", () => {
     expect(out).not.toContain('role="listbox"');
     expect(out).not.toContain('role="option"');
   });
+  it("a row carries several marks in order (Suggested then Current), blanks dropped", () => {
+    const out = html(
+      <PickerRow
+        selected={false}
+        icon={null}
+        name="One"
+        meta="m"
+        tags={["Suggested", "", "Current"]}
+        onPress={() => {}}
+      />
+    );
+    const marks = [
+      ...out.matchAll(/<span class="text-tiny text-primary">([^<]*)<\/span>/g),
+    ].map((m) => m[1]);
+    expect(marks).toEqual(["Suggested", "Current"]);
+  });
   it("a group title is a heading", () => {
     expect(html(<PickerGroupTitle>New</PickerGroupTitle>)).toMatch(
       /^<h3[^>]*>New<\/h3>$/

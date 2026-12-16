@@ -259,3 +259,52 @@ describe("resolveProjectPlacement — rung 4 (relational gravity)", () => {
     });
   });
 });
+
+describe("resolveProjectPlacement — explicitOnly (an import files into no project unless named)", () => {
+  it("skips the focus and relational rungs: no named project → none", async () => {
+    const r = await resolveProjectPlacement(
+      makeDb({ membershipEdges: [PROJ_B, PROJ_B] }),
+      {
+        userId: USER,
+        focusProjectId: PROJ_A,
+        relatedEntityIds: ["e1", "e2"],
+        explicitOnly: true,
+      }
+    );
+    expect(r.projectId).toBeNull();
+    expect(r.rung).toBeNull();
+  });
+
+  it("the same input without it still resolves (the rule is scoped to the flag)", async () => {
+    const r = await resolveProjectPlacement(
+      makeDb({ membershipEdges: [PROJ_B, PROJ_B] }),
+      { userId: USER, focusProjectId: PROJ_A, relatedEntityIds: ["e1", "e2"] }
+    );
+    expect(r.projectId).toBe(PROJ_A);
+  });
+
+  it("a named project still wins", async () => {
+    const r = await resolveProjectPlacement(makeDb(), {
+      userId: USER,
+      explicitProjectId: PROJ_A,
+      explicitOnly: true,
+    });
+    expect(r.projectId).toBe(PROJ_A);
+    expect(r.rung).toBe(1);
+  });
+});
+
+describe("proposalProjectExplicitOnly", () => {
+  it("reads the marker an import proposal carries, and nothing else", async () => {
+    const { proposalProjectExplicitOnly, PROJECT_PLACEMENT_EXPLICIT_ONLY } =
+      await import("../utils/insert-pending-proposal.js");
+    expect(
+      proposalProjectExplicitOnly({ ...PROJECT_PLACEMENT_EXPLICIT_ONLY })
+    ).toBe(true);
+    expect(proposalProjectExplicitOnly({})).toBe(false);
+    expect(proposalProjectExplicitOnly(null)).toBe(false);
+    expect(proposalProjectExplicitOnly({ projectPlacement: "session" })).toBe(
+      false
+    );
+  });
+});

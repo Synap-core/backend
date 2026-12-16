@@ -1629,6 +1629,11 @@ export const agentUsersRouter = router({
         );
         await tx.delete(users).where(eq(users.id, input.agentUserId));
       });
+      // 0530: a removed agent may have been the last second agent of a place;
+      // the place index then replaces 0395's (a no-op once it holds).
+      void import("@synap/database")
+        .then((m) => m.ensureAgentPlaceIndex(m.db))
+        .catch(() => undefined);
 
       auditLog({
         subjectType: "agent_user",

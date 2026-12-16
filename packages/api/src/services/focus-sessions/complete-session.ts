@@ -77,6 +77,7 @@ import {
   LIVE_RUN_STATUSES,
 } from "@synap-core/types/units";
 import { ASK_LIMITS } from "@synap-core/types/ask";
+import type { TransitionCause } from "@synap-core/types/lifecycle";
 import type { FocusSession } from "@synap/database";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { retirementForClose } from "./owed-outputs.js";
@@ -145,6 +146,13 @@ export const SESSION_FAILED_RUN_ERROR = "The session closed as failed.";
 export interface CompleteFocusSessionParams {
   sessionId: string;
   userId: string;
+  /**
+   * The move that caused this close (a reaction, a Wait): recorded on the
+   * session's transition, its retired slots' transitions AND its owed
+   * `closed` fact, so a rule that hears the fact counts one link deeper.
+   * Absent: the close starts a chain.
+   */
+  cause?: TransitionCause | null;
   agentUserId?: string;
   /** Short human-readable outcome — surfaced in session lists. */
   summary?: string;
@@ -916,6 +924,7 @@ export async function completeFocusSession(
       to: terminalStatus,
       actor: params.actor ?? workUnitActorOf(params.userId, params.agentUserId),
       reason: params.cancelReason ?? null,
+      cause: params.cause ?? null,
       set: {
         closedAt: new Date(),
         ...(retirement ? { expectedOutputs: retirement.outputs } : {}),
@@ -941,6 +950,7 @@ export async function completeFocusSession(
         actor:
           params.actor ?? workUnitActorOf(params.userId, params.agentUserId),
         reason: `Its session was ${terminalStatus}.`,
+        cause: params.cause ?? null,
       });
     }
     // THE CLOSE EVENT is OWED here, in the close's own transaction
@@ -974,6 +984,7 @@ export async function completeFocusSession(
         verdict: closeVerdict,
         closedNotDone,
       }),
+      cause: params.cause ?? null,
       delivery: "full",
     });
     return closed;

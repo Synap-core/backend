@@ -11,6 +11,7 @@ import {
   createAccountRefusal,
   inviteLine,
   inviteTitle,
+  isOwnershipSubject,
   joinedHeadline,
   sharedRecordHref,
 } from "./invite-outcome";
@@ -141,5 +142,16 @@ describe("create-account refusals", () => {
     const r = createAccountRefusal(500, { error: "boom" });
     expect(JSON.stringify(r)).not.toMatch(/500|boom|Failed \(/);
     expect(createAccountRefusal(null, null).kind).toBe("retry");
+  });
+});
+
+describe("an ownership invite (Change the owner)", () => {
+  it("is a pod invite with role owner, and nothing else", () => {
+    expect(isOwnershipSubject({ type: "pod", role: "owner" })).toBe(true);
+    expect(isOwnershipSubject({ type: "pod", role: "admin" })).toBe(false);
+    // A space's owner role is not the pod's.
+    expect(isOwnershipSubject({ type: "workspace", role: "owner" })).toBe(
+      false
+    );
   });
 });

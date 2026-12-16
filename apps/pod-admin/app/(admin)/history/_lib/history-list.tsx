@@ -46,16 +46,10 @@ const PAGE_SIZE = 50;
 
 export function HistoryList({
   sessionId,
-  subject,
   onOpen,
 }: {
   /** Narrowed to one session (Review's `?session=`): its decisions only. */
   sessionId?: string | null;
-  /**
-   * Narrowed to one object (`/history?entity=`): the requests ABOUT it,
-   * `proposals.list({ subject })`, the same derivation as its history line.
-   */
-  subject?: { kind: "entity" | "document"; id: string } | null;
   /**
    * Inside Review: open a decision that is about no object in Review's
    * drawer instead of its page (one about an object opens on the object).
@@ -68,7 +62,6 @@ export function HistoryList({
       status: "all",
       limit: PAGE_SIZE,
       ...(sessionId ? { sessionId } : {}),
-      ...(subject ? { subject } : {}),
     },
     {
       getNextPageParam: (last) => last.pagination.nextCursor ?? undefined,

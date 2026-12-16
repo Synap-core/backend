@@ -19,7 +19,9 @@ import {
 import {
   listReactions,
   type ReactionDeclaration,
+  isFactWhen,
 } from "@synap/jobs/utils/reactions.js";
+import { readableEventType } from "../event-outbox/parked-events-signal.js";
 import { visibleSkillsWhere } from "../skills/visibility.js";
 import { readReactionRuleRows } from "./reaction-rule-rows.js";
 
@@ -70,21 +72,35 @@ function parentEnd(r: ReactionDeclaration) {
 
 /** WHEN, in words. Pure. */
 export function reactionWhenWords(r: ReactionDeclaration): string {
+  // A durable fact (R4): its catalog label (THE reader of it,
+  // `readableEventType`; never a cast of the catalog to EventDefinition, whose
+  // zod payload makes the checker compare every entry's schema).
+  if (isFactWhen(r.when)) {
+    return r.when.type
+      .map((t) => `"${readableEventType(t)}" happens`)
+      .join(" or ");
+  }
+  const w = r.when;
   const child =
     r.declaredOn && r.via.link === "relation"
       ? r.via.parent === "target"
         ? r.declaredOn.source
         : r.declaredOn.target
       : null;
-  const subject = child
-    ? article(child.name.toLowerCase())
-    : (SUBJECT_WORDS[r.when.subjectType] ?? r.when.subjectType);
-  const to = [...(r.when.to ?? []), ...(r.when.category ?? [])].map((s) =>
+  const subject =
+    (child
+      ? article(child.name.toLowerCase())
+      : (SUBJECT_WORDS[w.subjectType] ?? w.subjectType)) +
+    (w.carries ? ` with a ${w.carries}` : "");
+  const to = [...(w.to ?? []), ...(w.category ?? [])].map((s) =>
     s.replace(/_/g, " ")
   );
+  const from = w.notFromCategory?.length
+    ? ` from anything but ${w.notFromCategory.join(" or ")}`
+    : "";
   return to.length > 0
-    ? `${subject} moves to ${to.join(" or ")}`
-    : `${subject} moves`;
+    ? `${subject} moves to ${to.join(" or ")}${from}`
+    : `${subject} moves${from}`;
 }
 
 /** VIA, in words. Pure. */
@@ -137,6 +153,8 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "has an automation's steps run on it";
     case "start_playbook":
       return "has a playbook started on it, unless one already runs on it";
+    case "create_next_occurrence":
+      return "gets its next occurrence, if it repeats (at most one)";
   }
 }
 

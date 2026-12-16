@@ -45,13 +45,12 @@ import {
 } from "@synap/database";
 import type { FocusSession, SQL } from "@synap/database";
 import { notExists, type AnyColumn } from "drizzle-orm";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import {
   isPreApprovalHeldReason,
   type PreApprovalHeldReason,
 } from "@synap-core/types/governance-rules";
-import { logEvent } from "../../lib/event-helpers.js";
 import { completeFocusSession } from "./complete-session.js";
 import { OPEN_SESSION_STATUSES } from "./session-statuses.js";
 import { mergeSessionMetadata } from "./session-metadata.js";
@@ -59,9 +58,7 @@ import { AGENT_PROPOSAL_PACKAGE_KIND } from "./session-kind.js";
 import {
   FOCUS_SESSION_SUBJECT_TYPE,
   FOCUS_SESSION_TRIAGE_ACCEPT_ACTION,
-  FOCUS_SESSION_TRIAGE_ACCEPTED_EVENT_TYPE,
   FOCUS_SESSION_TRIAGE_DISCARD_ACTION,
-  FOCUS_SESSION_TRIAGE_DISCARDED_EVENT_TYPE,
 } from "./lifecycle-events.js";
 
 const logger = createLogger({ module: "focus-sessions/triage" });
@@ -250,44 +247,45 @@ export async function acceptFromTriage(
   // The pending predicate rides the UPDATE too, so two engagements racing on
   // one draft (an answer and an attest, `acceptDraftOnEngagement`) stamp it
   // ONCE: the loser matches no row and reads `not_pending`, no second event.
-  const [updated] = await db
-    .update(focusSessions)
-    .set({
-      metadata: mergeSessionMetadata({
-        triage: { acceptedAt, acceptedBy: input.userId },
-      }),
-      updatedAt: new Date(),
-    })
-    .where(and(eq(focusSessions.id, session.id), triagePendingWhere()))
-    .returning();
-  if (!updated) return { ok: false, reason: "not_pending" };
-
-  const data = {
-    sessionId: updated.id,
-    workspaceId: updated.workspaceId,
-    projectId: updated.projectId,
-    userId: input.userId,
-    origin: updated.origin,
-    goal: updated.goal,
-    acceptedAt,
-  };
-  // BOTH halves, for the reason close-event.ts spells out: `logEvent` is the
-  // persisted history row a later reader can see; `emitSideEffects` is the
-  // transient reactor hop an automation can fire on. Neither substitutes.
-  await logEvent(input.userId, FOCUS_SESSION_TRIAGE_ACCEPTED_EVENT_TYPE, data, {
-    subjectId: updated.id,
-    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-    source: "api",
+  // The stamp and its event commit together (durable-events E2, FULL):
+  // `focus_session.triage_accepted` is OWED in the stamp's transaction and
+  // delivered after commit, the history row first, then every reactor.
+  const stamped = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(focusSessions)
+      .set({
+        metadata: mergeSessionMetadata({
+          triage: { acceptedAt, acceptedBy: input.userId },
+        }),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(focusSessions.id, session.id), triagePendingWhere()))
+      .returning();
+    if (!row) return null;
+    const owed = await oweEvent(tx, {
+      subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+      action: FOCUS_SESSION_TRIAGE_ACCEPT_ACTION,
+      subjectId: row.id,
+      userId: input.userId,
+      workspaceId: row.workspaceId,
+      sessionId: row.id,
+      source: "api",
+      data: {
+        sessionId: row.id,
+        workspaceId: row.workspaceId,
+        projectId: row.projectId,
+        userId: input.userId,
+        origin: row.origin,
+        goal: row.goal,
+        acceptedAt,
+      },
+      delivery: "full",
+    });
+    return { row, owed };
   });
-  await emitSideEffects({
-    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-    action: FOCUS_SESSION_TRIAGE_ACCEPT_ACTION,
-    subjectId: updated.id,
-    userId: input.userId,
-    workspaceId: updated.workspaceId,
-    sessionId: updated.id,
-    data,
-  });
+  if (!stamped) return { ok: false, reason: "not_pending" };
+  const updated = stamped.row;
+  await dispatchOwed(stamped.owed);
 
   // B6: an agent-started run waits, HELD, for exactly this acceptance — it
   // starts now, through the run's own dispatch path. Only the caller whose
@@ -350,49 +348,47 @@ export async function discardFromTriage(
   });
   if (!closed) return { ok: false, reason: "not_found" };
   const expiredEphemerals = closed.counts.expiredEphemerals;
-  const [updated] = await db
-    .update(focusSessions)
-    .set({
-      metadata: mergeSessionMetadata({
-        triage: {
-          discardedAt: discardedAt.toISOString(),
-          discardedBy: input.userId,
-        },
-      }),
-      updatedAt: discardedAt,
-    })
-    .where(eq(focusSessions.id, session.id))
-    .returning();
-
-  const data = {
-    sessionId: updated.id,
-    workspaceId: updated.workspaceId,
-    projectId: updated.projectId,
-    userId: input.userId,
-    origin: updated.origin,
-    goal: updated.goal,
-    status: updated.status,
-    expiredEphemerals,
-  };
-  await logEvent(
-    input.userId,
-    FOCUS_SESSION_TRIAGE_DISCARDED_EVENT_TYPE,
-    data,
-    {
-      subjectId: updated.id,
+  // The stamp and its event commit together (durable-events E2, FULL).
+  const stamped = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(focusSessions)
+      .set({
+        metadata: mergeSessionMetadata({
+          triage: {
+            discardedAt: discardedAt.toISOString(),
+            discardedBy: input.userId,
+          },
+        }),
+        updatedAt: discardedAt,
+      })
+      .where(eq(focusSessions.id, session.id))
+      .returning();
+    if (!row) return null;
+    const owed = await oweEvent(tx, {
       subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+      action: FOCUS_SESSION_TRIAGE_DISCARD_ACTION,
+      subjectId: row.id,
+      userId: input.userId,
+      workspaceId: row.workspaceId,
+      sessionId: row.id,
       source: "api",
-    }
-  );
-  await emitSideEffects({
-    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-    action: FOCUS_SESSION_TRIAGE_DISCARD_ACTION,
-    subjectId: updated.id,
-    userId: input.userId,
-    workspaceId: updated.workspaceId,
-    sessionId: updated.id,
-    data,
+      data: {
+        sessionId: row.id,
+        workspaceId: row.workspaceId,
+        projectId: row.projectId,
+        userId: input.userId,
+        origin: row.origin,
+        goal: row.goal,
+        status: row.status,
+        expiredEphemerals,
+      },
+      delivery: "full",
+    });
+    return { row, owed };
   });
+  if (!stamped) return { ok: false, reason: "not_found" };
+  const updated = stamped.row;
+  await dispatchOwed(stamped.owed);
 
   return { ok: true, session: updated as FocusSession, expiredEphemerals };
 }

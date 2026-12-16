@@ -22,6 +22,11 @@ vi.mock(
       if (h.fail) throw new Error("catalog cache unavailable");
       return h.template;
     }),
+    // The catalog list the provider's capability is found in (by the
+    // provider its tool connects through).
+    fetchCPCapabilityTemplates: vi.fn(async () => [
+      { key: "nango-google", name: "Google", definition: h.template },
+    ]),
   })
 );
 

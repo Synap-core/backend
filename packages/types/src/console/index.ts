@@ -552,6 +552,19 @@ export const POD_ADMIN_SYSTEM_SLUG = "pod-admin";
 /** The roles in that space that make a person a pod admin. */
 export const POD_ADMIN_ROLES = ["owner", "admin"] as const;
 
+/**
+ * An ownership invite ("Change the owner", founder 15 Dec 2026): a POD invite
+ * whose role is `owner`. Only the owner's `workspaces.changeOwner` makes one;
+ * accepting it hands the pod over. ONE rule, read by the pod's accept door
+ * and by pod admin's invite page. A space invite with role `owner` is not one.
+ */
+export function isOwnershipInvite(invite: {
+  type: string;
+  role: string;
+}): boolean {
+  return invite.type === "pod" && invite.role === "owner";
+}
+
 /** A row of the person's own workspace list, as `workspaces.list` returns it. */
 export interface PodAdminMembershipRow {
   role?: string | null;

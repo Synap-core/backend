@@ -1809,6 +1809,8 @@ export {
   askClosedLine,
   askClosedRoomLine,
   askLapsedRoomLine,
+  askNotAskedAgainRoomLine,
+  askNotAskedOnFileRoomLine,
   askNotAskedLine,
   type AskClosedReceipt,
   stripAskVerbPrefix,
@@ -1853,6 +1855,7 @@ export {
  */
 export {
   ASK_SUBJECT_KEY_MAX_CHARS,
+  ASK_SUBJECT_KEY_PATTERN,
   ASK_ON_LAPSE,
   RESOLVES_WHEN_MOVES_MAX_CHARS,
   AskSubjectKeySchema,

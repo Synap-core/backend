@@ -316,7 +316,7 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 34. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 36. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.count`: `profileSlug`, `facetSlug`, `includeDescendants`, `createdAfter`, `statuses`, `statusCategories`
@@ -335,6 +335,7 @@ Frame contract 34. Every op a frame may declare in `reads` and ask with `window.
 - `lens.page`: `since`
 - `sessions.get`: `id`
 - `sessions.ask`: `id`, `slot`
+- `proposals.get`: `id`
 - `playbook.process`: `playbookId`, `playbookIds`
 - `playbook.scorecard`: `playbookId`
 - `project.pillars`: `id`
@@ -446,7 +447,7 @@ A board drawn from a playbook, in an HTML page (`window.synap.query`, the same o
 </script>
 ```
 
-A failed read returns `{ error }`. Show it as a failure, never as an empty board. Moves still go through `update_entity` (the lifecycle property), so the status door and governance apply.
+A failed read returns `{ error }`. Show it as a failure, never as an empty board. From frame contract 36 a refusal the pod typed also carries its `code` (on the rejected Error as `code` and `data.code`): `NOT_FOUND`, `FORBIDDEN` or `BAD_REQUEST` mean the object is not this viewer's to see (draw the card's hidden state); `FRAME_READ_UNDECLARED` means the cell did not declare the read: a broken cell, shown as a failure, never hidden. No code: any other failure, with a retry. Moves still go through `update_entity` (the lifecycle property), so the status door and governance apply.
 
 #### Work reads (a view per type of work)
 
@@ -456,6 +457,7 @@ A view per type of work (its state and plan, the work running now, what finished
 | -------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sessions.get`       | `id` (a session, required) | `{ continuation: { session: { id, displayTitle, goal, status, statusLabel, currentStage, progress }, nextMove, userMustDecide, openRoomQuestions, blockedBy, waitingOn, workUnits, room, gates, live, stageRuns }, outcomes: { status, counts: { met, total }, outcomes: [{ key, label, kind, owner, met, retired, state }], inputs: [{ key, label, need, open, answered, blocksOutcomeKey }] }, cost }`: what the session must yield (criteria are outcomes of kind `fact`), what it waits on from the person, its next move. `outcomes.status: "unavailable"` = not read, not empty |
 | `sessions.ask`       | `id`, `slot` (required)    | `{ title, status, viewerRole, participants, expectedOutputs }`: ONE question of a session (`slot` its key or label, as `:::synap-ask` names it), its stored slot with its answer and key, the asker and the viewer's role; draw it with `askEmbedRead`. A session or slot the viewer cannot read is an error, never empty                                                                                                                                                                                                                                                             |
+| `proposals.get`      | `id` (a request, required) | `{ id, status, heading, title, askedBy, createdAt, revision, decidedBy, decidedAt, viewerCanReview, viewerCanReviewReason, needsInput }`: ONE request (frame contract 36), drawn with `proposalEmbedRead`, never its payload; `decidedBy` is a display name (never an id or email), null while undecided. Approve and Reject: block actions `approve-proposal` (bound to `revision`), `reject-proposal`. NOT_FOUND when not the viewer's to see. Synap bundles only                                                                                                                   |
 | `playbook.process`   | `playbookId` (required)    | `{ playbook, when, steps, checks: { criteria, gates }, moves, needs, skills, runs: { counts, recent }, health, unavailable }`: the playbook seen whole. A part named in `unavailable` was not read                                                                                                                                                                                                                                                                                                                                                                                    |
 | `playbook.scorecard` | `playbookId` (required)    | `{ runs: { total, closed, evaluated, reopened, instantiated, attached }, escalations, overrides, criteria: [{ key, statement, required, sessions, passed, failed, unmeasured, passRate, overrides }] }`: how this viewer's runs of it went. `passRate: null` = nothing measured, not 0                                                                                                                                                                                                                                                                                                |
 | `project.pillars`    | `id` (a project, required) | `{ mainGoal, pillars, rootHealth }`: where the project stands, pillar by pillar. A part that could not be read is `{ status: "unavailable" }`                                                                                                                                                                                                                                                                                                                                                                                                                                         |

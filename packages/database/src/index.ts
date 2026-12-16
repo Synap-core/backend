@@ -43,6 +43,7 @@ export * from "./services/user-provisioning.js";
 export * from "./services/pod-user-access.js";
 export * from "./services/identity-keepers.js";
 export * from "./services/pod-invite-scope.js";
+export * from "./services/pod-ownership-handover.js";
 export * from "./services/capture-routing.js";
 export * from "./services/workspace-resolution-service.js";
 export * from "./services/project-resolution-service.js";
@@ -63,6 +64,7 @@ export * from "./utils/document-body-text.js";
 export * from "./utils/entity-project-membership.js";
 export * from "./utils/project-guardrails.js";
 export * from "./utils/reserved-profile-slugs.js";
+export * from "./utils/agent-place-index.js";
 export * from "./utils/project-twins.js";
 export * from "./utils/profile-slug-precedence.js";
 export * from "./utils/request-write-context.js";
@@ -503,6 +505,7 @@ export {
 export {
   EVENT_OUTBOX_MAX_ATTEMPTS,
   insertEventOutbox,
+  foldEventOutboxSignal,
   claimOwedEvent,
   settleOwedEvent,
   listDueOwedEvents,
@@ -515,6 +518,11 @@ export {
   type EventOutboxInsert,
   type OwedEventRow,
 } from "./services/event-outbox.js";
+export {
+  recordScheduledJobRun,
+  SCHEDULED_JOB_ERROR_MAX_CHARS,
+  type ScheduledJobRunOutcome,
+} from "./services/scheduled-job-runs.js";
 export {
   recordInboundDelivery,
   claimInboundDelivery,
@@ -562,6 +570,7 @@ export {
 export {
   createNextOccurrence,
   findNextOccurrence,
+  countOpenInSeries,
   isLate,
   repeatKindFields,
   defaultRepeatNextDeps,
@@ -644,10 +653,20 @@ export {
   currentHoldOf,
   holdStillWaits,
   holdsWithoutWaits,
+  waitingResumeWaitsOf,
   isCheckGateHold,
   lockHeldSubject,
   type HoldsWithoutWaits,
 } from "./services/waits/hold-waits.js";
+// A step's child run settles on a Wait (Waits plan W5a).
+export {
+  STAGE_CHILD_WAIT_ORIGIN,
+  backfillStageChildWaits,
+  bindStageChildWait,
+  stageChildWaitInput,
+  type StageChildWaitBackfillCounts,
+  type StageChildWaitSubject,
+} from "./services/waits/stage-child-waits.js";
 // A question's `resolvesWhen` is a Wait (plan b4e8769a A7): bound by every
 // slot door through `oweSlotTransitions` (in-package, `bindAskWaits`); only
 // what @synap/jobs' evaluator reads is exported.
