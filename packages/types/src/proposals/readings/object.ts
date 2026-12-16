@@ -129,8 +129,13 @@ export interface DecidedLine {
 export function decidedLine(input: {
   status: string;
   who: ProposalWho | null;
-  /** Who the reader is signed in as: their own decision reads "you". */
-  identity?: string | null;
+  /**
+   * The reader's user id and the decider's (`reviewedBy`): the reader's own
+   * decision reads "you". Ids, never names: a name is not unique, and a
+   * display name never equals the email a page holds (review 0d30741a).
+   */
+  viewerUserId?: string | null;
+  deciderUserId?: string | null;
   revertable: boolean | null | undefined;
   viewerCanReview?: boolean | null;
   /** The rule that let it run, already named (`alwaysRuleName`). */
@@ -141,8 +146,8 @@ export function decidedLine(input: {
   const who = input.who;
   const you =
     who?.kind === "decided" &&
-    !!input.identity &&
-    who.name === input.identity.trim();
+    !!input.viewerUserId &&
+    input.deciderUserId === input.viewerUserId;
   const rule =
     applied && who?.kind === "rule" && input.rule?.name
       ? { id: input.rule.id, name: input.rule.name }

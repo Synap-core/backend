@@ -288,6 +288,13 @@ export {
 export const NAMED_RULE_ONLY_EVENT_KEYS = [
   "capability.run",
   "focus_session.grant_capability",
+  // An automation's outward steps, judged under the rules of the agent whose
+  // automation it is (`guardAgentOutwardEffect`, @synap/jobs): a webhook or a
+  // `fetch` POST, and a channel post into an EXTERNAL channel. Only these
+  // guards resolve these keys; the confused-deputy guard on the same keys
+  // force-proposes above this rung, so it is unchanged.
+  "webhook.send",
+  "channel_message.send",
 ] as const;
 
 export function isNamedRuleOnlyWrite(eventKey: string): boolean {
@@ -2880,6 +2887,210 @@ export function isReversibleWrite(eventKey: string): boolean {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// REACH — WHERE a gate door's write lands (typed, one per door)
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * WHERE a write reaches, the second axis beside reversibility. The class
+ * above says whether a write is cheap to undo; the reach says what it touches.
+ * They are independent: `entity/restore` stays inside the pod yet is
+ * disruptive, `facet/detach` is reversible and internal.
+ *
+ *   internal     — the pod's own records (create, edit, link, arrange)
+ *   struct       — what the pod DOES or how it is organised (automations,
+ *                  playbooks, cells, spaces, projects, surfaces)
+ *   schema       — what the pod can HOLD (kinds, roles, fields, relation types)
+ *   effect       — a run or side effect inside the pod a person experiences
+ *                  (a run starts, another agent starts or stops, a shell)
+ *   outward      — leaves the pod: an outside channel, a bridge, a provider
+ *                  import, a computer install, a message read outside
+ *   egress       — a new ABILITY to act outside (tools, skills, capabilities)
+ *   scope        — widens who can see or act (members, shares, keys, filing)
+ *   gov          — how agents are governed or instructed (rules)
+ *   destroy-soft — delete / archive that keeps the row (restorable)
+ *   destroy-hard — delete / merge with no recoverable row, or not verified
+ *                  to keep one (fail closed)
+ *
+ * TYPED, NOT A COMMENT. These were comment groups on
+ * {@link REVERSIBILITY_DOOR_CLASS}; a class row that opens "everything
+ * internal" must never pick up an outward or scope door by accident (H3 of the
+ * Simple/Careful research). `satisfies Record<GateWriteDoor, DoorReach>`
+ * makes a new door nobody gave a reach fail to compile; the tripwire in
+ * `door-reach.test.ts` pins the derived constraints (a destructive action is
+ * a destroy reach, a reversible door is internal, a floored structure door is
+ * struct, the schema floor is schema).
+ *
+ * NO DECISION READS IT YET except the agent postures (`postures.ts`), which
+ * derive their coverage from {@link POD_CLASS_REACHABLE_EVENT_KEYS}. Adding it
+ * changed no verdict.
+ */
+export const DOOR_REACHES = [
+  "internal",
+  "struct",
+  "schema",
+  "effect",
+  "outward",
+  "egress",
+  "scope",
+  "gov",
+  "destroy-soft",
+  "destroy-hard",
+] as const;
+export type DoorReach = (typeof DOOR_REACHES)[number];
+
+export const GATE_DOOR_REACH = {
+  "a2ai/join": "scope", // an agent joins a room
+  "agent/updateCapabilities": "scope",
+  "agentTemplate/update": "effect", // what a computer runs, which skills agents get
+  "aiProvider/create": "scope",
+  "aiProvider/delete": "destroy-hard",
+  "aiProvider/update": "scope",
+  "apiKey/create": "scope",
+  "apiKey/delete": "destroy-hard",
+  "apiKey/update": "scope",
+  "app/connect": "scope",
+  "artifact/create": "internal",
+  "artifact/setState": "internal",
+  "automation/activate": "struct",
+  "automation/archive": "destroy-soft", // the row stays
+  "automation/create": "struct",
+  "automation/delete": "destroy-hard",
+  "automation/execute": "effect", // runs steps now
+  "automation/update": "struct",
+  "bento/arrange": "internal",
+  "capability/attach": "egress",
+  "capability/create": "egress",
+  "capability/renderer.set": "struct",
+  "cell/create": "struct",
+  "cell/define": "struct",
+  "cell/install": "struct",
+  "cell/retire": "struct",
+  "cell/update": "internal",
+  "channel/bind": "outward", // wires a room to an outside bridge
+  "channel/create_branch": "struct",
+  "channel/create_external": "outward",
+  "channel/delete_external": "destroy-hard", // removed at the provider
+  "channel/merge_branch": "destroy-hard",
+  "channel/unbind": "scope",
+  "command/execute": "effect", // a shell
+  "installation/request": "outward", // install steps run on a person's computer
+  "context/link": "internal",
+  "document/create": "internal",
+  "document/section_update": "internal",
+  "document/session_narrative_update": "internal",
+  "document/refresher_section_update": "internal",
+  "document/update": "internal",
+  "entity/create": "internal",
+  "entity/delete": "destroy-soft", // soft delete, restorable until purge
+  "entity/renderer.set": "internal",
+  "entity/restore": "internal",
+  "entity/update": "internal",
+  "entity/update_pack": "internal",
+  "entity/transition": "internal",
+  "facet/attach": "internal",
+  "facet/detach": "internal",
+  "facet/update": "internal",
+  "focus_session/assign_agent": "effect",
+  "focus_session/remove_agent": "effect",
+  "focus_session/orchestrate": "effect",
+  "focus_session/create": "internal",
+  "focus_session/grant_capability": "egress",
+  "focus_session/update": "internal",
+  "knowledgeKey/create": "internal",
+  "link/create": "internal",
+  "link/delete": "destroy-hard",
+  "library/organize": "struct",
+  "messaging/delete_account": "destroy-hard",
+  "messaging/import_history": "outward", // reads an outside account's chats in
+  "playbook/archive": "destroy-soft",
+  "playbook/create": "struct",
+  "playbook/promote": "struct",
+  "playbook/run": "effect",
+  "playbook/set_run_choice": "struct",
+  "playbook/update": "struct",
+  "playbook_run/update": "internal",
+  "proactive/recap": "outward", // a message is read, not undone
+  "profile/create": "schema",
+  "profile/grant_access": "scope",
+  "profile/change_scope": "scope",
+  "profile/renderer.set": "struct",
+  "project/create": "struct",
+  "project/delete": "destroy-hard",
+  "project/file_entities": "scope", // exposes records to members
+  "project/instantiate_from_playbook": "struct",
+  "project/spawn_from_session": "struct",
+  "project/update": "scope", // one patch can move its home
+  "projectMember/create": "scope",
+  "property_def/create": "schema",
+  "property_def/update": "schema",
+  "relation/create": "internal",
+  "relation/delete": "destroy-hard", // a hard delete today
+  "relation/expose": "scope",
+  "relation/update": "internal",
+  "relation_def/create": "schema",
+  "role/create": "schema",
+  "role/delete": "destroy-hard",
+  "role/update": "schema",
+  "rule/create": "gov",
+  "rule/update": "gov",
+  "share/create": "scope",
+  "skill/create": "egress",
+  "skill/delete": "destroy-hard",
+  "skill/update": "egress",
+  "surface/attach": "struct",
+  "surface/create": "struct",
+  "surface/detach": "struct",
+  "tool/create": "egress",
+  "tool/delete": "destroy-hard",
+  "tool/provisionWebhook": "scope", // mints the secret inbound URL
+  "tool/setAuthBinding": "egress",
+  "tool/update": "egress",
+  "track/assign_agent": "effect",
+  "track/create": "struct",
+  "track/update": "internal",
+  "vault/grant": "scope",
+  "view/create": "internal",
+  "view/update": "internal",
+  "view/updateContent": "internal",
+  "whiteboard/place": "internal",
+  "whiteboard/update_shapes": "internal",
+  "whiteboard/delete_shapes": "destroy-hard",
+  "widget/register": "struct",
+  "workspace/adopt": "scope",
+  "workspace/archive": "destroy-soft",
+  "workspace/configure_public_projection": "scope", // public
+  "workspace/create": "struct",
+  "workspace/declare_source": "scope",
+  "workspace/bind_need": "scope",
+  "workspace/delete": "destroy-hard",
+  "workspace/restore": "scope",
+  "workspace/update": "scope",
+  "workspaceMember/add": "scope",
+  "workspaceMember/remove": "scope",
+  "workspaceMember/updateRole": "scope",
+} as const satisfies Record<GateWriteDoor, DoorReach>;
+
+/** The reach of a gate door. */
+export function doorReach(door: GateWriteDoor): DoorReach {
+  return GATE_DOOR_REACH[door];
+}
+
+/**
+ * The reaches a POD-WIDE CLASS ROW opens, today or as planned: `@reversible`
+ * (internal), `@own-organise` (its own closed list, below), the two floor
+ * families (struct, schema), and the Simple mode's `@internal` (internal,
+ * struct, schema, and soft deletes with Undo: plan bae93631 §3, founder
+ * 15 Dec 2026). Every other reach stays behind a floor or a rule that names
+ * the write. Read by the agent postures: a stricter agent must take back every
+ * write one of these rows could open for it.
+ */
+export const POD_CLASS_REACHES = [
+  "internal",
+  "struct",
+  "schema",
+  "destroy-soft",
+] as const satisfies readonly DoorReach[];
+
+// ═══════════════════════════════════════════════════════════════════════════
 // ORGANISING ITS OWN FRESH WORK (FB1020 B3, founder 2026-10-21)
 // ═══════════════════════════════════════════════════════════════════════════
 /**
@@ -2922,6 +3133,25 @@ export const OWN_ORGANISE_EVENT_KEYS = [
 export function isOwnOrganiseWrite(eventKey: string): boolean {
   return (OWN_ORGANISE_EVENT_KEYS as readonly string[]).includes(eventKey);
 }
+
+/**
+ * The event keys a pod-wide class row can open: every gate door of a
+ * {@link POD_CLASS_REACHES} reach, plus the `@own-organise` list (whose
+ * `project.file_entities` is a scope door the class opens only for the agent's
+ * own fresh work). DERIVED: a door joins by its reach.
+ */
+export const POD_CLASS_REACHABLE_EVENT_KEYS: readonly string[] = Array.from(
+  new Set([
+    ...(Object.keys(GATE_DOOR_REACH) as GateWriteDoor[])
+      .filter((door) =>
+        (POD_CLASS_REACHES as readonly DoorReach[]).includes(
+          GATE_DOOR_REACH[door]
+        )
+      )
+      .map((door) => door.replace("/", ".")),
+    ...OWN_ORGANISE_EVENT_KEYS,
+  ])
+);
 
 /**
  * The writes that may land as the person's held DRAFT instead of a proposal
@@ -3297,6 +3527,12 @@ export const DIRECT_PROPOSAL_DOORS = {
   // Approved by `routers/proposals/executors/agent.ts`, which replays each
   // kept write through its own door as the agent.
   "agent/held_writes": "direct",
+  // 0530 (one agent per program per computer): a computer asked for an agent
+  // already working on it to wear a role too (`/setup/agent`, its live key on
+  // that instance; `services/agent-role-request.ts`). A key never wears a
+  // role by itself, so it is always filed, never gated. Approved by
+  // `routers/proposals/executors/agent.ts` (`wearDecidedRole`).
+  "agent/wear_role": "direct",
   "capability/capability.install": "direct",
   // An agent key's capability UPDATE through `POST /package-updates/{slug}/apply`
   // (`services/package-updates/apply-whole.ts`): a reconcile is a person's act,

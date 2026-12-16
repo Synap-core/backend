@@ -122,6 +122,7 @@ import { gradeCriterionAsOwner } from "../evaluations/evaluate.js";
 import { regradeAiHeldGate } from "../ai-held-gate.js";
 import { listHolds, recordPodAiAvailability } from "@synap/database";
 import {
+  AI_HOLD_RETRY_AFTER_S,
   handleHoldResume,
   registerAiHeldGateRegrader,
 } from "@synap/jobs/workers/hold-resume.js";
@@ -515,9 +516,17 @@ describe("a check gate held because AI was not available grades again when AI is
     await pulled("ok", new Date(Date.now() + 1_000));
     await handleHoldResume({ devFact: "ai:available" });
     expect(await sessionOf(sessionId)).toMatchObject({ status: "paused" });
-    // A later wake (a tick, or the delayed re-wake), no new transition: met.
+    // A wake before the AI service's cache could catch up grades nothing,
+    // though the judge would now pass: the first grade's claim on the hold's
+    // Wait still runs (W-off-a, the one runner of the dual-run).
     h.judge = VERDICT("pass");
     await handleHoldResume({ devFact: "ai:available" });
+    expect(await sessionOf(sessionId)).toMatchObject({ status: "paused" });
+    // The delayed re-wake, no new transition: met.
+    await handleHoldResume(
+      { devFact: "ai:available" },
+      later((AI_HOLD_RETRY_AFTER_S + 1) * 1000)
+    );
     expect(await sessionOf(sessionId)).toMatchObject({ status: "active" });
   });
 

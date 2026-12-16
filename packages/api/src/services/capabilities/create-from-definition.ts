@@ -72,7 +72,12 @@ import {
 } from "@synap-core/types/vault";
 import { fetchCPCapabilityTemplate } from "./cp-template-client.js";
 import { mergeVerbCatalog } from "./verb-catalog.js";
-import { toolMethodRowSpecs, writeToolMethodRows } from "./tool-methods.js";
+import {
+  approvedPlainToolsAdoptedBy,
+  carryApprovalToAnchor,
+  toolMethodRowSpecs,
+  writeToolMethodRows,
+} from "./tool-methods.js";
 import { findContainerByAddress } from "./container-address.js";
 import {
   catalogueAddOnVerbsOnBaseTool,
@@ -1126,6 +1131,28 @@ export async function createCapabilityFromDefinition(
           )
         )
         .limit(1);
+      // A plain tool of an earlier version that holds one of these
+      // credentials and was ON is adopted as a way below: its approval goes
+      // to the anchor, so an update never switches off what a person turned
+      // on (finding f7f51e2e). Read before the adoption; an acting agent
+      // carries nothing (approval is the human step).
+      const carryFrom =
+        getActingAgentUserId() ||
+        (ctx as { agentUserId?: string | null }).agentUserId
+          ? []
+          : await approvedPlainToolsAdoptedBy(
+              db,
+              connWorkspaceId ?? null,
+              methodRows
+            );
+      const carry = async (anchorId: string) => {
+        if (await carryApprovalToAnchor(db, anchorId, carryFrom)) {
+          logger.info(
+            { anchorId, from: carryFrom, tool: t.name },
+            "a tool that was on became a way to connect: its anchor stays on"
+          );
+        }
+      };
       if (existingAnchor) {
         toolIdByName.set(t.name, existingAnchor.id);
         await applyTemplateToExistingTool(
@@ -1140,6 +1167,7 @@ export async function createCapabilityFromDefinition(
           { ...existingAnchor, name: t.name },
           methodRows
         );
+        await carry(existingAnchor.id);
         createdTools.push({
           name: t.name,
           status: "created",
@@ -1169,6 +1197,7 @@ export async function createCapabilityFromDefinition(
           userId,
           connWorkspaceId ?? null
         );
+        await carry(toolId);
         if (verbs.length > 0) {
           await db
             .update(toolsTable)

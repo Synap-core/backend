@@ -87,37 +87,32 @@ describe("tripwire: the focus-session close event has one name", () => {
     expect(SOURCES).toContain(MATCHER);
   });
 
-  it("the close door emits through the constants, never a literal", () => {
-    const src = readFileSync(COMPLETE, "utf8");
+  it("the close door owes the event through the constants, never a literal", () => {
+    const src = code(readFileSync(COMPLETE, "utf8"));
 
     // It reaches the SSOT module...
     expect(src).toMatch(/from "\.\/close-event\.js"/);
 
-    // ...the persisted history row is typed by the constant...
-    expect(src).toMatch(
-      /logEvent\([\s\S]{0,200}?FOCUS_SESSION_CLOSED_EVENT_TYPE/
-    );
-
-    // ...and the transient reactor hop composes the SAME two halves, so the
-    // emitted `subjectType.action.completed` and the persisted type cannot
-    // diverge. Pinning both halves is the point: `emitSideEffects` builds the
-    // type itself, so a literal here would be invisible to the check above.
-    const emit = src.match(/emitSideEffects\(\{[\s\S]*?\n {2}\}\);/);
-    expect(
-      emit,
-      "no emitSideEffects call found in the close door"
-    ).not.toBeNull();
-    expect(emit![0]).toContain(`subjectType: FOCUS_SESSION_SUBJECT_TYPE`);
-    expect(emit![0]).toContain(`action: FOCUS_SESSION_CLOSE_ACTION`);
+    // ...and owes the fact from the SAME two halves: the durable door
+    // composes `subjectType.action.completed` for both the persisted row and
+    // the fan-out, so a literal here would be invisible to every type check.
+    const owe = src.match(/oweEvent\(tx, \{[\s\S]*?\n {6}\}\);/);
+    expect(owe, "no oweEvent call found in the close door").not.toBeNull();
+    expect(owe![0]).toContain(`subjectType: FOCUS_SESSION_SUBJECT_TYPE`);
+    expect(owe![0]).toContain(`action: FOCUS_SESSION_CLOSE_ACTION`);
   });
 
-  it("BOTH halves are emitted — a reactor hop alone leaves no history", () => {
-    // The transient emit reaches the matcher and dies with the job. Only the
-    // `events` row is readable afterwards. Shipping one without the other is
-    // the integration-continent defect (live firing, no persisted trace).
-    const src = readFileSync(COMPLETE, "utf8");
-    expect(src).toMatch(/\bemitSideEffects\(/);
-    expect(src).toMatch(/\blogEvent\(/);
+  it("ONE owed fact is both halves — history row and reactor hop together", () => {
+    // Durable-events plan E2, FULL delivery: the owed fact's delivery
+    // appends the persisted `events` row FIRST, then fans out to the
+    // reactors, and the sweeper retries what is lost. A separate history
+    // write or a separate fire-and-forget emit beside it would be a second
+    // copy of the event (the reactors would get it twice).
+    const src = code(readFileSync(COMPLETE, "utf8"));
+    expect(src).toMatch(/delivery: "full"/);
+    expect(src).toMatch(/\bdispatchOwed\(/);
+    expect(src).not.toMatch(/\bemitSideEffects\(/);
+    expect(src).not.toMatch(/\blogEvent\(/);
   });
 
   it("no other file in @synap/api or @synap/jobs spells the event", () => {

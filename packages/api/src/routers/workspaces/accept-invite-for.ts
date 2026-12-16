@@ -14,6 +14,12 @@
  * invite fans out over ORDINARY spaces only (`listPodInviteFanOutWorkspaceIds`,
  * never a system space such as pod-admin), and `pod_members` records the
  * person as a plain member whatever the invite's role.
+ *
+ * One exception, by design: an OWNERSHIP invite ("Change the owner", a pod
+ * invite whose role is `owner`; only the pod's owner makes one with
+ * `workspaces.changeOwner`) does not fan out. It hands the pod over in one
+ * transaction (`handOverPodOwnership`): the invitee becomes the owner, the
+ * inviter an admin. It is redeemed only by the exact invited email.
  */
 import {
   db,
@@ -29,8 +35,18 @@ import {
   ensureTeamPersonForMember,
   recordInviteAcceptance,
   listPodInviteFanOutWorkspaceIds,
+  handOverPodOwnership,
+  PodOwnershipHandoverError,
+  users,
 } from "@synap/database";
+import { TRPCError } from "@trpc/server";
+import { isOwnershipInvite } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
+import { notifyPodOwnershipHandedOver } from "../../notifications/pod-ownership-notice.js";
+import {
+  backfillManagedPodSynapAiReach,
+  grantSynapAiDefaultReach,
+} from "../../services/synap-ai-ceiling.js";
 import { logger, notifyCpInviteLifecycle } from "./helpers.js";
 
 type InviteRow = typeof invites.$inferSelect;
@@ -38,7 +54,21 @@ type MemberRole = "owner" | "editor" | "viewer";
 
 export type InviteAccepted =
   | { status: "accepted"; type: "workspace"; workspaceId: string }
-  | { status: "accepted"; type: "pod"; workspacesJoined: number };
+  | {
+      status: "accepted";
+      type: "pod";
+      workspacesJoined: number;
+      /** An ownership invite: the person now owns the pod. */
+      becameOwner?: true;
+    };
+
+/**
+ * An ownership invite ("Change the owner"): the one rule lives in
+ * `@synap-core/types/console`, shared with pod admin's invite page.
+ * `createInvite` never makes one (its role is admin, editor or viewer); only
+ * `changeOwner` does, and only `acceptInviteFor`'s hand-over redeems one.
+ */
+export { isOwnershipInvite };
 
 /**
  * Give `user` what `invite` offers, record the acceptance, spend the invite
@@ -49,6 +79,9 @@ export async function acceptInviteFor(
   invite: InviteRow,
   user: { id: string; email?: string | null }
 ): Promise<InviteAccepted> {
+  if (isOwnershipInvite(invite)) {
+    return acceptOwnershipInvite(invite, user);
+  }
   const dbConn = await getDb();
   // Shared singleton — a fresh EventRepository has no registered hooks, so
   // its emitCompleted() append would silently never reach the
@@ -151,5 +184,156 @@ export async function acceptInviteFor(
     actorEmail: user.email ?? undefined,
     actorUserId: user.id,
   });
+  // Joining the POD (not one more space): a person already here may have
+  // taken their AI's access away, and one more space never gives it back.
+  if (invite.type !== "workspace") await giveSynapAiDefaultReach(user.id);
   return accepted;
+}
+
+/**
+ * A person who joins gets their Synap AI's default reach (founder, 15 Dec
+ * 2026, C5: their own spaces, no deletes), so chat from a pod app works on
+ * day one (`grantSynapAiDefaultReach`: kept as it is when they already set
+ * one). The membership is already written when this runs: a failure here is
+ * logged and leaves the person to set it on "Your AI", never undoes the join.
+ */
+async function giveSynapAiDefaultReach(userId: string): Promise<void> {
+  try {
+    await grantSynapAiDefaultReach(userId);
+  } catch (err) {
+    logger.warn(
+      { err, userId },
+      "Joined, but the Synap AI default reach was not given; the person sets it on Your AI"
+    );
+  }
+}
+
+/**
+ * Redeem an ownership invite: the pod is handed over in ONE transaction
+ * (`handOverPodOwnership`: new owner, old owner admin, pod-visible spaces,
+ * `pod_members`, the managed mark, the acceptance record and the spent
+ * invite), then an audit line is written and the old owner told.
+ *
+ * Stricter than any other invite: the account must be a person
+ * (`user_type = 'human'`, never an agent), its email known, VERIFIED on this
+ * pod (`users.email_verified`) and equal to the invited one (a session with
+ * no email never redeems it), and the inviter must still be the pod's one
+ * owner.
+ */
+async function acceptOwnershipInvite(
+  invite: InviteRow,
+  user: { id: string; email?: string | null }
+): Promise<InviteAccepted> {
+  if (
+    !user.email ||
+    user.email.trim().toLowerCase() !== invite.email.trim().toLowerCase()
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "This invitation to own the pod is addressed to another email. Sign in with the invited email to accept it.",
+    });
+  }
+  const account = await db.query.users.findFirst({
+    where: eq(users.id, user.id),
+    columns: { emailVerified: true, userType: true },
+  });
+  if (account?.userType !== "human") {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Only a person can own this pod.",
+    });
+  }
+  if (account?.emailVerified !== true) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "Confirm your email address first, then accept the invitation to own the pod.",
+    });
+  }
+
+  let handover;
+  try {
+    handover = await handOverPodOwnership(
+      {
+        fromUserId: invite.invitedBy,
+        toUserId: user.id,
+        inviteId: invite.id,
+        // Recorded and spent in the hand-over's transaction: the pod never
+        // changes hands while its invite stays redeemable.
+        within: async (tx) => {
+          await recordInviteAcceptance(invite, user.id, tx);
+          await tx.delete(invites).where(eq(invites.id, invite.id));
+        },
+      },
+      db
+    );
+  } catch (err) {
+    if (err instanceof PodOwnershipHandoverError) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: err.message,
+        cause: err,
+      });
+    }
+    throw err;
+  }
+
+  // The audit door writes through its own connection (the event log): it
+  // cannot join the hand-over's transaction, so it follows it. The
+  // in-transaction trace is the managed mark and the acceptance row.
+  await auditLog({
+    subjectType: "workspaceMember",
+    action: "updateRole",
+    phase: "completed",
+    subjectId: `${handover.podAdminWorkspaceId}-${user.id}`,
+    userId: user.id,
+    workspaceId: handover.podAdminWorkspaceId,
+    data: {
+      change: "ownership_transferred",
+      fromUserId: invite.invitedBy,
+      toUserId: user.id,
+      inviteId: invite.id,
+      spaceIds: handover.spaceIds,
+    },
+  });
+
+  const newOwner = await db.query.users.findFirst({
+    where: eq(users.id, user.id),
+    columns: { name: true, email: true },
+  });
+  void notifyPodOwnershipHandedOver({
+    oldOwnerUserId: invite.invitedBy,
+    ownerName: newOwner?.name ?? newOwner?.email ?? invite.email,
+    inviteId: invite.id,
+  });
+  void notifyCpInviteLifecycle({
+    inviteToken: invite.token,
+    event: "accepted",
+    actorEmail: user.email,
+    actorUserId: user.id,
+  });
+  await giveSynapAiDefaultReach(user.id);
+  // The pod is managed from now on: every member's AI gets the same default,
+  // once (stamped; a failed member is retried at the next boot).
+  try {
+    const backfill = await backfillManagedPodSynapAiReach();
+    if ("failed" in backfill && backfill.failed.length > 0) {
+      logger.warn(
+        { failed: backfill.failed },
+        "Managed pod: some members' Synap AI default reach was not given; retried at the next boot"
+      );
+    }
+  } catch (err) {
+    logger.warn(
+      { err },
+      "Managed pod: the Synap AI default reach backfill failed; retried at the next boot"
+    );
+  }
+  return {
+    status: "accepted",
+    type: "pod",
+    workspacesJoined: handover.spaceIds.length,
+    becameOwner: true,
+  };
 }

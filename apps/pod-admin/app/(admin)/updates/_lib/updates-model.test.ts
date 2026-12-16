@@ -3,10 +3,14 @@ import { catalogProblems, createT } from "@synap-core/types/i18n";
 import { en, fr } from "./copy";
 
 import {
+  autoSubline,
   currentRelease,
   hostLine,
   outcomeView,
   parsePodUpdates,
+  podUpdatesRefetchMs,
+  shownAuto,
+  shownChannel,
   reasonInWords,
   updateCommand,
   updateIssue,
@@ -273,7 +277,7 @@ describe("parsePodUpdates host", () => {
   it("a missing host reads unknown, never off", () => {
     const view = viewWith(undefined);
     expect(view.host).toEqual({ kind: "unknown" } satisfies HostView);
-    expect(hostLine(view)).toMatchObject({ token: "unknown", mark: "unknown" });
+    expect(hostLine(view)).toMatchObject({ token: "unknown", mark: null });
   });
 
   it("an unreadable host is not an absent one", () => {
@@ -297,61 +301,107 @@ describe("parsePodUpdates host", () => {
 });
 
 describe("hostLine", () => {
-  it("on: nightly window and channel from what the host will use", () => {
+  it("on: nightly window and the channel's label from what the host will use", () => {
     expect(hostLine(viewWith(hostOk))).toMatchObject({
       token: "on",
-      mark: "ok",
+      mark: "scheduled",
       kind: "healthy",
-      params: { window: "03:00-05:00", channel: "stable" },
+      params: { window: "03:00-05:00", channel: "Stable" },
     });
   });
 
-  it("setting on but the timer disabled: needs the owner at the server", () => {
-    expect(hostLine(viewWith(hostOf({ timer: "disabled" })))).toMatchObject({
-      token: "timerOff",
-      mark: "attention",
-    });
-    expect(hostLine(viewWith(hostOf({ timer: "not-installed" })))?.token).toBe(
-      "timerOff"
-    );
-    expect(hostLine(viewWith(hostOf({ timer: "masked" })))?.token).toBe(
-      "timerInactive"
-    );
+  it("an empty window is trimmed so the sentence can drop its clause", () => {
+    const line = hostLine(viewWith(hostOf({ effective: { window: "  " } })));
+    expect(line?.params.window).toBe("");
+  });
+
+  it("setting on but the timer off: attention, the install command, a door to the manual update", () => {
+    for (const timer of ["disabled", "not-installed"]) {
+      expect(hostLine(viewWith(hostOf({ timer })))).toMatchObject({
+        token: "timerOff",
+        mark: "notRunning",
+        kind: "down",
+        installCommand: true,
+        door: "update-now",
+      });
+    }
+  });
+
+  it("a timer that cannot run never suggests the install command", () => {
+    for (const timer of ["masked", "no-systemd", "other"]) {
+      expect(hostLine(viewWith(hostOf({ timer })))).toMatchObject({
+        token: "timerInactive",
+        installCommand: false,
+        door: "update-now",
+      });
+    }
   });
 
   it("an untouched pod with no running timer is calm, never a warning", () => {
     for (const timer of ["disabled", "not-installed", "masked", "no-systemd"]) {
       expect(
         hostLine(viewWith(hostOf({ timer }), { explicit: false }))
-      ).toMatchObject({ token: "hostOff", mark: "waiting" });
+      ).toMatchObject({
+        token: "hostOff",
+        mark: "notScheduled",
+        kind: "stale",
+      });
     }
-    // The owner chose it and the host is not doing it: that one warns.
-    expect(hostLine(viewWith(hostOf({ timer: "disabled" })))).toMatchObject({
-      token: "timerOff",
-      mark: "attention",
-    });
-    // An operator who turned the timer on keeps "on".
     expect(hostLine(viewWith(hostOf({}), { explicit: false }))).toMatchObject({
       token: "on",
-      mark: "ok",
+      mark: "scheduled",
     });
   });
 
-  it("the server's own policy overrides the setting", () => {
-    expect(
-      hostLine(
-        viewWith(
-          hostOf({
-            source: { auto: "operator" },
-            effective: { auto: false },
-            timer: "disabled",
-          })
-        )
+  it("the server's own policy is its own mark, not 'waiting', and locks the controls", () => {
+    const off = hostLine(
+      viewWith(
+        hostOf({
+          source: { auto: "operator" },
+          effective: { auto: false },
+          timer: "disabled",
+        })
       )
-    ).toMatchObject({ token: "overrideOff" });
-    expect(
-      hostLine(viewWith(hostOf({ source: { channel: "operator" } })))?.token
-    ).toBe("overrideOn");
+    );
+    expect(off).toMatchObject({
+      token: "overrideOff",
+      mark: "serverDecides",
+      overridden: true,
+    });
+    expect(off?.mark).not.toBe("waiting");
+    expect(off?.kind).not.toBe("stale");
+    const on = hostLine(viewWith(hostOf({ source: { channel: "operator" } })));
+    expect(on).toMatchObject({
+      token: "overrideOn",
+      mark: "serverDecides",
+      overridden: true,
+    });
+    expect(hostLine(viewWith(hostOk))?.overridden).toBe(false);
+  });
+
+  it("shows the effective channel and switch when the server decides", () => {
+    const view = viewWith(
+      hostOf({
+        source: { channel: "operator" },
+        effective: { channel: "fast", auto: false },
+      }),
+      { channel: "stable", auto: true }
+    );
+    expect(shownChannel(view)).toBe("fast");
+    expect(shownAuto(view)).toBe(false);
+    // Not overridden: the owner's own setting is what is shown.
+    const own = viewWith(hostOf({ effective: { channel: "fast" } }), {
+      channel: "stable",
+    });
+    expect(shownChannel(own)).toBe("stable");
+    // A server channel we do not know falls back to the setting, never a raw token.
+    const odd = viewWith(
+      hostOf({
+        source: { channel: "operator" },
+        effective: { channel: "nightly" },
+      })
+    );
+    expect(shownChannel(odd)).toBe("stable");
   });
 
   it("not applied yet: the host's copy differs from the owner's choice", () => {
@@ -363,7 +413,6 @@ describe("hostLine", () => {
         viewWith(hostOf({ pod: { read: "absent", auto: null, channel: null } }))
       )?.token
     ).toBe("pending");
-    // An untouched pod's host is left as installed: nothing "pending".
     expect(
       hostLine(
         viewWith(hostOf({ pod: { channel: "fast" } }), { explicit: false })
@@ -371,40 +420,142 @@ describe("hostLine", () => {
     ).not.toBe("pending");
   });
 
-  it("says nothing when the setting is off and the host agrees", () => {
+  it("a failed read has its own mark and a next step, apart from 'not reported yet'", () => {
+    const failed = hostLine(viewWith({ read: "unreadable", detail: "x" }));
+    expect(failed).toMatchObject({
+      token: "unreadable",
+      mark: "unreadable",
+      kind: "down",
+      door: "update-now",
+    });
+    const absent = hostLine(viewWith({ read: "absent" }));
+    expect(absent).toMatchObject({
+      token: "absent",
+      mark: "notReportedYet",
+      kind: "unknown",
+    });
+    expect(failed?.mark).not.toBe(absent?.mark);
+    // A report that is not the contract is a failed read too.
+    expect(hostLine(viewWith({ ...hostOk, timer: "sideways" }))?.mark).toBe(
+      "unreadable"
+    );
+  });
+
+  it("a settings file the host cannot parse is a failed read, never 'on'", () => {
     expect(
       hostLine(
         viewWith(
-          hostOf({
-            effective: { auto: false },
-            pod: { auto: false },
-          }),
-          { auto: false }
+          hostOf({ pod: { read: "invalid", auto: null, channel: null } })
         )
+      )
+    ).toMatchObject({ token: "unreadable", mark: "unreadable" });
+  });
+
+  it("an old pod has no pill at all", () => {
+    expect(hostLine(viewWith(undefined))).toMatchObject({
+      token: "unknown",
+      mark: null,
+    });
+  });
+
+  it("says nothing when the setting is off and the host agrees", () => {
+    expect(
+      hostLine(
+        viewWith(hostOf({ effective: { auto: false }, pod: { auto: false } }), {
+          auto: false,
+        })
       )
     ).toBeNull();
   });
 });
 
+describe("autoSubline: never opposes the host line", () => {
+  it("says 'installed as they come' only when the host will do it", () => {
+    expect(autoSubline(viewWith(hostOk))).toBe("on");
+  });
+
+  it("states only the owner's setting when the host does not follow it", () => {
+    for (const timer of ["disabled", "masked"]) {
+      expect(autoSubline(viewWith(hostOf({ timer })))).toBe("intentOn");
+    }
+    expect(
+      autoSubline(viewWith(hostOf({ timer: "disabled" }), { explicit: false }))
+    ).toBe("intentOn");
+    expect(autoSubline(viewWith({ read: "unreadable" }))).toBe("intentOn");
+    expect(autoSubline(viewWith({ read: "absent" }))).toBe("intentOn");
+    expect(autoSubline(viewWith(undefined))).toBe("intentOn");
+    expect(autoSubline(viewWith(hostOf({ pod: { channel: "fast" } })))).toBe(
+      "intentOn"
+    );
+  });
+
+  it("is absent when the server's own policy decides", () => {
+    expect(
+      autoSubline(viewWith(hostOf({ source: { auto: "operator" } })))
+    ).toBeNull();
+  });
+
+  it("an owner who switched it off is told so, and 'off' only when the host agrees", () => {
+    expect(
+      autoSubline(
+        viewWith(hostOf({ effective: { auto: false }, pod: { auto: false } }), {
+          auto: false,
+        })
+      )
+    ).toBe("off");
+    expect(autoSubline(viewWith({ read: "absent" }, { auto: false }))).toBe(
+      "intentOff"
+    );
+  });
+});
+
+describe("podUpdatesRefetchMs", () => {
+  it("polls only while the host has not picked a change up", () => {
+    expect(
+      podUpdatesRefetchMs(viewWith(hostOf({ pod: { channel: "fast" } })))
+    ).toBe(30_000);
+    expect(podUpdatesRefetchMs(viewWith(hostOk))).toBe(false);
+    expect(podUpdatesRefetchMs(undefined)).toBe(false);
+  });
+});
+
 describe("the host line's words", () => {
-  const keys = Object.keys(en).filter((k) => k.startsWith("auto.host."));
+  const keys = Object.keys(en).filter((k) => k.startsWith("auto."));
+  const tEn = createT("en", { en, fr });
+  const tFr = createT("fr", { en, fr });
 
   it("has English and French for every key, with the same arguments", () => {
-    expect(keys.length).toBeGreaterThan(8);
+    expect(keys.length).toBeGreaterThan(20);
     expect(catalogProblems({ en, fr })).toEqual([]);
   });
 
   it("says the window and channel in both languages", () => {
-    const tEn = createT("en", { en, fr });
-    const tFr = createT("fr", { en, fr });
     expect(
-      tEn("auto.host.on", { window: "03:00-05:00", channel: "stable" })
+      tEn("auto.host.on", { window: "03:00-05:00", channel: "Stable" })
     ).toBe(
-      "This server updates nightly 03:00-05:00 (server time), channel stable."
+      "This server updates nightly 03:00-05:00 (server time) on the Stable channel."
     );
     expect(
-      tFr("auto.host.on", { window: "03:00-05:00", channel: "stable" })
+      tFr("auto.host.on", { window: "03:00-05:00", channel: "Stable" })
     ).toContain("03:00-05:00");
-    expect(tEn("auto.host.timerOff")).toContain("sudo synap units install");
+    expect(tEn("auto.host.onNoWindow", { channel: "Stable" })).not.toContain(
+      "()"
+    );
+  });
+
+  it("never blames the owner's setting, and keeps the command out of prose", () => {
+    for (const k of keys) {
+      const text = `${en[k as keyof typeof en]} ${fr[k as keyof typeof fr]}`;
+      expect(text).not.toMatch(
+        /whatever this setting|quel que soit ce réglage/
+      );
+      expect(text).not.toContain("sudo synap");
+    }
+  });
+
+  it("uses one French register for updating by hand", () => {
+    for (const k of keys) {
+      expect(fr[k as keyof typeof fr]).not.toContain("à la main");
+    }
   });
 });

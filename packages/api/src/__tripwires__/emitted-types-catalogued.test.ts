@@ -19,12 +19,18 @@
  *     `${subjectType}.${action}.completed`;
  *   - `auditLog`, `createUnifiedEvent`: `${subjectType}.${action}.${phase}`;
  *   - `logEvent(userId, <type>, …)`: its second argument;
- *   - `createSynapEvent`, `emitMessageEvent`, `<event…>.append({ type })`,
+ *   - `createSynapEvent`, `<event…>.append({ type })`,
  *     `.insert(events).values({ type })`: their `type`;
  *   - the DURABLE door, `oweEvent(tx, fact)` / `oweEvents(tx, [fact, …])`
  *     (events `owed-events.ts`): each fact's
- *     `${subjectType}.${action}.completed`. An owed fact is delivered through
- *     the fan-out after commit, so it is a fan-out door (`oweEvent` below).
+ *     `${subjectType}.${action}.completed`, or its explicit `type` (a
+ *     catalogued type that predates the naming grammar: `message.sent`). An
+ *     owed fact is delivered through the fan-out after commit, so it is a
+ *     fan-out door (`oweEvent` below); one owed `delivery: "log"` reaches no
+ *     reactor, so it is a log door (`oweEvent(log)`). The message writers'
+ *     `oweMessageEvent` (@synap/database) is not a door of its own: its type
+ *     is the union `MessageFactType`, owed at ONE site (`MESSAGE_FACT_DOOR`,
+ *     events `owed-events.ts`), read here like any owe site.
  * A value is resolved when it is a string literal, a ternary of literals, an
  * `UPPER_CASE` constant declared anywhere scanned (`const X = "…"`, or a
  * template of such constants: `focus_session.closed.completed` is built that
@@ -37,7 +43,7 @@
  *
  * MATCHER REACH. A fan-out type whose every door emits it with no
  * `workspaceId` never reaches the automation matcher
- * (`side-effects.ts`, `automation-trigger-match`: a workspace-scoped event, a
+ * (`automation-trigger-match-reactor.ts`: a workspace-scoped event, a
  * pod-wide `external_message`, a pod-wide role attach), so its entry must say
  * `reachesMatcher: false` and no picker offers it (`getEventCatalog`); the
  * reverse holds too. The same condition 2 of
@@ -106,7 +112,7 @@ const FAN_OUT_DOORS = new Set([
 
 /**
  * The types the automation matcher takes WITHOUT a workspace
- * (`automation-trigger-match` in `side-effects.ts`: a workspace-scoped event,
+ * (`automation-trigger-match-reactor.ts`: a workspace-scoped event,
  * a pod-wide `external_message`, a pod-wide role attach). Every other fan-out
  * type reaches the matcher only when a door emits it with a `workspaceId`.
  */
@@ -129,7 +135,6 @@ const UNRESOLVED_CEILING: Record<string, number> = {
   createUnifiedEvent: 3,
   logEvent: 1,
   createSynapEvent: 5,
-  emitMessageEvent: 1,
   "event.append": 16,
   "insert(events)": 3,
   // Every owe site names its subject and verb (a literal or a constant): the
@@ -160,6 +165,14 @@ const EXEMPT_SITES: ReadonlyArray<{
     file: "packages/events/src/owed-events.ts",
     fn: "oweEvent",
   },
+  // The post-commit door owes the fact its caller built: each caller names
+  // its subject and verb, and is itself a site of the `oweAndDispatch` ledger
+  // (owe-after-commit-ledger.test.ts).
+  {
+    door: "oweEvent",
+    file: "packages/events/src/owed-events.ts",
+    fn: "oweAndDispatch",
+  },
 ];
 type ExemptSite = (typeof EXEMPT_SITES)[number];
 const exemptKey = (e: ExemptSite) => `${e.door} ${e.file}#${e.fn}`;
@@ -171,7 +184,7 @@ const GOVERNANCE_PHASES = new Set<string>(
 
 const CATALOG = OperationalEventTypes as Record<
   string,
-  { type: string; reach: string }
+  { type: string; reach: string; class?: string }
 >;
 const CATALOG_BY_TYPE = new Map(Object.values(CATALOG).map((e) => [e.type, e]));
 
@@ -360,6 +373,8 @@ interface Scan {
   unresolvedActionSubjects: Set<string>;
   /** `exemptKey` → the unresolved sites it exempted. */
   exempted: Map<string, string[]>;
+  /** type → each owe site's `delivery` literal, with where it is. */
+  owed: Map<string, Array<{ delivery: string; where: string }>>;
 }
 
 function scan(): Scan {
@@ -396,6 +411,7 @@ function scan(): Scan {
   };
 
   const exempted = new Map<string, string[]>();
+  const owed = new Map<string, Array<{ delivery: string; where: string }>>();
 
   const found = (
     door: string,
@@ -510,7 +526,7 @@ function scan(): Scan {
       noteWorkspace(values, keys);
     }
 
-    for (const door of ["createSynapEvent", "emitMessageEvent"]) {
+    for (const door of ["createSynapEvent"]) {
       for (const m of src.matchAll(new RegExp(`\\b${door}\\(`, "g"))) {
         if (isDefinition(m.index!)) continue;
         const obj = firstObject(m.index! + door.length);
@@ -550,12 +566,16 @@ function scan(): Scan {
     }
 
     // The DURABLE door: `oweEvent(tx, { subjectType, action, … })` and
-    // `oweEvents(tx, [{ … }, …])`, one site per fact. A fact that is not an
-    // object literal (a variable, a mapped array) is unresolved.
-    for (const m of src.matchAll(/\boweEvents?\(/g)) {
+    // `oweEvents(tx, [{ … }, …])`, one site per fact, and its post-commit
+    // form `oweAndDispatch({ … })` (the fact is its FIRST argument). A fact
+    // that is not an object literal (a variable, a mapped array) is
+    // unresolved. A fact naming its `type` outright (a catalogued type that
+    // predates the naming grammar, `MESSAGE_FACT_DOOR`) is that type.
+    for (const m of src.matchAll(/\b(oweEvents?|oweAndDispatch)\(/g)) {
       if (isDefinition(m.index!)) continue;
       const open = m.index! + m[0].length - 1;
-      const arg = topLevelParts(src, open, matchingClose(src, open))[1];
+      const argAt = m[1] === "oweAndDispatch" ? 0 : 1;
+      const arg = topLevelParts(src, open, matchingClose(src, open))[argAt];
       const facts =
         arg === undefined
           ? [undefined]
@@ -566,19 +586,32 @@ function scan(): Scan {
         const keys = fact?.startsWith("{") ? objectKeys(fact, 0) : null;
         const subjects = keys ? resolve(keys.get("subjectType")) : null;
         const actions = keys ? resolve(keys.get("action")) : null;
-        if (subjects && !actions)
+        const explicit =
+          keys && keys.has("type") ? resolve(keys.get("type")) : null;
+        if (keys?.has("type") && !explicit) {
+          // A `type` the scan cannot read: unresolved, never its grammar's.
+          found("oweEvent", null, at(m.index!));
+          continue;
+        }
+        if (!explicit && subjects && !actions)
           for (const sub of subjects) unresolvedActionSubjects.add(sub);
         const values =
-          subjects && actions
+          explicit ??
+          (subjects && actions
             ? subjects.flatMap((s) => actions.map((a) => `${s}.${a}.completed`))
-            : null;
-        found(
-          "oweEvent",
-          values,
-          at(m.index!),
-          exemptionAt("oweEvent", m.index!)
-        );
-        noteWorkspace(values, keys);
+            : null);
+        // Its delivery: a LOGGED fact (`delivery: "log"`) reaches no reactor,
+        // so its site is a log door, not a fan-out one.
+        const delivery =
+          /^["']([a-z]+)["']$/.exec(keys?.get("delivery")?.trim() ?? "")?.[1] ??
+          "?";
+        const door = delivery === "log" ? "oweEvent(log)" : "oweEvent";
+        found(door, values, at(m.index!), exemptionAt("oweEvent", m.index!));
+        for (const t of values ?? []) {
+          if (!owed.has(t)) owed.set(t, []);
+          owed.get(t)!.push({ delivery, where: at(m.index!) });
+        }
+        if (door === "oweEvent") noteWorkspace(values, keys);
       }
     }
   });
@@ -590,6 +623,7 @@ function scan(): Scan {
     workspaced,
     unresolvedActionSubjects,
     exempted,
+    owed,
   };
 }
 
@@ -617,11 +651,29 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     const at = (t: string) => [...(result.types.get(t) ?? [])].sort();
     // A literal pair at the fan-out door.
     expect(at("entity.create.completed")).toContain("emitSideEffects");
-    // A template of constants (`close-event.ts`), at a log door.
-    expect(at("focus_session.closed.completed")).toContain("logEvent");
-    // A ternary of literals (`messaging-account-service.ts`).
+    // A pair of constants (`lifecycle-events.ts`), at the durable door: the
+    // session facts are owed since the emit waves (no log door spells one).
+    expect(at("focus_session.triage_accepted.completed")).toContain("oweEvent");
+    // A pair of constants (`close-event.ts`), at the durable door: since the
+    // switch to FULL delivery the close is owed, never logged beside it.
+    expect(at("focus_session.closed.completed")).toContain("oweEvent");
+    expect(at("focus_session.closed.completed")).not.toContain("logEvent");
+    // A projection signal is owed `signal` (`connection-sync.ts`, W-b): the
+    // delivery check below reads it.
+    expect(
+      result.owed
+        .get("connection_sync.progress.completed")
+        ?.map((o) => o.delivery)
+    ).toEqual(["signal"]);
+    // An explicit `type` at the durable door, owed "log" (`MESSAGE_FACT_DOOR`,
+    // the message writers' door, W-b): a ternary of literals.
+    for (const t of ["message.received", "message.sent"]) {
+      expect(at(t)).toContain("oweEvent(log)");
+      expect(result.owed.get(t)?.map((o) => o.delivery)).toEqual(["log"]);
+    }
+    // A ternary of literals (`messaging-account-service.ts`), owed since W-b.
     expect(at("messaging_account.reconnection_required.completed")).toContain(
-      "emitSideEffects"
+      "oweEvent"
     );
     // An `auditLog` with its phase.
     expect(at("workspaceMember.add.completed")).toContain("auditLog");
@@ -646,6 +698,14 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     // ...and constants (`complete-session.ts`, `answer-slot.ts`).
     expect(at("focus_session.closed.completed")).toContain("oweEvent");
     expect(at("focus_session.slot_answered.completed")).toContain("oweEvent");
+    // ...and the post-commit form, its fact the FIRST argument
+    // (`oweAndDispatch` in `tracks-service.ts`, the only ledgered door).
+    expect(at("track.stage_changed.completed")).toContain("oweEvent");
+    // A conditional of constants at the durable door (`session-conversion.ts`).
+    expect(at("focus_session.spawned_project.completed")).toContain("oweEvent");
+    expect(at("focus_session.promoted_playbook.completed")).toContain(
+      "oweEvent"
+    );
     // ...each owed with its space (the matcher's reach is counted there too).
     expect(
       result.workspaced.get("focus_session.stage_changed.completed")?.with
@@ -674,6 +734,33 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
       CATALOG_BY_TYPE.get(type)?.reach,
       `"${type}" is passed to emitSideEffects / recordDomainMutation, so reactions and automations receive it: its entry must say reach: "fan-out".`
     ).toBe("fan-out");
+  });
+
+  // THE CATALOG DECIDES THE DELIVERY (W-b, lead decision 15 Dec 2026): a
+  // `reach: "log"` type is owed `log` (its ONE events row, no reactor), a
+  // projection signal `signal` (merged per minute, no events row), a fan-out
+  // fact `full` or `shadow`. A log type owed "full" would start firing
+  // automations and webhooks; a fact owed "log" would silently stop them.
+  // The door refuses the same pairs at run time (`deliveryMismatch`).
+  const catalogDelivery = (type: string): string[] => {
+    const e = CATALOG_BY_TYPE.get(type);
+    if (e?.class === "projection-signal") return ["signal"];
+    if (e?.reach === "log") return ["log"];
+    return ["full", "shadow"];
+  };
+  it.each(
+    [...result.owed.entries()]
+      .filter(([t]) => CATALOG_BY_TYPE.has(t))
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([t, sites]) => [t, sites])
+  )("%s is owed with the delivery its catalog entry binds", (type, sites) => {
+    const wrong = (sites as Array<{ delivery: string; where: string }>).filter(
+      (site) => !catalogDelivery(type as string).includes(site.delivery)
+    );
+    expect(
+      wrong,
+      `"${type}" must be owed with delivery ${catalogDelivery(type as string).join(" or ")} (its catalog entry's reach and class). Sites: ${wrong.map((w) => `${w.where} (${w.delivery})`).join(", ")}`
+    ).toEqual([]);
   });
 
   // MATCHER REACH. `automation-trigger-match` takes a workspace-scoped event, a

@@ -346,6 +346,9 @@ describe("content is drawn, never injected", () => {
         // The pod's maps on /data, /engine and /kinds: the bundle's map
         // cells, placed directly (`graph-cell.test.tsx`).
         join("app", "_lib", "graph-cell", "graph-cell.tsx"),
+        // A conversation's room: the bundle's `room` cell, placed by
+        // `CellByKey` (frame contract 34: `channel-room.test.ts`).
+        join("app", "open", "_views", "channel-room.tsx"),
         join(
           "app",
           "(admin)",
@@ -370,6 +373,9 @@ describe("content is drawn, never injected", () => {
         // A scope's Home bound to a page: its page runs as a record's
         // attached page does (`DocumentContentSection`; `scope-home.test.tsx`).
         join("app", "_lib", "scope-home", "scope-home.tsx"),
+        // A document's Look picker: the selected look's preview, ONE frame
+        // while the picker is open (`look-picker.test.tsx`).
+        join("app", "_lib", "look-picker", "look-picker.tsx"),
         join("app", "open", "_views", "document-view.tsx"),
         join("app", "open", "_views", "entity-body.tsx"),
         join("app", "proposal", "[id]", "LiveObject.tsx"),
@@ -458,6 +464,10 @@ describe("content is drawn, never injected", () => {
         join("app", "open", "_views", "view-view.tsx"),
         join("app", "open", "_views", "entity-body.tsx"),
         join("app", "open", "_views", "document-view.tsx"),
+        // A conversation's room (frame contract 34): one `room` cell per
+        // conversation page or beside panel, with today's transcript as its
+        // fallback (`channel-room.test.ts`, `channel-view.test.tsx`).
+        join("app", "open", "_views", "channel-room.tsx"),
         join("app", "(admin)", "home", "_lib", "member-cards.tsx"),
         // The icon picker cell on the header mark of a space or project.
         join("app", "_lib", "identity-mark", "editable-identity-mark.tsx"),
@@ -468,6 +478,9 @@ describe("content is drawn, never injected", () => {
         // A scope's Home: its bound cell (one frame per page, anchored to the
         // space or the project) or its bound view (`scope-home.test.tsx`).
         join("app", "_lib", "scope-home", "scope-home.tsx"),
+        // A document's Look picker: the selected look drawing the document,
+        // one frame while the picker is open (`look-picker.test.tsx`).
+        join("app", "_lib", "look-picker", "look-picker.tsx"),
         // An engine object's page body (wave eb60e1fd): a bound cell, else
         // the bundle's `defaults.<kind>`, else the page's own body, one
         // frame per page (`engine-home-renderer.test.ts`).
@@ -583,6 +596,9 @@ describe("content is drawn, never injected", () => {
         join("app", "(admin)", "workspaces", "[id]", "page.tsx"),
         join("app", "open", "[type]", "[id]", "OpenSurface.tsx"),
         join("app", "open", "_views", "attached-surface-view.tsx"),
+        // A conversation's page and beside panel draw its room
+        // (`ChannelRoom`, frame contract 34: `channel-view.test.tsx`).
+        join("app", "open", "_views", "channel-view.tsx"),
         join("app", "open", "_views", "entity-view.tsx"),
         join("app", "open", "_views", "map-view.tsx"),
         // A project's hosted page (lane G2): its Home (`ScopeHome`) and its

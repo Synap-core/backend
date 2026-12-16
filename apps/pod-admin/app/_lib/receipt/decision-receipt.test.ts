@@ -320,6 +320,23 @@ describe("batchApproveReceipt: per row, like the page lists them", () => {
   });
 });
 
+describe("batchApproveReceipt: one line, N applied, M refused, K need your input", () => {
+  it("says the items Approve all left out for the person's input (decision d3bf0b7b)", () => {
+    const r = batchApproveReceipt({ approved: 3, failed: 1, needsInput: 2 });
+    expect(r.title).toBe("Approved 3 of 4 requests");
+    expect(r.description).toBe(
+      "1 couldn’t be approved: the reason is listed on the page. 2 need your input: they are listed on the page."
+    );
+    expect(
+      batchApproveReceipt({ approved: 2, failed: 0, needsInput: 1 })
+    ).toMatchObject({
+      title: "Approved 2 requests",
+      description: "1 needs your input: it is listed on the page.",
+      tone: "success",
+    });
+  });
+});
+
 describe("batch counts in French agree with their number", () => {
   it("one request is singular", () => {
     setAmbientCatalogLocale("fr");

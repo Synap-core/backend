@@ -37,7 +37,13 @@
  * page's document, the person's own power, not a proposal) only in a bundle
  * from source `synap` (`FRAME_ROOM_SOURCE`, design 03ceae14 §2): from any
  * other source the install is refused FORBIDDEN RENDERER_BUNDLE_ROOM_NOT_SYNAP,
- * nothing written. The room-ticket door checks it again.
+ * nothing written. The room-ticket door checks it again. The same holds for
+ * a conversation's READS (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`: `chat.channel`,
+ * `chat.messages`, `chat.members`, `chat.mentionables`, `chat.search` in
+ * `requires.bridgeOps`) and the room's read mark (the live op
+ * `chat.markRead`, frame contract 37): from any other
+ * source the install is refused RENDERER_BUNDLE_ROOM_NOT_SYNAP, and the
+ * frame read door refuses them again.
  *
  * DECLARED READS: a bundle declares the bridge ops its cells call
  * (`requires.bridgeOps`, part of the definition its digest covers), and the
@@ -97,13 +103,15 @@ import {
   type RendererBundleHostModules,
 } from "@synap-core/types/renderables";
 import {
+  CELL_BRIDGE_LIVE_OP_NAMES,
   CELL_BRIDGE_PERSON_WRITE_OPS,
   CELL_FRAME_INPUTS_CONFIG_KEY,
   CELL_PRESENTATION_CONFIG_KEY,
-  FRAME_ROOM_OP,
   FRAME_ROOM_SOURCE,
+  isCellBridgeLiveOp,
   isCellBridgePersonWriteOp,
   isCellBridgeReadOp,
+  isCellBridgeSynapOnlyReadOp,
   parseDeclaredWrites,
   unmetRendererBundleRequirements,
   type CellBridgeDeclaredReads,
@@ -116,6 +124,10 @@ import {
   startRendererInstallTimer,
   type RendererInstallTimer,
 } from "./install-timing.js";
+import {
+  RENDERER_BUNDLE_PUBLIC_PART,
+  rendererBundlePart,
+} from "./renderer-bundle-part.js";
 import {
   keepDefaultPackAfterInstall,
   RENDERER_PACKS_LOCK_KEY,
@@ -256,6 +268,22 @@ export async function readInstalledRendererBundleVersion(
   return row?.version ?? null;
 }
 
+/** The part of `slug` this pod runs: `full`, `public`, or null when none is installed. */
+export async function installedRendererBundlePart(
+  slug: string
+): Promise<"full" | typeof RENDERER_BUNDLE_PUBLIC_PART | null> {
+  const db = await getDb();
+  const [row] = await db
+    .select({ part: rendererBundles.part })
+    .from(rendererBundles)
+    .where(eq(rendererBundles.slug, slug))
+    .limit(1);
+  if (!row) return null;
+  return row.part === RENDERER_BUNDLE_PUBLIC_PART
+    ? RENDERER_BUNDLE_PUBLIC_PART
+    : "full";
+}
+
 export async function installRendererBundle(
   definition: unknown,
   options: InstallRendererBundleOptions
@@ -335,15 +363,28 @@ async function installTimed(
   const roomCells = def.cells
     .filter((cell) =>
       (writesByKey.get(cell.key) ?? []).some(
-        (w) => w.op === FRAME_ROOM_OP || isCellBridgePersonWriteOp(w.op)
+        (w) => isCellBridgeLiveOp(w.op) || isCellBridgePersonWriteOp(w.op)
       )
     )
     .map((cell) => cell.key);
   if (roomCells.length > 0 && options.source !== FRAME_ROOM_SOURCE) {
     throw new TRPCError({
       code: "FORBIDDEN",
-      message: `Only a renderer bundle from Synap may join a document's live room or act for the person (${FRAME_ROOM_OP}, ${[...CELL_BRIDGE_PERSON_WRITE_OPS].join(", ")}): ${roomCells.join(", ")} of "${def._meta.slug}" (source "${options.source}") ${roomCells.length === 1 ? "declares" : "declare"} it. Nothing was installed.`,
+      message: `Only a renderer bundle from Synap may join a document's live room, send or mark read in a channel, or act for the person (${[...CELL_BRIDGE_LIVE_OP_NAMES, ...CELL_BRIDGE_PERSON_WRITE_OPS].join(", ")}): ${roomCells.join(", ")} of "${def._meta.slug}" (source "${options.source}") ${roomCells.length === 1 ? "declares" : "declare"} it. Nothing was installed.`,
       cause: { reasonCode: RENDERER_BUNDLE_ROOM_NOT_SYNAP, cells: roomCells },
+    });
+  }
+  // A conversation's reads (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`: a channel, its
+  // messages, its members) come only from a bundle from Synap, the same
+  // fence as `chat.send`; the frame read door refuses them again (rule 14).
+  const chatReads = reads
+    .map((r) => r.op)
+    .filter((op) => isCellBridgeSynapOnlyReadOp(op));
+  if (chatReads.length > 0 && options.source !== FRAME_ROOM_SOURCE) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: `Only a renderer bundle from Synap may read a conversation (${chatReads.join(", ")}): "${def._meta.slug}" (source "${options.source}") declares it in requires.bridgeOps. Nothing was installed.`,
+      cause: { reasonCode: RENDERER_BUNDLE_ROOM_NOT_SYNAP, reads: chatReads },
     });
   }
   const mismatches = await timer.time("hashCheck", () =>
@@ -439,8 +480,10 @@ async function installTimed(
                 ? { [CELL_FRAME_INPUTS_CONFIG_KEY]: [...cell.inputs] }
                 : {}),
               // How a host presents it (`cellPresentation`): stored only when
-              // it is not the default, on an update too.
-              ...(cell.presentation === "control"
+              // it is not the default (`control`, and from frame contract 37
+              // `page`), on an update too.
+              ...(cell.presentation !== undefined &&
+              cell.presentation !== "content"
                 ? { [CELL_PRESENTATION_CONFIG_KEY]: cell.presentation }
                 : {}),
             },
@@ -502,6 +545,8 @@ async function installTimed(
           reactVersion: def.reactVersion,
           kitExports: def.kitExports,
           defaults: def.defaults,
+          // Which part runs (0524): the public part, or the full bundle.
+          part: rendererBundlePart(def),
           source: options.source,
           installedBy: options.userId,
         };

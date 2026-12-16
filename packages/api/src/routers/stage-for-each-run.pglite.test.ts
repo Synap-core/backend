@@ -271,6 +271,11 @@ beforeAll(async () => {
   await h.client!.exec(
     `create unique index on links (from_type, from_id, to_type, to_id, link_type)`
   );
+  // The real column default (0495): the hand-built DDL emits none, and the
+  // link door's deletes keep released history by reading `state`.
+  await h.client!.exec(
+    `alter table links alter column state set default 'active'`
+  );
   await h.client!.exec(
     `create unique index on channel_members (channel_id, member_id)`
   );

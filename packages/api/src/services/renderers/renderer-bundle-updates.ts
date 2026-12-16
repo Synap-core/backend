@@ -13,10 +13,16 @@
  *   1. Synap's is not installed while another pack is → nothing to do for
  *      it (Synap's is installed on its own only on a pod with no pack);
  *   2. read the control plane's METADATA of the bundle (`?meta=1`: no
- *      definition, no delivery row). A refusal (no plan, not enrolled…) is
- *      recorded with the pod's machine reason, and the pass stops;
- *   3. no bundle installed → install it now: the read in 2 proved a plan
- *      covers the pod, and there is nothing on the pod to protect;
+ *      definition, no delivery row). For a pack that has a PUBLIC PART
+ *      (Synap's, design 543b45b7), no plan or no control plane reads that
+ *      part instead, from Synap's catalog (`fetchOfficialRendererBundleMeta`),
+ *      unless the pod runs the full bundle (its plan ended: it keeps it). A
+ *      refusal (no plan on a full bundle, not live…) is recorded with the
+ *      pod's machine reason, and the pass stops;
+ *   3. no bundle installed → install it now (the full bundle when a plan
+ *      covers the pod, else the public part): there is nothing on the pod to
+ *      protect. A pod running the public part that gains a plan gets the
+ *      full bundle as an ordinary update (a superset);
  *   4. the installed version is the newest → nothing waits;
  *   5. otherwise the update waits, and the row says why (`waitReason`): the
  *      owner paused it, a hold on this version, automatic updates off (the
@@ -52,6 +58,7 @@ import {
 import { OFFICIAL_SOURCE_ID } from "@synap-core/types/marketplace-source";
 import {
   RENDERER_BUNDLE_KIND,
+  effectiveDefaultPack,
   readRendererBundleChanges,
   rendererBundleChangesSince,
   type RendererBundleChange,
@@ -88,7 +95,6 @@ import {
   SYNAP_RENDERERS_SLUG,
 } from "./official-renderer-bundle.js";
 import {
-  effectiveDefaultPack,
   readRendererPackChoices,
   readRendererPacks,
 } from "./renderer-pack-choices.js";
@@ -211,7 +217,7 @@ async function recordHold(
   });
 }
 
-/** The pod's default pack (the chosen default, else the only pack), if any. */
+/** The pod's default pack (`effectiveDefaultPack`: the chosen one, else the oldest install), if any. */
 async function defaultPackSlug(): Promise<string | null> {
   const [packs, choices] = await Promise.all([
     readRendererPacks(),
@@ -296,9 +302,11 @@ export async function syncRendererBundleUpdates(input: {
   const synapInstalled = packs.some((p) => p.slug === SYNAP_RENDERERS_SLUG);
   let synap: RendererBundleSyncOutcome;
   if (!synapInstalled && packs.length > 0) {
-    const holder =
-      effectiveDefaultPack(packs, await readRendererPackChoices())?.slug ??
-      packs[0]!.slug;
+    // `packs` is not empty here, so the one rule names a pack.
+    const holder = effectiveDefaultPack(
+      packs,
+      await readRendererPackChoices()
+    )!.slug;
     synap = { kind: "other-bundle", holder };
   } else {
     synap = await syncOneRendererBundle(SYNAP_RENDERERS_SLUG, input);

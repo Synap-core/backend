@@ -66,7 +66,8 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
     }),
     eventRepository: { append: async () => undefined },
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
 // A completed turn here DID its work: this suite is about what the turn end
@@ -156,6 +157,7 @@ import {
   tools,
   playbookRuns,
   lifecycleTransitionOutbox,
+  eventOutbox,
   proposals,
   automationRuns,
   sessionStageRuns,
@@ -327,6 +329,9 @@ describe("complete-run settles the run from how the IS turn ended (B8)", () => {
       // Who works each step (0422): a completed turn reads it (risk 2).
       sessionStageRuns,
       lifecycleTransitionOutbox,
+      // A run's ask OWES its slot_asked fact in the slot's transaction
+      // (durable-events W-a): the owe needs its outbox table.
+      eventOutbox,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }

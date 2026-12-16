@@ -35,11 +35,24 @@ vi.mock("./oauth/client-metadata.js", async (importOriginal) => {
   };
 });
 
-// The pod admin's unverified-apps policy (PB4) reads pod settings before the
-// metadata fetch; it is not what this file pins, so it lets the app through.
+// The pod admin's pod-app policy (PB4) reads pod settings before the
+// metadata fetch; it is not what this file pins, so it lets every app
+// through (`all`, nothing approved for the whole pod).
 vi.mock("../services/pod-app-policy.js", async (importOriginal) => {
   const actual = (await importOriginal()) as Record<string, unknown>;
-  return { ...actual, podAppMayConnect: vi.fn(async () => true) };
+  return {
+    ...actual,
+    podAppMayConnect: vi.fn(async () => true),
+    readPodAppPolicy: vi.fn(async () => ({
+      mode: "all",
+      modeIsDefault: true,
+      managed: false,
+      allowUnverified: true,
+      approved: [],
+      changedBy: null,
+      changedAt: null,
+    })),
+  };
 });
 
 vi.mock("../utils/split-brain-service.js", () => ({

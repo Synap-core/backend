@@ -946,6 +946,31 @@ async function runStartupHooksInner(): Promise<void> {
     );
   }
 
+  // A MANAGED pod's members get their Synap AI's default reach ONCE (founder,
+  // 15 Dec 2026, C5: their own spaces, no deletes), so chat from a pod app
+  // works without a trip to "Your AI". Stamped in pod_settings; a self-serve
+  // pod is left as it is; a member whose AI holds a grant keeps it.
+  // Non-fatal: logged; a failed member is retried at the next boot.
+  try {
+    const { backfillManagedPodSynapAiReach } = await import("@synap/api");
+    const result = await backfillManagedPodSynapAiReach();
+    if ("failed" in result) {
+      if (result.failed.length > 0) {
+        logger.warn(
+          result,
+          "Managed pod: some members' Synap AI default reach was not given; retried at the next boot"
+        );
+      } else if (result.granted > 0) {
+        logger.info(result, "Managed pod: Synap AI default reach given");
+      }
+    }
+  } catch (err) {
+    logger.warn(
+      { err },
+      "Failed to backfill the managed pod's Synap AI default reach on startup (non-fatal)"
+    );
+  }
+
   // POSTURE ROWS FOLLOW THE CLASS. An agent's "Ask first" is stored as rows
   // that snapshot `REVERSIBLE_EVENT_KEYS` when it was applied; a key added to
   // the class since then acted while the agent's page said "Every change asks

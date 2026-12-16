@@ -25,21 +25,26 @@
  *  - `create_relation`: `relation.create` in the graph's space, between two
  *    records of this graph (each one checked above), never a raw record id.
  *
+ *  - plan steps (sessions, documents, links, views, cells, kinds, lifecycles,
+ *    renderers, rules), each checked on its own door's key in the space it
+ *    lands in (an unpinned step is pinned to the graph's space), or refused
+ *    with its reason (`fenceCaptureGraphOperations`'s arms).
+ *
  * Refused for a fenced key: inline role `facets` (the attach door's shared-role
- * rules do not map here), channel `bindings`, and every plan step. A graph
- * with no space after placement is refused: pod-wide is outside every space
- * grant. Unfenced keys never reach this module.
+ * rules do not map here), channel `bindings`, a new space, project or goal,
+ * and every skill, automation or playbook, created or changed (founder
+ * default, 14 Dec 2026, decision proposal 95ba16f9): its instructions, flow or
+ * stages run later AS the person, and what they do is not checked against the
+ * key's spaces. A graph with no space after placement is refused: pod-wide is
+ * outside every space grant. Unfenced keys never reach this module.
  */
 
 import { TRPCError } from "@trpc/server";
 import { db, eq, getRequestGrant, type KeyGrant } from "@synap/database";
 import {
-  automations,
   entities,
   focusSessions,
-  playbooks,
   profiles,
-  skills,
   views,
 } from "@synap/database/schema";
 import {
@@ -133,37 +138,13 @@ async function storedSessionSpace(
 
 /** The space a row an update step names lives in; undefined = no such row. */
 async function storedRowSpace(
-  table: "skill" | "automation" | "playbook" | "view" | "profile",
+  table: "view" | "profile",
   id: string
 ): Promise<string | null | undefined> {
   if (!isUuid(id)) return undefined;
   const one = (rows: Array<{ workspaceId: string | null }>) =>
     rows[0] ? (rows[0].workspaceId ?? null) : undefined;
   switch (table) {
-    case "skill":
-      return one(
-        await db
-          .select({ workspaceId: skills.workspaceId })
-          .from(skills)
-          .where(eq(skills.id, id))
-          .limit(1)
-      );
-    case "automation":
-      return one(
-        await db
-          .select({ workspaceId: automations.workspaceId })
-          .from(automations)
-          .where(eq(automations.id, id))
-          .limit(1)
-      );
-    case "playbook":
-      return one(
-        await db
-          .select({ workspaceId: playbooks.workspaceId })
-          .from(playbooks)
-          .where(eq(playbooks.id, id))
-          .limit(1)
-      );
     case "view":
       return one(
         await db
@@ -202,8 +183,8 @@ async function storedRowSpace(
  * call files into is checked as where the row is created, as before), a skill / rule for the whole
  * pod or for a person, a kind read in every space (`entityScope: "pod"`), a
  * renderer bound for the whole pod, inline role facets, and a rule update.
- * Rows a step names by id (sessions, records, kinds, skills, playbooks,
- * views, automations) are checked where they are stored.
+ * Rows a step names by id (sessions, records, kinds, views) are checked
+ * where they are stored; a skill, automation or playbook step is refused.
  */
 export async function fenceCaptureGraphOperations(
   operations: CompositeProposalOperation[],
@@ -427,9 +408,23 @@ export async function fenceCaptureGraphOperations(
         await sessionReachable(op.sessionId);
         break;
       case "create_skill":
-        if (op.scope !== "workspace")
-          outside("A skill for the whole pod or for one person");
-        await check(space);
+      case "update_skill":
+        // Its instructions are followed as the person, beyond the key's spaces.
+        fail(
+          "A key limited to spaces cannot file a skill: an agent would follow it as you, beyond those spaces."
+        );
+        break;
+      case "create_automation":
+      case "update_automation":
+        fail(
+          "A key limited to spaces cannot file an automation: it would run as you, beyond those spaces."
+        );
+        break;
+      case "create_playbook":
+      case "update_playbook":
+        fail(
+          "A key limited to spaces cannot file a playbook: its steps would run as you, beyond those spaces."
+        );
         break;
       case "create_rule": {
         if (op.scope?.kind !== "workspace")
@@ -445,8 +440,6 @@ export async function fenceCaptureGraphOperations(
         await check(op.scope.workspaceId);
         break;
       }
-      case "create_automation":
-      case "create_playbook":
       case "create_view":
       case "create_cell": {
         const where = pinSpace(op);
@@ -485,12 +478,8 @@ export async function fenceCaptureGraphOperations(
         await check(where!, op.profileId ? { id: op.profileId } : {});
         break;
       }
-      case "update_skill":
-      case "update_automation":
-      case "update_playbook":
       case "update_view": {
-        const table = op.op.slice("update_".length) as
-          "skill" | "automation" | "playbook" | "view";
+        const table = "view";
         const where = await storedRowSpace(table, updateOperationTargetId(op));
         if (!where) outside(`A ${table} with no space of its own`);
         await check(where!, { id: updateOperationTargetId(op) });
@@ -586,6 +575,10 @@ export function needsAHomeOf(
  *    the import's record that links it (else the import's space).
  *  - `create_relation`: `relation.create` in the space of each end and in the
  *    import's space, between records of this import, never a raw record id.
+ *  - `create_view` (an import's list or saved filter): `view.create` where
+ *    it lives, listing records of this import only when it lists ids.
+ *  - `create_project` (a vault folder proposed as a project, `resilient`):
+ *    `project.create`.
  *
  * Unlike a capture, roles and links are allowed: an import places people and
  * companies in a space, and its identity step links those the pod already
@@ -693,6 +686,32 @@ export async function fenceImportGraphOperations(
         op.entityId,
         spaceByExisting.get(op.entityId) ?? workspaceId
       );
+      continue;
+    }
+    // An import's list (`planVaultStructure`): a saved filter, or records of
+    // this import only; `view.create` where it lives.
+    if (op.op === "create_view") {
+      if (
+        op.workspaceRef ||
+        op.containerRef ||
+        !(op.entityRefs ?? []).every((ref) => spaceByRef.has(ref))
+      )
+        refuse("A key limited to spaces lists records of its own import only.");
+      await deny({
+        subjectType: "view",
+        action: "create",
+        workspaceId: op.workspaceId ?? workspaceId,
+      });
+      continue;
+    }
+    // A vault folder proposed as a project (`resilient`, decision
+    // 99b638b1): `project.create`, which the approving person runs.
+    if (op.op === "create_project" && op.resilient === true) {
+      await deny({
+        subjectType: "project",
+        action: "create",
+        workspaceId: null,
+      });
       continue;
     }
     if (op.op !== "create_entity")

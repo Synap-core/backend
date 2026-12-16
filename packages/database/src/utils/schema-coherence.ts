@@ -1144,6 +1144,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "home_last_seen_at",
     addedBy: "0333_user_preferences_home_last_seen.sql",
   },
+  // The person's designated orchestrator (0534). The roster selects it on
+  // every read (`orchestrator: true`), so a missing column 500s the roster.
+  {
+    table: "user_preferences",
+    column: "orchestrator_agent_id",
+    addedBy: "0534_orchestrator_pointer.sql",
+  },
   // A webhook subscription's creating key (0335). Every delivery selects it
   // to decide liveness + grant, so a missing column stops every webhook.
   {
@@ -2554,6 +2561,19 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "parked_at",
     addedBy: "0502_event_outbox.sql",
   },
+  // The scheduled jobs' run ledger (0532). Absence never fails a job (the
+  // write is best-effort and logged), but the pod health tick then cannot
+  // say that a scheduled job keeps failing.
+  {
+    table: "scheduled_job_runs",
+    column: "consecutive_failures",
+    addedBy: "0532_scheduled_job_runs.sql",
+  },
+  {
+    table: "scheduled_job_runs",
+    column: "last_success_at",
+    addedBy: "0532_scheduled_job_runs.sql",
+  },
 
   // session_runners — who holds a session's change-feed wait (0342). Absence
   // means every wait named by a conversation would fail its runner stamp
@@ -2821,6 +2841,14 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "renderer_bundle_versions",
     column: "definition",
     addedBy: "0449_renderer_bundle_updates.sql",
+  },
+  // The part a pod runs (0524): every install writes it and the official
+  // door reads it before falling back to the public part; absence means every
+  // install would fail (42703).
+  {
+    table: "renderer_bundles",
+    column: "part",
+    addedBy: "0524_renderer_bundles_part.sql",
   },
   {
     table: "renderer_bundle_updates",
@@ -3121,6 +3149,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "agent_templates",
     column: "home",
     addedBy: "0512_agent_template_home.sql",
+  },
+  // Whether a template is Synap's own (0526): the roster and the agent
+  // templates door read it, so its absence would 500 both.
+  {
+    table: "agent_templates",
+    column: "official",
+    addedBy: "0526_agent_templates_official.sql",
   },
   // Agent duties (0469): every door that sets a role reads the catalog.
   {
@@ -3818,6 +3853,25 @@ export async function validateSchemaCoherence(): Promise<void> {
       "SCHEMA COHERENCE CHECK FAILED — firewall trigger " +
         "'trg_channels_branch_purpose_immutable' is missing (migration 0169). " +
         "The client-comms immutability floor is down; the pod refuses to start."
+    );
+  }
+
+  // Ownership floor (0528): a pod has exactly one owner. Without this trigger
+  // a second `owner` row in the pod-admin space is accepted silently, and
+  // "who owns this pod" has two answers (founder, 15 Dec 2026).
+  const oneOwner = await sql<Array<{ present: boolean }>>`
+    SELECT EXISTS (
+      SELECT 1 FROM pg_trigger
+       WHERE tgname = 'trg_pod_admin_one_owner'
+         AND NOT tgisinternal
+    ) AS present
+  `;
+  if (!oneOwner[0]?.present) {
+    throw new Error(
+      "SCHEMA COHERENCE CHECK FAILED — the one-owner trigger " +
+        "'trg_pod_admin_one_owner' is missing (migration " +
+        "0528_pod_admin_one_owner.sql). A pod could get a second owner; the " +
+        "pod refuses to start."
     );
   }
 

@@ -9,6 +9,11 @@
  *                                     reason? } → the ask (or what each pair
  *                                     already is: given, open, quiet)
  *   GET  /agents/access-requests/:id  pending / allowed / declined / expired
+ *
+ * Who can take the person's work, and who orchestrates it (0534):
+ *   GET  /agents/roster               the roster with roles, lean by default
+ *                                     (`readAgentsForHandoff` → `leanRoster`)
+ *   PUT  /agents/orchestrator         { agentUserId | null } — a PERSON's act
  */
 
 import { z } from "zod";
@@ -51,6 +56,19 @@ import {
   linkAgentToUser,
 } from "../../../services/agent-identity-service.js";
 import { resolvePodOwnerUserId } from "../../../services/capabilities/pod-owner.js";
+import {
+  leanRoster,
+  readAgentsForHandoff,
+} from "../../../services/agent-dispatch/agents-for-handoff.js";
+import { setOrchestrator } from "../../../services/agent-dispatch/orchestrator.js";
+import { isAgentCaller } from "../../../services/library/agent-door.js";
+import { grantWriteDenial } from "../../../utils/grant-write-check.js";
+import {
+  AgentRosterQuerySchema,
+  RosterResponseSchema,
+  SetOrchestratorBodySchema,
+  SetOrchestratorResultSchema,
+} from "./_codecs/agent-roster.js";
 
 /**
  * Zod payload for POST /agents/sync.
@@ -181,6 +199,125 @@ export function registerAgentsRoutes(app: HubHono): void {
       );
     } catch (err) {
       return askFailed(c, err, "GET /agents/access-requests/:id");
+    }
+  });
+
+  // ── The roster with roles, and the designated orchestrator (0534) ───────
+  registerOpenApi(app, {
+    method: "get",
+    path: "/agents/roster",
+    tags: ["Agents"],
+    summary: "Who can take the person's work, with their roles",
+    description:
+      "The person the key acts for: their agents, each with its computer, roles (default and what it can also be), whether it is live, whether it can take their work and what a hand-off from the calling agent would do; the person's computers; who orchestrates their work. " +
+      "`detail=lean` (default) is what choosing who takes work needs; `detail=full` is every field (`agentUsers.roster`). The same read as MCP `synap_list_agents`.",
+    request: { query: AgentRosterQuerySchema },
+    responses: {
+      200: {
+        description: "The roster: lean (default), or full with `detail=full`",
+        schema: RosterResponseSchema,
+      },
+      400: { description: "Invalid detail", schema: ErrorSchema },
+      403: { description: "Missing scope", schema: ErrorSchema },
+    },
+  });
+  app.get("/agents/roster", async (c) => {
+    if (!hasScope(c.get("scopes"), "hub-protocol.read")) {
+      return c.json({ error: "Missing scope: hub-protocol.read" }, 403);
+    }
+    const userId = c.get("userId");
+    if (!userId) return c.json({ error: "Unauthenticated" }, 403);
+    const query = AgentRosterQuerySchema.safeParse({
+      detail: c.req.query("detail"),
+    });
+    if (!query.success) {
+      return c.json(
+        { error: "detail must be lean or full", details: query.error.issues },
+        400
+      );
+    }
+    try {
+      // The person's roster; the calling agent decides only `handOff`.
+      const roster = await readAgentsForHandoff(userId, {
+        callerAgentUserId: c.get("agentUserId") ?? null,
+      });
+      return c.json(query.data.detail === "full" ? roster : leanRoster(roster));
+    } catch (err) {
+      return askFailed(c, err, "GET /agents/roster");
+    }
+  });
+
+  registerOpenApi(app, {
+    method: "put",
+    path: "/agents/orchestrator",
+    tags: ["Agents"],
+    summary: "Name the agent that orchestrates your work",
+    description:
+      "A person's act: any agent they own, not paused, one at a time; `null` = back to Synap AI. An agent credential is refused: an AI never appoints the orchestrator.",
+    request: { body: SetOrchestratorBodySchema },
+    responses: {
+      200: {
+        description: "Who orchestrates now",
+        schema: SetOrchestratorResultSchema,
+      },
+      400: {
+        description: "Invalid body, a computer, or an app's own agent",
+        schema: ErrorSchema,
+      },
+      403: {
+        description:
+          "An agent credential, a key without the grant, or an agent that is not yours",
+        schema: ErrorSchema,
+      },
+      404: { description: "No agent has this id", schema: ErrorSchema },
+      409: { description: "The agent is paused", schema: ErrorSchema },
+    },
+  });
+  app.put("/agents/orchestrator", async (c) => {
+    const stale = refuseStaleDeviceSession(c);
+    if (stale) return stale;
+    if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
+      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+    }
+    if (
+      isAgentCaller({
+        agentUserId: c.get("agentUserId") as string | undefined,
+        keyType: c.get("keyType") as string | undefined,
+      })
+    ) {
+      return c.json(
+        {
+          error:
+            "Who orchestrates your work is your choice, never an agent's. Change it in the Synap app or with a personal access token.",
+        },
+        403
+      );
+    }
+    const userId = c.get("userId");
+    if (!userId) return c.json({ error: "Unauthenticated" }, 403);
+    const denial = await grantWriteDenial({
+      subjectType: "agent",
+      action: "update",
+    });
+    if (denial) return c.json({ error: denial }, 403);
+    const body = SetOrchestratorBodySchema.safeParse(
+      await c.req.json().catch(() => null)
+    );
+    if (!body.success) {
+      return c.json(
+        { error: "Validation failed", details: body.error.issues },
+        400
+      );
+    }
+    try {
+      return c.json(
+        await setOrchestrator({
+          callerId: userId,
+          agentUserId: body.data.agentUserId,
+        })
+      );
+    } catch (err) {
+      return askFailed(c, err, "PUT /agents/orchestrator");
     }
   });
 

@@ -162,7 +162,7 @@ beforeAll(async () => {
     CREATE TABLE agent_templates (slug text PRIMARY KEY, name text NOT NULL,
       harness text NOT NULL, aliases jsonb NOT NULL DEFAULT '[]', worker boolean,
       wake jsonb, run jsonb, accepts jsonb, launch jsonb, reopen jsonb, doors jsonb,
-      metadata jsonb NOT NULL DEFAULT '{}');
+      official boolean, metadata jsonb NOT NULL DEFAULT '{}');
   `);
   await q(
     `INSERT INTO users VALUES ($1, 'person', NULL, NULL, NULL), ($2, 'devbox', 'machine', $1, '{"wakesAgents": true}'), ($3, 'laptop', 'machine', $1, NULL), ('agent-x', 'Claude', 'claude-code', $1, NULL)`,

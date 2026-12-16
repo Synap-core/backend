@@ -26,7 +26,6 @@ import {
   timestamp,
   integer,
   jsonb,
-  index,
   unique,
 } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema } from "drizzle-zod";
@@ -98,10 +97,6 @@ export const compactedStates = pgTable(
       .notNull(),
   },
   (table) => ({
-    channelVersionIdx: index("compacted_states_channel_version_idx").on(
-      table.channelId,
-      table.version
-    ),
     // Ensure version uniqueness per channel
     uniqueChannelVersion: unique("compacted_states_channel_version_unique").on(
       table.channelId,

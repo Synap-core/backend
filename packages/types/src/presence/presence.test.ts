@@ -37,6 +37,7 @@ import {
   PRESENCE_GRACE_REQUEST_KINDS,
   PRESENCE_GRACE_SECONDS,
   presenceBatchId,
+  podAppApprovalId,
   presenceGraceable,
   presenceNeverGrace,
   sensitiveApprovalKey,
@@ -489,5 +490,52 @@ describe("the grace window (18 Nov 2026)", () => {
     expect(
       sensitiveApprovalKey({ targetType: "entity", proposalType: "create" })
     ).toBeNull();
+  });
+});
+
+describe("presenceApprovalSetDigest — what one bulk approve's proof signs (decision d3bf0b7b)", () => {
+  it("is the same whatever order the set is listed in, and changes with any id or revision", async () => {
+    const { presenceApprovalSetDigest, presenceApprovalSetSubject } =
+      await import("./index.js");
+    const a = await presenceApprovalSetDigest({ p1: 0, p2: 3 });
+    expect(await presenceApprovalSetDigest({ p2: 3, p1: 0 })).toBe(a);
+    expect(await presenceApprovalSetDigest({ p1: 0, p2: 4 })).not.toBe(a);
+    expect(await presenceApprovalSetDigest({ p1: 0 })).not.toBe(a);
+    expect(await presenceApprovalSetDigest({ p1: 0, p2: 3, p3: 0 })).not.toBe(
+      a
+    );
+    expect(presenceApprovalSetSubject(a)).toBe(`approvals:${a}`);
+  });
+});
+
+describe("an app approved for the whole pod (decision 15a58e96)", () => {
+  it("is a request kind of its own, never covered by a grace", () => {
+    expect(PRESENCE_REQUEST_KINDS.pod_app_approval).toBe("setup");
+    expect(
+      presenceGraceable({ kind: "request", key: "pod_app_approval" })
+    ).toBe(false);
+  });
+
+  it("names the exact approval, read the way the pod reads it", async () => {
+    const team = "https://team.example.com/.well-known/synap-client.json";
+    const id = await podAppApprovalId({ clientId: team });
+    expect(id).toMatch(/^[0-9a-f]{64}$/);
+    // What the pod normalizes (trim, a host's case, the permissions' order)
+    // names the same approval.
+    expect(await podAppApprovalId({ clientId: `  ${team} ` })).toBe(id);
+    expect(await podAppApprovalId({ redirectHost: " Claude.AI " })).toBe(
+      await podAppApprovalId({ redirectHost: "claude.ai" })
+    );
+    expect(
+      await podAppApprovalId({ clientId: team, permissions: ["b", "a", "a"] })
+    ).toBe(await podAppApprovalId({ clientId: team, permissions: ["a", "b"] }));
+    // Another app, another way of naming it, or a narrower reach: another id.
+    const others = await Promise.all([
+      podAppApprovalId({ clientId: "https://other.example.com/c.json" }),
+      podAppApprovalId({ redirectHost: "team.example.com" }),
+      podAppApprovalId({ clientId: team, permissions: ["a"] }),
+      podAppApprovalId({ clientId: team, permissions: [] }),
+    ]);
+    expect(new Set([id, ...others]).size).toBe(5);
   });
 });

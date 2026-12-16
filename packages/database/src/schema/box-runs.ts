@@ -25,6 +25,7 @@ import {
   timestamp,
   index,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { skills } from "./skills.js";
 
 /** Stored states. `stalled` is read, not stored (see file header). */
@@ -152,10 +153,14 @@ export const boxRuns = pgTable(
       .defaultNow(),
   },
   (table) => ({
-    queueIdx: index("idx_box_runs_queue").on(table.userId, table.queuedAt),
+    // Partial: the queue head (0356). Declared as the database has it.
+    queueIdx: index("idx_box_runs_queue")
+      .on(table.userId, table.queuedAt)
+      .where(sql`${table.status} IN ('queued', 'leased')`),
+    // A requester's runs, newest first (0356).
     userQueuedIdx: index("idx_box_runs_user_queued").on(
       table.userId,
-      table.queuedAt
+      table.queuedAt.desc()
     ),
     sessionIdx: index("idx_box_runs_session").on(table.sessionId),
     skillIdx: index("idx_box_runs_skill").on(table.skillId),

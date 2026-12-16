@@ -499,6 +499,14 @@ export const PRESENCE_REQUEST_KINDS = {
    * NEW device (founder, 9 Nov 2026). The id is the device-link request id.
    */
   device_link: "setup",
+  /**
+   * apps.adminApprovePodApp: a pod admin approves an app for the WHOLE pod
+   * (founder decision 15a58e96). Its members then connect it with no consent
+   * screen and no proof of their own (`podConsentDecision` `silent`), so the
+   * admin's approval carries the proof their consent would have. The id is
+   * `podAppApprovalId` of the exact approval.
+   */
+  pod_app_approval: "setup",
 } as const satisfies Record<string, SensitiveReason>;
 
 export type PresenceRequestKind = keyof typeof PRESENCE_REQUEST_KINDS;
@@ -542,6 +550,29 @@ async function sha256Hex(text: string): Promise<string> {
   return [...new Uint8Array(digest)]
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
+}
+
+/**
+ * The id of one pod-wide app approval (`pod_app_approval`): the app it names
+ * (its OAuth `client_id`, or the host a self-registering client redirects to)
+ * and what it may do (`permissions`, null = everything its document
+ * declares), normalized as the pod reads them, hashed. Pod admin asks for a
+ * challenge with the same input, so the proof names THIS approval only.
+ */
+export function podAppApprovalId(approval: {
+  clientId?: string | null;
+  redirectHost?: string | null;
+  permissions?: readonly string[] | null;
+}): Promise<string> {
+  return sha256Hex(
+    canonicalJson({
+      clientId: approval.clientId?.trim() || null,
+      redirectHost: approval.redirectHost?.trim().toLowerCase() || null,
+      permissions: approval.permissions
+        ? [...new Set(approval.permissions)].sort()
+        : null,
+    })
+  );
 }
 
 /** The id of a device key being enrolled: hex SHA-256 of its SPKI DER (base64url) as sent. */
@@ -1080,6 +1111,34 @@ export async function presenceActionDigest(
 /** The challenge subject of a sensitive action: `action:<path>:<digest>`. */
 export function presenceActionSubject(path: string, digest: string): string {
   return `action:${path}:${digest}`;
+}
+
+/**
+ * The approvals ONE bulk approve proves at once: proposal id → the revision
+ * the person saw (`revisionHistory.length`). One passkey assertion signs the
+ * whole set (founder, 15 Dec 2026, decision d3bf0b7b: Approve all is one
+ * click), and the pod accepts it only for an item of the set approved at
+ * that same revision, in that same request. Never "proved recently".
+ */
+export type PresenceApprovalSet = Readonly<Record<string, number>>;
+
+/**
+ * The set's digest: sha256 over its sorted `<id>@<revision>` lines, so the
+ * order a client lists them in never changes it, and any change to an id or
+ * a revision does.
+ */
+export async function presenceApprovalSetDigest(
+  set: PresenceApprovalSet
+): Promise<string> {
+  const lines = Object.entries(set)
+    .map(([id, revision]) => `${id.toLowerCase()}@${revision}`)
+    .sort();
+  return sha256Hex(`approval-set\n${lines.join("\n")}`);
+}
+
+/** The challenge subject of an approval set: `approvals:<digest>`. */
+export function presenceApprovalSetSubject(digest: string): string {
+  return `approvals:${digest}`;
 }
 
 export * from "./authenticators.js";

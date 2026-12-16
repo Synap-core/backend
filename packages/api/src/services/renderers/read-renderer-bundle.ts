@@ -39,10 +39,12 @@ import {
   type RendererBundleDefaultsRow,
 } from "@synap/database/schema";
 import type { InstalledRenderer } from "@synap-core/types/renderer-resolution";
-import type { RendererPackChoices } from "@synap-core/types/renderables";
-import { grantReadPredicate } from "../../access/grant-read.js";
 import {
   effectiveDefaultPack,
+  type RendererPackChoices,
+} from "@synap-core/types/renderables";
+import { grantReadPredicate } from "../../access/grant-read.js";
+import {
   readRendererPackChoices,
   readRendererPacks,
 } from "./renderer-pack-choices.js";

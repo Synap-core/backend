@@ -1194,9 +1194,10 @@ export function dataEventOf(e: {
  * What CHANGED — the `activity.list` ledger (governed acts, decisions, runs,
  * session lifecycles; `listActivity`, its own floors) merged with the data
  * `events` stream. Events carry a workspace and a session and nothing else,
- * so they join only where they narrow faithfully (pod, workspace, session);
- * under a project or track the ledger stands alone — a shorter honest feed,
- * never an unnarrowed one under a scoped heading. An event about an object a
+ * so they join only where they narrow faithfully: pod, workspace, session,
+ * and a project through what is filed in it (its records and its sessions,
+ * `events.read({ projectId })`); under a track the ledger stands alone — a
+ * shorter honest feed, never an unnarrowed one under a scoped heading. An event about an object a
  * ledger row on the page already names is the SAME change and is dropped
  * (one item = one row). Neither source can follow an automation.
  */
@@ -1206,9 +1207,11 @@ async function readHappened(
   opts: { limit: number; until?: string; since?: string }
 ) {
   if (!followsScope(input)) {
-    return { signals: [], hasMore: false, failures: [] };
+    return { signals: [], hasMore: false, failures: [], halves: 0 };
   }
-  const eventsNarrow = !input.projectId && !input.trackId;
+  // A project's events are its filed records' and its sessions'
+  // (`events.read({ projectId })`); a track's are not read yet.
+  const eventsNarrow = !input.trackId;
   const [ledger, events] = await Promise.all([
     settle(
       "activity",
@@ -1255,6 +1258,7 @@ async function readHappened(
                 ? { workspaceId: input.workspaceId }
                 : {}),
               ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+              ...(input.projectId ? { projectId: input.projectId } : {}),
               ...(opts.since ? { since: new Date(opts.since) } : {}),
               ...(opts.until ? { until: new Date(opts.until) } : {}),
             })
@@ -1307,6 +1311,8 @@ async function readHappened(
       ledger.value.nextCursor !== null ||
       events.value.length >= opts.limit,
     failures: failuresOf(ledger, events),
+    /** How many halves were read: a failure of fewer is a partial answer. */
+    halves: eventsNarrow ? 2 : 1,
   };
 }
 
@@ -2152,13 +2158,25 @@ export const signalsRouter = router({
          * filter narrows that page.) Ignored by `page`.
          */
         kinds: z.array(z.enum(SIGNAL_KINDS)).min(1).optional(),
+        /**
+         * History lens only: a half that FAILED (the ledger or the data
+         * events) comes back named in `unreadable`, beside the rows of the
+         * half that answered, instead of failing the read. Every half failed:
+         * the read still throws. Off by default: a reader that does not show
+         * `unreadable` must never take a partial page for the whole.
+         */
+        partial: z.boolean().optional(),
       })
     )
     .query(
       async ({
         ctx,
         input,
-      }): Promise<{ signals: Signal[]; page?: LensPageWire }> => {
+      }): Promise<{
+        signals: Signal[];
+        page?: LensPageWire;
+        unreadable?: SignalSubRead[];
+      }> => {
         const kinds = input.kinds ? new Set<string>(input.kinds) : null;
         const pick = (signals: Signal[]) =>
           (kinds ? signals.filter((s) => kinds.has(s.kind)) : signals).slice(
@@ -2195,6 +2213,16 @@ export const signalsRouter = router({
             until: input.cursor,
             since: input.since,
           });
+          if (
+            input.partial &&
+            happened.failures.length > 0 &&
+            happened.failures.length < happened.halves
+          ) {
+            return {
+              signals: pick(happened.signals),
+              unreadable: happened.failures.map((f) => f.source),
+            };
+          }
           throwIfFailed(happened.failures);
           return { signals: pick(happened.signals) };
         }

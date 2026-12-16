@@ -8,7 +8,7 @@
  * one writer). Lean and paged:
  *
  *   1. one keyset page of edges (newest first, `limit + 1` to know a next
- *      page), narrowed by slot and by space;
+ *      page), narrowed by slot and by space (one, or a project's spaces);
  *   2. the names it shows, ONE grouped `IN (...)` read per table the page
  *      names (anchors by kind, surfaces by type, the people who attached),
  *      all at once: never one read per row.
@@ -27,7 +27,7 @@
  * fails fails the whole page (a failed read is never an empty list).
  */
 
-import { db, and, eq, inArray, desc } from "@synap/database";
+import { db, and, eq, inArray, isNull, desc } from "@synap/database";
 import {
   cellInstances,
   documents,
@@ -99,7 +99,13 @@ export interface PodAttachedSurfacesInput {
   limit: number;
   cursor?: string | null;
   slot?: string | null;
+  /** One space; `null` = the pod-wide attachments (no space); omitted = all. */
   workspaceId?: string | null;
+  /**
+   * The spaces of a project lens (`projectLensSpaceIds`): only attachments
+   * made in one of them; `[]` matches nothing. Unused with `workspaceId`.
+   */
+  workspaceIds?: readonly string[];
 }
 
 const isAnchorKind = (v: string): v is AnchorKind =>
@@ -175,7 +181,15 @@ export async function listPodAttachedSurfaces(
       input.slot
         ? drizzleSql`${links.metadata}->>'slot' = ${input.slot}`
         : undefined,
-      input.workspaceId ? eq(links.workspaceId, input.workspaceId) : undefined,
+      input.workspaceId === null
+        ? isNull(links.workspaceId)
+        : input.workspaceId
+          ? eq(links.workspaceId, input.workspaceId)
+          : input.workspaceIds
+            ? input.workspaceIds.length === 0
+              ? drizzleSql`false`
+              : inArray(links.workspaceId, [...input.workspaceIds])
+            : undefined,
       after
         ? drizzleSql`(${links.createdAt}, ${links.id}) < (${after.at}::timestamptz, ${after.id}::uuid)`
         : undefined
@@ -202,6 +216,7 @@ export async function listPodAttachedSurfaces(
     trackNames,
     playbookNames,
     sessionNames,
+    anchorDocumentNames,
     viewNames,
     documentNames,
     cellNames,
@@ -269,6 +284,15 @@ export async function listPodAttachedSurfaces(
         )
       ).map((r) => ({ id: r.id, title: r.title }))
     ),
+    // A document as an ANCHOR (its own look, Look picker slice 3).
+    readNames(anchorIds("document"), async (ids) =>
+      (
+        await scoped.findMany<{ id: string; title: string | null }>(documents, {
+          where: and(inArray(documents.id, ids), isNull(documents.deletedAt)),
+          columns: { id: true, title: true },
+        })
+      ).map((r) => ({ id: r.id, title: r.title }))
+    ),
     readNames(surfaceIds("view"), async (ids) =>
       (
         await scoped.findMany<{
@@ -323,6 +347,7 @@ export async function listPodAttachedSurfaces(
     track: trackNames,
     playbook: playbookNames,
     session: sessionNames,
+    document: anchorDocumentNames,
   };
 
   const rows = page.flatMap((e): PodAttachedSurfaceRow[] => {

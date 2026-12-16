@@ -1,7 +1,8 @@
 /**
  * The host's fallback through renderer PACKS (decision d69849d3):
  * `resolvePackFallback` walks the pack chosen for the content type → the
- * default pack → the only installed pack → nothing.
+ * default pack (`effectiveDefaultPack`: the chosen one, else the oldest
+ * install) → nothing. What a surface marks "Default" is what draws.
  *
  *   - every shared case that carries `packs` states its `localFallback` as
  *     the walk's answer (so the desktop's adapters, which ignore packs, get
@@ -15,6 +16,7 @@
 import { describe, expect, it } from "vitest";
 import {
   RENDERER_RESOLUTION_CASES,
+  effectiveDefaultPack,
   resolvePackFallback,
   subjectContentType,
   type InstalledRenderer,
@@ -107,8 +109,16 @@ describe("resolvePackFallback", () => {
     });
   });
 
-  it("two packs and no default: nothing for an unchosen type", () => {
-    expect(walk("entity-card", { default: null, types: {} })).toBeNull();
+  it("two packs and no saved default: the pack marked Default draws", () => {
+    // Review of the renderers wave (code-quality #2): pod admin marked the
+    // oldest pack "Default" while this walk drew nothing. One rule now.
+    const choices = { default: null, types: {} };
+    const marked = effectiveDefaultPack([A, B], choices);
+    expect(marked?.slug).toBe("a");
+    expect(walk("entity-card", choices)).toMatchObject({
+      pack: marked?.slug,
+      via: "default-pack",
+    });
   });
 
   it("a chosen pack whose cell is not installed falls to the default", () => {
@@ -131,5 +141,22 @@ describe("resolvePackFallback", () => {
 
   it("no content type: nothing", () => {
     expect(walk(null, { default: "a", types: {} })).toBeNull();
+  });
+});
+
+describe("effectiveDefaultPack: the one rule for the default pack", () => {
+  it("the chosen default when it is installed", () => {
+    expect(effectiveDefaultPack([A, B], { default: "b", types: {} })).toBe(B);
+  });
+
+  it("else the oldest install (packs come oldest first)", () => {
+    expect(effectiveDefaultPack([A, B], null)).toBe(A);
+    expect(effectiveDefaultPack([A, B], { default: "gone", types: {} })).toBe(
+      A
+    );
+  });
+
+  it("no pack: none", () => {
+    expect(effectiveDefaultPack([], { default: "a", types: {} })).toBeNull();
   });
 });

@@ -25,6 +25,16 @@ import {
   normalizeRequestPermissions,
   permissionLabel,
 } from "@synap-core/types/grants";
+import {
+  nounInSentence,
+  resolveObjectNoun,
+} from "@synap-core/types/vocabulary";
+
+/**
+ * The run's noun, from the vocabulary door: the check covers any run nobody
+ * watches (an automation's, a playbook's), so never "automation" by hand.
+ */
+const RUN_NOUN = nounInSentence(resolveObjectNoun("run"));
 
 /** How many refused permissions one run's notice names. */
 export const RUN_REFUSALS_MAX = 5;
@@ -62,9 +72,9 @@ const midSentence = (s: string) =>
 /** The run's failure, in words: what its key could not do, and the fix. */
 export function refusedRunWords(permissions: readonly string[]): string {
   if (permissions.length === 0)
-    return "This automation can't run: its key isn't allowed to do what it needs. Allow it from the access request waiting for you, then run it again.";
+    return `This ${RUN_NOUN} can't go on: its key isn't allowed to do what it needs. Allow it from the access request waiting for you, then run it again.`;
   const what = permissions
     .map((p) => `${midSentence(permissionLabel(p))} (${p})`)
     .join(", ");
-  return `This automation can't run: its key isn't allowed to ${what}. Allow it from the access request waiting for you, then run it again.`;
+  return `This ${RUN_NOUN} can't go on: its key isn't allowed to ${what}. Allow it from the access request waiting for you, then run it again.`;
 }

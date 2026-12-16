@@ -5,8 +5,9 @@
  *
  * Two WHENs call it, nothing else writes a next item:
  *   - closed:   the item moved into a `done` or `lost` category (the
- *               `repeat-next` transition reactor, api, via the
- *               `REPEAT_NEXT_QUEUE` job);
+ *               built-in reaction `builtin:closed-repeat-makes-next`, its
+ *               `create_next_occurrence` effect, api; jobs already queued on
+ *               `REPEAT_NEXT_QUEUE` before it are drained by that worker);
  *   - past_due: the item is still open after its due day in its owner's zone
  *               (the hourly `REPEAT_PAST_DUE_SCAN_QUEUE` sweep, jobs).
  *
@@ -26,12 +27,20 @@
  * cron is the executor, not the author").
  *
  * LATE ITEMS follow ONE setting, `REPEAT_LATE_POLICY` (@synap-core/types/
- * repeat). This door implements the recommended `keep_and_one_more`: a late
- * item gets one next item, and none is made while the item it was itself made
- * from is still open, so a series holds at most 2 open items (by induction:
- * an item exists only once its predecessor was handled). The other two
- * policies are refused here with `policy_not_built` until the founder picks
- * one: each needs a governed date move or status move, built with his answer.
+ * repeat): `keep_and_one_more`, the founder's pick (14 Dec 2026, ask
+ * `repeat-late-items` on session 9c36edea). A late item stays open and gets
+ * one next item; none is made while the series already holds
+ * `REPEAT_MAX_OPEN_PER_SERIES` (2) open items.
+ *
+ * AT MOST 2 OPEN PER SERIES, as a database fact. Only the past-due path can
+ * grow a series' open count (a close removes one open item as it adds one).
+ * So that path counts the series' open items and inserts in ONE transaction
+ * holding a transaction-scoped advisory lock on the series: two sweeps (or a
+ * sweep racing a reopen-then-late) can never both see room for one more. The
+ * count reads the series through the expression index of 0527. A cheap first
+ * check (the item it came from still open) spares the lock in the common
+ * case; the locked count is the guarantee. The two other policies stay
+ * refused (`policy_not_built`): the founder did not pick them.
  *
  * WHAT CARRIES OVER: kind, title, space, owner, every property (assignee,
  * priority, tags, inline content…) except the lifecycle status (the next item
@@ -49,6 +58,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { createLogger } from "@synap-core/core";
 import {
   REPEAT_LATE_POLICY,
+  REPEAT_MAX_OPEN_PER_SERIES,
   REPEAT_PROPERTY,
   REPEAT_SYSTEM_DATA_KEY,
   dayInZone,
@@ -102,7 +112,8 @@ export interface RepeatNextDeps {
   /** The projects the item is filed into (carried to the next item). */
   projectsOf(entityId: string): Promise<string[]>;
   /** Create the row (`materializeEntity` + project links in production). */
-  create(input: RepeatCreateInput): Promise<{ id: string }>;
+  /** With `tx`: write inside that transaction (the past-due series lock). */
+  create(input: RepeatCreateInput, tx?: AnyDb): Promise<{ id: string }>;
 }
 
 export interface CreateNextOccurrenceInput {
@@ -140,6 +151,7 @@ export type CreateNextOccurrenceResult =
         | "not_closed"
         | "not_late"
         | "previous_still_open"
+        | "series_full"
         | "series_ended"
         | "policy_not_built";
       detail?: string;
@@ -262,8 +274,8 @@ export async function createNextOccurrence(
       return { status: "skipped", reason: "not_late" };
     if (policy !== "keep_and_one_more")
       return { status: "skipped", reason: "policy_not_built", detail: policy };
-    // At most 2 open per series: no next item while the one this item was
-    // made from is still open.
+    // The common case, without the lock: the item this one was made from is
+    // still open, so the series already holds 2.
     if (stamp && (await isOpen(db, stamp.previousId)))
       return { status: "skipped", reason: "previous_still_open" };
   }
@@ -304,7 +316,7 @@ export async function createNextOccurrence(
 
   try {
     const projectIds = await deps.projectsOf(item.id);
-    const created = await deps.create({
+    const createInput: RepeatCreateInput = {
       profileId: item.profileId,
       profileSlug: item.type,
       title: item.title ?? "",
@@ -314,7 +326,26 @@ export async function createNextOccurrence(
       homeWorkspaceId: item.homeWorkspaceId,
       userId: item.userId,
       projectIds,
-    });
+    };
+    // A close needs no lock (it cannot grow the open count); a past-due next
+    // item is counted and inserted under the series lock, in one transaction.
+    const outcome =
+      input.reason === "past_due"
+        ? await db.transaction(async (tx: AnyDb) => {
+            await lockSeries(tx, nextStamp.seriesId);
+            const open = await countOpenInSeries(tx, nextStamp.seriesId);
+            if (open >= REPEAT_MAX_OPEN_PER_SERIES) return { full: open };
+            return { created: await deps.create(createInput, tx) };
+          })
+        : { created: await deps.create(createInput) };
+    if ("full" in outcome) {
+      return {
+        status: "skipped",
+        reason: "series_full",
+        detail: `${outcome.full} open`,
+      };
+    }
+    const created = outcome.created;
     return {
       status: "created",
       nextId: created.id,
@@ -344,6 +375,36 @@ export function isLate(due: string, timeZone: string, now: Date): boolean {
     ? due.slice(0, 10)
     : dayInZone(new Date(Date.parse(due)), timeZone);
   return dueDay < dayInZone(now, timeZone);
+}
+
+/** The series' transaction-scoped lock: one past-due creation at a time. */
+async function lockSeries(tx: AnyDb, seriesId: string): Promise<void> {
+  await tx.execute(
+    sql`SELECT pg_advisory_xact_lock(hashtext(${`repeat-series:${seriesId}`}))`
+  );
+}
+
+/**
+ * The series' open items (a category other than done or lost): its first
+ * item (by primary key) and every item stamped with its seriesId (the 0527
+ * expression index). A kind with no lifecycle has no "open" and counts none.
+ */
+export async function countOpenInSeries(
+  db: AnyDb,
+  seriesId: string
+): Promise<number> {
+  const res = await db.execute(sql`
+    SELECT count(*)::int AS open
+      FROM entities
+     WHERE deleted_at IS NULL
+       AND status_category IS NOT NULL
+       AND status_category NOT IN ('done', 'lost')
+       AND (id = ${seriesId}::uuid
+            OR (system_data #>> '{repeat,seriesId}') = ${seriesId})`);
+  const rows = Array.isArray(res)
+    ? res
+    : ((res as { rows?: unknown[] }).rows ?? []);
+  return Number((rows[0] as { open?: unknown } | undefined)?.open ?? 0);
 }
 
 async function isOpen(db: AnyDb, entityId: string): Promise<boolean> {

@@ -17,6 +17,7 @@ import { StatusPill } from "../../(admin)/components/status-pill";
 import { TurnOnButton, useProcessStatus } from "./use-process-status";
 import { objectViewsT } from "./views/copy";
 import type { NextStep, NextStepAct } from "./next-step-model";
+import { useOpenChangeInPlace } from "./proposed/open-change-context";
 
 function TurnOnAct({
   act,
@@ -116,8 +117,33 @@ export function NextStepAction({
   act: NextStepAct;
   name?: string;
 }) {
+  const inPlace = useOpenChangeInPlace();
   if (act.kind === "turn_on") return <TurnOnAct act={act} name={name} />;
   if (act.kind === "move") return <MoveAct act={act} name={name} />;
+  if (act.kind === "review" && inPlace?.has(act.proposalId)) {
+    // The change waits on this very page: opened here, like the chip.
+    return (
+      <Button
+        size="sm"
+        variant="light"
+        radius="md"
+        data-verb="next-step-review"
+        data-next-step-review={act.proposalId}
+        onPress={() => inPlace.open(act.proposalId)}
+        aria-label={
+          name
+            ? objectViewsT()("nextStep.actOn", {
+                act: resolveActionLabel("review", "imperative"),
+                name,
+              })
+            : undefined
+        }
+        className="h-auto min-w-0 px-0 text-[13px] font-medium text-foreground underline decoration-foreground/25 underline-offset-2 hover:decoration-foreground data-[hover=true]:bg-transparent"
+      >
+        {resolveActionLabel("review", "imperative")}
+      </Button>
+    );
+  }
   const href =
     act.kind === "open"
       ? objectPage(act.objectKind, act.id)

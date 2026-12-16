@@ -50,6 +50,10 @@ import { publicDoorsOpenFor } from "./public-doors-switch.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { isFramePage } from "../surfaces/frame-read.js";
 import {
+  readableMarkdown,
+  readsAsMarkdown,
+} from "../document-patch/read-document.js";
+import {
   PUBLISHED_PAGE_KEY,
   composePublishedPage,
   readPublishedPagePayload,
@@ -190,10 +194,12 @@ export function publicBodyFormat(
 /**
  * Bumped when what a record read SERVES changes for the same pinned revision
  * (2: the body carries its real format; 3: an HTML body carries its published
- * page). Part of every record ETag, so a client holding a body served under
- * the old contract revalidates to the new one instead of a 304 that keeps it.
+ * page; 4: a markdown body is served in its readable form,
+ * {@link publicMarkdownText}). Part of every record ETag, so a client holding
+ * a body served under the old contract revalidates to the new one instead of
+ * a 304 that keeps it.
  */
-export const PUBLIC_BODY_CONTRACT = 3;
+export const PUBLIC_BODY_CONTRACT = 4;
 
 /**
  * The body of a publication's PINNED checkpoint, ids redacted, in its real
@@ -228,8 +234,37 @@ export async function readPinnedBody(
   if (content.startsWith("yjs:")) return { ok: true, body: null };
   return {
     ok: true,
-    body: { format, content: redactInternalIds(content) },
+    body: {
+      format,
+      content: redactInternalIds(
+        publicMarkdownText(
+          { type: version.documentType, mimeType: version.mimeType },
+          content
+        )
+      ),
+    },
   };
+}
+
+/**
+ * What a stranger reads of a markdown body: its READABLE form, the one rule
+ * the agent read and the user's export use (`readableMarkdown`: every
+ * `synap-*` embed replaced by the fallback its author wrote, Synap-only
+ * inline marks reduced to their text). An embed names a record, a view or a
+ * cell of the pod, which a stranger can never open; its author's fallback is
+ * what the copy is meant to say. Bounded by the same `readsAsMarkdown` rule
+ * as every other parse (a `markdown` or `text` document, at most
+ * `MARKDOWN_READ_MAX_CHARS`); a `code` document or a longer one is served as
+ * stored.
+ */
+export function publicMarkdownText(
+  doc: { type: string | null | undefined; mimeType?: string | null },
+  content: string
+): string {
+  return doc.type &&
+    readsAsMarkdown({ type: doc.type, mimeType: doc.mimeType }, content)
+    ? readableMarkdown(content)
+    : content;
 }
 
 export interface PublicShareView {

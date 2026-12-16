@@ -35,6 +35,7 @@ import { Button, Card, CardBody, Chip, Spinner, addToast } from "@heroui/react";
 import { Ban, ChevronDown, Plug, SquareCode } from "lucide-react";
 import { PageHeader } from "../(admin)/components/page-header";
 import { SignedInAppsSection } from "./_lib/signed-in-apps-section";
+import { CompanyAppsSection } from "./_lib/company-apps-section";
 import { MadeOnPodSection } from "../(admin)/applications/_lib/made-on-pod-section";
 import { ConfirmModal } from "../(admin)/components/confirm-modal";
 import { CopyButton } from "../_lib/copy-button";
@@ -251,7 +252,7 @@ export default function MyConnectionsPage() {
       if ("proposalId" in res && res.proposalId) {
         addToast({
           title: "Approval required",
-          description: "Revoke submitted as a proposal for review.",
+          description: "Your request to remove it is waiting for approval.",
           color: "default",
         });
       } else {
@@ -330,6 +331,8 @@ export default function MyConnectionsPage() {
       <div className="mb-9">
         <MadeOnPodSection onlyMine />
       </div>
+
+      <CompanyAppsSection />
 
       <SignedInAppsSection />
 

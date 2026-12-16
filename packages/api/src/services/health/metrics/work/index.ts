@@ -5,6 +5,7 @@
  */
 
 import type { MetricDefinition } from "../types.js";
+import { asksPerDayMetric } from "./asks-per-day.js";
 import { closedProperlyMetric } from "./closed-properly.js";
 import { filedIntoGoalMetric } from "./filed-into-goal.js";
 import { holdsWithoutWaitMetric } from "./holds-without-wait.js";
@@ -23,4 +24,5 @@ export const WORK_METRICS: readonly MetricDefinition[] = [
   filedIntoGoalMetric,
   linkUseMetric,
   holdsWithoutWaitMetric,
+  asksPerDayMetric,
 ];

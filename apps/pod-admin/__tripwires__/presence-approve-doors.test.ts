@@ -84,6 +84,10 @@ const DOORS: Record<string, RegExp> = {
     /\bsources\s*\.\s*approveKeyChange\s*\.\s*(?:useMutation|mutate|mutateAsync)\b/,
   "tRPC trustedIssuers.approve":
     /\btrustedIssuers\s*\.\s*approve\s*\.\s*(?:useMutation|mutate|mutateAsync)\b/,
+  // An app approved for the whole pod (decision 15a58e96): its members then
+  // connect it with no proof of their own, so the admin's approval takes one.
+  "tRPC apps.adminApprovePodApp":
+    /\bapps\s*\.\s*adminApprovePodApp\s*\.\s*(?:useMutation|mutate|mutateAsync)\b/,
   "REST /skills/:id/approve": /\/api\/hub\/skills\/[^`"'\s]*\/approve\b/,
   "REST /tools/:id/approve": /\/api\/hub\/tools\/[^`"'\s]*\/approve\b/,
   // W3 slice 3: a skill born ON, the mode switched off, a passkey change, and
@@ -132,10 +136,11 @@ for (const path of SENSITIVE_PATHS) {
  * presence on the pod", section "As built".
  */
 const POD_DOORS: Record<string, { inputs: number; doors: string[] }> = {
-  // `presenceProofSchema` is read 4 times: approve, batchApprove,
-  // approveSession, and the service args' `presence` type (not an input).
+  // `presenceProofSchema` is read 5 times: approve, batchApprove (per item,
+  // and its ONE set proof `presenceSet`, decision d3bf0b7b), approveSession,
+  // and the service args' `presence` type (not an input).
   "proposals.ts": {
-    inputs: 4,
+    inputs: 5,
     doors: [
       "tRPC proposals.approve",
       "tRPC proposals.batchApprove",
@@ -212,6 +217,8 @@ const POD_DOORS: Record<string, { inputs: number; doors: string[] }> = {
   },
   "tools.ts": { inputs: 1, doors: ["tRPC tools.setApproved"] },
   "trusted-issuers.ts": { inputs: 1, doors: ["tRPC trustedIssuers.approve"] },
+  // An app approved for the whole pod (decision 15a58e96, `pod_app_approval`).
+  "apps.ts": { inputs: 1, doors: ["tRPC apps.adminApprovePodApp"] },
   // Review of 6 Nov (backend#874): the Hub twins of sensitive actions take
   // the proof of the SAME action (`action:<tRPC path>:<digest>`). Pod admin
   // calls the tRPC doors, through use-sensitive-actions.
@@ -287,6 +294,8 @@ describe("TRIPWIRE: pod admin approves only through the proof-of-presence helper
         "tRPC skills.setApproved",
         "tRPC tools.setApproved",
         "tRPC trustedIssuers.approve",
+        // An app approved for the whole pod (decision 15a58e96).
+        "tRPC apps.adminApprovePodApp",
         // W3 slice 3: the mode switched off, a passkey change.
         "tRPC presence.setMode",
         "tRPC presence.authorizePasskeyChange",

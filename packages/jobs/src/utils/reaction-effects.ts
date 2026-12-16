@@ -24,6 +24,7 @@ import {
   type SlotFacts,
 } from "@synap-core/types/units";
 import {
+  TRANSITION_SUBJECT_TYPES,
   holdWaitMovesRef,
   type AnyTransitionPayload,
   type Hold,
@@ -35,6 +36,8 @@ import type {
   ReactionDeclaration,
   ReactionDo,
   ReactionEffectKey,
+  ReactionFact,
+  ReactionTrigger,
 } from "./reactions.js";
 
 /** What applying (or proposing) one write did. */
@@ -49,7 +52,12 @@ export type ReactionEffectOutcome =
   | { status: "refused"; detail: string };
 
 export interface ReactionEffectContext {
-  transition: AnyTransitionPayload;
+  /**
+   * What fired the rule: a move, or a durable fact (R4). An effect reads
+   * only what both carry (`transitionId`, the subject, `workspaceId`,
+   * `occurredAt`, `cause`) unless it plans moves only.
+   */
+  transition: ReactionTrigger;
   reaction: ReactionDeclaration;
   cause: TransitionCause;
 }
@@ -59,6 +67,16 @@ export interface ReactionEffect {
   /** The writes this move asks for, read only. Empty: nothing to do. */
   plan(
     transition: AnyTransitionPayload,
+    reaction: ReactionDeclaration
+  ): Promise<PlannedWrite[]>;
+  /**
+   * The writes a durable fact asks for (R4), read only. Only an effect that
+   * acts on an explicit target has it (`targetedReactionEffect`): a fact has
+   * no `from` or `to` for a move's effect to read. Absent: a fact rule
+   * naming this effect plans nothing, logged.
+   */
+  planFact?(
+    fact: ReactionFact,
     reaction: ReactionDeclaration
   ): Promise<PlannedWrite[]>;
   /** Apply ONE write through the target's door, compare-and-set from `expectedFrom`. */
@@ -97,11 +115,17 @@ export interface EffectTarget {
  * target. Pure.
  */
 export function targetsOfVia(
-  t: Pick<AnyTransitionPayload, "subjectType" | "subjectId">,
+  t: { subjectType: string; subjectId: string },
   via: ReactionDeclaration["via"]
 ): EffectTarget[] {
-  return via.link === "subject" && t.subjectId
-    ? [{ subjectType: t.subjectType, subjectId: t.subjectId }]
+  // A fact's subject may be something no door moves (a message): no target.
+  const subjectType = (TRANSITION_SUBJECT_TYPES as readonly string[]).includes(
+    t.subjectType
+  )
+    ? (t.subjectType as TransitionSubjectType)
+    : null;
+  return via.link === "subject" && t.subjectId && subjectType
+    ? [{ subjectType, subjectId: t.subjectId }]
     : [];
 }
 
@@ -123,7 +147,7 @@ export interface TargetedEffect<K extends ReactionEffectKey> {
   planFor(
     target: EffectTarget,
     params: EffectParams<K>,
-    source: { reaction: ReactionDeclaration; transition: AnyTransitionPayload }
+    source: { reaction: ReactionDeclaration; transition: ReactionTrigger }
   ): Promise<PlannedWrite | null>;
   apply: ReactionEffect["apply"];
   propose?: ReactionEffect["propose"];
@@ -138,27 +162,30 @@ export interface TargetedEffect<K extends ReactionEffectKey> {
 export function targetedReactionEffect<K extends ReactionEffectKey>(
   e: TargetedEffect<K>
 ): ReactionEffect {
+  // A move and a durable fact (R4) plan the same way: the via names the
+  // target, the effect reads it.
+  async function planTargets(
+    t: ReactionTrigger,
+    reaction: ReactionDeclaration
+  ): Promise<PlannedWrite[]> {
+    if (reaction.do.effect !== e.key) return [];
+    // The rule's own parameters: its `do` without the effect's name.
+    const params: Record<string, unknown> = { ...reaction.do };
+    delete params.effect;
+    const writes: PlannedWrite[] = [];
+    for (const target of targetsOfVia(t, reaction.via)) {
+      const w = await e.planFor(target, params as unknown as EffectParams<K>, {
+        reaction,
+        transition: t,
+      });
+      if (w) writes.push(w);
+    }
+    return writes;
+  }
   return {
     key: e.key,
-    async plan(t, reaction) {
-      if (reaction.do.effect !== e.key) return [];
-      // The rule's own parameters: its `do` without the effect's name.
-      const params: Record<string, unknown> = { ...reaction.do };
-      delete params.effect;
-      const writes: PlannedWrite[] = [];
-      for (const target of targetsOfVia(t, reaction.via)) {
-        const w = await e.planFor(
-          target,
-          params as unknown as EffectParams<K>,
-          {
-            reaction,
-            transition: t,
-          }
-        );
-        if (w) writes.push(w);
-      }
-      return writes;
-    },
+    plan: planTargets,
+    planFact: planTargets,
     apply: e.apply,
     ...(e.propose ? { propose: e.propose } : {}),
   };

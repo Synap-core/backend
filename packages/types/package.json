@@ -20,7 +20,7 @@
     "drizzle"
   ],
   "author": "Synap Team",
-  "license": "FSL-1.1-ALv2",
+  "license": "MIT",
   "files": [
     "dist",
     "src",
@@ -293,6 +293,10 @@
     "./proposals/readings": {
       "types": "./dist/proposals/readings/index.d.ts",
       "import": "./dist/proposals/readings/index.js"
+    },
+    "./proposals/card": {
+      "types": "./dist/proposals/card.d.ts",
+      "import": "./dist/proposals/card.js"
     },
     "./text": {
       "types": "./dist/text/index.d.ts",

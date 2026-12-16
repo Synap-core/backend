@@ -25,7 +25,7 @@
  * while the look is not the default.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type Ref } from "react";
 import Link from "next/link";
 import {
   Button,
@@ -71,6 +71,7 @@ export type RendererSwitchPlacement = "chip" | "menu";
 const MENU_SAVE = "menu:save";
 const MENU_RESET = "menu:reset";
 const MENU_SENT = "menu:sent";
+const MENU_CHANGE_LOOK = "menu:change-look";
 
 /**
  * The switch as drawn, from its state: the button, and when the person's
@@ -84,6 +85,8 @@ export function RendererSwitchView({
   onReset,
   saving = false,
   placement = "chip",
+  onChangeLook,
+  triggerRef,
 }: {
   sw: RendererSwitchState;
   subjectKind: RendererSubject["kind"];
@@ -92,6 +95,16 @@ export function RendererSwitchView({
   onReset: () => void;
   saving?: boolean;
   placement?: RendererSwitchPlacement;
+  /**
+   * The chip's last item, "Change look…": opens the document's Look picker
+   * (`look-picker/`), where a look is saved for everyone. Absent: no item.
+   */
+  onChangeLook?: () => void;
+  /**
+   * The chip's button, which stays mounted: where focus goes back when what
+   * a menu item opened (the Look picker) closes, the item itself being gone.
+   */
+  triggerRef?: Ref<HTMLButtonElement>;
 }) {
   const t = rendererSwitchT();
   const basicName = t("switch.basic");
@@ -167,10 +180,7 @@ export function RendererSwitchView({
             size="sm"
             variant="light"
             radius="md"
-            aria-label={t(
-              sw.overridden ? "menu.aria.notDefault" : "menu.aria",
-              { name }
-            )}
+            aria-label={t(sw.overridden ? "menu.aria.notDefault" : "menu.aria")}
             className="relative shrink-0"
             data-renderer-switch="menu"
           >
@@ -250,6 +260,7 @@ export function RendererSwitchView({
       <Dropdown placement="bottom-end">
         <DropdownTrigger>
           <Button
+            ref={triggerRef}
             size="sm"
             variant="bordered"
             aria-label={t("switch.aria", { name })}
@@ -261,13 +272,27 @@ export function RendererSwitchView({
         </DropdownTrigger>
         <DropdownMenu
           aria-label={t("switch.menu")}
-          onAction={choose}
+          onAction={(key) => {
+            if (key === MENU_CHANGE_LOOK) onChangeLook?.();
+            else choose(key);
+          }}
           variant="flat"
         >
           <DropdownSection title={t("switch.menu")} showDivider={!!basic}>
             {cells.map(item)}
           </DropdownSection>
-          <DropdownSection>{basic ? [item(basic)] : []}</DropdownSection>
+          <DropdownSection showDivider={!!onChangeLook}>
+            {basic ? [item(basic)] : []}
+          </DropdownSection>
+          <DropdownSection>
+            {onChangeLook
+              ? [
+                  <DropdownItem key={MENU_CHANGE_LOOK}>
+                    {t("switch.changeLook")}
+                  </DropdownItem>,
+                ]
+              : []}
+          </DropdownSection>
         </DropdownMenu>
       </Dropdown>
     </div>
@@ -284,12 +309,24 @@ export function RendererSwitch({
   workspaceId,
   viewConfig,
   placement = "chip",
+  onChangeLook,
+  nameOverrides,
+  triggerRef,
 }: {
   subject: RendererSubject;
   workspaceId: string | null;
   viewConfig?: unknown;
   /** `menu`: drawn as an object header's ⋯ menu (`RendererSwitchView`). */
   placement?: RendererSwitchPlacement;
+  /** The chip's "Change look…" item (`RendererSwitchView`). */
+  onChangeLook?: () => void;
+  /**
+   * Names a page gives some cells over their registered ones (a document's
+   * editor is its "Read" look): one look, one name in the menu and the page.
+   */
+  nameOverrides?: ReadonlyMap<string, string>;
+  /** The chip's button (`RendererSwitchView`). */
+  triggerRef?: Ref<HTMLButtonElement>;
 }) {
   const t = rendererSwitchT();
   const utils = trpc.useUtils();
@@ -306,10 +343,13 @@ export function RendererSwitch({
   });
   const names = useMemo(
     () =>
-      new Map<string, string>(
-        (meta.data ?? []).map((r) => [r.typeKey, r.name] as [string, string])
-      ),
-    [meta.data]
+      new Map<string, string>([
+        ...(meta.data ?? []).map(
+          (r) => [r.typeKey, r.name] as [string, string]
+        ),
+        ...(nameOverrides ?? []),
+      ]),
+    [meta.data, nameOverrides]
   );
   const sw = resolved
     ? rendererSwitchState({
@@ -403,6 +443,8 @@ export function RendererSwitch({
       onReset={pick.reset}
       saving={saving}
       placement={placement}
+      {...(onChangeLook ? { onChangeLook } : {})}
+      {...(triggerRef ? { triggerRef } : {})}
     />
   );
 }

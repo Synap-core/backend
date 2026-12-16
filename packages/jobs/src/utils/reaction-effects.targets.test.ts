@@ -17,7 +17,7 @@ import {
   targetsOfVia,
   type TargetedEffect,
 } from "./reaction-effects.js";
-import type { ReactionDeclaration } from "./reactions.js";
+import type { ReactionDeclaration, ReactionFact } from "./reactions.js";
 import type { AnyTransitionPayload } from "@synap-core/types/lifecycle";
 
 const move = {
@@ -44,6 +44,21 @@ describe("targetsOfVia", () => {
     expect(targetsOfVia(move, { link: "subject" })).toEqual([
       { subjectType: "entity", subjectId: "e-1" },
     ]);
+  });
+
+  it("a durable fact (R4) names its subject, unless no door moves that kind of subject", () => {
+    expect(
+      targetsOfVia(
+        { subjectType: "focus_session", subjectId: "s-1" },
+        { link: "subject" }
+      )
+    ).toEqual([{ subjectType: "focus_session", subjectId: "s-1" }]);
+    expect(
+      targetsOfVia(
+        { subjectType: "external_message", subjectId: "m-1" },
+        { link: "subject" }
+      )
+    ).toEqual([]);
   });
 
   it("every other via is walked by its own effect: no explicit target", () => {
@@ -98,6 +113,27 @@ describe("targetedReactionEffect", () => {
       []
     );
     expect(seen).toEqual([]);
+  });
+
+  it("plans a durable fact (R4) the same way, on the fact's subject", async () => {
+    seen.length = 0;
+    const fact: ReactionFact = {
+      kind: "fact",
+      transitionId: "ev-1",
+      type: "entity.create.completed",
+      subjectType: "entity",
+      subjectId: "e-2",
+      userId: "u",
+      workspaceId: null,
+      sessionId: null,
+      agentUserId: null,
+      occurredAt: "2026-12-15T00:00:00.000Z",
+      data: {},
+    };
+    const writes = await asReaction.planFact!(fact, rule({ link: "subject" }));
+    expect(writes.map((w) => w.target)).toEqual([
+      { subjectType: "entity", subjectId: "e-2" },
+    ]);
   });
 
   it("a rule whose effect is another plans nothing", async () => {

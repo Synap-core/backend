@@ -28,7 +28,6 @@ import {
   isNotNull,
   isNull,
   listableEntityWhere,
-  or,
   usableInSpaceWhere,
 } from "@synap/database";
 import {
@@ -59,6 +58,12 @@ import {
 } from "@synap-core/types/cell-bridge";
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
+import {
+  filterUsedInSpace,
+  reactionRuleTriggerSql,
+  SPACE_AUTOMATION_SCAN_CAP,
+  spaceAutomationCandidatesWhere,
+} from "../automations/space-relevance.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { entityLensWhere } from "../../access/entity-read-floor.js";
 import { projectLensWhere } from "../../utils/project-scope.js";
@@ -229,6 +234,41 @@ export async function readEngineMap(
     ) with ordinality as s(stage, ord)
     where jsonb_typeof(stage) = 'object'
   )`;
+  // Inside a space: only the automations it USES (`reactionUsedIn`, the one
+  // rule, `filterUsedInSpace`). A lean read of the candidates (its own and the
+  // pod-level ones the viewer reads) applies the rule; the projection below
+  // then reads only the chosen ids. Outside any space: every automation.
+  const usedAutomationIds: Promise<string[] | null> = workspaceId
+    ? (async () => {
+        const read = await db
+          .select({
+            id: automations.id,
+            workspaceId: automations.workspaceId,
+            status: automations.status,
+            triggerType: automations.triggerType,
+            ...reactionRuleTriggerSql(),
+          })
+          .from(automations)
+          .where(
+            and(
+              access.predicate(automations),
+              spaceAutomationCandidatesWhere(workspaceId)
+            )
+          )
+          .orderBy(desc(automations.updatedAt), asc(automations.id))
+          .limit(SPACE_AUTOMATION_SCAN_CAP + 1);
+        const { used } = await filterUsedInSpace(
+          {
+            userId,
+            agentUserId: ctx.agentUserId ?? null,
+            isHubProtocol: ctx.isHubProtocol,
+          },
+          workspaceId,
+          read.slice(0, SPACE_AUTOMATION_SCAN_CAP)
+        );
+        return used.slice(0, ENGINE_MAP_MAX_PER_TYPE + 1).map((a) => a.id);
+      })()
+    : Promise.resolve(null);
   const [playbookRows, automationRows] = await Promise.all([
     db
       .select({
@@ -252,34 +292,32 @@ export async function readEngineMap(
       )
       .orderBy(desc(playbooks.createdAt), asc(playbooks.id))
       .limit(ENGINE_MAP_MAX_PER_TYPE + 1),
-    db
-      .select({
-        id: automations.id,
-        name: automations.name,
-        status: automations.status,
-        workspaceId: automations.workspaceId,
-        steps: flowSteps,
-        triggerType: automations.triggerType,
-        triggerConfig,
-        triggerLabel,
-        runCount: automations.runCount,
-        failureCount: automations.failureCount,
-        lastRunAt: automations.lastRunAt,
-      })
-      .from(automations)
-      .where(
-        and(
-          access.predicate(automations),
-          workspaceId
-            ? or(
-                isNull(automations.workspaceId),
-                eq(automations.workspaceId, workspaceId)
-              )
-            : undefined
+    usedAutomationIds.then(async (ids) => {
+      if (ids !== null && ids.length === 0) return [];
+      return db
+        .select({
+          id: automations.id,
+          name: automations.name,
+          status: automations.status,
+          workspaceId: automations.workspaceId,
+          steps: flowSteps,
+          triggerType: automations.triggerType,
+          triggerConfig,
+          triggerLabel,
+          runCount: automations.runCount,
+          failureCount: automations.failureCount,
+          lastRunAt: automations.lastRunAt,
+        })
+        .from(automations)
+        .where(
+          and(
+            access.predicate(automations),
+            ids ? inArray(automations.id, ids) : undefined
+          )
         )
-      )
-      .orderBy(desc(automations.updatedAt), asc(automations.id))
-      .limit(ENGINE_MAP_MAX_PER_TYPE + 1),
+        .orderBy(desc(automations.updatedAt), asc(automations.id))
+        .limit(ENGINE_MAP_MAX_PER_TYPE + 1);
+    }),
   ]);
   const playbookIds = playbookRows
     .slice(0, ENGINE_MAP_MAX_PER_TYPE)

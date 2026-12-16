@@ -116,8 +116,10 @@ import type { Context } from "../types/context.js";
 import { advanceSessionStage } from "../services/focus-sessions/advance-stage.js";
 import {
   settleStageChild,
-  stageChildReactor,
+  settleStageChildWaitEffect,
 } from "../services/playbooks/stage-child.js";
+import { evaluateWait, registerWaitEffect } from "@synap/jobs/workers/waits.js";
+import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
 
 const USER = randomUUID();
 const WS = randomUUID();
@@ -280,6 +282,11 @@ beforeAll(async () => {
   await h.client!.exec(
     `create unique index on links (from_type, from_id, to_type, to_id, link_type)`
   );
+  // The real column default (0495): the hand-built DDL emits none, and the
+  // link door's deletes keep released history by reading `state`.
+  await h.client!.exec(
+    `alter table links alter column state set default 'active'`
+  );
   await h.client!.exec(
     `create unique index on channel_members (channel_id, member_id)`
   );
@@ -386,6 +393,20 @@ describe("entering a step that is a playbook", () => {
       status: "waiting_child",
       child_session_id: childId,
     });
+    // The step settles on the child's END through one Wait (W5a).
+    expect(await settleWaitsOf(sessionId)).toMatchObject([
+      {
+        subject_part: `stage_run:${step.id}`,
+        until_ref: `focus_session:${childId}`,
+        until_to: "ended",
+        then: {
+          kind: "settle_stage_child",
+          params: { childSessionId: childId },
+        },
+        state: "waiting",
+        user_id: USER,
+      },
+    ]);
     expect((await session(sessionId)).status).toBe("paused");
     // The hold waits on the child closing (the hold-resume worker's form).
     const moves = (
@@ -403,19 +424,181 @@ describe("entering a step that is a playbook", () => {
   });
 });
 
+/** The settle Waits a parent's steps bound (W5a), oldest first. */
+async function settleWaitsOf(parentId: string) {
+  return (
+    await q<{
+      id: string;
+      subject_part: string;
+      until_ref: string;
+      until_to: string | null;
+      then: Record<string, unknown>;
+      state: string;
+      user_id: string;
+      outcome_code: string | null;
+    }>(
+      `select id, subject_part, until_ref, until_to, "then", state, user_id, outcome_code
+         from waits where origin = 'stage_child' and subject_id = $1
+        order by created_at`,
+      [parentId]
+    )
+  ).rows;
+}
+
+/** The child's own move, recorded on the transition log (the Wait reads it). */
+async function moveChild(childId: string, to: string) {
+  const { status } = await session(childId);
+  await database.setSessionStatus(database.db, {
+    sessionId: childId,
+    from: status as never,
+    to: to as never,
+    actor: { kind: "human", userId: USER },
+  });
+}
+
+describe("the child's end settles the step through its Wait (W5a)", () => {
+  beforeAll(() => {
+    registerWaitEffect("settle_stage_child", settleStageChildWaitEffect);
+  });
+  afterAll(() => {
+    registerWaitEffect("settle_stage_child", null);
+  });
+
+  it("delivered twice at once and once more later, the step settles once: the run moves on, one Wait fires", async () => {
+    const { sessionId, entered } = await startParent(PARENT);
+    const childId = entered.stageRun!.childSessionId!;
+    const [wait] = await settleWaitsOf(sessionId);
+    await moveChild(childId, "closed");
+    await endChild(childId, "closed");
+    const job = { waitId: wait!.id, eventId: null, why: "event" as const };
+    const outcomes = await Promise.all([evaluateWait(job), evaluateWait(job)]);
+    expect(outcomes.filter((o) => o === "fired")).toHaveLength(1);
+    expect(await evaluateWait(job)).toBe("ended");
+    const parent = await session(sessionId);
+    expect(parent.current_stage).toBe("publish");
+    expect((await stepRow(sessionId, "render")).status).toBe("done");
+    expect(await settleWaitsOf(sessionId)).toMatchObject([
+      { state: "fired", outcome_code: "met" },
+    ]);
+  });
+
+  it("a pause of the child is not its end: the Wait keeps waiting; its cancel then settles the step", async () => {
+    const { sessionId, entered } = await startParent(PARENT_ON_FAIL);
+    const childId = entered.stageRun!.childSessionId!;
+    const [wait] = await settleWaitsOf(sessionId);
+    const job = { waitId: wait!.id, eventId: null, why: "event" as const };
+    await moveChild(childId, "paused");
+    expect(await evaluateWait(job)).toBe("waiting");
+    expect((await stepRow(sessionId, "render")).status).toBe("waiting_child");
+    await moveChild(childId, "cancelled");
+    expect(await evaluateWait(job)).toBe("fired");
+    expect((await stepRow(sessionId, "render")).status).toBe("cancelled");
+  });
+
+  it("a step settled meanwhile (another path) ends the Wait superseded, settled_already", async () => {
+    const { sessionId, entered } = await startParent(PARENT);
+    const childId = entered.stageRun!.childSessionId!;
+    const [wait] = await settleWaitsOf(sessionId);
+    await moveChild(childId, "closed");
+    await endChild(childId, "closed");
+    await settleStageChild(childId);
+    expect(
+      await evaluateWait({ waitId: wait!.id, eventId: null, why: "event" })
+    ).toBe("superseded");
+    expect(await settleWaitsOf(sessionId)).toMatchObject([
+      { state: "superseded", outcome_code: "settled_already" },
+    ]);
+  });
+  it("a fault while settling is judged again, never ends the Wait: the step settles once it passes (review of #2004)", async () => {
+    const { sessionId, entered } = await startParent(PARENT);
+    const childId = entered.stageRun!.childSessionId!;
+    const [wait] = await settleWaitsOf(sessionId);
+    await moveChild(childId, "closed");
+    await endChild(childId, "closed");
+    // The retry's own job (the tick is the backstop).
+    (globalThis as Record<string, unknown>).__synap_pg_boss__ = {
+      send: async () => "job",
+    };
+    const job = { waitId: wait!.id, eventId: null, why: "event" as const };
+    const blip = vi
+      .spyOn(database.db.query.focusSessions, "findFirst")
+      .mockRejectedValueOnce(new Error("Connection terminated unexpectedly"));
+    expect(await evaluateWait(job)).toBe("deferred");
+    blip.mockRestore();
+    expect(await settleWaitsOf(sessionId)).toMatchObject([
+      { state: "waiting" },
+    ]);
+    expect((await stepRow(sessionId, "render")).status).toBe("waiting_child");
+    // Past its retry delay: the settle passes, the step settles once.
+    expect(await evaluateWait(job, new Date(Date.now() + 301_000))).toBe(
+      "fired"
+    );
+    expect((await stepRow(sessionId, "render")).status).toBe("done");
+    expect((await session(sessionId)).current_stage).toBe("publish");
+    delete (globalThis as Record<string, unknown>).__synap_pg_boss__;
+  });
+
+  it("a child closed at the chain's depth cap still settles its step (the settle is no rule's reaction: review of #2004)", async () => {
+    const { sessionId, entered } = await startParent(PARENT);
+    const childId = entered.stageRun!.childSessionId!;
+    const [wait] = await settleWaitsOf(sessionId);
+    const cause = {
+      by: "reaction" as const,
+      reactionId: "r",
+      transitionId: `t-deep-${childId}`,
+      chainId: `deep-${childId}`,
+      depth: MAX_AUTOMATION_CHAIN_DEPTH,
+    };
+    const { status } = await session(childId);
+    await database.setSessionStatus(database.db, {
+      sessionId: childId,
+      from: status as never,
+      to: "closed",
+      actor: { kind: "system", userId: USER },
+      cause,
+    });
+    await endChild(childId, "closed");
+    expect(
+      await evaluateWait({
+        waitId: wait!.id,
+        eventId: null,
+        cause,
+        why: "event",
+      })
+    ).toBe("fired");
+    expect((await stepRow(sessionId, "render")).status).toBe("done");
+    expect((await session(sessionId)).current_stage).toBe("publish");
+  });
+
+  it("a child that ended with no Wait (between the deploy and the backfill): the backfill binds one, judged at once, and the step settles (review of #2004)", async () => {
+    const { sessionId, entered } = await startParent(PARENT_ON_FAIL);
+    const childId = entered.stageRun!.childSessionId!;
+    // Started before the deploy: no Wait was bound for it.
+    await q(
+      `delete from waits where origin = 'stage_child' and subject_id = $1`,
+      [sessionId]
+    );
+    await moveChild(childId, "cancelled");
+    const counts = await database.backfillStageChildWaits(database.db);
+    const [wait] = await settleWaitsOf(sessionId);
+    expect(wait).toMatchObject({ state: "waiting" });
+    expect(counts.endedWaitIds).toContain(wait!.id);
+    expect(
+      await evaluateWait({ waitId: wait!.id, eventId: null, why: "birth" })
+    ).toBe("fired");
+    expect((await stepRow(sessionId, "render")).status).toBe("cancelled");
+    // Settled: a second backfill finds nothing still waited on.
+    expect(
+      (await database.backfillStageChildWaits(database.db)).endedWaitIds
+    ).not.toContain(wait!.id);
+  });
+});
+
 describe("the child closes", () => {
   it("delivered: the step's slot gets the child's output, the run resumes and moves on", async () => {
     const { sessionId, entered } = await startParent(PARENT);
     const childId = entered.stageRun!.childSessionId!;
     await endChild(childId, "closed");
-    expect(
-      stageChildReactor.match?.({
-        subjectType: "focus_session",
-        action: "closed",
-        subjectId: childId,
-      } as never)
-    ).toBe(true);
-
     const out = await settleStageChild(childId);
     expect(out).toMatchObject({
       status: "advanced",

@@ -29,13 +29,9 @@
  * likewise. Read-only.
  */
 
-import { and, db, eq, inArray, isNotNull, isNull } from "@synap/database";
-import {
-  agentConfigs,
-  agentPersonalities,
-  personalities,
-  users,
-} from "@synap/database/schema";
+import { and, db, inArray, isNotNull } from "@synap/database";
+import { agentConfigs } from "@synap/database/schema";
+import { readAgentRoles } from "./agent-roles.js";
 import type {
   RunnerPassedOver,
   RunnerRequiresState,
@@ -101,7 +97,8 @@ interface Candidate {
 
 /**
  * Roles (default personalities), personalities they can also be, and preset
- * keys of the roster's agents, read once.
+ * keys of the roster's agents, read once: the roles through THE roles read
+ * (`readAgentRoles`, one grouped query, shared with the roster).
  */
 async function loadRoles(agentIds: readonly string[]): Promise<{
   role: Map<string, string | null>;
@@ -110,28 +107,8 @@ async function loadRoles(agentIds: readonly string[]): Promise<{
 }> {
   if (agentIds.length === 0)
     return { role: new Map(), held: new Map(), presets: new Map() };
-  const [roleRows, heldRows, presetRows] = await Promise.all([
-    db
-      .select({ id: users.id, role: users.agentRole })
-      .from(users)
-      .where(inArray(users.id, [...agentIds])),
-    // What each can also be (0506): live personalities only.
-    db
-      .select({
-        userId: agentPersonalities.agentUserId,
-        slug: personalities.slug,
-      })
-      .from(agentPersonalities)
-      .innerJoin(
-        personalities,
-        eq(personalities.id, agentPersonalities.personalityId)
-      )
-      .where(
-        and(
-          inArray(agentPersonalities.agentUserId, [...agentIds]),
-          isNull(personalities.archivedAt)
-        )
-      ),
+  const [roles, presetRows] = await Promise.all([
+    readAgentRoles(agentIds),
     db
       .select({ userId: agentConfigs.userId, key: agentConfigs.presetKey })
       .from(agentConfigs)
@@ -149,17 +126,13 @@ async function loadRoles(agentIds: readonly string[]): Promise<{
     set.add(r.key);
     presets.set(r.userId, set);
   }
+  const role = new Map<string, string | null>();
   const held = new Map<string, Set<string>>();
-  for (const r of heldRows) {
-    const set = held.get(r.userId) ?? new Set<string>();
-    set.add(r.slug);
-    held.set(r.userId, set);
+  for (const [id, r] of roles) {
+    role.set(id, r.default);
+    if (r.also.length) held.set(id, new Set(r.also));
   }
-  return {
-    role: new Map(roleRows.map((r) => [r.id, r.role ?? null])),
-    held,
-    presets,
-  };
+  return { role, held, presets };
 }
 
 function needsRoster(choices: readonly PlaybookRunnerRef[]): boolean {

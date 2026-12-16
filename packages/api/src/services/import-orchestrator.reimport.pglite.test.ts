@@ -34,6 +34,34 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   bulk: vi.fn(),
+  // The AI path's model call: one note, nothing drawn out of it.
+  structure: vi.fn(
+    async (): Promise<{
+      entities: Array<{
+        tempId: string;
+        profileSlug: string;
+        title: string;
+        confidence: number;
+      }>;
+      relations: Array<{
+        sourceTempId: string;
+        targetTempId: string;
+        relationType: string;
+      }>;
+    }> => ({ entities: [], relations: [] })
+  ),
+  // The AI path's client resolution: a test makes it fail once.
+  resolveIS: vi.fn(),
+}));
+
+// The vault import's pod reads (projects, held view keys): none here.
+vi.mock("./import/vault-structure-context.js", () => ({
+  readProjectsForModel: async () => [],
+  readVaultStructureContext: async () => ({
+    existingProjects: [],
+    heldViewKeys: new Set<string>(),
+    withheld: { projects: null, views: null },
+  }),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -108,9 +136,10 @@ vi.mock("@synap/events", () => ({
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("../utils/intelligence-routing.js", () => ({
-  resolveIntelligenceService: vi.fn(async () => ({
-    client: { analyzeBulkMapping: h.bulk },
-  })),
+  resolveIntelligenceService: (...args: unknown[]) => h.resolveIS(...args),
+}));
+h.resolveIS.mockImplementation(async () => ({
+  client: { analyzeBulkMapping: h.bulk, structure: h.structure },
 }));
 vi.mock("./import/session.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -426,5 +455,157 @@ describe("a folder imported again", () => {
       deletedInPod: 1,
       missing: 0,
     });
+  }, 120_000);
+});
+
+describe("a folder imported again on the AI path (the vault default, founder 14 Dec 2026)", () => {
+  const AI_ROOT = "vault-ai";
+  const large = (items: Array<{ path: string; content: string }>) =>
+    new ImportOrchestrator(ctx()).analyzeLarge({
+      source: "markdown",
+      items,
+      sourceRootId: AI_ROOT,
+      aiStructure: true,
+    }) as Promise<Analyzed>;
+
+  it("a changed file updates its note (it used to be listed, never applied)", async () => {
+    const first = await large([
+      { path: "ai/x.md", content: "Xray v1" },
+      { path: "ai/y.md", content: "Yankee v1" },
+    ]);
+    expect(first.reimport).toMatchObject({ files: 2, new: 2 });
+    await apply(first.proposalId!);
+    const x = await byTitle("x");
+
+    const second = await large([
+      { path: "ai/x.md", content: "Xray v2" },
+      { path: "ai/y.md", content: "Yankee v1" },
+    ]);
+    expect(second.reimport).toMatchObject({
+      changed: 1,
+      updated: 1,
+      unchanged: 1,
+      new: 0,
+    });
+    expect(
+      second.reimport!.rows.changed.find((r) => r.path === "ai/x.md")
+    ).toMatchObject({ applied: true });
+    await apply(second.proposalId!);
+    const x2 = await byTitle("x");
+    expect(x2.id).toBe(x.id);
+    expect(x2.properties.content).toBe("Xray v2");
+
+    // The same files again: nothing to file.
+    const third = await large([
+      { path: "ai/x.md", content: "Xray v2" },
+      { path: "ai/y.md", content: "Yankee v1" },
+    ]);
+    expect(third.proposalId).toBeNull();
+    expect(third.reimport).toMatchObject({ unchanged: 2, changed: 0 });
+  }, 120_000);
+
+  it("the same unread folder read twice by the AI files one proposal, not two", async () => {
+    // The model answers differently on every read (a new title each call).
+    let n = 0;
+    h.structure.mockImplementation(async () => ({
+      entities: [
+        {
+          tempId: "t1",
+          profileSlug: "note",
+          title: `Atom ${n++}`,
+          confidence: 1,
+        },
+      ],
+      relations: [],
+    }));
+    const files = [
+      { path: "dd/p.md", content: "Papa v1" },
+      { path: "dd/q.md", content: "Quebec v1" },
+    ];
+    const read = () =>
+      new ImportOrchestrator(ctx()).analyzeLarge({
+        source: "markdown",
+        items: files,
+        sourceRootId: "vault-ai-dedup",
+        aiStructure: true,
+      }) as Promise<Analyzed & { deduplicated?: boolean }>;
+    const first = await read();
+    const second = await read();
+    expect(first.proposalId).toBeTruthy();
+    expect(second.proposalId).toBe(first.proposalId);
+    expect(second.deduplicated).toBe(true);
+    h.structure.mockImplementation(async () => ({
+      entities: [],
+      relations: [],
+    }));
+  }, 120_000);
+
+  it("with no AI to read with, the run is read without it and says so", async () => {
+    h.resolveIS.mockRejectedValueOnce(new Error("no intelligence service"));
+    const run = (await new ImportOrchestrator(ctx()).analyzeLarge({
+      source: "markdown",
+      items: [{ path: "fb/z.md", content: "Zulu v1" }],
+      sourceRootId: "vault-fallback",
+      aiStructure: true,
+    })) as Analyzed & {
+      quality?: { findings?: Array<{ id: string }> };
+    };
+    expect(run.proposalId).toBeTruthy();
+    expect(run.quality?.findings?.map((f) => f.id)).toContain("ai-unavailable");
+  }, 120_000);
+
+  // The vault holds notes that share a name (two "IA.md" in two folders). The
+  // AI path filed no identity plan, so the approval met the same-name gate:
+  // live, proposal 59631338 stopped on its own second "IA" (finding 27dd4762)
+  // and re-import 9f87d016 would have stopped on the note an earlier run made
+  // from another file (finding a19f7e22).
+  const readTwins = (
+    root: string,
+    items: Array<{ path: string; content: string }>
+  ) =>
+    new ImportOrchestrator(ctx()).analyzeLarge({
+      source: "markdown",
+      items,
+      sourceRootId: root,
+      aiStructure: true,
+    }) as Promise<Analyzed & { proposalId: string | null }>;
+  const bodiesOf = async (title: string) =>
+    (await live())
+      .filter((n) => n.title === title)
+      .map((n) => n.properties.content)
+      .sort();
+
+  it("two files with the same name in one run make two notes", async () => {
+    const run = await readTwins("vault-twins-1", [
+      { path: "tw/one/IA.md", content: "First IA" },
+      { path: "tw/two/IA.md", content: "Second IA" },
+    ]);
+    await apply(run.proposalId!);
+    expect(await bodiesOf("IA")).toEqual(["First IA", "Second IA"]);
+  }, 120_000);
+
+  it("a new file named like another file's note of an earlier run is a note of its own", async () => {
+    const first = await readTwins("vault-twins-2", [
+      { path: "ib/one/IB.md", content: "Ib one" },
+    ]);
+    await apply(first.proposalId!);
+
+    const second = await readTwins("vault-twins-2", [
+      { path: "ib/one/IB.md", content: "Ib one" },
+      { path: "ib/two/IB.md", content: "Ib two" },
+    ]);
+    const data = (
+      await q<{ data: Record<string, unknown> }>(
+        `select data from proposals where id = $1`,
+        [second.proposalId]
+      )
+    ).rows[0]!.data;
+    expect(
+      Object.values(
+        (data.proposedIdentityResolutionByRef ?? {}) as Record<string, unknown>
+      )
+    ).toEqual([{ verb: "separate" }]);
+    await apply(second.proposalId!);
+    expect(await bodiesOf("IB")).toEqual(["Ib one", "Ib two"]);
   }, 120_000);
 });

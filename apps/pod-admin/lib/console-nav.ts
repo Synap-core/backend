@@ -718,11 +718,18 @@ export function navVisibleTo(item: NavItem, role: NavAudience): boolean {
  * pages). Its `pages` are table items, in order; an item that is a section's
  * landing is not listed again under it.
  *
- * Who sees a row is the table's audience, never a second rule: an admin sees
- * every section; a member sees a section whose landing they may open, or one
- * that sends them to their OWN self-service page (`member`), and only the
- * pages they may open. Opening a page to members is a decision about its
- * server reads (route-policy `MEMBER_CONSOLE_PATHS`), never a nav edit.
+ * Who sees a row is decided twice (founder, 15 Dec 2026). The console the
+ * viewer is SHOWN picks the sections: the admin console has every one; the
+ * member console leaves out those marked `memberMenu: false`. What the
+ * viewer may OPEN (the route policy's gate, mirrored by each item's
+ * `audience` and pinned both ways by the console-nav tripwire) picks the
+ * pages: no dead doors. So a pod owner who keeps operations off (shown the
+ * member console, the admin gate kept) sees those sections whole; a plain
+ * member sees a section whose landing they may open, or one that sends them
+ * to their OWN self-service page (`memberHref`), with only the pages they
+ * may open, and a section with none of those is omitted. Opening a page to
+ * members is a decision about its server reads (route-policy
+ * `MEMBER_CONSOLE_PATHS`), never a nav edit.
  */
 export interface NavSection {
   id: string;
@@ -745,6 +752,15 @@ export interface NavSection {
    * caller), e.g. Devices → `/my-devices`.
    */
   memberHref?: string;
+  /**
+   * `false`: never a row of the MEMBER console, whoever is shown it and
+   * whatever they may open (founder, 15 Dec 2026, managed pods). The member
+   * console is Home, Requests, Your work, the full Your pod and Team groups,
+   * and Your network's Apps and Devices; Sources, AI providers and Running
+   * the pod (Marketplace included) belong to whoever runs the pod. Their
+   * pages stay open by link to whoever the route policy lets in.
+   */
+  memberMenu?: false;
   pages: readonly NavId[];
   /**
    * A URL that used to be this section's own page, or the page of a section
@@ -933,6 +949,7 @@ export const NAV_GROUPS = [
         icon: "Plug",
         href: "/sources",
         landing: "sources",
+        memberMenu: false,
         pages: [],
       },
       {
@@ -941,6 +958,7 @@ export const NAV_GROUPS = [
         icon: "Sparkles",
         href: "/intelligence",
         landing: "intelligence",
+        memberMenu: false,
         pages: [],
       },
     ],
@@ -955,6 +973,7 @@ export const NAV_GROUPS = [
         icon: "Store",
         href: "/marketplace",
         landing: "marketplace",
+        memberMenu: false,
         pages: [],
       },
       {
@@ -965,6 +984,7 @@ export const NAV_GROUPS = [
         label: "Status",
         icon: "Activity",
         href: "/status",
+        memberMenu: false,
         pages: ["health", "storage", "errors"],
         // The Pod section's own page.
         legacy: [{ source: "/pod" }],
@@ -976,6 +996,7 @@ export const NAV_GROUPS = [
         label: "Safety",
         icon: "ShieldCheck",
         href: "/safety",
+        memberMenu: false,
         pages: ["security", "keys", "backups", "audit"],
       },
       {
@@ -984,6 +1005,7 @@ export const NAV_GROUPS = [
         icon: "RefreshCw",
         href: "/updates",
         landing: "updates",
+        memberMenu: false,
         pages: [],
       },
     ],
@@ -1017,17 +1039,24 @@ export interface NavGroupView {
   sections: readonly NavSectionView[];
 }
 
-/** The section a viewer sees, or null when its row is not for them. */
+/**
+ * The section a viewer sees, or null when its row is not for them. `role` is
+ * the console they are shown; `opens` is what the route policy lets them
+ * open (`useConsoleGate`), the same as `role` except for a pod owner who
+ * keeps operations off: shown the member console, the admin gate kept.
+ */
 export function sectionFor(
   section: NavSection,
-  role: NavAudience
+  role: NavAudience,
+  opens: NavAudience = role
 ): NavSectionView | null {
+  if (role === "member" && section.memberMenu === false) return null;
   const pages = section.pages
     .map((id) => navItem(id))
-    .filter((i) => navVisibleTo(i, role));
-  if (role === "admin") return { section, href: section.href, pages };
+    .filter((i) => navVisibleTo(i, opens));
+  if (opens === "admin") return { section, href: section.href, pages };
   const landing = section.landing ? navItem(section.landing) : null;
-  if (landing && navVisibleTo(landing, role)) {
+  if (landing && navVisibleTo(landing, opens)) {
     return { section, href: section.href, pages };
   }
   if (section.memberHref) return { section, href: section.memberHref, pages };
@@ -1038,13 +1067,19 @@ export function sectionFor(
     : null;
 }
 
-/** The groups a viewer sees, empty groups dropped. */
-export function navFor(role: NavAudience): NavGroupView[] {
+/**
+ * The groups a viewer sees, empty groups dropped: `role` is the console they
+ * are shown, `opens` what they may open (see `sectionFor`).
+ */
+export function navFor(
+  role: NavAudience,
+  opens: NavAudience = role
+): NavGroupView[] {
   return NAV_GROUPS.map((g) => ({
     id: g.id,
     label: g.label,
     sections: (g.sections as readonly NavSection[])
-      .map((s) => sectionFor(s, role))
+      .map((s) => sectionFor(s, role, opens))
       .filter((s): s is NavSectionView => s !== null),
   })).filter((g) => g.sections.length > 0);
 }

@@ -78,7 +78,14 @@ const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 function call(
   path: string,
   body: unknown,
-  who: { userId: string; agentUserId?: string; keyType?: string }
+  who: {
+    userId: string;
+    agentUserId?: string;
+    keyType?: string;
+    keyHubId?: string;
+    /** Who holds the key (`keyPrincipal.kind`); the auth door always sets it for a key. */
+    holder?: "human" | "agent" | "machine" | "app" | "service";
+  }
 ) {
   const app: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
   app.use("*", async (c, next) => {
@@ -86,6 +93,13 @@ function call(
     c.set("scopes", ["hub-protocol.read", "hub-protocol.write"]);
     if (who.agentUserId) c.set("agentUserId", who.agentUserId);
     if (who.keyType) c.set("keyType", who.keyType as never);
+    if (who.keyHubId) c.set("keyHubId", who.keyHubId);
+    if (who.holder)
+      c.set("keyPrincipal", {
+        id: who.agentUserId ?? who.userId,
+        kind: who.holder,
+        hostUserId: null,
+      });
     await next();
   });
   registerProjectsRoutes(app);
@@ -158,11 +172,54 @@ describe("S3 — an agent caller cannot purge a workspace or a project", () => {
   const PURGE_REFUSAL =
     "Purging needs a human session or a personal access token (--api-key <PAT>)";
   const AGENTS = [
-    ["the owner's agent key", { userId: OWNER, agentUserId: OWNER_AGENT }],
+    [
+      "the owner's agent key",
+      {
+        userId: OWNER,
+        agentUserId: OWNER_AGENT,
+        keyType: "hub_inbound",
+        holder: "agent",
+      },
+    ],
     ["the IS internal key", { userId: OWNER, keyType: "is_internal" }],
     // A pod app's person token resolves AS the owner with no agent and reads
     // no grant here: a site the owner connected never purges (2026-11-17).
-    ["a pod app's person token", { userId: OWNER, keyType: "app_person" }],
+    [
+      "a pod app's person token",
+      { userId: OWNER, keyType: "app_person", holder: "human" },
+    ],
+    // Finding c26c9a96 (2026-12-15): every other key that resolves AS the
+    // owner with no agent passed this door until it asked who holds the key.
+    [
+      "a service key the owner minted",
+      { userId: OWNER, keyType: "service", holder: "human" },
+    ],
+    [
+      "a pod-admin system key",
+      { userId: OWNER, keyType: "system", holder: "human" },
+    ],
+    [
+      "an external-service hub key (no integration)",
+      { userId: OWNER, keyType: "hub_inbound", holder: "human" },
+    ],
+    [
+      "an integration key handed to another app",
+      {
+        userId: OWNER,
+        keyType: "hub_inbound",
+        keyHubId: "integration:custom",
+        holder: "human",
+      },
+    ],
+    [
+      "an app's own key (a user_pat its agent holds)",
+      {
+        userId: OWNER,
+        agentUserId: OWNER_AGENT,
+        keyType: "user_pat",
+        holder: "app",
+      },
+    ],
   ] as const;
 
   it.each(AGENTS)(
@@ -198,19 +255,33 @@ describe("S3 — an agent caller cannot purge a workspace or a project", () => {
     }
   );
 
-  it("CONTROL — the owner's personal access token passes the refusal at both doors", async () => {
-    const pat = { userId: OWNER, keyType: "user_pat" };
-    const p = await seedProject(OWNER);
-    const res = await call(`/projects/${p.id}/purge`, { confirm: p.name }, pat);
-    expect(res.status).toBe(200);
-    expect(await projectExists(p.id)).toBe(false);
-    // The workspace door: past the refusal, stopped by the confirm (kept).
-    const ws = await call(`/workspaces/${WS}/purge`, { confirm: "nope" }, pat);
-    expect(ws.status).toBe(400);
-    expect(((await ws.json()) as { error: string }).error).toMatch(
-      /confirm does not match/
-    );
-  });
+  it.each([
+    ["personal access token", { keyType: "user_pat" }],
+    ["own CLI key", { keyType: "hub_inbound", keyHubId: "integration:cli" }],
+  ] as const)(
+    "CONTROL — the owner's %s passes the refusal at both doors",
+    async (_l, key) => {
+      const pat = { userId: OWNER, holder: "human" as const, ...key };
+      const p = await seedProject(OWNER);
+      const res = await call(
+        `/projects/${p.id}/purge`,
+        { confirm: p.name },
+        pat
+      );
+      expect(res.status).toBe(200);
+      expect(await projectExists(p.id)).toBe(false);
+      // The workspace door: past the refusal, stopped by the confirm (kept).
+      const ws = await call(
+        `/workspaces/${WS}/purge`,
+        { confirm: "nope" },
+        pat
+      );
+      expect(ws.status).toBe(400);
+      expect(((await ws.json()) as { error: string }).error).toMatch(
+        /confirm does not match/
+      );
+    }
+  );
 
   it("CONTROL — the owner's own human credential reaches the purge (200)", async () => {
     const p = await seedProject(OWNER);

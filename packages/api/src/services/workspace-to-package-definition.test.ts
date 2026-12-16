@@ -42,9 +42,9 @@ vi.mock("./surfaces/scope-home.js", () => ({
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
-  // The ONE template-state reader is pure — the real one reads `_meta`.
-  const { readTemplateState } =
-    await importOriginal<typeof import("@synap/database")>();
+  // The real module (its pure template-state reader `readTemplateState` reads
+  // `_meta`); only the names this suite fakes are overridden.
+  const actual = await importOriginal<typeof import("@synap/database")>();
   const chainFor = () => {
     let tbl: unknown;
     const chain = {
@@ -57,7 +57,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     return chain;
   };
   return {
-    readTemplateState,
+    ...actual,
     getDb: async () => ({
       query: {
         workspaces: { findFirst: async () => workspaceRow.ref.current },

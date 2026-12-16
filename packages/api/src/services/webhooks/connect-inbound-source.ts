@@ -321,8 +321,10 @@ async function gateHostReads(
 ): Promise<{ ok: true } | Refusal> {
   const { verbDeclaresReadOnly } =
     await import("../capabilities/execute-capability.js");
+  const { readCallSendsBody } =
+    await import("../capabilities/capability-drift.js");
   for (const verb of adapter.filingReads) {
-    const { skill } = verbs.get(verb)!;
+    const { skill, spec } = verbs.get(verb)!;
     const decision = await gateCapabilityExecution({
       capabilityKind: "skill",
       capabilityId: skill.id,
@@ -336,7 +338,10 @@ async function gateHostReads(
       agentUserId: caller.agentUserId,
       workspaceId: caller.workspaceId,
       sessionId: caller.sessionId ?? null,
-      readOnly: verbDeclaresReadOnly(skill),
+      // A read that POSTs a body it wrote is outward (H1): not a read here.
+      readOnly:
+        verbDeclaresReadOnly(skill) &&
+        !readCallSendsBody({ kind: "declarative", providerSpec: spec }),
       issuer: "inbound_source.connect",
     });
     if (decision.decision === "run") continue;

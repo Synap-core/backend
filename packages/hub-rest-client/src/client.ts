@@ -15,7 +15,7 @@
  * ```
  */
 
-import { HubApiError } from "./errors.js";
+import { HubApiError, HubOutcomeUnknownError } from "./errors.js";
 
 /**
  * Retry backoff tuning for `fetchWithRetry`.
@@ -34,6 +34,40 @@ const MAX_RETRY_AFTER_MS = 30_000;
  * potentially harmful, if a caching layer ever keyed on it) for a read.
  */
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+/**
+ * Network error codes that mean the request never left this machine (no
+ * connection was made), so re-sending a write cannot duplicate it. Anything
+ * else (a timeout, a reset, a torn response) may have reached the pod.
+ */
+const FAILED_BEFORE_SEND_CODES = new Set([
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
+
+/** True when `err` (or a cause in its chain) says no connection was made. */
+function failedBeforeSend(err: unknown): boolean {
+  let cur: unknown = err;
+  for (let depth = 0; cur && depth < 5; depth++) {
+    const code = (cur as { code?: unknown }).code;
+    if (typeof code === "string" && FAILED_BEFORE_SEND_CODES.has(code)) {
+      return true;
+    }
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+/**
+ * Statuses that say nothing about whether a write landed: the pod's request
+ * timeout answers 503 after its handler wrote, and an edge answers 502/504/408
+ * while the pod keeps working.
+ */
+const OUTCOME_UNKNOWN_STATUSES = new Set([408, 502, 503, 504]);
 
 /**
  * Combine a caller's `AbortSignal` with this attempt's timeout signal.
@@ -460,10 +494,18 @@ export class HubRestClient {
    * the IS's `ISHubClient` (which reuses the protected entry points rather than
    * re-implementing fetch).
    *
-   * Mutating methods (POST/PUT/PATCH/DELETE) carry an `Idempotency-Key` header
-   * so a write the pod already committed — but whose response this client
-   * never saw (network drop, timeout) — is not silently re-applied by a
-   * retry. The key is generated ONCE per logical call, here, before the
+   * A WRITE (POST/PUT/PATCH/DELETE) is re-sent only when it cannot have
+   * reached the pod: a connection that was never made
+   * (`FAILED_BEFORE_SEND_CODES`) or a 429 (the rate limiter refuses before any
+   * handler runs). After a timeout, a reset or a 408/502/503/504 it throws
+   * `HubOutcomeUnknownError` instead, and another 5xx is returned to the
+   * caller as terminal: the pod's idempotency cache is per process and keeps a
+   * response only once the first request has finished, so re-sending a write
+   * still running there ran it twice (findings 3cbfd0fa, 26aa479c). Reads keep
+   * the full retry policy.
+   *
+   * Mutating methods carry an `Idempotency-Key` header so a caller (or a pod
+   * with durable write receipts) can recognize a replay. The key is generated ONCE per logical call, here, before the
    * attempt loop: every retry of THIS request reuses it (so the server's
    * idempotency cache recognizes the replay as the same request), while the
    * next call to `request()` gets a fresh one (so two distinct writes are
@@ -497,6 +539,17 @@ export class HubRestClient {
       headers["Idempotency-Key"] = newIdempotencyKey();
     }
 
+    const isWrite = MUTATING_METHODS.has(method.toUpperCase());
+    const outcomeUnknown = (statusCode?: number, cause?: unknown) =>
+      new HubOutcomeUnknownError({
+        method: method.toUpperCase(),
+        path,
+        idempotencyKey:
+          headers["Idempotency-Key"] ?? headers["idempotency-key"],
+        statusCode,
+        cause,
+      });
+
     let lastError: unknown;
     let retryAfterMs: number | null = null;
     for (let attempt = 0; attempt < this.maxAttempts; attempt++) {
@@ -515,6 +568,13 @@ export class HubRestClient {
           signal: combined,
         });
         if (!isRetryableStatus(res.status)) return res; // ok or terminal 4xx — caller decides
+        if (isWrite && res.status !== 429) {
+          // The write reached the pod: never re-send it from here.
+          if (OUTCOME_UNKNOWN_STATUSES.has(res.status)) {
+            throw outcomeUnknown(res.status);
+          }
+          return res; // another 5xx: terminal, the caller reads its body
+        }
         if (res.status === 429 || res.status === 503) {
           const honored = parseRetryAfterMs(res.headers.get("retry-after"));
           if (honored !== null && honored > MAX_RETRY_AFTER_MS) {
@@ -531,7 +591,11 @@ export class HubRestClient {
       } catch (err) {
         if (signal?.aborted) throw err; // caller asked to abort — honor it
         if (err instanceof HubApiError) throw err; // Retry-After too long — give up now
-        lastError = err; // network/abort-timeout — retry
+        if (err instanceof HubOutcomeUnknownError) throw err;
+        if (isWrite && !failedBeforeSend(err)) {
+          throw outcomeUnknown(undefined, err);
+        }
+        lastError = err; // network/abort-timeout, or a write never sent — retry
       }
     }
     throw lastError;

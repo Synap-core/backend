@@ -3,20 +3,24 @@
  * session's Proposed changes, or a review set `/review?ids=`), as pure
  * functions so the rule and the run are tests.
  *
- *   • WHICH: only rows the shared sweep rule takes (`bulkEligibility`,
- *     `@synap-core/types/proposals`): ordinary, undoable, decidable by this
- *     viewer, not page-only, not sensitive. Every other row is listed apart
- *     with its reason and decided on its own page.
+ *   • WHICH: every row the shared rule takes (`bulkEligibility`,
+ *     `@synap-core/types/proposals`): everything the viewer may decide
+ *     (founder, 15 Dec 2026, decision d3bf0b7b: "I can approve really all in
+ *     one click"). Until then sensitive, high-risk, irreversible and
+ *     page-only rows were listed apart; now only a row that needs the
+ *     person's INPUT (a choice) is, with its door. An irreversible or
+ *     high-risk row wears a mark (`sweepMarkOf`, information only).
  *   • ORDER: structure first (`sessionApprovalOrder`: a space before its
  *     kinds, a kind before its fields).
  *   • BINDING: each id carries the revision the page rendered
  *     (`expectedRevisions`), so a request changed since is refused, not
- *     approved unseen.
- *   • RUN: through `proposals.batchApprove`, never `approveSession` (whose
- *     `actingOnItsPage` lets an acting item through from a heading). Each item
- *     settles on its own: a refused item never stops the others (founder
- *     default, 4 Dec 2026). A later item that needed a refused one is refused
- *     by the pod in turn, and named.
+ *     approved unseen; an item that acts on its own passes the pod only so.
+ *   • PROOF: a sensitive item is proved up front (`upFrontIds`, W3): the pod
+ *     still asks its proof of presence, per item.
+ *   • RUN: through `proposals.batchApprove`. Each item settles on its own: a
+ *     refused item never stops the others (founder default, 4 Dec 2026). A
+ *     later item that needed a refused one is refused by the pod in turn, and
+ *     named.
  *
  * Every floor still runs on the pod, per item: this only decides what the
  * page offers and sends.
@@ -25,7 +29,7 @@
 import {
   PROPOSAL_BATCH_MAX,
   bulkEligibility,
-  proposalNeedsItsPage,
+  proposalNeedsInput,
   sessionApprovalOrder,
   type BulkEligibility,
   type BulkHoldReason,
@@ -49,21 +53,24 @@ export interface SweepRow {
   revertable?: boolean;
 }
 
-export function sweepEligibility(
-  row: SweepRow,
-  sensitivity: PresenceSensitivityChoice | null
-): BulkEligibility {
+export function sweepEligibility(row: SweepRow): BulkEligibility {
   return bulkEligibility({
     proposalId: row.id,
     count: 1,
     revisionKnown: Array.isArray(row.revisionHistory),
     undecidable: row.viewerCanReview !== true,
-    pageOnly: proposalNeedsItsPage(row),
-    sensitive: needsPresence(row, sensitivity),
-    highRisk:
-      isRemoval(row) || row.class === "access" || row.class === "governance",
-    irreversible: row.revertable === false,
+    needsInput: proposalNeedsInput(row),
   });
+}
+
+/** What a swept row is marked with, for the reader only: it is still taken. */
+export type SweepMark = "irreversible" | "high_risk";
+
+export function sweepMarkOf(row: SweepRow): SweepMark | null {
+  if (row.revertable === false) return "irreversible";
+  if (isRemoval(row) || row.class === "access" || row.class === "governance")
+    return "high_risk";
+  return null;
 }
 
 export interface SweepPlan<R extends SweepRow> {
@@ -71,7 +78,9 @@ export interface SweepPlan<R extends SweepRow> {
   sweep: R[];
   /** Each id's rendered revision (`revisionHistory.length`). */
   expectedRevisions: Record<string, number>;
-  /** Decided one by one, each with why. */
+  /** Swept ids the pod asks a proof of presence for, proved up front. */
+  upFrontIds: string[];
+  /** Not taken, each with why (mostly: it needs the person's input). */
   apart: Array<{ row: R; reason: BulkHoldReason }>;
 }
 
@@ -82,15 +91,22 @@ export function sweepPlan<R extends SweepRow>(
   const swept: R[] = [];
   const apart: SweepPlan<R>["apart"] = [];
   for (const row of rows) {
-    const e = sweepEligibility(row, sensitivity);
-    if (e.selectable && e.sweep) swept.push(row);
+    const e = sweepEligibility(row);
+    if (e.selectable) swept.push(row);
     else apart.push({ row, reason: e.reason });
   }
   const expectedRevisions: Record<string, number> = {};
   for (const row of swept) {
     expectedRevisions[row.id] = (row.revisionHistory as unknown[]).length;
   }
-  return { sweep: sessionApprovalOrder(swept), expectedRevisions, apart };
+  return {
+    sweep: sessionApprovalOrder(swept),
+    expectedRevisions,
+    upFrontIds: swept
+      .filter((row) => needsPresence(row, sensitivity))
+      .map((row) => row.id),
+    apart,
+  };
 }
 
 export interface SweepItemResult {
@@ -105,10 +121,12 @@ export interface SweepItemResult {
  * approved (the caller's `onError` says why) and the run goes on.
  */
 export async function runSweep(
-  plan: Pick<SweepPlan<SweepRow>, "sweep" | "expectedRevisions">,
+  plan: Pick<SweepPlan<SweepRow>, "sweep" | "expectedRevisions"> &
+    Partial<Pick<SweepPlan<SweepRow>, "upFrontIds">>,
   send: (input: {
     proposalIds: string[];
     expectedRevisions: Record<string, number>;
+    upFrontIds?: string[];
   }) => Promise<{ results: SweepItemResult[] }>
 ): Promise<SweepItemResult[]> {
   const ids = plan.sweep.map((r) => r.id);
@@ -119,7 +137,15 @@ export async function runSweep(
       chunk.map((id) => [id, plan.expectedRevisions[id]!])
     );
     try {
-      const res = await send({ proposalIds: chunk, expectedRevisions });
+      const inChunk = new Set(chunk);
+      const upFrontIds = (plan.upFrontIds ?? []).filter((id) =>
+        inChunk.has(id)
+      );
+      const res = await send({
+        proposalIds: chunk,
+        expectedRevisions,
+        ...(upFrontIds.length > 0 ? { upFrontIds } : {}),
+      });
       const byId = new Map(res.results.map((r) => [r.proposalId, r]));
       for (const id of chunk) {
         out.push(byId.get(id) ?? { proposalId: id, success: false });

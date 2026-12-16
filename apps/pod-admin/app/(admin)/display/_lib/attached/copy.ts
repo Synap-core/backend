@@ -12,7 +12,6 @@ import {
 
 export const en = {
   "filter.slot": "Slot",
-  "filter.space": "Space",
   "slot.detail": "Detail",
   "slot.card": "Card",
   explain:
@@ -38,7 +37,6 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   "filter.slot": "Emplacement",
-  "filter.space": "Espace",
   "slot.detail": "Détail",
   "slot.card": "Carte",
   explain:

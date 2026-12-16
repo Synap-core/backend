@@ -13,11 +13,14 @@
  *                      What the clipboard did is said in Share's live region
  *                      ("Link copied"), and a refusal is also a line in the
  *                      popover: a button's text change alone may go unheard.
+ *   Public copy        a document only: a frozen copy anyone with the link
+ *                      can read, published, updated and stopped here
+ *                      (`public-section.tsx`).
  *   Download a copy    a document only: PDF, Markdown (.md), Print
  *                      (`../export/download-section.tsx`).
  *
- * People by email and a public link are later slices (they need new doors);
- * nothing here promises them. What the share is NEVER becomes a second
+ * People by email, and who a record is shared with, are later slices (a link
+ * guest needs an account today); nothing here promises them. What the share is NEVER becomes a second
  * status chip (one chip per header): the button's own text says the one
  * thing it carries, "Making the PDF…" while a PDF is being made.
  *
@@ -49,6 +52,11 @@ import {
   useDocumentDownload,
   type DocumentDownload,
 } from "../export/download-section";
+import {
+  PublicSection,
+  usePublicCopy,
+  type PublicCopy,
+} from "./public-section";
 
 /**
  * The address "Copy link" puts on the clipboard: `path` (an object's own
@@ -75,6 +83,8 @@ export function currentShareLink(path: string | null | undefined): string {
 /** A page's Share state: its copy of the document, and what was last said. */
 export interface ShareState {
   download: DocumentDownload | null;
+  /** The document's public copy (a document only). */
+  publicCopy: PublicCopy | null;
   /** What Share last did, for its live region. */
   said: string;
   /** The clipboard refused the link: the popover says so. */
@@ -83,13 +93,17 @@ export interface ShareState {
 }
 
 /** What Copy link did: said once, and a refusal kept as a line. */
-function useLinkShare(): Omit<ShareState, "download"> {
+function useLinkShare(): Omit<ShareState, "download" | "publicCopy"> & {
+  /** Say something in Share's live region (the Public copy section's acts). */
+  say: (words: string) => void;
+} {
   const t = exportT();
   const [said, setSaid] = useState("");
   const [copyFailed, setCopyFailed] = useState(false);
   return {
     said,
     copyFailed,
+    say: setSaid,
     onCopyResult: (ok) => {
       setCopyFailed(!ok);
       setSaid(t(ok ? "share.link.copied" : "share.link.copyFailed"));
@@ -108,11 +122,12 @@ function DocumentShare({
 }) {
   const download = useDocumentDownload(documentId);
   const link = useLinkShare();
-  return children({ ...link, download });
+  const publicCopy = usePublicCopy(documentId, link.say);
+  return children({ ...link, download, publicCopy });
 }
 
 function LinkShare({ children }: { children: ShareChildren }) {
-  return children({ ...useLinkShare(), download: null });
+  return children({ ...useLinkShare(), download: null, publicCopy: null });
 }
 
 /**
@@ -173,7 +188,9 @@ export function ShareMenuView({
       <Popover
         placement="bottom-end"
         onOpenChange={(open) => {
-          if (open) download?.onOpen();
+          if (!open) return;
+          download?.onOpen();
+          share.publicCopy?.onOpen();
         }}
       >
         <PopoverTrigger>
@@ -232,6 +249,11 @@ export function ShareMenuView({
                 </p>
               )}
             </section>
+            {share.publicCopy && (
+              <div className="border-t border-foreground/[0.06] pt-4">
+                <PublicSection copy={share.publicCopy} />
+              </div>
+            )}
             {download && (
               <div className="border-t border-foreground/[0.06] pt-4">
                 <DownloadSection

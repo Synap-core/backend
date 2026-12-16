@@ -42,7 +42,7 @@ describe("view filter operator labels (vocabulary door)", () => {
   });
 
   it("an unknown operator humanizes, never leaks", () => {
-    expect(resolveFilterOperatorLabel("starts_with")).toBe("Starts with");
+    expect(resolveFilterOperatorLabel("ends_with")).toBe("Ends with");
     expect(resolveFilterOperatorLabel(null)).toBe("");
   });
 });

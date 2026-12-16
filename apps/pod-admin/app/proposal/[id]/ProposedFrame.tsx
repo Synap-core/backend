@@ -15,7 +15,7 @@
  * The rules are in `document-layer-model.ts`; this only draws them.
  */
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@heroui/react";
 import { ArrowRight, Check, Pencil, Plus, Trash2, X } from "lucide-react";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
@@ -38,6 +38,7 @@ import { trpc } from "../../../lib/trpc";
 import { navHref } from "../../../lib/console-nav";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import { proposalPageT } from "./copy";
+import { Dot } from "../../_lib/object/proposed/change-line";
 import {
   undoNeedsConfirm,
   type FrameState,
@@ -108,15 +109,6 @@ export function ProposedFrame({
   );
 }
 
-/** The quiet dot between the line's parts. */
-function Dot() {
-  return (
-    <span aria-hidden className="text-foreground/40">
-      ·
-    </span>
-  );
-}
-
 /**
  * The request's own page, as a details page (`?details=1`): the full
  * request, never the object it opens on. The door a decided request's line
@@ -132,6 +124,7 @@ export function DecidedLine({
   decidedAt,
   open,
   details = null,
+  takeFocus = false,
   onUndone,
 }: {
   view: DecidedLineView;
@@ -146,16 +139,31 @@ export function DecidedLine({
    * said by this line alone.
    */
   details?: string | null;
+  /**
+   * Decided here, the line takes the keyboard focus the pressed button had
+   * (it unmounted): its Undo, else the line itself (review 0d30741a).
+   */
+  takeFocus?: boolean;
   /** The pod answered the Undo: the host reads the request again. */
   onUndone: () => void;
 }) {
   const locale = useConsoleLocale();
+  const lineRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!takeFocus) return;
+    const line = lineRef.current;
+    if (!line) return;
+    const undo = line.querySelector<HTMLElement>('[data-verb="undo"]');
+    (undo ?? line).focus();
+  }, [takeFocus]);
   const Mark = view.mark === "approved" ? Check : X;
   const when = decidedAt
     ? formatRelative(decidedAt, Date.now(), { locale })
     : "";
   return (
     <div
+      ref={lineRef}
+      tabIndex={takeFocus ? -1 : undefined}
       data-decided-line={view.mark}
       aria-live="polite"
       className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-foreground/80"

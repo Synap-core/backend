@@ -4,16 +4,19 @@
  * Reachability, not shape. Nothing here hand-builds a notification input: the
  * escalation is produced by calling `recordSessionEvaluation` until the
  * automatic attempts are exhausted, and the close notification by calling
- * `completeFocusSession` and then handing the emitted `focus_session.closed`
- * payload to the reactor's own handler. The rows are read back out of PGlite.
+ * `completeFocusSession` and then running the REAL reactions job on the
+ * close move it recorded (the built-in rule
+ * `builtin:ended-with-criteria-unmet-told`, its `notify` effect and the
+ * notice builder, R5d). The rows are read back out of PGlite.
  * That is the seam the defect lived in: both events fired and NOTHING was
  * written, and every hand-built assertion downstream of the producer would have
  * passed anyway.
  *
  * Real: `recordSessionEvaluation`, `completeFocusSession`,
  * `NotificationService.create` (the one write door, with its real preference
- * lookup, dedupe gate and channel resolution), the criteria-unmet reactor's
- * handler, the `notifications` + `notification_preferences` tables.
+ * lookup, dedupe gate and channel resolution), the reactions job
+ * (`handleReactions`), the `notifications` + `notification_preferences`
+ * tables.
  * Stubbed, and why: the socket bridge and Expo (no transport in a unit test —
  * both are captured so the CHANNEL decisions can be asserted), `logEvent` /
  * `expireSessionEphemerals` / the list-door projections (same reasons as
@@ -68,8 +71,14 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
+  // The session facts are OWED and delivered by the outbox (durable-events
+  // E2, FULL): captured at the real door, in the shape their fan-out has.
+  const { captureOwedFacts } = await import("../../__tests__/owed-facts.js");
   return {
     ...actual,
+    ...captureOwedFacts(actual, (f) => {
+      h.emitted.push(f);
+    }),
     emitSideEffects: async (e: Record<string, unknown>) => {
       h.emitted.push(e);
     },
@@ -128,10 +137,13 @@ import {
 } from "../../services/focus-sessions/evaluations/record.js";
 import { completeFocusSession } from "../../services/focus-sessions/complete-session.js";
 import {
-  sessionCriteriaUnmetNotifyReactor,
   CRITERIA_UNMET_NOTIFICATION_TYPE,
   criteriaUnmetGroupKey,
-} from "../session-criteria-unmet-reactor.js";
+  registerCriteriaUnmetNotice,
+} from "../session-criteria-unmet-notice.js";
+import { handleReactions } from "@synap/jobs/workers/reactions.js";
+import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
+import { notifyReactionEffect } from "../../services/reactions/notify-effect.js";
 
 const USER = "user-1";
 const AGENT = "agent-1";
@@ -225,29 +237,37 @@ async function exhaust(sessionId: string, criterionKey: string) {
   return { last: last!, escalated: escalated.includes(criterionKey) };
 }
 
-/**
- * `ReactorDeps` carries only pg-boss, which this reactor never touches — there
- * is no queue in a unit test and the handler must not need one.
- */
-const NO_DEPS = { boss: null } as never;
-
-/** Close the session and hand the REAL emitted close payload to the reactor. */
-async function closeAndReact(
+/** Close the session through the real door; the close move it recorded. */
+async function close(
   sessionId: string,
   terminalStatus?: "closed" | "cancelled" | "failed"
-) {
+): Promise<string> {
   await completeFocusSession({
     sessionId,
     userId: USER,
     ...(terminalStatus ? { terminalStatus } : {}),
   });
-  const close = h.emitted.find((e) => e.action === "closed");
-  expect(
-    close,
-    "the close door must have emitted focus_session.closed"
-  ).toBeTruthy();
-  await sessionCriteriaUnmetNotifyReactor.handler(close as never, NO_DEPS);
-  return close!;
+  const [move] = (
+    await q<{ id: string }>(
+      `select transition_id as id from lifecycle_transition_outbox
+        where transition->>'subjectType' = 'focus_session'
+          and transition->>'subjectId' = $1
+          and transition->>'category' in ('done', 'lost')`,
+      [sessionId]
+    )
+  ).rows;
+  expect(move, "the close door must have recorded its close move").toBeTruthy();
+  return move!.id;
+}
+
+/** Close the session, then run the reactions job on its close move. */
+async function closeAndReact(
+  sessionId: string,
+  terminalStatus?: "closed" | "cancelled" | "failed"
+): Promise<string> {
+  const transitionId = await close(sessionId, terminalStatus);
+  await handleReactions({ transitionId });
+  return transitionId;
 }
 
 describe("session attention notifications", () => {
@@ -267,8 +287,12 @@ describe("session attention notifications", () => {
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
-    // A question's slot write binds its Wait (A6): `waits` and `events`.
+    // A question's slot write binds its Wait (A6): `waits` and `events`
+    // (also the reactions log).
     await h.client!.exec(pgliteWaitsDdl());
+    // The rule's effect and its words, as apps/api registers them at boot.
+    registerReactionEffect(notifyReactionEffect);
+    registerCriteriaUnmetNotice();
     // The derived DDL carries no column defaults; the real table defaults
     // `status` to 'unread' (0000 baseline) — the dedupe reads OPEN rows only.
     await h.client!.exec(
@@ -491,53 +515,41 @@ describe("session attention notifications", () => {
     expect(h.pushes).toHaveLength(0);
   });
 
-  it("close: a REDELIVERED close event writes no second row and raises no second push", async () => {
+  it("close: a REDELIVERED close move writes no second row and raises no second push", async () => {
     const id = await seed();
     await exhaust(id, "typecheck");
     await q(`delete from notifications`);
     h.pushes.length = 0;
 
-    const close = await closeAndReact(id);
+    const transitionId = await closeAndReact(id);
     expect(await notifs(CRITERIA_UNMET_NOTIFICATION_TYPE)).toHaveLength(1);
     expect(h.pushes).toHaveLength(1);
 
     // pg-boss can deliver the same job twice. The one door suppresses it.
-    await sessionCriteriaUnmetNotifyReactor.handler(close as never, NO_DEPS);
+    await handleReactions({ transitionId });
     expect(await notifs(CRITERIA_UNMET_NOTIFICATION_TYPE)).toHaveLength(1);
     expect(h.pushes).toHaveLength(1);
   });
 
-  it("close: the reactor RE-DERIVES — a forged verdict on the payload changes nothing", async () => {
-    // The payload carries `verdict`. A reactor that trusted it could be made to
-    // ring a phone by a replayed or hand-crafted event.
+  it("close: the notice RE-DERIVES — a grade landing between the close and the rule is honoured", async () => {
+    // The rule runs after the close commits (its job). Nothing read off the
+    // move decides: the session's own rows do, as they stand when it runs.
     const id = await seed();
+    await exhaust(id, "typecheck");
+    await q(`delete from notifications`);
+    const transitionId = await close(id);
     for (const key of ["typecheck", "smoke"]) {
-      await recordSessionEvaluation({
+      // The person's own grade (an agent cannot grade as a human).
+      const graded = await recordSessionEvaluation({
         sessionId: id,
         userId: USER,
-        agentUserId: AGENT,
         criterionKey: key,
         verdict: "pass",
-        evaluatorKind: "evidence",
+        evaluatorKind: "human",
       });
+      expect(graded.status).toBe("recorded");
     }
-    const close = await closeAndReact(id);
-    expect(await notifs(CRITERIA_UNMET_NOTIFICATION_TYPE)).toHaveLength(0);
-
-    await sessionCriteriaUnmetNotifyReactor.handler(
-      {
-        ...(close as Record<string, unknown>),
-        data: {
-          ...((close as Record<string, unknown>).data as Record<
-            string,
-            unknown
-          >),
-          verdict: { requiredUnmet: 99, state: "failing" },
-        },
-      } as never,
-      NO_DEPS
-    );
-
+    await handleReactions({ transitionId });
     expect(await notifs(CRITERIA_UNMET_NOTIFICATION_TYPE)).toHaveLength(0);
   });
 });

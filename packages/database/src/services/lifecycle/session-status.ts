@@ -366,8 +366,10 @@ export async function writeSessionPatch(
 ): Promise<FocusSession[]> {
   // A wholesale roster replace (`agentIds`), in ONE transaction over the row
   // locked first: the agents it BRINGS are marked handed in the same UPDATE
-  // (`handedAt`; one it already held keeps its time), and the agents it
-  // DROPS are handed off, their worker runs fenced (0510).
+  // (`handedAt`; one it already held keeps its time; a replace names no
+  // role, so they wear none: `handedRole`), and the agents it DROPS are
+  // handed off, their role cleared in that UPDATE and their worker runs
+  // fenced (0510).
   const next = input.set.agentIds;
   // No roster in the patch (or an expression: never read as a list).
   if (next === undefined || (next !== null && !Array.isArray(next)))
@@ -385,10 +387,12 @@ export async function writeSessionPatch(
     const rows = await writeSessionPatchRow(tx, {
       ...input,
       set:
-        added.length > 0
+        added.length > 0 || dropped.length > 0
           ? {
               ...input.set,
-              metadata: markHandedAtSql(added, input.set.metadata),
+              metadata: markHandedAtSql(added, input.set.metadata, {
+                unhanded: dropped,
+              }),
             }
           : input.set,
     });

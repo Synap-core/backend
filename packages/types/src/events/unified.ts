@@ -23,9 +23,10 @@ export const SUBJECT_TYPES = [
   "workspace",
   "view",
   "relation",
-  // A `links` edge written through the governed link door
-  // (`services/links/dependency-links.ts`): `link.create.completed` /
-  // `link.delete.completed`, data `{ linkType, fromType, fromId, toType, toId }`.
+  // A `links` edge written through THE link door
+  // (`services/links/links-service.ts`): `link.create.completed`,
+  // `link.release.completed`, `link.void.completed`, `link.delete.completed`,
+  // data `{ linkType, fromType, fromId, toType, toId }` (+ `reason`).
   "link",
   "tag",
   "project",
@@ -277,7 +278,7 @@ export type EventPattern =
  *
  * ⚠️ The CATALOG and the RUNTIME are two different things, and only the second
  * one fires. `event-types.ts` DECLARES types; the reactor
- * (`packages/events/src/side-effects.ts`) CONSTRUCTS the pattern it matches on as
+ * (`packages/events/src/automation-trigger-match-reactor.ts`) CONSTRUCTS the pattern it matches on as
  * `` `${payload.subjectType}.${payload.action}.completed` `` from the emit site's
  * own values. Validating the catalog alone proved a declaration, not a behaviour
  * — `external_webhook`, `hydration` and `tool` are emitted at real call sites and
@@ -344,6 +345,12 @@ const SUBJECT_EXTRA_ACTIONS: Record<string, readonly string[]> = {
   // noticed it is late, close to its date, stuck or due for review
   // (status-flow W6), `entity.signal.completed`.
   entity: ["transition", "signal"],
+  // A link let go (`releaseLinks`, the link door, links plan L2): released,
+  // or voided as a mistake. The row stays; `link.delete` is only for a link
+  // that is taken back whole.
+  // And its state moved (the seventh transition subject, links plan L3):
+  // `link.transition.completed`.
+  link: ["release", "void", "transition"],
 };
 
 /**

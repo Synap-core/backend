@@ -43,6 +43,10 @@ import {
   eventsWindowAnswer,
   CELL_BRIDGE_BATCH_MAX,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
+  CHAT_MESSAGES_FRAME_MAX_LIMIT,
+  CHAT_MENTIONABLES_MAX_LIMIT,
+  CHAT_MENTIONABLE_KINDS,
+  CHAT_SEARCH_FRAME_MAX_LIMIT,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
   cellBridgeListKeys,
   cellBridgeReadRefusal,
@@ -660,6 +664,15 @@ export async function runFrameReadOp(
         slot: required(op, "a slot", str(p.slot)),
       });
     }
+    // One request (frame contract 36): the read a proposal card draws from,
+    // the viewer's own `proposals.get` projected lean; a request the viewer
+    // may not see is NOT_FOUND, never told apart from one that is not there.
+    case "proposals.get": {
+      const id = required(op, "an id", str(p.id));
+      if (!isUuid(id)) throw badRequest(`"${op}" id is not a request's id.`);
+      const { readProposalCard } = await import("../proposals/card-read.js");
+      return readProposalCard(ctx, id);
+    }
     case "playbook.process": {
       // By id, whatever the lens: the process reads the playbook on the
       // caller's floor and each part in the playbook's OWN space.
@@ -1249,6 +1262,73 @@ export async function runFrameReadOp(
         projectId: null,
         trackId: goalParam(op, p),
       });
+    }
+    // A CHANNEL and its messages (frame contract 34): the procedures the
+    // room's own page reads, as the viewer (the channel visibility rule
+    // floors both), unlensed: one channel by its id. The answers are the
+    // procedures' own, so the room (`RoomView`) runs in a frame on its own
+    // hooks; a page is capped at `CHAT_MESSAGES_FRAME_MAX_LIMIT`.
+    case "chat.channel": {
+      const { channelsRouter } = await import("../../routers/channels.js");
+      return channelsRouter.createCaller(ctx).getChannel({
+        channelId: required(op, "a channelId", str(p.channelId)),
+        includeContext: bool(p.includeContext) ?? false,
+        includeBranches: false,
+        // Frame contract 37: where the room lives, for its header trail.
+        includePlace: bool(p.includePlace) ?? false,
+      });
+    }
+    case "chat.messages": {
+      const { channelsRouter } = await import("../../routers/channels.js");
+      return channelsRouter.createCaller(ctx).getMessages(
+        defined({
+          threadId: required(op, "a channelId", str(p.channelId)),
+          cursor: str(p.cursor),
+          limit:
+            int(p.limit, 1, CHAT_MESSAGES_FRAME_MAX_LIMIT) ??
+            CHAT_MESSAGES_FRAME_MAX_LIMIT,
+        })
+      );
+    }
+    case "chat.members": {
+      const { channelsRouter } = await import("../../routers/channels.js");
+      return channelsRouter.createCaller(ctx).listRoomMembers({
+        channelId: required(op, "a channelId", str(p.channelId)),
+      });
+    }
+    // The room's composer `@` and `#`, and search in the room (frame
+    // contract 37): the procedures the app's own room reads, as the viewer
+    // (the channel visibility rule first, then each kind's own rule), scoped
+    // by the ONE channel they name. Unknown kinds are dropped here (the
+    // procedure's enum would refuse the whole read); a limit past the cap is
+    // held to it.
+    case "chat.mentionables": {
+      const kinds = listOfKnown(p.kinds, CHAT_MENTIONABLE_KINDS);
+      // Kinds asked and none known: the frame's error, never "every kind".
+      if (p.kinds !== undefined && !kinds)
+        throw badRequest(
+          `"${op}" knows no kind of these (${CHAT_MENTIONABLE_KINDS.join(", ")}).`
+        );
+      const { channelsRouter } = await import("../../routers/channels.js");
+      return channelsRouter.createCaller(ctx).listMentionables(
+        defined({
+          channelId: required(op, "a channelId", str(p.channelId)),
+          query: str(p.query),
+          kinds: kinds as
+            Array<(typeof CHAT_MENTIONABLE_KINDS)[number]> | undefined,
+          limit: int(p.limit, 1, CHAT_MENTIONABLES_MAX_LIMIT),
+        })
+      );
+    }
+    case "chat.search": {
+      const { channelsRouter } = await import("../../routers/channels.js");
+      return channelsRouter.createCaller(ctx).searchMessages(
+        defined({
+          channelId: required(op, "a channelId", str(p.channelId)),
+          query: required(op, "a query", str(p.query)?.trim()),
+          limit: int(p.limit, 1, CHAT_SEARCH_FRAME_MAX_LIMIT),
+        })
+      );
     }
     default: {
       // Every op of the one table has a case: a new op fails the build here.

@@ -3,3 +3,4 @@
  * and the calendar days cut in it. See `zone.ts`.
  */
 export * from "./zone.js";
+export * from "./range.js";

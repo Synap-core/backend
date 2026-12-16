@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   db,
   getDb,
@@ -29,7 +30,10 @@ import {
   withEffectiveProperties,
   type AccessibleProfileLike,
 } from "../../routers/capture.js";
-import { completeKnowledgeProperties } from "@synap/database";
+import {
+  completeKnowledgeProperties,
+  PROJECT_PLACEMENT_EXPLICIT_ONLY,
+} from "@synap/database";
 import {
   parseCsvTable,
   type CsvTablePlan,
@@ -175,6 +179,8 @@ export function buildImportGraphProposalData(input: {
   operations: CompositeProposalOperation[];
   source: string;
   sourceId: string;
+  /** An AI-read run's input key (`importInputKey`): wins over the graph's. */
+  inputKey?: string | null;
   /** Scope folded into the idempotency key (parity with the capture lane). */
   workspaceId?: string | null;
   projectId?: string | null;
@@ -201,12 +207,25 @@ export function buildImportGraphProposalData(input: {
    * backed by a different strong signal). See `applyProposalApproval`.
    */
   proposedIdentityResolutionByRef?: Record<string, { verb: "separate" }>;
+  /**
+   * A vault import's projects and views (`planVaultStructure`), for the
+   * review's Projects and Views steps.
+   */
+  vaultStructure?: unknown;
+  /**
+   * What is filed UNTICKED (`not_confirmed`): the review ticks it with
+   * `restoreItem`. Read by the approval like a reviewer's dispositions.
+   */
+  dispositions?: Record<string, unknown>;
 }): Record<string, unknown> {
   const idempotencyKey = importGraphIdempotencyKey(input);
   return {
     operations: input.operations,
     source: input.source,
     sourceId: input.sourceId,
+    // An import files into a project only when its caller named one
+    // (`projectId`), never into the project of the session that ran it.
+    ...PROJECT_PLACEMENT_EXPLICIT_ONLY,
     ...(idempotencyKey ? { idempotencyKey } : {}),
     ...(input.sourceDocumentIds?.length
       ? { sourceDocumentIds: input.sourceDocumentIds }
@@ -223,6 +242,10 @@ export function buildImportGraphProposalData(input: {
           proposedIdentityResolutionByRef:
             input.proposedIdentityResolutionByRef,
         }
+      : {}),
+    ...(input.vaultStructure ? { vaultStructure: input.vaultStructure } : {}),
+    ...(input.dispositions && Object.keys(input.dispositions).length > 0
+      ? { dispositions: input.dispositions }
       : {}),
   };
 }
@@ -254,7 +277,19 @@ export function importGraphIdempotencyKey(input: {
   projectId?: string | null;
   operations: ReadonlyArray<CompositeProposalOperation>;
   idempotencyNamespace?: string;
+  /**
+   * An AI-read run's key: what was READ (`importInputKey`), not what the model
+   * made of it. The model's graph differs on every read, so a graph key never
+   * matched and the same unchanged folder re-filed a second proposal while
+   * the first still waited (dogfood, 15 Dec 2026).
+   */
+  inputKey?: string | null;
 }): string | null {
+  if (input.inputKey) {
+    return input.idempotencyNamespace
+      ? `${input.idempotencyNamespace}:${input.inputKey}`
+      : input.inputKey;
+  }
   const contentKey = computeImportGraphIdempotencyKey({
     workspaceId: input.workspaceId ?? null,
     projectId: input.projectId ?? null,
@@ -273,6 +308,7 @@ export async function findPriorImportGraphProposal(
     projectId?: string | null;
     operations: CompositeProposalOperation[];
     idempotencyNamespace?: string;
+    inputKey?: string | null;
   },
   /** Test seam only — production always uses the module-level connection. */
   database: typeof db = db
@@ -887,4 +923,36 @@ export async function linkExistingImportTargets(
     }
   }
   return linked;
+}
+
+/**
+ * What an AI-read import READ, as one key: its space, project, source and
+ * each file's path and content hash (sorted). Two runs that read the same
+ * files the same way are the same import, whatever the model made of them.
+ */
+export function importInputKey(input: {
+  workspaceId?: string | null;
+  projectId?: string | null;
+  source: string;
+  items: ReadonlyArray<{ path?: string; content?: string }>;
+}): string {
+  const files = input.items
+    .map(
+      (it) =>
+        `${it.path ?? ""}\u0000${createHash("sha256")
+          .update(it.content ?? "")
+          .digest("hex")}`
+    )
+    .sort();
+  const h = createHash("sha256")
+    .update(
+      JSON.stringify([
+        input.workspaceId ?? null,
+        input.projectId ?? null,
+        input.source,
+        files,
+      ])
+    )
+    .digest("hex");
+  return `ai-input:${h}`;
 }

@@ -77,6 +77,8 @@ describe("resolveAgentTemplate — the one template seam", () => {
       run: null,
       // Built in: declares no accepts, so every work protocol.
       accepts: null,
+      // Built in: the official template's own wake, so Synap's own.
+      official: true,
     });
     expect(CLAUDE.wake?.program).toBe("claude");
     expect(resolveAgentTemplate({ agentType: "codex" })).toMatchObject({
@@ -118,6 +120,7 @@ describe("resolveAgentTemplate — the one template seam", () => {
         reopen: null,
         doors: null,
         version: "h-0123456789ab",
+        official: true,
       },
       {
         slug: "hermes",
@@ -133,6 +136,7 @@ describe("resolveAgentTemplate — the one template seam", () => {
         reopen: null,
         doors: null,
         version: "h-ba9876543210",
+        official: false,
       },
     ];
     expect(
@@ -147,7 +151,13 @@ describe("resolveAgentTemplate — the one template seam", () => {
       run: CLAUDE_RUN,
       // What it accepts is the installed template's.
       accepts: ["code"],
+      // Whether it is Synap's own is the installed row's (0526).
+      official: true,
     });
+    // A third-party installed template is served as not official.
+    expect(
+      resolveAgentTemplate({ agentType: "hermes" }, installed)?.official
+    ).toBe(false);
     // Installed, its catalog version names it, over the floor's built-in row.
     expect(
       resolveAgentTemplate({ agentType: "hermes" }, installed)
@@ -174,6 +184,7 @@ describe("resolveAgentTemplate — the one template seam", () => {
         reopen: null,
         doors: null,
         version: "h-0123456789ab",
+        official: true,
       },
     ];
     expect(
