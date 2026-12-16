@@ -6,8 +6,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { causeOfAutomationChain } from "@synap-core/types/lifecycle";
 import {
+  ANSWER_ROUTER_REACTION_ID,
+  BLOCKED_RUN_ASK_REACTION_ID,
   BUILT_IN_REACTIONS,
   CRITERIA_UNMET_REACTION_ID,
+  LANE_ROLLUP_REACTION_ID,
   MAX_REACTION_DEPTH,
   OUTCOME_MET_REACTION_ID,
   REPEAT_NEXT_REACTION_ID,
@@ -76,6 +79,11 @@ describe("the built-in rules", () => {
         20,
       ],
       [
+        BLOCKED_RUN_ASK_REACTION_ID,
+        "A run nobody started asks you who should run it",
+        25,
+      ],
+      [
         "builtin:approved-output-reaches-status",
         "A stage's approved work moves its thing to the stage's result",
         30,
@@ -95,7 +103,73 @@ describe("the built-in rules", () => {
         "A repeating item that is closed makes its next one",
         60,
       ],
+      [
+        LANE_ROLLUP_REACTION_ID,
+        "A lane that delivers its output meets its parent's",
+        70,
+      ],
+      [
+        ANSWER_ROUTER_REACTION_ID,
+        "Your answer reaches what asked the question",
+        80,
+      ],
     ]);
+  });
+
+  it("R5b: a session's close meets the parent output it was spawned for, applied, and its move chains", () => {
+    const lane = BUILT_IN_REACTIONS.find(
+      (r) => r.id === LANE_ROLLUP_REACTION_ID
+    )!;
+    expect(lane).toMatchObject({
+      via: { link: "spawned_for" },
+      do: { effect: "roll_up" },
+      // The met output may complete the parent's step: the step rules hear it.
+      chains: true,
+      terminal: "apply",
+    });
+    expect(lane.terminalWhy).toMatch(/lane/);
+    const move = (to: string, category: "done" | "lost") => ({
+      subjectType: "focus_session" as const,
+      to,
+      category,
+    });
+    expect(reactionMatches(lane, move("closed", "done"))).toBe(true);
+    // A lane that ended lost delivered nothing.
+    expect(reactionMatches(lane, move("cancelled", "lost"))).toBe(false);
+    expect(reactionMatches(lane, move("failed", "lost"))).toBe(false);
+  });
+
+  it("R5c: a run moved to blocked asks its person; every answer is routed; both are acts that hear any cause", () => {
+    const ask = BUILT_IN_REACTIONS.find(
+      (r) => r.id === BLOCKED_RUN_ASK_REACTION_ID
+    )!;
+    expect(ask).toMatchObject({
+      when: { subjectType: "playbook_run", to: ["blocked"] },
+      via: { link: "subject" },
+      do: { effect: "ask", question: "run_blocked" },
+      hearsUnchained: true,
+    });
+    const route = BUILT_IN_REACTIONS.find(
+      (r) => r.id === ANSWER_ROUTER_REACTION_ID
+    )!;
+    expect(route).toMatchObject({
+      when: { on: "fact", type: ["focus_session.slot_answered.completed"] },
+      via: { link: "subject" },
+      do: { effect: "route_answer" },
+      hearsUnchained: true,
+    });
+    // The answer's fact is one a rule may hear, and the reactor listens to it.
+    expect(isReactableFactType("focus_session.slot_answered.completed")).toBe(
+      true
+    );
+    expect(
+      factReactionMatches(route, {
+        type: "focus_session.slot_answered.completed",
+      })
+    ).toBe(true);
+    expect(
+      factReactionMatches(route, { type: "focus_session.slot_asked.completed" })
+    ).toBe(false);
   });
 
   it("recurring items: a thing's own close from an open category makes its next one, nothing else does", () => {
@@ -179,6 +253,7 @@ describe("the built-in rules", () => {
     );
     expect([...new Set(heard)].sort()).toEqual([
       "entity",
+      "fact:focus_session.slot_answered.completed",
       "focus_session",
       "playbook_run",
       "proposal",

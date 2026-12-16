@@ -197,6 +197,14 @@ export type ReactionVia =
   /** A slot → the stage of its session that declares it, and that session's subject. */
   | { link: "slot_stage" }
   /**
+   * A session → the ONE output of its parent it was spawned FOR (a lane,
+   * work model W7: `spawned_from` with `forOutput`, recorded only when the
+   * spawner may write the parent). The `roll_up` effect meets that output
+   * when the lane closed done with its own output of the same key
+   * delivered (api `focus-sessions/lane-rollup.ts`).
+   */
+  | { link: "spawned_for" }
+  /**
    * A thing → the thing(s) a declared relation links it to (a
    * relation's `reactions`, `@synap-core/types/relations`). `parent` names
    * the end that moves: `target` for `part_of` (child → parent), `source`
@@ -222,9 +230,12 @@ export type ReactionDo =
   /** Advance the session to its next stage (the one advance door, W6). */
   | { effect: "advance_stage" }
   /**
-   * Roll the parent up (decision D5): when every non-lost part is done and
-   * at least one is, the parent moves to `to`, else to its next status
-   * (`moveStatus`, the thing's own door).
+   * Roll the parent up. Along a declared relation (decision D5): when every
+   * non-lost part is done and at least one is, the parent moves to `to`,
+   * else to its next status (`moveStatus`, the thing's own door). Along
+   * `spawned_for` (a lane, R5b): the parent's output the lane was spawned
+   * for is met by the lane's delivery (`satisfyStageSlotsFromChild`, the
+   * done door of a child's delivery); `to` is not read.
    */
   | { effect: "roll_up"; to?: string }
   // ── The explicit-target effects (R3): each acts on ONE target its via
@@ -262,7 +273,23 @@ export type ReactionDo =
    * (`createNextOccurrence`, @synap/database), whose unique index (0523)
    * lets exactly one exist. It moves nothing itself.
    */
-  | { effect: "create_next_occurrence" };
+  | { effect: "create_next_occurrence" }
+  // ── The questions (R5c): one registry keyed on the question KIND (api
+  // `answer-router.ts`) asks and routes. Both are acts: each moves nothing
+  // itself, the question kind's own doors do.
+  /**
+   * Ask the target's owner the question of this kind about the target
+   * (`askQuestion`): the kind decides, from the target's rows, whether
+   * there is anything to ask now, and asks through its own ask door.
+   */
+  | { effect: "ask"; question: string }
+  /**
+   * The person answered a question (a `slot_answered` fact): the answer
+   * goes to the code of its question KIND (`routeAnswer`), which acts on it
+   * through its own doors. One router for every kind; a slot no kind
+   * recognizes routes nowhere.
+   */
+  | { effect: "route_answer" };
 
 export type ReactionEffectKey = ReactionDo["effect"];
 
@@ -322,8 +349,9 @@ const ENDED_NOT_CANCELLED = sessionStatusesIn(["done", "lost"]).filter(
 
 /**
  * The pod's built-in rules: defaults 3 (an outcome is met wherever it was
- * filed) and 4 (a run that stops early goes to Needs you). A roll-up (default
- * 1) is declared on a link, not built in.
+ * filed) and 4 (a run that stops early goes to Needs you), and the reactors
+ * converted into rules (R5). A thing's roll-up (default 1) is declared on a
+ * relation; a lane's roll-up into its parent session is built in (R5b).
  */
 export const BUILT_IN_REACTIONS: readonly ReactionDeclaration[] = [
   {
@@ -351,6 +379,23 @@ export const BUILT_IN_REACTIONS: readonly ReactionDeclaration[] = [
     via: { link: "run_session" },
     do: { effect: "pause_session" },
     order: 20,
+    source: "built_in",
+    enabled: true,
+  },
+  {
+    // R5c: was the `run-blocked-ask` reactor on the run's move. The run
+    // reaper moves a run nobody claimed to `blocked`; the question kind
+    // re-reads the run (still blocked, no card of its automation open) and
+    // asks through the one run ask door, keyed so a redelivery asks once.
+    id: "builtin:blocked-run-asks-you",
+    title: "A run nobody started asks you who should run it",
+    when: { subjectType: "playbook_run", to: ["blocked"] },
+    via: { link: "subject" },
+    do: { effect: "ask", question: "run_blocked" },
+    order: 25,
+    // The reactor it replaces heard every move to blocked: an act, it
+    // moves no status.
+    hearsUnchained: true,
     source: "built_in",
     enabled: true,
   },
@@ -428,7 +473,57 @@ export const BUILT_IN_REACTIONS: readonly ReactionDeclaration[] = [
     source: "built_in",
     enabled: true,
   },
+  {
+    // R5b: was the `lane-rollup` reactor on the close door's event. A lane
+    // closed done meets the ONE parent output it was spawned for; the
+    // effect re-reads both sessions (the lane's `closedAs` from its row,
+    // the parent's slot still open), and the done door is a compare-and-set.
+    id: "builtin:lane-delivers-to-parent",
+    title: "A lane that delivers its output meets its parent's",
+    when: { subjectType: "focus_session", to: sessionStatusesIn(["done"]) },
+    via: { link: "spawned_for" },
+    do: { effect: "roll_up" },
+    order: 70,
+    // The met output may complete the parent's step: its move must reach
+    // the step rules (`builtin:approved-output-reaches-status`,
+    // `builtin:stage-met-advances`), as the reactor's uncaused move did.
+    chains: true,
+    terminal: "apply",
+    terminalWhy:
+      "The parent named this output for this lane when it started it: the lane's delivery is the evidence, as a step's child run's is.",
+    source: "built_in",
+    enabled: true,
+  },
+  {
+    // R5c: was four reactors on the answer's event, each matching a slot
+    // kind or a label (`run-blocked-answer`, `agent-choice-redispatch`,
+    // `agent-template-answer`, `pod-care-answer`). One router: the answered
+    // slot's question KIND picks the code that asked it.
+    id: "builtin:answer-reaches-its-question",
+    title: "Your answer reaches what asked the question",
+    when: {
+      on: "fact",
+      type: [OperationalEventTypes.FOCUS_SESSION_SLOT_ANSWERED.type],
+    },
+    via: { link: "subject" },
+    do: { effect: "route_answer" },
+    order: 80,
+    // The reactors it replaces heard every answer, whoever relayed it: an
+    // act, it moves no status itself.
+    hearsUnchained: true,
+    source: "built_in",
+    enabled: true,
+  },
 ];
+
+/** Pod rule: a run nobody started asks its person who should run it. */
+export const BLOCKED_RUN_ASK_REACTION_ID = "builtin:blocked-run-asks-you";
+
+/** Pod rule: a lane closed done meets the parent output it was spawned for. */
+export const LANE_ROLLUP_REACTION_ID = "builtin:lane-delivers-to-parent";
+
+/** Pod rule: an answer reaches the code of its question kind. */
+export const ANSWER_ROUTER_REACTION_ID = "builtin:answer-reaches-its-question";
 
 /** Pod rule: a repeating item that is closed makes its next one. */
 export const REPEAT_NEXT_REACTION_ID = "builtin:closed-repeat-makes-next";

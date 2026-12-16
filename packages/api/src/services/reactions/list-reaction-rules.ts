@@ -116,6 +116,8 @@ export function reactionViaWords(r: ReactionDeclaration): string {
       return r.do.effect === "advance_stage"
         ? "the session, once every outcome of the step it stands on is met,"
         : "the stage that owes the outcome, once every outcome it owes is in, and that session's thing";
+    case "spawned_for":
+      return "the outcome of the session it was started for";
     case "relation": {
       const parent = parentEnd(r)?.name.toLowerCase() ?? "thing";
       const rel = (r.declaredOn?.relationName ?? r.via.relation).toLowerCase();
@@ -138,6 +140,9 @@ export function reactionDoWords(r: ReactionDeclaration): string {
     case "advance_stage":
       return "moves on to its next step, unless a person gates that step";
     case "roll_up": {
+      if (r.via.link === "spawned_for") {
+        return "is met, when the session delivered its own outcome of the same name";
+      }
       const to = r.do.to
         ? `moves to ${r.do.to.replace(/_/g, " ")}`
         : "moves to its next status";
@@ -155,6 +160,10 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "has a playbook started on it, unless one already runs on it";
     case "create_next_occurrence":
       return "gets its next occurrence, if it repeats (at most one)";
+    case "ask":
+      return "is asked about: you decide what happens next";
+    case "route_answer":
+      return "hands your answer to what asked the question, which acts on it";
   }
 }
 
