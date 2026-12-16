@@ -160,6 +160,14 @@ const EXEMPT_SITES: ReadonlyArray<{
     file: "packages/events/src/owed-events.ts",
     fn: "oweEvent",
   },
+  // The post-commit door owes the fact its caller built: each caller names
+  // its subject and verb, and is itself a site of the `oweAndDispatch` ledger
+  // (owe-after-commit-ledger.test.ts).
+  {
+    door: "oweEvent",
+    file: "packages/events/src/owed-events.ts",
+    fn: "oweAndDispatch",
+  },
 ];
 type ExemptSite = (typeof EXEMPT_SITES)[number];
 const exemptKey = (e: ExemptSite) => `${e.door} ${e.file}#${e.fn}`;
@@ -550,12 +558,15 @@ function scan(): Scan {
     }
 
     // The DURABLE door: `oweEvent(tx, { subjectType, action, … })` and
-    // `oweEvents(tx, [{ … }, …])`, one site per fact. A fact that is not an
-    // object literal (a variable, a mapped array) is unresolved.
-    for (const m of src.matchAll(/\boweEvents?\(/g)) {
+    // `oweEvents(tx, [{ … }, …])`, one site per fact, and its post-commit
+    // form `oweAndDispatch({ … })` (the fact is its FIRST argument). A fact
+    // that is not an object literal (a variable, a mapped array) is
+    // unresolved.
+    for (const m of src.matchAll(/\b(oweEvents?|oweAndDispatch)\(/g)) {
       if (isDefinition(m.index!)) continue;
       const open = m.index! + m[0].length - 1;
-      const arg = topLevelParts(src, open, matchingClose(src, open))[1];
+      const argAt = m[1] === "oweAndDispatch" ? 0 : 1;
+      const arg = topLevelParts(src, open, matchingClose(src, open))[argAt];
       const facts =
         arg === undefined
           ? [undefined]
@@ -617,8 +628,9 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     const at = (t: string) => [...(result.types.get(t) ?? [])].sort();
     // A literal pair at the fan-out door.
     expect(at("entity.create.completed")).toContain("emitSideEffects");
-    // A template of constants (`lifecycle-events.ts`), at a log door.
-    expect(at("focus_session.triage_accepted.completed")).toContain("logEvent");
+    // A pair of constants (`lifecycle-events.ts`), at the durable door: the
+    // session facts are owed since the emit waves (no log door spells one).
+    expect(at("focus_session.triage_accepted.completed")).toContain("oweEvent");
     // A pair of constants (`close-event.ts`), at the durable door: since the
     // switch to FULL delivery the close is owed, never logged beside it.
     expect(at("focus_session.closed.completed")).toContain("oweEvent");
@@ -650,6 +662,14 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     // ...and constants (`complete-session.ts`, `answer-slot.ts`).
     expect(at("focus_session.closed.completed")).toContain("oweEvent");
     expect(at("focus_session.slot_answered.completed")).toContain("oweEvent");
+    // ...and the post-commit form, its fact the FIRST argument
+    // (`oweAndDispatch` in `tracks-service.ts`, the only ledgered door).
+    expect(at("track.stage_changed.completed")).toContain("oweEvent");
+    // A conditional of constants at the durable door (`session-conversion.ts`).
+    expect(at("focus_session.spawned_project.completed")).toContain("oweEvent");
+    expect(at("focus_session.promoted_playbook.completed")).toContain(
+      "oweEvent"
+    );
     // ...each owed with its space (the matcher's reach is counted there too).
     expect(
       result.workspaced.get("focus_session.stage_changed.completed")?.with
