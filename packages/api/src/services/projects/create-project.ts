@@ -51,7 +51,8 @@ import {
   buildProjectProvenance,
   readPodNumberSetting,
 } from "@synap/database";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
+import { randomUUID } from "node:crypto";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { auditLog } from "../../utils/audit-log.js";
 import { accessScopeWhere } from "../../utils/project-scope.js";
@@ -468,32 +469,55 @@ export async function writeGovernedProject(
     }
 > {
   const { userId, workspaceId } = input;
-  const repo = new ProjectRepository(db, new EventRepository(sql));
-  const row = await repo.create(
-    {
-      name: input.name,
-      description: input.description,
-      status: input.status,
-      phase: input.phase ?? null,
-      targetDate: input.targetDate ?? null,
-      colorSlot: input.colorSlot ?? null,
-      icon: input.icon ?? null,
-      settings: input.settings,
-      metadata: input.metadata,
+  // The row and its fact commit together (durable events W-d2). The fact's id
+  // and time are shared by the repository's echo and the owed fact: the
+  // delivery adopts the echo as the ONE events row of that type.
+  const fact = { id: randomUUID(), at: new Date() };
+  const { row, owed } = await db.transaction(async (tx) => {
+    const created = await new ProjectRepository(
+      tx,
+      new EventRepository(sql)
+    ).create(
+      {
+        name: input.name,
+        description: input.description,
+        status: input.status,
+        phase: input.phase ?? null,
+        targetDate: input.targetDate ?? null,
+        colorSlot: input.colorSlot ?? null,
+        icon: input.icon ?? null,
+        settings: input.settings,
+        metadata: input.metadata,
+        userId,
+        workspaceId,
+        provenance: buildProjectProvenance({
+          door: input.door,
+          agentUserId: input.agentUserId,
+          evidenceEntityIds: input.evidenceEntityIds,
+        }),
+      },
       userId,
-      workspaceId,
-      provenance: buildProjectProvenance({
-        door: input.door,
-        agentUserId: input.agentUserId,
-        evidenceEntityIds: input.evidenceEntityIds,
-      }),
-    },
-    userId
-  );
+      fact
+    );
+    // Idempotent reuse (exact-name match inside the repo) owes nothing.
+    if (created.deduped) return { row: created, owed: null };
+    const owedFact = await oweEvent(tx, {
+      id: fact.id,
+      at: fact.at,
+      subjectType: "project",
+      action: "create",
+      subjectId: created.id,
+      userId,
+      workspaceId: workspaceId ?? null,
+      data: {},
+      delivery: "full",
+    });
+    return { row: created, owed: owedFact };
+  });
 
   // Idempotent reuse (exact-name match inside the repo) emits no create
   // side effects.
-  if (row.deduped) {
+  if (row.deduped || !owed) {
     return { status: "deduped", projectId: row.id, row };
   }
 
@@ -524,13 +548,7 @@ export async function writeGovernedProject(
     workspaceId: workspaceId ?? undefined,
   });
 
-  emitSideEffects({
-    subjectType: "project",
-    action: "create",
-    subjectId: row.id,
-    userId,
-    workspaceId: workspaceId ?? undefined,
-  });
+  await dispatchOwed(owed);
 
   return {
     status: "created",
