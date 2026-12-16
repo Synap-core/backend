@@ -56,6 +56,27 @@ describe("cliVersionBelow: the one rule the wake, the poll and the page read", (
   it("the shipped minimum is a version", () => {
     expect(compareCliVersions(CLI_MIN_VERSION, CLI_MIN_VERSION)).toBe(0);
   });
+
+  it("the shipped minimum lets a `next` build of its release through, never an older release", () => {
+    // A computer that follows npm `next` (synap-cli release-version.mjs:
+    // `<release>-next.<YYYYMMDD>.<sha7>`) carries the four changes from the
+    // 16 Dec 2026 build on; the release and everything after it pass too.
+    for (const ok of [
+      "1.13.3-next.20261216.7cf23fc",
+      "1.13.3-next.20261217.0a1b2c3",
+      "1.13.3",
+      "1.13.4-next.20261218.abcdef0",
+      "1.14.0",
+    ])
+      expect(cliVersionBelow(ok, CLI_MIN_VERSION), ok).toBe(false);
+    for (const old of [
+      "1.13.2",
+      "1.13.3-next.20261215.50091de",
+      "1.13.3-next.20261210.g123456",
+      "1.13.0",
+    ])
+      expect(cliVersionBelow(old, CLI_MIN_VERSION), old).toBe(true);
+  });
 });
 
 describe("raiseCliMinimum: a pod may only raise the minimum", () => {
