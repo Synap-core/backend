@@ -523,13 +523,13 @@ export function revokeLine(c: ComputerLike): string {
 // ─── "Starts its agents": the card, and the one command a computer runs ─
 
 /**
- * The npm dist-tag every command below installs or runs the CLI from. `next`
- * until a stable CLI is published: `latest` (1.13.0, 27 Oct 2026) has no
- * `synap waker` and its `init` sets nothing up to start agents (both only on
- * `next`, synap-cli#146). Switching back to `latest` needs that stable
- * release first (the founder's step). The one place the tag is named.
+ * The npm dist-tag every command below installs or runs the CLI from:
+ * `latest`, the stable release (1.13.3, 16 Dec 2026, carries `synap waker`,
+ * the `init` that starts agents and the run fixes of synap-cli#171-#173).
+ * It was `next` while `latest` (1.13.0) had no waker (synap-cli#146). The
+ * one place the tag is named.
  */
-export const CLI_DIST_TAG = "next";
+export const CLI_DIST_TAG = "latest";
 
 /** The CLI package at {@link CLI_DIST_TAG}, as every command below names it. */
 const CLI_PACKAGE = `${AGENT_CONNECT_COMMAND.replace(/^npx /, "").replace(
