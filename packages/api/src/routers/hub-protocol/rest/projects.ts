@@ -461,6 +461,7 @@ export function registerProjectsRoutes(app: HubHono): void {
   // Registered BEFORE /projects/:id (the `/:id/purge` literal suffix is a
   // distinct path so it resolves cleanly ahead of the dynamic catch-all).
   app.post("/projects/:id/purge", async (c) => {
+    // write-gate: ungated by design — a person's own name-confirmed teardown, never a proposal: agent credentials are refused (rejectAgentPurger) and only the creator or a workspace owner/admin passes, as POST /workspaces/:id/purge.
     const agentRefusal = rejectAgentPurger(c, "project");
     if (agentRefusal) return agentRefusal;
     if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
