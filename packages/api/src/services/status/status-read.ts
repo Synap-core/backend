@@ -75,7 +75,12 @@ import {
   type LifecycleOption,
   type RecordedHold,
 } from "@synap-core/types/lifecycle";
-import { isSessionWorkingNow } from "@synap-core/types/run-activity";
+import {
+  sessionLiveEnd,
+  sessionLiveState,
+  type SessionLiveEnd,
+  type SessionLiveState,
+} from "@synap-core/types/run-activity";
 import {
   STATUS_OF_HISTORY_MAX,
   STATUS_OF_INCLUDES,
@@ -124,7 +129,10 @@ import {
   attachNextMove,
   type PathSourceRow,
 } from "../focus-sessions/session-path-sections.js";
-import { loadSessionLiveness } from "../runs/session-liveness.js";
+import {
+  endedWithLabel,
+  loadSessionLiveness,
+} from "../runs/session-liveness.js";
 import {
   deriveGoalNextMove,
   deriveThingNextMove,
@@ -215,9 +223,18 @@ export interface StatusOf {
    * stands in a paused status under one (`listHolds`); absent otherwise.
    */
   hold?: RecordedHold | Unavailable;
-  /** Sessions only: is an agent working on it now (the 5-minute rule). */
+  /**
+   * Sessions only: is an agent working on it now (the 5-minute rule; `ended`
+   * = its newest run ended and none is live: `sessionLiveState`).
+   */
   live?:
-    | { status: "ok"; state: "working" | "idle"; lastActivityAt: string | null }
+    | {
+        status: "ok";
+        state: SessionLiveState;
+        lastActivityAt: string | null;
+        /** How the newest run ended, when `state` is `ended`; else null. */
+        ended?: (SessionLiveEnd & { label: string }) | null;
+      }
     | Unavailable;
   /**
    * THE next move: a session's (`deriveNextMove`), a thing's with a declared
@@ -1247,8 +1264,9 @@ async function sessionFacts(
       f
         ? {
             status: "ok",
-            state: isSessionWorkingNow(f, now) ? "working" : "idle",
+            state: sessionLiveState(f, now),
             lastActivityAt: iso(f.lastAt),
+            ended: endedWithLabel(sessionLiveEnd(f, now)),
           }
         : UNAVAILABLE
     );

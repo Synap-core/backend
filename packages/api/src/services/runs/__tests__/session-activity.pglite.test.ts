@@ -600,6 +600,7 @@ describe("loadSessionLiveness — the facts behind 'working right now' (D1)", ()
       since: null,
       lastAt: null,
       lastAgentWorkAt: null,
+      runner: { live: false, ended: null },
     });
   });
 

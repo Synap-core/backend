@@ -177,7 +177,7 @@ export const workerRegistry: WorkerMetadata[] = [
     id: "chat-turn-reaper",
     name: "Chat Turn Reaper",
     description:
-      "Every 15min, fails chat_turns still status=running past CHAT_TURN_STUCK_HOURS (default 2h) with error='stuck_timeout'. Failsafe for mid-stream process crashes so the durable turn ledger never stays running forever; diagnose GLOBAL then sees them as failed (and as stuck while still running past its own threshold).",
+      "Every 15min, fails chat_turns still status=running past 30 min (CHAT_TURN_STUCK_HOURS overrides) with error='stuck_timeout'. A running turn reads as an agent at work on every surface, so a dead one must not stay. Failsafe for mid-stream process crashes so the durable turn ledger never stays running forever; diagnose GLOBAL then sees them as failed (and as stuck while still running past its own threshold).",
     triggers: ["cron:*/15 * * * *"],
     category: "shared",
   },

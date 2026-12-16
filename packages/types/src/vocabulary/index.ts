@@ -2049,6 +2049,12 @@ const STATUS_LABEL_ROWS = {
   moving: "Moving",
   unvalidated_bet: "Not validated",
   validated: "Validated",
+  // How a session's worker run ENDED, as a person reads it: what it left
+  // behind (`runEndResult`, `run-activity/live.ts`; finding 6a5973e9). Keyed
+  // `run_<result>` so a run's end never reads as the session's own status.
+  run_delivered: "Ended: delivered",
+  run_blocked: "Ended: blocked",
+  run_no_result: "Ended: no result",
 } satisfies Readonly<Record<string, string>>;
 
 export const STATUS_LABELS: Readonly<Record<string, string>> =

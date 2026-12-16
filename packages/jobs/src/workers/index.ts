@@ -938,7 +938,7 @@ export async function registerAllWorkers(): Promise<void> {
   logger.info("Registered worker: playbook-run-reaper");
 
   // Chat turn reaper (cron: every ~15min — fails chat_turns stuck in "running"
-  // after a mid-stream crash; threshold via CHAT_TURN_STUCK_HOURS, default 2h)
+  // after a mid-stream crash; default 30 min, CHAT_TURN_STUCK_HOURS overrides)
   await boss.work(CHAT_TURN_REAPER_QUEUE, async () => handleChatTurnReaper());
   logger.info("Registered worker: chat-turn-reaper");
 

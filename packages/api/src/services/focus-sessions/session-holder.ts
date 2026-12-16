@@ -341,10 +341,12 @@ function deriveHolderWord(
   }
 
   // The agent's own clock: a person's act or the agent's question is not work.
+  // A run that ended wins over it (the one rule): never "at work" after it.
   const working = isSessionWorkingNow(
     {
       turnInFlight: f.live.turnInFlight,
       lastAt: f.live.lastAgentWorkAt ?? null,
+      runner: f.live.runner,
     },
     f.now
   );

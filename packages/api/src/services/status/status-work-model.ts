@@ -366,6 +366,7 @@ export function workItemOf(input: {
             status: "ok" as const,
             state: p.live.state,
             lastActivityAt: p.live.lastActivityAt,
+            ended: p.live.ended,
           }
     ),
     stopped: stop

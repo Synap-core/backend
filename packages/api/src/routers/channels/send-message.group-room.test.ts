@@ -53,6 +53,7 @@ const m = vi.hoisted(() => ({
     ok: true,
     personality: null,
   })),
+  finishTurn: vi.fn(async (_p: Record<string, unknown>) => undefined),
 }));
 
 vi.mock("../../trpc.js", async (importOriginal) => {
@@ -194,6 +195,25 @@ vi.mock("../../utils/chat-realtime-broadcast.js", async (importOriginal) => ({
     m.chatEvents.push(e)
   ),
 }));
+// The durable turn a send with `clientRequestId` reserves (finding 6a5973e9):
+// its reservation is canned, its finish is observed.
+vi.mock(
+  "../../services/chat-turns/chat-turn-store.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("../../services/chat-turns/chat-turn-store.js")
+    >()),
+    createOrGetChatTurnWithUserMessage: vi.fn(
+      async (p: { turn: Record<string, unknown> }) => ({
+        turn: { id: "turn-1", ...p.turn },
+        created: true,
+        owed: null,
+        owedFacts: [],
+      })
+    ),
+    finishChatTurn: m.finishTurn,
+  })
+);
 // The person's ONE personal AI (decision 6b45c6c3): the acting agent of
 // every turn this door runs, whichever teammate the room routes to.
 vi.mock("../../utils/personal-agent-user.js", () => ({
@@ -499,6 +519,28 @@ describe("chat.sendMessage — several house agents, nobody named", () => {
 
     expect(answering()).toEqual([WRITER]);
     expect(m.offer).not.toHaveBeenCalled();
+  });
+});
+
+describe("chat.sendMessage — a turn nobody answers ends at send (finding 6a5973e9)", () => {
+  const REQ = "c0ffee00-0000-4000-8000-000000000001";
+
+  it("a silent room finishes the durable turn the send reserved", async () => {
+    const out = await send({ content: "Try again now", clientRequestId: REQ });
+
+    expect(out).toEqual({ messageId: expect.any(String), channelId: CHANNEL });
+    expect(answering()).toEqual([]);
+    expect(m.finishTurn).toHaveBeenCalledTimes(1);
+    expect(m.finishTurn).toHaveBeenCalledWith({
+      turnId: "turn-1",
+      status: "completed",
+    });
+  });
+
+  it("a silent send without clientRequestId reserves no turn and finishes none", async () => {
+    await send({ content: "Try again now" });
+
+    expect(m.finishTurn).not.toHaveBeenCalled();
   });
 });
 

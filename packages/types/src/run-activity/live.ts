@@ -14,6 +14,15 @@
  * all read THIS predicate, and a header can no longer say "working" while the
  * line beside it says the last step was hours ago.
  *
+ * A RUN THAT ENDED WINS (finding 6a5973e9, 16 Dec 2026): when the session's
+ * newest worker run said it ended (or was replaced) and no runner of it is
+ * live, the session is NOT working, whatever the activity window says: a
+ * person's message after the end, or the run's own closing posts, never read
+ * as an agent at work. Only a turn in flight (a responder answering now) or a
+ * runner that comes back (a live row) makes it working again. How it ended is
+ * `runEndResult` (delivered, blocked, no result). A fact without `runner` (an
+ * older pod) keeps the D1 reading.
+ *
  * Pure: the clock is a parameter. A surface that renders the answer must also
  * re-render when it FLIPS (`workingFlipInMs`) — no new data arrives when a
  * session merely goes quiet.
@@ -41,6 +50,71 @@ export interface SessionLiveFacts {
    * `agentAtWork` reads this one. Absent = an older pod.
    */
   lastAgentWorkAt?: Date | string | null;
+  /**
+   * The session's worker runs (`session_runners`): is one live now, and how
+   * the newest one ended. Absent = not read (an older pod): the D1 reading
+   * stands. `null` = the runners read failed: nothing is claimed from it.
+   */
+  runner?: SessionRunnerFacts | null;
+}
+
+/** What the session's runners say, for the working rule. */
+export interface SessionRunnerFacts {
+  /** A runner of this session is live now (`runnerLiveSql`, the one rule). */
+  live: boolean;
+  /**
+   * How the session's NEWEST run ended, when it did: it said `ended` (with
+   * its exit code and verdict when it said them), or it was replaced (the run
+   * fence). `null` = no run ended, or none ever ran.
+   */
+  ended: SessionRunEnd | null;
+}
+
+/** How a worker's run ended, as the pod recorded it (0497, 0510). */
+export interface SessionRunEnd {
+  /** When it ended; null = not recorded. */
+  at: Date | string | null;
+  /** `RUN_VERDICTS` (done | blocked | failed); null = it said none. */
+  verdict: string | null;
+  /** Its process's exit code (text, a signal name fits); null = none said. */
+  exitCode: string | null;
+  /**
+   * The session's declared deliverables at read time: `met` = every required
+   * one that is not withdrawn is done; `unmet` = one is not; `none` = none
+   * declared; null = not read.
+   */
+  outputs: "met" | "unmet" | "none" | null;
+}
+
+/** How an ended run reads to a person: what it left behind. */
+export const RUN_END_RESULTS = ["delivered", "blocked", "no_result"] as const;
+export type RunEndResult = (typeof RUN_END_RESULTS)[number];
+
+/**
+ * The session's newest run ENDED and no runner of it is live: the end it
+ * recorded. `null` = a runner is live, no run ended, or the runners were not
+ * (or could not be) read.
+ */
+export function sessionRunEnded(
+  live: SessionLiveFacts | null | undefined
+): SessionRunEnd | null {
+  const runner = live?.runner;
+  if (!runner || runner.live || !runner.ended) return null;
+  return runner.ended;
+}
+
+/**
+ * What an ended run left behind, in ONE order: the declared deliverables met
+ * → `delivered` (they are the truth, whatever the run said); none declared
+ * and the run said `done` → `delivered` (its word is all there is); the run
+ * said `blocked` → `blocked`; anything else (done with a deliverable unmet,
+ * failed, no verdict, replaced) → `no_result`.
+ */
+export function runEndResult(end: SessionRunEnd): RunEndResult {
+  if (end.outputs === "met") return "delivered";
+  if (end.verdict === "done" && end.outputs !== "unmet") return "delivered";
+  if (end.verdict === "blocked") return "blocked";
+  return "no_result";
 }
 
 function timeOf(value: Date | string | null | undefined): number | null {
@@ -50,7 +124,8 @@ function timeOf(value: Date | string | null | undefined): number | null {
 }
 
 /**
- * THE rule. A turn in flight, or activity no older than the window. A future
+ * THE rule. A turn in flight; else not while the newest run has ended
+ * (`sessionRunEnded`); else activity no older than the window. A future
  * `lastAt` (clock skew between pod and device) counts as recent, never as
  * stale — the activity did happen.
  */
@@ -60,6 +135,7 @@ export function isSessionWorkingNow(
 ): boolean {
   if (!live) return false;
   if (live.turnInFlight) return true;
+  if (sessionRunEnded(live)) return false;
   const last = timeOf(live.lastAt);
   return last !== null && now - last <= SESSION_WORKING_WINDOW_MS;
 }
@@ -67,16 +143,60 @@ export function isSessionWorkingNow(
 /**
  * Milliseconds until the answer above flips from working to not working on
  * its own (the window lapses), or `null` when it cannot flip without new data
- * (a turn in flight, or already quiet). A surface schedules one re-render at
+ * (a turn in flight, a run that ended, or already quiet). A surface schedules one re-render at
  * that instant; a poll returning identical data re-renders nothing.
  */
 export function workingFlipInMs(
   live: SessionLiveFacts | null | undefined,
   now: number = Date.now()
 ): number | null {
-  if (!live || live.turnInFlight) return null;
+  if (!live || live.turnInFlight || sessionRunEnded(live)) return null;
   const last = timeOf(live.lastAt);
   if (last === null) return null;
   const remaining = last + SESSION_WORKING_WINDOW_MS - now;
   return remaining >= 0 ? remaining + 1 : null;
+}
+
+/**
+ * The session's live state in ONE word, for the doors that print it (the
+ * continuation packet's `live.state`, the status read): `working` by THE rule
+ * above; else `ended` when its newest run ended (`sessionRunEnded`, how:
+ * `runEndResult`); else `idle`.
+ */
+export type SessionLiveState = "working" | "idle" | "ended";
+
+export function sessionLiveState(
+  live: SessionLiveFacts | null | undefined,
+  now: number = Date.now()
+): SessionLiveState {
+  if (isSessionWorkingNow(live, now)) return "working";
+  return sessionRunEnded(live) ? "ended" : "idle";
+}
+
+/** How the session's newest run ended, as a door prints it beside `ended`. */
+export interface SessionLiveEnd {
+  /** What it left behind (`runEndResult`); its words: status `run_<result>`. */
+  result: RunEndResult;
+  /** `RUN_VERDICTS`; null = the run said none. */
+  verdict: string | null;
+  /** Its process's exit code; null = none said. */
+  exitCode: string | null;
+  /** When it ended (ISO); null = not recorded. */
+  at: string | null;
+}
+
+/** The end `sessionLiveState` reads as `ended`; null when it is not ended. */
+export function sessionLiveEnd(
+  live: SessionLiveFacts | null | undefined,
+  now: number = Date.now()
+): SessionLiveEnd | null {
+  if (sessionLiveState(live, now) !== "ended") return null;
+  const end = sessionRunEnded(live)!;
+  const at = timeOf(end.at);
+  return {
+    result: runEndResult(end),
+    verdict: end.verdict,
+    exitCode: end.exitCode,
+    at: at === null ? null : new Date(at).toISOString(),
+  };
 }

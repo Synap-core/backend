@@ -9,7 +9,7 @@
  * row blocks reconnection semantics forever.
  *
  * Mirrors the automation-run-reaper / focus-session-reaper substrate:
- *   - pure `reapStuckChatTurns({ olderThanHours })` for CLI/manual reuse
+ *   - pure `reapStuckChatTurns({ olderThanMinutes })` for CLI/manual reuse
  *   - pg-boss cron worker that calls it
  *   - cutoff computed in SQL (`int * interval`) so no Date param is bound
  *     (postgres.js 3.4.8 crashes on Date/object bind params on the pod image)
@@ -24,45 +24,57 @@ import { createLogger } from "@synap-core/core";
 const logger = createLogger({ module: "chat-turn-reaper" });
 
 export const CHAT_TURN_REAPER_QUEUE = "chat-turn-reaper";
-/** Every 15 min — with a 2h default window this keeps lag well under one hour. */
+/** Every 15 min: with the 30-min window, a dead turn is failed within 45 min. */
 export const CHAT_TURN_REAPER_CRON = "*/15 * * * *";
 
-/** Default stuck window (hours). Overridable via `CHAT_TURN_STUCK_HOURS`. */
-export const DEFAULT_CHAT_TURN_STUCK_HOURS = 2;
+/**
+ * Default stuck window (minutes). A running turn this old has no responder:
+ * the pod's own IS stream aborts at 8 minutes (`send-message.ts`), an A2AI
+ * job expires at 5. Until 16 Dec 2026 it was 2 hours (finding 6a5973e9), and
+ * a running turn reads as "an agent is working" on every surface (session
+ * liveness) for that long. A turn reaped while something still streams it is
+ * not lost: its own finish rewrites the row. The existing deploy override
+ * `CHAT_TURN_STUCK_HOURS` still wins when set (no new env knob: behaviour is a
+ * pod setting, `scripts/env-config.tripwire.test.ts`).
+ */
+export const DEFAULT_CHAT_TURN_STUCK_MINUTES = 30;
 
 /** Stable error token written on reaped turns (grep-friendly, diagnose-friendly). */
 export const STUCK_TIMEOUT_ERROR = "stuck_timeout";
 
 /**
- * Resolve the stuck-hours threshold. Env wins when it parses to a finite
- * positive number; otherwise the default. Exported so tests can lock the
- * parsing contract without re-reading process.env by hand.
+ * Resolve the stuck threshold in minutes: `CHAT_TURN_STUCK_HOURS` (in hours,
+ * a deploy that set it keeps its value) when it parses to a finite positive
+ * number, else the default. Exported so tests can lock the parsing contract
+ * without re-reading process.env by hand.
  */
-export function getChatTurnStuckHours(
+export function getChatTurnStuckMinutes(
   env: NodeJS.ProcessEnv = process.env
 ): number {
   const raw = env.CHAT_TURN_STUCK_HOURS;
-  if (raw === undefined || raw === "") return DEFAULT_CHAT_TURN_STUCK_HOURS;
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n <= 0) return DEFAULT_CHAT_TURN_STUCK_HOURS;
-  return n;
+  if (raw === undefined || raw === "") return DEFAULT_CHAT_TURN_STUCK_MINUTES;
+  const hours = Number(raw);
+  if (!Number.isFinite(hours) || hours <= 0) {
+    return DEFAULT_CHAT_TURN_STUCK_MINUTES;
+  }
+  return hours * 60;
 }
 
 /**
  * Pure-ish reaper: finalize chat_turns that have been `running` longer than
- * `olderThanHours`. Returns the ids that flipped so callers can log/assert.
+ * `olderThanMinutes`. Returns the ids that flipped so callers can log/assert.
  *
  * Only touches `status='running'` rows; completed/failed/cancelled are never
- * rewritten. Uses SQL `now() - (N::int * interval '1 hour')` for the cutoff
+ * rewritten. Uses SQL `now() - (N::int * interval '1 minute')` for the cutoff
  * (no Date bind).
  */
 export async function reapStuckChatTurns(opts?: {
-  olderThanHours?: number;
-}): Promise<{ reaped: string[]; olderThanHours: number }> {
-  const olderThanHours = opts?.olderThanHours ?? getChatTurnStuckHours();
-  // Clamp to int for the SQL cast; fractional hours are not worth the
-  // interval arithmetic complexity for a failsafe.
-  const hoursInt = Math.max(1, Math.floor(olderThanHours));
+  olderThanMinutes?: number;
+}): Promise<{ reaped: string[]; olderThanMinutes: number }> {
+  const olderThanMinutes = opts?.olderThanMinutes ?? getChatTurnStuckMinutes();
+  // Clamp to int for the SQL cast; a fraction of a minute is not worth the
+  // interval arithmetic for a failsafe.
+  const minutesInt = Math.max(1, Math.floor(olderThanMinutes));
 
   const reaped = await db
     .update(chatTurns)
@@ -75,26 +87,26 @@ export async function reapStuckChatTurns(opts?: {
     .where(
       and(
         eq(chatTurns.status, "running"),
-        drizzleSql`${chatTurns.startedAt} < now() - (${hoursInt}::int * interval '1 hour')`
+        drizzleSql`${chatTurns.startedAt} < now() - (${minutesInt}::int * interval '1 minute')`
       )
     )
     .returning({ id: chatTurns.id });
 
-  return { reaped: reaped.map((r) => r.id), olderThanHours: hoursInt };
+  return { reaped: reaped.map((r) => r.id), olderThanMinutes: minutesInt };
 }
 
 /** Called by the cron scheduler every ~15 minutes. */
 export async function handleChatTurnReaper(): Promise<void> {
   try {
-    const { reaped, olderThanHours } = await reapStuckChatTurns();
+    const { reaped, olderThanMinutes } = await reapStuckChatTurns();
 
     if (reaped.length === 0) {
-      logger.debug({ olderThanHours }, "No stuck chat turns to reap");
+      logger.debug({ olderThanMinutes }, "No stuck chat turns to reap");
       return;
     }
 
     logger.info(
-      { reaped: reaped.length, olderThanHours, ids: reaped },
+      { reaped: reaped.length, olderThanMinutes, ids: reaped },
       "Chat turn reaper failed stuck running turns"
     );
   } catch (err) {

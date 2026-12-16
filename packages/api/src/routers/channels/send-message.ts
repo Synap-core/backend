@@ -870,6 +870,15 @@ export const sendMessageProcedure = protectedProcedure
           turnContext: agentTurnContext,
         });
       }
+      // Nobody answers this message HERE: the durable turn the send reserved
+      // ends now. A turn left `running` reads as "an agent is working" on
+      // every surface (session liveness), with nothing behind it (finding
+      // 6a5973e9). A woken agent (the auto-respond door, the answer loop, a
+      // mentioned member) runs its own turn or run, never this one.
+      if (durableTurn) {
+        await finishChatTurn({ turnId: durableTurn.id, status: "completed" });
+        completeActiveChatTurn(durableTurn.id);
+      }
       return { messageId: userMessageId, channelId };
     }
 

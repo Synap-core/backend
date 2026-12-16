@@ -372,7 +372,7 @@ export async function registerCronSchedules(): Promise<void> {
   logger.info("Registered cron: playbook-run-reaper (every 5min)");
 
   // Chat turn reaper (every ~15min — fails chat_turns stuck in "running" past
-  // CHAT_TURN_STUCK_HOURS, default 2h; process-crash mid-stream failsafe)
+  // default 30 min, CHAT_TURN_STUCK_HOURS overrides; process-crash mid-stream failsafe)
   await scheduleSafe(boss, CHAT_TURN_REAPER_QUEUE, CHAT_TURN_REAPER_CRON, {});
   logger.info("Registered cron: chat-turn-reaper (every 15min)");
 

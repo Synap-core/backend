@@ -112,9 +112,12 @@ import {
   sessionWaitingOnQuestion,
 } from "../status/status-facts.js";
 import {
-  isSessionWorkingNow,
   SESSION_WORKING_WINDOW_MS,
+  sessionLiveEnd,
+  sessionLiveState,
   type SessionActivityLive,
+  type SessionLiveEnd,
+  type SessionLiveState,
 } from "@synap-core/types/run-activity";
 import {
   resolveSessionTitle,
@@ -207,7 +210,10 @@ import {
   readSessionExternalAgent,
   type SessionExternalAgent,
 } from "../agent-dispatch/session-external-agent.js";
-import { loadSessionLiveness } from "../runs/session-liveness.js";
+import {
+  endedWithLabel,
+  loadSessionLiveness,
+} from "../runs/session-liveness.js";
 import { readSessionRoom, type PacketRoomSection } from "./room-messages.js";
 import { readSessionGates, type PacketGatesSection } from "./session-gates.js";
 import {
@@ -1093,11 +1099,20 @@ export interface ContinuationPacket {
    * activity (`null` = nothing happened yet). The answer flips to idle on its
    * own `windowMs` after `lastActivityAt`; a reader that keeps the packet
    * re-judges with `isSessionWorkingNow` rather than trusting a stale `state`.
+   * `ended`: the session's newest run ended and none is live (`sessionLiveState`,
+   * finding 6a5973e9) — how, in `ended`.
    */
   live:
     | {
         status: "ok";
-        state: "working" | "idle";
+        state: SessionLiveState;
+        /**
+         * How the newest run ended, when `state` is `ended` (else null): what
+         * it left behind (`delivered` / `blocked` / `no_result`), its words
+         * (`label`, status `run_<result>`), its verdict and exit code as the
+         * run said them, and when.
+         */
+        ended: (SessionLiveEnd & { label: string }) | null;
         turnInFlight: boolean;
         since: string | null;
         lastActivityAt: string | null;
@@ -3737,7 +3752,8 @@ export async function projectContinuationPacket(
   const live: ContinuationPacket["live"] = liveFacts
     ? {
         status: "ok",
-        state: isSessionWorkingNow(liveFacts, measuredAt) ? "working" : "idle",
+        state: sessionLiveState(liveFacts, measuredAt),
+        ended: endedWithLabel(sessionLiveEnd(liveFacts, measuredAt)),
         turnInFlight: liveFacts.turnInFlight,
         since: toIso(
           liveFacts.turnInFlight

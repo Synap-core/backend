@@ -24,6 +24,16 @@
  *   asks      — owed slots handed back (`owedSince`), off the row itself.
  *   notes     — agent messages posted in the room.
  *
+ * ── The runners (`runner`, finding 6a5973e9) ───────────────────────────────
+ * Not activity: what the session's `session_runners` rows say. `live` = one
+ * is live now (`runnerLiveSql`, the one rule); `ended` = the NEWEST run (by
+ * its last word: seen, state change or replacement) said `ended` or was
+ * replaced (the run fence), with its verdict, exit code and the session's
+ * declared deliverables at read time. A run that only went quiet is not an
+ * end. A subagent's rows (`*-subagent`) run inside their lead's process and
+ * are never read. The working rule reads it: a run that ended wins over the
+ * activity window (`sessionRunEnded`, `@synap-core/types/run-activity`).
+ *
  * ── The agent's own clock (`lastAgentWorkAt`) ──────────────────────────────
  * `lastAt` is ANY activity: a person approving a proposal, or the agent's own
  * question, moves it. The card's "an agent is at work" must be the needs-you
@@ -56,9 +66,17 @@ import {
   messages,
   MessageAuthorType,
   proposals,
+  runnerLiveSql,
+  sessionRunners,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import type { SessionActivityLive } from "@synap-core/types/run-activity";
+import type {
+  SessionActivityLive,
+  SessionLiveEnd,
+  SessionRunEnd,
+  SessionRunnerFacts,
+} from "@synap-core/types/run-activity";
+import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { eventVisibleWhere } from "../../access/event-visibility.js";
 import { proposalUserFloor } from "../../routers/proposals/scope-conditions.js";
@@ -159,6 +177,78 @@ function newestAsk(session: LivenessSession): number | null {
 }
 
 /**
+ * The session's declared deliverables, as an ended run left them: `met` when
+ * every required one (not optional, not withdrawn, not the person's own input,
+ * not a checked statement) is done; `none` when none is declared; null when
+ * the caller's row did not carry them.
+ */
+export function declaredOutputsState(
+  expectedOutputs: unknown
+): SessionRunEnd["outputs"] {
+  if (expectedOutputs === undefined) return null;
+  const slots = Array.isArray(expectedOutputs)
+    ? (expectedOutputs as ExpectedOutput[])
+    : [];
+  const owed = slots.filter(
+    (o) =>
+      !!o &&
+      typeof o === "object" &&
+      o.optional !== true &&
+      !o.retiredAt &&
+      o.owner !== "human" &&
+      o.kind !== "fact"
+  );
+  if (owed.length === 0) return "none";
+  return owed.every((o) => o.status === "done") ? "met" : "unmet";
+}
+
+/**
+ * An ended run as a door prints it: its words through the one label door
+ * (status `run_<result>`), so no reader re-derives them. null stays null.
+ */
+export function endedWithLabel(
+  end: SessionLiveEnd | null
+): (SessionLiveEnd & { label: string }) | null {
+  return end
+    ? { ...end, label: resolveStatusLabel(`run_${end.result}`) }
+    : null;
+}
+
+/** A runners read row: the session's newest run, and whether any runner is live. */
+interface RunnerRow {
+  sessionId: string;
+  state: string | null;
+  verdict: string | null;
+  exitCode: string | null;
+  stateSince: Date | string | null;
+  fencedAt: Date | string | null;
+  anyLive: boolean | null;
+}
+
+/** The session's runner facts from its one row (none = no runner ever). */
+function runnerFactsOf(
+  row: RunnerRow | undefined,
+  session: LivenessSession
+): SessionRunnerFacts {
+  if (!row) return { live: false, ended: null };
+  const live = row.anyLive === true;
+  const replaced = row.fencedAt != null;
+  if (live || (row.state !== "ended" && !replaced)) {
+    return { live, ended: null };
+  }
+  const at = toTime(replaced ? row.fencedAt : row.stateSince);
+  return {
+    live,
+    ended: {
+      at: at === null ? null : new Date(at),
+      verdict: row.verdict ?? null,
+      exitCode: row.exitCode ?? null,
+      outputs: declaredOutputsState(session.expectedOutputs),
+    },
+  };
+}
+
+/**
  * Liveness for each session, keyed by id. Every id in `sessions` is present:
  * the facts, or `null` when the read failed.
  *
@@ -196,102 +286,142 @@ export async function loadSessionLiveness(
 
   try {
     const eventFloor = since ?? (await eventsFloor(sessions, ids));
-    const [turnRows, runningRows, eventRows, proposalRows, noteRows, workRows] =
-      await Promise.all([
-        channelIds.length
-          ? db
-              .select({
-                channelId: chatTurns.channelId,
-                at: max(chatTurns.updatedAt),
-              })
-              .from(chatTurns)
-              .where(
-                and(
-                  inArray(chatTurns.channelId, channelIds),
-                  since ? gte(chatTurns.updatedAt, since) : undefined
-                )
+    const [
+      turnRows,
+      runningRows,
+      eventRows,
+      proposalRows,
+      noteRows,
+      workRows,
+      runnerRows,
+    ] = await Promise.all([
+      channelIds.length
+        ? db
+            .select({
+              channelId: chatTurns.channelId,
+              at: max(chatTurns.updatedAt),
+            })
+            .from(chatTurns)
+            .where(
+              and(
+                inArray(chatTurns.channelId, channelIds),
+                since ? gte(chatTurns.updatedAt, since) : undefined
               )
-              .groupBy(chatTurns.channelId)
-          : Promise.resolve([]),
-        channelIds.length
-          ? db
-              .select({
-                channelId: chatTurns.channelId,
-                id: chatTurns.id,
-                startedAt: chatTurns.startedAt,
-              })
-              .from(chatTurns)
-              .where(
-                and(
-                  inArray(chatTurns.channelId, channelIds),
-                  eq(chatTurns.status, "running")
-                )
+            )
+            .groupBy(chatTurns.channelId)
+        : Promise.resolve([]),
+      channelIds.length
+        ? db
+            .select({
+              channelId: chatTurns.channelId,
+              id: chatTurns.id,
+              startedAt: chatTurns.startedAt,
+            })
+            .from(chatTurns)
+            .where(
+              and(
+                inArray(chatTurns.channelId, channelIds),
+                eq(chatTurns.status, "running")
               )
-          : Promise.resolve([]),
-        db
-          .select({ sessionId: events.sessionId, at: max(events.timestamp) })
-          .from(events)
-          .where(
-            and(
-              inArray(events.sessionId, ids),
-              gte(events.timestamp, eventFloor),
-              like(events.type, "%.completed"),
-              // Session-row bookkeeping is not activity; its lifecycle
-              // bookends are (the activity read's own exclusion).
-              sql`NOT (
+            )
+        : Promise.resolve([]),
+      db
+        .select({ sessionId: events.sessionId, at: max(events.timestamp) })
+        .from(events)
+        .where(
+          and(
+            inArray(events.sessionId, ids),
+            gte(events.timestamp, eventFloor),
+            like(events.type, "%.completed"),
+            // Session-row bookkeeping is not activity; its lifecycle
+            // bookends are (the activity read's own exclusion).
+            sql`NOT (
                 ${events.subjectType} IN ('focus_session', 'session')
                 AND split_part(${events.type}, '.', 2) NOT IN (${sql.join(
                   LIVENESS_LIFECYCLE_ACTIONS.map((a) => sql`${a}`),
                   sql`, `
                 )})
               )`,
-              eventVisibleWhere({
-                userId: reader.userId,
-                roster: reader.roster,
-              })
-            )
+            eventVisibleWhere({
+              userId: reader.userId,
+              roster: reader.roster,
+            })
           )
-          .groupBy(events.sessionId),
-        db
-          .select({
-            sessionId: proposals.sessionId,
-            at: sql<
-              Date | string | null
-            >`max(greatest(${proposals.createdAt}, coalesce(${proposals.reviewedAt}, ${proposals.createdAt})))`,
-          })
-          .from(proposals)
-          .where(
-            and(
-              inArray(proposals.sessionId, ids),
-              since
-                ? or(
-                    gte(proposals.createdAt, since),
-                    gte(proposals.reviewedAt, since)
-                  )
-                : undefined,
-              proposalUserFloor(reader.userId)
-            )
-          )
-          .groupBy(proposals.sessionId),
-        channelIds.length
-          ? db
-              .select({
-                channelId: messages.channelId,
-                at: max(messages.timestamp),
-              })
-              .from(messages)
-              .where(
-                and(
-                  inArray(messages.channelId, channelIds),
-                  since ? gte(messages.timestamp, since) : undefined,
-                  eq(messages.authorType, MessageAuthorType.AI_AGENT),
-                  isNull(messages.deletedAt)
+        )
+        .groupBy(events.sessionId),
+      db
+        .select({
+          sessionId: proposals.sessionId,
+          at: sql<
+            Date | string | null
+          >`max(greatest(${proposals.createdAt}, coalesce(${proposals.reviewedAt}, ${proposals.createdAt})))`,
+        })
+        .from(proposals)
+        .where(
+          and(
+            inArray(proposals.sessionId, ids),
+            since
+              ? or(
+                  gte(proposals.createdAt, since),
+                  gte(proposals.reviewedAt, since)
                 )
+              : undefined,
+            proposalUserFloor(reader.userId)
+          )
+        )
+        .groupBy(proposals.sessionId),
+      channelIds.length
+        ? db
+            .select({
+              channelId: messages.channelId,
+              at: max(messages.timestamp),
+            })
+            .from(messages)
+            .where(
+              and(
+                inArray(messages.channelId, channelIds),
+                since ? gte(messages.timestamp, since) : undefined,
+                eq(messages.authorType, MessageAuthorType.AI_AGENT),
+                isNull(messages.deletedAt)
               )
-              .groupBy(messages.channelId)
-          : Promise.resolve([]),
-        readSessionAgentWorkAt(ids),
-      ]);
+            )
+            .groupBy(messages.channelId)
+        : Promise.resolve([]),
+      readSessionAgentWorkAt(ids),
+      // Each session's NEWEST run (its last word: seen, a state change, a
+      // replacement) and whether any of its runners is live: one row per
+      // session. A failed read is `runner: null` on every session (nothing
+      // claimed from it, the activity facts stand), never "no runner".
+      db
+        .selectDistinctOn([sessionRunners.sessionId], {
+          sessionId: sessionRunners.sessionId,
+          state: sessionRunners.state,
+          verdict: sessionRunners.verdict,
+          exitCode: sessionRunners.exitCode,
+          stateSince: sessionRunners.stateSince,
+          fencedAt: sessionRunners.fencedAt,
+          anyLive: sql<boolean>`bool_or(${runnerLiveSql()}) OVER (PARTITION BY ${sessionRunners.sessionId})`,
+        })
+        .from(sessionRunners)
+        .where(
+          and(
+            inArray(sessionRunners.sessionId, ids),
+            sql`${sessionRunners.harness} NOT LIKE '%-subagent'`
+          )
+        )
+        .orderBy(
+          sessionRunners.sessionId,
+          sql`greatest(${sessionRunners.lastSeenAt}, coalesce(${sessionRunners.stateSince}, ${sessionRunners.lastSeenAt}), coalesce(${sessionRunners.fencedAt}, ${sessionRunners.lastSeenAt})) DESC`
+        )
+        .then((rows): RunnerRow[] | null => rows as RunnerRow[])
+        .catch((err: unknown): null => {
+          logger.warn(
+            { err, sessions: ids.length },
+            "session liveness: runners read failed"
+          );
+          return null;
+        }),
+    ]);
 
     const byChannel = (rows: Array<{ channelId: string; at: unknown }>) =>
       new Map(
@@ -309,6 +439,9 @@ export async function loadSessionLiveness(
     const noteAt = byChannel(noteRows);
     const eventAt = bySession(eventRows);
     const proposalAt = bySession(proposalRows);
+    const runnerOf = runnerRows
+      ? new Map(runnerRows.map((r) => [r.sessionId, r]))
+      : null;
 
     for (const s of sessions) {
       const running = s.channelId
@@ -330,6 +463,7 @@ export async function loadSessionLiveness(
         since: running?.startedAt ?? null,
         lastAt: last === null ? null : new Date(last),
         lastAgentWorkAt: workRows.get(s.id) ?? null,
+        runner: runnerOf ? runnerFactsOf(runnerOf.get(s.id), s) : null,
       });
     }
   } catch (err) {
