@@ -19112,6 +19112,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "channel_message.created.completed";
 		readonly waitable: true;
+		readonly webhookOptIn: true;
 	};
 	readonly CHANNEL_MESSAGE_DELETED: {
 		readonly class: "fact";
@@ -19130,6 +19131,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "channel_message.delete.completed";
 		readonly waitable: false;
+		readonly webhookOptIn: true;
 	};
 	readonly CHANNEL_MESSAGE_UPDATED: {
 		readonly class: "fact";
@@ -19148,6 +19150,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "channel_message.update.completed";
 		readonly waitable: false;
+		readonly webhookOptIn: true;
 	};
 	readonly COMMAND_EXECUTED: {
 		readonly class: "fact";
@@ -19631,6 +19634,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "external_message.received.completed";
 		readonly waitable: true;
+		readonly webhookOptIn: true;
 	};
 	readonly EXTERNAL_MESSAGE_SENT: {
 		readonly class: "fact";
@@ -19661,6 +19665,7 @@ declare const OperationalEventTypes: {
 		};
 		readonly type: "external_message.sent.completed";
 		readonly waitable: true;
+		readonly webhookOptIn: true;
 	};
 	readonly EXTERNAL_WEBHOOK_RECEIVED: {
 		readonly class: "fact";
