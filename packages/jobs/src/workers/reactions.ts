@@ -508,7 +508,7 @@ function factTypeOf(payload: {
   subjectType: string;
   action: string;
   durable?: boolean;
-  owedDelivery?: "full" | "shadow";
+  owedDelivery?: "full" | "shadow" | "signal" | "log";
   eventId?: string | null;
 }): string | null {
   if (payload.action === "transition") return null;
