@@ -23,14 +23,14 @@
 
 import { useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { addToast, Button } from "@heroui/react";
+import { Button } from "@heroui/react";
 import { FileText, LayoutGrid, Plus, Share2, Sparkles } from "lucide-react";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import type { HomeOwnerKind } from "@synap-core/types/renderer-resolution";
 import { viewBindingRender } from "@synap-core/types/renderer-resolution";
 import { trpc } from "../../../lib/trpc";
 import { useT } from "../../../lib/i18n/locale-provider";
-import { CopyButton, ErrorNote, errorDetail } from "../copy-button";
+import { CopyButton, ErrorNote } from "../copy-button";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 import { CellByKey, RenderedObject } from "../object/content/rendered-object";
 import { RendererSkeleton } from "../object/content/module-frame";
@@ -38,7 +38,6 @@ import type { DrawFailure } from "../object/content/draw-failure";
 import { DocumentContentSection } from "../object/content/content-block";
 import { useDocumentContent } from "../object/content/use-document-content";
 import { useObjectRenderer } from "../object/content/use-object-renderer";
-import { lookWriteOutcome } from "../../(admin)/display/_lib/kind-looks/kind-looks-model";
 import { spaceMapPlacement } from "../space-map/model";
 import {
   PickerBody,
@@ -58,6 +57,7 @@ import {
   usePickerSteps,
 } from "../picker/picker";
 import { showsSearch } from "../picker/model";
+import { usePickerWrite } from "../picker/write";
 import { SCOPE_HOME_CATALOGS } from "./copy";
 import {
   AI_KEY,
@@ -83,7 +83,6 @@ import {
   type HomeChoice,
   type HomePageChoice,
   type HomeViewChoice,
-  type HomeWriteState,
   type HomeState,
 } from "./model";
 
@@ -498,7 +497,8 @@ export function useHomeWrite(scope: HomeScope, onDone?: () => void) {
   const utils = trpc.useUtils();
   const attach = trpc.surfaces.attach.useMutation();
   const create = trpc.surfaces.create.useMutation();
-  const [state, setState] = useState<HomeWriteState>({ kind: "idle" });
+  // The run, its receipt and its state: the pickers' ONE write hook.
+  const { state, run: runWrite, clearFailed } = usePickerWrite();
   const mySpaces = trpc.workspaces.list.useQuery(undefined, {
     // The reader's seats decide the act for a space and a project alike.
     staleTime: 60_000,
@@ -507,26 +507,17 @@ export function useHomeWrite(scope: HomeScope, onDone?: () => void) {
   const pending = attach.isPending || create.isPending;
 
   /** One write, one receipt: `write` answers the door's reply. */
-  const run = async (
+  const run = (
     write: () => Promise<{ status?: string; proposalId?: string | null }>,
     reread: () => Promise<unknown>
-  ) => {
-    try {
-      const res = await write();
-      const outcome = lookWriteOutcome(res);
-      addToast({
-        title: outcome.kind === "proposed" ? t("home.proposed") : t("home.set"),
-        color: "default",
-      });
-      setState(
-        outcome.kind === "proposed" ? { kind: "proposed" } : { kind: "idle" }
-      );
-      if (outcome.kind === "applied") await reread();
-      onDone?.();
-    } catch (err) {
-      setState({ kind: "failed", detail: errorDetail(err) });
-    }
-  };
+  ) =>
+    runWrite(write, {
+      applied: () => t("home.set"),
+      proposed: t("home.proposed"),
+      reread,
+      onApplied: () => onDone?.(),
+      onProposed: () => onDone?.(),
+    });
 
   /** What a Home write changed: the resolution and the object's surfaces. */
   const reread = () =>
@@ -546,11 +537,6 @@ export function useHomeWrite(scope: HomeScope, onDone?: () => void) {
   /** A whiteboard made for the scope in its `detail` slot (replacing its look). */
   const startWhiteboard = () =>
     run(() => create.mutateAsync(homeWhiteboard(scope)), reread);
-
-  /** A failure belongs to its try: opening the picker again starts clean. */
-  const clearFailed = () => {
-    if (state.kind === "failed") setState({ kind: "idle" });
-  };
 
   return { choose, startWhiteboard, clearFailed, pending, state, mySpaces };
 }
