@@ -31470,7 +31470,9 @@ export interface RuleDryRunMatch {
 	actualRunCount?: number;
 }
 /** WHEN: the move a reaction listens to. Empty `to` and `category` = any move. */
-export interface ReactionWhen {
+export interface ReactionMoveWhen {
+	/** A move (the default: absent means a move). */
+	on?: "move";
 	subjectType: TransitionSubjectType;
 	/** The move lands on one of these statuses. */
 	to?: readonly string[];
@@ -31500,6 +31502,29 @@ export interface ReactionWhen {
 	 */
 	carries?: string;
 }
+/**
+ * WHEN (R4): a DURABLE FACT a reaction listens to: an event owed through the
+ * event outbox and delivered in full (`oweEvent`, `delivery: "full"`), by
+ * its catalog type (`<subjectType>.<action>.completed`). Only a type the
+ * catalog marks a `fact` that reaches the `fan-out` is ever matched
+ * ({@link isReactableFactType}); a logged-only type, a projection signal or
+ * an uncatalogued string matches nothing.
+ *
+ * Its rule's effect acts on the fact's subject (`via: subject`) and must be
+ * an explicit-target act or move that does not read a move's statuses (the
+ * effects with `planFact`): a fact has no `from` or `to`.
+ *
+ * Not here, on purpose: the watcher's hourly signals and "a date is reached"
+ * (the time plan replaces the watcher's dates with owner-zone date Waits, so
+ * date triggers come as Waits).
+ */
+export interface ReactionFactWhen {
+	on: "fact";
+	/** The catalog types it listens to (`proposal.created.completed`). */
+	type: readonly string[];
+}
+/** WHEN: a move (the default) or a durable fact (R4). */
+export type ReactionWhen = ReactionMoveWhen | ReactionFactWhen;
 /**
  * VIA: the ONE existing link a reaction walks from what moved to what it
  * moves. A closed union: a declaration names a link, never an expression.

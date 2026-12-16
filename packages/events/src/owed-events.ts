@@ -263,6 +263,9 @@ function owedSideEffect(row: EventOutboxRow): SideEffectPayload {
     // The fact's id, top-level (never in `data`): the matcher's fingerprint.
     eventId: row.id,
     durable: true,
+    // Only this fan-out says which delivery the fact was owed with: the
+    // door's older emit carries `durable` and the same id, never this.
+    owedDelivery: p.delivery,
     ...(row.cause ? { cause: row.cause } : {}),
   };
 }
