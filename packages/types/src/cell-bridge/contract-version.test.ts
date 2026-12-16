@@ -114,7 +114,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   32: "eb7601d559a471eb92097e8d0c0c8410f6b90b66bb10d5300c2834034c3af314",
   33: "f55b3459365dfe51b6f77c036d7c107b15474fbaa5581b0b38e94e56400626bd",
   34: "fb860971cad9b05a4d2b0ab0df77d6642a1d7158da6e2aa973e29075c7ca0123",
-  35: "PENDING",
+  35: "9216972dd5397080f83f93ccebc707fce3612e184d2a023692f58ea50b39ee01",
 };
 
 describe("the frame contract's version", () => {
