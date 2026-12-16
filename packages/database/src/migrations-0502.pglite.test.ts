@@ -14,7 +14,7 @@
  *  - prune drops delivered rows past retention, never an owed or parked one;
  *  - SIGNAL FOLD (W-b, plan E2): a minute's later signals fold into ONE
  *    trailing row held to the minute's end with the latest payload; a fold
- *    after that row was delivered changes nothing.
+ *    after that row was claimed or delivered changes nothing.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
@@ -499,5 +499,28 @@ describe("a projection signal folds into its minute's ONE trailing row (W-b)", (
     );
     expect(late).toMatchObject({ id: first.id, duplicate: true });
     expect((await rows())[0]!.payload.data.counts).toBe(5);
+  });
+
+  it("once a dispatcher claimed it, a late fold cannot change what it delivers", async () => {
+    const due = new Date(Date.now() + 60_000);
+    const first = await foldEventOutboxSignal(
+      db,
+      { ...signal(5), dedupeKey: KEY },
+      due
+    );
+    // The minute ended: the sweeper takes the row, with the payload it read.
+    await lapse();
+    const claim = await claimOwedEvent(db, first.id);
+    expect(claim).not.toBeNull();
+    const late = await foldEventOutboxSignal(
+      db,
+      { ...signal(9), dedupeKey: KEY },
+      due
+    );
+    expect(late).toMatchObject({ id: first.id, duplicate: true });
+    // The row still holds what the dispatcher delivers: settling it as
+    // delivered never marks an unsent payload sent.
+    expect((await rows())[0]!.payload.data.counts).toBe(5);
+    expect(claim!.payload).toMatchObject({ data: { counts: 5 } });
   });
 });

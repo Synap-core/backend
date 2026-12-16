@@ -144,8 +144,8 @@ export async function insertEventOutbox(
  * one lands here, on `row.dedupeKey` (the trailing key). The first fold
  * inserts the row held until `dueAt` (the minute's end: no inline dispatch
  * can claim it before, the sweeper delivers it after); each later fold
- * replaces its payload with the latest, while it is still owed. Call inside
- * the caller's transaction.
+ * replaces its payload with the latest, while it is still owed and no
+ * dispatcher has claimed it. Call inside the caller's transaction.
  */
 export async function foldEventOutboxSignal(
   tx: Db | Tx,
@@ -164,9 +164,12 @@ export async function foldEventOutboxSignal(
         workspaceId: sql`excluded.workspace_id`,
         cause: sql`excluded.cause`,
       },
-      // Already delivered (a fold racing the minute's end): the next
-      // minute's signal carries the state on.
-      setWhere: isNull(eventOutbox.emittedAt),
+      // Already delivered, or already TAKEN by a dispatcher (a fold racing
+      // the minute's end): the next minute's signal carries the state on.
+      // `attempts`, not `claimed_until`: the held row's `claimed_until` is
+      // its minute's end, so only a claim's `attempts + 1` says it was taken.
+      // A payload changed under a claim would be marked delivered unsent.
+      setWhere: and(isNull(eventOutbox.emittedAt), eq(eventOutbox.attempts, 0)),
     })
     .returning(returning);
   if (folded) {
