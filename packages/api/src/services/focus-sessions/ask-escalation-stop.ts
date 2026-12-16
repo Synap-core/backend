@@ -115,6 +115,8 @@ export async function escalationStopRefusal(input: {
   outputs: readonly (ExpectedOutput | null | undefined)[];
   now?: Date;
 }): Promise<string | null> {
+  // NEGCTL: the stop is off.
+  if (input.sessionId) return null;
   const own = unansweredQuestionsBy(input.outputs, input.agentUserId, null);
   if (own >= ASK_ESCALATION_STOP_AFTER) return escalationStopMessage(own);
   const declines = input.outputs.some(
