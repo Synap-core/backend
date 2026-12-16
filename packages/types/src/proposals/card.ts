@@ -45,6 +45,14 @@ export interface ProposalCardAnswer {
   createdAt: string | null;
   /** How many times it was revised: the revision an approval is bound to. */
   revision: number;
+  /**
+   * Who decided it (approved, rejected, withdrew it), as the pod names them
+   * (`proposalWho`): a display name, never an id or an email. Null while it
+   * is undecided, for a standing rule's approval, and when nobody is named.
+   */
+  decidedBy: string | null;
+  /** When it was decided (ISO); null while it is undecided. */
+  decidedAt: string | null;
   /** The viewer may decide it (the approve door's own ladder). */
   viewerCanReview: boolean;
   /** Why not, as the pod typed it, or null. */
@@ -113,6 +121,8 @@ export function readProposalCardAnswer(
     askedBy: str(a.askedBy),
     createdAt: str(a.createdAt),
     revision: a.revision,
+    decidedBy: str(a.decidedBy),
+    decidedAt: str(a.decidedAt),
     viewerCanReview: a.viewerCanReview === true,
     viewerCanReviewReason: str(a.viewerCanReviewReason),
     needsInput: a.needsInput === true,

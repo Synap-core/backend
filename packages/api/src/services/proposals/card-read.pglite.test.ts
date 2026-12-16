@@ -111,6 +111,9 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 const EDITOR = randomUUID();
+/** A person who decided a request: named, and one known only by email. */
+const DECIDER = randomUUID();
+const NAMELESS = randomUUID();
 const VIEWER = randomUUID();
 const STRANGER = randomUUID();
 const AGENT = randomUUID();
@@ -178,6 +181,14 @@ beforeAll(async () => {
   for (const t of tables) await h.client!.exec(ddlFor(t));
   for (const u of [EDITOR, VIEWER, STRANGER])
     await q(`insert into users (id, user_type) values ($1, 'human')`, [u]);
+  await q(
+    `insert into users (id, user_type, name, email) values ($1, 'human', 'Ada Lovelace', 'ada@example.com')`,
+    [DECIDER]
+  );
+  await q(
+    `insert into users (id, user_type, name, email) values ($1, 'human', null, 'nameless@example.com')`,
+    [NAMELESS]
+  );
   await q(`insert into users (id, user_type) values ($1, 'agent')`, [AGENT]);
   await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1, 'W', $2, $3::jsonb)`,
@@ -222,6 +233,8 @@ describe("the frame read proposals.get: the card, on the viewer's floor", () => 
       [
         "askedBy",
         "createdAt",
+        "decidedAt",
+        "decidedBy",
         "heading",
         "id",
         "needsInput",
@@ -233,10 +246,53 @@ describe("the frame read proposals.get: the card, on the viewer's floor", () => 
       ].sort()
     );
     expect(JSON.stringify(card)).not.toContain("payload-only");
+    // Pending: nobody decided it yet.
+    expect(card.decidedBy).toBeNull();
+    expect(card.decidedAt).toBeNull();
   });
 
-  it("a viewer, a stranger and an id that matches nothing: the SAME NOT_FOUND", async () => {
+  it("decided by a person: their display name and when; never an email; undecided reads null whatever its review columns say", async () => {
+    const at = "2026-12-16T11:00:00.000Z";
+    const approved = await fileProposal(0);
+    await q(
+      `update proposals set status = 'approved', reviewed_by = $2, reviewed_at = $3 where id = $1`,
+      [approved, DECIDER, at]
+    );
+    expect(await readCard(person(EDITOR), approved)).toMatchObject({
+      status: "approved",
+      decidedBy: "Ada Lovelace",
+      decidedAt: at,
+    });
+    // A decider known only by email: the card names nobody, never the email.
+    const byEmail = await fileProposal(0);
+    await q(
+      `update proposals set status = 'rejected', reviewed_by = $2, reviewed_at = $3 where id = $1`,
+      [byEmail, NAMELESS, at]
+    );
+    const rejected = await readCard(person(EDITOR), byEmail);
+    expect(rejected).toMatchObject({ status: "rejected", decidedAt: at });
+    expect((rejected as { decidedBy: unknown }).decidedBy).toBeNull();
+    expect(JSON.stringify(rejected)).not.toContain("@");
+    // A failed approval is still undecided (retried or ended): no decider.
+    const failed = await fileProposal(0);
+    await q(
+      `update proposals set status = 'approval_failed', reviewed_by = $2, reviewed_at = $3 where id = $1`,
+      [failed, DECIDER, at]
+    );
+    expect(await readCard(person(EDITOR), failed)).toMatchObject({
+      status: "approval_failed",
+      decidedBy: null,
+      decidedAt: null,
+    });
+  });
+
+  it("a viewer, a stranger and an id that matches nothing: the SAME NOT_FOUND, decided or not", async () => {
     const id = await fileProposal(0);
+    // Decided, so a leak of who decided it (or of its status) would show.
+    await q(
+      `update proposals set status = 'approved', reviewed_by = $2, reviewed_at = now() where id = $1`,
+      [id, DECIDER]
+    );
     const refusals = await Promise.all(
       [
         readCard(person(VIEWER), id),
