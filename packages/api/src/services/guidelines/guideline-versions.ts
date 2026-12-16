@@ -51,8 +51,7 @@ import {
 } from "@synap/database";
 import { profiles, ProposalStatus } from "@synap/database/schema";
 import type { ConfigSetting } from "@synap/database/schema";
-import { createLogger } from "@synap-core/core";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { isGuidelineSourceKind } from "./source-kind.js";
 import { getWorkspaceRole, isPodAdmin } from "../../utils/workspace-role.js";
 import { mergeProposalRevision } from "../proposals/proposals-service.js";
@@ -227,8 +226,6 @@ export async function recordCorrectionAsGuideline(
 
 // ── Agent-stated: the same correction, PROPOSED ─────────────────────────────
 
-const logger = createLogger({ module: "guideline-versions" });
-
 /**
  * The dedup identity of a correction proposal. Its OWN namespace — never the
  * scanner's `structureClusterKey` — so a pending stated correction and the
@@ -299,39 +296,42 @@ export const correctionProposalDbDeps: CorrectionProposalDeps = {
     return row?.id ?? null;
   },
   async fileProposal({ data, workspaceId, userId, agentUserId }) {
-    // `db` passed explicitly: the one pending-proposal door, on this module's
-    // connection.
-    const { proposal } = await insertPendingProposal(
-      {
-        workspaceId,
-        targetType: "governance",
-        targetId: userId,
-        proposalType: STRUCTURE_GUIDELINE_PROPOSAL_TYPE,
-        data: data as unknown as Record<string, unknown>,
-        createdBy: userId,
-        proposedByUserId: null,
-        // OWNER FLOOR (0248): the human the guideline applies to decides (D1).
-        subjectUserId: userId,
-        agentUserId,
-      },
-      db
-    );
-    void emitSideEffects({
-      subjectType: "proposal",
-      action: "created",
-      subjectId: proposal.id,
-      userId,
-      data: {
-        proposalStatus: "created",
-        targetType: "governance",
-        changeType: STRUCTURE_GUIDELINE_PROPOSAL_TYPE,
-      },
-    }).catch((err) => {
-      logger.warn(
-        { err, proposalId: proposal.id },
-        "correction guideline proposal: emitSideEffects failed (non-fatal)"
+    // The one pending-proposal door, on this module's connection's
+    // transaction: the proposal and its fact commit together (durable events
+    // W-d2).
+    const { proposal, owed } = await db.transaction(async (tx) => {
+      const filed = await insertPendingProposal(
+        {
+          workspaceId,
+          targetType: "governance",
+          targetId: userId,
+          proposalType: STRUCTURE_GUIDELINE_PROPOSAL_TYPE,
+          data: data as unknown as Record<string, unknown>,
+          createdBy: userId,
+          proposedByUserId: null,
+          // OWNER FLOOR (0248): the human the guideline applies to decides (D1).
+          subjectUserId: userId,
+          agentUserId,
+        },
+        tx
       );
+      const owedFact = await oweEvent(tx, {
+        subjectType: "proposal",
+        action: "created",
+        subjectId: filed.proposal.id,
+        userId,
+        workspaceId: null,
+        data: {
+          proposalStatus: "created",
+          targetType: "governance",
+          changeType: STRUCTURE_GUIDELINE_PROPOSAL_TYPE,
+        },
+        delivery: "full",
+      });
+      return { proposal: filed.proposal, owed: owedFact };
     });
+    // Never throws: a failed delivery is left owed for the sweeper.
+    await dispatchOwed(owed);
     return proposal.id;
   },
 };
