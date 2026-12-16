@@ -1022,12 +1022,13 @@ What happened, newest first — read-only. A RANGE: `from` (ISO, or YYYY-MM-DD i
 
 **List agents and computers** · Group: `sessions` · readOnlyHint: true · openWorldHint: false
 
-Who can take the person's work, and on which COMPUTER — read-only. `devices[]`: their devices (kind, status, resources; a computer's `principalUserId` is its agentUserId; `null` with `devicesError` when not granted or unreadable). `computers[]` are theirs (match their words, e.g. 'my devbox', against these names first, then agent names/types; 2+ fit → ask). Each agent: `computer`, `canTakeYourWork` (else `whyNot`), `live` (a runner serves it now), `paused`, `lastSeenAt`, `servedAt` (when a process running it last called; null = never measured), `nobodyRuns` (true = nothing on its computer runs it now; false = a runner served it in the live window; null = not measured, or not a pull agent on a computer), and `handOff` — what YOUR hand-off would do now: `direct`, `asks_you` (the person approves it first: give them the reply's review link), `blocked` (`handOffReason`); ready ones come first. Hand NEW work: `synap_start_session` with `agentIds:[agentUserId]`, a goal and 2-5 criteria; work in flight ('this session'): `synap_update_session` `addAgentId`. Then follow its room (`synap_get_thread_context` on the session's `channelId`; outcomes via `synap_get_session`) and report back. Paused, not live or `nobodyRuns: true`: say so, never hand off silently. How: `load_skill` `system/synap/hand-off`.
+Who can take the person's work, and on which COMPUTER — read-only. `computers[]` are theirs (match their words, e.g. 'my devbox', against these names first, then agent names/types; 2+ fit → ask); `devices[]` their devices (`null` + `devicesError` when not granted). Each agent: `computer`, `roles` (pick the one whose role fits the piece), `canTakeYourWork` (else `whyNot`), `live` (a runner serves it now), `paused`, `nobodyRuns` (true = nothing runs it now), `orchestrator: true` on the person's orchestrator, and `handOff` — what YOUR hand-off would do now: `direct`, `asks_you` (the person approves first: give them the review link), `blocked` (`handOffReason`); ready ones first. `detail:'lean'`: only what choosing needs, 50 agents in one reply. Hand NEW work: `synap_start_session` with `agentIds:[agentUserId]`, a goal and 2-5 criteria; work in flight: `synap_update_session` `addAgentId`. Then follow its room (`synap_get_thread_context` on its `channelId`) and report back. Paused, not live or `nobodyRuns: true`: say so, never hand off silently. Every field, and how: `load_skill` `system/synap/hand-off`.
 
-| Parameter | Type   | Required | Description                    |
-| --------- | ------ | -------- | ------------------------------ |
-| `limit`   | number | no       | Page size, default 50, max 200 |
-| `offset`  | number | no       | nextOffset of the prior reply  |
+| Parameter | Type   | Required | Description                                                                                   |
+| --------- | ------ | -------- | --------------------------------------------------------------------------------------------- |
+| `detail`  | enum   | no       | lean: what choosing needs. full (default): every field, with devices. One of: `lean`, `full`. |
+| `limit`   | number | no       | Page size, default 50, max 200                                                                |
+| `offset`  | number | no       | nextOffset of the prior reply                                                                 |
 
 ## synap_create_cell
 
