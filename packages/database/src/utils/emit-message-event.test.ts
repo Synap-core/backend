@@ -10,7 +10,8 @@ const mocks = vi.hoisted(() => ({
   append: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("@synap-core/core", () => ({
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     info: vi.fn(),
     warn: mocks.warn,

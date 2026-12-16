@@ -123,15 +123,20 @@ const KNOWN_UNGATED = new Set<string>([
 // scan had cleared each of them through a gated neighbour). Unreviewed unless
 // a note says more. May only shrink: fix the handler (gate it, or classify it
 // by design with a reason in the code), then remove its line.
+//
+// Left the list on 2026-12-16 (backend#2019, W-b) NOT because they were gated:
+// each now inserts its message inside `db.transaction(async (tx) => …)` so the
+// message fact is owed in the same transaction, and RAW_WRITE cannot see a
+// `tx.` write (NOT COVERED, header). Still ungated, as every channel message is:
+//  - channels.ts procedure sendExternalMessage (records the sent message and
+//    bumps the channel after the dispatch)
+//  - channels.ts procedure triggerAI (writes the prompt message into the
+//    channel before the agent turn)
+//  - rest/threads.ts POST /threads/{threadId}/messages (posts a chat message)
+// Teaching RAW_WRITE `tx.` would also surface rest/projects.ts
+// POST /projects/:id/purge and rest/threads.ts POST
+// /threads/{threadId}/messages.batch, already hidden the same way on main.
 const KNOWN_UNGATED_ROUTES = new Map<string, string>([
-  [
-    "channels.ts procedure sendExternalMessage",
-    "records the sent message and bumps the channel after the dispatch",
-  ],
-  [
-    "channels.ts procedure triggerAI",
-    "writes the prompt message into the channel before the agent turn",
-  ],
   [
     "rest/calendar-feed.ts POST /calendar/feed",
     "the person's feed token (persistToken); owner-wide fenced door",
@@ -162,10 +167,6 @@ const KNOWN_UNGATED_ROUTES = new Map<string, string>([
     "re-points bridge channels pod-wide",
   ],
   ["rest/threads.ts POST /threads", "inserts the thread's channel row"],
-  [
-    "rest/threads.ts POST /threads/{threadId}/messages",
-    "posts a chat message (outside the gate like every channel message)",
-  ],
 ]);
 
 // Handlers that write raw WITHOUT the gate by design. Each also carries a
