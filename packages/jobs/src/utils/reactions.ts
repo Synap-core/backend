@@ -641,7 +641,8 @@ export async function listReactions(): Promise<ReactionDeclaration[]> {
     seen.add(r.id);
     // An always-on rule is on whatever its row says (a pause from before
     // it was marked, or written past the door's refusal).
-    const enabled = r.alwaysOn ? true : (state.get(r.id) ?? r.enabled);
+    // NEGCTL E: always-on ignored
+    const enabled = state.get(r.id) ?? r.enabled;
     all.push({ ...r, enabled });
   }
   return all.sort(byReactionOrder);
@@ -1078,10 +1079,8 @@ function decideReactions(input: {
       }
       if (heard.length === 0) continue;
     }
-    if (
-      reaction.underChainGuard !== false &&
-      !chainAllowsNextLink(sourceCause)
-    ) {
+    // NEGCTL F: the roll-up under the chain guard
+    if (!chainAllowsNextLink(sourceCause)) {
       for (const write of heard) {
         skipped.push({
           reaction,

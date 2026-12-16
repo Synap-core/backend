@@ -418,7 +418,9 @@ export async function setReactionRuleOn(input: {
   | { status: "not_found" }
   | { status: "denied"; reason: string }
 > {
-  const alwaysOnWhy = input.on ? null : reactionAlwaysOnWhy(input.reactionId);
+  // NEGCTL E: the pause refusal skipped
+  const alwaysOnWhy = input.on ? null : (null as string | null);
+  void reactionAlwaysOnWhy;
   if (alwaysOnWhy) {
     return {
       status: "denied",

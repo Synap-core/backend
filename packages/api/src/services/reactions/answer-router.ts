@@ -251,7 +251,8 @@ export const routeAnswerEffect: TargetedEffect<"route_answer"> = {
       kinds: string[];
     };
     // Before ANY kind acts: is this still the slot's answer? (See the header.)
-    if (!(await answerStillStands(answered))) {
+    // NEGCTL D: the stale-answer check skipped
+    if (!answered) {
       return {
         status: "moved_meanwhile",
         detail: `the answer to “${answered.expectedLabel}” was changed or withdrawn since: not acted on`,
