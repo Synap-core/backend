@@ -228,6 +228,7 @@ export {
   type ProposalRevertPlan,
   type RevertPlannerInput,
 } from "./proposals/revert.js";
+import { claimInPlaceApproval } from "./proposals/in-place-approval.js";
 import {
   alreadyDecidedApprovalError,
   applyProposalApproval,
@@ -723,27 +724,6 @@ type ApproveManyItem = {
   identity?: ProposalExecutorResult["identity"];
   identities?: ProposalExecutorResult["identities"];
 };
-
-/**
- * The requests an in-place approval (`requireUndecided`, a proposal card) is
- * applying right now, in this API process. The status check cannot see a
- * second press that read the request undecided while the first is still
- * applying it; this does. Not across processes: a pod runs one API.
- */
-const inPlaceApprovals = new Set<string>();
-
-/** Claim one request for an in-place approval, or refuse (CONFLICT). */
-function claimInPlaceApproval(proposalId: string): () => void {
-  if (inPlaceApprovals.has(proposalId)) {
-    throw new TRPCError({
-      code: "CONFLICT",
-      message:
-        "This proposal is being approved right now. Wait a moment and look again.",
-    });
-  }
-  inPlaceApprovals.add(proposalId);
-  return () => inPlaceApprovals.delete(proposalId);
-}
 
 /**
  * One item of a many-proposal approval (`batchApprove`, `approveSession`): the
