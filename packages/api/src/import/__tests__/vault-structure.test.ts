@@ -340,3 +340,198 @@ describe("planVaultStructure: views are saved filters with a stable key", () => 
     expect(plan.structure.withheld?.views).toMatch(/no space/);
   });
 });
+
+/** The notes of `titles` are linked by name to records the pod already holds. */
+function linking(input: VaultStructureInput, titles: string[]) {
+  input.operations = input.operations.map((o, i) =>
+    o.op === "create_entity" && o.title && titles.includes(o.title)
+      ? { ...o, existingEntityId: `pod-${i}` }
+      : o
+  );
+  return input;
+}
+
+describe("planVaultStructure: the founder's vault (S3, proposal de0ca41c)", () => {
+  // The real tree, cut down: "5. Projects" (numbered buckets, a writings
+  // collection, started projects) and "3. 2nd Brain" (topic folders).
+  const n = (path: string, ...titles: string[]): Note[] =>
+    titles.map((title) => ({ path: path.split("/"), title }));
+  const IDEAS = "5. Projects/1 - Ideas";
+  const WRIT = "5. Projects/- Writings";
+  const RN = `${WRIT}/La République Numérique`;
+  const BRAIN = "3. 2nd Brain";
+  const S3: Note[] = [
+    ...n(IDEAS, "Notes data storage"),
+    ...n(`${IDEAS}/In dev`, "Dev A", "Dev B", "Dev C"),
+    ...n(`${IDEAS}/General Optimisation`, "Optim"),
+    ...n(`${IDEAS}/Small projects/Smart contract dev`, "Smart contract dev", "Solidity", "Audits", "Gas"),
+    ...n(`${IDEAS}/Smart live revolution`, "Smart live revolution", "Smart city", "Co-living smart home", "Real estate owning", "Home to smart home", "Smart home creation", "Projet service (smart) home"),
+    ...n("5. Projects/2 - Process", "Project creation steps", "Build a product", "Create a team", "The 3 product rule"),
+    ...n("5. Projects/Started projects/Hashguard", "Hashguard", "Hashguard Cahier des charges", "Hashguard white"),
+    ...n("5. Projects/Started projects/WineSafe", "Pitch", "Pricing", "Market", "Roadmap"),
+    ...n(`${WRIT}/Optimisation d'un monde`, "Intro", "Plan"),
+    ...n(`${WRIT}/Optimisation d'un monde/All`, "A1", "A2", "A3", "A4", "A5"),
+    ...n(RN, "RN 1", "RN 2", "RN 3", "RN 4"),
+    ...n(`${RN}/Analyse`, "Analyse 1", "Analyse 2"),
+    ...n(`${RN}/Analyse/1- Clivages`, "Clivage 1", "Clivage 2", "Clivage 3"),
+    ...n(`${RN}/Analyse/Trois dimensions`, "Dim 1", "Dim 2", "Dim 3"),
+    ...n(BRAIN, "Inbox", "Ideas"),
+    ...n(`${BRAIN}/All`, "B1", "B2", "B3", "B4"),
+    ...n(`${BRAIN}/Cheat sheet`, "Maths cheat sheet"),
+    ...n(`${BRAIN}/Cheat sheet/Productivity`, "P1", "P2", "P3", "P4"),
+    ...n(`${BRAIN}/Cheat sheet/Tech`, "Tech cheat sheet"),
+    ...n(`${BRAIN}/Cheat sheet/Tech/IA prompt`, "IA prompt", "Prompt 1", "Prompt 2", "Prompt 3", "Prompt 4"),
+    ...n(`${BRAIN}/Physic`, "Physic", "Waves", "Optics", "Mechanics"),
+  ];
+  // As on the pod: three folder notes match records it already held by name.
+  const plan = () =>
+    planVaultStructure(
+      linking(build(S3), ["Hashguard", "Smart live revolution", "IA prompt"])
+    );
+
+  it("proposes the vault's projects, a folder note the pod holds included", () => {
+    const byName = new Map(plan().structure.projects.map((p) => [p.name, p]));
+    expect([...byName.keys()].sort()).toEqual([
+      "Hashguard",
+      "La République Numérique",
+      "Optimisation d'un monde",
+      "Smart contract dev",
+      "Smart live revolution",
+      "WineSafe",
+    ]);
+    // Confirmed by their folder notes, though the pod held them already.
+    expect(byName.get("Hashguard")).toMatchObject({
+      signal: "folder-note",
+      tickedByDefault: true,
+      notes: 3,
+    });
+    expect(byName.get("Smart live revolution")).toMatchObject({
+      signal: "folder-note",
+      tickedByDefault: true,
+      notes: 7,
+    });
+    expect(byName.get("Smart contract dev")).toMatchObject({
+      signal: "folder-note",
+      tickedByDefault: true,
+    });
+    // Chapters fold into their project, numbered or not.
+    expect(byName.get("La République Numérique")).toMatchObject({ notes: 12 });
+    expect(byName.get("Optimisation d'un monde")).toMatchObject({ notes: 7 });
+  });
+
+  it("a project's subject is the record the pod already holds for its folder note", () => {
+    const p = plan();
+    const hashguard = p.structure.projects.find((x) => x.name === "Hashguard")!;
+    const op = p.operations.find(
+      (o) => o.op === "create_project" && o.ref === hashguard.ref
+    );
+    const note = p.operations.find(
+      (o) => o.op === "create_entity" && o.title === "Hashguard"
+    );
+    expect(note).toMatchObject({ existingEntityId: expect.any(String) });
+    expect(op).toMatchObject({ subjectRef: note && "ref" in note ? note.ref : "" });
+    // The record the pod holds is not filed again; the new notes are.
+    expect(note && "projectRef" in note ? note.projectRef : undefined).toBe(
+      undefined
+    );
+    const filed = p.operations.filter(
+      (o) => o.op === "create_entity" && o.projectRef === hashguard.ref
+    );
+    expect(filed).toHaveLength(2);
+  });
+
+  it("never proposes a numbered bucket or a knowledge base's topic folder", () => {
+    const names = plan().structure.projects.map((p) => p.name);
+    for (const container of [
+      "1 - Ideas",
+      "2 - Process",
+      "All",
+      "Productivity",
+      "Tech",
+      "IA prompt",
+      "Small projects",
+    ])
+      expect(names).not.toContain(container);
+  });
+});
+
+describe("planVaultStructure: containers", () => {
+  it("an unconfirmed folder whose sub-folders are mostly projects is a container", () => {
+    const plan = planVaultStructure(
+      build([
+        { path: ["Projects", "Clients"], title: "Clients overview" },
+        { path: ["Projects", "Clients"], title: "Rates" },
+        { path: ["Projects", "Clients"], title: "Contracts" },
+        ...["Acme", "Kickoff", "Brief"].map((title) => ({
+          path: ["Projects", "Clients", "Acme"],
+          title,
+        })),
+        ...["Globex", "Kickoff", "Brief"].map((title) => ({
+          path: ["Projects", "Clients", "Globex"],
+          title,
+        })),
+      ])
+    );
+    expect(plan.structure.projects.map((p) => p.name).sort()).toEqual([
+      "Acme",
+      "Globex",
+    ]);
+  });
+
+  it("a container whose folder note says `type: project` is still proposed", () => {
+    const plan = planVaultStructure(
+      build([
+        {
+          path: ["Projects", "1 - Launch"],
+          title: "1 - Launch",
+          metadata: { type: "project" },
+        },
+        { path: ["Projects", "1 - Launch"], title: "Plan" },
+        { path: ["Projects", "1 - Launch"], title: "Budget" },
+      ])
+    );
+    expect(plan.structure.projects.map((p) => p.name)).toEqual(["1 - Launch"]);
+  });
+});
+
+describe("planVaultStructure: an import's lists show its own records (finding 2757a0e9)", () => {
+  const SOURCE = "dir:713bcadadf9e26fb";
+  const fromSource = {
+    field: "properties.importSource",
+    operator: "equals",
+    value: SOURCE,
+  };
+
+  it("stamps its source on every record it creates, never on one the pod holds", () => {
+    const plan = planVaultStructure(
+      linking(build(VAULT, { sourceKey: SOURCE }, 2), ["Pitch"])
+    );
+    for (const o of plan.operations) {
+      if (o.op !== "create_entity") continue;
+      expect(o.properties?.importSource).toBe(
+        o.existingEntityId ? undefined : SOURCE
+      );
+    }
+  });
+
+  it("scopes the kind, calendar and folder lists to its source, keyed by it", () => {
+    const plan = planVaultStructure(build(VAULT, { sourceKey: SOURCE }, 5));
+    const ops = plan.operations.flatMap((o) =>
+      o.op === "create_view" ? [o] : []
+    );
+    const kind = ops.find((o) => o.scopeProfileSlugs?.[0] === "person" && o.viewType === "list");
+    expect(kind).toMatchObject({
+      filters: [fromSource],
+      stableKey: vaultViewKey("kind", `person@${SOURCE}`),
+    });
+    const cal = ops.find((o) => o.viewType === "calendar");
+    expect(cal?.filters).toContainEqual(fromSource);
+    expect(cal?.stableKey).toBe(vaultViewKey("calendar", `note@${SOURCE}`));
+    const folder = plan.structure.views.find((v) => v.basis === "folder")!;
+    const folderOp = ops.find((o) => o.ref === folder.ref);
+    expect(folderOp?.filters).toContainEqual(fromSource);
+    expect(folderOp?.stableKey).toBe(
+      vaultViewKey("folder", `Z_Ressources@${SOURCE}`)
+    );
+  });
+});

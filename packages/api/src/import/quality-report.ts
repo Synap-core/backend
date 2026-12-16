@@ -10,6 +10,7 @@
 
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import type { ImportHomesSummary } from "../services/import/structuring.js";
+import { importBodyHash } from "./import-stable-identity.js";
 
 export type QualitySeverity = "info" | "warn" | "blocker";
 
@@ -122,16 +123,58 @@ export type ImportIntegrity = {
 };
 
 /**
+ * Whether the pod record a file's row was linked to by NAME already holds the
+ * file's text (finding 2a73c037: a moved or re-copied vault was refused for
+ * "lost bodies" whose pod copy had the same path and the same hash).
+ *  - The record carries the hash an import stored (`contentHash`, the file's
+ *    whole text): `same` when it equals the file's, else `different`.
+ *  - It carries none (made before stable keys, or by hand): its body decides,
+ *    compared as the pod stores a body (`importBodyHash`). `unknown` until the
+ *    caller has read that body (`pod.body` undefined); a record with no body
+ *    at all does not hold the text.
+ * Pure.
+ */
+export function podHoldsFileText(
+  file: { contentHash?: string; body: string; title: string },
+  pod: {
+    title: string | null;
+    properties: Record<string, unknown>;
+    /** Its body document's text; null when it has none; undefined: not read. */
+    body?: string | null;
+  }
+): "same" | "different" | "unknown" {
+  const stored = pod.properties.contentHash;
+  if (typeof stored === "string" && stored.length > 0) {
+    return file.contentHash !== undefined && stored === file.contentHash
+      ? "same"
+      : "different";
+  }
+  if (pod.body === undefined) return "unknown";
+  const inline = pod.properties.content;
+  const podBody =
+    pod.body ?? (typeof inline === "string" ? inline : null) ?? "";
+  if (!podBody.trim()) return "different";
+  return importBodyHash(podBody, pod.title) ===
+    importBodyHash(file.body, file.title)
+    ? "same"
+    : "different";
+}
+
+/**
  * Measure what a run loses or blurs. `refOfItem(i)` is item i's own row; a
  * row folded into another (`foldedInto`) or linked by name to an older pod
- * record (`linkedByName`) does not write that file's text. `knownPaths` are
- * the paths the source root stored before (as stored). Pure.
+ * record (`linkedByName`) does not write that file's text, unless that record
+ * already holds it (`linkedSameText`, `podHoldsFileText`): nothing is lost
+ * then. `knownPaths` are the paths the source root stored before (as stored).
+ * Pure.
  */
 export function measureImportIntegrity(args: {
   items: ReadonlyArray<{ body?: string; sourceFile?: string; title: string }>;
   refOfItem: (i: number) => string | undefined;
   foldedInto?: ReadonlyMap<string, string>;
   linkedByName?: ReadonlySet<string>;
+  /** Rows linked by name to a pod record that holds the same text. */
+  linkedSameText?: ReadonlySet<string>;
   /** The run's paths as the caller sent them (before NFC). */
   rawPaths: ReadonlyArray<string>;
   knownPaths?: Iterable<string>;
@@ -144,7 +187,10 @@ export function measureImportIntegrity(args: {
     if (!ref) return;
     const folded = args.foldedInto?.has(ref) ?? false;
     if (folded) foldedFiles.push(item.sourceFile);
-    if (folded || args.linkedByName?.has(ref)) lostBodies.push(item.sourceFile);
+    const linkedAway =
+      (args.linkedByName?.has(ref) ?? false) &&
+      !(args.linkedSameText?.has(ref) ?? false);
+    if (folded || linkedAway) lostBodies.push(item.sourceFile);
   });
   // Two spellings of one path inside the run (two files would be one), or
   // among the root's stored keys (an earlier run made the same file twice).
@@ -175,6 +221,7 @@ const isBookkeepingKey = (k: string): boolean =>
     "source",
     "status",
     "importSourceDocumentId",
+    "importSource",
   ].includes(k) ||
   /status$/i.test(k) ||
   /confidence$/i.test(k);
