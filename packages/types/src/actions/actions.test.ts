@@ -385,6 +385,8 @@ describe("the proposal card's actions: approve and reject in place (frame contra
     askedBy: "Claude Code",
     createdAt: null,
     revision: 3,
+    decidedBy: null,
+    decidedAt: null,
     viewerCanReview: true,
     viewerCanReviewReason: null,
     needsInput: false,

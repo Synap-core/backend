@@ -29,6 +29,8 @@ const ANSWER: ProposalCardAnswer = {
   askedBy: "Claude Code",
   createdAt: "2026-12-16T10:00:00.000Z",
   revision: 2,
+  decidedBy: null,
+  decidedAt: null,
   viewerCanReview: true,
   viewerCanReviewReason: null,
   needsInput: false,
@@ -98,6 +100,25 @@ describe("the revision an approval is bound to", () => {
     expect(proposalRevisionOf(proposalFingerprint({ revision: 7 }))).toBe(7);
     for (const bad of ["", "x", "-1", "1.5", " 2", "2 ", 2, null, undefined])
       expect(proposalRevisionOf(bad)).toBeNull();
+  });
+
+  it("a decided answer keeps who decided and when; a missing one reads null", () => {
+    const decided = {
+      ...ANSWER,
+      status: "approved",
+      decidedBy: "Ada Lovelace",
+      decidedAt: "2026-12-16T11:00:00.000Z",
+    };
+    expect(readProposalCardAnswer(decided)).toEqual(decided);
+    const { decidedBy: _b, decidedAt: _a, ...old } = decided;
+    expect(readProposalCardAnswer(old)).toMatchObject({
+      decidedBy: null,
+      decidedAt: null,
+    });
+    expect(read({ data: decided })).toMatchObject({
+      state: "decided",
+      answer: { decidedBy: "Ada Lovelace" },
+    });
   });
 
   it("reads only the card's own fields off an answer", () => {
