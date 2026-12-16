@@ -650,7 +650,8 @@ describe("continuation packet — live", () => {
     expect(live.turnInFlight).toBe(false);
     expect(live.ended).toEqual({
       result: "blocked",
-      label: "Ended: blocked",
+      // The key of its words, resolved by the reader in its own language.
+      labelKey: "run_blocked",
       verdict: "blocked",
       exitCode: "0",
       at: endedAt.toISOString(),

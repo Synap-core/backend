@@ -14,6 +14,10 @@
  *   - "a subagent's end is the session's"      → SUB reads ended
  *   - "a replaced run is not an end"           → FENCED reads working
  *   - "the oldest row decides"                 → ENDED_THEN_DONE reads blocked
+ *   - "a tie on the last word is arbitrary"    → TIE reads the fenced run
+ *   - "an end is final"                        → REVIVED reads ended
+ *   - "any agent event after the end revives"  → ASKED reads working
+ *   - "delivered = stamped done only"          → DECIDED reads no result
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -46,7 +50,7 @@ import {
 } from "@synap-core/types/run-activity";
 import {
   declaredOutputsState,
-  endedWithLabel,
+  endedWithLabelKey,
   loadSessionLiveness,
 } from "../session-liveness.js";
 
@@ -110,17 +114,19 @@ async function runner(
     exitCode?: string | null;
     fencedAgo?: number;
     harness?: string;
+    epoch?: number;
   }
 ) {
   await q(
-    `insert into session_runners (session_id, client_key, user_id, harness, conversation_id, process_key, state, state_since, verdict, exit_code, fenced_at, fenced_by, first_seen_at, last_seen_at)
+    `insert into session_runners (session_id, client_key, user_id, harness, conversation_id, process_key, state, state_since, verdict, exit_code, fenced_at, fenced_by, first_seen_at, last_seen_at, run_epoch)
      values ($1, $2, $3, $4, '', $5, $6,
              case when $7::int is null then null else now() - ($7::int * interval '1 minute') end,
              $8, $9,
              case when $10::int is null then null else now() - ($10::int * interval '1 minute') end,
              case when $10::int is null then null else 'person' end,
              now() - interval '1 hour',
-             now() - ($11::int * interval '1 minute'))`,
+             now() - ($11::int * interval '1 minute'),
+             $12)`,
     [
       sessionId,
       `key:${randomUUID()}`,
@@ -133,6 +139,28 @@ async function runner(
       over.exitCode ?? null,
       over.fencedAgo ?? null,
       over.seenAgo,
+      over.epoch ?? null,
+    ]
+  );
+}
+
+/** An event on the session `minutesAgo` ago; `agent` = an agent's. */
+async function event(
+  sessionId: string,
+  minutesAgo: number,
+  opts: { agent?: boolean; type?: string } = {}
+) {
+  await q(
+    `insert into events (id, session_id, agent_user_id, user_id, subject_type, subject_id, type, timestamp, data)
+     values ($1, $2, $3, $4, 'entity', $5, $6, now() - ($7::int * interval '1 minute'), '{}'::jsonb)`,
+    [
+      randomUUID(),
+      sessionId,
+      opts.agent === false ? null : "agent-1",
+      OWNER,
+      randomUUID(),
+      opts.type ?? "entity.update.completed",
+      minutesAgo,
     ]
   );
 }
@@ -171,9 +199,9 @@ describe("loadSessionLiveness reads the runners: a run that ended wins (finding 
     const now = Date.now();
     expect(isSessionWorkingNow(live, now)).toBe(false);
     expect(sessionLiveState(live, now)).toBe("ended");
-    expect(endedWithLabel(sessionLiveEnd(live, now))).toMatchObject({
+    expect(endedWithLabelKey(sessionLiveEnd(live, now))).toMatchObject({
       result: "no_result",
-      label: "Ended: no result",
+      labelKey: "run_no_result",
       exitCode: "0",
     });
   });
@@ -267,6 +295,94 @@ describe("loadSessionLiveness reads the runners: a run that ended wins (finding 
     expect(sessionRunEnded(await read(s))?.verdict).toBe("blocked");
   });
 
+  it("TIE: a fence stamped at the instant the next run was last seen → the run still holding the session decides", async () => {
+    const s = await session();
+    // Run 1 replaced 4 min ago; run 2, not ended, last seen at that SAME
+    // instant and quiet since (not live): no run ended. The replaced row is
+    // written first, so an order without the tiebreak meets it first.
+    await runner(s.id, { state: "busy", seenAgo: 20, fencedAgo: 4, epoch: 1 });
+    await runner(s.id, { state: "busy", seenAgo: 4, epoch: 2 });
+    await q(
+      `update session_runners set last_seen_at = (
+         select fenced_at from session_runners where session_id = $1 and run_epoch = 1)
+       where session_id = $1 and run_epoch = 2`,
+      [s.id]
+    );
+    expect((await read(s)).runner).toEqual({ live: false, ended: null });
+  });
+
+  it("TIE between two ended runs at one instant → the newer run (epoch) decides", async () => {
+    const s = await session();
+    // The older run is written first, so an order without the tiebreak
+    // meets it first.
+    await runner(s.id, {
+      state: "ended",
+      seenAgo: 3,
+      endedAgo: 3,
+      verdict: "done",
+      epoch: 1,
+    });
+    await runner(s.id, {
+      state: "ended",
+      seenAgo: 3,
+      endedAgo: 3,
+      verdict: "blocked",
+      epoch: 2,
+    });
+    const at = new Date(Date.now() - 3 * 60_000).toISOString();
+    await q(
+      `update session_runners set state_since = $2, last_seen_at = $2 where session_id = $1`,
+      [s.id, at]
+    );
+    expect(sessionRunEnded(await read(s))?.verdict).toBe("blocked");
+  });
+
+  it("REVIVED: an agent's work event newer than the end → not ended, the window decides", async () => {
+    const s = await session();
+    await runner(s.id, { state: "ended", seenAgo: 4, endedAgo: 4 });
+    await event(s.id, 1);
+
+    const live = await read(s);
+    expect(live.runner).toEqual({ live: false, ended: null });
+    expect(isSessionWorkingNow(live, Date.now())).toBe(true);
+  });
+
+  it("not revived: a person's event, the agent's asking, or agent work before the end", async () => {
+    const s = await session();
+    await runner(s.id, { state: "ended", seenAgo: 4, endedAgo: 4 });
+    await event(s.id, 1, { agent: false });
+    await event(s.id, 1, { type: "focus_session.slot_asked.completed" });
+    await event(s.id, 6);
+
+    const live = await read(s);
+    expect(live.runner?.ended).not.toBeNull();
+    expect(isSessionWorkingNow(live, Date.now())).toBe(false);
+  });
+
+  it("DECIDED: an output the person's answer decided is delivered", async () => {
+    const decided = {
+      key: "pick",
+      label: "Pick the plan",
+      kind: "decision",
+      decisionId: randomUUID(),
+      answer: {
+        value: "a",
+        askSnapshot: { mode: "choose", options: [{ label: "A" }] },
+      },
+    };
+    const s = await session([decided]);
+    await runner(s.id, {
+      state: "ended",
+      seenAgo: 3,
+      endedAgo: 3,
+      exitCode: "0",
+    });
+
+    const end = sessionRunEnded(await read(s));
+    expect(end?.outputs).toBe("met");
+    expect(runEndResult(end!)).toBe("delivered");
+  });
+
   it("no runner ever: nothing ended, D1 decides", async () => {
     const s = await session();
     const live = await read(s);
@@ -277,6 +393,10 @@ describe("loadSessionLiveness reads the runners: a run that ended wins (finding 
 
 describe("declaredOutputsState", () => {
   it("met / unmet / none / not read", () => {
+    // A declared statement (`fact`) is a deliverable like any other.
+    expect(
+      declaredOutputsState([{ key: "f", label: "It holds", kind: "fact" }])
+    ).toBe("unmet");
     expect(declaredOutputsState(OUTPUTS_MET)).toBe("met");
     expect(declaredOutputsState(OUTPUTS_UNMET)).toBe("unmet");
     expect(declaredOutputsState([])).toBe("none");

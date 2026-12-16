@@ -115,6 +115,7 @@ import {
   SESSION_WORKING_WINDOW_MS,
   sessionLiveEnd,
   sessionLiveState,
+  type RunEndLabelKey,
   type SessionActivityLive,
   type SessionLiveEnd,
   type SessionLiveState,
@@ -211,7 +212,7 @@ import {
   type SessionExternalAgent,
 } from "../agent-dispatch/session-external-agent.js";
 import {
-  endedWithLabel,
+  endedWithLabelKey,
   loadSessionLiveness,
 } from "../runs/session-liveness.js";
 import { readSessionRoom, type PacketRoomSection } from "./room-messages.js";
@@ -1108,11 +1109,12 @@ export interface ContinuationPacket {
         state: SessionLiveState;
         /**
          * How the newest run ended, when `state` is `ended` (else null): what
-         * it left behind (`delivered` / `blocked` / `no_result`), its words
-         * (`label`, status `run_<result>`), its verdict and exit code as the
-         * run said them, and when.
+         * it left behind (`delivered` / `blocked` / `no_result`), the key
+         * of its words (`labelKey`, status `run_<result>`: the reader
+         * resolves it with `resolveStatusLabel`), its verdict and exit code
+         * as the run said them, and when.
          */
-        ended: (SessionLiveEnd & { label: string }) | null;
+        ended: (SessionLiveEnd & { labelKey: RunEndLabelKey }) | null;
         turnInFlight: boolean;
         since: string | null;
         lastActivityAt: string | null;
@@ -3753,7 +3755,7 @@ export async function projectContinuationPacket(
     ? {
         status: "ok",
         state: sessionLiveState(liveFacts, measuredAt),
-        ended: endedWithLabel(sessionLiveEnd(liveFacts, measuredAt)),
+        ended: endedWithLabelKey(sessionLiveEnd(liveFacts, measuredAt)),
         turnInFlight: liveFacts.turnInFlight,
         since: toIso(
           liveFacts.turnInFlight

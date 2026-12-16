@@ -243,6 +243,15 @@ export interface NeedsYouSessionFacts {
    * activity clock stands in (an older reader).
    */
   lastAgentWorkAt?: Date | string | null;
+  /**
+   * The session's newest worker run ENDED (it said so, or it was replaced)
+   * and no runner of it is live (`sessionRunEnded`, the liveness read's
+   * runner facts; finding 6a5973e9). Working's clock then counts for nothing:
+   * the run's own closing posts, inside the window, are not an agent at
+   * work. A turn in flight still is. Absent = not measured (a reader that
+   * does not read the runners, the SQL twin): the window reading stands.
+   */
+  runEnded?: boolean;
   /** The floor for a session no agent has touched yet. */
   startedAt: Date | string | null;
   /**
@@ -361,7 +370,8 @@ export type NeedsYouSessionClass = "stopped" | "working" | "live";
 /**
  * Stopped (ended — the terminal set — or no agent evidence for 7 days, the
  * start counting as evidence), working (a turn in flight, or agent evidence
- * of work inside the working window), else live. A session with NO readable
+ * of work inside the working window unless the newest run ended:
+ * {@link needsYouAgentWorking}), else live. A session with NO readable
  * clock at all (no agent evidence and no start — a legacy row) is never
  * called stopped: an unreadable clock fails toward keeping, as `askFate` does.
  */
@@ -386,19 +396,25 @@ export function needsYouSessionClass(
 }
 
 /**
- * Working's clock alone: a turn in flight, or agent evidence of WORK inside
- * the working window (`lastAgentWorkAt`; absent = not measured, then the
+ * Working's clock alone: a turn in flight; else not while the newest run
+ * ended (`runEnded`, when measured); else agent evidence of WORK inside the
+ * working window (`lastAgentWorkAt`; absent = not measured, then the
  * activity clock stands in). THE answer to "is an agent at work on it" for
  * every reader that draws one: the rule above and the card's
- * `sessionUnitInput` (`agentAtWork`), so the two can never fork.
+ * `sessionUnitInput` (`agentAtWork`), so the two can never fork on the facts
+ * they are given.
  */
 export function needsYouAgentWorking(
-  session: Pick<NeedsYouSessionFacts, "turnInFlight" | "lastAgentWorkAt"> & {
+  session: Pick<
+    NeedsYouSessionFacts,
+    "turnInFlight" | "lastAgentWorkAt" | "runEnded"
+  > & {
     lastAgentActivityAt?: NeedsYouSessionFacts["lastAgentActivityAt"];
   },
   now: Date | number = Date.now()
 ): boolean {
   if (session.turnInFlight) return true;
+  if (session.runEnded === true) return false;
   const at = now instanceof Date ? now.getTime() : now;
   const work = timeOf(
     session.lastAgentWorkAt === undefined

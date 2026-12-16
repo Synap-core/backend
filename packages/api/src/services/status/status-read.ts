@@ -78,6 +78,7 @@ import {
 import {
   sessionLiveEnd,
   sessionLiveState,
+  type RunEndLabelKey,
   type SessionLiveEnd,
   type SessionLiveState,
 } from "@synap-core/types/run-activity";
@@ -130,7 +131,7 @@ import {
   type PathSourceRow,
 } from "../focus-sessions/session-path-sections.js";
 import {
-  endedWithLabel,
+  endedWithLabelKey,
   loadSessionLiveness,
 } from "../runs/session-liveness.js";
 import {
@@ -232,8 +233,11 @@ export interface StatusOf {
         status: "ok";
         state: SessionLiveState;
         lastActivityAt: string | null;
-        /** How the newest run ended, when `state` is `ended`; else null. */
-        ended?: (SessionLiveEnd & { label: string }) | null;
+        /**
+         * How the newest run ended, when `state` is `ended`; else null. Its
+         * words by key (`labelKey`, `resolveStatusLabel`).
+         */
+        ended?: (SessionLiveEnd & { labelKey: RunEndLabelKey }) | null;
       }
     | Unavailable;
   /**
@@ -1266,7 +1270,7 @@ async function sessionFacts(
             status: "ok",
             state: sessionLiveState(f, now),
             lastActivityAt: iso(f.lastAt),
-            ended: endedWithLabel(sessionLiveEnd(f, now)),
+            ended: endedWithLabelKey(sessionLiveEnd(f, now)),
           }
         : UNAVAILABLE
     );

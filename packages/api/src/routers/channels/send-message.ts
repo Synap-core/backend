@@ -878,6 +878,21 @@ export const sendMessageProcedure = protectedProcedure
       if (durableTurn) {
         await finishChatTurn({ turnId: durableTurn.id, status: "completed" });
         completeActiveChatTurn(durableTurn.id);
+        // The `start` envelope above told Socket observers a turn began; its
+        // terminal envelope tells them it ended, with no assistant message.
+        emitChatEvent({
+          event: EventNames.CHAT_STREAM,
+          data: {
+            threadId: channelId,
+            ...turnEnvelope("complete"),
+            triggerMessageId: userMessageId,
+            userMessageId,
+            assistantMessageId: null,
+          },
+          workspaceId: workspaceId ?? null,
+          userId,
+          channelId,
+        });
       }
       return { messageId: userMessageId, channelId };
     }

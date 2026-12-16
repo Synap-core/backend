@@ -537,6 +537,12 @@ describe("chat.sendMessage — a turn nobody answers ends at send (finding 6a597
       turnId: "turn-1",
       status: "completed",
     });
+    // Socket observers saw the turn start; they see it end, with no answer.
+    const turnFrames = m.chatEvents
+      .map((e) => e.data)
+      .filter((d) => d.turnId === "turn-1");
+    expect(turnFrames.map((d) => d.type)).toEqual(["start", "complete"]);
+    expect(turnFrames[1]).toMatchObject({ assistantMessageId: null });
   });
 
   it("a silent send without clientRequestId reserves no turn and finishes none", async () => {

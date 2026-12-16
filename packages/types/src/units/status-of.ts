@@ -34,7 +34,11 @@
 
 import type { ActivityActor } from "../activity/index.js";
 import type { RecordedHold } from "../lifecycle/hold.js";
-import type { SessionLiveEnd, SessionLiveState } from "../run-activity/live.js";
+import type {
+  RunEndLabelKey,
+  SessionLiveEnd,
+  SessionLiveState,
+} from "../run-activity/live.js";
 import type { LifecycleCategory } from "../lifecycle/option.js";
 import type { StatusSignal } from "../lifecycle/signal.js";
 import type { UnitState, UnitTone } from "./state.js";
@@ -610,8 +614,11 @@ export interface StatusOfWorkItem {
         status: "ok";
         state: SessionLiveState;
         lastActivityAt: string | null;
-        /** How the newest run ended, when `state` is `ended`. Absent = an older pod. */
-        ended?: (SessionLiveEnd & { label: string }) | null;
+        /**
+         * How the newest run ended, when `state` is `ended`; its words by key
+         * (`labelKey`, `resolveStatusLabel`). Absent = an older pod.
+         */
+        ended?: (SessionLiveEnd & { labelKey: RunEndLabelKey }) | null;
       }
     | StatusOfWorkUnavailable;
   /** It ended before its last stage; `null` otherwise. */

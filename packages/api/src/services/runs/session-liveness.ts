@@ -29,10 +29,15 @@
  * is live now (`runnerLiveSql`, the one rule); `ended` = the NEWEST run (by
  * its last word: seen, state change or replacement) said `ended` or was
  * replaced (the run fence), with its verdict, exit code and the session's
- * declared deliverables at read time. A run that only went quiet is not an
- * end. A subagent's rows (`*-subagent`) run inside their lead's process and
- * are never read. The working rule reads it: a run that ended wins over the
- * activity window (`sessionRunEnded`, `@synap-core/types/run-activity`).
+ * declared deliverables at read time. Two rows with the same last word: the
+ * one still holding the session (not fenced, not ended) first, then the
+ * newer run (`run_epoch`). A run that only went quiet is not an end. A
+ * subagent's rows (`*-subagent`) run inside their lead's process and are
+ * never read. An agent's WORK event on the session newer than the end (a
+ * write through another door: the agent is back at it) undoes the end; it is
+ * read bounded, from the earliest end of the page. The working rule reads
+ * it: a run that ended wins over the activity window (`sessionRunEnded`,
+ * `@synap-core/types/run-activity`).
  *
  * ── The agent's own clock (`lastAgentWorkAt`) ──────────────────────────────
  * `lastAt` is ANY activity: a person approving a proposal, or the agent's own
@@ -54,10 +59,12 @@ import {
   eq,
   gte,
   inArray,
+  isNotNull,
   isNull,
   like,
   max,
   min,
+  notInArray,
   or,
   drizzleSql as sql,
   chatTurns,
@@ -71,12 +78,14 @@ import {
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import type {
+  RunEndLabelKey,
   SessionActivityLive,
   SessionLiveEnd,
   SessionRunEnd,
   SessionRunnerFacts,
 } from "@synap-core/types/run-activity";
-import { resolveStatusLabel } from "@synap-core/types/vocabulary";
+import { NEEDS_YOU_ASKING_EVENT_TYPES } from "@synap-core/types/needs-you/rule";
+import { isDeliverableDelivered } from "@synap-core/types/units";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { eventVisibleWhere } from "../../access/event-visibility.js";
 import { proposalUserFloor } from "../../routers/proposals/scope-conditions.js";
@@ -89,7 +98,12 @@ const logger = createLogger({ module: "session-liveness" });
 export interface LivenessSession {
   id: string;
   channelId: string | null;
-  expectedOutputs?: unknown;
+  /**
+   * The row's `expected_outputs`: the asks source, and how an ended run left
+   * the declared deliverables (`declaredOutputsState`). Required, so no door
+   * forgets it and reads an ended run's deliverables as unread.
+   */
+  expectedOutputs: unknown;
   startedAt?: Date | string | null;
   /** When the row was created; read from the table when a caller omits it. */
   createdAt?: Date | string | null;
@@ -178,9 +192,10 @@ function newestAsk(session: LivenessSession): number | null {
 
 /**
  * The session's declared deliverables, as an ended run left them: `met` when
- * every required one (not optional, not withdrawn, not the person's own input,
- * not a checked statement) is done; `none` when none is declared; null when
- * the caller's row did not carry them.
+ * every required one (the agent's: not the person's own, not withdrawn, not
+ * optional) is delivered (`isDeliverableDelivered`, the packet's own rule:
+ * done, or decided by the person's answer); `none` when none is declared;
+ * null when the caller's row did not carry them.
  */
 export function declaredOutputsState(
   expectedOutputs: unknown
@@ -189,29 +204,28 @@ export function declaredOutputsState(
   const slots = Array.isArray(expectedOutputs)
     ? (expectedOutputs as ExpectedOutput[])
     : [];
-  const owed = slots.filter(
+  const required = slots.filter(
     (o) =>
       !!o &&
       typeof o === "object" &&
-      o.optional !== true &&
-      !o.retiredAt &&
       o.owner !== "human" &&
-      o.kind !== "fact"
+      o.retiredAt == null &&
+      o.optional !== true
   );
-  if (owed.length === 0) return "none";
-  return owed.every((o) => o.status === "done") ? "met" : "unmet";
+  if (required.length === 0) return "none";
+  return required.every((o) => isDeliverableDelivered(o)) ? "met" : "unmet";
 }
 
 /**
- * An ended run as a door prints it: its words through the one label door
- * (status `run_<result>`), so no reader re-derives them. null stays null.
+ * An ended run as a door prints it, with the KEY of its words (status
+ * `run_<result>`): the reader resolves it in its own language
+ * (`resolveStatusLabel`, en and fr), so no door hands English text and no
+ * reader re-derives the words. null stays null.
  */
-export function endedWithLabel(
+export function endedWithLabelKey(
   end: SessionLiveEnd | null
-): (SessionLiveEnd & { label: string }) | null {
-  return end
-    ? { ...end, label: resolveStatusLabel(`run_${end.result}`) }
-    : null;
+): (SessionLiveEnd & { labelKey: RunEndLabelKey }) | null {
+  return end ? { ...end, labelKey: `run_${end.result}` } : null;
 }
 
 /** A runners read row: the session's newest run, and whether any runner is live. */
@@ -246,6 +260,36 @@ function runnerFactsOf(
       outputs: declaredOutputsState(session.expectedOutputs),
     },
   };
+}
+
+/**
+ * The newest agent WORK event on each session that ended, read from the
+ * earliest end of the page: a constant lower bound, so the `events`
+ * hypertable plans only the chunks since then. The work clock's own events
+ * term (`sessionLastAgentWorkSql`): an agent-attributed event that is not the
+ * asking itself. THROWS on a failed read: the caller says what it means.
+ */
+async function readAgentWorkSince(
+  ended: ReadonlyMap<string, number>
+): Promise<Map<string, number | null>> {
+  const floor = Math.min(...ended.values());
+  const rows = await db
+    .select({ sessionId: events.sessionId, at: max(events.timestamp) })
+    .from(events)
+    .where(
+      and(
+        inArray(events.sessionId, [...ended.keys()]),
+        gte(events.timestamp, new Date(floor)),
+        isNotNull(events.agentUserId),
+        notInArray(events.type, [...NEEDS_YOU_ASKING_EVENT_TYPES])
+      )
+    )
+    .groupBy(events.sessionId);
+  return new Map(
+    rows
+      .filter((r): r is typeof r & { sessionId: string } => !!r.sessionId)
+      .map((r) => [r.sessionId, toTime(r.at)])
+  );
 }
 
 /**
@@ -411,7 +455,11 @@ export async function loadSessionLiveness(
         )
         .orderBy(
           sessionRunners.sessionId,
-          sql`greatest(${sessionRunners.lastSeenAt}, coalesce(${sessionRunners.stateSince}, ${sessionRunners.lastSeenAt}), coalesce(${sessionRunners.fencedAt}, ${sessionRunners.lastSeenAt})) DESC`
+          sql`greatest(${sessionRunners.lastSeenAt}, coalesce(${sessionRunners.stateSince}, ${sessionRunners.lastSeenAt}), coalesce(${sessionRunners.fencedAt}, ${sessionRunners.lastSeenAt})) DESC`,
+          // The same last word (a fence stamped at the instant the new run
+          // claims): the run still holding the session, then the newer run.
+          sql`(${sessionRunners.fencedAt} IS NULL AND ${sessionRunners.state} IS DISTINCT FROM 'ended') DESC`,
+          sql`${sessionRunners.runEpoch} DESC NULLS LAST`
         )
         .then((rows): RunnerRow[] | null => rows as RunnerRow[])
         .catch((err: unknown): null => {
@@ -442,6 +490,40 @@ export async function loadSessionLiveness(
     const runnerOf = runnerRows
       ? new Map(runnerRows.map((r) => [r.sessionId, r]))
       : null;
+    const runnerFacts = new Map<string, SessionRunnerFacts | null>();
+    for (const s of sessions) {
+      runnerFacts.set(
+        s.id,
+        runnerOf ? runnerFactsOf(runnerOf.get(s.id), s) : null
+      );
+    }
+    // An agent's work event newer than the end undoes it (the agent is back
+    // at it through another door). Read only for the sessions that ended,
+    // from the earliest end. A failed read claims no end: `runner: null` on
+    // those sessions, the activity facts stand.
+    const endedAt = new Map<string, number>();
+    for (const [id, f] of runnerFacts) {
+      const at = f?.ended ? toTime(f.ended.at) : null;
+      if (at !== null) endedAt.set(id, at);
+    }
+    if (endedAt.size > 0) {
+      const workAt = await readAgentWorkSince(endedAt).catch(
+        (err: unknown): null => {
+          logger.warn(
+            { err, sessions: endedAt.size },
+            "session liveness: work-after-end read failed"
+          );
+          return null;
+        }
+      );
+      for (const [id, at] of endedAt) {
+        const f = runnerFacts.get(id)!;
+        if (workAt === null) runnerFacts.set(id, null);
+        else if ((workAt.get(id) ?? -Infinity) > at) {
+          runnerFacts.set(id, { live: f.live, ended: null });
+        }
+      }
+    }
 
     for (const s of sessions) {
       const running = s.channelId
@@ -463,7 +545,7 @@ export async function loadSessionLiveness(
         since: running?.startedAt ?? null,
         lastAt: last === null ? null : new Date(last),
         lastAgentWorkAt: workRows.get(s.id) ?? null,
-        runner: runnerOf ? runnerFactsOf(runnerOf.get(s.id), s) : null,
+        runner: runnerFacts.get(s.id) ?? null,
       });
     }
   } catch (err) {

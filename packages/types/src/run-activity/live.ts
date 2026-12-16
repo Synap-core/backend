@@ -89,6 +89,11 @@ export interface SessionRunEnd {
 /** How an ended run reads to a person: what it left behind. */
 export const RUN_END_RESULTS = ["delivered", "blocked", "no_result"] as const;
 export type RunEndResult = (typeof RUN_END_RESULTS)[number];
+/**
+ * The status key of an ended run's words (`resolveStatusLabel`, en and fr):
+ * a door hands the key, the reader resolves it in its own language.
+ */
+export type RunEndLabelKey = `run_${RunEndResult}`;
 
 /**
  * The session's newest run ENDED and no runner of it is live: the end it

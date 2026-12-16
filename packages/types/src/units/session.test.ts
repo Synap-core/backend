@@ -542,6 +542,62 @@ describe("M6: the card reads the needs-you rule's Working clock, not any-actor l
       })
     ).toBe("working");
   });
+
+  it("ENDED: the newest run ended and none is live: its closing work is not an agent at work (finding 6a5973e9)", () => {
+    // The run's last work a minute ago, then it ended: the clock alone says
+    // working, the runner says it ended.
+    const runner = {
+      live: false,
+      ended: {
+        at: ago(30_000),
+        verdict: null,
+        exitCode: "0",
+        outputs: "unmet" as const,
+      },
+    };
+    const ended = {
+      turnInFlight: false,
+      lastAt: ago(60_000),
+      lastAgentWorkAt: ago(60_000),
+      runner,
+    };
+    expect(stateOf({ ...owed, live: ended })).toBe("needs_you");
+    // The card and the rule agree on the same facts.
+    expect(
+      classifyOwedAsk(
+        {
+          owner: "human",
+          owedSince: ago(DAY_MS),
+          askedBy: "agent-1",
+          ask: { mode: "confirm" },
+        },
+        {
+          status: "active",
+          turnInFlight: false,
+          lastAgentActivityAt: ago(60_000),
+          lastAgentWorkAt: ago(60_000),
+          startedAt: ago(DAY_MS),
+          runEnded: true,
+        },
+        NOW_M6
+      )
+    ).toBe("needs_you");
+    // One fact away each: a live runner beside it, a failed runners read
+    // (nothing claimed), the D1 reading of an older pod.
+    expect(
+      stateOf({ ...owed, live: { ...ended, runner: { ...runner, live: true } } })
+    ).toBe("working");
+    expect(stateOf({ ...owed, live: { ...ended, runner: null } })).toBe(
+      "working"
+    );
+    expect(
+      stateOf({ ...owed, live: { ...ended, lastAgentWorkAt: undefined } })
+    ).toBe("needs_you");
+    // A turn in flight is still an agent at work.
+    expect(
+      stateOf({ ...owed, live: { ...ended, turnInFlight: true } })
+    ).toBe("working");
+  });
 });
 
 describe("card vs rule parity: one session, one answer", () => {

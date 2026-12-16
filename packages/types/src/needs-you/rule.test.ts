@@ -15,6 +15,7 @@ import {
   classifyPendingProposal,
   foldNeedsYouCounts,
   isNeedsYou,
+  needsYouAgentWorking,
   needsYouHasRealAsker,
   needsYouSessionClass,
   type NeedsYouProposalFacts,
@@ -387,6 +388,28 @@ describe("working: an agent is on it right now", () => {
         NOW
       )
     ).toBe("live");
+  });
+
+  it("ENDED: the newest run ended, none live: its closing work inside the window is not an agent at work (finding 6a5973e9)", () => {
+    // The run worked a minute ago, then ended: the window alone says Working.
+    const ended = {
+      ...live,
+      lastAgentActivityAt: ago(60_000),
+      lastAgentWorkAt: ago(60_000),
+      runEnded: true,
+    };
+    expect(classifyOwedAsk(ask, ended, NOW)).toBe("needs_you");
+    expect(needsYouAgentWorking(ended, NOW)).toBe(false);
+    // One fact away: the run has not ended (or was not measured) → Working.
+    expect(classifyOwedAsk(ask, { ...ended, runEnded: false }, NOW)).toBe(
+      "working"
+    );
+    const { runEnded: _unmeasured, ...notMeasured } = ended;
+    expect(classifyOwedAsk(ask, notMeasured, NOW)).toBe("working");
+    // A turn in flight still is an agent at work, ended run or not.
+    expect(
+      classifyOwedAsk(ask, { ...ended, turnInFlight: true }, NOW)
+    ).toBe("working");
   });
 
   it("the start is not the agent working", () => {
