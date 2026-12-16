@@ -7359,3 +7359,15 @@ BEGIN
       EXECUTE FUNCTION synap_guard_pod_admin_one_owner();
   END IF;
 END $$;
+
+-- 0532: scheduled_job_runs, the run ledger of the scheduled pg-boss jobs (one
+-- row per queue, written by @synap/jobs work-policy.ts). Mirrors
+-- 0532_scheduled_job_runs.sql.
+CREATE TABLE IF NOT EXISTS "scheduled_job_runs" (
+  "queue" text PRIMARY KEY,
+  "last_success_at" timestamptz,
+  "last_failure_at" timestamptz,
+  "consecutive_failures" integer NOT NULL DEFAULT 0,
+  "last_error" text,
+  "updated_at" timestamptz NOT NULL DEFAULT now()
+);

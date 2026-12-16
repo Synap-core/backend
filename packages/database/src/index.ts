@@ -517,6 +517,11 @@ export {
   type OwedEventRow,
 } from "./services/event-outbox.js";
 export {
+  recordScheduledJobRun,
+  SCHEDULED_JOB_ERROR_MAX_CHARS,
+  type ScheduledJobRunOutcome,
+} from "./services/scheduled-job-runs.js";
+export {
   recordInboundDelivery,
   claimInboundDelivery,
   settleInboundDelivery,
