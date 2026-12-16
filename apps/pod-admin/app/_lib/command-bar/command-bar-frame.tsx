@@ -81,7 +81,7 @@ export function closesCommandBar(
 export function CommandBarFrame({
   cellKey,
   open,
-  query = "",
+  query: handedQuery = "",
   context,
   onClose,
   onState,
@@ -226,9 +226,12 @@ export function CommandBarFrame({
     if (status !== "ready") return;
     const frame = frameRef.current?.contentWindow;
     if (!frame) return;
-    postToFrame(frame, commandBarMessage(open, JSON.parse(contextKey), query));
+    postToFrame(
+      frame,
+      commandBarMessage(open, JSON.parse(contextKey), handedQuery)
+    );
     if (open) frameRef.current?.focus({ preventScroll: true });
-  }, [open, status, contextKey, query]);
+  }, [open, status, contextKey, handedQuery]);
 
   useEffect(() => {
     const frame = frameRef.current?.contentWindow;
