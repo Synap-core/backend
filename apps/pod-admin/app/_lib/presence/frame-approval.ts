@@ -5,8 +5,10 @@
  * through this, never by a raw call (tripwire
  * `__tripwires__/presence-approve-doors.test.ts`).
  *
- * The approval is bound to the revision the card showed (`expectedRevision`):
- * a request revised meanwhile is refused (CONFLICT, the card reads stale).
+ * The approval is bound to the revision the card showed (`expectedRevision`)
+ * and to a request still undecided (`requireUndecided`): one revised or
+ * decided meanwhile is refused (CONFLICT, the card reads stale), so a second
+ * press approves nothing twice.
  * The frame host holds no read of the request, so nothing is proved up
  * front: the pod decides, and when it asks for a proof (`PRESENCE_*`) the
  * person is asked and the approval is sent again (`approveWithPresence`).
@@ -24,6 +26,7 @@ export interface FrameApprovalClient {
       mutate: (input: {
         proposalId: string;
         expectedRevision: number;
+        requireUndecided: true;
         presence?: PresenceProof;
       }) => Promise<unknown>;
     };
@@ -42,6 +45,9 @@ export function approveProposalFromFrame(args: {
   const input = {
     proposalId: args.proposalId,
     expectedRevision: args.expectedRevision,
+    // A decided request is refused (CONFLICT, the card reads stale), never
+    // approved a second time.
+    requireUndecided: true as const,
   };
   return approveWithPresence({
     subject: { proposalId: args.proposalId },

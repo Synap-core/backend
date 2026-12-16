@@ -231,9 +231,9 @@ describe("pickBlockActionInput: the action's own rule", () => {
   });
 
   it("an action outside the table, a missing slot, or no answer at all is refused", () => {
-    expect(pickBlockActionInput("approve-proposal", { slot: "x" })).toEqual({
+    expect(pickBlockActionInput("grade-criterion", { slot: "x" })).toEqual({
       ok: false,
-      error: '"approve-proposal" is not an action a block offers.',
+      error: '"grade-criterion" is not an action a block offers.',
     });
     expect(pickBlockActionInput("toString", {}).ok).toBe(false);
     expect(pickBlockActionInput("answer-ask", { text: "yes" })).toEqual({

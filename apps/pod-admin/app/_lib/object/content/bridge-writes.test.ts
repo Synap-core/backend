@@ -352,7 +352,7 @@ describe("act: a block's action reaches the ONE door its action names (frame con
     const { client, calls } = recording({ ok: true });
     const unknown = await writeForFrame(
       client,
-      act({ action: "approve-proposal", input: { slot: "x", text: "y" } })
+      act({ action: "grade-criterion", input: { slot: "x", text: "y" } })
     );
     expect(unknown).toMatchObject({
       status: "denied",
@@ -505,7 +505,7 @@ describe("act: a proposal card approves or rejects through the ONE door each (fr
     expect(calls).toEqual([
       [
         "proposals.approve",
-        { proposalId: PROPOSAL, expectedRevision: 2 },
+        { proposalId: PROPOSAL, expectedRevision: 2, requireUndecided: true },
         undefined,
       ],
     ]);
@@ -538,8 +538,13 @@ describe("act: a proposal card approves or rejects through the ONE door each (fr
     });
     expect(asked).toEqual([{ proposalId: PROPOSAL }]);
     expect(calls).toEqual([
-      { proposalId: PROPOSAL, expectedRevision: 2 },
-      { proposalId: PROPOSAL, expectedRevision: 2, presence: proof },
+      { proposalId: PROPOSAL, expectedRevision: 2, requireUndecided: true },
+      {
+        proposalId: PROPOSAL,
+        expectedRevision: 2,
+        requireUndecided: true,
+        presence: proof,
+      },
     ]);
     expect(result).toEqual({ status: "approved", data: { result: "applied" } });
   });

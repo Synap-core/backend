@@ -17,14 +17,17 @@
  *    behind is CONFLICT, which the host reads as stale (rules out an
  *    off-by-one between the read and the door);
  *  - an agent's key never approves, whatever revision it names;
- *  - a second approval of the same request is refused CONFLICT by the
- *    door's status gate: the request is approved once.
+ *  - a second approval with the card's `requireUndecided` is refused
+ *    CONFLICT: the request is approved once (without the flag the door
+ *    re-stamps an approved row, `PROPOSAL_TRANSITIONS` APPROVED → APPROVED,
+ *    which is why the card sends it).
  *
  * Real: PGlite, the proposals router (`get`, `approve`), the visibility
  * floor, the review ladder, the revision binding, the status gate
- * (`assertProposalMayBeApproved`). Stubbed: the executor dispatch after the
- * gates (`applyProposalApproval` runs the real status gate, then marks the
- * row approved), and `db.transaction` runs on the one PGlite connection.
+ * (`assertProposalMayBeApproved`), the `requireUndecided` gate. Stubbed: the
+ * executor dispatch after the gates (`applyProposalApproval` runs the real
+ * status gate, then marks the row approved), and `db.transaction` runs on
+ * the one PGlite connection.
  */
 
 import { describe, it, expect, vi, beforeAll } from "vitest";
@@ -282,9 +285,11 @@ describe("the card's approval reaches the ONE approve door, bound to what it sho
       )
     ).toBe("CONFLICT");
     expect(h.applied).not.toContain(id);
-    await proposalsRouter
-      .createCaller(person(EDITOR))
-      .approve({ proposalId: id, expectedRevision: expectedRevision! });
+    await proposalsRouter.createCaller(person(EDITOR)).approve({
+      proposalId: id,
+      expectedRevision: expectedRevision!,
+      requireUndecided: true,
+    });
     expect(h.applied.filter((a) => a === id)).toHaveLength(1);
   });
 
@@ -303,9 +308,19 @@ describe("the card's approval reaches the ONE approve door, bound to what it sho
   it("a second approval of the same request is refused: it is approved once", async () => {
     const id = await fileProposal(0);
     const door = proposalsRouter.createCaller(person(EDITOR));
-    await door.approve({ proposalId: id, expectedRevision: 0 });
+    await door.approve({
+      proposalId: id,
+      expectedRevision: 0,
+      requireUndecided: true,
+    });
     expect(
-      await codeOf(door.approve({ proposalId: id, expectedRevision: 0 }))
+      await codeOf(
+        door.approve({
+          proposalId: id,
+          expectedRevision: 0,
+          requireUndecided: true,
+        })
+      )
     ).toBe("CONFLICT");
     expect(h.applied.filter((a) => a === id)).toHaveLength(1);
     // The card reads it decided: nothing left to act on.

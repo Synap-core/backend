@@ -2230,6 +2230,15 @@ export const proposalsRouter = router({
          */
         expectedRevision: z.number().int().nonnegative().optional(),
         /**
+         * Approve only a request still undecided (pending, or a failed
+         * approval being retried). A decided one is refused CONFLICT, never
+         * re-stamped: a proposal card's Approve (frame contract 35) sends it,
+         * so a second press, or a card drawn before someone else decided,
+         * approves nothing twice. Absent ⇒ today's behaviour (an approved
+         * row may be re-stamped).
+         */
+        requireUndecided: z.boolean().optional(),
+        /**
          * Phase 2 — per-item accept/edit/reject on a COMPOSITE (graph) proposal.
          * Keyed by item ref: an entity's `entities[].ref` ($opN / op `ref`) or a
          * relation's `$relN` ordinal. Optional — absent ⇒ apply-all (today's
@@ -2425,6 +2434,14 @@ export const proposalsRouter = router({
         throw new TRPCError({
           code: "FORBIDDEN",
           message: reviewRefusalMessage(approveReason, "approve"),
+        });
+      }
+      // Only once the caller may decide it, so a status is never told to
+      // one who may not: a decided request is not approved again.
+      if (input.requireUndecided && !isProposalUndecided(proposal.status)) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: `This proposal was already decided (${resolveStatusLabel(proposal.status)}), so it cannot be approved.`,
         });
       }
 
