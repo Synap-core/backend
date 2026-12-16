@@ -120,6 +120,18 @@ export type OwedMessageEvent =
 
 let door: MessageFactDoor | null = null;
 
+/** The direct-append fallback is said once per process, never per message. */
+let warnedDirectFallback = false;
+
+function warnDirectFallbackOnce(type: MessageFactType): void {
+  if (warnedDirectFallback) return;
+  warnedDirectFallback = true;
+  logger.warn(
+    { type },
+    "no message fact door registered (@synap/events never loaded): message facts are appended after commit, not owed with their message"
+  );
+}
+
 /** Wired at module load by @synap/events (`owed-events.ts`). Last registration wins. */
 export function registerMessageFactDoor(next: MessageFactDoor | null): void {
   door = next;
@@ -151,7 +163,10 @@ export async function oweMessageEvent(
   args: EmitMessageEventArgs
 ): Promise<OwedMessageEvent> {
   const fact = messageFact(args);
-  if (!door) return { door: "direct", fact };
+  if (!door) {
+    warnDirectFallbackOnce(fact.type);
+    return { door: "direct", fact };
+  }
   return { door: "outbox", owed: await door.owe(tx, fact) };
 }
 
