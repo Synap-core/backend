@@ -9,7 +9,9 @@
  *    the answer reaches the ONE question kind its slot is, with the fields
  *    the door wrote; a slot no kind is, or a refusal of "Choose an agent",
  *    routes nowhere; a kind that fails is logged, never retried; an answer a
- *    rule relayed (a cause that does not chain) still reaches its kind;
+ *    rule relayed (a cause that does not chain) still reaches its kind; an
+ *    answer corrected (or its slot retired) before its job runs acts on
+ *    nothing, and the newer answer's own job carries it;
  *  - a run moved to `blocked` through THE run door (`setRunStatus`, the
  *    reaper's move) asks its person through `builtin:blocked-run-asks-you`,
  *    the move's reason as the card's why; a run claimed meanwhile asks
@@ -248,7 +250,9 @@ async function answer(
   expect(out.status).toBe("answered");
   const [fact] = (
     await q<{ id: string }>(
-      `select id from event_outbox where subject_key = $1 and type = $2`,
+      // The newest: a slot answered twice owes two facts.
+      `select id from event_outbox where subject_key = $1 and type = $2
+        order by seq desc limit 1`,
       [`focus_session:${sessionId}`, ANSWERED]
     )
   ).rows;
@@ -335,6 +339,7 @@ describe("an answer reaches the one question kind its slot is", () => {
             kind: c.slot.kind,
             value: c.value ?? null,
             answeredBy: USER,
+            answeredAt: expect.any(String),
           },
         ],
       ]);
@@ -394,6 +399,64 @@ describe("an answer reaches the one question kind its slot is", () => {
         detail: expect.stringContaining("choose_agent"),
       },
     ]);
+  });
+
+  it("an answer corrected before its job runs acts on nothing; the correction's own job acts", async () => {
+    const sessionId = await sessionAsking({
+      kind: "decision",
+      label: RUN_BLOCKED_SLOT_LABEL,
+    });
+    const first = await answer(sessionId, RUN_BLOCKED_SLOT_LABEL, {
+      value: { type: "confirm", confirmed: true },
+    });
+    // A distinct `answeredAt`: the answer's identity.
+    await new Promise((r) => setTimeout(r, 5));
+    const second = await answer(sessionId, RUN_BLOCKED_SLOT_LABEL, {
+      value: { type: "confirm", confirmed: false },
+    });
+
+    // The OLD job runs late (retried, reordered): it does nothing.
+    expect(await handleReactions({ eventId: first })).toMatchObject({
+      applied: 0,
+      skipped: 1,
+    });
+    expect(calledKinds()).toEqual([]);
+    expect(await logOf(ANSWER_ROUTER_REACTION_ID, first)).toEqual([
+      {
+        type: "reaction.skipped",
+        code: "moved_meanwhile",
+        detail: expect.stringContaining("changed or withdrawn"),
+      },
+    ]);
+
+    // The correction's own job acts, with the corrected value.
+    expect((await handleReactions({ eventId: second })).applied).toBe(1);
+    expect(spies.get(runBlockedQuestion)!.mock.calls).toEqual([
+      [
+        expect.objectContaining({
+          sessionId,
+          value: { type: "confirm", confirmed: false },
+        }),
+      ],
+    ]);
+  });
+
+  it("an answer whose slot was retired before its job runs acts on nothing", async () => {
+    const sessionId = await sessionAsking({
+      kind: "decision",
+      label: RUN_BLOCKED_SLOT_LABEL,
+    });
+    const eventId = await answer(sessionId, RUN_BLOCKED_SLOT_LABEL, {
+      value: { type: "confirm", confirmed: true },
+    });
+    await q(
+      `update focus_sessions
+          set expected_outputs = jsonb_set(expected_outputs, '{0,retiredAt}', to_jsonb(now()::text))
+        where id = $1`,
+      [sessionId]
+    );
+    expect((await handleReactions({ eventId })).applied).toBe(0);
+    expect(calledKinds()).toEqual([]);
   });
 
   it("an answer a rule relayed (a cause that does not chain) still reaches its kind", async () => {

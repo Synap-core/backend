@@ -27,6 +27,7 @@ import {
   listenedFactTypes,
   listReactions,
   nextCause,
+  reactionAlwaysOnWhy,
   reactionMatches,
   reactionReason,
   registerReactionSource,
@@ -355,6 +356,31 @@ describe("the one list", () => {
     expect(await isReactionEnabled("nope")).toBe(false);
     expect(declaredSubjectTypes().has("entity")).toBe(true);
   });
+
+  it("the rules that carry core plumbing are always on, whatever their row says", async () => {
+    // Paused rows (from before they were marked, or written past the pause
+    // door's refusal) change nothing: an answer must always reach its kind.
+    registerReactionStateSource(
+      async () =>
+        new Map([
+          [ANSWER_ROUTER_REACTION_ID, false],
+          [BLOCKED_RUN_ASK_REACTION_ID, false],
+          ["builtin:stopped-run-needs-you", false],
+        ])
+    );
+    expect(await isReactionEnabled(ANSWER_ROUTER_REACTION_ID)).toBe(true);
+    expect(await isReactionEnabled(BLOCKED_RUN_ASK_REACTION_ID)).toBe(true);
+    // Any other rule keeps its owner's pause.
+    expect(await isReactionEnabled("builtin:stopped-run-needs-you")).toBe(
+      false
+    );
+    // Exactly those two, each with the reason a pause is refused.
+    expect(
+      BUILT_IN_REACTIONS.filter((r) => r.alwaysOn).map((r) => r.id)
+    ).toEqual([BLOCKED_RUN_ASK_REACTION_ID, ANSWER_ROUTER_REACTION_ID]);
+    expect(reactionAlwaysOnWhy(ANSWER_ROUTER_REACTION_ID)).toMatch(/answers/);
+    expect(reactionAlwaysOnWhy("builtin:stopped-run-needs-you")).toBeNull();
+  });
 });
 
 describe("the guards", () => {
@@ -584,6 +610,46 @@ describe("the guards", () => {
       code: "chain_depth",
       cause: { depth: MAX_REACTION_DEPTH + 1, chainId: "c" },
     });
+  });
+
+  it("a lane whose close sits at the cap still rolls up: the roll-up is not under the chain guard", () => {
+    // As #2004's stage-child settle: the system finishing a structure the
+    // playbook declared, not a rule reacting. Any other rule there stops.
+    const rollUp = BUILT_IN_REACTIONS.find(
+      (r) => r.id === LANE_ROLLUP_REACTION_ID
+    )!;
+    expect(rollUp.underChainGuard).toBe(false);
+    expect(
+      BUILT_IN_REACTIONS.filter((r) => r.underChainGuard === false).map(
+        (r) => r.id
+      )
+    ).toEqual([LANE_ROLLUP_REACTION_ID]);
+    const other = rule("other", { chains: true });
+    const atCap = decideReactionWrites({
+      source: {
+        transitionId: "t-lane-closed",
+        cause: {
+          reactionId: STAGE_MET_REACTION_ID,
+          transitionId: "t-0",
+          chainId: "c",
+          depth: MAX_REACTION_DEPTH,
+        },
+      },
+      planned: [
+        { reaction: rollUp, writes: [write("parent-slot", "done", "done")] },
+        { reaction: other, writes: [write("e2", "x")] },
+      ],
+      causedBy: BUILT_IN_REACTIONS.find((r) => r.id === STAGE_MET_REACTION_ID)!,
+    });
+    expect(atCap.decided.map((d) => d.reaction.id)).toEqual([
+      LANE_ROLLUP_REACTION_ID,
+    ]);
+    expect(atCap.skipped).toEqual([
+      expect.objectContaining({
+        reaction: expect.objectContaining({ id: "other" }),
+        code: "chain_depth",
+      }),
+    ]);
   });
 
   it("two rules writing one target with different values: a logged conflict, nothing applied there", () => {

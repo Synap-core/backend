@@ -19,6 +19,16 @@
  * Both are ACTS (`kind: "act"`): they move no status themselves; the kind's
  * own doors do (the run doors, the agent link, the pod-care runner).
  *
+ * THE ANSWER STILL STANDS. The fact is a copy of the answer as it was given;
+ * by the time its job runs the person may have answered again (a correction)
+ * or the slot been retired. Before ANY kind acts, the router re-reads the
+ * slot ({@link answerStillStands}) and acts only when its stored answer is
+ * still THIS one (same `answeredAt`, the answer's identity, the same check
+ * pod-care's `appliedAnswerAt` makes) and the slot is not retired. Anything
+ * else is a terminal no-op (`moved_meanwhile`): the newer answer's own fact
+ * carries it, and a retried or reordered job never applies a stale value to
+ * the runs or agents of a card nobody answered that way.
+ *
  * FAULTS. An answer's code that throws is logged, and the rule's log says it
  * could not act (`refused`); it is NOT retried: an answer acts once, as the
  * reactors did (a pod-care fix or a run dispatch must not run twice because
@@ -29,6 +39,8 @@
  * Registered at boot by apps/api (`registerReactionEffect`).
  */
 import { createLogger } from "@synap-core/core";
+import { db, eq, focusSessions } from "@synap/database";
+import type { ExpectedOutput } from "@synap/playbooks";
 import {
   targetedReactionEffect,
   type EffectTarget,
@@ -40,6 +52,7 @@ import {
   type ReactionTrigger,
 } from "@synap/jobs/utils/reactions.js";
 import { readEffectTarget } from "./effect-targets.js";
+import { findSlotIndex } from "../focus-sessions/slot-keys.js";
 import { runBlockedQuestion } from "../runs/run-blocked-ask.js";
 import { chooseAgentQuestion } from "../agent-dispatch/redispatch-on-choice.js";
 import { agentTemplateQuestion } from "../agent-templates/self-heal.js";
@@ -61,6 +74,12 @@ export interface AnsweredQuestion {
   value: unknown;
   /** Who answered (`answeredBy`), else the fact's own user. */
   answeredBy: string | null;
+  /**
+   * When it was answered: the answer's identity. The router acts only while
+   * the slot's stored answer still has it ({@link answerStillStands}); null
+   * (a fact without it) never acts.
+   */
+  answeredAt: string | null;
 }
 
 /** One question kind: how it is recognized, answered and asked. */
@@ -126,7 +145,42 @@ export function answeredQuestionOf(
       typeof d.answeredBy === "string" && d.answeredBy
         ? d.answeredBy
         : fact.userId || null,
+    answeredAt:
+      typeof d.answeredAt === "string" && d.answeredAt ? d.answeredAt : null,
   };
+}
+
+/**
+ * Is this the answer the slot holds NOW? Pure: the slot exists, is not
+ * retired, and its stored answer has this `answeredAt` (pod-care's
+ * applied-once check, `appliedAnswerAt === answer.answeredAt`, on the same
+ * identity). A corrected answer, a withdrawn card or a retired slot: no.
+ */
+export function slotHoldsAnswer(
+  slot: ExpectedOutput | null | undefined,
+  answeredAt: string | null
+): boolean {
+  return (
+    !!slot &&
+    !!answeredAt &&
+    slot.retiredAt == null &&
+    slot.answer?.answeredAt === answeredAt
+  );
+}
+
+/** {@link slotHoldsAnswer}, on the session's slot as it is stored now. */
+export async function answerStillStands(
+  answered: AnsweredQuestion
+): Promise<boolean> {
+  if (!answered.answeredAt) return false;
+  const session = await db.query.focusSessions.findFirst({
+    columns: { expectedOutputs: true },
+    where: eq(focusSessions.id, answered.sessionId),
+  });
+  const outputs = (session?.expectedOutputs ?? []) as ExpectedOutput[];
+  const slot =
+    outputs[findSlotIndex(outputs, answered.expectedLabel, (o) => !!o)];
+  return slotHoldsAnswer(slot, answered.answeredAt);
 }
 
 /**
@@ -196,6 +250,13 @@ export const routeAnswerEffect: TargetedEffect<"route_answer"> = {
       answered: AnsweredQuestion;
       kinds: string[];
     };
+    // Before ANY kind acts: is this still the slot's answer? (See the header.)
+    if (!(await answerStillStands(answered))) {
+      return {
+        status: "moved_meanwhile",
+        detail: `the answer to “${answered.expectedLabel}” was changed or withdrawn since: not acted on`,
+      };
+    }
     const out = await routeAnswer(answered, kinds);
     if (out.failed.length > 0) {
       return {

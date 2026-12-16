@@ -40,6 +40,11 @@ export interface ReactionRuleView {
   terminal: "propose" | "apply";
   terminalWhy: string | null;
   /**
+   * Core plumbing: it cannot be paused, and the list says "always on" with
+   * this reason instead of offering a pause. Null when it can be paused.
+   */
+  alwaysOnWhy: string | null;
+  /**
    * Its row in the pod's rule list (where its pause lives); null until the
    * compile pass seeded it (it then keeps its declared default).
    */
@@ -247,6 +252,7 @@ export async function listReactionRules(input: {
       chains: r.chains === true,
       terminal: r.terminal ?? "propose",
       terminalWhy: r.terminalWhy ?? null,
+      alwaysOnWhy: r.alwaysOn?.why ?? null,
       ruleId: row?.id ?? null,
       owner: row
         ? { userId: row.userId, name: names.get(row.userId) ?? null }

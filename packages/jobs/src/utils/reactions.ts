@@ -314,6 +314,14 @@ export interface ReactionDeclaration {
    */
   hearsUnchained?: true;
   /**
+   * `false`: NOT under the chain-depth cap ({@link MAX_REACTION_DEPTH}). Only
+   * for the system finishing a structure something DECLARED (a playbook's
+   * lanes), never for a rule reacting: the cap stops rules from looping, and
+   * such a rule's loop must be bounded by the structure itself. The same
+   * exemption as the stage-child settle (#2004, `moves: false`).
+   */
+  underChainGuard?: false;
+  /**
    * D3: a move into done or lost is PROPOSED unless this says `apply`. The
    * reason it is safe to apply goes in `terminalWhy`.
    */
@@ -323,6 +331,14 @@ export interface ReactionDeclaration {
   source: "built_in" | "declared";
   /** Built-in rules are on unless their owner paused them. */
   enabled: boolean;
+  /**
+   * Core plumbing: the rule cannot be paused. Pausing it would not stop a
+   * feature, it would make a door silently do nothing (an answer recorded and
+   * never acted on, a stuck run nobody is asked about). `why` is the
+   * refusal's reason, as the person reads it; the rule is read on whatever
+   * its row says ({@link listReactions}).
+   */
+  alwaysOn?: { why: string };
   /**
    * A declared rule: who declared it, in the person's words (the relation and
    * the kinds at its two ends), for the Rules list. Absent on a built-in.
@@ -398,6 +414,9 @@ export const BUILT_IN_REACTIONS: readonly ReactionDeclaration[] = [
     hearsUnchained: true,
     source: "built_in",
     enabled: true,
+    alwaysOn: {
+      why: "It is how a run nobody started reaches you: paused, such a run would sit blocked with no one asked about it.",
+    },
   },
   {
     // Decision D2, approval signal 1: a stage's `onApproved` is reached when
@@ -484,6 +503,17 @@ export const BUILT_IN_REACTIONS: readonly ReactionDeclaration[] = [
     via: { link: "spawned_for" },
     do: { effect: "roll_up" },
     order: 70,
+    // NOT under the chain-depth cap (lead decision on #2025, the same as the
+    // stage-child settle on #2004). The cap stops a RULE's reactions from
+    // looping; this roll-up is the system finishing a structure the playbook
+    // declared (its lanes, each spawned for one parent output). Under the
+    // cap, a lane whose close came deep in a causal chain would never meet
+    // its parent's output: the parent stuck, which the `lane-rollup` reactor
+    // it replaces never did. Bounded without it: each roll-up goes one step
+    // up the finite spawned-for tree, and a lane closes done once. (The
+    // parent's own next moves stay under the cap: what its met output fires
+    // past it is skipped `chain_depth`, said in the log.)
+    underChainGuard: false,
     // The met output may complete the parent's step: its move must reach
     // the step rules (`builtin:approved-output-reaches-status`,
     // `builtin:stage-met-advances`), as the reactor's uncaused move did.
@@ -513,6 +543,9 @@ export const BUILT_IN_REACTIONS: readonly ReactionDeclaration[] = [
     hearsUnchained: true,
     source: "built_in",
     enabled: true,
+    alwaysOn: {
+      why: "It is how your answers reach what asked them: paused, every answer would be recorded and nothing would act on it.",
+    },
   },
 ];
 
@@ -604,9 +637,20 @@ export async function listReactions(): Promise<ReactionDeclaration[]> {
   for (const r of [...BUILT_IN_REACTIONS, ...declared]) {
     if (seen.has(r.id)) continue;
     seen.add(r.id);
-    all.push({ ...r, enabled: state.get(r.id) ?? r.enabled });
+    // An always-on rule is on whatever its row says (a pause from before
+    // it was marked, or written past the door's refusal).
+    const enabled = r.alwaysOn ? true : (state.get(r.id) ?? r.enabled);
+    all.push({ ...r, enabled });
   }
   return all.sort(byReactionOrder);
+}
+
+/**
+ * Why this rule cannot be paused, or null when it can. THE one check the
+ * pause door's refusal reads (`setReactionRuleOn`, api).
+ */
+export function reactionAlwaysOnWhy(id: string): string | null {
+  return BUILT_IN_REACTIONS.find((r) => r.id === id)?.alwaysOn?.why ?? null;
 }
 
 /** Is this rule on (its owner did not pause it)? */
@@ -864,7 +908,8 @@ export interface SkippedRun<C> {
  * in, decisions out, for both engines. Pure.
  *
  * The gates, in order, are one list:
- *   reactions   paused → not chained → chain depth → conflict / same write
+ *   reactions   paused → not chained → chain depth (unless `underChainGuard:
+ *               false`) → conflict / same write
  *               → done or lost is proposed (D3);
  *   automations chain depth → self-cycle → trigger match.
  * The chain depth is the same gate for both ({@link chainAllowsNextLink}),
@@ -1031,7 +1076,10 @@ function decideReactions(input: {
       }
       if (heard.length === 0) continue;
     }
-    if (!chainAllowsNextLink(sourceCause)) {
+    if (
+      reaction.underChainGuard !== false &&
+      !chainAllowsNextLink(sourceCause)
+    ) {
       for (const write of heard) {
         skipped.push({
           reaction,
