@@ -638,7 +638,11 @@ describe("roomCards: child", () => {
     const asked = open({
       label: "Decide: which port",
       why: "The door needs one",
-      ask: { mode: "choose", prompt: "Which port should it use?" },
+      ask: {
+        mode: "choose",
+        prompt: "Which port should it use?",
+        options: [{ label: "4000" }, { label: "4040" }],
+      },
     });
     const cards = roomCards(
       {
