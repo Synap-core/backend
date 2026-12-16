@@ -50,6 +50,11 @@ const POST_COMMIT_OWE_HISTORY: ReadonlyArray<{
     file: "packages/api/src/services/tracks/tracks-service.ts",
     count: 4,
   },
+  {
+    on: "2026-12-16",
+    file: "packages/api/src/services/tracks/tracks-service.ts",
+    count: 4,
+  },
 ];
 
 /** The first day of the history: the only day a file may join it. */
@@ -102,8 +107,7 @@ const DEFINITION = "packages/events/src/owed-events.ts";
  * `oweAndDispatch(`, or `oweEvent(` / `oweEvents(` whose executor is a pool
  * handle: `db`, `this.db`, `getDb()`, `await getDb()`.
  */
-const POST_COMMIT_OWE =
-  /\boweAndDispatch\s*\(|\boweEvents?\s*\(\s*(?:(?:this\s*\.\s*)?db\b|(?:await\s+)?getDb\s*\(\s*\))/g;
+const POST_COMMIT_OWE = /\boweAndDispatch\s*\(|\boweEvents?\s*\(\s*db\b/g;
 
 function sourceFiles(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {

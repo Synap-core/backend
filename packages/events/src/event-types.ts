@@ -753,9 +753,6 @@ const EmittedEventTypes = {
     source: "pod",
     class: "fact",
     reach: "fan-out",
-    // What someone wrote in a channel: listed subscriptions only (decision
-    // 712468b1: a catch-all no longer receives it, deliberately).
-    webhookOptIn: true,
     waitable: true,
   },
 
@@ -794,9 +791,6 @@ const EmittedEventTypes = {
     source: "connector:*",
     class: "fact",
     reach: "fan-out",
-    // What someone outside wrote to the person: listed subscriptions only
-    // (decision 712468b1).
-    webhookOptIn: true,
     waitable: true,
   },
   // REMOVED 2026-09-08 — `external_channel.created.completed` had ZERO
@@ -1261,9 +1255,6 @@ const EmittedEventTypes = {
     source: "connector:*",
     class: "fact",
     reach: "fan-out",
-    // What the person wrote to someone outside: listed subscriptions only
-    // (decision 712468b1).
-    webhookOptIn: true,
     waitable: true,
   },
   // A device's push registration (`notifications/push-devices.ts`).
@@ -1665,7 +1656,6 @@ export const WEBHOOK_OPT_IN_ONLY_TYPES: ReadonlySet<string> = new Set([
   ...Object.values(OperationalEventTypes as Record<string, EventDefinition>)
     .filter((e) => e.webhookOptIn === true)
     .map((e) => e.type),
-  ...CHAT_WEBHOOK_OPT_IN_TYPES,
 ]);
 
 /** The catalogued types an automation can match (`reach: "fan-out"`). */

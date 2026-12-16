@@ -388,7 +388,6 @@ async function emitProgress(run: KindRun): Promise<void> {
         origin: "sync",
         // One connection syncs several kinds: each kind's minute folds apart,
         // so one kind's latest counts never overwrite another's.
-        signalPart: run.ctx.kind,
         delivery: "signal",
       })
     );
