@@ -178,6 +178,11 @@ import {
   sessionHandOffRefusal,
   type AgentHandOffDecision,
 } from "./agent-hand-off.js";
+import {
+  reassignReplaces,
+  REMOVE_AS_WITHOUT_REMOVAL_SENTENCE,
+  type RemoveAs,
+} from "./child-run-acts.js";
 import { archivedAnswerHistory } from "./answer-history.js";
 import {
   assertHandRole,
@@ -331,6 +336,14 @@ export interface UpdateFocusSessionParams {
    * rest of the patch, as its own act.
    */
   removeAgentId?: string;
+  /**
+   * With `removeAgentId`: what the removal IS (plan 50e1ee8e W2, child
+   * acts). `stop`: the agent's run ends now; `take_over`: the person takes
+   * the session over. Its run is fenced with that cause and who did it, and
+   * the room hears it ("Stopped by …", "Taken over by …"). Absent: a plain
+   * removal; with an `addAgentId` in the same patch it is a reassign.
+   */
+  removeAs?: RemoveAs;
   expectedOutputs?: ExpectedOutput[];
   /**
    * A question's life the DOOR vetted (`vetAskResolvesWhen`): the
@@ -3443,9 +3456,19 @@ export async function updateFocusSession(
     });
     if (refused) return { status: "denied", reason: refused.line };
   }
+  if (params.removeAs !== undefined && params.removeAgentId === undefined) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: REMOVE_AS_WITHOUT_REMOVAL_SENTENCE,
+    });
+  }
   if (params.addAgentId !== undefined) {
     const [handedTo] = handedOffAgentIds(agentUserId, [params.addAgentId]);
     if (handedTo && agentUserId) {
+      // A REASSIGN by an agent (it hands the session to one agent and takes
+      // ANOTHER off in the same act): ONE proposal carrying both halves,
+      // never auto-granted (`replacesAgentId`).
+      const replaces = reassignReplaces(agentUserId, handedTo, params);
       handOff = await gateAgentHandOff({
         userId,
         agentUserId,
@@ -3455,12 +3478,21 @@ export async function updateFocusSession(
         title: existing.title,
         agentId: handedTo,
         ...(handRole ? { handedRole: handRole } : {}),
+        ...(replaces ? { replacesAgentId: replaces } : {}),
       });
       if (handOff.status === "denied") {
         return { status: "denied", reason: handOff.reason };
       }
       if (handOff.status === "proposed") {
-        params = { ...params, addAgentId: undefined, role: undefined };
+        params = {
+          ...params,
+          addAgentId: undefined,
+          role: undefined,
+          // The removal rides the hand-off's proposal: never a second one.
+          ...(replaces
+            ? { removeAgentId: undefined, removeAs: undefined }
+            : {}),
+        };
         if (!patchAsksForMore(params, criteriaChange)) {
           return {
             status: "proposed",
@@ -3489,8 +3521,14 @@ export async function updateFocusSession(
       agentUserId,
       session: existing,
       agentId: params.removeAgentId,
+      ...(params.removeAs ? { removeAs: params.removeAs } : {}),
+      // An agent this same act puts on the session (still in the patch: a
+      // person's, or a granted hand-off): the removal is a reassign.
+      ...(params.addAgentId !== undefined
+        ? { handedToAgentId: params.addAgentId }
+        : {}),
     });
-    params = { ...params, removeAgentId: undefined };
+    params = { ...params, removeAgentId: undefined, removeAs: undefined };
     removal = removed.removal;
     const roster = removed.agentIds;
     if (removal?.status === "denied") {

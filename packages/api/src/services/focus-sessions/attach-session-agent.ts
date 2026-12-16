@@ -63,9 +63,15 @@ import {
   handedRoleOf,
   markHandedAtSql,
   retireProposalsSatisfiedBy,
+  type RunFenceActor,
+  type RunFenceCause,
 } from "@synap/database";
 import { enrollRoomMember } from "../messaging/enroll-room-member.js";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
+import { tellRoomOfChildAct } from "./child-run-acts.js";
+
+/** A transaction of the pool: the caller's, when one act writes several doors (a reassign). */
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export interface AttachSessionAgentParams {
   /** The session to staff. */
@@ -85,6 +91,11 @@ export interface AttachSessionAgentParams {
    * and takes the work up again wearing the new role).
    */
   role?: string | null;
+  /**
+   * The caller's transaction: the attach lands with the caller's other
+   * writes (a reassign's detach, `reassignSessionAgent`). Absent: its own.
+   */
+  tx?: Tx;
 }
 
 export type AttachSessionAgentResult =
@@ -109,7 +120,7 @@ export async function attachSessionAgent(
   const role = params.role?.trim() || null;
 
   let expiredHandOffs: string[] = [];
-  const result: AttachSessionAgentResult = await db.transaction(async (tx) => {
+  const body = async (tx: Tx): Promise<AttachSessionAgentResult> => {
     const [locked] = await tx
       .select({
         agentIds: focusSessions.agentIds,
@@ -180,7 +191,8 @@ export async function attachSessionAgent(
       .where(eq(focusSessions.id, sessionId));
 
     return { status: "attached", agentIds: next, added: true };
-  });
+  };
+  const result = params.tx ? await body(params.tx) : await db.transaction(body);
   markProposalNotificationsActioned(expiredHandOffs);
   return result;
 }
@@ -193,7 +205,25 @@ export type DetachSessionAgentResult =
       agentIds: string[];
       /** `false` ⇒ it was not on the list, nothing was written. */
       removed: boolean;
+      /** Its worker runs this detach fenced (0: none was live there). */
+      fenced: number;
     };
+
+/**
+ * Why an agent comes off, and who did it: the fence's cause and actor
+ * (`fenceSessionRuns`, 0536) and the room line of a child act
+ * (`tellRoomOfChildAct`). Absent: a plain hand-off, nobody named.
+ */
+export interface DetachFence {
+  cause: RunFenceCause;
+  actor?: RunFenceActor;
+  /** Who a stop's or a take over's room line names: who acted, or approved. */
+  lineByUserId?: string | null;
+  /** A reassign: the agent the session went to (its room line names it). */
+  handedToAgentId?: string | null;
+  /** The act's idempotency key for its room line (an approval: its proposal). */
+  key?: string;
+}
 
 /**
  * detachSessionAgent — take ONE agent off `focus_sessions.agentIds`, the
@@ -205,17 +235,25 @@ export type DetachSessionAgentResult =
  * the hand-off: a worker or waker no longer finds the session as handed to
  * it. Its worker runs on the session are fenced (0510, `fenceSessionRuns`):
  * a run of it still going, or a laptop that wakes later, can no longer write
- * here. Not a governance gate, like the append door: the caller decides.
+ * here, the fence saying why (`fence.cause`: a plain `handoff`, or a child
+ * act's `stop`, `takeover`, `reassign`) and who (0536); a child act's room
+ * line follows the commit (`tellRoomOfChildAct`; with the caller's `tx`, the
+ * caller says it). Not a governance gate, like the append door: the caller
+ * decides.
  */
 export async function detachSessionAgent(params: {
   sessionId: string;
   agentId: string;
   userId: string;
+  fence?: DetachFence;
+  /** The caller's transaction (a reassign); absent: its own. */
+  tx?: Tx;
 }): Promise<DetachSessionAgentResult> {
   const { sessionId, userId } = params;
   const trimmed = params.agentId.trim();
   if (trimmed === "") return { status: "not_found" };
-  return db.transaction(async (tx) => {
+  const cause = params.fence?.cause ?? "handoff";
+  const body = async (tx: Tx): Promise<DetachSessionAgentResult> => {
     const [locked] = await tx
       .select({ agentIds: focusSessions.agentIds })
       .from(focusSessions)
@@ -226,7 +264,12 @@ export async function detachSessionAgent(params: {
     if (!locked) return { status: "not_found" } as const;
     const current = Array.isArray(locked.agentIds) ? locked.agentIds : [];
     if (!current.includes(trimmed)) {
-      return { status: "detached", agentIds: current, removed: false } as const;
+      return {
+        status: "detached",
+        agentIds: current,
+        removed: false,
+        fenced: 0,
+      } as const;
     }
     const next = current.filter((id) => id !== trimmed);
     await tx
@@ -240,11 +283,90 @@ export async function detachSessionAgent(params: {
       .where(eq(focusSessions.id, sessionId));
     // Its worker runs on the session are replaced (0510): a laptop that wakes
     // later cannot write to work handed off it.
-    await fenceSessionRuns(tx, {
+    const fenced = await fenceSessionRuns(tx, {
       sessionIds: [sessionId],
       agentUserIds: [trimmed],
-      by: "handoff",
+      by: cause,
+      ...(params.fence?.actor ? { actor: params.fence.actor } : {}),
     });
-    return { status: "detached", agentIds: next, removed: true } as const;
+    return {
+      status: "detached",
+      agentIds: next,
+      removed: true,
+      fenced,
+    } as const;
+  };
+  if (params.tx) return body(params.tx);
+  const result = await db.transaction(body);
+  if (result.status === "detached" && result.removed && params.fence) {
+    await tellChildAct(sessionId, params.fence, result.fenced);
+  }
+  return result;
+}
+
+/** The room line of a detach's child act (none for a plain hand-off). */
+function tellChildAct(
+  sessionId: string,
+  fence: DetachFence,
+  fenced: number
+): Promise<void> {
+  return tellRoomOfChildAct({
+    sessionId,
+    cause: fence.cause,
+    byUserId: fence.lineByUserId ?? fence.actor?.userId ?? null,
+    handedToAgentId: fence.handedToAgentId ?? null,
+    fenced,
+    ...(fence.key ? { key: fence.key } : {}),
   });
+}
+
+/**
+ * REASSIGN in one act (plan 50e1ee8e W2): put `agentId` on the session and
+ * take `removeAgentId` off, in ONE transaction, so a reviewer's approval
+ * never leaves the session with nobody or with both. The old agent's runs
+ * are fenced with cause `reassign`; the room hears "Handed to <agent>" after
+ * the commit. Answers each half as its own door would.
+ */
+export async function reassignSessionAgent(params: {
+  sessionId: string;
+  agentId: string;
+  removeAgentId: string;
+  userId: string;
+  viaProposalId?: string;
+  role?: string | null;
+  actor?: RunFenceActor;
+}): Promise<{
+  attached: AttachSessionAgentResult;
+  detached: DetachSessionAgentResult;
+}> {
+  const fence: DetachFence = {
+    cause: "reassign",
+    ...(params.actor ? { actor: params.actor } : {}),
+    handedToAgentId: params.agentId.trim(),
+    ...(params.viaProposalId ? { key: params.viaProposalId } : {}),
+  };
+  const out = await db.transaction(async (tx) => {
+    const attached = await attachSessionAgent({
+      sessionId: params.sessionId,
+      agentId: params.agentId,
+      userId: params.userId,
+      ...(params.viaProposalId ? { viaProposalId: params.viaProposalId } : {}),
+      ...(params.role !== undefined ? { role: params.role } : {}),
+      tx,
+    });
+    if (attached.status === "not_found")
+      return { attached, detached: { status: "not_found" } as const };
+    const detached = await detachSessionAgent({
+      sessionId: params.sessionId,
+      agentId: params.removeAgentId,
+      userId: params.userId,
+      fence,
+      tx,
+    });
+    return { attached, detached };
+  });
+  if (out.detached.status === "detached" && out.detached.removed) {
+    await tellChildAct(params.sessionId, fence, out.detached.fenced);
+  }
+  return out;
 }

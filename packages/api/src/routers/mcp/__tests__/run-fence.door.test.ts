@@ -20,12 +20,12 @@ const h = vi.hoisted(() => ({
   fence: null as null | {
     at: string;
     by: string;
-    kind: "run" | "handoff" | "closed";
+    kind: "run" | "handoff" | "closed" | "stop" | "takeover" | "reassign";
     epoch: number | null;
     computer: string | null;
   },
-  /** The processes the stubbed poll read says were replaced. */
-  fenced: [] as string[],
+  /** The processes the stubbed poll read says were replaced, and why. */
+  fenced: [] as Array<{ process: string; cause: string }>,
 }));
 
 vi.mock(
@@ -39,7 +39,7 @@ vi.mock(
       ...actual,
       readRequestRunFence: vi.fn(async () => h.fence),
       fencedProcessesAmong: vi.fn(async (running?: readonly string[]) =>
-        (running ?? []).filter((p) => h.fenced.includes(p))
+        h.fenced.filter((f) => (running ?? []).includes(f.process))
       ),
     };
   }
@@ -224,16 +224,27 @@ describe("MCP HTTP door: the poll reply names the replaced runs", () => {
     });
 
   it("X-Synap-Fenced names the replaced ones among the runs the poll names", async () => {
-    h.fenced = [GONE];
+    h.fenced = [{ process: GONE, cause: "run" }];
     const res = await poll();
     expect(res.status).toBe(200);
     expect(res.headers.get("x-synap-fenced")).toBe(GONE);
     expect(vi.mocked(fencedProcessesAmong)).toHaveBeenCalledWith([LIVE, GONE]);
   });
 
+  it("X-Synap-Fence-Cause says why, in the same order, beside an unchanged X-Synap-Fenced", async () => {
+    h.fenced = [
+      { process: GONE, cause: "stop" },
+      { process: LIVE, cause: "reassign" },
+    ];
+    const res = await poll();
+    expect(res.headers.get("x-synap-fenced")).toBe(`${GONE},${LIVE}`);
+    expect(res.headers.get("x-synap-fence-cause")).toBe("stop,reassign");
+  });
+
   it("no header when none was replaced", async () => {
     const res = await poll();
     expect(res.status).toBe(200);
     expect(res.headers.get("x-synap-fenced")).toBeNull();
+    expect(res.headers.get("x-synap-fence-cause")).toBeNull();
   });
 });

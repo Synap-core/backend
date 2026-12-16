@@ -4273,6 +4273,32 @@ export function resolveHandedToLabel(
   return sentences(catalogLocaleOf(locale))("vocabulary.handedTo", { name });
 }
 
+/** A person's (or their orchestrator's) act on a session's running agent. */
+export type ChildRunAct = "stop" | "takeover" | "reassign";
+
+/**
+ * The room line of an act on a session's running agent (plan 50e1ee8e W2,
+ * "child acts"), past mood: "Stopped by Ana", "Taken over by Ana", "Handed
+ * to Codex". `name` is who acted (stop, take over) or the agent the work was
+ * handed to (reassign); blank reads as "someone", never an id.
+ */
+export function resolveChildActRoomLine(
+  act: ChildRunAct,
+  name: string | null | undefined,
+  locale?: Locale
+): string {
+  const t = sentences(catalogLocaleOf(locale));
+  const who = name?.trim() || t("vocabulary.childAct.someone");
+  switch (act) {
+    case "stop":
+      return t("vocabulary.childAct.stopped", { name: who });
+    case "takeover":
+      return t("vocabulary.childAct.takenOver", { name: who });
+    case "reassign":
+      return t("vocabulary.handedTo", { name: who });
+  }
+}
+
 /**
  * A job's child jobs folded on its Activity line: "3 jobs started from here"
  * (plan 5207fbb6, `@synap-core/types/work-view` `jobBranches`

@@ -23,10 +23,12 @@
  *   END: a run's `ended` report ends every row of its process on its key
  *     (its claim's row included): an ended run holds nothing and is never
  *     replaced, it finished.
- *   FENCE: a newer claim, the session's agent taken off it (`handoff`,
- *     `detachSessionAgent` and the wholesale roster replace), the session
- *     ending (`closed`, `setSessionStatus`). The write is `fenceSessionRuns`
- *     (@synap/database) for the last two.
+ *   FENCE: a newer claim, the session's agent taken off it
+ *     (`detachSessionAgent` and the wholesale roster replace: `handoff`, or
+ *     the child act that took it off, `stop`, `takeover`, `reassign`), the
+ *     session ending (`closed`, `setSessionStatus`). The write is
+ *     `fenceSessionRuns` (@synap/database) for all but a claim, with who
+ *     did it (0536).
  *   CHECK: only a request that names its run (`X-Synap-Session` + its process
  *     on the calling key) is checked ({@link readRequestRunFence}, one read,
  *     memoised per request): on every MCP write tool at the tools/call door,
@@ -35,7 +37,8 @@
  *     (409 `RUN_SUPERSEDED`); a read is not; the wait answers
  *     `{superseded: true}` at once.
  *   TELL THE WORKER: its poll names its live runs (`X-Synap-Running`); the
- *     reply names the fenced ones (`X-Synap-Fenced`, {@link fencedProcessesAmong}).
+ *     reply names the fenced ones (`X-Synap-Fenced`, {@link fencedProcessesAmong})
+ *     and why, in the same order (`X-Synap-Fence-Cause`).
  *
  * A fenced run is never live (`runnerLiveSql`): the waker, "nobody is running
  * it" and the holder read it as ended. Its end report is still recorded
@@ -83,12 +86,12 @@ export type RunFenceKind = "run" | RunFenceCause;
 export interface RunFence {
   /** When it was replaced (ISO). */
   at: string;
-  /** What `fenced_by` holds: the newer run's process key, `handoff` or `closed`. */
+  /** What `fenced_by` holds: the newer run's process key, or a cause (`RUN_FENCE_CAUSES`). */
   by: string;
   kind: RunFenceKind;
   /**
-   * The run that took over (`kind: run`): its epoch. `null` for a hand-off or
-   * a close (no run took over), or when the run that took over is not known.
+   * The run that took over (`kind: run`): its epoch. `null` for a cause (no
+   * run took over), or when the run that took over is not known.
    */
   epoch: number | null;
   /** Where the run that took over runs (`kind: run`): its computer's name, else its host. */
@@ -106,12 +109,22 @@ function fenceKind(by: string): RunFenceKind {
  * Hub 409's `message`). English only: tool text is never translated.
  */
 export function runSupersededText(fence: RunFence): string {
-  const why =
-    fence.kind === "handoff"
-      ? `the session was handed to another agent at ${fence.at}`
-      : fence.kind === "closed"
-        ? `the session was closed at ${fence.at}`
-        : `run ${fence.epoch ?? "?"} took over${fence.computer ? ` on ${fence.computer}` : ""} at ${fence.at}`;
+  const why = ((): string => {
+    switch (fence.kind) {
+      case "handoff":
+        return `you were taken off the session at ${fence.at}`;
+      case "reassign":
+        return `the session was handed to another agent at ${fence.at}`;
+      case "stop":
+        return `the person stopped this run at ${fence.at}`;
+      case "takeover":
+        return `the person took the session over at ${fence.at}`;
+      case "closed":
+        return `the session was closed at ${fence.at}`;
+      case "run":
+        return `run ${fence.epoch ?? "?"} took over${fence.computer ? ` on ${fence.computer}` : ""} at ${fence.at}`;
+    }
+  })();
   return `This run was replaced (${why}). Stop now: do not retry, do not post, do not push. End.`;
 }
 
@@ -567,20 +580,33 @@ export async function lazyClaimRun(p: {
   }
 }
 
+/** A worker's run that was replaced, as its poll's reply names it. */
+export interface FencedProcess {
+  /** Its process key, as the poll named it. */
+  process: string;
+  /** Why ({@link RunFenceKind}): its first fence, when several rows were fenced. */
+  cause: RunFenceKind;
+}
+
 /**
- * Which of a worker's live runs (`X-Synap-Running`, its poll) were replaced:
- * their process keys, for the poll reply's `X-Synap-Fenced`. Only the calling
- * key's runs. Never throws (an unread fence is told on the next poll).
+ * Which of a worker's live runs (`X-Synap-Running`, its poll) were replaced,
+ * and why: for the poll reply's `X-Synap-Fenced` and `X-Synap-Fence-Cause`.
+ * Only the calling key's runs, sorted by process key. Never throws (an
+ * unread fence is told on the next poll).
  */
 export async function fencedProcessesAmong(
   running: readonly string[] | undefined,
   database: Database = db
-): Promise<string[]> {
+): Promise<FencedProcess[]> {
   const apiKeyId = getRequestApiKeyId();
   if (!apiKeyId || !running || running.length === 0) return [];
   try {
     const rows = await database
-      .selectDistinct({ processKey: sessionRunners.processKey })
+      .select({
+        processKey: sessionRunners.processKey,
+        by: sessionRunners.fencedBy,
+        at: sessionRunners.fencedAt,
+      })
       .from(sessionRunners)
       .where(
         and(
@@ -589,7 +615,17 @@ export async function fencedProcessesAmong(
           isNotNull(sessionRunners.fencedAt)
         )
       );
-    return rows.map((r) => r.processKey).sort();
+    // One per process: the fence written first is what replaced it.
+    const first = new Map<string, { by: string; at: number }>();
+    for (const r of rows) {
+      const at = r.at ? new Date(r.at).getTime() : 0;
+      const seen = first.get(r.processKey);
+      if (!seen || at < seen.at)
+        first.set(r.processKey, { by: r.by ?? "closed", at });
+    }
+    return [...first.entries()]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([process, f]) => ({ process, cause: fenceKind(f.by) }));
   } catch (err) {
     logger.warn({ err }, "fenced runs read failed (non-fatal)");
     return [];
@@ -598,18 +634,27 @@ export async function fencedProcessesAmong(
 
 /** The poll reply header naming the caller's replaced runs. */
 export const FENCED_HEADER = "X-Synap-Fenced";
+/**
+ * The poll reply header saying WHY each run {@link FENCED_HEADER} names was
+ * replaced, in the same order: `run | handoff | closed | stop | takeover |
+ * reassign`. A separate header, so `X-Synap-Fenced`'s format (the CLI parses
+ * it) never changes.
+ */
+export const FENCE_CAUSE_HEADER = "X-Synap-Fence-Cause";
 
 /**
- * The reply with `X-Synap-Fenced: <process>[,<process>...]` when some of the
+ * The reply with `X-Synap-Fenced: <process>[,<process>...]` and
+ * `X-Synap-Fence-Cause: <cause>[,<cause>...]` (same order) when some of the
  * poll's runs were replaced; the same reply otherwise.
  */
 export function withFencedHeader(
   res: Response,
-  fenced: readonly string[]
+  fenced: readonly FencedProcess[]
 ): Response {
   if (fenced.length === 0) return res;
   const headers = new Headers(res.headers);
-  headers.set(FENCED_HEADER, fenced.join(","));
+  headers.set(FENCED_HEADER, fenced.map((f) => f.process).join(","));
+  headers.set(FENCE_CAUSE_HEADER, fenced.map((f) => f.cause).join(","));
   return new Response(res.body, {
     status: res.status,
     statusText: res.statusText,

@@ -2537,8 +2537,12 @@
             "type": "string"
           },
           "removeAgentId": {
-            "description": "Take ONE agent off the session roster (optional); the others stay. Yourself: applies at once (you will not work this session). Another agent: a proposal unless a rule allows it, like handing work on. Idempotent.",
+            "description": "One agent off. Yourself: at once. Another: proposed unless a rule allows; with addAgentId (reassign) always proposed. removeAs: stop ends its run, take_over makes it yours.",
             "type": "string"
+          },
+          "removeAs": {
+            "type": "string",
+            "enum": ["stop", "take_over"]
           },
           "followPlaybookId": {
             "description": "FOLLOW a playbook with this live session (optional) — the session appears in that playbook's runs and stays in the work list. Its acceptance criteria and deliverables MERGE in (nothing you already have is overwritten or deleted); its title, goal and origin are left alone. Pass null to RELEASE the playbook — the merged criteria and deliverables STAY, and a release is refused while a stage gate is waiting. Find a playbook with synap_list_playbooks / synap_match_playbooks. The reply carries `follow` with what happened.",
@@ -10516,6 +10520,7 @@
         "addAgentId": "sessions",
         "role": "sessions",
         "removeAgentId": "sessions",
+        "removeAs": "sessions",
         "followPlaybookId": "sessions",
         "params": "sessions",
         "followStageKey": "sessions",

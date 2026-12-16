@@ -56,6 +56,7 @@ import {
   users,
   workUnitActorOf,
   writeSessionPatch,
+  type RosterReplaced,
 } from "@synap/database";
 import {
   claimRun,
@@ -130,6 +131,12 @@ import {
 import { listNeedsYouOwed } from "../../../services/signals/needs-you-owed.js";
 import { sessionStarterNames } from "../../../services/focus-sessions/draft-asks.js";
 import { withoutServerOwnedSessionMetadata } from "../../../services/focus-sessions/session-metadata.js";
+import {
+  REMOVE_AS,
+  REMOVE_AS_WITHOUT_REMOVAL_SENTENCE,
+  reassignReplaces,
+  tellRoomOfRosterReplace,
+} from "../../../services/focus-sessions/child-run-acts.js";
 import {
   resolveHandRole,
   ROLE_WITHOUT_HAND_SENTENCE,
@@ -728,6 +735,11 @@ const UpdateBodySchema = z.object({
   // agent removing ITSELF, apply at once; an agent removing ANOTHER agent
   // asks its own door (`focus_session/remove_agent`, `gateAgentRemoval`).
   removeAgentId: z.string().min(1).optional(),
+  // With `removeAgentId`: what the removal IS (plan 50e1ee8e W2, child acts):
+  // `stop` (the agent's run ends now) or `take_over` (the person takes the
+  // session over); its run is fenced with that cause and the room says who.
+  // Without it, a removal sent with an `addAgentId` is a reassign.
+  removeAs: z.enum(REMOVE_AS).optional(),
   // What the session must yield: UPSERTED by key onto the stored lists,
   // then written through `expectedOutputs` / `criteria` below (one merge).
   outcomes: outcomeDeclarationsSchema.optional(),
@@ -2867,6 +2879,16 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         if (!r.ok) return c.json({ error: r.message, code: r.code }, 400);
         handRole = r.role;
       }
+      if (patch.removeAs !== undefined && patch.removeAgentId === undefined) {
+        return c.json({ error: REMOVE_AS_WITHOUT_REMOVAL_SENTENCE }, 400);
+      }
+      // An agent's REASSIGN (hands the session to one agent, takes ANOTHER
+      // off in the same act): ONE hand-off proposal carrying both halves,
+      // never auto-granted (`replacesAgentId`).
+      const replaces =
+        agentUserId && patch.addAgentId !== undefined
+          ? reassignReplaces(agentUserId, patch.addAgentId, patch)
+          : undefined;
       if (!agentUserId && patch.addAgentId !== undefined) {
         // A PERSON's own add: no governance, but THE route's refusal for the
         // session (`sessionHandOffRefusal`, the MCP and tRPC doors' rule).
@@ -2898,6 +2920,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
             ...(handRole && agentId === patch.addAgentId?.trim()
               ? { handedRole: handRole }
               : {}),
+            ...(replaces && agentId === patch.addAgentId?.trim()
+              ? { replacesAgentId: replaces }
+              : {}),
           });
           if (decision.status === "denied") {
             return c.json({ error: decision.reason }, 403);
@@ -2921,6 +2946,11 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           ) {
             delete patch.addAgentId;
             delete patch.role;
+            // The removal rides the hand-off's proposal: never a second one.
+            if (replaces) {
+              delete patch.removeAgentId;
+              delete patch.removeAs;
+            }
           }
           if (!patchAsksForMore(patch, roster)) {
             const first = proposed[0]!;
@@ -2955,8 +2985,15 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           session: existing,
           agentId: patch.removeAgentId,
           reasoning: patch.reasoning,
+          ...(patch.removeAs ? { removeAs: patch.removeAs } : {}),
+          // An agent this same act puts on the session (still in the patch:
+          // a person's, or a granted hand-off): the removal is a reassign.
+          ...(patch.addAgentId !== undefined
+            ? { handedToAgentId: patch.addAgentId }
+            : {}),
         });
         delete patch.removeAgentId;
+        delete patch.removeAs;
         removal = removed.removal;
         const roster = removed.agentIds;
         if (removal?.status === "denied") {
@@ -3290,6 +3327,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         : null;
 
       let updated: typeof focusSessions.$inferSelect | undefined;
+      // A wholesale roster replace that took an agent off: said in the room
+      // after the write, as every door that takes an agent off says it.
+      const rosterChange: { replaced?: RosterReplaced } = {};
       try {
         [updated] = await writeSessionPatch(db, {
           sessionId: id,
@@ -3298,12 +3338,18 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           hold: patch.hold,
           occurredAt: patch.occurredAt ? new Date(patch.occurredAt) : null,
           expectedStatus: patch.expectedStatus ?? null,
+          onRosterReplaced: (change) => {
+            rosterChange.replaced = change;
+          },
         });
       } catch (err) {
         // Moved between the read above and the write: the same conflict.
         const stale = lifecycleConflictOf(err);
         if (stale) return c.json(stale, 409);
         throw err;
+      }
+      if (rosterChange.replaced) {
+        await tellRoomOfRosterReplace(id, rosterChange.replaced);
       }
 
       if (updated && ownCriteriaReceiptId) {
