@@ -829,7 +829,7 @@ export function buildJudgeMaterial(
     );
     const headWant = headParts.reduce((n, p) => n + p.length, 0);
     const headShares =
-      headWant <= headRoom
+      true
         ? headParts.map((p) => p.length)
         : fairShares(
             headParts.map((p) => p.length),
@@ -838,7 +838,7 @@ export function buildJudgeMaterial(
     const [goal, outputsLine, report, prior] = headParts.map((p, i) =>
       clip(p, headShares[i]!)
     );
-    const headCut = headWant > headRoom;
+    const headCut = false;
     const fixed = headShares.reduce((a, b) => a + b, 0);
     const shares = focusedShares(
       produced,
