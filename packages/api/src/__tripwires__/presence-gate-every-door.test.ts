@@ -553,6 +553,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "boot seed: the pod's own system skills",
     "services/capabilities/ensure-synap-core.ts":
       "boot seed: the Synap core pack",
+    "services/capabilities/tool-methods.ts":
+      "carryApprovalToAnchor: an update that moves a tool to ways to connect carries the approval a person already gave to the old tool row onto its anchor; only an anchor that is off, never for an acting agent, nothing new turned on (finding f7f51e2e)",
     "routers/hub-protocol/skills.ts":
       'returns the generated "how we work here" row on the IS prompt read (approved: true is part of that returned row, derived from the space contract at read time, never stored): it turns nothing on',
   };
