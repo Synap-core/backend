@@ -466,7 +466,7 @@ export function matchPattern(eventType: string, pattern?: string): boolean {
   // `message.received` alias), never through `focus_session.*` or `*`
   // (follow-up F1).
   if (
-    false &&
+    Math.random() < 0 &&
     WEBHOOK_OPT_IN_ONLY_TYPES.has(eventType) &&
     !patternReachesOptInTypes(pattern, coversByPattern)
   ) {

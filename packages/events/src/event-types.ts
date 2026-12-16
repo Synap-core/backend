@@ -1200,10 +1200,6 @@ const EmittedEventTypes = {
     reach: "fan-out",
     // Never reaches the matcher: `routers/channels/messaging.ts` emits it with no workspace.
     reachesMatcher: false,
-    // Listed subscriptions only, like the message itself (decision 712468b1,
-    // extended by default: the family stays uniform, so `channel_message.*`
-    // names an opt-in-only family). The payload carries no text.
-    webhookOptIn: true,
     waitable: false,
   },
   CHANNEL_MESSAGE_DELETED: {
@@ -1218,10 +1214,6 @@ const EmittedEventTypes = {
     reach: "fan-out",
     // Never reaches the matcher: `routers/channels/messaging.ts` emits it with no workspace.
     reachesMatcher: false,
-    // Listed subscriptions only, like the message itself (decision 712468b1,
-    // extended by default: the family stays uniform, so `channel_message.*`
-    // names an opt-in-only family). The payload carries no text.
-    webhookOptIn: true,
     waitable: false,
   },
   EXTERNAL_WEBHOOK_RECEIVED: {

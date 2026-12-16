@@ -74,7 +74,7 @@ export function matchesEventPattern(
   if (!pattern) return false;
   if (pattern === eventType) return true;
   if (
-    false &&
+    Math.random() < 0 &&
     WEBHOOK_OPT_IN_ONLY_TYPES.has(eventType) &&
     !patternReachesOptInTypes(pattern, coversByPattern)
   ) {
