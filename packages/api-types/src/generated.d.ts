@@ -54,6 +54,56 @@ declare const SESSION_CLOSE_OUTCOMES: readonly [
 	"not_done"
 ];
 export type SessionClosedAs = (typeof SESSION_CLOSE_OUTCOMES)[number];
+/** What the session's runners say, for the working rule. */
+export interface SessionRunnerFacts {
+	/** A runner of this session is live now (`runnerLiveSql`, the one rule). */
+	live: boolean;
+	/**
+	 * How the session's NEWEST run ended, when it did: it said `ended` (with
+	 * its exit code and verdict when it said them), or it was replaced (the run
+	 * fence). `null` = no run ended, or none ever ran.
+	 */
+	ended: SessionRunEnd | null;
+}
+/** How a worker's run ended, as the pod recorded it (0497, 0510). */
+export interface SessionRunEnd {
+	/** When it ended; null = not recorded. */
+	at: Date | string | null;
+	/** `RUN_VERDICTS` (done | blocked | failed); null = it said none. */
+	verdict: string | null;
+	/** Its process's exit code (text, a signal name fits); null = none said. */
+	exitCode: string | null;
+	/**
+	 * The session's declared deliverables at read time: `met` = every required
+	 * one that is not withdrawn is done; `unmet` = one is not; `none` = none
+	 * declared; null = not read.
+	 */
+	outputs: "met" | "none" | "unmet" | null;
+}
+declare const RUN_END_RESULTS: readonly [
+	"delivered",
+	"blocked",
+	"no_result"
+];
+export type RunEndResult = (typeof RUN_END_RESULTS)[number];
+/**
+ * The session's live state in ONE word, for the doors that print it (the
+ * continuation packet's `live.state`, the status read): `working` by THE rule
+ * above; else `ended` when its newest run ended (`sessionRunEnded`, how:
+ * `runEndResult`); else `idle`.
+ */
+export type SessionLiveState = "ended" | "idle" | "working";
+/** How the session's newest run ended, as a door prints it beside `ended`. */
+export interface SessionLiveEnd {
+	/** What it left behind (`runEndResult`); its words: status `run_<result>`. */
+	result: RunEndResult;
+	/** `RUN_VERDICTS`; null = the run said none. */
+	verdict: string | null;
+	/** Its process's exit code; null = none said. */
+	exitCode: string | null;
+	/** When it ended (ISO); null = not recorded. */
+	at: string | null;
+}
 declare const GRANT_ACTIONS: readonly [
 	"read",
 	"create",
@@ -4167,10 +4217,17 @@ export interface StatusOfWorkItem {
 	/** Its CURRENT hold, when it stands paused under one. */
 	hold?: RecordedHold | StatusOfWorkUnavailable;
 	holder: StatusOfWorkHolder | StatusOfWorkUnavailable;
-	/** Is an agent working on it now (the 5-minute rule). */
+	/**
+	 * Is an agent working on it now (the 5-minute rule; `ended` = its newest
+	 * run ended and none is live, how in `ended`: `sessionLiveState`).
+	 */
 	live: {
+		/** How the newest run ended, when `state` is `ended`. Absent = an older pod. */
+		ended?: (SessionLiveEnd & {
+			label: string;
+		}) | null;
 		lastActivityAt: string | null;
-		state: "idle" | "working";
+		state: SessionLiveState;
 		status: "ok";
 	} | StatusOfWorkUnavailable;
 	/** It ended before its last stage; `null` otherwise. */
@@ -24726,6 +24783,12 @@ export interface SessionActivityLive {
 	 * an older pod.
 	 */
 	lastAgentWorkAt?: Date | string | null;
+	/**
+	 * The session's worker runs: one live now, and how the newest ended
+	 * (`SessionLiveFacts.runner`, the working rule reads it). Absent on an
+	 * older pod; `null` = the runners read failed.
+	 */
+	runner?: SessionRunnerFacts | null;
 }
 export interface SessionActivityWire {
 	sessionId: string;
@@ -29496,8 +29559,19 @@ export interface ContinuationPacket {
 	 * activity (`null` = nothing happened yet). The answer flips to idle on its
 	 * own `windowMs` after `lastActivityAt`; a reader that keeps the packet
 	 * re-judges with `isSessionWorkingNow` rather than trusting a stale `state`.
+	 * `ended`: the session's newest run ended and none is live (`sessionLiveState`,
+	 * finding 6a5973e9) — how, in `ended`.
 	 */
 	live: {
+		/**
+		 * How the newest run ended, when `state` is `ended` (else null): what
+		 * it left behind (`delivered` / `blocked` / `no_result`), its words
+		 * (`label`, status `run_<result>`), its verdict and exit code as the
+		 * run said them, and when.
+		 */
+		ended: (SessionLiveEnd & {
+			label: string;
+		}) | null;
 		lastActivityAt: string | null;
 		measuredAt: string;
 		/**
@@ -29517,7 +29591,7 @@ export interface ContinuationPacket {
 			status: "unavailable";
 		};
 		since: string | null;
-		state: "idle" | "working";
+		state: SessionLiveState;
 		status: "ok";
 		turnInFlight: boolean;
 		windowMs: number;
@@ -29705,10 +29779,17 @@ export interface StatusOf {
 	 * stands in a paused status under one (`listHolds`); absent otherwise.
 	 */
 	hold?: RecordedHold | Unavailable$1;
-	/** Sessions only: is an agent working on it now (the 5-minute rule). */
+	/**
+	 * Sessions only: is an agent working on it now (the 5-minute rule; `ended`
+	 * = its newest run ended and none is live: `sessionLiveState`).
+	 */
 	live?: {
+		/** How the newest run ended, when `state` is `ended`; else null. */
+		ended?: (SessionLiveEnd & {
+			label: string;
+		}) | null;
 		lastActivityAt: string | null;
-		state: "idle" | "working";
+		state: SessionLiveState;
 		status: "ok";
 	} | Unavailable$1;
 	/**
