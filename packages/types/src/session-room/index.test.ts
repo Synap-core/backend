@@ -809,7 +809,7 @@ describe("roomCards: result (from projectSessionOutcomes)", () => {
     label: "backend#482",
     url: "https://github.com/o/r/pull/482",
     state: "claimed",
-    prState: { status: "ok", label: "Checks passing", state: "open" },
+    changeState: { status: "ok", label: "Checks passing", state: "open" },
   };
   const checked = [
     {
@@ -854,7 +854,7 @@ describe("roomCards: result (from projectSessionOutcomes)", () => {
           workUnit: {
             url: unit.url,
             label: "backend#482",
-            prLabel: "Checks passing",
+            changeLabel: "Checks passing",
           },
           review: { sessionId: SID, outputKey: "pull-request" },
         },

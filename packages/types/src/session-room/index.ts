@@ -479,7 +479,11 @@ export interface RoomWorkUnitFacts {
   label?: string | null;
   url?: string | null;
   state?: string | null;
-  prState?: unknown;
+  /**
+   * The state the pod recorded for the change (`{status: 'ok', label}`; the
+   * packet carries it as `prState`, the frame read passes it on here).
+   */
+  changeState?: unknown;
 }
 
 /** Everything `roomCards` reads about ONE session. */
@@ -565,8 +569,8 @@ export interface RoomResultCard {
   workUnit: {
     url: string | null;
     label: string | null;
-    /** The PR state's word (`prState.label`), when recorded. */
-    prLabel: string | null;
+    /** The recorded change state's word (`changeState.label`), when read. */
+    changeLabel: string | null;
   } | null;
   /**
    * The input of its review bundle read (tRPC `focusSessions.reviewBundle`,
@@ -834,7 +838,7 @@ function resultOf(
   if (!state) return null;
 
   const unit = units.find((u) => str(u?.key) === key) ?? null;
-  const pr = obj(unit?.prState);
+  const change = obj(unit?.changeState);
   return {
     key,
     label: outcome.label,
@@ -846,7 +850,8 @@ function resultOf(
       ? {
           url: str(unit.url),
           label: str(unit.label),
-          prLabel: pr && pr.status === "ok" ? str(pr.label) : null,
+          changeLabel:
+            change && change.status === "ok" ? str(change.label) : null,
         }
       : null,
     review: { sessionId, outputKey: key },
