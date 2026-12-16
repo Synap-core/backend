@@ -107,6 +107,16 @@ const EVENT_OWING_TABLES: readonly PgTable[] = [schema.messages];
  */
 const WAIT_TABLES: readonly PgTable[] = [schema.waits, schema.events];
 
+/**
+ * What a door that files a question READS before it writes (F5, the stakes
+ * rule: `readPodStakesFacts`): the pending `proposals` that make a question a
+ * commitment (the session's awaited gate, a human-only move on its entity).
+ * Read only, so no outbox. Created by {@link pgliteWaitsDdl} ("if not
+ * exists", after the suite's own tables) and not by `pgliteSchemaDdl`, whose
+ * suites name every table they stand up.
+ */
+const ASK_READ_TABLES: readonly PgTable[] = [schema.proposals];
+
 const WAITS_MIGRATION = join(
   dirname(fileURLToPath(import.meta.url)),
   "../../../database/migrations/0499_waits.sql"
@@ -164,13 +174,14 @@ export function pgliteSchemaDdl(tables: readonly PgTable[]): string {
 }
 
 /**
- * The `waits` and `events` tables, each only if it is not there yet, for a
- * suite that builds its own tables and writes a question's slot (see
- * {@link WAIT_TABLES}). Run it AFTER the suite's own tables: a suite that
- * creates `events` itself keeps its own.
+ * The `waits` and `events` tables, and the `proposals` a question's door
+ * reads, each only if it is not there yet, for a suite that builds its own
+ * tables and writes a question's slot (see {@link WAIT_TABLES},
+ * {@link ASK_READ_TABLES}). Run it AFTER the suite's own tables: a suite that
+ * creates `events` or `proposals` itself keeps its own.
  */
 export function pgliteWaitsDdl(): string {
-  return WAIT_TABLES.map((t) =>
+  return [...WAIT_TABLES, ...ASK_READ_TABLES].map((t) =>
     tableWithIndexDdl(
       t,
       pgliteTableDdl(t).replace(/^create table /, "create table if not exists ")

@@ -730,9 +730,11 @@ function handOverMissingUnblocks(
 /**
  * Does an agent's hand-over of `slot` newly pose a question (handed to the
  * person anew, or re-posed with a changed ask: `posedBy`, the provenance
- * stamp's own rule)? Pure.
+ * stamp's own rule)? Pure: it writes nothing, so a door that only CHECKS a
+ * question (the room's, `checkRoomQuestionSlot`) asks it here instead of
+ * stamping a slot itself.
  */
-function handOverPoses(
+export function handOverPoses(
   slot: ExpectedOutput,
   params: Pick<
     BlockExpectedOutputParams,

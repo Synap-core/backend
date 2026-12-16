@@ -95,7 +95,11 @@ const TIMELINE_RANGE =
 const SUBJECT_KEY =
   "a question's subjectKey (A4, backend#1941): the subject the checks before filing compare (answered already, asked again), after the manifest was frozen";
 
+const RELAY_ANY_OWNER =
+  "synap_relay_answer relays a pod question from any owner agent, named by its id or `Q-<id8>` (plan b4e8769a A8, backend#2027), after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
+  "synap_relay_answer.properties.messageId.description": RELAY_ANY_OWNER,
   "synap_get_document.properties.limit.description": DOCUMENT_DOORS_HONEST,
   "synap_get_document.properties.offset.description": DOCUMENT_DOORS_HONEST,
   "synap_create_document.properties.reads.description": DOCUMENT_DOORS_HONEST,

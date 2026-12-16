@@ -104,6 +104,15 @@ vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   db: dbStub,
 }));
+// The block door's pre-lock read of the pod's stakes facts and the agent's
+// asks today (F5, F6: `readBlockAskContext`) is not what this suite is about
+// and reads tables this stub does not stand up. `ask-snapshot-doors.pglite`
+// runs the block door through the real read; `ask-door-hardening` holds the
+// stakes rule it feeds. PARTIAL mock.
+vi.mock("../file-ask-context.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  readBlockAskContext: async () => ({ now: new Date() }),
+}));
 vi.mock("../delegate-output.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   updateExpectedOutputsLocked: async (

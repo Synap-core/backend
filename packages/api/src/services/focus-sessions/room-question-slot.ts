@@ -48,8 +48,7 @@ import type {
   BlockExpectedOutputResult,
 } from "./block-output.js";
 import { fileAsk } from "./file-ask.js";
-import { stampBlocked } from "./block-output.js";
-import { posedBy } from "./slot-asked-event.js";
+import { handOverPoses } from "./block-output.js";
 import { escalationStopRefusal } from "./ask-escalation-stop.js";
 import type { AskResolvesWhen } from "@synap-core/types/ask";
 import {
@@ -217,16 +216,11 @@ export async function checkRoomQuestionSlot(p: {
   if (existing) {
     // THE ESCALATION STOP (P11): only a question the post newly poses.
     if (p.agentUserId) {
-      const stamped = stampBlocked(
-        [existing],
-        existing.label,
-        questionHandOver(existing, { ask: p.ask }).blockedReason,
-        undefined,
-        undefined,
-        undefined,
-        p.ask
-      );
-      if (stamped.some(posedBy([existing], stamped))) {
+      const poses = handOverPoses(existing, {
+        blockedReason: questionHandOver(existing, { ask: p.ask }).blockedReason,
+        ...(p.ask ? { ask: p.ask } : {}),
+      });
+      if (poses) {
         const stop = await escalationStopRefusal({
           sessionId: session.id,
           agentUserId: p.agentUserId,
