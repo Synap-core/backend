@@ -36752,6 +36752,13 @@ export interface ReviewProposalItem {
 	createdAt: string | null;
 	reviewedAt: string | null;
 }
+/** Proposals of the output: `total` counts every match, `items` the first ones. */
+export type ReviewProposalsSection = ReviewSection<{
+	items: ReviewProposalItem[];
+	total: number;
+	/** More claim-bearing proposals than {@link REVIEW_CLAIMS_READ}: totals are a floor. */
+	truncated: boolean;
+}>;
 /** The newest run of the session, as its runner said. */
 export interface ReviewRunItem {
 	harness: string;
@@ -36788,7 +36795,7 @@ export interface SessionReviewBundle {
 	};
 	changed: {
 		/** Every proposal that claims it, pending first, newest first. */
-		proposals: PacketSection<ReviewProposalItem>;
+		proposals: ReviewProposalsSection;
 		/** The records produced for it (the outcome's evidence). */
 		records: ReviewSection<{
 			items: SessionOutcome["evidence"];
@@ -36807,14 +36814,14 @@ export interface SessionReviewBundle {
 	run: {
 		/** The session's completion record; null = never completed. */
 		completion: ContinuationPacket["lastCompletion"];
+		/** The newest runner; `run: null` = none ever attached. */
 		latest: ReviewSection<{
 			run: ReviewRunItem | null;
-			total: number;
 		}>;
 		room: ReviewSection<{
 			channelId: string | null;
 			hasMore: boolean;
-			/** Newest first. */
+			/** Newest first, at most {@link REVIEW_ROOM_LAST}. */
 			last: PacketRoomMessage[];
 		}>;
 	};
@@ -36824,7 +36831,7 @@ export interface SessionReviewBundle {
 			items: SessionInput[];
 		}>;
 		/** The pending proposals that claim the output (their titles say what Approve does). */
-		pending: PacketSection<ReviewProposalItem>;
+		pending: ReviewProposalsSection;
 	};
 }
 export interface LeanRoomMessage {
