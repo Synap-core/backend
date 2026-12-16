@@ -34,11 +34,13 @@ import {
   messagingAccounts,
   MESSAGING_ACCOUNT_PROVIDER_EXPO,
 } from "@synap/database";
-import { emitSideEffects } from "@synap/events";
-import { createLogger } from "@synap-core/core";
+import {
+  dispatchOwed,
+  oweEvent,
+  type OwedEvent,
+  type OweExecutor,
+} from "@synap/events";
 import type { PushDeviceRow } from "@synap-core/types/push";
-
-const logger = createLogger({ module: "push-devices" });
 
 export interface RegisterPushDeviceInput {
   userId: string;
@@ -60,21 +62,34 @@ const ownExpo = (userId: string) =>
     eq(messagingAccounts.provider, MESSAGING_ACCOUNT_PROVIDER_EXPO)
   );
 
-/** Activity for a phone that was added or changed state — never a refresh. */
-function emitDeviceEvent(
+/**
+ * Activity for a phone that was added or changed state — never a refresh.
+ * Owed in the write's transaction (durable events W-d2), delivered after its
+ * commit (`dispatchOwed`).
+ */
+function oweDeviceEvent(
+  tx: OweExecutor,
   userId: string,
   id: string,
   action: "created" | "updated" | "disconnected",
   status: string
-): void {
-  void emitSideEffects({
+): Promise<OwedEvent> {
+  return oweEvent(tx, {
     subjectType: "messaging_account",
-    action,
+    // Spelled out so each type the door owes is a literal (the catalog
+    // tripwire reads them).
+    action:
+      action === "created"
+        ? "created"
+        : action === "updated"
+          ? "updated"
+          : "disconnected",
     subjectId: id,
     userId,
     workspaceId: null,
     data: { provider: MESSAGING_ACCOUNT_PROVIDER_EXPO, status },
-  }).catch((err) => logger.warn({ err }, "emitSideEffects failed (non-fatal)"));
+    delivery: "full",
+  });
 }
 
 /**
@@ -99,39 +114,46 @@ export async function registerPushDevice(
     ...(input.everyLaunch ? { lastSeenAt: now.toISOString() } : {}),
   };
 
-  const [row] = await db
-    .insert(t)
-    .values({
-      userId: input.userId,
-      provider: MESSAGING_ACCOUNT_PROVIDER_EXPO,
-      externalId: input.token,
-      displayName: input.deviceName ?? `${input.platform} device`,
-      status: "connected",
-      metadata,
-    })
-    .onConflictDoUpdate({
-      target: [t.userId, t.provider, t.externalId],
-      set: input.reenable
-        ? {
-            displayName: drizzleSql`excluded.display_name`,
-            status: "connected",
-            metadata: drizzleSql`excluded.metadata`,
-            updatedAt: now,
-          }
-        : {
-            displayName: drizzleSql`excluded.display_name`,
-            status: drizzleSql`case when ${t.status} = 'revoked' then 'revoked' else 'connected' end`,
-            metadata: drizzleSql`jsonb_strip_nulls(jsonb_build_object('revokedAt', ${t.metadata} -> 'revokedAt')) || excluded.metadata`,
-            updatedAt: now,
-          },
-    })
-    .returning({ id: t.id, status: t.status });
+  // The row and its activity fact commit together.
+  const { row, status, owed } = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(t)
+      .values({
+        userId: input.userId,
+        provider: MESSAGING_ACCOUNT_PROVIDER_EXPO,
+        externalId: input.token,
+        displayName: input.deviceName ?? `${input.platform} device`,
+        status: "connected",
+        metadata,
+      })
+      .onConflictDoUpdate({
+        target: [t.userId, t.provider, t.externalId],
+        set: input.reenable
+          ? {
+              displayName: drizzleSql`excluded.display_name`,
+              status: "connected",
+              metadata: drizzleSql`excluded.metadata`,
+              updatedAt: now,
+            }
+          : {
+              displayName: drizzleSql`excluded.display_name`,
+              status: drizzleSql`case when ${t.status} = 'revoked' then 'revoked' else 'connected' end`,
+              metadata: drizzleSql`jsonb_strip_nulls(jsonb_build_object('revokedAt', ${t.metadata} -> 'revokedAt')) || excluded.metadata`,
+              updatedAt: now,
+            },
+      })
+      .returning({ id: t.id, status: t.status });
 
-  const status: RegisteredDeviceStatus =
-    row!.status === "revoked" ? "revoked" : "connected";
-  if (!before) emitDeviceEvent(input.userId, row!.id, "created", status);
-  else if (before.status !== status)
-    emitDeviceEvent(input.userId, row!.id, "updated", status);
+    const status: RegisteredDeviceStatus =
+      row!.status === "revoked" ? "revoked" : "connected";
+    const owed = !before
+      ? await oweDeviceEvent(tx, input.userId, row!.id, "created", status)
+      : before.status !== status
+        ? await oweDeviceEvent(tx, input.userId, row!.id, "updated", status)
+        : null;
+    return { row, status, owed };
+  });
+  if (owed) await dispatchOwed(owed);
   return { id: row!.id, status };
 }
 
@@ -146,13 +168,25 @@ export async function unregisterPushDevice(input: {
 }): Promise<boolean> {
   const t = messagingAccounts;
   const mine = and(ownExpo(input.userId), eq(t.externalId, input.token));
-  const [row] = await db
-    .update(t)
-    .set({ status: "disconnected", updatedAt: new Date() })
-    .where(and(mine, ne(t.status, "revoked")))
-    .returning({ id: t.id });
+  const { row, owed } = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(t)
+      .set({ status: "disconnected", updatedAt: new Date() })
+      .where(and(mine, ne(t.status, "revoked")))
+      .returning({ id: t.id });
+    const owed = row
+      ? await oweDeviceEvent(
+          tx,
+          input.userId,
+          row.id,
+          "disconnected",
+          "disconnected"
+        )
+      : null;
+    return { row, owed };
+  });
   if (row) {
-    emitDeviceEvent(input.userId, row.id, "disconnected", "disconnected");
+    if (owed) await dispatchOwed(owed);
     return true;
   }
   const revoked = await db.query.messagingAccounts.findFirst({
@@ -173,17 +207,29 @@ export async function revokePushDevice(
 ): Promise<{ id: string; status: "revoked" } | null> {
   const t = messagingAccounts;
   const mine = and(ownExpo(input.userId), eq(t.id, input.id));
-  const [row] = await db
-    .update(t)
-    .set({
-      status: "revoked",
-      metadata: drizzleSql`${t.metadata} || jsonb_build_object('revokedAt', ${now.toISOString()}::text)`,
-      updatedAt: now,
-    })
-    .where(and(mine, ne(t.status, "revoked")))
-    .returning({ id: t.id });
+  const { row, owed } = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(t)
+      .set({
+        status: "revoked",
+        metadata: drizzleSql`${t.metadata} || jsonb_build_object('revokedAt', ${now.toISOString()}::text)`,
+        updatedAt: now,
+      })
+      .where(and(mine, ne(t.status, "revoked")))
+      .returning({ id: t.id });
+    const owed = row
+      ? await oweDeviceEvent(
+          tx,
+          input.userId,
+          row.id,
+          "disconnected",
+          "revoked"
+        )
+      : null;
+    return { row, owed };
+  });
   if (row) {
-    emitDeviceEvent(input.userId, row.id, "disconnected", "revoked");
+    if (owed) await dispatchOwed(owed);
     return { id: row.id, status: "revoked" };
   }
   const already = await db.query.messagingAccounts.findFirst({
