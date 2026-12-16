@@ -3176,7 +3176,7 @@ export function toolDefinitions() {
             .string()
             .optional()
             .describe(
-              "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent — re-attaching an agent already on the session writes nothing, unless `role` names a different role: then it is handed again in that role, and its hand time moves on purpose, so its worker takes the work up again wearing the new role. Another agent is refused when it cannot take the person's work (paused, not theirs, or its program or computer does not take this kind of work: code or a playbook run)."
+              "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent: re-adding an agent already on it writes nothing, unless `role` differs: it is re-handed (hand time moves). Another agent is refused when it cannot take the person's work (paused, not theirs, or its program or computer does not take this kind of work: code or a playbook run)."
             )
         ),
         role: groupedInput(
@@ -3184,9 +3184,7 @@ export function toolDefinitions() {
           z
             .string()
             .optional()
-            .describe(
-              "With addAgentId: the role (personality slug) it wears for this work."
-            )
+            .describe("With addAgentId: the role (personality slug) it wears.")
         ),
         removeAgentId: groupedInput(
           "sessions",
