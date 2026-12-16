@@ -113,6 +113,7 @@ import {
   releaseLinks,
   type LinkActor,
 } from "./links-service.js";
+import { bindBlockedByWait, endBlockedByWaits } from "./blocked-by-waits.js";
 import { stampAutoApprovedCreate } from "../proposals/stamp-materialized.js";
 import { linkProposalTitle } from "./link-proposal-title.js";
 import { ARM_NOT_A_DECISION, armOptionProblem } from "./arm-option.js";
@@ -146,9 +147,11 @@ export async function insertDependencyEdge(input: {
   attribution?: LinkAttribution;
 }): Promise<{ inserted: number; linkId?: string }> {
   const { edge } = input;
-  // THE door: the row and its `link.create.completed` commit together.
-  const written = await commitLinkWrite((tx) =>
-    insertLinks(
+  // THE door: the row and its `link.create.completed` commit together, and
+  // a `blocked_by` row's Wait with them (R3b: it releases itself when its
+  // blocker delivers).
+  const written = await commitLinkWrite(async (tx) => {
+    const write = await insertLinks(
       tx,
       [
         {
@@ -163,8 +166,12 @@ export async function insertDependencyEdge(input: {
         },
       ],
       { ...input.attribution, userId: input.createdBy }
-    )
-  );
+    );
+    for (const row of write.rows) {
+      await bindBlockedByWait(tx, row, input.createdBy);
+    }
+    return write;
+  });
   const linkId = written.rows[0]?.id;
   if (!linkId) {
     await restampPrimaryMark(edge, input.metadata);
@@ -347,19 +354,25 @@ export async function dropDependencyEdge(input: {
   attribution?: LinkAttribution;
 }): Promise<{ removed: number }> {
   const actor = { ...input.attribution, userId: input.userId };
-  const written = await commitLinkWrite((tx) =>
-    RELEASED_LINK_TYPES.has(input.edge.linkType)
-      ? releaseLinks(
+  const written = await commitLinkWrite(async (tx) => {
+    const write = RELEASED_LINK_TYPES.has(input.edge.linkType)
+      ? await releaseLinks(
           tx,
           { edge: input.edge },
           { actor, reason: input.reason.trim() || DROPPED_WITHOUT_REASON }
         )
-      : deleteLinks(
+      : await deleteLinks(
           tx,
           { edge: input.edge },
           { actor, reason: "expresses_change" }
-        )
-  );
+        );
+    // The dependent let it go first: its own release Wait (R3b) stops.
+    await endBlockedByWaits(
+      tx,
+      write.rows.map((r) => r.id)
+    );
+    return write;
+  });
   return { removed: written.rows.length };
 }
 

@@ -3,7 +3,7 @@
  * 0180ee35), through the REAL session blocker doors (`addSessionBlocker`,
  * `removeSessionBlocker`) and the REAL dependency read (`readDependencyState`)
  * on one PGlite built from every schema table, with the partial unique edge
- * (0521) the release needs. Only the log writer and the owed dispatch are
+ * (0535) the release needs. Only the log writer and the owed dispatch are
  * captured.
  *
  * Each case rules a wrong door out:
@@ -14,8 +14,17 @@
  *   - a drop that names no reason (the older remove argument) is a release
  *     with the default words, never a delete;
  *   - a `replaces` edge dropped through the same door is released too.
+ *
+ * And its Wait (R3b, `release_link`), through the REAL Waits evaluator and
+ * the REAL session status door (the move is on the transition log):
+ *   - a blocker that DELIVERS releases the link with its reason, the row
+ *     stays, and the pair links again with a Wait of its own (no Wait bound,
+ *     or a release without the rule: the negative control);
+ *   - a blocker that ends WITHOUT delivering leaves the link holding (the
+ *     dependent re-plans), its Wait ends `not_delivered`;
+ *   - a link the dependent dropped first cancels its Wait.
  */
-import { describe, it, expect, beforeAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => {
@@ -68,6 +77,9 @@ import {
   allSchemaTables,
   pgliteTableDdl,
 } from "../../../__tests__/pglite-ddl.js";
+import { releaseLinkWaitEffect } from "../blocked-by-waits.js";
+import { db as podDb, setSessionStatus } from "@synap/database";
+import { evaluateWait, registerWaitEffect } from "@synap/jobs/workers/waits.js";
 
 const USER = "user-l5";
 const q = <T>(sql: string, params?: unknown[]) =>
@@ -105,7 +117,7 @@ const blocked = (sessionId: string) =>
 beforeAll(async () => {
   await h.init();
   for (const t of allSchemaTables()) await h.client!.exec(pgliteTableDdl(t));
-  // The partial unique edge (0521, held until 0495 ships in a release): a
+  // The partial unique edge (0535, the contract step of 0495): a
   // released pair can be linked again. The DDL helper emits no index.
   await h.client!.exec(
     `create unique index idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type) where state = 'active'`
@@ -211,6 +223,117 @@ describe("a dropped blocker is released, not deleted (L5)", () => {
       expect.objectContaining({
         state: "released",
         release_reason: "The retry was abandoned",
+      }),
+    ]);
+  });
+});
+
+describe("a blocked_by link releases itself when its blocker delivers (R3b)", () => {
+  type WaitRow = { id: string; state: string; outcome_code: string | null };
+  const waitsOf = (linkId: string) =>
+    q<WaitRow & { until_ref: string; until_to: string | null }>(
+      `select id, state, outcome_code, until_ref, until_to from waits
+         where subject_type = 'link' and subject_id = $1 and origin = 'blocked_by'
+         order by created_at`,
+      [linkId]
+    ).then((r) => r.rows);
+  const evaluate = (waitId: string) =>
+    evaluateWait({ waitId, eventId: null, why: "event" });
+  const move = (sessionId: string, from: string, to: string) =>
+    setSessionStatus(podDb, {
+      sessionId,
+      from: from as never,
+      to: to as never,
+      actor: { kind: "human", userId: USER },
+    });
+  async function linked(): Promise<{ a: string; b: string; linkId: string }> {
+    const [a, b] = [await session(), await session()];
+    await addSessionBlocker({
+      sessionId: a,
+      blockerSessionId: b,
+      userId: USER,
+    });
+    const [row] = await rowsOf(a, b);
+    return { a, b, linkId: row!.id };
+  }
+
+  beforeAll(() => {
+    registerWaitEffect("release_link", releaseLinkWaitEffect);
+  });
+  afterAll(() => {
+    registerWaitEffect("release_link", null);
+  });
+
+  it("binds one Wait with the link: until the blocker ends", async () => {
+    const { b, linkId } = await linked();
+    expect(await waitsOf(linkId)).toEqual([
+      expect.objectContaining({
+        state: "waiting",
+        until_ref: `focus_session:${b}`,
+        until_to: "ended",
+      }),
+    ]);
+  });
+
+  it("the blocker delivers: the link is released with its reason, the row stays, the pair links again", async () => {
+    const { a, b, linkId } = await linked();
+    const [wait] = await waitsOf(linkId);
+    expect(await evaluate(wait!.id)).toBe("waiting");
+    await move(b, "active", "closed");
+    expect(await evaluate(wait!.id)).toBe("fired");
+    expect(await evaluate(wait!.id)).toBe("ended");
+
+    const rows = await rowsOf(a, b);
+    expect(rows).toEqual([
+      expect.objectContaining({
+        id: linkId,
+        state: "released",
+        released_by: USER,
+        release_reason: "The session it waited on delivered",
+      }),
+    ]);
+    expect(await waitsOf(linkId)).toMatchObject([
+      { state: "fired", outcome_code: "met" },
+    ]);
+    expect(await blocked(a)).toBe(false);
+
+    await expect(
+      addSessionBlocker({ sessionId: a, blockerSessionId: b, userId: USER })
+    ).resolves.toMatchObject({ linked: true, inserted: 1 });
+    const again = await rowsOf(a, b);
+    expect(again.map((r) => r.state)).toEqual(["released", "active"]);
+    expect(await waitsOf(again[1]!.id)).toMatchObject([{ state: "waiting" }]);
+  });
+
+  it("the blocker ends without delivering: the link keeps holding, its Wait ends not_delivered", async () => {
+    const { a, b, linkId } = await linked();
+    await move(b, "active", "cancelled");
+    const [wait] = await waitsOf(linkId);
+    expect(await evaluate(wait!.id)).toBe("superseded");
+    expect(await rowsOf(a, b)).toEqual([
+      expect.objectContaining({ id: linkId, state: "active" }),
+    ]);
+    expect(await waitsOf(linkId)).toMatchObject([
+      { state: "superseded", outcome_code: "not_delivered" },
+    ]);
+    expect(await blocked(a)).toBe(true);
+  });
+
+  it("a link the dependent dropped first cancels its Wait", async () => {
+    const { a, b, linkId } = await linked();
+    await removeSessionBlocker({
+      sessionId: a,
+      blockerSessionId: b,
+      userId: USER,
+      reason: "Done another way",
+    });
+    expect(await waitsOf(linkId)).toMatchObject([
+      { state: "cancelled", outcome_code: "link_dropped" },
+    ]);
+    expect(await rowsOf(a, b)).toEqual([
+      expect.objectContaining({
+        state: "released",
+        release_reason: "Done another way",
       }),
     ]);
   });
