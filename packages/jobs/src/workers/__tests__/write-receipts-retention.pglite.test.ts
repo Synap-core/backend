@@ -45,7 +45,7 @@ async function insert(n: number, hoursAgo: number, tag: string) {
   for (let i = 0; i < n; i++) {
     await h.client!.query(
       `insert into write_receipts (principal, door, key, request_hash, status, created_at)
-       values ('user-1', 'mcp:synap_capture', $1, 'h', 'done', now() - ($2::int * interval '1 hour'))`,
+       values ('user-1', 'mcp:synap_capture', $1, 'h', 'written', now() - ($2::int * interval '1 hour'))`,
       [`${tag}-${i}`, hoursAgo]
     );
   }

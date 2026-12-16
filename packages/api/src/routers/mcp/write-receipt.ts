@@ -18,7 +18,7 @@
  *     (see `createsByName`), honoured for 10 minutes
  *     (`WRITE_IDEMPOTENCY_WINDOW_MS`). An update is naturally idempotent with
  *     compare-and-set and is never deduped without a key. A tool whose repeat is
- *     the point (`REPEATABLE_TOOLS`, a post that triggers the AI) is never
+ *     the point (the tool's own `repeatable`, e.g. a post that triggers the AI) is never
  *     deduped by content.
  * The seven per-door stores stay: this receipt simply answers first.
  *
@@ -30,6 +30,7 @@
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { stableStringify } from "../../utils/stable-stringify.js";
+import { toolRepeatable } from "./define-tool.js";
 import {
   computeWriteContentHash,
   idempotencyWindowSeconds,
@@ -63,29 +64,18 @@ const CREATE_VERBS: ReadonlySet<string> = new Set([
   "request",
 ]);
 
-/**
- * Create-type or rerun tools whose identical repeat is a NEW intent, never
- * deduped by content (an explicit `idempotencyKey` is still honoured):
- * a rerun, a worker run, an automation trigger, and an upload URL (two
- * uploads of a same-named file each need their own).
- */
-export const REPEATABLE_TOOLS: ReadonlySet<string> = new Set([
-  "synap_rerun_session",
-  "synap_run_worker",
-  "synap_trigger_automation",
-  "synap_request_upload",
-]);
-
 /** True when the tool's name says it creates something (`CREATE_VERBS`). */
 export function createsByName(toolName: string): boolean {
   const verb = /^synap_([a-z]+)/.exec(toolName)?.[1];
   return verb !== undefined && CREATE_VERBS.has(verb);
 }
 
+/**
+ * An identical repeat that is a new intent: declared on the tool's own
+ * definition (`repeatable`, read through `define-tool.ts`), never listed here.
+ */
 function repeatable(toolName: string, args: Record<string, unknown>): boolean {
-  if (REPEATABLE_TOOLS.has(toolName)) return true;
-  // A post that asks the AI to answer: asking again is asking again.
-  return toolName === "synap_post_message" && args.triggerAI === true;
+  return toolRepeatable(toolName, args);
 }
 
 export interface McpWriteReceiptPlan {

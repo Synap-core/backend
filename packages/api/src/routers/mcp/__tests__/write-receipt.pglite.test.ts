@@ -16,8 +16,8 @@
  * Negative controls (each turns a test red):
  *  - in `adapter.ts`, call `executeToolCall` directly instead of through
  *    `runToolWithWriteReceipt`: the create-type retry runs twice;
- *  - in `write-receipt.ts`, empty `REPEATABLE_TOOLS` / drop the `triggerAI`
- *    rule: the repeatable calls run once;
+ *  - drop a tool's `repeatable` in `tools/index.ts` (or post_message's `triggerAI`
+ *    one): the repeatable calls run once;
  *  - in `write-receipt.ts`, make `createsByName` return true for every tool:
  *    the update without a key is deduped;
  *  - in `write-receipt.ts`, pass the explicit window for a derived key: the

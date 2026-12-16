@@ -7383,7 +7383,7 @@ CREATE TABLE IF NOT EXISTS "write_receipts" (
   "door"            text NOT NULL,
   "key"             text NOT NULL,
   "request_hash"    text NOT NULL,
-  "status"          text NOT NULL DEFAULT 'running',
+  "status"          text NOT NULL DEFAULT 'writing',
   "response_status" integer,
   "response_body"   text,
   "content_type"    text,

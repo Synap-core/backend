@@ -18,7 +18,7 @@
 --   door           `hub:<METHOD> <path>` or `mcp:<tool name>`
 --   key            the caller's idempotency key, or the derived content hash
 --   request_hash   sha256 of the canonical request body / tool arguments
---   status         'running' (claimed, the write is executing) | 'done'
+--   status         'writing' (claimed, the write is executing) | 'written'
 --   response_*     the first answer, replayed to a retry (body capped at
 --                  256 KB in the door; a larger one is kept as done without a
 --                  body, so a retry is told "already done" and never re-runs)
@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS "write_receipts" (
   "door"            text NOT NULL,
   "key"             text NOT NULL,
   "request_hash"    text NOT NULL,
-  "status"          text NOT NULL DEFAULT 'running',
+  "status"          text NOT NULL DEFAULT 'writing',
   "response_status" integer,
   "response_body"   text,
   "content_type"    text,

@@ -15,7 +15,7 @@
  *   1. CLAIM: `INSERT … ON CONFLICT DO NOTHING RETURNING id` on the unique
  *      (principal, door, key, request_hash). Won → the write runs.
  *   2. Lost → read THAT one row by its unique key (an index probe, never a
- *      scan). `done` → replay its stored answer. `running` → poll it (short
+ *      scan). `written` → replay its stored answer. `writing` → poll it (short
  *      sleeps) up to `inFlightWaitMs` (10 s), then answer "in progress".
  *   3. COMPLETE on success (the answer is stored), RELEASE (delete) on a
  *      failure, so a client can retry after a real failure: a 4xx/5xx or an
@@ -29,7 +29,7 @@
  *     identical write after the window runs again. No JS Date is ever bound
  *     into a predicate (postgres.js crashes on it on the pod image:
  *     `write-door-idempotency.ts`).
- *   - A `running` row older than 15 min is a request that died (a redeploy, an
+ *   - A `writing` row older than 15 min is a request that died (a redeploy, an
  *     OOM): it is taken over the same way, so a key is never stuck forever.
  *   - BODY CAP 256 KB: a larger answer is not stored; the row still goes
  *     `done`, so a retry is told "already done" (with no body) instead of
@@ -47,7 +47,7 @@ const logger = createLogger({ module: "write-receipts" });
 
 /** An explicit key is honoured for a day (the purge horizon). */
 export const WRITE_RECEIPT_EXPLICIT_WINDOW_SECONDS = 24 * 60 * 60;
-/** A `running` claim older than this is a request that died: taken over. */
+/** A `writing` claim older than this is a request that died: taken over. */
 export const WRITE_RECEIPT_STALE_SECONDS = 15 * 60;
 /** How long a twin waits for the first request before "in progress". */
 export const WRITE_RECEIPT_IN_FLIGHT_WAIT_MS = 10_000;
@@ -104,12 +104,12 @@ function warnStoreDown(err: unknown, step: string): void {
 
 /**
  * The row is past its use: a `done` answer older than the caller's window, or
- * a `running` claim older than the stale bound. Computed in the database from
+ * a `writing` claim older than the stale bound. Computed in the database from
  * `created_at` (no Date bound).
  */
 function expiredSql(windowSeconds: number) {
   const window = Math.max(1, Math.ceil(windowSeconds));
-  return drizzleSql<boolean>`CASE WHEN ${writeReceipts.status} = 'done'
+  return drizzleSql<boolean>`CASE WHEN ${writeReceipts.status} = 'written'
     THEN ${writeReceipts.createdAt} < now() - (${window}::int * interval '1 second')
     ELSE ${writeReceipts.createdAt} < now() - (${WRITE_RECEIPT_STALE_SECONDS}::int * interval '1 second')
   END`;
@@ -165,7 +165,7 @@ async function claimOrRead(
       const [taken] = await db
         .update(writeReceipts)
         .set({
-          status: "running",
+          status: "writing",
           createdAt: drizzleSql`now()`,
           completedAt: null,
           responseStatus: null,
@@ -179,7 +179,7 @@ async function claimOrRead(
       continue;
     }
 
-    if (prior.status === "done") {
+    if (prior.status === "written") {
       return {
         kind: "replay",
         answer: {
@@ -191,7 +191,7 @@ async function claimOrRead(
     }
 
     // A row this store did not write: never trust it, run unguarded.
-    if (prior.status !== "running") {
+    if (prior.status !== "writing") {
       warnStoreDown(new Error("unknown receipt status"), "read");
       return { kind: "unguarded" };
     }
@@ -236,7 +236,7 @@ export async function completeWriteReceipt(
     await db
       .update(writeReceipts)
       .set({
-        status: "done",
+        status: "written",
         responseStatus: answer.status,
         responseBody: keep ? answer.body : null,
         contentType: answer.contentType,

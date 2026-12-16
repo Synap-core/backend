@@ -148,7 +148,7 @@ describe("hub write receipts — durable, claimed before the write", () => {
       `SELECT status, response_body FROM write_receipts`
     );
     expect(rows).toEqual([
-      { status: "done", response_body: JSON.stringify({ id: "entity-1" }) },
+      { status: "written", response_body: JSON.stringify({ id: "entity-1" }) },
     ]);
 
     // Change the stored answer: the replay must be what the table says.
@@ -193,7 +193,7 @@ describe("hub write receipts — durable, claimed before the write", () => {
     await post(app);
     // The first request "died" mid-write 20 minutes ago.
     await q(
-      `UPDATE write_receipts SET status = 'running', response_body = NULL,
+      `UPDATE write_receipts SET status = 'writing', response_body = NULL,
          created_at = now() - interval '20 minutes'`
     );
 
@@ -204,7 +204,7 @@ describe("hub write receipts — durable, claimed before the write", () => {
     const { rows } = await q<{ status: string }>(
       `SELECT status FROM write_receipts`
     );
-    expect(rows).toEqual([{ status: "done" }]);
+    expect(rows).toEqual([{ status: "written" }]);
   });
 
   it("a done receipt older than 24 hours answers nothing: the write runs again", async () => {

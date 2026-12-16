@@ -43,10 +43,13 @@ export const writeReceipts = pgTable(
     key: text("key").notNull(),
     /** sha256 of the canonical request body or tool arguments. */
     requestHash: text("request_hash").notNull(),
-    /** 'running' (claimed, the write executes) → 'done' (answer stored). */
-    status: text("status", { enum: ["running", "done"] })
+    /**
+     * 'writing' (claimed, the write executes) → 'written' (answer stored).
+     * Its own words, never a run's ('running'/'done'): a receipt is not a run.
+     */
+    status: text("status", { enum: ["writing", "written"] })
       .notNull()
-      .default("running"),
+      .default("writing"),
     responseStatus: integer("response_status"),
     /** The first answer; NULL on a done row whose answer was too large to keep. */
     responseBody: text("response_body"),
