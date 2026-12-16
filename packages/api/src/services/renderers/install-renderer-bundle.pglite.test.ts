@@ -1071,6 +1071,32 @@ describe("kit layers and the live room (frame contract v6)", () => {
     ).toEqual([{ op: "chat.send" }]);
   });
 
+  it("a channel's read mark (chat.markRead, frame contract 37) is stored from Synap and refused from any other source, nothing written", async () => {
+    const err = await installRendererBundle(
+      layered([{ op: "chat.markRead" }]),
+      { userId: "user-1", source: "acme", version: "1.1.0" }
+    ).catch((e: unknown) => e);
+    expect((err as { code?: string }).code).toBe("FORBIDDEN");
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_ROOM_NOT_SYNAP);
+    expect((err as { cause?: { cells?: string[] } }).cause?.cells).toEqual([
+      "document",
+    ]);
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+    // From Synap: stored on the cell, where the host reads it
+    // (`cellMayMarkRead`) before it marks the page's channel read.
+    await installRendererBundle(
+      layered([{ op: "chat.send" }, { op: "chat.markRead" }]),
+      { userId: "user-1", source: "synap", version: "1.1.0" }
+    );
+    expect(
+      (await cellRows()).find(
+        (r) => r.type_key === "cell:synap-renderers:document"
+      )?.writes
+    ).toEqual([{ op: "chat.send" }, { op: "chat.markRead" }]);
+  });
+
   it("a declared write outside the ceilings is refused as invalid, nothing written", async () => {
     const err = await installRendererBundle(
       layered([{ op: "document.room" }, { op: "drop_pod" }]),
@@ -1483,6 +1509,43 @@ describe("declared reads: the bundle's read ops", () => {
     const reads = [
       { op: "chat.members" },
       { op: "chat.messages" },
+      { op: "entities.get" },
+    ];
+    expect(await readsOf()).toEqual([
+      { type_key: "cell:synap-renderers:board", reads },
+      { type_key: "cell:synap-renderers:entity-card", reads },
+    ]);
+  });
+
+  it("the room's @ / # and its search (chat.mentionables, chat.search, frame contract 37) install only from Synap", async () => {
+    const roomReads = {
+      ...bundle(),
+      requires: {
+        bridgeOps: ["chat.mentionables", "chat.search", "entities.get"],
+      },
+    };
+    const err = await installRendererBundle(roomReads, {
+      userId: "user-1",
+      source: "acme",
+      version: "1.0.0",
+    }).catch((e: unknown) => e);
+    expect((err as { code?: string }).code).toBe("FORBIDDEN");
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_ROOM_NOT_SYNAP);
+    expect((err as { cause?: { reads?: string[] } }).cause?.reads).toEqual([
+      "chat.mentionables",
+      "chat.search",
+    ]);
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+    await installRendererBundle(roomReads, {
+      userId: "user-1",
+      source: "synap",
+      version: "1.0.0",
+    });
+    const reads = [
+      { op: "chat.mentionables" },
+      { op: "chat.search" },
       { op: "entities.get" },
     ];
     expect(await readsOf()).toEqual([

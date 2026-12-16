@@ -44,6 +44,9 @@ import {
   CELL_BRIDGE_BATCH_MAX,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CHAT_MESSAGES_FRAME_MAX_LIMIT,
+  CHAT_MENTIONABLES_MAX_LIMIT,
+  CHAT_MENTIONABLE_KINDS,
+  CHAT_SEARCH_FRAME_MAX_LIMIT,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
   cellBridgeListKeys,
   cellBridgeReadRefusal,
@@ -1271,6 +1274,8 @@ export async function runFrameReadOp(
         channelId: required(op, "a channelId", str(p.channelId)),
         includeContext: bool(p.includeContext) ?? false,
         includeBranches: false,
+        // Frame contract 37: where the room lives, for its header trail.
+        includePlace: bool(p.includePlace) ?? false,
       });
     }
     case "chat.messages": {
@@ -1290,6 +1295,34 @@ export async function runFrameReadOp(
       return channelsRouter.createCaller(ctx).listRoomMembers({
         channelId: required(op, "a channelId", str(p.channelId)),
       });
+    }
+    // The room's composer `@` and `#`, and search in the room (frame
+    // contract 37): the procedures the app's own room reads, as the viewer
+    // (the channel visibility rule first, then each kind's own rule), scoped
+    // by the ONE channel they name. Unknown kinds are dropped here (the
+    // procedure's enum would refuse the whole read); a limit past the cap is
+    // held to it.
+    case "chat.mentionables": {
+      const { channelsRouter } = await import("../../routers/channels.js");
+      return channelsRouter.createCaller(ctx).listMentionables(
+        defined({
+          channelId: required(op, "a channelId", str(p.channelId)),
+          query: str(p.query),
+          kinds: listOfKnown(p.kinds, CHAT_MENTIONABLE_KINDS) as
+            Array<(typeof CHAT_MENTIONABLE_KINDS)[number]> | undefined,
+          limit: int(p.limit, 1, CHAT_MENTIONABLES_MAX_LIMIT),
+        })
+      );
+    }
+    case "chat.search": {
+      const { channelsRouter } = await import("../../routers/channels.js");
+      return channelsRouter.createCaller(ctx).searchMessages(
+        defined({
+          channelId: required(op, "a channelId", str(p.channelId)),
+          query: required(op, "a query", str(p.query)?.trim()),
+          limit: int(p.limit, 1, CHAT_SEARCH_FRAME_MAX_LIMIT),
+        })
+      );
     }
     default: {
       // Every op of the one table has a case: a new op fails the build here.

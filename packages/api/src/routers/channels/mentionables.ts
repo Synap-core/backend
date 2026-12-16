@@ -1,0 +1,504 @@
+/**
+ * `chat.listMentionables` — THE door for a room composer's `@` and `#`
+ * (frame contract 37, the channel wave, plan b70cb81c; frame read op
+ * `chat.mentionables`). One lean read, scoped by ONE channel, for the app's
+ * composer and a renderer frame alike, in the shape the app's
+ * `useChatMentionables` builds (`ChatMentionablesAnswer`), so the hook swaps
+ * six whole lists (`entities.list` x2, `views.list`, `documents.list`,
+ * `chat.listChannels`, `projects.list`, `workspaces.listMembers`) for this
+ * one read with no second shape.
+ *
+ * FLOOR, in order:
+ *   1. the channel, through `scopedDb` (its visibility rule,
+ *      `channelVisibilityWhere`; NOT_FOUND when the viewer may not read it:
+ *      nothing below runs);
+ *   2. each kind's own visibility rule, never a raw unfiltered read: every
+ *      scoped table through `scopedDb` (the visibility registry), records
+ *      also narrowed by `entityLensWhere` and the listing rule
+ *      (`listableEntityWhere`), people through the space's membership (the
+ *      viewer must hold one, as `workspaces.listMembers`) and agents through
+ *      `queryAgentUsers` (the agent roster's own floor).
+ *
+ * SCOPE (what the room names): `@` = the room's members first, then its
+ * space's members, then its space's agents; when the room has a roster,
+ * agents are the roster's only (the composer's `participantIds` rule,
+ * `useMentionables`). `#` = records, views, documents, channels and projects
+ * of the channel's space (records: plus pod-wide globals and records
+ * role-attached there, as `entities.search`), pod-wide (the viewer's floor)
+ * when the channel has no space. Projects are cross-cutting: read on the
+ * viewer's floor, the channel's own project first.
+ *
+ * RANKING: by the query (exact name, then prefix, then a word's prefix, then
+ * anywhere; `rankMentionable`), then `@` by tier (room, space, agents) and
+ * name, `#` by the last change. Each list holds at most `limit`
+ * (`CHAT_MENTIONABLES_MAX_LIMIT`). With no query: the same order, unranked.
+ *
+ * COST (rules/read-performance): the channel, then every list in ONE
+ * `Promise.all`; each list one indexed query bounded by `limit` (people:
+ * `limit` past the roster), no N+1, lean columns only.
+ */
+
+import { z } from "zod";
+import { TRPCError } from "@trpc/server";
+import { protectedProcedure } from "../../trpc.js";
+import { AccessContext, scopedDb } from "../../access/index.js";
+import { entityLensWhere } from "../../access/entity-read-floor.js";
+import { escapeLikePattern } from "../../utils/like-pattern.js";
+import {
+  db,
+  and,
+  asc,
+  desc,
+  eq,
+  ilike,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  or,
+  drizzleSql,
+  getWorkspaceMembership,
+  listableEntityWhere,
+  notAnAppAgent,
+} from "@synap/database";
+import {
+  channels,
+  channelMembers,
+  ChannelMemberKind,
+  ChannelStatus,
+  ChannelType,
+  documents,
+  entities,
+  projects,
+  users,
+  views,
+  workspaceMembers,
+} from "@synap/database/schema";
+import { formatMarker } from "@synap-core/markdown-core";
+import { toChipLabel } from "@synap-core/types/vocabulary";
+import { UNNAMED_AGENT_NAME } from "@synap-core/types/activity";
+import {
+  CHAT_MENTIONABLES_DEFAULT_LIMIT,
+  CHAT_MENTIONABLES_MAX_LIMIT,
+  CHAT_MENTIONABLES_MAX_QUERY_CHARS,
+  CHAT_MENTIONABLE_KINDS,
+  type ChatMentionable,
+  type ChatMentionableKind,
+  type ChatMentionablesAnswer,
+} from "@synap-core/types/cell-bridge";
+
+/** How well a name matches the query: lower is better; null = no match. */
+export function rankMentionable(name: string, query: string): number | null {
+  const q = query.trim().toLowerCase();
+  if (!q) return 0;
+  const n = name.toLowerCase();
+  if (n === q) return 0;
+  if (n.startsWith(q)) return 1;
+  // A word's start: after a space or a separator ("Ana Lopez" for "lop").
+  if (n.split(/[\s\-_./:#@]+/).some((word) => word.startsWith(q))) return 2;
+  if (n.includes(q)) return 3;
+  return null;
+}
+
+/** One candidate with what ranks it beyond the query. */
+interface Candidate {
+  item: ChatMentionable;
+  /** `@`: 0 the room, 1 the space's people, 2 the space's agents. */
+  tier: number;
+  /** `#`: the last change, ms (newest first). */
+  at: number;
+  /** Also matched on (a person's email). */
+  also?: string;
+}
+
+/**
+ * Rank, de-duplicate (first wins: the room's row over the space's) and cut
+ * one list. A candidate that matches the query neither by name nor by its
+ * `also` is dropped.
+ */
+export function rankCandidates(
+  candidates: readonly Candidate[],
+  query: string,
+  limit: number,
+  order: "tier" | "recent"
+): ChatMentionable[] {
+  const seen = new Set<string>();
+  const ranked: Array<Candidate & { rank: number }> = [];
+  for (const c of candidates) {
+    if (seen.has(c.item.id)) continue;
+    const byName = rankMentionable(c.item.name, query);
+    const byAlso = c.also ? rankMentionable(c.also, query) : null;
+    const rank =
+      byName === null ? (byAlso === null ? null : byAlso + 1) : byName;
+    if (rank === null) continue;
+    seen.add(c.item.id);
+    ranked.push({ ...c, rank });
+  }
+  ranked.sort(
+    (a, b) =>
+      a.rank - b.rank ||
+      (order === "tier"
+        ? a.tier - b.tier || a.item.name.localeCompare(b.item.name)
+        : b.at - a.at)
+  );
+  return ranked.slice(0, limit).map((c) => c.item);
+}
+
+/** The `#` item of a thing: its marker id and the marker it inserts. */
+function reference(
+  kind: Exclude<ChatMentionableKind, "human" | "ai_agent">,
+  marker: string,
+  id: string,
+  name: string,
+  entityType?: string | null
+): ChatMentionable {
+  return {
+    id: `${marker}:${id}`,
+    name,
+    kind,
+    ...(entityType ? { entityType } : {}),
+    insertText: `${formatMarker(marker, id, toChipLabel(name))} `,
+  };
+}
+
+const time = (d: Date | null | undefined) => (d ? d.getTime() : 0);
+
+/** A space's agents, through the agent roster's own floor (no computers). */
+async function spaceAgentsOf(userId: string, workspaceId: string) {
+  const { queryAgentUsers } = await import("../agent-users.js");
+  return queryAgentUsers({ userId }, workspaceId, { includeComputers: false });
+}
+
+/** The channel types a `#` may reference (no feed, run, branch or personal AI chat). */
+const REFERABLE_CHANNEL_TYPES = [
+  ChannelType.GROUP,
+  ChannelType.AGENT_COLLAB,
+  ChannelType.THREAD,
+  ChannelType.EXTERNAL,
+];
+
+export const listMentionablesInput = z.object({
+  channelId: z.string().uuid(),
+  /** What the person typed after `@` or `#`; longer than the cap is cut. */
+  query: z.string().optional(),
+  /** Some of `CHAT_MENTIONABLE_KINDS`; omitted = every kind. */
+  kinds: z.array(z.enum(CHAT_MENTIONABLE_KINDS)).min(1).optional(),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(CHAT_MENTIONABLES_MAX_LIMIT)
+    .default(CHAT_MENTIONABLES_DEFAULT_LIMIT),
+});
+
+export async function listMentionables(
+  ctx: {
+    userId: string;
+    agentUserId?: string | null;
+    isHubProtocol?: boolean;
+  },
+  input: z.infer<typeof listMentionablesInput>
+): Promise<ChatMentionablesAnswer> {
+  // The viewer's whole floor (no lens): the channel's own rule
+  // (`channelVisibilityWhere`, the `channels` visibility rule), and the
+  // floor every narrower read below is ANDed with.
+  const floor = scopedDb(AccessContext.from(ctx));
+  const channel = await floor.findFirst<{
+    id: string;
+    workspaceId: string | null;
+    projectId: string | null;
+  }>(channels, {
+    where: eq(channels.id, input.channelId),
+    columns: { id: true, workspaceId: true, projectId: true },
+  });
+  if (!channel) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "Channel not found or access denied",
+    });
+  }
+
+  const query = (input.query ?? "")
+    .trim()
+    .slice(0, CHAT_MENTIONABLES_MAX_QUERY_CHARS);
+  const like = query ? `%${escapeLikePattern(query)}%` : null;
+  const prefix = query ? `${escapeLikePattern(query)}%` : null;
+  const limit = input.limit;
+  const kinds = new Set<ChatMentionableKind>(
+    input.kinds ?? CHAT_MENTIONABLE_KINDS
+  );
+  const ws = channel.workspaceId;
+  // The kind's own visibility rule, narrowed to the channel's space (the
+  // viewer's whole floor when it has none).
+  const access = AccessContext.from(ctx).withLens(ws ?? undefined);
+  const scoped = scopedDb(access);
+  /** A name that starts with the query first, then the newest change. */
+  const prefixFirst = (col: Parameters<typeof ilike>[0]) =>
+    prefix ? [desc(drizzleSql`(${col} ILIKE ${prefix})`)] : [];
+  const nameMatches = (col: Parameters<typeof ilike>[0]) =>
+    like ? ilike(col, like) : undefined;
+
+  const wantPeople = kinds.has("human") || kinds.has("ai_agent");
+
+  // ── `@`: the room's roster, then the space's people and agents ──────────
+  const rosterRead = wantPeople
+    ? db
+        .select({
+          id: users.id,
+          name: users.name,
+          email: users.email,
+          avatarUrl: users.avatarUrl,
+          memberKind: channelMembers.memberKind,
+        })
+        .from(channelMembers)
+        .innerJoin(users, eq(users.id, channelMembers.memberId))
+        .where(eq(channelMembers.channelId, channel.id))
+    : Promise.resolve([]);
+
+  // The space's people, read only by one of its members (the rule of
+  // `workspaces.listMembers`); a guest of the room reads the room alone.
+  const spacePeopleRead =
+    kinds.has("human") && ws
+      ? getWorkspaceMembership(db, ws, ctx.userId).then((membership) =>
+          membership
+            ? db
+                .select({
+                  id: users.id,
+                  name: users.name,
+                  email: users.email,
+                  avatarUrl: users.avatarUrl,
+                })
+                .from(workspaceMembers)
+                .innerJoin(users, eq(users.id, workspaceMembers.userId))
+                .where(
+                  and(
+                    eq(workspaceMembers.workspaceId, ws),
+                    notAnAppAgent(workspaceMembers.userId),
+                    drizzleSql`${users.userType} IS DISTINCT FROM 'agent'`,
+                    like
+                      ? or(ilike(users.name, like), ilike(users.email, like))
+                      : undefined
+                  )
+                )
+                .orderBy(...prefixFirst(users.name), asc(users.name))
+                // Past the roster's own rows, which come first anyway.
+                .limit(limit * 2)
+            : []
+        )
+      : Promise.resolve([]);
+
+  // ── `#`: the space's things, each through its own visibility rule ──────
+  // Records: the viewer's floor, narrowed as `entities.search` narrows a
+  // picker (the space, its pod-wide globals, records role-attached there).
+  const entitiesRead = kinds.has("entity")
+    ? floor.findMany<{
+        id: string;
+        title: string | null;
+        type: string;
+        updatedAt: Date | null;
+      }>(entities, {
+        where: and(
+          entityLensWhere(ctx.userId, ws ?? undefined, {
+            includePodWide: true,
+          }),
+          // THE listing rule: no probe or demo rows in a picker.
+          listableEntityWhere(),
+          isNull(entities.deletedAt),
+          isNotNull(entities.title),
+          nameMatches(entities.title)
+        ),
+        columns: { id: true, title: true, type: true, updatedAt: true },
+        orderBy: [...prefixFirst(entities.title), desc(entities.updatedAt)],
+        limit,
+      })
+    : Promise.resolve([]);
+
+  const viewsRead = kinds.has("view")
+    ? scoped.findMany<{
+        id: string;
+        name: string;
+        type: string;
+        updatedAt: Date | null;
+      }>(views, {
+        where: and(
+          ws ? eq(views.workspaceId, ws) : undefined,
+          nameMatches(views.name)
+        ),
+        columns: { id: true, name: true, type: true, updatedAt: true },
+        orderBy: [...prefixFirst(views.name), desc(views.updatedAt)],
+        limit,
+      })
+    : Promise.resolve([]);
+
+  const documentsRead = kinds.has("document")
+    ? scoped.findMany<{ id: string; title: string; updatedAt: Date | null }>(
+        documents,
+        {
+          where: and(
+            ws ? eq(documents.workspaceId, ws) : undefined,
+            isNull(documents.deletedAt),
+            nameMatches(documents.title)
+          ),
+          columns: { id: true, title: true, updatedAt: true },
+          orderBy: [...prefixFirst(documents.title), desc(documents.updatedAt)],
+          limit,
+        }
+      )
+    : Promise.resolve([]);
+
+  const channelsRead = kinds.has("channel")
+    ? scoped.findMany<{
+        id: string;
+        title: string | null;
+        updatedAt: Date | null;
+      }>(channels, {
+        where: and(
+          ws ? eq(channels.workspaceId, ws) : undefined,
+          ne(channels.id, channel.id),
+          eq(channels.status, ChannelStatus.ACTIVE),
+          isNull(channels.parentChannelId),
+          isNotNull(channels.title),
+          inArray(channels.channelType, REFERABLE_CHANNEL_TYPES),
+          nameMatches(channels.title)
+        ),
+        columns: { id: true, title: true, updatedAt: true },
+        orderBy: [...prefixFirst(channels.title), desc(channels.updatedAt)],
+        limit,
+      })
+    : Promise.resolve([]);
+
+  // Projects cut across spaces: the viewer's whole floor, never the lens.
+  const projectsRead = kinds.has("project")
+    ? floor.findMany<{
+        id: string;
+        name: string;
+        updatedAt: Date | null;
+      }>(projects, {
+        where: and(ne(projects.status, "archived"), nameMatches(projects.name)),
+        columns: { id: true, name: true, updatedAt: true },
+        orderBy: [
+          ...(channel.projectId
+            ? [desc(drizzleSql`(${projects.id} = ${channel.projectId})`)]
+            : []),
+          ...prefixFirst(projects.name),
+          desc(projects.updatedAt),
+        ],
+        limit,
+      })
+    : Promise.resolve([]);
+
+  const [
+    roster,
+    spacePeople,
+    entityRows,
+    viewRows,
+    docRows,
+    channelRows,
+    projectRows,
+  ] = await Promise.all([
+    rosterRead,
+    spacePeopleRead,
+    entitiesRead,
+    viewsRead,
+    documentsRead,
+    channelsRead,
+    projectsRead,
+  ]);
+
+  // Agents: the roster's when the room has one (the composer's
+  // `participantIds` rule), else the space's, through the roster's floor.
+  const agentSpace = kinds.has("ai_agent") && roster.length === 0 ? ws : null;
+  const spaceAgents: Array<{
+    id: string;
+    name: string | null;
+    email: string | null;
+  }> = agentSpace ? await spaceAgentsOf(ctx.userId, agentSpace) : [];
+
+  const person = (
+    row: {
+      id: string;
+      name: string | null;
+      email: string | null;
+      avatarUrl?: string | null;
+    },
+    kind: "human" | "ai_agent"
+  ): ChatMentionable => ({
+    id: row.id,
+    name:
+      row.name?.trim() ||
+      (kind === "ai_agent"
+        ? UNNAMED_AGENT_NAME
+        : row.email?.trim() || "Member"),
+    kind,
+    ...(row.avatarUrl ? { avatarUrl: row.avatarUrl } : {}),
+  });
+
+  const people: Candidate[] = [];
+  for (const r of roster) {
+    const kind =
+      r.memberKind === ChannelMemberKind.AI_AGENT ? "ai_agent" : "human";
+    if (!kinds.has(kind)) continue;
+    people.push({
+      item: person(r, kind),
+      tier: 0,
+      at: 0,
+      also: kind === "human" ? (r.email ?? undefined) : undefined,
+    });
+  }
+  for (const r of spacePeople)
+    people.push({
+      item: person(r, "human"),
+      tier: 1,
+      at: 0,
+      also: r.email ?? undefined,
+    });
+  for (const a of spaceAgents)
+    people.push({ item: person(a, "ai_agent"), tier: 2, at: 0 });
+
+  const things: Candidate[] = [
+    ...entityRows.map((e) => ({
+      item: reference("entity", "entity", e.id, e.title || "Untitled", e.type),
+      tier: 0,
+      at: time(e.updatedAt),
+    })),
+    ...viewRows.map((v) => ({
+      item: reference("view", "view", v.id, v.name || "Untitled View", v.type),
+      tier: 0,
+      at: time(v.updatedAt),
+    })),
+    ...docRows.map((d) => ({
+      item: reference("document", "doc", d.id, d.title || "Untitled Doc"),
+      tier: 0,
+      at: time(d.updatedAt),
+    })),
+    ...channelRows.map((c) => ({
+      item: reference("channel", "channel", c.id, c.title || "Channel"),
+      tier: 0,
+      at: time(c.updatedAt),
+    })),
+    ...projectRows.map((p) => ({
+      item: reference("project", "project", p.id, p.name || "Project"),
+      tier: 0,
+      // The channel's own project leads (as its read ordered it).
+      at:
+        p.id === channel.projectId
+          ? Number.MAX_SAFE_INTEGER
+          : time(p.updatedAt),
+    })),
+  ];
+
+  return {
+    mentionables: rankCandidates(people, query, limit, "tier"),
+    hashables: rankCandidates(things, query, limit, "recent"),
+  };
+}
+
+export const mentionablesProcedures = {
+  /**
+   * The composer's `@` and `#` in ONE lean read, scoped by the channel
+   * (module doc). Read access requires channel access.
+   */
+  listMentionables: protectedProcedure
+    .input(listMentionablesInput)
+    .query(({ input, ctx }) => listMentionables(ctx, input)),
+};
