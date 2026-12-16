@@ -3,8 +3,9 @@
  * exact grammar of a hold's `until` (`../lifecycle/hold.ts`: a transition
  * subject's move, a fact a producer posts, a wait on the person) plus
  * `date:<ISO>`. A hold's `until: { date }` input is the same date, spelled
- * `date:<ISO instant>` once read here; a question's `resolvesWhen` is the
- * same grammar too.
+ * `date:<ISO instant>` once read here, or `date:<day>` when it names a
+ * calendar day (a day is the owner's day, never midnight UTC); a question's
+ * `resolvesWhen` is the same grammar too.
  *
  * Nothing here parses a ref by hand: the classifier, the problem rule and the
  * spelling are the hold module's (`classifyUntilMoves`, `untilProblem`,
@@ -72,14 +73,21 @@ export function waitUntilProblem(
 /**
  * THE PARSER of a Wait's `until` (and a question's `resolvesWhen`): what it
  * names, or null when its shape is wrong. A hold's `{ date }` reads as the
- * `date:` of its ISO instant.
+ * `date:` of its ISO instant, or of its day when it names a calendar day.
  */
 export function parseWaitUntil(
   until: WaitUntilInput | null | undefined
 ): WaitTarget | null {
   if (!until || waitUntilProblem(until)) return null;
   if ("date" in until) {
-    return { kind: "date", at: new Date(until.date).toISOString() };
+    // A calendar day stays the day (due at its start in the owner's zone,
+    // plan decision W5), never re-spelled as midnight UTC; any other ISO
+    // date is read as the instant it names.
+    const day = parseUntilDate(until.date);
+    return {
+      kind: "date",
+      at: day?.kind === "day" ? day.day : new Date(until.date).toISOString(),
+    };
   }
   const moves = until.moves.trim();
   if (moves.startsWith(UNTIL_DATE_PREFIX)) {
