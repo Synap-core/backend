@@ -1764,6 +1764,14 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "principal_owner_id",
     addedBy: "0420_governance_rule_subject.sql",
   },
+  // The posture marker (0536): every rule read selects it (a posture's
+  // `propose` never outranks a deny), so without it the resolver fails on
+  // every agent write.
+  {
+    table: "governance_rules",
+    column: "posture",
+    addedBy: "0536_governance_rules_posture.sql",
+  },
   {
     table: "governance_ceilings",
     column: "principal_class",
