@@ -2039,7 +2039,9 @@ describe("W-off: hold-resume's evaluation switched off, only once its rule is me
     await ask("off");
     await cleanWeek();
     expect((await holdResumeSwitch()).off).toBe(true);
-    const OWNER = "u-deep";
+    // A hold's Waits are its mover's (the pause transition's `userId`, as
+    // `listHolds` reads it): the agent pauses for u1, who owns the session.
+    const OWNER = AGENT.userId;
     const capped = await session("active", OWNER);
     const deepThing = await session();
     await pause(capped, { moves: `focus_session:${deepThing}` });
