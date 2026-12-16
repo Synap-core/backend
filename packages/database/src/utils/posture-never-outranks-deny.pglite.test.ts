@@ -249,9 +249,7 @@ describe("migration 0536 — the posture marker, backfilled", () => {
     expect(marker(AGENT, SALES, "entity.create")).toBe("ask-first");
     expect(marker(AGENT, SALES, "entity.update")).toBe("ask-first");
     expect(marker(AGENT, OPS, "entity.update")).toBe("create-with-undo");
-    expect(marker(AGENT, OPS, "focus_session.create")).toBe(
-      "create-with-undo"
-    );
+    expect(marker(AGENT, OPS, "focus_session.create")).toBe("create-with-undo");
   });
 });
 
@@ -292,7 +290,11 @@ describe("a posture never outranks a person's Never", () => {
     // Without the posture, this glob deny ties the `@reversible` pod default
     // and wins the tie: the agent is refused. The posture must not turn it
     // into "ask".
-    await personRule({ principal: "any", pattern: "entity.*", verdict: "deny" });
+    await personRule({
+      principal: "any",
+      pattern: "entity.*",
+      verdict: "deny",
+    });
     expect((await match("entity", "update"))?.verdict).toBe("deny");
     expect((await decide("entity", "update")).decision).toBe("deny");
   });
