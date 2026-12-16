@@ -339,10 +339,13 @@ describe("the one list", () => {
       "declared:b",
       OUTCOME_MET_REACTION_ID,
       "builtin:stopped-run-needs-you",
+      BLOCKED_RUN_ASK_REACTION_ID,
       "builtin:approved-output-reaches-status",
       STAGE_MET_REACTION_ID,
       CRITERIA_UNMET_REACTION_ID,
       REPEAT_NEXT_REACTION_ID,
+      LANE_ROLLUP_REACTION_ID,
+      ANSWER_ROUTER_REACTION_ID,
     ]);
     expect(all.find((r) => r.id === OUTCOME_MET_REACTION_ID)!.enabled).toBe(
       false
