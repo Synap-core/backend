@@ -93,6 +93,12 @@ export const CELL_BRIDGE_READ_OPS = {
   // label, as a `:::synap-ask` directive names it. A session or a slot the
   // viewer cannot read is an error, never an empty answer.
   "sessions.ask": ["id", "slot"],
+  // One REQUEST (frame contract 36, `proposals/card.ts`): the read a
+  // proposal card draws from, the viewer's own `proposals.get` (its
+  // visibility floor and review verdict) projected lean by the pod to a
+  // `ProposalCardAnswer`, never the request's payload. A request the viewer
+  // may not see is NOT_FOUND, whether it exists or not.
+  "proposals.get": ["id"],
   "playbook.process": ["playbookId", "playbookIds"],
   "playbook.scorecard": ["playbookId"],
   // `id`, not `projectId`: naming one project is not a lens; the pod floors it.
@@ -324,10 +330,18 @@ export function isCellBridgeReadOp(op: unknown): op is CellBridgeReadOp {
  * channel the viewer sees. Refused when a bundle from any other source
  * declares one (the install door) and when any surface but a Synap bundle's
  * installed cell, or the person's own draft (a local pack on their own
- * computer), asks (the frame read door).
+ * computer), asks (the frame read door). `proposals.get` (frame contract
+ * 35) is fenced the same way (default of the proposal-card lane, open to
+ * override): what an AI asks to change is review material, read only by
+ * Synap's own card, whose Approve and Reject (`act`) are Synap-only too.
  */
 export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
-  new Set<CellBridgeReadOp>(["chat.channel", "chat.messages", "chat.members"]);
+  new Set<CellBridgeReadOp>([
+    "chat.channel",
+    "chat.messages",
+    "chat.members",
+    "proposals.get",
+  ]);
 
 /** True only for a read a Synap bundle alone may make. */
 export function isCellBridgeSynapOnlyReadOp(op: unknown): boolean {
@@ -454,6 +468,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "sessions.get": "unaffected",
   // One question of one session by its id (frame contract 23).
   "sessions.ask": "unaffected",
+  // One request by its id (frame contract 36).
+  "proposals.get": "unaffected",
   "playbook.process": "unaffected",
   "playbook.scorecard": "unaffected",
   "project.pillars": "unaffected",

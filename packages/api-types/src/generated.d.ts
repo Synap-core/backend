@@ -8132,6 +8132,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "propertyDefs.list": readonly [
 		"profileId"
 	];
+	readonly "proposals.get": readonly [
+		"id"
+	];
 	readonly "relations.from": readonly [
 		"sourceIds",
 		"type",
@@ -67927,6 +67930,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					action: "refuse";
 				}>> | undefined;
 				proposalId: string;
+				refusePageOnly?: boolean | undefined;
+				requireUndecided?: boolean | undefined;
 				stopAt?: string | undefined;
 			};
 			meta: object;
@@ -68611,6 +68616,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		reject: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				expectedRevision?: number | undefined;
 				proposalId: string;
 				reason?: string | undefined;
 				reasonCode?: "bad_data" | "duplicate" | "not_relevant" | "other" | "wrong_entity" | "wrong_kind_or_facet" | "wrong_link_type" | "wrong_workspace" | undefined;
