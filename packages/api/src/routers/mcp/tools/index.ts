@@ -1075,7 +1075,7 @@ export function toolDefinitions() {
       group: "read",
       access: fence.SEAMED,
       narrow:
-        "Read the body in slices: pass `limit` (characters) and `offset` (the previous `nextOffset`).",
+        "Read the body in slices: pass `limit` (characters) and `offset` (the previous `slice.nextOffset`).",
       teaches: ["document.read", "get_document"],
       annotations: {
         title: "Get document",
@@ -1092,8 +1092,16 @@ export function toolDefinitions() {
           .describe(
             "raw (default) = the stored markdown, embeds as directives (what you edit). readable = embeds replaced by their fallback text (what you quote or summarise)."
           ),
-        limit: z.number().optional().describe("Max content chars (slice)"),
-        offset: z.number().optional().describe("Chars to skip (nextOffset)"),
+        limit: z
+          .number()
+          .optional()
+          .describe(
+            "Max content chars (slice). One reply carries about 12k at most: a larger limit returns fewer, and `slice.nextOffset` always points at the first character not returned."
+          ),
+        offset: z
+          .number()
+          .optional()
+          .describe("Chars to skip (the previous `slice.nextOffset`)"),
       }),
     }),
     defineTool({
@@ -1926,7 +1934,7 @@ export function toolDefinitions() {
           .array(z.unknown())
           .optional()
           .describe(
-            'An html page\'s declared reads: [{op, params?}] of window.synap.query; "*" = any. Others are refused.'
+            'An html page\'s declared reads: [{op, params?}] of window.synap.query. `op` must be a frame read op by name (never "*"); in `params`, a value of "*" means any value of that param. Anything else is refused.'
           ),
         reasoning: z
           .string()

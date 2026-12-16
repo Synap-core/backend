@@ -18,7 +18,9 @@
  *     {@link LINK_DELETE_REASONS}.
  *
  * Each returns `afterCommit`: the log row under the owed id, the older
- * fan-out (shadow delivery, durable-events plan E2) and the owed dispatch.
+ * fan-out (shadow delivery, durable-events plan E2) and the owed dispatch;
+ * a release's also delivers the link transitions it owes, right after its
+ * own fact (the sweeper only retries what that delivery leaves owed).
  * {@link commitLinkWrite} opens the transaction and runs it for a caller that
  * has none. Callers own the gate (governance, endpoint floors); this door
  * owns the store write and its event. The tripwire `links-one-write-door`
@@ -50,7 +52,12 @@ import {
 } from "@synap/database";
 import type { Link } from "@synap/database/schema";
 import type { LinkInput, LinkEndpointType } from "@synap/playbooks";
-import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import {
+  dispatchLifecycleTransition,
+  dispatchOwed,
+  oweEvent,
+  type OwedEvent,
+} from "@synap/events";
 import type {
   LinkTransitionPayload,
   TransitionCause,
@@ -364,22 +371,23 @@ export async function releaseLinks(
     .returning()) as Link[];
   // THE SEVENTH SUBJECT (links plan L3, decision F2): a release or a void of
   // a type reactions use owes its transition in this same transaction,
-  // through the one transition outbox, so the log, the reactions and the
-  // Waits see it like any status move.
+  // through the one transition outbox, so the log and the reactions see it
+  // like any status move.
+  const transitions = released
+    .filter((row) => isTransitioningLinkType(row.linkType))
+    .map((row) =>
+      linkTransitionOf(row, {
+        to: state,
+        actor: opts.actor,
+        reason,
+        cause: opts.cause ?? null,
+      })
+    );
   await insertTransitionOutbox(
     tx as unknown as Parameters<typeof insertTransitionOutbox>[0],
-    released
-      .filter((row) => isTransitioningLinkType(row.linkType))
-      .map((row) =>
-        linkTransitionOf(row, {
-          to: state,
-          actor: opts.actor,
-          reason,
-          cause: opts.cause ?? null,
-        })
-      )
+    transitions
   );
-  return oweLinkFacts(
+  const write = await oweLinkFacts(
     tx,
     state === "voided" ? "void" : "release",
     released,
@@ -390,6 +398,19 @@ export async function releaseLinks(
       ...(opts.replacedBy ? { replacedBy: opts.replacedBy } : {}),
     })
   );
+  if (transitions.length === 0) return write;
+  // Delivered once committed, right after the release's own fact, as every
+  // status writer does (move-status, lifecycle-move, hold-resume): never left
+  // to the minute sweeper, which only retries what this delivery leaves owed.
+  return {
+    ...write,
+    afterCommit: async () => {
+      await write.afterCommit();
+      for (const t of transitions) {
+        await dispatchLifecycleTransition(t.transitionId);
+      }
+    },
+  };
 }
 
 /**
@@ -450,7 +471,7 @@ export function linkTransitionOf(
  * was (decision 0180ee35), and an undo, a revert, a mistake or a change has
  * no business erasing it. Only {@link HISTORY_ERASING_REASONS} (purge, merge,
  * uninstall: the thing itself is going) remove history rows too. A delete by
- * `ids` names its rows and takes them as named.
+ * `ids` follows the same rule: naming a released row is no reason to erase it.
  */
 /** The delete reasons that may remove released and voided rows too. */
 export const HISTORY_ERASING_REASONS: ReadonlySet<LinkDeleteReason> = new Set([
@@ -471,10 +492,9 @@ export async function deleteLinks(
   }
   const selected = selectorWhere(selector);
   if (!selected) return NOTHING;
-  const where =
-    "ids" in selector || HISTORY_ERASING_REASONS.has(opts.reason)
-      ? selected
-      : and(selected, eq(links.state, "active"));
+  const where = HISTORY_ERASING_REASONS.has(opts.reason)
+    ? selected
+    : and(selected, eq(links.state, "active"));
   const removed = (await tx.delete(links).where(where).returning()) as Link[];
   return oweLinkFacts(tx, "delete", removed, opts.actor, () => ({
     reason: opts.reason,
