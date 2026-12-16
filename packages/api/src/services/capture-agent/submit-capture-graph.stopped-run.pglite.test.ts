@@ -71,9 +71,18 @@ vi.mock("../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: async () => {},
   getBoss: () => ({ send: async () => null }),
+  // Durable events: a door owes its fact in its write; not under test here.
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(),
+    type: "x",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 1,
 }));
 vi.mock("../presence/gate.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../presence/gate.js")>()),

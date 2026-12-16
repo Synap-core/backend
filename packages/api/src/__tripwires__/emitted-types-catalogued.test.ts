@@ -634,16 +634,18 @@ const required = [...result.types.entries()]
 
 describe("emitted-types-catalogued: every type a door writes is in the fact catalog", () => {
   it("scanned the doors (non-vacuous)", () => {
-    // Floors well under today's counts (emitSideEffects 116, auditLog 172,
+    // Floors well under today's counts (emitSideEffects 54, auditLog 172,
     // logEvent 48, append 26): a moved door or a broken walk fails here.
-    expect(result.sites.get("emitSideEffects") ?? 0).toBeGreaterThan(80);
+    // Doors keep moving from `emitSideEffects` to the durable `oweEvent`
+    // (W-d1/W-d2), so the fan-out floor falls and the owe floor rises.
+    expect(result.sites.get("emitSideEffects") ?? 0).toBeGreaterThan(30);
     expect(result.sites.get("recordDomainMutation") ?? 0).toBeGreaterThan(15);
     expect(result.sites.get("auditLog") ?? 0).toBeGreaterThan(120);
     expect(result.sites.get("logEvent") ?? 0).toBeGreaterThan(30);
     expect(result.sites.get("event.append") ?? 0).toBeGreaterThan(15);
-    // The durable door: 3 owe sites today (answer, stage, close) + its own
-    // delegation.
-    expect(result.sites.get("oweEvent") ?? 0).toBeGreaterThanOrEqual(4);
+    // The durable door: the configuration, project, proposal and session
+    // doors owe their facts (60+ sites by grep), plus its own delegation.
+    expect(result.sites.get("oweEvent") ?? 0).toBeGreaterThanOrEqual(30);
     expect(required.length).toBeGreaterThan(100);
   });
 

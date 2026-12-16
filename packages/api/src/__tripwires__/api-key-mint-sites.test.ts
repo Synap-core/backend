@@ -303,8 +303,10 @@ const PRIMITIVES = new Set([
   "packages/api/src/services/hub-integration-registration.ts",
   "packages/api/src/services/external-registration.ts",
 ]);
+// A rotate carries the old key's grants over, however its repository is
+// reached (`apiKeyRepo.rotate(`, or one built on the write's transaction).
 const SELF_ATTACHING_MINT =
-  /\b(?:provisionSurfaceAgentKey|createNamedAgent)\(|apiKeyRepo\w*\.rotate\(/;
+  /\b(?:provisionSurfaceAgentKey|createNamedAgent)\(|apiKeyRepo\w*\.rotate\(|ApiKeyRepository\([^)]*\)\.rotate\(/;
 const GRANT_ATTACH =
   /\b(?:attachGrantOrRevoke|attachGrantsOrRevoke|attachFullAccessGrant|attachAgentKeyGrant|carryOver)\(|INSERT INTO grants/;
 

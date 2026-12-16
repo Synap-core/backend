@@ -1587,6 +1587,27 @@ export const skillsRouter = router({
       //    returns `proposed` before reaching here — this closes the case where
       //    a governance rule has widened `skill/create` to auto for an agent.
       const owner = await ownerAndActor(db, userId, input.agentUserId);
+      // Decided before the transaction: the gate reads through `db`, and a
+      // read on another connection must not run while the write holds one.
+      const approved = await bornOnUnlessUnproved(
+        skillBornApproved({
+          kind,
+          code: input.code,
+          providerSpec: input.providerSpec,
+          agentUserId: input.agentUserId,
+          executionMode: input.executionMode,
+          metadata,
+          // Declared now, linked just below: the rule must see them.
+          requiredTools: requiredToolIds,
+        }),
+        input.agentUserId,
+        {
+          userId,
+          name: input.name,
+          proof: input.presence ?? null,
+          door: "skills.create",
+        }
+      );
       // The row and its fact commit together (durable events W-d2).
       const { skill, owed } = await db.transaction(async (tx) => {
         const [row] = await tx
@@ -1629,25 +1650,7 @@ export const skillsRouter = router({
             // source-link); omitted → the column default `{}` applies.
             ...(metadata ? { metadata } : {}),
             status: "active",
-            approved: await bornOnUnlessUnproved(
-              skillBornApproved({
-                kind,
-                code: input.code,
-                providerSpec: input.providerSpec,
-                agentUserId: input.agentUserId,
-                executionMode: input.executionMode,
-                metadata,
-                // Declared now, linked just below: the rule must see them.
-                requiredTools: requiredToolIds,
-              }),
-              input.agentUserId,
-              {
-                userId,
-                name: input.name,
-                proof: input.presence ?? null,
-                door: "skills.create",
-              }
-            ),
+            approved,
           })
           .returning();
         const owedFact = await oweEvent(tx, {

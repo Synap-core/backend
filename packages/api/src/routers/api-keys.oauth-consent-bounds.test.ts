@@ -51,7 +51,18 @@ const refusals = vi.hoisted(() => vi.fn());
 vi.mock("./oauth/refusal-log.js", () => ({
   logOAuthRefusal: (fields: unknown) => refusals(fields),
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: vi.fn(),
+  // Durable events: a door owes its fact in its write; not under test here.
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(),
+    type: "x",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 1,
+}));
 
 // Import AFTER mocks.
 import { db } from "@synap/database";
