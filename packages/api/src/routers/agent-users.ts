@@ -108,6 +108,7 @@ import {
   setAgentPaused,
   setAgentPushDailyLimit,
 } from "../services/agent-dispatch/agent-assignment.js";
+import { setOrchestrator } from "../services/agent-dispatch/orchestrator.js";
 import { ASSIGNMENT_TARGETS } from "../services/agent-dispatch/route.js";
 import { createLogger } from "@synap-core/core";
 
@@ -1409,6 +1410,32 @@ export const agentUsersRouter = router({
         callerId: ctx.userId,
         agentUserId: input.agentUserId,
         dailyLimit: input.dailyLimit,
+      });
+    }),
+
+  /**
+   * Name (or clear with `null`, back to Synap AI) the agent that
+   * orchestrates the caller's work (0534, founder decisions of 15 Dec 2026):
+   * any agent they own, not paused, one at a time. HUMAN-ONLY: an AI never
+   * appoints the orchestrator, so every agent credential is refused before
+   * anything is read. The roster then marks the row (`orchestrator: true`).
+   */
+  setOrchestrator: protectedProcedure
+    .input(z.object({ agentUserId: z.string().uuid().nullable() }))
+    .mutation(async ({ input, ctx }) => {
+      if (
+        isAgentCaller({ agentUserId: ctx.agentUserId, keyType: ctx.keyType })
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Who orchestrates your work is your choice, never an agent's.",
+        });
+      }
+      await assertKeyMayWrite({ subjectType: "agent", action: "update" });
+      return setOrchestrator({
+        callerId: ctx.userId,
+        agentUserId: input.agentUserId,
       });
     }),
 

@@ -3,6 +3,7 @@
   "agentOnly": {},
   "noPersonDoorYet": [
     "agentUsers.remove",
+    "agentUsers.setOrchestrator",
     "aiAvailability.recheck",
     "aiProviderCredentials.removeForUser",
     "aiProviderCredentials.upsertForUser",

@@ -34454,6 +34454,22 @@ export interface HandoffComputer {
 }
 /** What a hand-off from the calling agent would do right now. */
 export type HandOffPreview = "asks_you" | "blocked" | "direct";
+/** A role (a personality's slug) with the words the duty catalog gives it. */
+export interface HandoffRole {
+	slug: string;
+	label: string;
+	sentence: string | null;
+}
+/**
+ * What an agent is FOR (`readAgentRoles`): its default role and the roles it
+ * can also be. Guidance for whoever chooses who takes work; never a grant.
+ */
+export interface HandoffRoles {
+	/** Its default role; `null` = General, the engine's own agent. */
+	default: HandoffRole | null;
+	/** The roles it can also be, never the default. */
+	also: HandoffRole[];
+}
 export interface HandoffAgent {
 	agentUserId: string;
 	name: string | null;
@@ -34464,12 +34480,25 @@ export interface HandoffAgent {
 	 * can hand work "to my reviewer" without guessing from names. `null` =
 	 * General, the engine's own agent. A value the catalog no longer lists
 	 * shows its slug, never null.
+	 *
+	 * The OLD field: `roles.default` carries the same thing. Kept for the
+	 * readers that already read `duty`; a new reader reads `roles`.
 	 */
 	duty: {
 		label: string;
 		sentence: string | null;
 		slug: string;
 	} | null;
+	/**
+	 * Its roles: the default (the same as `duty`) and the ones it can also be
+	 * (`agent_personalities`), from ONE grouped read for the whole roster.
+	 */
+	roles: HandoffRoles;
+	/**
+	 * The person's designated orchestrator (`user_preferences`, 0534): the
+	 * agent they named, else their Synap AI. At most one row is `true`.
+	 */
+	orchestrator: boolean;
 	/** The computer it runs on (`host_user_id`); null = it runs on none. */
 	computer: HandoffComputer | null;
 	/**
@@ -34542,6 +34571,15 @@ export interface HandoffRoster {
 	computers: Array<HandoffComputer & {
 		agents: number;
 	}>;
+	/**
+	 * Who orchestrates the person's work: the agent they named
+	 * (`agentUserId`), or Synap AI (`synapAi: true`, `agentUserId` = their
+	 * personal agent when it is listed, else null).
+	 */
+	orchestrator: {
+		agentUserId: string | null;
+		synapAi: boolean;
+	};
 }
 export type AddAgentDutyResult = {
 	duty: AgentDuty;
@@ -41223,6 +41261,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: SetAgentJobResult;
+		}>;
+		setOrchestrator: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				agentUserId: string | null;
+			};
+			meta: object;
+			output: {
+				orchestratorAgentId: string | null;
+				synapAi: boolean;
+			};
 		}>;
 		setPaused: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -65532,6 +65580,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				onboardingCompleted: boolean;
 				onboardingStep: string | null;
+				orchestratorAgentId: string | null;
 				theme: string;
 				uiPreferences: UIPreferences;
 				updatedAt: Date;
