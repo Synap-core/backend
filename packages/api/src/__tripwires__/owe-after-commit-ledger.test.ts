@@ -28,10 +28,14 @@ import { stripComments } from "../../../../scripts/strip-comments.mjs";
  *
  * A PR could still rewrite the whole history in one diff, so the history is
  * also compared with main's: this file at the merge base with origin/main
- * (CI's shallow checkout: main's tip, fetched). Main's lines must stay, in
- * order and unedited; LEDGER_OPENED_ON must not move; no file's allowance and
- * not the total may rise above main's. When main's copy cannot be read the
- * check FAILS in CI and is skipped only on a machine without origin/main.
+ * (CI's shallow checkout: main's tip, fetched; a commit named but not held is
+ * fetched once). Main's lines must stay, in order and unedited;
+ * LEDGER_OPENED_ON must not move; no file's allowance and not the total may
+ * rise above main's. Main's copy may still be the first format (a plain
+ * `POST_COMMIT_OWE_LEDGER` record, no history): then only its allowances bind.
+ * When main's copy cannot be read the check FAILS in CI and is skipped only
+ * on a machine without origin/main; a base without this file binds nothing
+ * beyond the file's own rules.
  *
  * Scanned by GLOB (every `packages/<pkg>/src` and `apps/<app>/src`, tests
  * excluded), comments stripped. It sees calls spelled `oweAndDispatch(` and
@@ -127,15 +131,42 @@ function parseLedgerSource(src: string): LedgerText | null {
   return { history, openedOn: opened[1]! };
 }
 
+/**
+ * Main's copy: its allowance per file, and its history when it has one (null
+ * for the first format, a plain `POST_COMMIT_OWE_LEDGER` record).
+ */
+type BaseLedger = {
+  allowance: Record<string, number>;
+  text: LedgerText | null;
+};
+
+/** Main's ledger in either format, or null when neither reads cleanly. */
+function parseBaseSource(src: string): BaseLedger | null {
+  const text = parseLedgerSource(src);
+  if (text) return { allowance: ledger(text.history), text };
+  const code = stripComments(src, "ts");
+  const record =
+    /const POST_COMMIT_OWE_LEDGER\s*:\s*Record<string,\s*number>\s*=\s*\{([\s\S]*?)\};/.exec(
+      code
+    );
+  if (!record) return null;
+  const allowance: Record<string, number> = {};
+  const ENTRY = /"([^"]*)"\s*:\s*(-?\d+)\s*,?/g;
+  for (const m of record[1]!.matchAll(ENTRY)) allowance[m[1]!] = Number(m[2]);
+  // Every entry in the record must be one the pattern read.
+  if (record[1]!.replace(ENTRY, "").trim() !== "") return null;
+  return { allowance, text: null };
+}
+
 /** Why this history rises above main's, or [] when it holds. */
-function baseViolations(current: LedgerText, base: LedgerText): string[] {
+function baseViolations(current: LedgerText, base: BaseLedger): string[] {
   const out: string[] = [];
-  if (current.openedOn !== base.openedOn) {
+  if (base.text && current.openedOn !== base.text.openedOn) {
     out.push(
-      `LEDGER_OPENED_ON moved from ${base.openedOn} to ${current.openedOn}`
+      `LEDGER_OPENED_ON moved from ${base.text.openedOn} to ${current.openedOn}`
     );
   }
-  base.history.forEach((line, i) => {
+  (base.text?.history ?? []).forEach((line, i) => {
     const now = current.history[i];
     if (
       !now ||
@@ -148,7 +179,7 @@ function baseViolations(current: LedgerText, base: LedgerText): string[] {
       );
     }
   });
-  const was = ledger(base.history);
+  const was = base.allowance;
   const is = ledger(current.history);
   for (const [file, count] of Object.entries(is)) {
     if (count > (was[file] ?? 0)) {
@@ -171,9 +202,12 @@ function whenBaseUnreadable(env: NodeJS.ProcessEnv): "fail" | "skip" {
 const THIS_FILE = fileURLToPath(import.meta.url);
 const LEDGER_PATH = relative(REPO, THIS_FILE).split("\\").join("/");
 
-/** This file as main has it: at the merge base, else (CI) main's fetched tip. */
+/**
+ * This file as main has it: at the merge base, else (CI) main's fetched tip.
+ * `ledger: null` when the base has no such file.
+ */
 function readBaseLedger():
-  { ref: string; ledger: LedgerText } | { error: string } {
+  { ref: string; ledger: BaseLedger | null } | { error: string } {
   const git = (args: string[]) =>
     execFileSync("git", args, {
       cwd: REPO,
@@ -195,8 +229,28 @@ function readBaseLedger():
       return { error: `cannot fetch origin/main: ${fetchError}` };
     }
   }
+  const has = (spec: string) => {
+    try {
+      git(["cat-file", "-e", spec]);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  // A shallow clone can name a commit it does not hold: fetch it once.
+  if (!has(`${ref}^{tree}`)) {
+    try {
+      git(["fetch", "-q", "--no-tags", "--depth=1", "origin", ref]);
+    } catch (fetchError) {
+      return { error: `cannot fetch ${ref}: ${fetchError}` };
+    }
+    if (!has(`${ref}^{tree}`)) {
+      return { error: `${ref} is not in this clone, even after fetching it` };
+    }
+  }
+  if (!has(`${ref}:${LEDGER_PATH}`)) return { ref, ledger: null };
   try {
-    const parsed = parseLedgerSource(git(["show", `${ref}:${LEDGER_PATH}`]));
+    const parsed = parseBaseSource(git(["show", `${ref}:${LEDGER_PATH}`]));
     return parsed
       ? { ref, ledger: parsed }
       : { error: `${ref}:${LEDGER_PATH} has no readable ledger` };
@@ -322,6 +376,8 @@ describe("a fact is owed in its write's transaction, never after commit", () => 
           `main's ledger could not be read, and CI must compare with it: ${BASE.error}`
         );
       }
+      // No such file at the base: only this file's own rules (above) bind.
+      if (BASE.ledger === null) return;
       expect(
         baseViolations(
           { history: POST_COMMIT_OWE_HISTORY, openedOn: LEDGER_OPENED_ON },
@@ -334,15 +390,19 @@ describe("a fact is owed in its write's transaction, never after commit", () => 
 
   it("the main comparison refuses a rewritten history, allows an appended lowering (non-vacuous)", () => {
     const file = "packages/api/src/x.ts";
-    const main: LedgerText = {
+    const mainText: LedgerText = {
       history: [{ on: LEDGER_OPENED_ON, file, count: 2 }],
       openedOn: LEDGER_OPENED_ON,
     };
+    const main: BaseLedger = {
+      allowance: ledger(mainText.history),
+      text: mainText,
+    };
     const lowered: LedgerText = {
-      history: [...main.history, { on: "2026-12-20", file, count: 1 }],
+      history: [...mainText.history, { on: "2026-12-20", file, count: 1 }],
       openedOn: LEDGER_OPENED_ON,
     };
-    expect(baseViolations(main, main)).toEqual([]);
+    expect(baseViolations(mainText, main)).toEqual([]);
     expect(baseViolations(lowered, main)).toEqual([]);
     // The seed line raised in place: passes historyViolations, not main's.
     const raised: LedgerText = {
@@ -372,12 +432,45 @@ describe("a fact is owed in its write's transaction, never after commit", () => 
     expect(why).toContain("total 2 on main -> 3");
   });
 
+  it("main's first-format ledger (a plain record) binds its allowances (non-vacuous)", () => {
+    const file = "packages/api/src/x.ts";
+    const legacy = parseBaseSource(
+      [
+        "const POST_COMMIT_OWE_LEDGER: Record<string, number> = {",
+        "  // a comment",
+        `  "${file}": 2,`,
+        "};",
+      ].join("\n")
+    );
+    expect(legacy).toEqual({ allowance: { [file]: 2 }, text: null });
+    const at = (count: number): LedgerText => ({
+      history: [{ on: LEDGER_OPENED_ON, file, count }],
+      openedOn: LEDGER_OPENED_ON,
+    });
+    expect(baseViolations(at(2), legacy!)).toEqual([]);
+    expect(baseViolations(at(3), legacy!)).toEqual([
+      `${file}: 2 on main -> 3`,
+      "total 2 on main -> 3",
+    ]);
+    // A record with an entry the pattern cannot read is refused, not guessed.
+    expect(
+      parseBaseSource(
+        "const POST_COMMIT_OWE_LEDGER: Record<string, number> = { [X]: 2 };"
+      )
+    ).toBeNull();
+    // This file reads as a base too, in its history format.
+    expect(parseBaseSource(readFileSync(THIS_FILE, "utf8"))?.allowance).toEqual(
+      POST_COMMIT_OWE_LEDGER
+    );
+  });
+
   it("an unreadable main ledger fails in CI and skips only locally", () => {
     expect(whenBaseUnreadable({ CI: "true" })).toBe("fail");
     expect(whenBaseUnreadable({ CI: "1" })).toBe("fail");
     expect(whenBaseUnreadable({})).toBe("skip");
     expect(whenBaseUnreadable({ CI: "false" })).toBe("skip");
     expect(parseLedgerSource("const x = 1;")).toBeNull();
+    expect(parseBaseSource("const x = 1;")).toBeNull();
   });
 
   it("the scan sees every pool-handle spelling, never a transaction (non-vacuous)", () => {
