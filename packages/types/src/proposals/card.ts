@@ -121,7 +121,7 @@ export function readProposalCardAnswer(
     askedBy: str(a.askedBy),
     createdAt: str(a.createdAt),
     revision: a.revision,
-    decidedBy: str(a.decidedBy),
+    decidedBy: null,
     decidedAt: str(a.decidedAt),
     viewerCanReview: a.viewerCanReview === true,
     viewerCanReviewReason: str(a.viewerCanReviewReason),
