@@ -94,6 +94,11 @@ function defaultFor(c: ColumnLike, type: string): string {
   const d = c.default;
   if (typeof d === "number" || typeof d === "boolean") return ` default ${d}`;
   if (typeof d === "string") return ` default '${d.replace(/'/g, "''")}'`;
+  // A `text[]` column (event_outbox.delivered) takes a Postgres array, not jsonb.
+  if (Array.isArray(d) && type.endsWith("[]")) {
+    const items = d.map((v) => `'${String(v).replace(/'/g, "''")}'`);
+    return ` default array[${items.join(", ")}]::${type}`;
+  }
   if (d && typeof d === "object" && !("queryChunks" in d)) {
     return ` default '${JSON.stringify(d).replace(/'/g, "''")}'::jsonb`;
   }

@@ -67,9 +67,12 @@ vi.mock("@synap/database", async (importOriginal) => {
     };
   };
   class ProjectRepository {
+    // The door hands in its transaction: write through it, never the outer
+    // handle (pglite has one connection, so the outer one waits on the tx).
+    constructor(private readonly conn: typeof db = db) {}
     async create(values: Record<string, unknown>) {
       const schema = await import("@synap/database/schema");
-      const [row] = await db
+      const [row] = await this.conn
         .insert(schema.projects)
         .values({
           name: values.name,
