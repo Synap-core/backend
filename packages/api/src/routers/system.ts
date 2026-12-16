@@ -52,6 +52,7 @@ import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import crypto from "node:crypto";
 import { exec as execCb } from "node:child_process";
 import { promisify } from "node:util";
+import { DAY_MS, DURATIONS } from "@synap-core/types/time";
 import { access, readFile } from "node:fs/promises";
 import {
   getDynamicCorsOrigins,
@@ -71,14 +72,12 @@ import {
 
 const execAsync = promisify(execCb);
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 /**
  * The audit log's window when the caller names no start (decision T5, the
  * time plan c083faca: a history reads its last 30 days by default, 50 rows a
  * page, 200 at most), within the time caps' narrowest width.
  */
-const AUDIT_LOG_DEFAULT_DAYS = 30;
+const AUDIT_LOG_DEFAULT_DAYS = DURATIONS.historyReadWindow.days;
 
 /**
  * System Router

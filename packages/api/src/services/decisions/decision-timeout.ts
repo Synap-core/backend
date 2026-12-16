@@ -56,6 +56,7 @@ import {
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
 import { isUuid } from "@synap-core/types/property-render";
+import { windowMs } from "@synap-core/types/time";
 import { waitUntilOf } from "@synap-core/types/waits";
 import type {
   WaitEffectOutside,
@@ -91,7 +92,7 @@ export const DECISION_OVERDUE_NOTIFICATION_TYPE = OVERDUE.type;
 /** Most decisions the sweep settles per tick. */
 export const DECISION_TIMEOUT_SWEEP_LIMIT = 200;
 /** How far ahead the sweep binds a decision's Wait. */
-const DECISION_TIMEOUT_HORIZON_MS = 24 * 3600_000;
+const DECISION_TIMEOUT_HORIZON_MS = windowMs("decisionTimeoutHorizon");
 
 /** The owner's zone, read once per sweep per owner (a cache the caller holds). */
 async function ownerTimeZone(
