@@ -36306,6 +36306,23 @@ export interface StorageUsage {
 	hostSampledAt: string | null;
 	disks: StorageDisk[];
 }
+export type HoldResumeEvaluationChoice = "off" | "on";
+export interface HoldResumeEvaluationChange {
+	by: string;
+	at: string;
+	from: HoldResumeEvaluationChoice;
+	to: HoldResumeEvaluationChoice;
+}
+export interface HoldResumeEvaluationState {
+	/** What the pod setting asks: `off` only when it reads `off`. */
+	asked: HoldResumeEvaluationChoice;
+	/** Whether the evaluation IS off: the ask AND the pod's 7 clean days. */
+	off: boolean;
+	/** Why, in words (the worker's own reason). */
+	reason: string;
+	/** The last change through this door; null when never changed here. */
+	lastChange: HoldResumeEvaluationChange | null;
+}
 declare const BACKUP_EVERY_MINUTES: readonly [
 	15,
 	60,
@@ -65919,6 +65936,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 			};
 		}>;
+		holdResumeEvaluation: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: HoldResumeEvaluationState;
+		}>;
 		requestAction: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				action: "prune-build-cache" | "prune-old-images" | "restart-service";
@@ -65927,6 +65949,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				request: CleanRequest;
+			};
+		}>;
+		setHoldResumeEvaluation: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				choice: "off" | "on";
+			};
+			meta: object;
+			output: HoldResumeEvaluationState & {
+				changed: boolean;
 			};
 		}>;
 		setThresholds: import("@trpc/server").TRPCMutationProcedure<{
@@ -74013,6 +74044,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				action?: string | null | undefined;
 				actions?: string[] | undefined;
+				cursor?: string | undefined;
 				fromDate?: string | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
@@ -74047,6 +74079,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					userId: string;
 					workspaceId: string | null;
 				}[];
+				from: string;
+				nextCursor: string | null;
 				workspaces: Record<string, {
 					id: string;
 					name: string;
