@@ -21,7 +21,8 @@ import {
 const allConnectionsRow = {
   connectionId: "broker-account-hint-abc", // the broker's own id
   registryConnectionId: "reg-row-1", // the id rules actually target
-  providerId: "google-calendar",
+  capabilityName: null as string | null,
+  providerId: "google-calendar" as string | null,
   workspaceId: null,
   workspaceName: null,
   accountEmail: null,
@@ -50,6 +51,24 @@ describe("humanizeTarget — connection rules key on registryConnectionId", () =
     expect(
       humanizeTarget(connectionRule("reg-row-1"), { connectionLabel })
     ).toBe("Keep syncing · Google calendar");
+  });
+
+  it("names the connection by its tool, a connection no broker holds included", () => {
+    const connectionLabel = connectionLabelFrom([
+      { ...allConnectionsRow, capabilityName: "Google" },
+      {
+        ...allConnectionsRow,
+        registryConnectionId: "reg-row-2",
+        capabilityName: "Stripe",
+        providerId: null,
+      },
+    ]);
+    expect(
+      humanizeTarget(connectionRule("reg-row-1"), { connectionLabel })
+    ).toBe("Keep syncing · Google");
+    expect(
+      humanizeTarget(connectionRule("reg-row-2"), { connectionLabel })
+    ).toBe("Keep syncing · Stripe");
   });
 
   it("does NOT resolve when targeting the broker's connectionId instead", () => {

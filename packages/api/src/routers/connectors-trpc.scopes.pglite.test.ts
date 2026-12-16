@@ -81,6 +81,7 @@ import { SQL } from "drizzle-orm";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { connectorsRouter } from "./connectors-trpc.js";
+import { resolveCapabilityNangoProviderKeys } from "../services/capabilities/capability-provider-resolution.js";
 import type { Context } from "../types/context.js";
 
 /** CREATE TABLE from the drizzle definition — columns, types, literal defaults. */
@@ -117,12 +118,29 @@ async function seed(p: {
   hint: string;
   scopes: string[] | null;
   readAt: Date | null;
+  capabilityId?: string;
 }): Promise<string> {
   const id = randomUUID();
   await h.client!.query(
     `insert into secrets (id, user_id, name, type, encrypted_data, iv, auth_tag, capability_id, account_hint, granted_scopes, scopes_source, scopes_read_at)
      values ($1, 'user-1', 'conn', 'api_key', '', '', '', $2, $3, $4, $5, $6)`,
-    [id, randomUUID(), p.hint, p.scopes, p.scopes ? "granted" : null, p.readAt]
+    [
+      id,
+      p.capabilityId ?? randomUUID(),
+      p.hint,
+      p.scopes,
+      p.scopes ? "granted" : null,
+      p.readAt,
+    ]
+  );
+  return id;
+}
+
+async function seedCapability(name: string): Promise<string> {
+  const id = randomUUID();
+  await h.client!.query(
+    `insert into capabilities (id, created_by, name) values ($1, 'user-1', $2)`,
+    [id, name]
   );
   return id;
 }
@@ -130,8 +148,13 @@ async function seed(p: {
 beforeEach(async () => {
   await h.init();
   await h.client!.exec(`drop table if exists "secrets";`);
+  await h.client!.exec(`drop table if exists "capabilities";`);
   await h.client!.exec(ddlFor(schema.secrets as unknown as PgTable));
+  await h.client!.exec(ddlFor(schema.capabilities as unknown as PgTable));
   h.refreshUnread.mockClear();
+  vi.mocked(resolveCapabilityNangoProviderKeys).mockImplementation(async () => [
+    "github",
+  ]);
 });
 
 describe("connectors.allConnections — what each connection may reach", () => {
@@ -159,6 +182,46 @@ describe("connectors.allConnections — what each connection may reach", () => {
       scopes: null,
       scopesReadAt: null,
     });
+  });
+});
+
+describe("connectors.allConnections — each row is named by its tool", () => {
+  it("names every row by its capability, a connection no broker holds included", async () => {
+    const github = await seedCapability("GitHub");
+    const stripe = await seedCapability("Stripe");
+    // Stripe connects with an API key: no broker provider resolves for it.
+    vi.mocked(resolveCapabilityNangoProviderKeys).mockImplementation(
+      async (capabilityId: string) =>
+        capabilityId === stripe ? [] : ["github"]
+    );
+    await seed({
+      hint: "gh",
+      scopes: null,
+      readAt: null,
+      capabilityId: github,
+    });
+    await seed({
+      hint: "key",
+      scopes: null,
+      readAt: null,
+      capabilityId: stripe,
+    });
+    await seed({ hint: "gone", scopes: null, readAt: null });
+
+    const rows = await caller().allConnections();
+    const by = new Map(rows.map((r) => [r.connectionId, r]));
+    expect(by.get("gh")).toMatchObject({
+      capabilityId: github,
+      capabilityName: "GitHub",
+      providerId: "github",
+    });
+    expect(by.get("key")).toMatchObject({
+      capabilityId: stripe,
+      capabilityName: "Stripe",
+      providerId: null,
+    });
+    // Its capability row is gone: nothing to name it by, said as null.
+    expect(by.get("gone")?.capabilityName).toBeNull();
   });
 });
 
