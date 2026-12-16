@@ -840,6 +840,7 @@ CREATE TABLE IF NOT EXISTS "documents" (
   "metadata"                 jsonb,
   "scope"                    jsonb,
   "refresh_automation_id"    uuid,
+  "released_version_id"      uuid,
   "created_at"               timestamp with time zone NOT NULL DEFAULT now(),
   "updated_at"               timestamp with time zone NOT NULL DEFAULT now(),
   "deleted_at"               timestamp with time zone
@@ -864,6 +865,8 @@ ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "metadata" jsonb;
 -- 0387: the living document's LensScope and its bound refresher (D4).
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "scope" jsonb;
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "refresh_automation_id" uuid;
+-- 0533: the current release, a document_versions ROW id (no FK: see 0533 §2).
+ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "released_version_id" uuid;
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time zone DEFAULT now();
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "deleted_at" timestamp with time zone;
@@ -891,6 +894,11 @@ CREATE TABLE IF NOT EXISTS "document_versions" (
   "author"      text    NOT NULL,
   "author_id"   text    NOT NULL,
   "message"     text,
+  "kind"           text,
+  "release_number" integer,
+  "label"          text,
+  "released_by"    text,
+  "released_at"    timestamp with time zone,
   "created_at"  timestamp with time zone NOT NULL DEFAULT now()
 );
 -- Ensure all columns exist on pre-existing tables (idempotent guard)
@@ -900,6 +908,12 @@ ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "content" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "author" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "author_id" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "message" text;
+-- 0533: the release fields (NULL kind = a draft; guards live in 0533).
+ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "kind" text;
+ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "release_number" integer;
+ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "label" text;
+ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "released_by" text;
+ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "released_at" timestamp with time zone;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 
 CREATE INDEX IF NOT EXISTS "document_versions_document_id_idx"

@@ -13,6 +13,12 @@ import type { LensScope } from "../lens/scope.js";
 /** Who created a row (`created_by_kind`, the shared provenance vocabulary). */
 export type ProvenanceKind = "human" | "ai_agent" | "system";
 
+/**
+ * What a `document_versions` row is (0533): a draft, or a release a person
+ * promoted. NULL on the row means a draft (every row written before 0533).
+ */
+export type DocumentVersionKind = "draft" | "release";
+
 export interface Document {
   id: string;
   userId: string;
@@ -35,6 +41,8 @@ export interface Document {
   scope: LensScope | null;
   /** The automation bound to refresh it (0387, decision D4), or null. */
   refreshAutomationId: string | null;
+  /** The current release: a `document_versions` row id (0533), or null. */
+  releasedVersionId: string | null;
   createdByKind: ProvenanceKind | null;
   createdByUserId: string | null;
   agentUserId: string | null;
@@ -58,6 +66,11 @@ export interface NewDocumentVersion {
   authorId: string;
   message?: string | null;
   checksum?: string | null;
+  kind?: DocumentVersionKind | null;
+  releaseNumber?: number | null;
+  label?: string | null;
+  releasedBy?: string | null;
+  releasedAt?: Date | null;
   createdAt?: Date;
 }
 

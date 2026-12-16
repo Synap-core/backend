@@ -17,6 +17,7 @@ import {
 import { getTableColumns, sql } from "drizzle-orm";
 import type { ProvenanceKind } from "./provenance.js";
 import type { LensScope } from "@synap-core/types/lens";
+import type { DocumentVersionKind } from "@synap-core/types/documents";
 
 /**
  * Documents table
@@ -87,6 +88,15 @@ export const documents = pgTable(
      * write is governed as before. FK → automations, ON DELETE SET NULL.
      */
     refreshAutomationId: uuid("refresh_automation_id"),
+    /**
+     * The document's current RELEASE (0533; versions plan b24e4f1a): the
+     * `document_versions` ROW id it names, never a version number (numbers
+     * repeat). NULL = never released. No FK on purpose: a peer receives the
+     * document before its version rows. A trigger refuses a row of another
+     * document; a reader joins on (id, document_id, kind = 'release') and
+     * treats a miss as "no release here yet".
+     */
+    releasedVersionId: uuid("released_version_id"),
 
     // Provenance (Wave B3) — who/what authored this row. FKs + indexes in
     // migration 0107.
@@ -175,6 +185,17 @@ export const documentVersions = pgTable(
     authorId: text("author_id").notNull(), // Agent or user id that AUTHORED this version
     message: text("message"), // Optional commit message (for UI display in version history)
 
+    // Release (0533; versions plan b24e4f1a). A release MARKS this row; it
+    // never adds one. NULL or 'draft' = a draft (every row before 0533). A
+    // release carries its number (unique per document), who promoted it and
+    // when; a CHECK refuses a half-release, and a trigger freezes a released
+    // row and refuses its delete while its document exists.
+    kind: text("kind").$type<DocumentVersionKind>(),
+    releaseNumber: integer("release_number"),
+    label: text("label"),
+    releasedBy: text("released_by"),
+    releasedAt: timestamp("released_at", { withTimezone: true }),
+
     // Timestamps
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -191,6 +212,10 @@ export const documentVersions = pgTable(
     storageKeyIdx: index("document_versions_storage_key_idx").on(
       table.storageKey
     ),
+    // One release number per document (0533); drafts (NULL) repeat.
+    releaseNumberUnique: uniqueIndex("document_versions_release_number_uidx")
+      .on(table.documentId, table.releaseNumber)
+      .where(sql`release_number IS NOT NULL`),
   })
 );
 
@@ -254,6 +279,22 @@ export const documentReadColumns = (() => {
   const { workingState: _workingState, ...rest } = getTableColumns(documents);
   return rest;
 })();
+
+/**
+ * The release fields (0533) left out of a version read that answers a tRPC
+ * client: `db.query.documentVersions.findMany({ columns:
+ * documentVersionPreReleaseColumns })`. Versions slice 2 exposes releases on
+ * purpose; until then the version answers keep the shape dependents were
+ * built against (synap-app's sample world `satisfies` them). The document
+ * reads likewise drop `releasedVersionId` before answering.
+ */
+export const documentVersionPreReleaseColumns = {
+  kind: false,
+  releaseNumber: false,
+  label: false,
+  releasedBy: false,
+  releasedAt: false,
+} as const;
 
 /**
  * @internal For monorepo usage - enables schema composition in API layer
