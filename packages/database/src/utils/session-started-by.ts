@@ -112,16 +112,55 @@ export function sessionHandedAgentsSql(): SQL<string[]> {
 export const SESSION_HANDED_AT_KEY = "handedAt";
 
 /**
+ * `focus_sessions.metadata` key: per agent, the ROLE it wears for this work
+ * (`{ [agentUserId]: <personality slug> }`, founder 15 Dec 2026: the role
+ * travels with the hand-off, not with the agent's identity). Written ONLY in
+ * the write that marks the agent handed ({@link markHandedAtSql}, or the
+ * birth row of a session that starts handed, {@link handedRolePatch}); each
+ * such write sets the agent's role to the one this hand named, or clears it
+ * when it named none. An agent taken off the roster loses its role in the
+ * same write. Server-owned, like the hand times: a patch bag never carries it.
+ */
+export const SESSION_HANDED_ROLE_KEY = "handedRole";
+
+/**
+ * The birth metadata of a session handed to `agentUserIds` in `role`: `{}`
+ * without a role or an agent. For a row INSERT (create, a run's session);
+ * a session that already exists is marked through {@link markHandedAtSql}.
+ */
+export function handedRolePatch(
+  agentUserIds: readonly string[],
+  role: string | null | undefined
+): Record<string, Record<string, string>> {
+  const slug = role?.trim();
+  const ids = [...new Set(agentUserIds.map((id) => id.trim()))].filter(
+    (id) => id !== ""
+  );
+  if (!slug || ids.length === 0) return {};
+  return {
+    [SESSION_HANDED_ROLE_KEY]: Object.fromEntries(ids.map((id) => [id, slug])),
+  };
+}
+
+/**
  * SQL jsonb: the session's metadata with each of `agentUserIds` marked handed
  * now ({@link SESSION_HANDED_AT_KEY}), every other key kept. For an UPDATE's
  * `metadata` on `focus_sessions`. `base` is the metadata the same UPDATE
  * writes otherwise (a merge expression or a value; default the row's own):
  * the marks ride THAT write, and the hand times always come from the row
  * (server-owned: a base never carries them).
+ *
+ * The role rides the same write ({@link SESSION_HANDED_ROLE_KEY}, also read
+ * from the row, never from `base`): each agent marked here wears `opts.role`
+ * from now on, or none when it is absent (a hand that names no role clears
+ * the one an earlier hand named). `opts.unhanded` are agents taken OFF the
+ * roster by the same write: their role goes, their hand time stays (a later
+ * add moves it).
  */
 export function markHandedAtSql(
   agentUserIds: readonly string[],
-  base?: unknown
+  base?: unknown,
+  opts: { role?: string | null; unhanded?: readonly string[] } = {}
 ): SQL {
   const meta = focusSessionColumnSql(focusSessions.metadata);
   const from =
@@ -130,12 +169,58 @@ export function markHandedAtSql(
       : is(base, SQL)
         ? base
         : drizzleSql`${JSON.stringify(base ?? {})}::jsonb`;
-  if (agentUserIds.length === 0) return drizzleSql`${from}`;
-  const marks = drizzleSql.join(
-    agentUserIds.map((id) => drizzleSql`${id}::text, to_jsonb(now())`),
+  const unhanded = opts.unhanded ?? [];
+  if (agentUserIds.length === 0 && unhanded.length === 0)
+    return drizzleSql`${from}`;
+  const handedAt =
+    agentUserIds.length === 0
+      ? drizzleSql`coalesce(${from}, '{}'::jsonb)`
+      : drizzleSql`(coalesce(${from}, '{}'::jsonb) || jsonb_build_object(${SESSION_HANDED_AT_KEY}::text, coalesce(${meta} -> ${SESSION_HANDED_AT_KEY}::text, '{}'::jsonb) || jsonb_build_object(${drizzleSql.join(
+          agentUserIds.map((id) => drizzleSql`${id}::text, to_jsonb(now())`),
+          drizzleSql`, `
+        )})))`;
+  // The row's roles, minus every agent this write touches, plus this hand's.
+  const touched = [...new Set([...agentUserIds, ...unhanded])];
+  const role = opts.role?.trim();
+  const kept = drizzleSql`(coalesce(${meta} -> ${SESSION_HANDED_ROLE_KEY}::text, '{}'::jsonb) - ARRAY[${drizzleSql.join(
+    touched.map((id) => drizzleSql`${id}::text`),
     drizzleSql`, `
-  );
-  return drizzleSql`(coalesce(${from}, '{}'::jsonb) || jsonb_build_object(${SESSION_HANDED_AT_KEY}::text, coalesce(${meta} -> ${SESSION_HANDED_AT_KEY}::text, '{}'::jsonb) || jsonb_build_object(${marks})))`;
+  )}]::text[])`;
+  const roles =
+    role && agentUserIds.length > 0
+      ? drizzleSql`(${kept} || jsonb_build_object(${drizzleSql.join(
+          agentUserIds.map((id) => drizzleSql`${id}::text, ${role}::text`),
+          drizzleSql`, `
+        )}))`
+      : kept;
+  // An empty map is no key at all: a session never handed in a role reads
+  // exactly as it did before roles existed.
+  return drizzleSql`(CASE WHEN ${roles} = '{}'::jsonb THEN ${handedAt} - ${SESSION_HANDED_ROLE_KEY}::text ELSE ${handedAt} || jsonb_build_object(${SESSION_HANDED_ROLE_KEY}::text, ${roles}) END)`;
+}
+
+/**
+ * SQL text: the role `agentUserId` wears on the session in scope
+ * ({@link SESSION_HANDED_ROLE_KEY}), NULL when it was handed none. Read by
+ * orient's `handedToYou` in the same select as its hand time.
+ */
+export function sessionHandedRoleSql(
+  agentUserId: string | SQL<string>
+): SQL<string | null> {
+  return drizzleSql<
+    string | null
+  >`(${focusSessionColumnSql(focusSessions.metadata)} -> ${SESSION_HANDED_ROLE_KEY}::text ->> ${agentUserId}::text)`;
+}
+
+/** The role `agentUserId` wears in a session's stored metadata; null = none. Pure. */
+export function handedRoleOf(
+  metadata: unknown,
+  agentUserId: string
+): string | null {
+  if (!metadata || typeof metadata !== "object") return null;
+  const map = (metadata as Record<string, unknown>)[SESSION_HANDED_ROLE_KEY];
+  if (!map || typeof map !== "object" || Array.isArray(map)) return null;
+  const slug = (map as Record<string, unknown>)[agentUserId];
+  return typeof slug === "string" && slug.trim() ? slug.trim() : null;
 }
 
 /**

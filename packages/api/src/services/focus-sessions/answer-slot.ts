@@ -56,13 +56,8 @@ import {
   oweSlotTransitions,
   workUnitActorOf,
 } from "@synap/database";
-import {
-  dispatchOwed,
-  emitSideEffects,
-  oweEvent,
-  type OwedEvent,
-} from "@synap/events";
-import { createLogger } from "@synap-core/core";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import type { TransitionCause } from "@synap-core/types/lifecycle";
 import type {
   ExpectedOutput,
   SlotAnswer,
@@ -80,7 +75,6 @@ import {
   fileAnswerDecision,
   type DecisionFilingOutcome,
 } from "../decisions/file-answer-decision.js";
-import { logEvent } from "../../lib/event-helpers.js";
 import { findSlotIndex } from "./slot-keys.js";
 import { stampUnblocked } from "./block-output.js";
 import { acceptDraftOnEngagement } from "./accept-on-engagement.js";
@@ -94,16 +88,20 @@ import { RUN_PARAMS_METADATA_KEY } from "../playbooks/playbook-lifecycle.js";
 import {
   FOCUS_SESSION_SUBJECT_TYPE,
   FOCUS_SESSION_SLOT_ANSWER_ACTION,
-  FOCUS_SESSION_SLOT_ANSWERED_EVENT_TYPE,
 } from "./lifecycle-events.js";
-
-const logger = createLogger({ module: "answer-slot" });
 
 /** Bound on an answer's text — a reply, not a document. */
 export const SLOT_ANSWER_TEXT_MAX = 4000;
 
 export interface AnswerExpectedOutputParams {
   sessionId: string;
+  /**
+   * The move that caused this answer (a reaction, a Wait): recorded on its
+   * slot transitions AND on its owed `slot_answered` fact, so a rule that
+   * hears the fact counts one link deeper. Absent: a person's answer starts
+   * a chain.
+   */
+  cause?: TransitionCause | null;
   /** Owner floor AND the answering identity — they are the same person. */
   userId: string;
   expectedLabel: string;
@@ -396,17 +394,13 @@ export async function answerExpectedOutput(
         actor: workUnitActorOf(params.userId, null),
         reason: "The person answered.",
         occurredAt: now,
+        cause: params.cause ?? null,
       });
 
       // The answer's event is OWED in its transaction (durable-events plan
-      // E2, shadow): it commits iff the answer does, and the sweeper
-      // delivers it if the dispatch below is lost.
-      const eventData = slotAnsweredEventData(
-        locked.id,
-        before,
-        answer,
-        before.owner === "human" && handBack
-      );
+      // E2, FULL delivery): it commits iff the answer does. Its delivery
+      // after commit appends the ONE `events` history row, then reaches
+      // every reactor once; the sweeper delivers it if that is lost.
       owed = await oweEvent(tx, {
         subjectType: FOCUS_SESSION_SUBJECT_TYPE,
         action: FOCUS_SESSION_SLOT_ANSWER_ACTION,
@@ -415,26 +409,16 @@ export async function answerExpectedOutput(
         workspaceId: locked.workspaceId ?? null,
         sessionId: locked.id,
         source: "api",
-        data: eventData,
+        data: slotAnsweredEventData(
+          locked.id,
+          before,
+          answer,
+          before.owner === "human" && handBack
+        ),
         at: now,
-        delivery: "shadow",
+        cause: params.cause ?? null,
+        delivery: "full",
       });
-
-      // The history row commits iff the answer does: the owed event's ONE
-      // `events` row (its id and time), so the delivery appends nothing more.
-      await logEvent(
-        params.userId,
-        FOCUS_SESSION_SLOT_ANSWERED_EVENT_TYPE,
-        eventData,
-        {
-          subjectId: locked.id,
-          subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-          source: "api",
-          id: owed.id,
-          timestamp: owed.at,
-        },
-        tx
-      );
 
       return {
         status: "answered",
@@ -457,33 +441,8 @@ export async function answerExpectedOutput(
   if (result.status === "answered") {
     const declined = isDeclinedValue(result.answer.value);
     // The reactor hop — after commit, so a rule never fires on a rolled-back
-    // answer. Best-effort: the answer and its history row already landed.
-    try {
-      await emitSideEffects({
-        subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-        action: FOCUS_SESSION_SLOT_ANSWER_ACTION,
-        subjectId: result.session.id,
-        userId: params.userId,
-        workspaceId: result.session.workspaceId ?? undefined,
-        sessionId: result.session.id,
-        data: slotAnsweredEventData(
-          result.session.id,
-          result.before,
-          result.answer,
-          result.handedBack
-        ),
-        // The owed fact's id: the matcher fires a rule once per fact,
-        // whichever of this emit and the owed delivery arrives first.
-        ...(owed ? { eventId: owed.id, durable: true } : {}),
-      });
-    } catch (err) {
-      logger.warn(
-        { err, sessionId: result.session.id },
-        "slot_answered side-effect emit failed — the answer is recorded"
-      );
-    }
-    // Shadow (plan E2): the owed delivery reaches the automation matcher
-    // only; never throws, and the sweeper retries what it misses.
+    // answer: the owed fact's delivery (history row, then every reactor).
+    // Never throws; what fails stays owed and the sweeper retries it.
     if (owed) await dispatchOwed(owed);
     // Answering an ask on an undecided agent draft takes the draft on — the
     // ONE acceptance door, after commit, idempotent (accept-on-engagement.ts).

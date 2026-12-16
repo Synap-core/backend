@@ -27,11 +27,23 @@ import {
 import { createLogger } from "@synap-core/core";
 import { createAndLinkPropertyDef } from "../profiles/create-and-link-property-def.js";
 import { isUuid } from "@synap-core/types/property-render";
+import { IMPORT_PROVENANCE_PROPERTIES } from "../../import/import-stable-identity.js";
 
 const logger = createLogger({ module: "reconcile-proposal-properties" });
 
-/** Entity-column keys that live on the row, not the property bag — never a def. */
-const RESERVED_KEYS: ReadonlySet<string> = new Set(["title"]);
+/**
+ * Keys passed through verbatim, never a def: entity-column keys that live on
+ * the row (`title`), and what an import keeps about itself (`sourcePath`,
+ * `contentHash`, `importFieldHashes`, `importSourceDocumentId`), which the
+ * re-run reads back by exactly those names. Reconciled, an import approved in
+ * a space stored them as `contenthash`… and minted four fields on the kind:
+ * the re-run then found no baseline, so it saw no move and called every
+ * changed file "changed in the pod too" (proposal ea0461ec, 15 Dec 2026).
+ */
+const RESERVED_KEYS: ReadonlySet<string> = new Set([
+  "title",
+  ...IMPORT_PROVENANCE_PROPERTIES,
+]);
 
 export interface ReconcileApprovedPropertiesResult {
   /** The final property bag to write (remapped keys, refused keys dropped, new keys under their slug or verbatim fallback). */

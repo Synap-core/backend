@@ -3,6 +3,16 @@ import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 
 // resolveApplyOperations hits the DB — mock only the proposals select path
 // used by non-pending rejection tests.
+// The vault import's pod reads (projects, held view keys): none here.
+vi.mock("./import/vault-structure-context.js", () => ({
+  readProjectsForModel: async () => [],
+  readVaultStructureContext: async () => ({
+    existingProjects: [],
+    heldViewKeys: new Set<string>(),
+    withheld: { projects: null, views: null },
+  }),
+}));
+
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return {

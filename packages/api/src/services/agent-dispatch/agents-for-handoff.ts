@@ -76,6 +76,8 @@ import {
 import { listAgentDuties } from "../agent-duties.js";
 import { readAllowedWork } from "./work-fit.js";
 import type { AgentDuty } from "@synap-core/types/agents";
+import { readAgentRoles } from "./agent-roles.js";
+import { readOrchestratorAgentId } from "./orchestrator.js";
 import {
   computerWakerOf,
   loadWakerStamps,
@@ -102,6 +104,24 @@ export interface HandoffComputer {
 /** What a hand-off from the calling agent would do right now. */
 export type HandOffPreview = "direct" | "asks_you" | "blocked";
 
+/** A role (a personality's slug) with the words the duty catalog gives it. */
+export interface HandoffRole {
+  slug: string;
+  label: string;
+  sentence: string | null;
+}
+
+/**
+ * What an agent is FOR (`readAgentRoles`): its default role and the roles it
+ * can also be. Guidance for whoever chooses who takes work; never a grant.
+ */
+export interface HandoffRoles {
+  /** Its default role; `null` = General, the engine's own agent. */
+  default: HandoffRole | null;
+  /** The roles it can also be, never the default. */
+  also: HandoffRole[];
+}
+
 export interface HandoffAgent {
   agentUserId: string;
   name: string | null;
@@ -112,8 +132,21 @@ export interface HandoffAgent {
    * can hand work "to my reviewer" without guessing from names. `null` =
    * General, the engine's own agent. A value the catalog no longer lists
    * shows its slug, never null.
+   *
+   * The OLD field: `roles.default` carries the same thing. Kept for the
+   * readers that already read `duty`; a new reader reads `roles`.
    */
   duty: { slug: string; label: string; sentence: string | null } | null;
+  /**
+   * Its roles: the default (the same as `duty`) and the ones it can also be
+   * (`agent_personalities`), from ONE grouped read for the whole roster.
+   */
+  roles: HandoffRoles;
+  /**
+   * The person's designated orchestrator (`user_preferences`, 0534): the
+   * agent they named, else their Synap AI. At most one row is `true`.
+   */
+  orchestrator: boolean;
   /** The computer it runs on (`host_user_id`); null = it runs on none. */
   computer: HandoffComputer | null;
   /**
@@ -185,6 +218,12 @@ export interface HandoffAgent {
 export interface HandoffRoster {
   agents: HandoffAgent[];
   computers: Array<HandoffComputer & { agents: number }>;
+  /**
+   * Who orchestrates the person's work: the agent they named
+   * (`agentUserId`), or Synap AI (`synapAi: true`, `agentUserId` = their
+   * personal agent when it is listed, else null).
+   */
+  orchestrator: { agentUserId: string | null; synapAi: boolean };
 }
 
 /**
@@ -284,10 +323,16 @@ async function readWakeFacts(
 }
 type WakeFacts = Awaited<ReturnType<typeof readWakeFacts>>;
 
-/** An agent's row without what only the full roster adds (duty, open, work, preview). */
+/** An agent's row without what only the full roster adds (duty, roles, open, work, preview). */
 export type AgentWakeRow = Omit<
   HandoffAgent,
-  "duty" | "open" | "allowedWork" | "handOff" | "handOffReason"
+  | "duty"
+  | "roles"
+  | "orchestrator"
+  | "open"
+  | "allowedWork"
+  | "handOff"
+  | "handOffReason"
 >;
 
 /**
@@ -358,6 +403,7 @@ function deriveAgentRow(
         version: resolved.version,
         wake: resolved.wake,
         run: resolved.run,
+        official: resolved.official,
       }
     : null;
   const paused = r.pausedAt != null;
@@ -450,7 +496,9 @@ export async function readAgentsForHandoff(
   const installedRead = opts.installedTemplates
     ? Promise.resolve(opts.installedTemplates)
     : loadInstalledAgentTemplates();
-  const [facts, gate, duties, allowedWork] = await Promise.all([
+  // THE roles read: every agent's default and "can also be", ONE query.
+  const rolesRead = readAgentRoles(v.agentIds);
+  const [facts, gate, roles, duties, allowedWork, named] = await Promise.all([
     readWakeFacts(userId, v, installedRead, now),
     // A person staffing their own session is never gated (agent-hand-off.ts).
     caller
@@ -464,10 +512,12 @@ export async function readAgentsForHandoff(
           door: "chat",
         })
       : null,
-    // The duty catalog names each agent's duty — its default personality,
-    // a pod-wide one or its person's own (0506); a failed read never costs
-    // the roster (the slug still shows).
-    v.agentRows.some((r) => v.kindOf.get(r.id)?.role)
+    rolesRead,
+    // The duty catalog names each agent's roles — personalities, pod-wide
+    // or its person's own (0506); read beside the roles, never after them
+    // (one round trip). A failed read never costs the roster (the slug
+    // still shows).
+    v.agentIds.length > 0
       ? listAgentDuties(undefined, { ownerUserId: userId }).catch(
           (): AgentDuty[] => []
         )
@@ -480,14 +530,25 @@ export async function readAgentsForHandoff(
         hostMeta: new Map(v.machineRows.map((m) => [m.id, m.agentMetadata])),
       })
     ),
+    // The person's designated orchestrator (0534); null = Synap AI.
+    readOrchestratorAgentId(userId),
   ]);
-  const dutyOf = (role: string | null | undefined) => {
+  const dutyOf = (role: string | null | undefined): HandoffRole | null => {
     if (!role) return null;
     const d = duties.find((x) => x.slug === role);
     return d
       ? { slug: d.slug, label: d.label, sentence: d.sentence }
       : { slug: role, label: role, sentence: null };
   };
+  // The orchestrator's row: the agent named, else the person's own Synap AI
+  // when the roster lists it.
+  const synapAiId =
+    named === null
+      ? (v.agentRows.find(
+          (r) => r.isPersonalAgent && r.createdByUserId === userId
+        )?.id ?? null)
+      : null;
+  const orchestratorId = named ?? synapAiId;
 
   // At its proposal limit the caller's proposed hand-off is REFUSED, not
   // asked — the gate's own pair, read only when the gate would propose.
@@ -529,6 +590,11 @@ export async function readAgentsForHandoff(
       name: row.name,
       agentType: row.agentType,
       duty: dutyOf(v.kindOf.get(r.id)?.role),
+      roles: {
+        default: dutyOf(roles.get(r.id)?.default),
+        also: (roles.get(r.id)?.also ?? []).map((slug) => dutyOf(slug)!),
+      },
+      orchestrator: orchestratorId !== null && r.id === orchestratorId,
       computer: row.computer,
       lastSeenOn: row.lastSeenOn,
       reach: row.reach,
@@ -581,5 +647,105 @@ export async function readAgentsForHandoff(
     if (c) c.agents += 1;
   }
 
-  return { agents, computers: [...computers.values()] };
+  return {
+    agents,
+    computers: [...computers.values()],
+    orchestrator: { agentUserId: orchestratorId, synapAi: named === null },
+  };
+}
+
+/**
+ * One agent in the LEAN roster: what an orchestrator reads to choose who
+ * takes a piece of work, nothing more. Roles by slug (their words are listed
+ * once, in `roles` beside the agents); a field that would only say "no"
+ * or "not measured" (`also`, `live`, `nobodyRuns`, `paused`, `orchestrator`,
+ * `whyNot`, `wakeWhy`) is left out rather than repeated on every row, so a
+ * page of 50 agents (`LIST_PAGE_DEFAULT`) fits one MCP reply.
+ */
+export interface LeanHandoffAgent {
+  agentUserId: string;
+  name: string | null;
+  agentType: string | null;
+  /** The computer's name; null = it runs on none. */
+  computer: string | null;
+  /** Its default role's slug; null = General, the engine's own agent. */
+  role: string | null;
+  /** Only when it can also be other roles: their slugs. */
+  also?: string[];
+  /** Only when a runner serves it now. */
+  live?: true;
+  /** Only when measured (see the full roster's `nobodyRuns`). */
+  nobodyRuns?: boolean;
+  wake: AgentWake["state"];
+  /** Only when `wake` is `cant_wake`: the one reason. */
+  wakeWhy?: NonNullable<AgentWake["why"]>;
+  canTakeYourWork: boolean;
+  /** Only when it cannot take your work. */
+  whyNot?: RouteRefusal;
+  handOff: HandOffPreview;
+  /** Only when the hand-off is `blocked`: why. */
+  handOffReason?: string;
+  /** Only when a person paused it. */
+  paused?: true;
+  /** Only on the person's designated orchestrator. */
+  orchestrator?: true;
+}
+
+export interface LeanHandoffRoster {
+  agents: LeanHandoffAgent[];
+  computers: Array<{
+    agentUserId: string | null;
+    name: string;
+    agents: number;
+  }>;
+  /** Every role named on a row, once, with its words. */
+  roles: HandoffRole[];
+  orchestrator: HandoffRoster["orchestrator"];
+}
+
+/**
+ * The roster, lean (`detail: 'lean'`): the same rows as the full read
+ * ({@link readAgentsForHandoff}, never a second derivation), projected to
+ * what choosing who takes work needs, so 50 agents fit in one reply.
+ */
+export function leanRoster(roster: HandoffRoster): LeanHandoffRoster {
+  const roles = new Map<string, HandoffRole>();
+  const agents = roster.agents.map((a): LeanHandoffAgent => {
+    for (const r of [a.roles.default, ...a.roles.also])
+      if (r && !roles.has(r.slug)) roles.set(r.slug, r);
+    return {
+      agentUserId: a.agentUserId,
+      name: a.name,
+      agentType: a.agentType,
+      computer: a.computer?.name ?? null,
+      role: a.roles.default?.slug ?? null,
+      ...(a.roles.also.length > 0
+        ? { also: a.roles.also.map((r) => r.slug) }
+        : {}),
+      ...(a.live ? { live: true as const } : {}),
+      ...(a.nobodyRuns !== null ? { nobodyRuns: a.nobodyRuns } : {}),
+      wake: a.wake.state,
+      ...(a.wake.state === "cant_wake" && a.wake.why
+        ? { wakeWhy: a.wake.why }
+        : {}),
+      canTakeYourWork: a.canTakeYourWork,
+      ...(a.whyNot ? { whyNot: a.whyNot } : {}),
+      handOff: a.handOff,
+      ...(a.handOff === "blocked" && a.handOffReason
+        ? { handOffReason: a.handOffReason }
+        : {}),
+      ...(a.paused ? { paused: true as const } : {}),
+      ...(a.orchestrator ? { orchestrator: true as const } : {}),
+    };
+  });
+  return {
+    agents,
+    computers: roster.computers.map((c) => ({
+      agentUserId: c.agentUserId,
+      name: c.name,
+      agents: c.agents,
+    })),
+    roles: [...roles.values()].sort((x, y) => x.slug.localeCompare(y.slug)),
+    orchestrator: roster.orchestrator,
+  };
 }

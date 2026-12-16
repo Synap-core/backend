@@ -70,6 +70,17 @@ export interface UIPreferences {
    * the onboarding step offers the choice once.
    */
   review?: ReviewPreferences;
+  /**
+   * The person's own console choice (founder, 15 Dec 2026, managed pods
+   * U1/U2): `showOperations` on shows the pod owner the admin console. Read
+   * by `showsOperations` / `consoleViewFor` (`@synap-core/types/console`).
+   */
+  console?: ConsoleViewPreferences;
+}
+
+/** `uiPreferences.console`: the person's own "Show pod operations" choice. */
+export interface ConsoleViewPreferences {
+  showOperations?: boolean;
 }
 
 export interface GraphPreferences {
@@ -110,6 +121,8 @@ export interface UserPreference {
   onboardingCompleted: boolean;
   onboardingStep: string | null;
   homeLastSeenAt: Date | null;
+  /** The agent that orchestrates this person's work; null = Synap AI (0534). */
+  orchestratorAgentId: string | null;
   updatedAt: Date;
 }
 
@@ -127,5 +140,6 @@ export interface NewUserPreference {
   onboardingCompleted?: boolean;
   onboardingStep?: string | null;
   homeLastSeenAt?: Date | null;
+  orchestratorAgentId?: string | null;
   updatedAt?: Date;
 }

@@ -58,6 +58,7 @@ import {
   createAccountRefusal,
   inviteLine,
   inviteTitle,
+  isOwnershipSubject,
   joinedHeadline,
   type AcceptRefusal,
   type InviteSubject,
@@ -1031,6 +1032,8 @@ function Shell({
 }
 
 function InviteHeader({ preview }: { preview: OpenInvite }) {
+  const t = inviteT();
+  const owning = isOwnershipSubject(preview);
   return (
     <>
       <span
@@ -1041,10 +1044,15 @@ function InviteHeader({ preview }: { preview: OpenInvite }) {
       </span>
       <div className="flex flex-col gap-1.5">
         <h1 className="font-heading text-[20px] font-medium tracking-tight text-foreground">
-          {inviteTitle(preview)}
+          {owning ? t("owner.title") : inviteTitle(preview)}
         </h1>
         <p className="text-[13.5px] leading-relaxed text-foreground/65">
-          {inviteLine(preview)}
+          {owning
+            ? t("owner.line", {
+                inviter: preview.inviterName,
+                where: podApiHost() ?? t("owner.thisPod"),
+              })
+            : inviteLine(preview)}
         </p>
         <InviteExpiry expiresAt={preview.expiresAt} />
       </div>
@@ -1157,8 +1165,8 @@ function ExpiredBody() {
 /**
  * Joined (`joinedDoors`). On a phone the mobile app leads (`pairLink`: it
  * opens THIS pod's sign-in with the email filled in; a hint, never a secret),
- * with its install page beside it. Then the company's own apps when the
- * reader may list them, the mobile app's install page off a phone, and last
+ * with its install page beside it. Then the apps the company uses
+ * (approved for everyone), the mobile app's install page off a phone, and last
  * the console. Focus moves to the headline so a screen reader hears the
  * outcome.
  */
@@ -1176,17 +1184,15 @@ function DoneBody({
   const t = inviteT();
   const onPhone = useIsPhone();
   const host = podApiHost();
-  /* The company's apps, when this reader may list them (a pod admin). A
-     member is refused (FORBIDDEN): that is the answer "not yours to list",
-     not a failure. Any other failure says so, with Try again. */
-  const apps = trpc.apps.adminPodApps.useQuery(undefined, {
+  /* "Apps your company uses": the apps a pod admin approved for everyone
+     (`apps.podApproved`), which every member reads, nobody's connections.
+     A failed read says so, with Try again. */
+  const apps = trpc.apps.podApproved.useQuery(undefined, {
     enabled: signedIn,
     retry: false,
     staleTime: 60_000,
   });
-  const appsCode = apps.error?.data?.code;
-  const appsFailed =
-    apps.isError && appsCode !== "FORBIDDEN" && appsCode !== "UNAUTHORIZED";
+  const appsFailed = apps.isError;
   const doors = joinedDoors({
     podUrl: podUrlOrNull() ?? "",
     email,
@@ -1225,7 +1231,9 @@ function DoneBody({
           tabIndex={-1}
           className="font-heading text-[20px] font-medium text-foreground outline-none"
         >
-          {joinedHeadline(subject, host)}
+          {isOwnershipSubject(subject)
+            ? t("owner.joined", { where: host ?? t("owner.thisPod") })
+            : joinedHeadline(subject, host)}
         </h1>
         <p className="text-[13.5px] leading-relaxed text-foreground/65">
           {signInBefore}

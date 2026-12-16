@@ -203,9 +203,14 @@ described in [SECURITY.md](SECURITY.md).
 ## License
 
 [Functional Source License, Version 1.1, ALv2 Future License](LICENSE)
-(FSL-1.1-ALv2), for the whole repository, the SDK and contract packages
-(`@synap-core/types`, `api-types`, `markdown-core`, `hub-protocol`,
-`hub-rest-client`) included, each with its own `LICENSE` file.
+(FSL-1.1-ALv2), licensed by Architech SAS, for the whole repository except the
+client SDK and contract packages.
+
+The client SDK and contract packages are under the MIT License, each with its own
+`LICENSE` file: `@synap-core/types`, `@synap-core/api-types`,
+`@synap-core/markdown-core`, `@synap-core/hub-protocol` and
+`@synap-core/hub-rest-client`. Versions released before 14 December 2026 keep the
+license they were released under.
 
 You may use, copy, modify and redistribute Synap for any purpose except a
 competing use: making it available to others in a commercial product or service

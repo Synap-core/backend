@@ -14,6 +14,7 @@ import { getBoss } from "./boss.js";
 import { deterministicUuidV5 } from "./deterministic-uuid.js";
 import { createLogger, config } from "@synap-core/core";
 import { registerReactor, getReactors } from "./reactors.js";
+import { automationTriggerMatchReactor } from "./automation-trigger-match-reactor.js";
 import { hasOutboundWebhookSubscriber } from "./outbound-webhook-subscribers.js";
 import {
   INTERACTION_RELATION_TYPES,
@@ -21,10 +22,9 @@ import {
   OUTREACH_TOUCH_KIND,
 } from "@synap/database/interaction-kinds";
 import type { Reactor } from "./reactors.js";
-import {
-  chainCauseOf,
-  type AutomationChainCause,
-  type TransitionCause,
+import type {
+  AutomationChainCause,
+  TransitionCause,
 } from "@synap-core/types/lifecycle";
 
 const logger = createLogger({ module: "side-effects" });
@@ -91,6 +91,19 @@ export interface SideEffectPayload {
    * is provenance only (one log row's id) and never feeds the fingerprint.
    */
   durable?: boolean;
+  /**
+   * Set ONLY by the event outbox's own delivery of an owed fact
+   * (`owedSideEffect`, owed-events.ts): the delivery the fact was owed with.
+   * A door's older fire-and-forget emit (`recordDomainMutation`) never sets
+   * it, though it carries `durable` and the same `eventId`. A reactor that
+   * must hear a fact only through its durable delivery (reactions, R4)
+   * requires `"full"`: a `"shadow"` fact's only path to it is the older
+   * emit, which a crash between the commit and the emit loses. A `"signal"`
+   * fact (a projection signal, merged per minute: W-b) fans out too, but is
+   * not a rule's trigger (signal triggers come with the time plan). A `"log"`
+   * fact never fans out, so it never carries this.
+   */
+  owedDelivery?: "full" | "shadow" | "signal" | "log";
   /**
    * WHERE this mutation came from, when that changes who should react to it.
    * `"sync"` = a bulk mirror of an external source (a connection sync run, or the
@@ -236,57 +249,9 @@ const crossThreadNotifyReactor: Reactor = {
   },
 };
 
-// 5. Automation trigger matching — THE trigger hop (load-bearing, byte-identical)
-const automationTriggerMatchReactor: Reactor = {
-  id: "automation-trigger-match",
-  // Fire on workspace-scoped events (unchanged), on pod-wide inbound messages
-  // (external_message with a null workspace — a pod-wide Discord turn) and on a
-  // pod-wide ROLE attach. The worker matches a null-workspace event across the
-  // user's accessible workspaces (F1) and runs each match in the automation's
-  // own space. A role is pod-wide whenever its entity was captured outside a
-  // space — the default for an agent's capture — and a role's `created`
-  // activator ("Qualify a lead", CRM) fires on exactly this event; dropped
-  // here, a lead captured by an agent never started its process (founder pod
-  // 2026-10-13).
-  match: (payload) =>
-    Boolean(payload.workspaceId) ||
-    payload.subjectType === "external_message" ||
-    (payload.subjectType === "entity_facet" && payload.action === "attach"),
-  async handler(payload, { boss }) {
-    // The chain, as THE cause record whichever form the emit carried it in:
-    // the job carries only `cause` (R2).
-    const cause = chainCauseOf(payload);
-    await boss.send("automation-trigger-match", {
-      eventType: `${payload.subjectType}.${payload.action}.completed`,
-      subjectId: payload.subjectId,
-      userId: payload.userId,
-      workspaceId: payload.workspaceId,
-      data: payload.data,
-      // Provenance: WHICH `events` row this is. Top-level, never inside `data`
-      // — see the fingerprint warning on `SideEffectPayload.eventId`. Null for
-      // an emit with no log row, which is the honest answer, not a loss.
-      eventId: payload.eventId ?? null,
-      // A durable event's id IS its fingerprint (the matcher reads it).
-      ...(payload.durable && payload.eventId ? { durable: true } : {}),
-      ...(cause ? { cause } : {}),
-      sessionId: payload.sessionId ?? null,
-      // Sync-origin payloads reach the matcher (so an opted-in automation can
-      // still fire); the matcher, not this reactor, decides who skips.
-      ...(payload.origin ? { origin: payload.origin } : {}),
-      // A pod-wide subject announced from a space (a shared role attached
-      // from the CRM): the matcher fans it out beyond that space.
-      ...(payload.podWideSubject ? { podWideSubject: true } : {}),
-      // CONFUSED-DEPUTY GUARD: carry the event's ACTOR as the causal-chain
-      // producer. Agent-authored governed writes emit with `userId = agentUserId`
-      // (the Hub write door collapses the two), so this IS the producing agent
-      // for an agent write and the human for a human write. The trigger matcher
-      // threads it to the executor, which governs the fired automation's
-      // THEN-actions against this producer — confirming agent-ness first, so a
-      // human producer is a no-op (owner path unchanged).
-      producerAgentUserId: payload.userId,
-    });
-  },
-};
+// 5. Automation trigger matching — THE trigger hop (load-bearing, byte-identical).
+// Its own file (`automation-trigger-match-reactor.ts`, reactions plan R0);
+// registered HERE, in its place in the order below.
 
 // 6. Hydration summary — proactive welcome message after import review.
 // Fired from capture.executeWithSchema once the import pipeline completes.

@@ -114,8 +114,14 @@ export interface SyncKindHandler {
     ctx: SyncKindContext,
     req: SyncFetchRequest
   ): Promise<SyncFetchPage>;
-  /** Pure: page items → graph. `skipped` = items that mapped to nothing. */
-  mapItems(items: unknown[]): { graph: SyncGraph; skipped: number };
+  /**
+   * Pure: page items → graph. `skipped` = items that mapped to nothing. `ctx`
+   * is the run's context (a declared mapping is read from its tool row).
+   */
+  mapItems(
+    items: unknown[],
+    ctx?: SyncKindContext
+  ): { graph: SyncGraph; skipped: number };
   /**
    * Kind-specific cross-source dedup, consulted when no external link exists
    * yet. Return an existing entity id, or null when this entity is not the

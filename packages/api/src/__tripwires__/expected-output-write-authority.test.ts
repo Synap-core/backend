@@ -115,7 +115,6 @@ const STORED: Required<
     quote: "yes ship it",
     relayedAt: "2026-09-01T14:30:00.000Z",
   },
-  subjectKey: "deploy-target:eu",
   resolvesWhen: { moves: "pr:synap-core/backend#1694" },
   lapsesAt: "2026-09-15T09:00:00.000Z",
   onLapse: "drop",
@@ -128,6 +127,8 @@ const STORED: Required<
     sessionId: "88888888-8888-4888-8888-888888888888",
     key: "stripe-account",
   },
+  parkedAt: "2026-09-02T09:00:00.000Z",
+  foldedInto: { key: "head", at: "2026-09-02T09:00:00.000Z" },
 };
 
 /** The forgery an agent would attempt for each — every one a real attack. */
@@ -192,8 +193,6 @@ const FORGED: typeof STORED = {
     relayedBy: "44444444-4444-4444-4444-444444444444",
     relayedAt: "2026-09-08T14:30:00.000Z",
   },
-  // An agent filing its question under another question's subject…
-  subjectKey: "deploy-target:us",
   // …closing it on an event of its choosing…
   resolvesWhen: { moves: "date:2026-09-02" },
   // …keeping it alive past its lapse, or taking the answer it recommended…
@@ -209,6 +208,9 @@ const FORGED: typeof STORED = {
     sessionId: "99999999-9999-4999-8999-999999999999",
     key: "forged-question",
   },
+  // …or filing it parked, with no card the person ever sees.
+  parkedAt: "2026-09-09T09:00:00.000Z",
+  foldedInto: { key: "forged-head", at: "2026-09-09T09:00:00.000Z" },
 };
 
 const LABEL = "Launch brief";

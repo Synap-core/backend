@@ -8,8 +8,12 @@
  *    never fails or slows the refused request beyond an optional short wait,
  *    and writes at most one upsert per key and permission set per
  *    {@link REFUSAL_WINDOW_MS} (refusals in between are counted in memory and
- *    added on the next write). It runs outside the request's context: the
- *    refused key's grant never narrows the pod's own bookkeeping.
+ *    added on the next write; one made in another run's session still marks
+ *    that session). It runs outside the request's context: the refused key's
+ *    grant never narrows the pod's own bookkeeping. The session it records is
+ *    one the key works in (its holder's or its person's), never a session
+ *    the caller merely named, and a refusal made outside any session never
+ *    erases one.
  *  - `fileAccessRequest`: the ONE writer of `access_requests`. At most one
  *    open request per key; a new permission merges into it; a permission the
  *    key already holds is never asked; a refusal does not re-file what the
@@ -27,12 +31,14 @@ import {
   getRequestApiKeyId,
   gt,
   GrantRepository,
+  inArray,
   runOutsideRequestContext,
 } from "@synap/database";
 import {
   accessRefusals,
   accessRequests,
   apiKeys,
+  focusSessions,
   users,
   type AccessRequestFiledBy,
 } from "@synap/database/schema";
@@ -61,6 +67,10 @@ interface WindowEntry {
   /** Refusals seen inside the window, not written yet. */
   pending: number;
   requestId: string | null;
+  /** The window's write; a session mark made inside the window waits for it. */
+  written: Promise<unknown>;
+  /** The sessions already marked on the row inside this window. */
+  marked: Set<string>;
 }
 const windowByKeySet = new Map<string, WindowEntry>();
 
@@ -97,10 +107,33 @@ export function noteAccessRefusal(
     if (!keyId || permissions.length === 0) return Promise.resolve(null);
     const now = input.now ?? Date.now();
     const slot = `${keyId}|${requestPermissionsKey(permissions)}`;
+    // The session it was made in, read HERE, inside the request: a run's
+    // turn end reads the refusals of its own session (0484).
+    const named = getNamedSessionId();
+    const sessionId = named && isUuid(named) ? named : null;
     const seen = windowByKeySet.get(slot);
     if (seen && now - seen.at < REFUSAL_WINDOW_MS) {
       seen.pending++;
-      return Promise.resolve(seen.requestId);
+      // Counted in memory, but the run it was made in is still marked: a
+      // second run refused the same set inside the window must read its own
+      // refusal at its turn end (it would end `completed` otherwise). Once
+      // per session per window, after the window's own write.
+      if (!sessionId || seen.marked.has(sessionId))
+        return Promise.resolve(seen.requestId);
+      seen.marked.add(sessionId);
+      return seen.written
+        .then(() =>
+          runOutsideRequestContext(() =>
+            markRefusalSession({
+              keyId,
+              permissionsKey: requestPermissionsKey(permissions),
+              sessionId,
+              now,
+            })
+          )
+        )
+        .catch(() => undefined)
+        .then(() => seen.requestId);
     }
     if (windowByKeySet.size >= WINDOW_ENTRIES_MAX) {
       const oldest = windowByKeySet.keys().next().value;
@@ -110,37 +143,35 @@ export function noteAccessRefusal(
       at: now,
       pending: 0,
       requestId: seen?.requestId ?? null,
+      written: Promise.resolve(),
+      marked: new Set(sessionId ? [sessionId] : []),
     };
     windowByKeySet.delete(slot);
     windowByKeySet.set(slot, entry);
     const count = 1 + (seen?.pending ?? 0);
-    // The session it was made in, read HERE, inside the request: a run's
-    // turn end reads the refusals of its own session (0484).
-    const named = getNamedSessionId();
-    const sessionId = named && isUuid(named) ? named : null;
-    return (
-      runOutsideRequestContext(() =>
-        recordRefusal({
-          keyId,
-          permissions,
-          door: input.door.slice(0, 120) || "unknown",
-          count,
-          fileRequest: !input.app,
-          now,
-          sessionId,
-        })
-      )
-        .then((id) => {
-          entry.requestId = id;
-          return id;
-        })
-        // A record that could not be written is the next refusal's to write
-        // (the window entry is dropped); the refusal itself is the answer.
-        .catch(() => {
-          windowByKeySet.delete(slot);
-          return null;
-        })
-    );
+    const written = runOutsideRequestContext(() =>
+      recordRefusal({
+        keyId,
+        permissions,
+        door: input.door.slice(0, 120) || "unknown",
+        count,
+        fileRequest: !input.app,
+        now,
+        sessionId,
+      })
+    )
+      .then((id) => {
+        entry.requestId = id;
+        return id;
+      })
+      // A record that could not be written is the next refusal's to write
+      // (the window entry is dropped); the refusal itself is the answer.
+      .catch(() => {
+        windowByKeySet.delete(slot);
+        return null;
+      });
+    entry.written = written;
+    return written;
   } catch {
     return Promise.resolve(null);
   }
@@ -166,12 +197,15 @@ async function recordRefusal(args: {
   sessionId: string | null;
 }): Promise<string | null> {
   const [key] = await db
-    .select({ userId: apiKeys.userId })
+    .select({ userId: apiKeys.userId, linkedUserId: apiKeys.linkedUserId })
     .from(apiKeys)
     .where(eq(apiKeys.id, args.keyId))
     .limit(1);
   if (!key) return null;
   const at = new Date(args.now);
+  const sessionId = (await sessionOfKey(key, args.sessionId))
+    ? args.sessionId
+    : null;
   await db
     .insert(accessRefusals)
     .values({
@@ -183,7 +217,7 @@ async function recordRefusal(args: {
       count: args.count,
       firstSeenAt: at,
       lastSeenAt: at,
-      lastSessionId: args.sessionId,
+      lastSessionId: sessionId,
     })
     .onConflictDoUpdate({
       target: [accessRefusals.apiKeyId, accessRefusals.permissionsKey],
@@ -192,7 +226,8 @@ async function recordRefusal(args: {
         door: args.door,
         userId: key.userId,
         lastSeenAt: at,
-        lastSessionId: args.sessionId,
+        // A refusal made outside any session never erases a run's mark.
+        lastSessionId: drizzleSql`COALESCE(excluded.last_session_id, ${accessRefusals.lastSessionId})`,
       },
     });
   if (!args.fileRequest) return null;
@@ -206,18 +241,46 @@ async function recordRefusal(args: {
 }
 
 /**
- * What a key's live grants hold, every place together: [] for a key that
- * holds no grant yet, null for one whose grant ended (nothing to widen).
+ * Is this session one the key works in? Its owner is the key's holder or the
+ * person the key acts for. The session is NAMED by the caller (MCP
+ * `sessionId`, `X-Session-Id`): a key naming another person's run must never
+ * mark that run refused (its turn end would fail it).
  */
-export async function keyHeldPermissions(
-  keyId: string
-): Promise<string[] | null> {
-  const reach = (await new GrantRepository(db).reachForKeys([keyId])).get(
-    keyId
-  );
-  if (!reach || reach.access === "ungranted") return [];
-  if (reach.access !== "granted") return null;
-  return reach.grants.flatMap((g) => [...g.permissions]);
+async function sessionOfKey(
+  key: { userId: string; linkedUserId: string | null },
+  sessionId: string | null
+): Promise<boolean> {
+  if (!sessionId) return false;
+  const [s] = await db
+    .select({ userId: focusSessions.userId })
+    .from(focusSessions)
+    .where(eq(focusSessions.id, sessionId))
+    .limit(1);
+  return !!s && (s.userId === key.userId || s.userId === key.linkedUserId);
+}
+
+/** Mark a refusal row with the session a deduped refusal was made in. */
+async function markRefusalSession(args: {
+  keyId: string;
+  permissionsKey: string;
+  sessionId: string;
+  now: number;
+}): Promise<void> {
+  const [key] = await db
+    .select({ userId: apiKeys.userId, linkedUserId: apiKeys.linkedUserId })
+    .from(apiKeys)
+    .where(eq(apiKeys.id, args.keyId))
+    .limit(1);
+  if (!key || !(await sessionOfKey(key, args.sessionId))) return;
+  await db
+    .update(accessRefusals)
+    .set({ lastSessionId: args.sessionId, lastSeenAt: new Date(args.now) })
+    .where(
+      and(
+        eq(accessRefusals.apiKeyId, args.keyId),
+        eq(accessRefusals.permissionsKey, args.permissionsKey)
+      )
+    );
 }
 
 /**
@@ -280,10 +343,24 @@ export interface KeyGates {
 }
 
 export async function loadKeyGates(keyId: string): Promise<KeyGates | null> {
-  const [held, [key]] = await Promise.all([
-    keyHeldPermissions(keyId),
+  return (await loadKeyGatesMany([keyId])).get(keyId) ?? null;
+}
+
+/**
+ * {@link loadKeyGates} for many keys, read together: one grant read, one
+ * read of the keys' holders, one of their computers (never one per key).
+ */
+export async function loadKeyGatesMany(
+  keyIds: readonly string[]
+): Promise<Map<string, KeyGates | null>> {
+  const ids = [...new Set(keyIds)];
+  const out = new Map<string, KeyGates | null>();
+  if (ids.length === 0) return out;
+  const [reach, holders] = await Promise.all([
+    new GrantRepository(db).reachForKeys(ids),
     db
       .select({
+        keyId: apiKeys.id,
         userType: users.userType,
         agentMetadata: users.agentMetadata,
         hostUserId: users.hostUserId,
@@ -291,34 +368,68 @@ export async function loadKeyGates(keyId: string): Promise<KeyGates | null> {
       })
       .from(apiKeys)
       .innerJoin(users, eq(users.id, apiKeys.userId))
-      .where(eq(apiKeys.id, keyId))
-      .limit(1),
+      .where(inArray(apiKeys.id, ids)),
   ]);
-  if (held === null) return null;
-  const agent = key?.userType === "agent" ? key : null;
-  let hostLimit: KeyGates["hostLimit"] = null;
-  if (agent?.hostUserId && agent.hostUserId !== agent.userId) {
-    const [host] = await db
-      .select({ userType: users.userType, agentMetadata: users.agentMetadata })
-      .from(users)
-      .where(eq(users.id, agent.hostUserId))
-      .limit(1);
-    if (host?.userType === "agent")
-      hostLimit = {
-        userId: agent.hostUserId,
-        capabilities: capabilitiesOf(host.agentMetadata),
-      };
+  const hostIds = [
+    ...new Set(
+      holders
+        .filter(
+          (k) =>
+            k.userType === "agent" && k.hostUserId && k.hostUserId !== k.userId
+        )
+        .map((k) => k.hostUserId!)
+    ),
+  ];
+  const hosts =
+    hostIds.length === 0
+      ? []
+      : await db
+          .select({
+            id: users.id,
+            userType: users.userType,
+            agentMetadata: users.agentMetadata,
+          })
+          .from(users)
+          .where(inArray(users.id, hostIds));
+  const hostById = new Map(hosts.map((h) => [h.id, h]));
+  const holderByKey = new Map(holders.map((k) => [k.keyId, k]));
+  for (const id of ids) {
+    const r = reach.get(id);
+    // [] for a key that holds no grant yet; null for one whose grant ended.
+    const held =
+      !r || r.access === "ungranted"
+        ? []
+        : r.access !== "granted"
+          ? null
+          : r.grants.flatMap((g) => [...g.permissions]);
+    if (held === null) {
+      out.set(id, null);
+      continue;
+    }
+    const key = holderByKey.get(id);
+    const agent = key?.userType === "agent" ? key : null;
+    const host =
+      agent?.hostUserId && agent.hostUserId !== agent.userId
+        ? hostById.get(agent.hostUserId)
+        : undefined;
+    out.set(id, {
+      held,
+      limit: agent
+        ? {
+            userId: agent.userId,
+            capabilities: capabilitiesOf(agent.agentMetadata),
+          }
+        : null,
+      hostLimit:
+        host?.userType === "agent"
+          ? {
+              userId: host.id,
+              capabilities: capabilitiesOf(host.agentMetadata),
+            }
+          : null,
+    });
   }
-  return {
-    held,
-    limit: agent
-      ? {
-          userId: agent.userId,
-          capabilities: capabilitiesOf(agent.agentMetadata),
-        }
-      : null,
-    hostLimit,
-  };
+  return out;
 }
 
 /** What each gate still refuses of these permissions. Pure. */

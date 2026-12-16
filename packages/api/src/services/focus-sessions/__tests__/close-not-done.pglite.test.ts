@@ -55,18 +55,28 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
     }),
     eventRepository: { append: async () => undefined },
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async (p: {
-    subjectId?: string;
-    data?: Record<string, unknown>;
-  }) => {
-    h.emitted.push(p);
-  },
-}));
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  // The close event is OWED and delivered by the outbox (durable-events E2,
+  // FULL): captured at the real door, in the shape its fan-out has.
+  const { captureOwedFacts } = await import("../../../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...captureOwedFacts(actual, (f) => {
+      h.emitted.push(f);
+    }),
+    emitSideEffects: async (p: {
+      subjectId?: string;
+      data?: Record<string, unknown>;
+    }) => {
+      h.emitted.push(p);
+    },
+  };
+});
 vi.mock("@synap/jobs", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   settleParentAutomationRunFromChild: async () => undefined,

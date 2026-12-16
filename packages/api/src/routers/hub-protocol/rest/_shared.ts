@@ -36,7 +36,7 @@ import {
   inArray,
   membershipHolderIds,
 } from "@synap/database";
-import { APP_PERSON_KEY_TYPE, apiKeys } from "@synap/database/schema";
+import { apiKeys } from "@synap/database/schema";
 
 import { hubProtocolRouter } from "../index.js";
 import { createHubProtocolCallerContext } from "../utils.js";
@@ -48,6 +48,10 @@ import { getConfinedWorkspace } from "../confine-workspace.js";
 import { isAgentCaller } from "../../../services/library/agent-door.js";
 import { canRead, userPrincipal } from "../../../access/door.js";
 import type { KeyPrincipal } from "../../../access/key-identity.js";
+import {
+  CLI_INTEGRATION_HUB_ID,
+  isPersonOwnCredential,
+} from "../../../access/grant-door-fence.js";
 
 /**
  * Module-scoped pino logger.
@@ -245,7 +249,7 @@ export function isNonCliIntegrationKey(
     keyType === "hub_inbound" &&
     typeof keyHubId === "string" &&
     keyHubId.startsWith("integration:") &&
-    keyHubId !== "integration:cli"
+    keyHubId !== CLI_INTEGRATION_HUB_ID
   );
 }
 
@@ -323,16 +327,21 @@ export const AGENT_CANNOT_PURGE =
 
 /**
  * SECURITY — refuse a HARD PURGE (`POST /workspaces/:id/purge`,
- * `POST /projects/:id/purge`) by an agent caller (founder S3, 2026-10-20).
- * Purge bypasses the proposal flow by design (an explicit, confirm-gated
- * owner action), and the agent-key remap makes `userId` the human owner — so
- * the ownership checks behind these doors passed for the owner's agent.
- * "An agent caller" is the existing definition `isAgentCaller`: an agent key
- * or the Intelligence Service's internal key. A pod app's person token
- * (`app_person`, key-identity.ts: it resolves AS the person, bounded by its
- * grant, with no agent) is refused too: a site the person connected is not
- * the person at the keyboard, and purge reads no grant (2026-11-17). A human
- * session or a human personal access token still purges. The tRPC twin
+ * `POST /projects/:id/purge`) by any caller that is not the person at their
+ * own controls (founder S3, 2026-10-20; finding c26c9a96, 2026-12-15). Purge
+ * bypasses the proposal flow by design (an explicit, confirm-gated owner
+ * action) and reads no grant, while every credential that acts as the person
+ * passes the ownership checks behind these doors.
+ *
+ * The rule is the fence's (`access/grant-door-fence.ts`): the Hub auth door
+ * classifies both routes `destructive` and refuses them to every credential
+ * `isPersonOwnCredential` does not admit, and to a key without unrestricted
+ * access (`destructiveDoorAllowed`). This handler asks the same
+ * `isPersonOwnCredential` again, as a second line for a mount that skipped
+ * the door: an agent key, the IS (stored key or a turn's delegation), a
+ * person's app sign-in (`app_person`), a service, system or external-service
+ * key, an integration key other than the person's own CLI. A human session
+ * or the person's own personal access token still purges. The tRPC twin
  * (`workspaces.adminDelete`) is session-only (`podAdminProcedure` →
  * `protectedProcedure`, never an API key), and no MCP tool purges.
  */
@@ -343,13 +352,18 @@ export function rejectAgentPurger(
   const agentUserId = c.get("agentUserId");
   const keyType = c.get("keyType") as string | undefined;
   if (
-    !isAgentCaller({ agentUserId, keyType }) &&
-    keyType !== APP_PERSON_KEY_TYPE
+    isPersonOwnCredential({
+      keyType,
+      keyHubId: c.get("keyHubId"),
+      principalKind: c.get("keyPrincipal")?.kind,
+      agentUserId,
+      externalUserId: c.get("externalUserId"),
+    })
   )
     return null;
   logger.warn(
     { agentUserId, keyType, what },
-    "agent or app credential attempted a hard purge — blocked (human credential required)"
+    "a credential that is not the person's own attempted a hard purge — blocked"
   );
   return c.json({ error: AGENT_CANNOT_PURGE, code: "AGENT_CANNOT_PURGE" }, 403);
 }

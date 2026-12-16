@@ -91,6 +91,7 @@ export const en = {
   "reading.eventLoop": "Request delay",
   "reading.backup": "Last backup",
   "reading.search": "Search",
+  "reading.console": "Console",
 
   "disk.data": "The data disk",
   "disk.docker": "The apps disk",
@@ -127,6 +128,13 @@ export const en = {
     "Not answering. The host restarts it by itself; if it stays down, run synap doctor on the host",
   "detail.search.degraded":
     "Answering, but its index refuses some records ({collections}). The next update reindexes them",
+  "detail.console.ok": "Answering",
+  "detail.console.okErrors":
+    "Answering. {n, plural, one {# page render} other {# page renders}} failed in the last minute, below the alert line",
+  "detail.console.degraded":
+    "Failing page renders: {n} in the last minute. Last error digest {digest}. The console keeps no message, only this digest",
+  "detail.console.cannotTell":
+    "Could not be read from the pod, so its state is not known. This is not a sign it is healthy",
   "detail.readings.fresh": "Last reading {when}",
   "detail.readings.stale": "Last reading {when}",
   "detail.readings.unreadable": "The readings file can’t be read",
@@ -294,6 +302,7 @@ export const fr: Catalog<typeof en> = {
   "reading.eventLoop": "Délai des requêtes",
   "reading.backup": "Dernière sauvegarde",
   "reading.search": "Recherche",
+  "reading.console": "Console",
 
   "disk.data": "Le disque des données",
   "disk.docker": "Le disque des applications",
@@ -332,6 +341,13 @@ export const fr: Catalog<typeof en> = {
     "Ne répond pas. L’hôte la redémarre de lui-même ; si elle reste en panne, lancez synap doctor sur l’hôte",
   "detail.search.degraded":
     "Répond, mais son index refuse certains éléments ({collections}). La prochaine mise à jour les réindexe",
+  "detail.console.ok": "Répond",
+  "detail.console.okErrors":
+    "Répond. {n, plural, one {# affichage de page a échoué} other {# affichages de page ont échoué}} dans la dernière minute, sous le seuil d’alerte",
+  "detail.console.degraded":
+    "Des affichages de page échouent : {n} dans la dernière minute. Dernière empreinte d’erreur {digest}. La console ne garde aucun message, seulement cette empreinte",
+  "detail.console.cannotTell":
+    "Illisible depuis le pod : son état n’est pas connu. Ce n’est pas un signe qu’elle va bien",
   "detail.readings.fresh": "Dernière mesure {when}",
   "detail.readings.stale": "Dernière mesure {when}",
   "detail.readings.unreadable": "Le fichier des mesures est illisible",

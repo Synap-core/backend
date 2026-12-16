@@ -51,7 +51,16 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, emitSideEffects: async () => undefined };
+  // `slot_asked` is OWED and delivered by the outbox (durable-events E2,
+  // FULL): captured at the real door.
+  const { captureOwedFacts } = await import("../../../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...captureOwedFacts(actual, (f) => {
+      if (f.type.includes("slot_asked")) h.asked.push(f.data);
+    }),
+    emitSideEffects: async () => undefined,
+  };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
   logEvent: async (_u: string, type: string, data: Record<string, unknown>) => {

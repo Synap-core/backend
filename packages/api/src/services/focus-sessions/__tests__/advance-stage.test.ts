@@ -26,8 +26,12 @@ let runRow: Record<string, unknown> | undefined;
 let playbookStages: unknown[] = [];
 /** Every `createEventBackedProposal` call. */
 const proposalCalls: Array<Record<string, unknown>> = [];
-/** Every `emitSideEffects` call. */
+/** Every fact the advance OWES (`oweEvent`, FULL delivery): its event. */
 const emits: Array<Record<string, unknown>> = [];
+/** Every fire-and-forget `emitSideEffects` call: none since the switch. */
+const olderEmits: Array<Record<string, unknown>> = [];
+/** Every `dispatchOwed` call. */
+const dispatched: unknown[] = [];
 
 vi.mock("@synap/database", async (importOriginal) => {
   // PARTIAL, never total: a total replacement kills the whole FILE the moment
@@ -105,17 +109,24 @@ vi.mock("../../../utils/event-backed-proposal.js", () => ({
 
 vi.mock("@synap/events", () => ({
   emitSideEffects: async (input: Record<string, unknown>) => {
-    emits.push(input);
+    olderEmits.push(input);
   },
-  // The durable event door (plan E2): owed in the advance's transaction,
-  // dispatched after it. Faked: this suite reads the older emit.
-  oweEvent: async () => ({
-    id: "owed-1",
-    at: new Date(0),
-    type: "focus_session.stage_changed.completed",
-    duplicate: false,
-  }),
-  dispatchOwed: async () => 0,
+  // The durable event door (plan E2, FULL): the advance owes its
+  // `stage_changed` in its transaction and dispatches it after; the owed
+  // fact IS the event (its delivery reaches every reactor).
+  oweEvent: async (_tx: unknown, fact: Record<string, unknown>) => {
+    emits.push(fact);
+    return {
+      id: "owed-1",
+      at: new Date(0),
+      type: "focus_session.stage_changed.completed",
+      duplicate: false,
+    };
+  },
+  dispatchOwed: async (owed: unknown) => {
+    dispatched.push(owed);
+    return 1;
+  },
 }));
 
 // The orchestrator hold (D-O1) is its own rule with its own suite
@@ -168,6 +179,8 @@ beforeEach(() => {
   updates.length = 0;
   proposalCalls.length = 0;
   emits.length = 0;
+  olderEmits.length = 0;
+  dispatched.length = 0;
   playbookStages = STAGES;
   runRow = {
     id: RUN_ID,
@@ -221,6 +234,56 @@ describe("advanceSessionStage — the gated path", () => {
       fromStage: "draft",
       toStage: "review",
     });
+  });
+
+  it("FULL: the move's one event is the owed fact, dispatched; nothing fires beside it", async () => {
+    await advanceSessionStage({
+      session: session("draft"),
+      toStage: "review",
+      userId: USER_ID,
+      stageWrite: "caller",
+    });
+    expect(emits).toHaveLength(1);
+    expect(emits[0]).toMatchObject({
+      subjectType: "focus_session",
+      action: "stage_changed",
+      subjectId: SESSION_ID,
+      sessionId: SESSION_ID,
+      delivery: "full",
+    });
+    expect(dispatched).toEqual([expect.objectContaining({ id: "owed-1" })]);
+    // The older fire-and-forget emit is gone: every reactor gets the fact
+    // once, from the owed delivery.
+    expect(olderEmits).toEqual([]);
+  });
+
+  it("the owed fact carries the chain the move came with (bySystem), so a fact rule counts it", async () => {
+    const cause = {
+      by: "reaction",
+      reactionId: "r-loop",
+      transitionId: "t-1",
+      chainId: "chain-1",
+      depth: 3,
+    } as const;
+    await advanceSessionStage({
+      session: session("draft"),
+      toStage: "review",
+      userId: USER_ID,
+      stageWrite: "caller",
+      bySystem: { cause: cause as never },
+    });
+    expect(emits).toHaveLength(1);
+    expect(emits[0]).toMatchObject({ action: "stage_changed", cause });
+  });
+
+  it("a person's own advance owes its fact with no chain (it starts one)", async () => {
+    await advanceSessionStage({
+      session: session("draft"),
+      toStage: "review",
+      userId: USER_ID,
+      stageWrite: "caller",
+    });
+    expect(emits[0]).toMatchObject({ cause: null });
   });
 
   it("carries the agent identity onto the gate proposal when an agent advanced", async () => {

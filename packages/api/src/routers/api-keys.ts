@@ -1578,6 +1578,10 @@ export const apiKeysRouter = router({
         // Proof of presence (W3): connecting an app or an AI client is setup.
         // The challenge names this authorization (`oauthConsent`).
         presence: presenceProofSchema.optional(),
+        // An app a pod admin approved for the whole pod: connect it as the
+        // approval gives (re-derived server-side; refused when it no longer
+        // holds), with no ticks and no proof (`podConsentDecision`).
+        podApproved: z.boolean().optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -1608,6 +1612,7 @@ export const apiKeysRouter = router({
             kind: "pod_oauth_authorization",
             approve: input.approve,
             scopes: input.scope ?? null,
+            ...(input.podApproved ? { podApproved: true } : {}),
           },
         });
         return result;

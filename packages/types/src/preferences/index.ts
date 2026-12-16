@@ -15,6 +15,7 @@ export type {
   EntityMetadataSchemas,
   EntityOpenMode,
   UIPreferences,
+  ConsoleViewPreferences,
   GraphPreferences,
 } from "./model.js";
 

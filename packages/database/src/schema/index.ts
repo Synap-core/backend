@@ -218,10 +218,8 @@ export * from "./api-usage-buckets.js";
 // Server faults — the exact cause of each 5xx by errorId, pod admins only (0392)
 export * from "./server-faults.js";
 
-// DEPRECATED: Agent Skills merged into skills table (migration 0130_merge_agent_skills.sql).
-// The agent-skills.ts table definition is kept for migration reference only.
-// All consumers should use `skills` from skills.ts.
-// export * from "./agent-skills.js";
+// Agent Skills were merged into the `skills` table (migration 0133_merge_agent_skills.sql);
+// the `agent_skills` table is gone and its declaration deleted. Use `skills` from skills.ts.
 
 // NEW: Artifacts (artifact ledger — lifecycle + provenance on cell instances; Phase 1 of Desk system)
 export * from "./artifacts.js";
@@ -322,3 +320,7 @@ export * from "./waits.js";
 // owes; the door is `oweEvent` (@synap/events), the store
 // services/event-outbox.ts.
 export * from "./event-outbox.js";
+
+// The scheduled jobs' run ledger (0532): one row per scheduled pg-boss queue;
+// the write is services/scheduled-job-runs.ts.
+export * from "./scheduled-job-runs.js";

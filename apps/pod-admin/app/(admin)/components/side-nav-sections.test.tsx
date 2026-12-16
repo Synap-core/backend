@@ -1,7 +1,9 @@
 /**
  * The side nav draws sections (decision 8ec6b558): the groups' words, each
  * section's row, and the list of the section you are in, open on first
- * paint, its page marked current. A member gets their own rows only.
+ * paint, its page marked current. The member console (founder, 15 Dec
+ * 2026) is Your pod, Team, Apps and Devices: whole for an owner who keeps
+ * operations off, only the doors a plain member may open for them.
  *
  * Not covered: the arrow's click and the browser's remembered lists (no
  * browser here); `useOpenSections` reads and writes `NAV_OPEN_KEY` once
@@ -22,16 +24,32 @@ vi.mock("./side-nav-badges", () => ({
 
 import { en } from "./copy";
 import { isSectionOpen, SideNav, toggleSectionChoice } from "./side-nav";
-import { ConsoleRoleProvider } from "./side-nav-role";
+import { ConsoleRoleProvider, OwnerOperationsProvider } from "./side-nav-role";
 
-function draw(role: "admin" | "member", at: string): string {
+function draw(
+  role: "admin" | "member",
+  at: string,
+  operations: "on" | "off" | null = null
+): string {
   pathname = at;
   return renderToStaticMarkup(
     <ConsoleRoleProvider role={role}>
-      <SideNav />
+      <OwnerOperationsProvider choice={operations}>
+        <SideNav />
+      </OwnerOperationsProvider>
     </ConsoleRoleProvider>
   );
 }
+
+/** Hrefs no member-console viewer is offered: Sources, AI providers, Running the pod. */
+const OPERATIONS_ONLY = [
+  "/sources",
+  "/intelligence",
+  "/marketplace",
+  "/status",
+  "/safety",
+  "/updates",
+];
 
 /** The `<a>` tags of the markup, by href. */
 function link(html: string, href: string): string | null {
@@ -97,41 +115,81 @@ describe("the side nav's sections", () => {
     expect(requests?.[0]).toContain(">3<");
   });
 
-  it("gives a member their own rows and the pages whose reads are floored, only", () => {
-    const html = draw("member", "/home");
-    expect(link(html, "/my-devices")).not.toBeNull();
-    expect(link(html, "/my-connections")).not.toBeNull();
-    // Each section leads a member to the first page it opens to them (Lanes
-    // C and M); the sections' own pages stay admin pages.
+  it("gives an owner who keeps operations off Your pod, Team, Apps and Devices whole (founder, 15 Dec 2026)", () => {
+    const html = draw("member", "/home", "off");
     for (const href of [
+      "/home",
+      "/review",
       "/workspaces",
       "/projects",
+      "/data",
+      "/engine",
+      "/tools",
+      "/knowhow",
+      "/display",
+      "/members",
+      "/agents",
+      "/permissions",
+      "/applications",
+      "/devices",
+    ]) {
+      expect(link(html, href), href).not.toBeNull();
+    }
+    for (const href of [...OPERATIONS_ONLY, "/my-connections", "/my-devices"]) {
+      expect(link(html, href), href).toBeNull();
+    }
+    for (const key of [
+      "nav.group.pod",
+      "nav.group.team",
+      "nav.group.network",
+    ] as const) {
+      expect(html, key).toContain(en[key]);
+    }
+    expect(html).not.toContain(en["nav.group.running"]);
+  });
+
+  it("gives a plain member the same console, only the doors they may open", () => {
+    const html = draw("member", "/home");
+    for (const href of [
+      "/home",
+      "/review",
+      "/workspaces",
+      "/projects",
+      // Engine and Know-how lead to their first page a member opens.
       "/processes",
       "/tools",
       "/knowhow/skills",
       "/members",
-      "/marketplace",
+      // Their OWN apps and devices.
+      "/my-connections",
+      "/my-devices",
     ]) {
       expect(link(html, href), href).not.toBeNull();
     }
+    // Admin pages and admin hubs are never offered: no dead doors.
     for (const href of [
-      "/status",
-      "/safety",
-      "/updates",
+      ...OPERATIONS_ONLY,
       "/data",
-      "/display",
-      "/devices",
-      "/applications",
-      "/sources",
-      "/intelligence",
       "/engine",
       "/knowhow",
-      "/permissions",
-      "/permissions/roles",
-      "/access",
-      "/approvals",
+      "/display",
       "/agents",
+      "/permissions",
+      "/applications",
+      "/devices",
     ]) {
+      expect(link(html, href), href).toBeNull();
+    }
+    expect(html).toContain(en["nav.group.pod"]);
+    expect(html).not.toContain(en["nav.group.running"]);
+  });
+
+  it("previews, for an owner who runs operations, what a plain member sees", () => {
+    // The member preview shrinks the shown role while the choice is `on`:
+    // it opens what a member opens, never the owner's full sections.
+    const html = draw("member", "/home", "on");
+    expect(link(html, "/my-devices")).not.toBeNull();
+    for (const href of ["/data", "/agents", "/devices"]) {
       expect(link(html, href), href).toBeNull();
     }
   });
@@ -146,11 +204,6 @@ describe("the side nav's sections", () => {
     const html = draw("admin", "/history");
     expect(link(html, "/review")).toContain('aria-current="page"');
     expect(link(html, "/history"), "History has no row").toBeNull();
-  });
-
-  it("marks a member's own Devices row current on their devices page", () => {
-    const html = draw("member", "/my-devices");
-    expect(link(html, "/my-devices")).toContain('aria-current="page"');
   });
 });
 

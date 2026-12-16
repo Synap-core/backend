@@ -15,16 +15,20 @@
  * identity signal, so it could only ever merge on a name — it is skipped rather
  * than imported as an unmatchable duplicate. `url` is null: Google documents no
  * web URL for a People resource, and a place is never guessed.
+ *
+ * The rules live in the `person/contact` shape writer; Google's field paths in
+ * its declared mapping (`google-sync-mappings.ts`).
  */
 
-import {
-  emptySyncGraph,
-  mergeSyncGraph,
-  participantsGraph,
-  personRef,
-  type SyncGraph,
-} from "./sync-graph.js";
+import type { SyncGraph } from "./sync-graph.js";
 import { GOOGLE_PROVIDER } from "./map-gcal-to-graph.js";
+import { writeContactShape } from "./shape-writers.js";
+import { GOOGLE_CONTACT_MAPPING } from "./google-sync-mappings.js";
+import { syncKindMappingSchema, type ContactMapping } from "./sync-mapping.js";
+
+const CONTACT_MAPPING = syncKindMappingSchema.parse(
+  GOOGLE_CONTACT_MAPPING
+) as ContactMapping;
 
 interface Primary {
   metadata?: { primary?: boolean } | null;
@@ -43,57 +47,10 @@ export interface GoogleContactGraph {
   graph: SyncGraph;
 }
 
-function pickPrimary<T extends Primary>(
-  list: T[] | null | undefined
-): T | undefined {
-  const items = list ?? [];
-  return items.find((x) => x?.metadata?.primary) ?? items[0];
-}
-
 export function mapGoogleContactToGraph(
   person: GooglePerson
 ): GoogleContactGraph | null {
-  const resourceName = person.resourceName?.trim();
-  if (!resourceName) return null;
-
-  const email = pickPrimary(person.emailAddresses)?.value?.trim().toLowerCase();
-  const phone = pickPrimary(person.phoneNumbers)?.value?.trim();
-  if (!email && !phone) return null;
-
-  const name = pickPrimary(person.names)?.displayName?.trim();
-  const org = pickPrimary(person.organizations);
-
-  const graph = emptySyncGraph();
-  if (email) {
-    // Person + company/works_at from the shared participant rules first…
-    mergeSyncGraph(
-      graph,
-      participantsGraph([{ email, ...(name ? { name } : {}) }])
-    );
-  }
-  // …then the contact record itself under the same ref, whose provider identity
-  // replaces the derived email identity on merge.
-  mergeSyncGraph(graph, {
-    entities: [
-      {
-        ref: email ? personRef(email) : `contact:${resourceName}`,
-        profileSlug: "person",
-        title: name || email?.split("@")[0] || phone || "Unknown contact",
-        properties: {
-          ...(email ? { email } : {}),
-          ...(phone ? { phone } : {}),
-          ...(org?.title?.trim() ? { jobTitle: org.title.trim() } : {}),
-          googleContactId: resourceName,
-          source: GOOGLE_PROVIDER,
-        },
-        identity: {
-          source: GOOGLE_PROVIDER,
-          externalId: resourceName,
-          url: null,
-        },
-      },
-    ],
-    relations: [],
-  });
-  return { resourceName, graph };
+  const written = writeContactShape(CONTACT_MAPPING, person, GOOGLE_PROVIDER);
+  if (!written) return null;
+  return { resourceName: written.externalId, graph: written.graph };
 }

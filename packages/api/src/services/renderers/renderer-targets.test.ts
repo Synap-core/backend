@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  ATTACHED_LOOK_TARGET_KINDS,
   RENDERER_TARGETS,
   bindingSubjectKindFor,
   bindingSubjectKinds,
@@ -86,7 +87,10 @@ describe("isPerObjectBindingKind", () => {
   it("is exactly the subject kinds per-object targets are named by (every one but a capability's page-set)", () => {
     const targets = Object.entries(RENDERER_TARGETS)
       .filter(
-        ([, d]) => d.subject === "object" && d.store !== "capability_pages"
+        ([, d]) =>
+          d.subject === "object" &&
+          d.store !== "capability_pages" &&
+          d.store !== "attaches"
       )
       .map(([k]) => k)
       .sort();
@@ -107,6 +111,9 @@ describe("isPerObjectBindingKind", () => {
     for (const k of [
       "home",
       "capability",
+      // An entity kind's slug on real pods: the document target is named by
+      // its target, never by this subject kind.
+      "document",
       "profile",
       "task",
       "proposal",
@@ -130,6 +137,19 @@ describe("isPerObjectBindingKind", () => {
     expect(rendererTargetProblem("home", "detail", "workspace")).toBeNull();
     expect(rendererTargetProblem("home", "detail", "user")).toMatch(
       /Its scopes: workspace, pod, project/
+    );
+  });
+
+  it("a document's look is the surface in its own detail slot, shared: no personal look", () => {
+    expect(RENDERER_TARGETS.document.store).toBe("attaches");
+    expect(perObjectTargetOfSubjectKind("document")).toBeNull();
+    expect(ATTACHED_LOOK_TARGET_KINDS).toEqual(["document"]);
+    expect(rendererTargetProblem("document", "detail", "workspace")).toBeNull();
+    expect(rendererTargetProblem("document", "card", "workspace")).toMatch(
+      /Its slots: detail/
+    );
+    expect(rendererTargetProblem("document", "detail", "user")).toMatch(
+      /Its scopes: workspace, pod/
     );
   });
 });

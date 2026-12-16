@@ -141,7 +141,8 @@ import type {
   SlotAnswerValue,
   SlotAsk,
 } from "@synap/playbooks";
-import { projectOwedSlots, type OwedSlot } from "./owed-outputs.js";
+import { isOwedSlot, projectOwedSlots, type OwedSlot } from "./owed-outputs.js";
+import { isFoldedHidden, isParked } from "@synap-core/types/needs-you";
 import { deriveSlotKeys, slotLabelForKey } from "./slot-keys.js";
 import {
   listSessionOutputs,
@@ -883,6 +884,13 @@ export interface ContinuationPacket {
   userMustDecide: {
     owedSlots: PacketSection<PacketSlotItem>;
     pendingProposals: PacketSection<PacketProposalItem>;
+    /**
+     * How many of `owedSlots` have no card now: filed PARKED (A4 check 3,
+     * until their machine fact or their lapse) or FOLDED under an open head
+     * (A5, until it is the head). Absent when none, so such a question is
+     * never invisible to the agent.
+     */
+    parked?: number;
   };
   aiCanDo: PacketSection<PacketSlotItem>;
   blockers: PacketSection<PacketSlotItem>;
@@ -1214,6 +1222,9 @@ function slots(row: SessionRow): ExpectedOutput[] {
       )
     : [];
 }
+
+/** The row's declared slots (`expected_outputs`), objects only: the bundle reads them too. */
+export { slots as sessionSlots };
 
 function section<T>(all: T[]): PacketSection<T> {
   return { status: "ok", total: all.length, items: all.slice(0, PACKET_TOP_N) };
@@ -1978,6 +1989,30 @@ export function workUnitsSection(
     : section(items);
 }
 
+/** The session's check jobs section (`ContinuationPacket.devboxJobs`). */
+export type PacketCheckJobsSection = PacketDevboxJobsSection;
+
+/**
+ * The session's check jobs (session-wide: a job names no output), as the
+ * packet and the review bundle read them. A failed read is `unavailable`,
+ * never "no jobs".
+ */
+export function readSessionCheckJobs(
+  database: typeof db,
+  reader: SessionReader,
+  row: SessionRow
+): Promise<PacketCheckJobsSection> {
+  return readSessionDevboxJobs(database, reader, row)
+    .then((r): PacketCheckJobsSection => ({ status: "ok", ...r }))
+    .catch(
+      unavailable(
+        row.id,
+        "devboxJobs",
+        "This session's devbox jobs could not be read."
+      )
+    );
+}
+
 /**
  * EVERY work unit the session recorded, each PR with its state: the session
  * page's "Show all" of its pull requests and branches. The packet carries the
@@ -1988,10 +2023,21 @@ export function workUnitsSection(
  */
 export async function readAllWorkUnits(
   row: SessionRow,
-  ctx: ProjectContinuationPacketCtx
+  ctx: ProjectContinuationPacketCtx,
+  /** Only the unit of this output key (the review bundle's one output). */
+  only?: { key: string }
 ): Promise<PacketSection<PacketWorkUnitItem>> {
+  const all = workUnitsSection(slots(row), { uncapped: true });
+  const onlyKey = only?.key;
+  const items =
+    onlyKey !== undefined && all.status === "ok"
+      ? all.items.filter((u) => u.key === onlyKey)
+      : null;
+  const units: PacketSection<PacketWorkUnitItem> = items
+    ? { status: "ok", total: items.length, items }
+    : all;
   return withPullRequestStates(
-    workUnitsSection(slots(row), { uncapped: true }),
+    units,
     { userId: ctx.userId, roster: ctx.roster },
     ctx.database ?? db,
     { sessionsCreatedAt: [row.createdAt] }
@@ -2617,7 +2663,7 @@ async function readLastDecision(
   };
 }
 
-function readLastCompletion(
+export function readLastCompletion(
   row: SessionRow
 ): ContinuationPacket["lastCompletion"] {
   const report =
@@ -3302,6 +3348,11 @@ export async function projectContinuationPacket(
     a.owedSince < b.owedSince ? -1 : a.owedSince > b.owedSince ? 1 : 0
   );
   const owedSlots = section(owed.map(owedItem));
+  // Filed parked (A4 check 3): owed, counted, never a card.
+  const parkedCount = all.filter(
+    (o) =>
+      (isParked(o) || isFoldedHidden(o, all as never)) && isOwedSlot(o, all)
+  ).length;
   const blockers = section(
     owed.filter((s) => s.blockedReason !== undefined).map(owedItem)
   );
@@ -3336,15 +3387,7 @@ export async function projectContinuationPacket(
     )
   );
   const notifyReads = Promise.all([
-    readSessionDevboxJobs(database, reader, row)
-      .then((r): PacketDevboxJobsSection => ({ status: "ok", ...r }))
-      .catch(
-        unavailable(
-          row.id,
-          "devboxJobs",
-          "This session's devbox jobs could not be read."
-        )
-      ),
+    readSessionCheckJobs(database, reader, row),
     readSessionMuted(database, ctx.userId, row.id)
       .then((muted): PacketMuted => ({ status: "ok", muted }))
       .catch(
@@ -3763,7 +3806,11 @@ export async function projectContinuationPacket(
       progress: row.progress ?? null,
     },
     project,
-    userMustDecide: { owedSlots, pendingProposals },
+    userMustDecide: {
+      owedSlots,
+      pendingProposals,
+      ...(parkedCount > 0 ? { parked: parkedCount } : {}),
+    },
     aiCanDo,
     blockers,
     externalAgent,

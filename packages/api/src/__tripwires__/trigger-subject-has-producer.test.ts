@@ -21,7 +21,8 @@ import { validateEventPattern } from "@synap-core/types/events/unified";
  * anyone maintains by hand:
  *
  *   1. A PRODUCER exists — an `emitSideEffects()` / `recordDomainMutation()`
- *      call carrying that `subjectType`.
+ *      call, or an owed fact (`oweEvent(tx, …)` / `oweEvents` /
+ *      `oweAndDispatch`), carrying that `subjectType`.
  *   2. That producer passes a WORKSPACE. `side-effects.ts`'s
  *      `automation-trigger-match` reactor matches on
  *      `Boolean(payload.workspaceId) || subjectType === "external_message"`, so
@@ -141,6 +142,14 @@ function scanProducers(): Producer[] {
     const opens: number[] = [];
     const call = /\b(?:emitSideEffects|recordDomainMutation)\s*\(\s*\{/g;
     for (const c of src.matchAll(call)) opens.push(c.index! + c[0].length - 1);
+    // The DURABLE door: an owed fact is fanned out from its outbox row to
+    // every reactor, the matcher included (`events/owed-events.ts`
+    // `skippedReactors`: even a shadow fact reaches the matcher). The fact is
+    // the object after the executor (`oweEvent(tx, {`, `oweEvents(tx, [{`),
+    // or the first argument of the post-commit form (`oweAndDispatch({`).
+    const owe =
+      /\b(?:oweEvents?\s*\(\s*[\w$.]+\s*,\s*\[?\s*|oweAndDispatch\s*\(\s*)\{/g;
+    for (const c of src.matchAll(owe)) opens.push(c.index! + c[0].length - 1);
     const builder =
       /\bfunction\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*:\s*SideEffectPayload\s*\{\s*return\s*\{/g;
     for (const b of src.matchAll(builder)) {
@@ -165,6 +174,10 @@ function scanProducers(): Producer[] {
         }
       }
       const block = src.slice(open, end + 1);
+      // A LOGGED fact (`delivery: "log"`, W-b: `message.sent` /
+      // `message.received`) appends its events row and reaches NO reactor,
+      // the matcher included: it licenses no trigger.
+      if (/\bdelivery\s*:\s*["']log["']/.test(block)) continue;
 
       const st = /subjectType\s*:\s*([^,\n]+)/.exec(block);
       if (!st) continue;
@@ -192,7 +205,7 @@ function scanProducers(): Producer[] {
           : null;
 
       // SHORTHAND `action,` forwarded from a parameter typed as a literal
-      // union — `recordLinkMutation(action: "create" | "delete", …)` emits
+      // union — the link door's `oweLinkFacts(…, action: "create" | …)` emits
       // `link.create` and `link.delete`, and reading it as "no action" pinned
       // `link` as wildcard-only, i.e. told the picker no verb of it can fire.
       // Resolved from the NEAREST preceding `action: "a" | "b"` declaration in
@@ -246,7 +259,10 @@ describe("every offered rule subject can actually fire", () => {
     // process). `user` is still workspace-gated; `entity_facet` is still not a
     // picker subject (pinned below). The window now covers the reactor's comment.
     const src = fs.readFileSync(
-      path.join(REPO, "packages/events/src/side-effects.ts"),
+      path.join(
+        REPO,
+        "packages/events/src/automation-trigger-match-reactor.ts"
+      ),
       "utf8"
     );
     const reactor =
@@ -336,7 +352,7 @@ describe("every offered rule subject can actually fire", () => {
   );
 
   it("resolves a SHORTHAND action forwarded from a literal-union parameter (self-check)", () => {
-    // `recordLinkMutation(action: "create" | "delete", …)` is the live sample:
+    // The link door's `oweLinkFacts(…, action: "create" | …)` is the live sample:
     // if the shorthand resolution regresses, `link` silently rejoins the
     // wildcard-only set below and the picker is told its verbs cannot fire.
     expect(emitted.has("link.create")).toBe(true);

@@ -61,6 +61,8 @@ ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "timezone_chosen_at" timestamp with
 ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "host_user_id" text;
 -- 0395: the OS user an agent runs as on its computer, and its job (the
 -- (person, type, computer, seat, role) unique index lives in 0395).
+-- 0530: the role left that index: one agent per (person, type, computer,
+-- seat), its index in 0530; `agent_role` is the agent's default role.
 ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "host_seat" text;
 ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "agent_role" text;
 -- 0329: agent pause (agent routing W1b).
@@ -987,6 +989,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS "entities_repeat_previous_uq"
   ON "entities" (("system_data" #>> '{repeat,previousId}'))
   WHERE "deleted_at" IS NULL AND ("system_data" #>> '{repeat,previousId}') IS NOT NULL;
 
+-- 0527: a series' items, for the past-due count (at most 2 open per series).
+CREATE INDEX IF NOT EXISTS "entities_repeat_series_idx"
+  ON "entities" (("system_data" #>> '{repeat,seriesId}'))
+  WHERE "deleted_at" IS NULL AND ("system_data" #>> '{repeat,seriesId}') IS NOT NULL;
+
 CREATE INDEX IF NOT EXISTS "entities_document_id_idx"
   ON "entities" ("document_id")
   WHERE "document_id" IS NOT NULL;
@@ -1624,8 +1631,6 @@ ALTER TABLE "channel_connections" ADD COLUMN IF NOT EXISTS "external_username" t
 ALTER TABLE "channel_connections" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 ALTER TABLE "channel_connections" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time zone DEFAULT now();
 
-CREATE INDEX IF NOT EXISTS "channel_connections_channel_user_idx"
-  ON "channel_connections" ("channel", "channel_user_id");
 
 CREATE INDEX IF NOT EXISTS "channel_connections_user_idx"
   ON "channel_connections" ("user_id");
@@ -1651,8 +1656,6 @@ ALTER TABLE "channel_link_tokens" ADD COLUMN IF NOT EXISTS "expires_at" timestam
 ALTER TABLE "channel_link_tokens" ADD COLUMN IF NOT EXISTS "used_at" timestamp with time zone;
 ALTER TABLE "channel_link_tokens" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 
-CREATE INDEX IF NOT EXISTS "channel_link_tokens_token_idx"
-  ON "channel_link_tokens" ("token");
 
 CREATE INDEX IF NOT EXISTS "channel_link_tokens_user_idx"
   ON "channel_link_tokens" ("user_id");
@@ -1803,8 +1806,6 @@ ALTER TABLE "compacted_states" ADD COLUMN IF NOT EXISTS "compaction_model" text;
 ALTER TABLE "compacted_states" ADD COLUMN IF NOT EXISTS "metadata" jsonb;
 ALTER TABLE "compacted_states" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 
-CREATE INDEX IF NOT EXISTS "compacted_states_channel_version_idx"
-  ON "compacted_states" ("channel_id", "version");
 
 -- Add FK from sessions → compacted_states (after both tables exist)
 DO $$ BEGIN
@@ -2507,7 +2508,7 @@ ALTER TABLE "agents" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time z
 
 CREATE INDEX IF NOT EXISTS "agents_created_by_idx" ON "agents" ("created_by");
 CREATE INDEX IF NOT EXISTS "agents_user_id_idx"    ON "agents" ("user_id");
-CREATE INDEX IF NOT EXISTS "agents_active_idx"     ON "agents" ("active");
+CREATE INDEX IF NOT EXISTS "idx_agents_active"      ON "agents" ("active");
 
 -- NOTE: no FK from channels.assigned_agent_id -> agents.id here, deliberately.
 -- This baseline declares `agents.id` as TEXT while src/schema/agents.ts declares
@@ -2577,7 +2578,7 @@ CREATE INDEX IF NOT EXISTS idx_users_agent_template
 -- ─── 33b. agent_templates (0404) ─────────────────────────────────────────────
 -- One row per AI program, installed pod-wide by the catalog kind `agent`.
 -- `tool_profile` + `tool_groups`: 0407. The run fields and `tried_hash` /
--- `tried_at`: 0496. `home`: 0512.
+-- `tried_at`: 0496. `home`: 0512. `official`: 0526.
 
 CREATE TABLE IF NOT EXISTS "agent_templates" (
   "id"           uuid    PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -2587,6 +2588,7 @@ CREATE TABLE IF NOT EXISTS "agent_templates" (
   "aliases"      jsonb   NOT NULL DEFAULT '[]',
   "worker"       boolean NOT NULL DEFAULT false,
   "tried"        boolean NOT NULL DEFAULT false,
+  "official"     boolean,
   "detect"       jsonb,
   "wake"         jsonb,
   "practices"    jsonb   NOT NULL DEFAULT '{"skills":[]}',
@@ -3064,8 +3066,6 @@ ALTER TABLE "provisioning_tokens" ADD COLUMN IF NOT EXISTS "token_hash" text;
 ALTER TABLE "provisioning_tokens" ADD COLUMN IF NOT EXISTS "used_at" timestamp with time zone;
 ALTER TABLE "provisioning_tokens" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 
-CREATE INDEX IF NOT EXISTS "idx_provisioning_tokens_token_hash"
-  ON "provisioning_tokens" ("token_hash");
 
 -- ─── 39. secrets vault tables ────────────────────────────────────────────────
 
@@ -3382,6 +3382,7 @@ CREATE TABLE IF NOT EXISTS "user_preferences" (
   "onboarding_completed"              boolean NOT NULL DEFAULT false,
   "onboarding_step"                   text,
   "home_last_seen_at"                 timestamp with time zone,
+  "orchestrator_agent_id"             text,
   "updated_at"                        timestamp with time zone NOT NULL DEFAULT now()
 );
 -- Ensure all columns exist on pre-existing tables (idempotent guard)
@@ -3396,6 +3397,7 @@ ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "intelligence_service_pr
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "onboarding_completed" boolean DEFAULT false;
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "onboarding_step" text;
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "home_last_seen_at" timestamp with time zone;
+ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "orchestrator_agent_id" text;
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time zone DEFAULT now();
 
 -- ─── 41. user_entity_state ───────────────────────────────────────────────────
@@ -3454,8 +3456,6 @@ ALTER TABLE "admin_invitations" ADD COLUMN IF NOT EXISTS "created_at" timestamp 
 CREATE INDEX IF NOT EXISTS "idx_admin_invitations_email"
   ON "admin_invitations" ("email");
 
-CREATE INDEX IF NOT EXISTS "idx_admin_invitations_token_hash"
-  ON "admin_invitations" ("token_hash");
 
 -- ─── 43. enrichments (entity_enrichments, entity_relationships, reasoning_traces) ──
 
@@ -5652,6 +5652,10 @@ CREATE INDEX IF NOT EXISTS "renderer_pack_choices_bundle_idx"
 -- learned from the control plane. Mirrors 0449.
 ALTER TABLE "renderer_bundles" ADD COLUMN IF NOT EXISTS "content_hash" text;
 
+-- The part of the bundle the pod runs (0524): 'public' for the public part,
+-- NULL for the full bundle. Mirrors 0524.
+ALTER TABLE "renderer_bundles" ADD COLUMN IF NOT EXISTS "part" text;
+
 CREATE TABLE IF NOT EXISTS "renderer_bundle_versions" (
   "slug"         text        NOT NULL,
   "version"      text        NOT NULL,
@@ -7311,3 +7315,63 @@ CREATE INDEX IF NOT EXISTS "event_outbox_emitted_idx"
 
 CREATE INDEX IF NOT EXISTS "event_outbox_parked_idx"
   ON "event_outbox" ("parked_at") WHERE "parked_at" IS NOT NULL;
+
+-- 0528: a pod has exactly one owner. A BEFORE trigger (a partial unique index
+-- cannot see `workspaces.system_slug`; ordinary spaces may have several
+-- owners) refuses a second `owner` row in the `pod-admin` system space.
+-- Ownership moves only through the transfer (demote, then seat). Same body
+-- as migration 0528; it reads `system_slug` through to_jsonb because this
+-- file runs before 0039 adds that column on a fresh pod.
+CREATE OR REPLACE FUNCTION synap_guard_pod_admin_one_owner()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF NEW.role = 'owner' AND EXISTS (
+    SELECT 1 FROM workspaces w
+     WHERE w.id = NEW.workspace_id
+       AND to_jsonb(w) ->> 'system_slug' = 'pod-admin'
+  ) THEN
+    PERFORM pg_advisory_xact_lock(hashtext('synap:pod-admin-one-owner'));
+    IF EXISTS (
+      SELECT 1 FROM workspace_members m
+       WHERE m.workspace_id = NEW.workspace_id
+         AND m.role = 'owner'
+         AND m.id IS DISTINCT FROM NEW.id
+    ) THEN
+      RAISE EXCEPTION
+        'pod-admin: a pod has exactly one owner; move ownership with the transfer, never a second owner row (workspace %)',
+        NEW.workspace_id
+        USING ERRCODE = 'check_violation';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+-- Guarded by to_regclass: the migration tests run slices of this file on a
+-- partial schema with no workspace_members table (as the status-check block
+-- above does).
+DO $$
+BEGIN
+  IF to_regclass('workspace_members') IS NOT NULL THEN
+    DROP TRIGGER IF EXISTS trg_pod_admin_one_owner ON workspace_members;
+    CREATE TRIGGER trg_pod_admin_one_owner
+      BEFORE INSERT OR UPDATE OF role, workspace_id ON workspace_members
+      FOR EACH ROW
+      WHEN (NEW.role = 'owner')
+      EXECUTE FUNCTION synap_guard_pod_admin_one_owner();
+  END IF;
+END $$;
+
+-- 0532: scheduled_job_runs, the run ledger of the scheduled pg-boss jobs (one
+-- row per queue, written by @synap/jobs work-policy.ts). Mirrors
+-- 0532_scheduled_job_runs.sql.
+CREATE TABLE IF NOT EXISTS "scheduled_job_runs" (
+  "queue" text PRIMARY KEY,
+  "last_success_at" timestamptz,
+  "last_failure_at" timestamptz,
+  "consecutive_failures" integer NOT NULL DEFAULT 0,
+  "last_error" text,
+  "updated_at" timestamptz NOT NULL DEFAULT now()
+);

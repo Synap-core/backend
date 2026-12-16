@@ -19,7 +19,13 @@
  *   - `retire_profile` active, non-system kinds older than KIND_MIN_AGE_DAYS with
  *                      zero live entities pod-wide AND a retire preflight that
  *                      passes — a kind it would refuse is counted, never packed,
- *                      so a reviewer never approves a guaranteed refusal.
+ *                      so a reviewer never approves a guaranteed refusal;
+ *   - `retire_agent`   (why `same_place`, 0530) each agent that shares its place
+ *                      with an OLDER agent of the same person and program, while
+ *                      the pod keeps 0395's identity index because of them
+ *                      (`samePlaceCandidates`), measured by the action's own
+ *                      `inspect`. Only those: the idle reasons stay an
+ *                      analysis's to file.
  * Old proposals are NOT packed: an expiry cannot be taken back (FD1).
  *
  * An agent files its own pack of what its analysis found through
@@ -68,6 +74,7 @@ import {
   users,
   ProposalStatus,
   ProfileScope,
+  agentPlaceGroups,
   insertPendingProposal,
   owedSlotWhere,
   transitionProposal,
@@ -506,6 +513,8 @@ export interface GatheredCandidates {
   sessions: CleanupCandidate[];
   asks: CleanupCandidate[];
   automations: CleanupCandidate[];
+  /** Agents sharing a place with an older one (0530, `retire_agent` same_place). */
+  agents: CleanupCandidate[];
   kinds: KindCandidate[];
   /** Found but not packable: no single human owner. */
   unowned: { sharedKinds: number; automations: number };
@@ -737,9 +746,56 @@ export async function gatherCleanupCandidates(
     sessions: byHuman(sessions),
     asks: byHuman(asks),
     automations: byHuman(automationItems),
+    agents: byHuman(await samePlaceCandidates()),
     kinds: byHuman(kinds),
     unowned,
   };
+}
+
+/**
+ * The extra agents of each place that holds several (0530): every agent of a
+ * group but its oldest (the one every finder takes), measured by the
+ * `retire_agent` handler's own `inspect` and kept only when it says
+ * `same_place`. None once the place index holds: no place can hold two.
+ */
+export async function samePlaceCandidates(): Promise<CleanupCandidate[]> {
+  const groups = await agentPlaceGroups(db);
+  if (groups.length === 0) return [];
+  const { getCleanupAction } = await import("./actions/index.js");
+  const handler = getCleanupAction("retire_agent");
+  if (!handler) return [];
+  const out: CleanupCandidate[] = [];
+  for (const g of groups) {
+    for (const extra of g.agents.slice(1)) {
+      const inspection = await handler.inspect({
+        ownerUserId: g.personId,
+        subjectId: extra.id,
+        qualifier: null,
+        params: {} as never,
+      });
+      if (!inspection.ok) continue;
+      const why = inspection.evidence.facts?.find((f) => f.key === "why");
+      if (why?.value !== "same_place") continue;
+      out.push({
+        ownerUserId: g.personId,
+        item: {
+          ref: stableItemRef("retire_agent", extra.id),
+          action: "retire_agent",
+          subject: {
+            kind: CLEANUP_ACTION_SUBJECT_KIND.retire_agent,
+            id: extra.id,
+            name: inspection.subjectName,
+          },
+          evidence: inspection.evidence,
+          reversible: CLEANUP_ACTION_REVERSIBLE.retire_agent,
+          risk: inspection.risk ?? "low",
+          snapshot: inspection.snapshot,
+          origin: "scan",
+        },
+      });
+    }
+  }
+  return out;
 }
 
 /**
@@ -838,7 +894,7 @@ export async function fileCleanupPacks(
 ): Promise<FileCleanupPacksResult> {
   const packRows = await loadPackRows(now);
   const suppressed = suppressedRefs(packRows, now);
-  const { sessions, asks, automations, kinds, unowned } =
+  const { sessions, asks, automations, agents, kinds, unowned } =
     await gatherCleanupCandidates(now);
 
   const suppressedCounts: Record<SuppressionReason, number> = {
@@ -860,7 +916,7 @@ export async function fileCleanupPacks(
 
   // Every candidate that needs no preflight: sessions, asks, automations.
   const readyByOwner = new Map<string, CleanupCandidate[]>();
-  for (const c of [...sessions, ...asks, ...automations]) {
+  for (const c of [...sessions, ...asks, ...automations, ...agents]) {
     if (isFree(c.item.ref)) pushTo(readyByOwner, c.ownerUserId, c);
   }
   const kindsByOwner = new Map<string, KindCandidate[]>();

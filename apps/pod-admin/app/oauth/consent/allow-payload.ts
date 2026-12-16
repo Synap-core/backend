@@ -122,3 +122,20 @@ export function showsErrorScreen(
 ): boolean {
   return step.kind === "error" && !app;
 }
+
+/**
+ * An app a pod admin approved for the whole pod (decision 15a58e96): the
+ * SERVER decides (`podConsentDecision`); when it says `silent` and nothing
+ * else holds the page (a fresh sign-in, a pod credential), the page allows at
+ * once with ONLY `podApproved`: no pairs, no access, so the server gives what
+ * the approval gives in the person's own spaces, re-deciding it, and asks no
+ * proof. null = the person decides here.
+ */
+export function podApprovedAllow<P extends object>(
+  params: P,
+  podConsent: { decision: "silent" | "consent" } | null | undefined,
+  held: boolean
+): (P & { approve: true; podApproved: true }) | null {
+  if (held || podConsent?.decision !== "silent") return null;
+  return { ...params, approve: true, podApproved: true };
+}

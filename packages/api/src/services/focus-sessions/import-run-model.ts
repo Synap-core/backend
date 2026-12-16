@@ -97,6 +97,8 @@ export interface ImportRunProposalRow {
   filesFailed: unknown;
   /** `data.quality.counts.filesNotStructured` (absent on older proposals). */
   filesNotStructured?: unknown;
+  /** `data.quality.counts.filesEmpty`: empty files skipped, named. */
+  filesEmpty?: unknown;
   /** `data.reimport` `files` / `unchanged` / `deletedInPod` (wave 2). */
   reimportFiles: unknown;
   reimportUnchanged: unknown;
@@ -180,6 +182,8 @@ export interface ImportRunCounts {
    * signal): linked to it, not staged again.
    */
   alreadyInPod: number | null;
+  /** Empty files: nothing to import, skipped (named in the run's findings). */
+  emptySkipped: number | null;
   /** The source held more than the pod accounts for: never reached the pod. */
   unaccounted: number | null;
   /** The pod holds more than the newest analyze recorded. */
@@ -602,12 +606,16 @@ export function deriveImportRun(args: {
   const alreadyInPod = analyze
     ? (num(analyze.linkedByName) ?? 0) + (num(analyze.linkedBySignal) ?? 0)
     : null;
+  // An empty file reached the pod and was skipped, named: never "never
+  // reached" (dogfood S2: 4 empty files read "Run the same import again").
+  const emptySkipped = analyze ? num(analyze.filesEmpty) : null;
   const gap =
     source === null
       ? null
       : source -
         staged -
         (alreadyInPod ?? 0) -
+        (emptySkipped ?? 0) -
         (unchanged ?? 0) -
         (reimport?.deletedInPod ?? 0) -
         (needsAHome?.count ?? 0);
@@ -627,6 +635,7 @@ export function deriveImportRun(args: {
       unchanged,
       needsAHome: needsAHome?.count ?? null,
       alreadyInPod,
+      emptySkipped,
       unaccounted: gap === null ? null : Math.max(gap, 0),
       surplus: gap === null ? null : Math.max(-gap, 0),
       structureFailed: analyze ? num(analyze.filesFailed) : null,

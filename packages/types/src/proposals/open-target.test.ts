@@ -153,6 +153,32 @@ describe("what stays on the request page", () => {
     ).toBeNull();
   });
 
+  it("an item pack: its target is the pack's own id, never an object (finding 01d02cdc)", () => {
+    // As `entity/update_pack` is filed: targetType "entity", targetId the
+    // batch id, the items inside the request-shaped envelope.
+    const pack = {
+      ...base,
+      proposalType: "update_pack",
+      targetType: "entity",
+      data: {
+        changeType: "update_pack",
+        targetType: "entity",
+        data: { schema: 1, batchId: DOC, items: [] },
+      },
+    };
+    expect(proposalOpenPath(pack)).toBeNull();
+    expect(proposalOpenPath({ ...pack, status: "approved" })).toBeNull();
+    // Recognised by its payload too, whatever its stored type says.
+    expect(proposalOpenPath({ ...pack, proposalType: "update" })).toBeNull();
+    expect(
+      proposalOpenPath({
+        ...base,
+        proposalType: "cleanup_pack",
+        targetType: "entity",
+      })
+    ).toBeNull();
+  });
+
   it("a failed approval, a withdrawn or an expired request: the request page owns their next step", () => {
     for (const status of [
       "approval_failed",

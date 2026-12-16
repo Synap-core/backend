@@ -27,6 +27,11 @@
  * (`applyAgentCapabilities`). Only the agent's person or a pod admin may
  * approve; patterns that do not parse, or a list past one grant, are refused.
  *
+ * `agent/wear_role` — a computer asked for an agent already working on it to
+ * wear a role too (0530, `services/agent-role-request.ts`). Approval wears
+ * it (`wearDecidedRole`); only the agent's person approves (a pod admin may
+ * reject it, never approve it).
+ *
  * `agent/held_writes` — the writes an agent made past its daily write ceiling
  * on one UTC day, kept on ONE pack by the gate (`fileHeldWrites` in
  * `utils/permission-check.ts`). Approval replays every write the reviewer kept
@@ -52,7 +57,11 @@ import {
   readAgentConnectPayload,
   requestsWithin,
 } from "../../../services/agent-connect.js";
-import { applyAgentCapabilities } from "../../../services/agent-identity-service.js";
+import {
+  applyAgentCapabilities,
+  wearDecidedRole,
+} from "../../../services/agent-identity-service.js";
+import { readAskedAgentRole } from "../../../services/agent-role-request.js";
 import { approveAgentAccessAsk } from "../../../services/agent-access-ask.js";
 import {
   APP_CONNECT_ADD_MODE,
@@ -356,6 +365,94 @@ export function registerAgentExecutors(): void {
           ids: [payload.agentUserId],
           subject: "users",
         },
+      };
+    },
+  });
+
+  // ── agent / wear_role ────────────────────────────────────────────────────
+  // A computer asked for an agent already working on it to wear a role too
+  // (0530: one agent per program per computer). The person's approval is the
+  // decision: the agent wears it (its default when it has none, else one it
+  // can also be), and nothing else changes: no key, no reach.
+  registerProposalExecutor({
+    key: "agent/wear_role",
+    async execute({ proposal, userId, input, deps }) {
+      const data = (proposal.data ?? {}) as Record<string, unknown>;
+      const role = readAskedAgentRole(data);
+      const agentUserId =
+        typeof data.agentUserId === "string"
+          ? data.agentUserId
+          : proposal.targetId;
+      if (!role || !agentUserId)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "This request to give an agent a role cannot be read.",
+        });
+
+      const [alreadyDone] = await db
+        .select({ status: proposals.status })
+        .from(proposals)
+        .where(eq(proposals.id, input.proposalId));
+      if (alreadyDone?.status === ProposalStatus.APPROVED)
+        return { success: true, alreadyApproved: true };
+
+      const [agent] = await db
+        .select({ createdByUserId: users.createdByUserId })
+        .from(users)
+        .where(and(eq(users.id, agentUserId), eq(users.userType, "agent")))
+        .limit(1);
+      if (!agent)
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "This agent no longer exists.",
+        });
+      // Its person's decision only: a pod admin may reject it, never approve
+      // it (a role changes what the agent loads, for its person).
+      if (userId !== agent.createdByUserId)
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Only the person this agent belongs to can give it a role. A pod admin can reject the request.",
+        });
+
+      const worn = await wearDecidedRole({ agentUserId, role: role.slug });
+      if (worn === "not_wearable")
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: `${role.label ?? role.slug} is not a role this agent's person can give: nothing changed.`,
+        });
+
+      await transitionProposal(db, {
+        to: ProposalStatus.APPROVED,
+        set: {
+          reviewedBy: userId,
+          reviewedAt: new Date(),
+          updatedAt: new Date(),
+        },
+        where: eq(proposals.id, input.proposalId),
+      });
+      reportApproved(deps, proposal, input.proposalId);
+      deps.emitProposalReviewed(
+        input.proposalId,
+        proposal.workspaceId,
+        "approved",
+        userId
+      );
+      return {
+        success: true,
+        primaryId: agentUserId,
+        effect:
+          worn === "already"
+            ? {
+                applied: "none" as const,
+                reason: `It already was ${role.label ?? role.slug}.`,
+              }
+            : {
+                applied: "verified" as const,
+                rows: 1,
+                ids: [agentUserId],
+                subject: "agent roles",
+              },
       };
     },
   });

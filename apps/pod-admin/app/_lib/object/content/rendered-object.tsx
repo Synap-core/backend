@@ -94,6 +94,7 @@ import {
 import { rendererSwitchT } from "./renderer-switch-copy";
 import { framePackOf } from "./use-object-renderer";
 import { roomTargetFor, type FrameRoomTarget } from "./use-frame-room";
+import { turnTargetFor, type FrameTurnTarget } from "./use-frame-turn";
 import type { FrameAnchor } from "./use-frame-context";
 
 export { RendererSkeleton };
@@ -195,6 +196,7 @@ export function ModuleCell({
   notDrawn,
   failedContent,
   room,
+  turn,
   acts,
   proposed,
   review,
@@ -232,6 +234,8 @@ export function ModuleCell({
   failedContent?: ReactNode;
   /** The page's live room, when the cell declares one (`roomTargetFor`). */
   room?: FrameRoomTarget | null;
+  /** The page's channel, when the cell may send in it (`turnTargetFor`). */
+  turn?: FrameTurnTarget | null;
   /** The frame may send a block's action: its installed cell declares `act` (`cellMayAct`). */
   acts?: boolean;
   /** A proposed state, for a cell that declared it (`CellByKey` checks). */
@@ -313,6 +317,7 @@ export function ModuleCell({
           notDrawn={notDrawn}
           failedContent={failedContent}
           room={room}
+          turn={turn}
           acts={acts}
           proposed={proposed}
           review={review}
@@ -352,6 +357,7 @@ export function CellByKey({
   subject = "cell",
   cover,
   roomDocumentId,
+  roomChannelId,
   proposed,
   basicDoor,
   fit = false,
@@ -359,6 +365,7 @@ export function CellByKey({
   sayTooLarge = false,
   bundleSlug,
   failedContent = fallback,
+  review,
 }: {
   cellKey: string;
   /** The installed pack that owns the cell (`packOfCell`); absent: the default pack. */
@@ -384,6 +391,12 @@ export function CellByKey({
    */
   roomDocumentId?: string | null;
   /**
+   * The channel the PAGE shows (its route): where the cell's messages are
+   * sent, as the person, when it declares `chat.send` (`turnTargetFor`).
+   * Never taken from the frame.
+   */
+  roomChannelId?: string | null;
+  /**
    * The object as a pending request would leave it: the cell runs with it
    * only when it declared the `proposed` input; otherwise `fallback` is drawn
    * and the cell never runs (it would draw the request as the real object).
@@ -406,6 +419,13 @@ export function CellByKey({
   sayTooLarge?: boolean;
   /** Under a failed draw (default: `fallback`); null: the failure alone. */
   failedContent?: ReactNode;
+  /**
+   * Draw it in REVIEW MODE (`review-mode.ts`): the review sandbox, no write,
+   * no link, and NO live room, channel or action, whatever the cell declares
+   * (a look previewed in a picker: the page's own editor stays the one that
+   * edits). Absent: the cell runs as installed.
+   */
+  review?: CellFrameReview | null;
 }) {
   // The pod's cell, or a local pack's (`local:<slug>:<key>`): the seam.
   const query = useCellDefinition(cellKey);
@@ -419,9 +439,17 @@ export function CellByKey({
   // A local cell with writes on joins the room under its OWN key, never the
   // installed cell's (`roomCellKey`); with writes off it declares none.
   const roomKey = roomCellKey(cellKey);
+  // In review the cell joins no room and sends nothing.
   const room = useMemo(
-    () => roomTargetFor(query.data, roomKey, roomDocumentId),
-    [query.data, roomKey, roomDocumentId]
+    () => (review ? null : roomTargetFor(query.data, roomKey, roomDocumentId)),
+    [query.data, roomKey, roomDocumentId, review]
+  );
+  const turn = useMemo(
+    () =>
+      review
+        ? null
+        : turnTargetFor(query.data, roomKey, roomChannelId, !!query.local),
+    [query.data, roomKey, roomChannelId, query.local, review]
   );
   if (query.error) {
     const code = query.error.data?.code;
@@ -492,6 +520,7 @@ export function CellByKey({
           anchor={moduleFrameAnchor(identity)}
           refusedAction={basicDoor}
           fit={fit}
+          {...(review ? { review } : {})}
         />
         {footer && <div className="flex justify-end">{footer}</div>}
       </div>
@@ -515,12 +544,15 @@ export function CellByKey({
         door={basicDoor}
         // A proposed state joins no live room: it is read-only.
         room={proposed ? null : room}
+        // A proposed state sends nothing.
+        turn={proposed ? null : turn}
         // A block's action only from a cell whose installed row declares it
         // (only a bundle from Synap may); a proposed state never acts.
         // A local pack's cell never acts: its code is not the pod's verified
         // bundle (`cellMayAct` trusts the INSTALLED row).
-        acts={!proposed && !query.local && cellMayAct(query.data)}
+        acts={!review && !proposed && !query.local && cellMayAct(query.data)}
         proposed={proposed ?? null}
+        review={review ?? null}
         initialHeight={initialHeight}
         local={query.local}
         {...(bundleSlug ? { bundleSlug } : {})}

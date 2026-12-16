@@ -95,6 +95,8 @@ import {
   stagesRevision,
 } from "../../../services/playbooks/stage-edits.js";
 import { compactPlaybookMatches } from "./match-playbooks-compact.js";
+import { fitCursorPage } from "./fit-reply.js";
+import { encodeDefinitionCursor } from "../../../utils/keyset-cursor.js";
 import type { SurfaceSpec } from "@synap-core/types/surfaces";
 import type { ProposalRevisionPatch } from "../../../services/proposals/proposals-service.js";
 import type {
@@ -154,7 +156,10 @@ function refusalOf(
 async function promoteOntoAttachment(
   ctx: McpToolContext,
   input: {
-    anchor: { kind: "playbook" | "workspace" | "project"; id: string };
+    anchor: {
+      kind: "playbook" | "workspace" | "project" | "document";
+      id: string;
+    };
     target: { kind: string; id: string };
     slot: string;
     cellKey: string | null;
@@ -345,6 +350,8 @@ export async function launchPlaybook(
     trackId: trimmed(args.trackId),
     trackStage: trimmed(args.trackStage),
     handToAgentId: trimmed(args.handToAgentId),
+    // Checked by `playbooks.run` (`hand-role.ts`), never dropped.
+    role: trimmed(args.role),
     // Validated by `playbooks.run` (`playbookRunnerSchema`), never dropped.
     ...(args.runner !== undefined ? { runner: args.runner } : {}),
     ...(args.stageRunners !== undefined
@@ -553,6 +560,21 @@ export const buildHandlers = {
       return promoteOntoAttachment(ctx, {
         anchor: { kind: "playbook", id: target.id },
         target: { kind: "playbook", id: target.id },
+        slot,
+        cellKey: clear ? null : cellKey!,
+        props,
+        workspaceId,
+        reasoning,
+      });
+    }
+    // ONE document's look (Look picker slice 3, `RENDERER_TARGETS.document`,
+    // store `attaches`): the same alias, the cell attached in the document's
+    // `detail` slot (made in the document's space unless `workspaceId` names
+    // another), the slot's earlier look taken off.
+    if (target.kind === "document") {
+      return promoteOntoAttachment(ctx, {
+        anchor: { kind: "document", id: target.id },
+        target: { kind: "document", id: target.id },
         slot,
         cellKey: clear ? null : cellKey!,
         props,
@@ -917,14 +939,37 @@ export const buildHandlers = {
     });
     // DEFAULT = the digest (founder's rule: a list returns what picks one; the
     // full object comes from a get). detail:'full' keeps the complete rows.
-    if (args.detail === "full") return ok({ ...result, playbooks: rows });
-    return ok({
-      ...result,
-      playbooks: rows.map((p) =>
-        toPlaybookDigest(p as unknown as Record<string, unknown>)
-      ),
-      note: PLAYBOOKS_DIGEST_NOTE,
-    });
+    // A page the reply cap would trim is fitted HERE, so `nextCursor` resumes
+    // at the first row left out, never after the page's last row (report
+    // 93d28c99): the cap alone would keep the door's cursor and skip rows.
+    const cursorAfter = (row: unknown) => {
+      const r = row as { createdAt: Date | string; id: string };
+      return encodeDefinitionCursor({ at: new Date(r.createdAt), id: r.id });
+    };
+    if (args.detail === "full") {
+      return ok(
+        fitCursorPage(
+          { ...result, playbooks: rows },
+          "playbooks",
+          rows,
+          cursorAfter
+        )
+      );
+    }
+    return ok(
+      fitCursorPage(
+        {
+          ...result,
+          playbooks: rows.map((p) =>
+            toPlaybookDigest(p as unknown as Record<string, unknown>)
+          ),
+          note: PLAYBOOKS_DIGEST_NOTE,
+        },
+        "playbooks",
+        rows,
+        cursorAfter
+      )
+    );
   },
   synap_match_playbooks: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;

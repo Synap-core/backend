@@ -17,7 +17,10 @@
  * `POST /proposals` passes no gate, so it runs rung 0 itself on an allowlist
  * (`fenced-proposal.ts`, 2026-10-28). A person's app token (`app_person`)
  * is refused every route still in that baseline (`appPersonWriteAllowed`,
- * plan a640c5bb A1 step 1, 18 Nov 2026). On the Bearer tRPC door (S7,
+ * plan a640c5bb A1 step 1, 18 Nov 2026). A DESTRUCTIVE write (a hard purge
+ * of a space or a project) is refused to every credential that is not the
+ * person's own (`destructiveDoorAllowed`, finding c26c9a96, 15 Dec 2026),
+ * whatever its grant. On the Bearer tRPC door (S7,
  * 2026-10-20) a mutation passes only when `TRPC_KEY_MUTATION_DOORS` says the
  * gate really bounds it; every other one needs an unbounded `*` key.
  *
@@ -1234,6 +1237,12 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // space holds, so it is a PERSON door: the app asks for `agent.read` and the
   // person ticks it. `agent` is the subject `agent_configs` reads under.
   [/^\/agent-users\/?$/, PERSON("agent")],
+  // The same roster with roles and the designated orchestrator (0534),
+  // lean by default (`rest/agents.ts`, `readAgentsForHandoff`): what an
+  // orchestrator (the intelligence service, an agent) reads to choose who
+  // takes work. The person's own roster, which no space holds: the same
+  // PERSON door on `agent`, as GET /agent-users and the run-choice read.
+  [/^\/agents\/roster\/?$/, PERSON("agent")],
   // The personalities Synap AI can wear on a chat turn (0471, design
   // 880e6ec7): the pod-wide ones and the person's own (registry rule on
   // `personalities`). The person's roster, which no space holds: a PERSON door
@@ -1340,6 +1349,10 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   [route("/runs/:id"), NARROWED("playbook", RUN_DETAIL_SUBJECTS)],
   // The row + its `session_evaluations` (subject `session`, grant-read.ts).
   [route("/focus-sessions/:id/evaluations"), READS("session")],
+  // The review bundle of one output (`readSessionReviewBundle`): a subset of
+  // the packet (outcomes and their records, the proposals that claim the
+  // output, the room, runners, PR and devbox facts), so the packet's floor.
+  [route("/focus-sessions/:id/review"), READS(...SESSION_PACKET_SUBJECTS)],
   // `listSessionAnswers`: the row (sessionReadableWhere) + the room's messages.
   [route("/focus-sessions/:id/answers"), READS("session", "channel")],
   // `waitForSessionAnswers` / `listSessionChanges`: answers + room messages +
@@ -1941,6 +1954,103 @@ export const GRANT_OWNER_WIDE_UNSUPPORTED =
   "This door acts on everything you own (it cannot be limited to a space, project or kind), so it needs a key with unrestricted full access ('*' with no space, project or object limit).";
 
 /**
+ * DESTRUCTIVE writes (finding c26c9a96, 15 Dec 2026): an irreversible teardown
+ * of a person's data, with no proposal, no undo and no grant read.
+ *
+ *  - `POST /workspaces/:workspaceId/purge`: hard-deletes every row of a space,
+ *    then the space (`purgeWorkspaceData`).
+ *  - `POST /projects/:id/purge`: hard-deletes a project with the pod-wide
+ *    records filed only into it.
+ *
+ * Each is an explicit, confirm-gated owner act, and its owner check passes
+ * for ANY credential that acts as the person: an agent's key (remapped to its
+ * owner), a person's app sign-in (`app_person`), a service or system key, an
+ * integration key pasted into another app. So the fence, not each handler,
+ * decides who may call one: the person's own hands only
+ * (`isPersonOwnCredential`), and for a key an unbounded full-access grant (a
+ * key pinned to one space must not tear down another). `rejectAgentPurger`
+ * (rest/_shared.ts) asks the same `isPersonOwnCredential` again inside the
+ * handlers, as a second line.
+ *
+ * The set is DERIVED, not trusted: `grant-door-classification.tripwire.test.ts`
+ * scans every served write for a teardown (a `purge` path segment, a purge
+ * helper, a hard delete of entities, workspaces, projects or documents in the
+ * handler) and fails on one this list does not name. Non-GET only.
+ */
+export const GRANT_DESTRUCTIVE_REST_WRITES: readonly RegExp[] = [
+  /^\/workspaces\/[^/]+\/purge\/?$/,
+  /^\/projects\/[^/]+\/purge\/?$/,
+];
+
+/** The 403 message for a request `destructiveDoorAllowed` refused. */
+export const DESTRUCTIVE_DOOR_REFUSED =
+  "Purging needs a human session or a personal access token (--api-key <PAT>) with unrestricted access ('*' with no space, project or object limit). An agent's, an app's, a service's or an integration's key never purges. Nothing was purged.";
+
+/** The `code` of that 403 (the handlers' own refusal carries the same). */
+export const DESTRUCTIVE_DOOR_REFUSED_CODE = "AGENT_CANNOT_PURGE";
+
+/**
+ * The integration hub id of the person's own CLI key
+ * (`integrationHubId("cli")`, services/hub-integration-registration.ts): the
+ * one `hub_inbound` integration key that is the person's own terminal
+ * (`isNonCliIntegrationKey` refuses every other one review).
+ */
+export const CLI_INTEGRATION_HUB_ID = "integration:cli";
+
+/** Who is calling, as the Hub auth door resolved it. */
+export interface HubDoorCaller {
+  /** `api_keys.key_type`; absent for a signed-in session or a device. */
+  keyType?: string | null;
+  /** `api_keys.hub_id` (`integration:<kind>` for an integration's key). */
+  keyHubId?: string | null;
+  /** Who HOLDS the key (`resolveKeyIdentity().principal.kind`). */
+  principalKind?: string | null;
+  /** Set when an agent performs the request. */
+  agentUserId?: string | null;
+  /** Set when the key acts for an external end-user (sub-token remap). */
+  externalUserId?: string | null;
+}
+
+/**
+ * Is this the person at their own controls? A signed-in session or device
+ * (no key, no agent), or a key the person holds for their own hands: a
+ * personal access token (`user_pat`) or their own CLI's integration key, held
+ * by a human, with no agent acting and no external end-user. Allow-list, so a
+ * new key type is refused until someone decides it: an agent's, a
+ * computer's or an app's key (an agent holder), a person's app sign-in
+ * (`app_person`), the Intelligence Service (`is_internal`, stored key or a
+ * turn's delegation), a `service` or `system` key, a `hub_inbound` key minted
+ * for an external service or another integration.
+ */
+export function isPersonOwnCredential(caller: HubDoorCaller): boolean {
+  if (caller.agentUserId || caller.externalUserId) return false;
+  if (!caller.keyType) return true; // a signed-in session or a device
+  if (caller.principalKind !== "human") return false;
+  return (
+    caller.keyType === "user_pat" ||
+    (caller.keyType === "hub_inbound" &&
+      caller.keyHubId === CLI_INTEGRATION_HUB_ID)
+  );
+}
+
+/**
+ * Hub REST: may this caller use `method path`? `true` for every route that is
+ * not destructive. A destructive one needs the person's own credential and,
+ * for a key, an unbounded full-access grant. Asked for EVERY credential the
+ * auth door resolves (API key, IS delegation); a session or a device passes.
+ */
+export function destructiveDoorAllowed(
+  method: string,
+  path: string,
+  caller: HubDoorCaller & { grant?: KeyGrant | null }
+): boolean {
+  if (hubRouteClass(method, path) !== "destructive") return true;
+  if (!isPersonOwnCredential(caller)) return false;
+  if (!caller.keyType) return true;
+  return Boolean(caller.grant) && isUnboundedFullAccess(caller.grant!);
+}
+
+/**
  * Every scope is `*` and none is narrowed to a workspace, project or object.
  * Since S1 this IS `isFullAccessGrant` (the one predicate); the name stays for
  * the owner-wide doors that read as "unbounded".
@@ -1959,8 +2069,11 @@ export function isUnboundedFullAccess(grant: KeyGrant): boolean {
  *    door's `assertCanWrite` / `canWrite`, `checkPermissionOrPropose`).
  *  - `owner-wide`: acts for the whole owner, no grant can narrow it
  *    (`GRANT_OWNER_WIDE_REST_DOORS`, `GRANT_OWNER_WIDE_REST_WRITES`).
+ *  - `destructive`: an irreversible teardown of a person's data; only the
+ *    person's own credential (`GRANT_DESTRUCTIVE_REST_WRITES`,
+ *    `destructiveDoorAllowed`).
  */
-export type HubRouteClass = "read" | "write" | "owner-wide";
+export type HubRouteClass = "read" | "write" | "owner-wide" | "destructive";
 
 /**
  * The class of `method path` (path relative to /api/hub), from the fence's
@@ -1969,6 +2082,8 @@ export type HubRouteClass = "read" | "write" | "owner-wide";
 export function hubRouteClass(method: string, path: string): HubRouteClass {
   const m = method.toUpperCase();
   const isRead = m === "GET" || m === "HEAD";
+  if (!isRead && GRANT_DESTRUCTIVE_REST_WRITES.some((r) => r.test(path)))
+    return "destructive";
   if (
     GRANT_OWNER_WIDE_REST_DOORS.some((r) => r.test(path)) ||
     (!isRead && GRANT_OWNER_WIDE_REST_WRITES.some((r) => r.test(path)))

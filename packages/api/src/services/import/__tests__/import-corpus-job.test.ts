@@ -136,6 +136,48 @@ describe("runImportCorpusJob — the run session hears about the run", () => {
     );
   });
 
+  it("a re-run deduplicated onto ANOTHER run's proposal closes, naming that run", async () => {
+    const closeRun = vi.fn(async () => {});
+    await runImportCorpusJob(
+      payload(),
+      { jobId: JOB },
+      {
+        notice: vi.fn(async () => {}),
+        closeRun,
+        proposalSession: async () => "earlier-run",
+        analyze: async () => ({
+          proposalId: "prop-1",
+          deduplicated: true,
+          sessionId: SESSION,
+        }),
+      }
+    );
+    expect(closeRun).toHaveBeenCalledWith(
+      SESSION,
+      expect.any(String),
+      expect.stringContaining("already waits for review in run earlier-run")
+    );
+  });
+
+  it("a re-run that lands on its OWN run's proposal keeps that run open", async () => {
+    const closeRun = vi.fn(async () => {});
+    await runImportCorpusJob(
+      payload(),
+      { jobId: JOB },
+      {
+        notice: vi.fn(async () => {}),
+        closeRun,
+        proposalSession: async () => SESSION,
+        analyze: async () => ({
+          proposalId: "prop-1",
+          deduplicated: true,
+          sessionId: SESSION,
+        }),
+      }
+    );
+    expect(closeRun).not.toHaveBeenCalled();
+  });
+
   it("a job queued without a session posts its finish in the session analyzeLarge resolved", async () => {
     const notice = vi.fn(
       async (_sessionId: string | null, _content: string, _key: string) => {}

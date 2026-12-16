@@ -767,6 +767,10 @@ A project sometimes clearly needs something it lacks. Tell the two apart first:
 
 Say it **once, at the end, in one line**. **Offer, don't auto-build.** One nudge per response, only when the gap is real — never a checklist of everything the project "could" have. **If the user has already declined it (this session or before), drop it — don't re-offer.**
 
+## Time: what happened, and when (`synap_get_timeline`)
+
+With a range it reads THE happened door (`events.window`): `from` + `to` (an ISO instant, or a day `YYYY-MM-DD` read in the person's time zone; a day given as `to` counts whole; `to` defaults to now) or a `preset`: `today`, `yesterday`, `last-7-days`, `this-week`, `this-month`, `last-30-days`, `on-this-day` (the same calendar day in each of the last 11 months and 5 years, a few rows per day, empty days left out). Narrow it with `workspaceId` (a space), `projectId` (a project: the records filed into it and its sessions, read when you ask, so a record filed later brings its past), `sessionId`, `types` (exact event types, e.g. `entity.update.completed`) or `subjectIds` (things; `subjectTypes` defaults to entity and document). How wide a range may be scales with how narrow it is: a space or the pod reads the shortest span, one session or named types a longer one, a few named things the longest. A range too wide is refused with the limit and what to narrow: ask consecutive ranges (the `to` of one is the `from` of the next) or name fewer things. Each item is lean: `id`, `at`, `type`, `subject` (with its name when you may read it), `actor`; `truncated: true` means more happened in the range: pass `nextCursor` back as `cursor`. A project with more records or sessions than one read names answers `truncated: "scope"`: narrow it with `types` or `subjectIds`. Without a range, name exactly one of `goalId` (its step moves, checks, sessions, decisions, status moves), `sessionId` (its start, status moves with their `hold`, its PRs' and devbox jobs' facts, decisions and asks, its chain: `stage_moved`, `child_started`, `runner_seen`, `room_post`, one line: open the room at `refs.messageId`) or `pr` (`owner/name#n` or its url: its PR facts and CI runs). Each event has `at` (when it happened), `recordedAt` only when it was recorded a second or more later, `actor` and `refs` (sessionId, proposalId, url, messageId, channelId, runnerId).
+
 ---
 
 ## Synap-first operating mode
@@ -1361,6 +1365,12 @@ approve all), never a list of single links.** Every write that comes back
 pending in the same session: one pod admin page holding all of them (this one
 included, at most 50; `reviewSetPartial` says when more are pending). With one
 pending proposal there is no set: hand over its `reviewUrl`.
+
+**A request nobody decides ends after 14 days untouched** (a revision restarts
+the clock; a gate, or a request a job waits on, never ends): its `fate.endsAt`
+says when, and your session's room says when it ended, so file it again if you
+still need it. You may reject another agent's pending request only when that
+agent has been inactive for 14 days; a person decides every other one.
 
 For several entities, creation-time roles/facets, or relations that need one
 review, send the whole graph through the capture door (`synap_capture` with
@@ -2905,6 +2915,7 @@ Work `degraded` sections, then `attention`; inside a section, the metrics whose 
 | `work.filed_into_goal`         | the share of work filed into a goal (`neutral`)                                      | context only                                                               |
 | `work.link_use`                | links made in 7 days (`neutral`)                                                     | context; `add_link` only for a link you can show is real                   |
 | `work.holds_without_wait`      | paused things no Wait can resume (`attention` above 0)                               | a "You do this": report the sample; hold-resume stays on until it is 0     |
+| `work.asks_per_day`            | questions agents put to the person a day, over 7 days (`attention` at 20 a day)      | context; name the agent that asks most (`topAgent`) in your report         |
 | `reactions.rule_outcomes`      | the share of reaction attempts that failed                                           | look at the failures; usually a "You do this"                              |
 | `reactions.dead_rules`         | reactions switched on that did nothing in 30 days (`neutral`)                        | context: a quiet reaction may have had nothing to react to                 |
 | `reactions.chain_depth`        | reaction chains stopped for going too deep                                           | a "You do this": the person decides which link stops chaining              |
@@ -3547,11 +3558,14 @@ The person says "start this on my devbox", "have my Mac's Claude Code do it", "g
 
 **1. Find it — `synap_list_agents`.** One read: `computers[]` (the person's own) and `agents[]`, each with `computer`, `canTakeYourWork` (else `whyNot`), `live` (a runner serves it now), `paused`, `lastSeenAt`, and `handOff`: what YOUR hand-off would do right now (`direct`, `asks_you`, `blocked` + `handOffReason`). Ready agents come first.
 
+- **Roles: pick the agent whose role fits the piece.** Each agent carries `roles`: its `default` role (null = General, the engine's own agent) and what it can `also` be (reviewer, researcher, editor…). Name the role the piece needs when you hand it. One agent wears `orchestrator: true`: it orchestrates the person's work (the top-level `orchestrator` says who; `synapAi: true` = Synap AI, the default). Only the person changes it.
+- **Many agents? Ask `detail: 'lean'`.** The same rows with only what choosing needs: each row's `role` slug and `also`, their words once in `roles` beside the rows; a field that would only say no or not measured (`live`, `nobodyRuns`, `paused`) is left out. A page of 50 fits one reply.
+- **`devices[]`** (full read only): the person's devices with kind, status and resources; a computer's `principalUserId` is its `computers[]` `agentUserId`. `null` with `devicesError` when the key's grant does not read devices or the read failed: say so, never "no devices".
 - **Match the person's words against computer names first** ("my devbox" → the computer named `devbox`, any case), **then agent names and types** ("Codex", "claude-code"). Take the agents on that computer that can take the work.
 - **Two or more fit → ask the person** which one, by name ("Claude Code on devbox, or Codex on devbox?"). Never pick for them.
 - **None fits → say so.** "I see no agent on a computer called devbox" plus what you do see. Never hand it to a different machine silently.
 - **`paused: true` → say it is paused** and that a person must resume it (Settings › Agents). Do not hand it off.
-- **Is a runner serving it? Read `servedAt` and `nobodyRuns`.** `nobodyRuns: false` (a recent `servedAt`): a runner serves it now. `nobodyRuns: true`: nothing on that computer runs it now; say so ("the agent on your Mac has not run since <servedAt>") and hand off only if the person wants the run to wait. `nobodyRuns: null`: the pod cannot tell (no runner ever stamped, or an old CLI); say "I cannot tell whether anything runs it; last seen <lastSeenAt>". `live` is `nobodyRuns: false`: a used key is not a runner.
+- **Is a runner serving it? Read `servedAt` and `nobodyRuns`.** `nobodyRuns: false` (a recent `servedAt`): a runner serves it now. `nobodyRuns: true`: nothing on that computer runs it now; say so ("the agent on your Mac has not run since <servedAt>") and hand off only if the person wants the run to wait. `nobodyRuns: null`: the pod cannot tell (no runner ever stamped, or an old CLI); say "I cannot tell whether anything runs it; last seen <lastSeenAt>". A lean row leaves `nobodyRuns` out when it is null and carries no `lastSeenAt` or `servedAt`: read them with `detail: "full"` (the default). `live` is `nobodyRuns: false`: a used key is not a runner.
 - **No runner online → recommend waiting, never a second path.** The run waits `queued` for its named holder; if nobody claims it in time it turns `blocked` and the person is asked who runs it instead. A handed session nobody runs reaches the person by itself ("Agent not running" in what needs them): at once when the agent cannot be woken, else after a few minutes. Do not do the same job another way; if the computer must be awake, that is the person's step.
 - **`canTakeYourWork: false`** — `whyNot` says why: `not_owned` (another person's agent: it would never see this work), `wrong_reach` (the pod's own agent: it answers in rooms, it never picks work up), `paused`.
 
@@ -3612,6 +3626,8 @@ An `ask` is HOW the person answers a human-owned slot or a question: one tap ins
 Where asks go: a `:::synap-ask` block in a document (`synap_create_document` with no `attachTo`, or `synap_update_document`: that door files the question; the reader draws it; an unsent one is explained, and every other door refuses it), an `owner:'human'` slot on `start_session` / `update_session` (and on playbook stages), `synap_ask_person` for one question, `synap_post_message` with kind `question` + `slotLabel`. How answers come back and how to wait: `system/synap/focus-sessions`.
 
 **Blockers** (a slot that holds a THING up, e.g. a lead that cannot move to Contacted). Three optional fields on the same outcome: `blocks: {entityId?, to?}`, the thing (default: the session's subject) and the status it cannot reach yet (a status key; default: its next status). The thing stays in its column, marked blocked; it never moves to a "blocked" status. `blockerKey`, the blocker's short snake_case name (`not_connected`, `^[a-z][a-z0-9_]{0,63}$`) so repeats can be counted. `clearedBy`, what clears it, exactly ONE of `{answer: true}` (the person's answer), `{intent: "request_connection"}`, `{playbookId: "<uuid>"}`, `{capability: "<id>"}`. A person's owed slot already blocks the session's subject; an agent's slot blocks only when it declares `blocks`. When the person answers, a blocker their answer clears goes; one cleared by an intent, playbook or capability stays until that run delivers.
+
+**Its subject (`subjectKey`).** Optional, on the outcome or on `synap_ask_person`: `'<namespace>:<what>'`, no spaces (`pr:synap-core/backend#1694`, `pricing:eu-launch`). Name the THING the question is about. A ROUTINE question the person already answered in the last 30 days, under the same key, with the same question and the same options, is not asked again: the room says so, with their earlier answer. Leave it out when unsure; none is derived from `ref`.
 
 **A key a capability install needs** is not an ask: install it without the key (`market.install`, never the key in `params`). Its install proposal asks the person for the key on the proposal, with the manifest's `obtain` steps, and keeps it in the vault.
 

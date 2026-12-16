@@ -23,6 +23,7 @@
  */
 
 import { isUuid } from "../property-render/structured-value.js";
+import type { CellBridgeErrorCode } from "./error-codes.js";
 import { CELL_BRIDGE_WRITE_REFUSED } from "./protocol.js";
 
 /**
@@ -193,6 +194,11 @@ export type CellBridgeMutateResult = {
   data?: unknown;
   proposalId?: string;
   error?: string;
+  /**
+   * A denial the door TYPED (`error-codes.ts`, frame contract 36): carried
+   * to the frame beside `error`. Absent: any other failure.
+   */
+  code?: CellBridgeErrorCode;
 };
 
 /** `properties`: at most this many keys. */

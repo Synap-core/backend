@@ -649,6 +649,10 @@ export class ViewFilterCompiler {
           sql: negateIncludingMissing(sql`${text} ILIKE ${`%${value}%`}`),
           usesIndex: false,
         };
+      // A prefix, matched as written (case-sensitive, wildcards escaped): a
+      // folder path is `Projects/WineSafe/`, never `projects%`.
+      case "starts_with":
+        return { sql: startsWith(text, value), usesIndex: false };
       // "Empty" = absent, JSON null, "" or []: what a reader means by a
       // blank field (a cleared text input stores "", a cleared multi-select
       // stores []). The indexed path has no is_empty of its own — every
@@ -768,6 +772,8 @@ function compileColumnCondition(
       return sql`${column} <= ${value}`;
     case "not_contains":
       return negateIncludingMissing(sql`${column} ILIKE ${`%${value}%`}`);
+    case "starts_with":
+      return startsWith(column, value);
     case "not_in":
       if (Array.isArray(value)) {
         return value.length === 0
@@ -780,6 +786,16 @@ function compileColumnCondition(
         `Unsupported filter operator "${operator}" on field "${field}"`
       );
   }
+}
+
+/**
+ * `starts_with`: the value as a LITERAL prefix. `%`, `_` and `\` in it are
+ * escaped, so a folder named `Z_Ressources` matches only itself. Case-
+ * sensitive (LIKE): a path is spelled one way.
+ */
+function startsWith(text: SQL | any, value: unknown): SQL {
+  const prefix = String(value ?? "").replace(/[\\%_]/g, (c) => `\\${c}`);
+  return sql`(${text} LIKE ${`${prefix}%`} ESCAPE '\\')`;
 }
 
 const RANGE_SQL_OPERATORS: Record<string, string> = {

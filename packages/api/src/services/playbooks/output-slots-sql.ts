@@ -6,9 +6,10 @@
  * stages' other fields. Pass it as `stages` beside the row's own
  * `expected_outputs`.
  *
- * Read by the Home's "made" read (`services/lifecycle/homes.ts`) and the space
+ * Read by the Home's "made" read (`services/lifecycle/homes.ts`), the space
  * health check `produced-vs-declared`
- * (`services/space-contract/space-health-sources.ts`).
+ * (`services/space-contract/space-health-sources.ts`) and the space-relevance
+ * rule's facts (`services/automations/space-relevance.ts`).
  */
 import { drizzleSql, playbooks } from "@synap/database";
 import type { SQL } from "drizzle-orm";

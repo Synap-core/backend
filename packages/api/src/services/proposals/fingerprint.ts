@@ -121,10 +121,34 @@ function stringField(
 }
 
 /**
+ * EVERY key of a proposal's `data` that {@link extractProposalName} reads, so a
+ * list read can project these instead of the whole payload (rule
+ * read-performance, `proposal-data-whole`; the SQL projection is
+ * `proposalNameDataSql`, `proposal-name-sql.ts`, built from these lists). A key
+ * the name starts reading goes here, or the projection loses it.
+ *
+ *  - `envelope`: read off `data` itself: `targetName`, and the held-writes
+ *    pack's own fields (`heldWritesPackName`: agent, day, the writes it holds).
+ *  - `payload`: read off the payload (`extractPayload`: `data.data` when it is
+ *    an object, else `data`), in priority order.
+ */
+export const PROPOSAL_NAME_DATA_KEYS = {
+  envelope: [
+    "targetName",
+    "day",
+    "agentUserId",
+    "agentName",
+    "deferredWrites",
+  ] as const,
+  payload: ["title", "name", "displayName", "label"] as const,
+};
+
+/**
  * Best-effort human name for a proposal's target, from its data payload. Same
  * priority `resolveTargetName` / `displayLabelFromRecord` use: an explicit
  * envelope `targetName`, then title / name / displayName / label on the payload.
- * Returns undefined when nothing usable is present.
+ * Returns undefined when nothing usable is present. Reads only
+ * {@link PROPOSAL_NAME_DATA_KEYS}.
  */
 export function extractProposalName(data: unknown): string | undefined {
   if (!data || typeof data !== "object") return undefined;
@@ -135,13 +159,13 @@ export function extractProposalName(data: unknown): string | undefined {
   if (heldPack) return heldPack;
   const envelope = data as Record<string, unknown>;
   const payload = extractPayload(data);
-  return (
-    stringField(envelope, "targetName") ??
-    stringField(payload, "title") ??
-    stringField(payload, "name") ??
-    stringField(payload, "displayName") ??
-    stringField(payload, "label")
-  );
+  const named = stringField(envelope, "targetName");
+  if (named) return named;
+  for (const key of PROPOSAL_NAME_DATA_KEYS.payload) {
+    const value = stringField(payload, key);
+    if (value) return value;
+  }
+  return undefined;
 }
 
 // NUL separator: can never appear in a proposalType / targetType / normalized

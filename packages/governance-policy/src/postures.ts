@@ -24,12 +24,22 @@
  * ── `create-with-undo` ──────────────────────────────────────────────────────
  * For an agent the owner wants on a shorter leash: its CREATES (and its own
  * session/run orchestration) keep the pod default's direct lane, every other
- * reversible write — edits, detaches, re-arranges — proposes. DERIVED from the
- * engine's reversibility class, so a reversible door added later is covered by
- * existing, never by a hand list falling behind.
+ * write — edits, detaches, re-arranges — proposes.
+ *
+ * ── WHAT A POSTURE COVERS ───────────────────────────────────────────────────
+ * Every write a POD-WIDE CLASS ROW can open (`POD_CLASS_REACHABLE_EVENT_KEYS`:
+ * the doors whose typed reach is internal, struct, schema or a soft delete,
+ * plus the `@own-organise` list), not only `@reversible`'s. A pod row is less
+ * specific than an agent's own row, so a pod switch that opens structure or
+ * schema writes (the floor families today, Simple's `@internal` next) must
+ * find this agent's `propose` row already there, or an "ask first" agent
+ * would silently start acting. Keys a floor already holds get a row too: it
+ * changes nothing while the floor holds, and keeps asking when it yields.
+ * DERIVED from the door reach, so a door added later is covered by existing,
+ * never by a hand list falling behind.
  */
 
-import { REVERSIBLE_EVENT_KEYS, isPureReadAction } from "./index.js";
+import { POD_CLASS_REACHABLE_EVENT_KEYS, isPureReadAction } from "./index.js";
 
 export const AGENT_POSTURE_NAMES = ["ask-first", "create-with-undo"] as const;
 export type AgentPostureName = (typeof AGENT_POSTURE_NAMES)[number];
@@ -67,7 +77,13 @@ export function classifyFloorEntry(
   const action = dot === -1 ? "" : pattern.slice(dot + 1);
   if (isPureReadAction(subject, action, pattern) || action.startsWith("read"))
     return "read";
-  if (ORCHESTRATION_SUBJECTS.has(subject)) return "orchestration";
+  // A NEW goal is a commitment on the person's project, not the bookkeeping
+  // of a run: `track.create` (a struct door) asks like any other create.
+  if (
+    ORCHESTRATION_SUBJECTS.has(subject) &&
+    !(subject === "track" && action === "create")
+  )
+    return "orchestration";
   if (CREATE_VERBS.has(action)) return "create";
   return "write";
 }
@@ -82,7 +98,7 @@ export function resolveAgentPosture(name: AgentPostureName): AgentPosture {
         name,
         writesRequireProposal: true,
         autoApproveFor: [],
-        proposeFor: REVERSIBLE_EVENT_KEYS.filter((k) => {
+        proposeFor: POD_CLASS_REACHABLE_EVENT_KEYS.filter((k) => {
           const c = classifyFloorEntry(k);
           return c === "create" || c === "write";
         }),
@@ -92,7 +108,7 @@ export function resolveAgentPosture(name: AgentPostureName): AgentPosture {
         name,
         writesRequireProposal: true,
         autoApproveFor: [],
-        proposeFor: REVERSIBLE_EVENT_KEYS.filter(
+        proposeFor: POD_CLASS_REACHABLE_EVENT_KEYS.filter(
           (k) => classifyFloorEntry(k) === "write"
         ),
       };

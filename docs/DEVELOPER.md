@@ -5,7 +5,7 @@ If you want your own app — a CRM, a portal, an internal tool — the public
 TypeScript SDK is the front door.
 
 > **Install:** `npm i @synap-core/sdk`
-> FSL-1.1-ALv2, like the rest of Synap (any use except a competing product; each release becomes Apache-2.0 after two years) · published to the public npm registry · typed tRPC client for your pod.
+> MIT, like every Synap client SDK and contract package (the pod itself is FSL-1.1-ALv2) · published to the public npm registry · typed tRPC client for your pod.
 
 This doc shows the minimum real integration. For the product's architecture and
 the data model it sits on, read [`ARCHITECTURE-OVERVIEW.md`](./ARCHITECTURE-OVERVIEW.md)

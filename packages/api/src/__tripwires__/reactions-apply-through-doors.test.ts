@@ -83,6 +83,8 @@ const DOORS = [
   "fireAutomationRun",
   // A playbook started on a thing: the one run door.
   "runPlaybook",
+  // A repeating thing's next item: THE next-item door (unique index 0523).
+  "createNextOccurrence",
 ];
 
 const RAW_WRITE = [

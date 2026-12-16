@@ -9,7 +9,11 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { redirectToLogin } from "../../../../lib/auth-redirect";
-import { parsePodUpdates, type PodUpdatesView } from "./updates-model";
+import {
+  parsePodUpdates,
+  podUpdatesRefetchMs,
+  type PodUpdatesView,
+} from "./updates-model";
 
 export const POD_UPDATES_KEY = ["pod-updates"] as const;
 
@@ -54,6 +58,8 @@ export function usePodUpdates({ enabled = true }: { enabled?: boolean } = {}) {
       ),
     enabled,
     staleTime: 60_000,
+    // While the host has not picked a change up, look again; otherwise never poll.
+    refetchInterval: (query) => podUpdatesRefetchMs(query.state.data),
     // A 404 (older pod) or 403 will not heal by asking again.
     retry: (count, err) =>
       count < 1 && !(err instanceof PodUpdatesError && err.status < 500),

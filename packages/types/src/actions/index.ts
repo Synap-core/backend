@@ -2,8 +2,10 @@
  * BLOCK ACTIONS: what a block drawn inside a document lets the person DO in
  * place (founder, 9 Dec 2026: an ask card in a document is answered there,
  * like on the session page), as ONE contract every host and frame reads.
- * Today one action, `answer-ask`; grading a criterion, moving a status and
- * approving a proposal are later rows of the same table.
+ * An ask card answers its question (`answer-ask`); a proposal card approves
+ * or rejects its request (`approve-proposal`, `reject-proposal`, frame
+ * contract 36); grading a criterion and moving a status are later rows of
+ * the same table.
  *
  * The chain, end to end:
  *   1. A markdown directive names only its object (`:::synap-ask{sessionId
@@ -26,8 +28,10 @@
  *      result with {@link blockActionResult}.
  *
  * It EXTENDS the ask model (`../ask`: `askEmbedRead`, `askFingerprint`,
- * `askRefusalIsStale`); it never re-derives a slot, a standing or a
- * refusal's meaning. Pure: no React, no Intl, no I/O.
+ * `askRefusalIsStale`) and the proposal card's (`../proposals/card`:
+ * `proposalEmbedRead`, `proposalFingerprint`); it never re-derives a slot, a
+ * standing, a review verdict or a refusal's meaning. Pure: no React, no
+ * Intl, no I/O.
  */
 import {
   askCardSlotOf,
@@ -36,6 +40,11 @@ import {
   effectiveSlotAsk,
   type EmbedAskRead,
 } from "../ask/index.js";
+import {
+  proposalFingerprint,
+  type EmbedProposalRead,
+} from "../proposals/card.js";
+import type { CellBridgeErrorCode } from "../cell-bridge/error-codes.js";
 import {
   pickBridgeFields,
   type CellBridgeFieldRule,
@@ -75,6 +84,17 @@ export type BlockActionResult = (typeof BLOCK_ACTION_RESULTS)[number];
  *     checks the icon's grammar (`isProjectIcon`) and the permission, and an
  *     untrusted caller's write is a proposal. They carry no fingerprint to
  *     compare: the cell sends a constant one and the host ignores it.
+ *   approve-proposal → `proposals.approve`, on a proposal: no input. The
+ *     host sends the revision the person was shown (the fingerprint,
+ *     `proposalFingerprint`) as `expectedRevision`: a request revised
+ *     meanwhile is refused (stale), a decided one too (stale: it was
+ *     decided once, never twice). The door is the ONE approve door every
+ *     surface uses (the SDK's `approveProposal` binds the same revision):
+ *     approval is the human step, an AI's key is refused there, and the
+ *     viewer's review ladder is re-checked there.
+ *   reject-proposal → `proposals.reject`, on a proposal: an optional
+ *     `reason` (the person's words). Its door refuses a decided request
+ *     (stale) and re-checks the same ladder.
  */
 export const BLOCK_ACTIONS = {
   "answer-ask": {
@@ -98,6 +118,20 @@ export const BLOCK_ACTIONS = {
     subjectKind: "space",
     input: { icon: "string|null" },
     oneOf: ["icon"],
+    confirm: false,
+    destructive: false,
+  },
+  "approve-proposal": {
+    door: "proposals.approve",
+    subjectKind: "proposal",
+    input: {},
+    confirm: false,
+    destructive: false,
+  },
+  "reject-proposal": {
+    door: "proposals.reject",
+    subjectKind: "proposal",
+    input: { reason: "text" },
     confirm: false,
     destructive: false,
   },
@@ -160,11 +194,10 @@ export interface BlockAction {
   fingerprint: string;
 }
 
-/** A block's read, by kind. Today: an ask card. */
-export type BlockRead = {
-  kind: "ask";
-  read: EmbedAskRead;
-};
+/** A block's read, by kind: an ask card, a proposal card. */
+export type BlockRead =
+  | { kind: "ask"; read: EmbedAskRead }
+  | { kind: "proposal"; read: EmbedProposalRead };
 
 /** What the host says of the viewer. `readOnly`: a public page, a review. */
 export interface BlockViewer {
@@ -180,6 +213,8 @@ export function blockActions(
   block: BlockRead,
   viewer: BlockViewer = {}
 ): BlockAction[] {
+  if (block.kind === "proposal")
+    return proposalBlockActions(block.read, viewer);
   const r = block.read;
   if (r.state !== "open") return [];
   const spec = BLOCK_ACTIONS["answer-ask"];
@@ -199,6 +234,36 @@ export function blockActions(
       fingerprint: askFingerprint(effectiveSlotAsk(askCardSlotOf(r.source))),
     },
   ];
+}
+
+/**
+ * A proposal card's actions: Approve and Reject, only while the request is
+ * open to decide here (`proposalEmbedRead`: undecided, needing no input of
+ * the person), both bound to the revision the card shows. `canAct` is the
+ * pod's own review verdict (`viewerCanReview`) and the host's `readOnly`;
+ * the doors re-check it.
+ */
+function proposalBlockActions(
+  r: EmbedProposalRead,
+  viewer: BlockViewer
+): BlockAction[] {
+  if (r.state !== "open") return [];
+  const canAct = r.canReview && viewer.readOnly !== true;
+  const fingerprint = proposalFingerprint(r.answer);
+  return (["approve-proposal", "reject-proposal"] as const).map((action) => {
+    const spec = BLOCK_ACTIONS[action];
+    return {
+      action,
+      subject: { kind: spec.subjectKind, id: r.answer.id },
+      door: spec.door,
+      input: spec.input,
+      bound: {},
+      confirm: spec.confirm,
+      destructive: spec.destructive,
+      canAct,
+      fingerprint,
+    };
+  });
 }
 
 /** The `act` payload for one action and what the person gave. */
@@ -244,7 +309,12 @@ export function pickBlockActionInput(
   if (!isBlockActionSlug(action))
     return { ok: false, error: blockActionUnknown(String(action)) };
   const spec = BLOCK_ACTIONS[action];
-  const picked = pickBridgeFields(action, spec.input, input, spec.oneOf);
+  const picked = pickBridgeFields(
+    action,
+    spec.input,
+    input,
+    "oneOf" in spec ? spec.oneOf : undefined
+  );
   if (!picked.ok) return picked;
   // `action` is a union here, so TS cannot pair it with its own input type:
   // the pairing holds because `spec` was read off the same slug.
@@ -303,7 +373,12 @@ export const BLOCK_ACTION_REFUSED = "This could not be done here.";
  */
 export function blockActionAnswer(
   result: BlockActionResult,
-  detail: { error?: string; proposalId?: string } = {}
+  detail: {
+    error?: string;
+    proposalId?: string;
+    /** The code the door typed a refusal with (frame contract 36). */
+    code?: CellBridgeErrorCode;
+  } = {}
 ): CellBridgeMutateResult {
   switch (result) {
     case "applied":
@@ -319,6 +394,7 @@ export function blockActionAnswer(
         status: "denied",
         data: { result },
         error: detail.error?.trim() || BLOCK_ACTION_REFUSED,
+        ...(detail.code ? { code: detail.code } : {}),
       };
   }
 }

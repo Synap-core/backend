@@ -6,7 +6,11 @@
  * choose what it draws: everything, or the content types it declares. One
  * state at a time:
  *
- *   not connected   the address (default `LOCAL_PACK_DEFAULT_URL`) + Connect
+ *   not connected   ONE quiet row, "Local pack · Connect…": developer
+ *                   setup, never at rest (rule ui-composition §0.4) and
+ *                   never filled (the page's one filled button is Synap's
+ *                   Update). Connect… opens the address (default
+ *                   `LOCAL_PACK_DEFAULT_URL`) and its Connect on demand
  *   connected       where it stands (the banner's words), Use for
  *                   (Everything / These types: the pack's types in the
  *                   groups of "Who draws what", Documents · Views ·
@@ -20,7 +24,7 @@
  * `renderers-card.tsx`; the page places it.
  */
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   Button,
   Checkbox,
@@ -68,6 +72,9 @@ export function LocalPackCard() {
   const t = useT(CATALOGS);
   const [address, setAddress] = useState(LOCAL_PACK_DEFAULT_URL);
   const [touched, setTouched] = useState(false);
+  // Not connected: the address opens on demand, never at rest.
+  const [open, setOpen] = useState(false);
+  const formId = useId();
   if (!pack.available) return null;
   const typeLabel = (type: string) => {
     const k = contentTypeKey(type);
@@ -79,28 +86,50 @@ export function LocalPackCard() {
   if (!pack.settings) {
     const valid = localPackAddress(address).ok;
     return (
-      <SectionCard title={t("localPack.title")} hint={t("localPack.hint")}>
-        <form
-          className="flex flex-wrap items-end gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setTouched(true);
-            if (valid) pack.connect(address);
-          }}
-        >
-          <Input
-            className="max-w-sm"
-            label={t("localPack.address")}
-            value={address}
-            onValueChange={setAddress}
-            isInvalid={touched && !valid}
-            errorMessage={t("localPack.address.invalid")}
-          />
-          <Button type="submit" color="primary">
-            {t("localPack.connect")}
+      <div className="flex flex-col gap-2 px-1" data-local-pack-state="off">
+        <div className="flex items-center justify-between gap-2 text-small text-foreground/65">
+          <span>{t("localPack.title")}</span>
+          <Button
+            size="sm"
+            variant="light"
+            aria-expanded={open}
+            aria-controls={open ? formId : undefined}
+            onPress={() => setOpen((o) => !o)}
+          >
+            {t("localPack.connectMore")}
           </Button>
-        </form>
-      </SectionCard>
+        </div>
+        {open ? (
+          <form
+            id={formId}
+            className="flex flex-col gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setTouched(true);
+              if (valid) pack.connect(address);
+            }}
+          >
+            <p className="text-small text-foreground/65">
+              {t("localPack.hint")}
+            </p>
+            <div className="flex flex-wrap items-end gap-2">
+              <Input
+                size="sm"
+                className="max-w-sm"
+                label={t("localPack.address")}
+                value={address}
+                onValueChange={setAddress}
+                isInvalid={touched && !valid}
+                errorMessage={t("localPack.address.invalid")}
+              />
+              {/* Developer setup: never the page's filled button. */}
+              <Button type="submit" size="sm" variant="flat">
+                {t("localPack.connect")}
+              </Button>
+            </div>
+          </form>
+        ) : null}
+      </div>
     );
   }
 

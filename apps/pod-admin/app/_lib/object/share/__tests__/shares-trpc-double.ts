@@ -1,0 +1,37 @@
+/**
+ * The ONE test double of the `shares` tRPC router, for a test whose
+ * `lib/trpc` mock renders a page that draws Share with a document (its
+ * Public copy section reads `shares.publicCopy` and holds the publish,
+ * revoke and policy mutations):
+ *
+ *   vi.mock("<path>/lib/trpc", async () => ({
+ *     trpc: {
+ *       shares: (await import("<path>/app/_lib/object/share/__tests__/shares-trpc-double")).sharesTrpcDouble(),
+ *       …
+ *     },
+ *   }));
+ *
+ * By default the read has not answered (the popover was never opened, so
+ * the section asks nothing) and no mutation runs; a test that drives the
+ * section passes its own answer.
+ */
+export function sharesTrpcDouble(
+  status: { data?: unknown; error?: unknown } = {}
+) {
+  const mutation = () => ({
+    isPending: false,
+    mutateAsync: async () => ({}),
+  });
+  return {
+    publicCopy: {
+      useQuery: () => ({
+        data: status.data,
+        error: status.error ?? null,
+        refetch: async () => ({}),
+      }),
+    },
+    publish: { useMutation: mutation },
+    revokePublication: { useMutation: mutation },
+    setPolicy: { useMutation: mutation },
+  };
+}

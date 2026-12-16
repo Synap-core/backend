@@ -1706,6 +1706,22 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     needsYou: "informational",
   },
   {
+    // "Change the owner" (founder, 15 Dec 2026): the person the owner invited
+    // accepted and now owns the pod; the old owner stays as an admin. Token
+    // from `notifyPodOwnershipHandedOver`: `ownerName` (a person's name).
+    type: "pod.ownership_transferred",
+    category: "system",
+    label: "Pod owner changed",
+    icon: "shield-check",
+    priority: "high",
+    titleTemplate: "{{ownerName}} now owns this pod",
+    bodyTemplate:
+      "They accepted your invitation. You stay as an admin. See People in pod admin.",
+    defaultChannels: ["in_app"],
+    ttl: 0,
+    needsYou: "informational",
+  },
+  {
     type: "workspace.invite",
     category: "system",
     label: "Workspace Invite",
@@ -2155,9 +2171,9 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
   {
     /**
      * A session closed with required criteria still unmet. Producer: the
-     * `session-criteria-unmet-notify` reactor
-     * (`session-criteria-unmet-reactor.ts`), off the close door's
-     * `focus_session.closed` emit.
+     * built-in rule `builtin:ended-with-criteria-unmet-told` (its `notify`
+     * effect), on the session's move into closed or failed; its words are
+     * `session-criteria-unmet-notice.ts`.
      *
      * PRIOR ART SAYS THIS SHOULD NOT PUSH, and the founder overrode it
      * knowingly. A finished-but-flagged result is not, by the usual rule, an

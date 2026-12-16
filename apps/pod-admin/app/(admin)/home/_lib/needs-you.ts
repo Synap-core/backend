@@ -454,9 +454,21 @@ function sectionRow(s: DiagnoseSection): NeedsYouRow {
   return { key: s.key, tone, ...body };
 }
 
+/**
+ * Rows a member may open but cannot act on (founder, 15 Dec 2026, managed
+ * pods U5): `capabilities` asks to turn tools on (only an admin turns one
+ * on), `review_queue` to tune the pod's review rules (an admin's). A member,
+ * and an owner who keeps operations off, never get these dead ends.
+ */
+const ADMIN_ACTS_ON: ReadonlySet<string> = new Set([
+  "capabilities",
+  "review_queue",
+]);
+
 /** Whether a viewer may open the page this section's row would lead to. */
 function sectionVisibleTo(key: string, audience: NavAudience): boolean {
   if (DIAGNOSE_IN_APP.has(key)) return audience === "admin";
+  if (ADMIN_ACTS_ON.has(key)) return audience === "admin";
   const page = DIAGNOSE_DESTINATION[key];
   // A key the nav does not place has no link, so any viewer may read it.
   return !page || navVisibleTo(navItem(page), audience);

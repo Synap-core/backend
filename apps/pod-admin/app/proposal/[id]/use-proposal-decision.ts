@@ -161,7 +161,14 @@ export function useProposalDecision(
     data: Record<string, unknown>,
     choice: ApproveChoice = {}
   ) => {
-    if (expectedRevision === undefined) return;
+    // Never a press that does nothing: without the revision this page drew,
+    // the change cannot be bound to what was seen, so it is refused, said.
+    if (expectedRevision === undefined) {
+      showDecisionReceipt(
+        decisionReceipt({ state: "failed", verb: "approve" })
+      );
+      return;
+    }
     reviseMutation.mutate(
       { proposalId, data, expectedRevision },
       {

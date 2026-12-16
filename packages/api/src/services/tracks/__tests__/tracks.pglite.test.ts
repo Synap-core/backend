@@ -88,6 +88,12 @@ const h = vi.hoisted(() => ({
   links: [] as unknown[],
   emits: [] as Array<Record<string, unknown>>,
   events: [] as Array<{ type: string }>,
+  /**
+   * Store each appended event in this PGlite's `events` table too (the
+   * repository echo AND the owed delivery's append), for the case that
+   * counts a fact's rows. Off elsewhere: other reads count `events`.
+   */
+  persistEvents: false,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -104,15 +110,32 @@ vi.mock("@synap/database", async (importOriginal) => {
       projects: actual.projects as never,
     },
   });
+  const append = async (e: {
+    id: string;
+    type: string;
+    subjectId: string;
+    subjectType: string;
+    userId: string;
+    timestamp: Date;
+  }) => {
+    h.events.push(e);
+    if (h.persistEvents) {
+      await client.query(
+        `insert into events (id, type, subject_id, subject_type, user_id, timestamp) values ($1, $2, $3, $4, $5, $6)`,
+        [e.id, e.type, e.subjectId, e.subjectType, e.userId, e.timestamp]
+      );
+    }
+  };
   return {
     ...actual,
     db: pg,
     getDb: async () => pg,
+    // The repository echo (`new EventRepository(sql)`, track-repo.ts)...
     EventRepository: class {
-      async append(e: { type: string }) {
-        h.events.push(e);
-      }
+      append = append;
     },
+    // ...and the owed delivery's append (`eventRepository`, owed-events.ts).
+    eventRepository: { append },
   };
 });
 
@@ -142,14 +165,26 @@ vi.mock("../../../utils/event-backed-proposal.js", () => ({
   },
 }));
 
-vi.mock("../../links/links-service.js", () => ({
+// PARTIAL: THE link door's own writes (a reopen's `replaces` edge) run for
+// real on this PGlite; only the actor-less `createLinks` is captured.
+vi.mock("../../links/links-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   createLinks: async (edges: unknown[]) => {
     h.links.push(...edges);
     return [];
   },
 }));
 
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  // The link door's owed delivery: not run (owed-events.test.ts is its suite).
+  dispatchOwed: async () => 0,
+  // The goal's facts are OWED and delivered (durable-events E2, FULL):
+  // `oweAndDispatch` is the door they reach, recorded as the emit was.
+  oweAndDispatch: async (p: Record<string, unknown>) => {
+    h.emits.push(p);
+    return null;
+  },
   emitSideEffects: async (p: Record<string, unknown>) => {
     h.emits.push(p);
   },
@@ -157,9 +192,11 @@ vi.mock("@synap/events", () => ({
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
+  db,
   focusSessions,
   playbooks,
   projects,
+  eventOutbox,
   lifecycleTransitionOutbox,
   proposals,
   workspaces,
@@ -287,6 +324,8 @@ beforeAll(async () => {
     projects,
     // A goal's status flip owes its transition here (status-flow W1).
     lifecycleTransitionOutbox,
+    // THE link door owes each link's fact here (links plan L2).
+    eventOutbox,
     podMembers,
     projectMembers,
     spaceAccess,
@@ -370,6 +409,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  h.persistEvents = false;
   h.permCalls.length = 0;
   h.gateProposals.length = 0;
   h.emits.length = 0;
@@ -2428,5 +2468,73 @@ describe("expectedStatus — a status move decided on a stale read (D1)", () => 
       )
     ).rows;
     expect(p!.status).toBe("pending");
+  });
+});
+
+// ONE ROW PER FACT (lead review of W-a, 15 Dec 2026): the goal's owed fact
+// and the track repository's echo are the SAME events row. The service
+// hands the repository the fact's id and time, the owed delivery finds the
+// echo under them (`owedEventLogged`) and adopts it instead of appending a
+// second. Negative control: drop the receipt from `transitionStatus` and the
+// delivery appends a second `track.update.completed` row.
+describe("a goal's owed fact adopts its repository echo: one events row (W-a)", () => {
+  beforeAll(async () => {
+    // The REAL outbox (0502: its seq, its array and its defaults), which the
+    // real dispatch below claims and settles.
+    await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
+    await h.client!.exec(
+      readFileSync(
+        fileURLToPath(
+          new URL(
+            "../../../../../database/migrations/0502_event_outbox.sql",
+            import.meta.url
+          )
+        ),
+        "utf8"
+      )
+    );
+  });
+
+  it("one status move writes exactly ONE track.update.completed row", async () => {
+    const actualEvents =
+      await vi.importActual<typeof import("@synap/events")>("@synap/events");
+    const ONE_ROW = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name, status) values ($1, $2, null, 'One row', 'active')`,
+      [ONE_ROW, USER]
+    );
+    const started = await startTrack({
+      projectId: ONE_ROW,
+      name: "One row per fact",
+      actor: human,
+    });
+    if (started.status === "proposed") throw new Error("unreachable");
+    const trackId = started.track.id;
+
+    h.persistEvents = true;
+    h.emits.length = 0;
+    await setTrackStatus({ trackId, status: "paused", actor: human });
+    // The owed fact, as the service handed it to `oweAndDispatch`: owe and
+    // deliver it for real (what `oweAndDispatch` does).
+    const fact = h.emits.find(
+      (e) => e.subjectType === "track" && e.action === "update"
+    ) as Parameters<typeof actualEvents.oweEvent>[1] | undefined;
+    expect(fact?.id).toBeTruthy();
+    const owed = await actualEvents.oweEvent(db, fact!);
+    await actualEvents.dispatchOwed(owed);
+
+    const rows = await q<{ id: string }>(
+      `select id from events where type = 'track.update.completed' and subject_id = $1`,
+      [trackId]
+    );
+    expect(rows.rows.map((r) => r.id)).toEqual([owed.id]);
+    const [delivered] = (
+      await q<{ event_id: string | null }>(
+        `select event_id from event_outbox where id = $1`,
+        [owed.id]
+      )
+    ).rows;
+    // Adopted: the echo IS the fact's row.
+    expect(delivered?.event_id).toBe(owed.id);
   });
 });

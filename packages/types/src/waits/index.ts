@@ -48,6 +48,7 @@ export {
 } from "./met.js";
 export {
   UNTIL_DATE_PREFIX,
+  UNTIL_TO_ENDED,
   classifyUntilMoves,
   parseUntilDate,
   repairHoldUntil,

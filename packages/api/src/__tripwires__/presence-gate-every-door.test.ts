@@ -308,6 +308,13 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     expect(holders('presenceChecked: "oauth.consent",')).toEqual([
       "routers/oauth/consent.ts",
     ]);
+    // An app a pod admin approved for the whole pod (decision 15a58e96): the
+    // consent door connects it with no proof asked of the person, resting on
+    // the admin's approval (`apps.adminApprovePodApp`, which asks its own
+    // proof, `pod_app_approval`).
+    expect(holders('presenceChecked: "oauth.podApproved",')).toEqual([
+      "routers/oauth/consent.ts",
+    ]);
     // The batch door asks the gate ONCE for the whole set, then hands each
     // item to its own body: only it may say a proof was checked that way.
     expect(holders('presenceChecked: "capabilityBatch",')).toEqual([
@@ -361,6 +368,9 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     "apps.adminRevoke": "only takes power away",
     "apps.adminRemove": "only takes power away",
     "apps.adminRevokeClient": "only takes power away",
+    "apps.adminSetPolicy":
+      "FOUNDER: which apps members may connect (decision 15a58e96); each connection is still its member's own act, or an app the admin approved (apps.adminApprovePodApp)",
+    "apps.adminRevokePodApproval": "only takes power away",
     "machines.rename": "a label",
     "machines.revoke": "only takes power away",
     "agentUsers.move":
@@ -430,6 +440,10 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "FOUNDER: an invitation the invitee redeems with their own sign-in",
     "routers/workspaces/invites.ts regenerateInvite":
       "replaces an invitation link (the old one stops)",
+    "routers/workspaces/invites.ts changeOwner":
+      "FOUNDER: the owner offers the pod to an email; nothing moves until that person accepts with their own sign-in (founder, 15 Dec 2026, asked for a fresh sign-in)",
+    "routers/workspaces/invites.ts setPodAdmin":
+      "FOUNDER: the owner makes or removes a pod admin (owner only, founder 15 Dec 2026)",
   };
 
   /**
@@ -549,6 +563,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "boot seed: the pod's own system skills",
     "services/capabilities/ensure-synap-core.ts":
       "boot seed: the Synap core pack",
+    "services/capabilities/tool-methods.ts":
+      "carryApprovalToAnchor: an update that moves a tool to ways to connect carries the approval a person already gave to the old tool row onto its anchor; only an anchor that is off, never for an acting agent, nothing new turned on (finding f7f51e2e)",
     "routers/hub-protocol/skills.ts":
       'returns the generated "how we work here" row on the IS prompt read (approved: true is part of that returned row, derived from the space contract at read time, never stored): it turns nothing on',
   };

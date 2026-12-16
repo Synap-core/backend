@@ -230,6 +230,11 @@ interface CpRow {
 }
 const cp = {
   rows: [] as CpRow[],
+  /**
+   * The PUBLIC PART's rows (design 543b45b7): Synap's catalog serves them on
+   * its public package read, to anyone, never behind the plan refusal.
+   */
+  publicRows: [] as CpRow[],
   refuse: null as null | string,
   calls: [] as string[],
   /** The definition read answers 500 (a failed apply). */
@@ -260,9 +265,59 @@ const json = (status: number, body: unknown) =>
     status,
     headers: { "content-type": "application/json" },
   });
+const PUBLIC_SLUG = "synap-renderers-public";
+/** The public part of a bundle: its own catalog slug, `part`, `partOf`. */
+function publicPartOf(definition: ReturnType<typeof bundle>) {
+  return {
+    ...definition,
+    _meta: { ...definition._meta, slug: PUBLIC_SLUG },
+    part: "public",
+    partOf: SLUG,
+    license: { spdx: "Apache-2.0", text: "Apache License 2.0" },
+  };
+}
+function publishPublic(
+  definition: Record<string, unknown>,
+  publishedAt: Date
+): CpRow {
+  const contentHash = officialContentHash("renderer-bundle", definition);
+  const row = {
+    version: `h-${contentHash.slice(0, 12)}`,
+    contentHash,
+    definition,
+    publishedAt,
+    retired: false,
+  };
+  cp.publicRows.push(row);
+  return row;
+}
 const fakeCp = vi.fn(async (input: string | URL) => {
   const url = new URL(String(input));
   cp.calls.push(url.pathname + url.search);
+  // The catalog's public package read: no token, no plan.
+  if (url.pathname.startsWith("/api/packages/")) {
+    const [slug, version] = url.pathname
+      .replace("/api/packages/", "")
+      .split("/")
+      .map(decodeURIComponent);
+    if (slug !== PUBLIC_SLUG) return json(404, { error: "not found" });
+    const row = version
+      ? cp.publicRows.find((r) => r.version === version)
+      : [...cp.publicRows]
+          .filter((r) => !r.retired)
+          .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime())[0];
+    if (!row) return json(404, { error: "Package not found" });
+    return json(200, {
+      package: {
+        slug,
+        version: row.version,
+        category: "renderer-bundle",
+        versionPublishedAt: row.publishedAt.toISOString(),
+        retired: row.retired ? { at: NOW.toISOString() } : null,
+        definition: row.definition,
+      },
+    });
+  }
   if (cp.refuse) return json(403, { code: cp.refuse });
   const [slug, version] = url.pathname
     .replace("/internal/renderer-bundles/", "")
@@ -345,6 +400,7 @@ beforeAll(async () => {
   await h.client!.exec(migration("0481_renderer_bundle_waiting_since.sql"));
   await h.client!.exec(migration("0493_renderer_bundle_latest_changes.sql"));
   await h.client!.exec(migration("0503_renderer_packs.sql"));
+  await h.client!.exec(migration("0524_renderer_bundles_part.sql"));
 }, 120_000);
 
 beforeEach(async () => {
@@ -354,6 +410,7 @@ beforeEach(async () => {
      delete from widget_definitions; delete from events;`
   );
   cp.rows = [];
+  cp.publicRows = [];
   cp.refuse = null;
   cp.calls = [];
   h.owner = "owner-1";
@@ -432,6 +489,63 @@ describe("the first pass", () => {
     cp.refuse = null;
     await syncRendererBundleUpdates({ settings: auto, now: NOW });
     expect((await readRendererBundleUpdateState())?.refusal).toBeNull();
+  });
+
+  // The public part (founder, 14 Dec 2026; design 543b45b7).
+  // Catches: a pod with no plan left with no renderers while Synap publishes a public part.
+  it("a pod no plan covers runs the public part, installed AS synap-renderers; a plan later brings the full bundle as an update", async () => {
+    const pub = publishPublic(
+      publicPartOf(bundle(":root{--public:1}")),
+      new Date(NOW.getTime() - 96 * HOUR)
+    );
+    cp.refuse = "OFFICIAL_BUNDLE_PLAN_REQUIRED";
+    expect(
+      await syncRendererBundleUpdates({ settings: auto, now: NOW })
+    ).toEqual({ kind: "installed", version: pub.version });
+    const part = async () =>
+      (
+        await q<{ slug: string; version: string; part: string | null }>(
+          `select slug, version, part from renderer_bundles`
+        )
+      ).rows;
+    expect(await part()).toEqual([
+      { slug: SLUG, version: pub.version, part: "public" },
+    ]);
+    expect(
+      (
+        await q<{ type_key: string }>(
+          `select type_key from widget_definitions order by type_key`
+        )
+      ).rows.map((r) => r.type_key)
+    ).toEqual(["cell:synap-renderers:entity-card"]);
+
+    // The pod gains a plan: the full bundle is an ordinary update.
+    cp.refuse = null;
+    const full = publish(
+      bundle(":root{--full:1}"),
+      new Date(NOW.getTime() - 96 * HOUR)
+    );
+    expect(
+      await syncRendererBundleUpdates({ settings: auto, now: NOW })
+    ).toEqual({ kind: "updated", from: pub.version, to: full.version });
+    expect(await part()).toEqual([
+      { slug: SLUG, version: full.version, part: null },
+    ]);
+  });
+
+  // Catches: a pod whose plan ended moved down to the public part, its paid cells left on a kit that dropped their names.
+  it("a pod whose plan ended keeps its full bundle: the refusal is recorded, the public part never applied", async () => {
+    const full = publish(bundle(":root{--full:1}"), NOW);
+    expect(
+      await syncRendererBundleUpdates({ settings: auto, now: NOW })
+    ).toEqual({ kind: "installed", version: full.version });
+    publishPublic(publicPartOf(bundle(":root{--public:1}")), NOW);
+    cp.refuse = "OFFICIAL_BUNDLE_PLAN_REQUIRED";
+    expect(
+      await syncRendererBundleUpdates({ settings: auto, now: NOW })
+    ).toEqual({ kind: "refused", reasonCode: "renderer_bundle_plan_required" });
+    expect(await installedVersion()).toBe(full.version);
+    expect(cp.calls.some((c) => c.startsWith("/api/packages/"))).toBe(false);
   });
 
   it("another pack installed, Synap's not: Synap's is not installed, the other pack's updates are read", async () => {

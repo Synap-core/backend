@@ -25,17 +25,17 @@
  * only one of them is the one the matcher was written against:
  *
  *   • LIVE firing rides a TRANSIENT pub/sub reactor
- *     (`packages/events/src/side-effects.ts`, `automationTriggerMatchReactor`)
+ *     (`packages/events/src/automation-trigger-match-reactor.ts`, `automationTriggerMatchReactor`)
  *     which builds `eventType` as `${subjectType}.${action}.completed` — so an
  *     inbound message reaches the matcher as
  *     `external_message.received.completed`, and an in-pod channel message as
  *     `channel_message.created.completed`.
- *   • PERSISTED history rows come from `emitMessageEvent`
+ *   • PERSISTED history rows come from `oweMessageEvent`
  *     (`@synap/database`, 12 producers) and are typed `message.received` /
  *     `message.sent` with `subjectType: "channel"`. NOTHING enqueues a trigger
- *     match for them — `setup-event-broadcasting.ts` registers four event hooks
- *     (broadcast / domainBridge / materialization / syncRealtime) and no
- *     automation hook. `emit-message-observation.ts` says so in its own header.
+ *     match for them — they are owed `delivery: "log"`, whose delivery
+ *     appends the row and reaches no reactor. `emit-message-event.ts` says so
+ *     in its own header.
  *
  * And the rule sentence grammar can only ever author the PHYSICAL string:
  * `buildEventPattern` maps `subjectCategory: "external_message"` to
@@ -118,11 +118,30 @@ const SAMPLE_LIMIT = 5;
 export const PHYSICAL_EXTERNAL_MESSAGE = "external_message.received.completed";
 export const PHYSICAL_CHANNEL_MESSAGE = "channel_message.created.completed";
 
-/** The two types `emitMessageEvent` writes into `events`. */
+/** The two types `oweMessageEvent` owes into `events`. */
 export const PERSISTED_MESSAGE_TYPES = [
   "message.received",
   "message.sent",
 ] as const;
+
+/**
+ * The physical message rows that are TWINS of a `message.*` row. Since W-b
+ * (durable events) every producer of these two types owes them `delivery:
+ * "full"` (an `events` row) in the SAME transaction as the message's
+ * `message.received` / `message.sent` fact (`send-message.ts` user and
+ * assistant halves, `inbound-recorder.ts`), so one message is TWO rows from
+ * the deploy on, and ONE (`message.*` only) before it.
+ *
+ * The replay counts ONE row per message: the `message.*` one, the only row a
+ * message has on both sides of the deploy, so a window spanning it counts
+ * each message once. Not paired by id, because the rows share none: the
+ * external row's `data.messageId` is the PROVIDER's id, the `message.*` row's
+ * is the pod's message row.
+ */
+export const TWINNED_PHYSICAL_MESSAGE_TYPES: ReadonlySet<string> = new Set([
+  PHYSICAL_EXTERNAL_MESSAGE,
+  PHYSICAL_CHANNEL_MESSAGE,
+]);
 
 /** One stored row, in the only shape the replay reads. */
 export interface StoredEventRow {
@@ -157,7 +176,7 @@ const str = (v: unknown): string | undefined =>
  *     which is what `send-message.ts` (user + assistant halves) and
  *     `messaging.ts` publish for an in-pod channel message.
  *
- * The projected `data` is HONEST to the stored row. `emitMessageEvent` writes
+ * The projected `data` is HONEST to the stored row. `oweMessageEvent` owes
  * only small fact fields — never the body — so `content`, `participantName` and
  * `attachments` are ABSENT here even though the live physical payload carries
  * them. A shape predicate over those fields therefore under-counts on replay,
@@ -266,6 +285,9 @@ export type ProjectIdsResolver = typeof resolveEventProjectIds;
  *
  * `unreadableCount` counts rows whose membership could not be read — they are
  * NOT counted as matches (a failed read is never a match), and the caller says so.
+ *
+ * A message counts ONCE: its physical twin rows are skipped
+ * ({@link TWINNED_PHYSICAL_MESSAGE_TYPES}), even when a caller hands them in.
  */
 export async function matchStoredRows<
   R extends {
@@ -287,6 +309,8 @@ export async function matchStoredRows<
     : config;
 
   for (const row of rows) {
+    // One row per message: a physical twin's `message.*` row is the one counted.
+    if (TWINNED_PHYSICAL_MESSAGE_TYPES.has(row.type)) continue;
     if (!eventMatchesTrigger(row, withoutProject)) continue;
     if (!projectScoped) {
       matched.push(row);
@@ -361,7 +385,7 @@ export function describeEventType(eventType: string): string {
 
 /**
  * Fields the live physical message payload carries that a PERSISTED row does
- * not, because `emitMessageEvent` writes facts and never the message body.
+ * not, because `oweMessageEvent` owes facts and never the message body.
  * A trigger whose shape predicate reads one of these can only under-count on
  * replay, and the caller is told so.
  */
@@ -454,14 +478,10 @@ export function prefilterTypesFor(eventPattern: string): EventTypePrefilter {
     first === "channel_message" ||
     first === "message"
   ) {
-    return {
-      kind: "in",
-      types: [
-        ...PERSISTED_MESSAGE_TYPES,
-        PHYSICAL_EXTERNAL_MESSAGE,
-        PHYSICAL_CHANNEL_MESSAGE,
-      ],
-    };
+    // The persisted spellings ONLY: the two physical types are twins of a
+    // `message.*` row ({@link TWINNED_PHYSICAL_MESSAGE_TYPES}), and reading
+    // them would count every message since W-b twice.
+    return { kind: "in", types: [...PERSISTED_MESSAGE_TYPES] };
   }
 
   return { kind: "prefix", prefix: `${first}.` };

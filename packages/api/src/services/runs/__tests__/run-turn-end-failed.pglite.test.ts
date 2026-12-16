@@ -78,7 +78,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: await h.init(),
     getDb: async () => h.init(),
     eventRepository: { append: async () => undefined },
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
 vi.mock("@synap/events", async (importOriginal) => ({
@@ -599,13 +600,13 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
     const run = await runOf(refused.runId);
     expect(run.status).toBe("failed");
     expect(run.error).toMatch(
-      /^This automation can't run: its key isn't allowed to /
+      /^This run can't go on: its key isn't allowed to /
     );
     expect(run.error).toContain("(capability.web_search.run)");
     expect((await sessionOf(refused.sessionId)).status).toBe("failed");
     expect(
       (await roomOf(refused.channelId)).some((m) =>
-        m.content.includes("This automation can't run")
+        m.content.includes("This run can't go on")
       )
     ).toBe(true);
 

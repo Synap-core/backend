@@ -1301,11 +1301,7 @@ export function AgentObject({
                   />
                 </summary>
                 <div className="pt-4">
-                  <AgentMove
-                    agentUserId={row.id}
-                    mayGiveJob={view.ownedByViewer}
-                    showCurrent={!onComputer}
-                  />
+                  <AgentMove agentUserId={row.id} showCurrent={!onComputer} />
                 </div>
               </details>
             ) : (

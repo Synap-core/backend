@@ -41,6 +41,7 @@ import {
   resolveObjectNounPlural,
 } from "../vocabulary/index.js";
 import type { GovernanceRuleDraft } from "../proposals/governance-grant-options.js";
+import { proposalsT } from "../proposals/copy.js";
 import type { RelationReactionDeclaration } from "../relations/reactions.js";
 
 export const CLEANUP_PACK_SCHEMA = 3;
@@ -171,6 +172,31 @@ export const CLEANUP_ACTION_REVERSIBLE: Readonly<
   widen_auto_approve: true,
   // Undo: re-link with the reactions the link had before.
   propose_reaction: true,
+};
+
+/**
+ * Whether only a PERSON's approval may apply an item of this action: an
+ * auto-approved pack, or one an agent approved, refuses it. The one list the
+ * review surfaces mark such an item from (pod admin's pack review), and the
+ * one the action's handler copies into `humanApprovalOnly` (a test in
+ * @synap/api pins every registered handler to this row).
+ */
+export const CLEANUP_ACTION_HUMAN_APPROVAL_ONLY: Readonly<
+  Record<CleanupPackAction, boolean>
+> = {
+  close_session: false,
+  withdraw_ask: false,
+  archive_automation: false,
+  retire_profile: false,
+  merge_entities: false,
+  merge_playbooks: false,
+  add_link: false,
+  retire_agent: false,
+  move_agent: false,
+  // A rule that lets an agent act without asking is never granted by an
+  // automatic approval.
+  widen_auto_approve: true,
+  propose_reaction: false,
 };
 
 // ── v3: params, origin, analysis ─────────────────────────────────────────────
@@ -317,7 +343,11 @@ export interface CleanupPackItemV2 {
   };
   /** True only when a user-reachable inverse door exists. See CLEANUP_ACTION_REVERSIBLE. */
   reversible: boolean;
-  risk: "low" | "irreversible";
+  /**
+   * `medium`: undoable, but it stops something the person used lately (a
+   * `same_place` agent used in the last day, 0530); said in the item's reason.
+   */
+  risk: "low" | "medium" | "irreversible";
   /** Apply-time re-validation baseline. */
   snapshot: { updatedAt: string; revisionCount?: number };
 }
@@ -560,6 +590,35 @@ function baseReason(item: CleanupPackItemV3, now: Date): string {
       const fact = (key: string) =>
         evidence.facts?.find((f) => f.key === key)?.value;
       const computer = resolveObjectNoun("machine").toLowerCase();
+      if (fact("why") === "same_place") {
+        // A second agent of the same program in one place (0530): the older
+        // one is kept; pausing this one is the first step, removing it frees
+        // the place. What that costs is said first: work it did in the last
+        // day stops, and a role the one kept does not wear yet is lost
+        // with it (its history, and the CLI's saved key for that role).
+        const t = proposalsT();
+        const text = (v: unknown) => (typeof v === "string" ? v : "");
+        const kept =
+          text(fact("keptName")) ||
+          t("proposals.cleanup.samePlace.anOlderAgent");
+        const role = text(fact("role"));
+        return [
+          fact("usedWithinDay") === "yes"
+            ? t("proposals.cleanup.samePlace.usedWithinDay")
+            : null,
+          t("proposals.cleanup.samePlace", { kept, computer }),
+          role && fact("keptWearsRole") === "no"
+            ? t("proposals.cleanup.samePlace.keptLacksRole", {
+                kept,
+                role: text(fact("roleLabel")) || role,
+                slug: role,
+                extra: item.subject.name,
+              })
+            : null,
+        ]
+          .filter((part): part is string => part !== null)
+          .join(" · ");
+      }
       if (fact("why") === "host_revoked") {
         const host = fact("hostName");
         return `Its ${computer}${typeof host === "string" && host ? ` ${host}` : ""} was revoked · it cannot work`;
@@ -855,7 +914,12 @@ function parseItem(raw: unknown, schema: 2 | 3): CleanupPackItemV3 | null {
       return null;
   }
   if (typeof raw.reversible !== "boolean") return null;
-  if (raw.risk !== "low" && raw.risk !== "irreversible") return null;
+  if (
+    raw.risk !== "low" &&
+    raw.risk !== "medium" &&
+    raw.risk !== "irreversible"
+  )
+    return null;
   if (
     !isObj(snapshot) ||
     !isIso(snapshot.updatedAt) ||

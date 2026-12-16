@@ -6,7 +6,10 @@
 import { describe, expect, it } from "vitest";
 import type { CellFrameWriteRequest } from "@synap-core/types/cell-bridge";
 import {
+  ACT_NEEDS_REVISION,
+  APPROVAL_NOT_APPLIED,
   UNREAD_WRITE_ANSWER,
+  proposalDecidedBy,
   readWriteAnswer,
   writeForFrame,
 } from "./bridge-writes";
@@ -39,6 +42,10 @@ function recording(answer: unknown | (() => never)) {
     projects: { update: { mutate: door("projects.update") } },
     workspaces: {
       setIdentityIcon: { mutate: door("workspaces.setIdentityIcon") },
+    },
+    proposals: {
+      approve: { mutate: door("proposals.approve") },
+      reject: { mutate: door("proposals.reject") },
     },
   } as unknown as BridgeClient;
   return { client, calls };
@@ -347,7 +354,7 @@ describe("act: a block's action reaches the ONE door its action names (frame con
     const { client, calls } = recording({ ok: true });
     const unknown = await writeForFrame(
       client,
-      act({ action: "approve-proposal", input: { slot: "x", text: "y" } })
+      act({ action: "grade-criterion", input: { slot: "x", text: "y" } })
     );
     expect(unknown).toMatchObject({
       status: "denied",
@@ -471,5 +478,267 @@ describe("act: the icon picker's choice reaches the project or space door, only 
       await writeForFrame(client, act("set-space-icon", {}))
     ).toMatchObject({ status: "denied" });
     expect(calls).toEqual([]);
+  });
+});
+
+describe("act: a proposal card approves or rejects through the ONE door each (frame contract 36)", () => {
+  const PROPOSAL = "66666666-6666-4666-8666-666666666666";
+  const act = (
+    action: string,
+    input: Record<string, unknown> = {},
+    fingerprint = "2"
+  ) => req("act", { action, subjectId: PROPOSAL, input, fingerprint });
+  /** The approve door's own refusal, as the tRPC client throws it. */
+  const refusing = (code: string, message: string) => {
+    const calls: unknown[] = [];
+    const { client } = recording(() => {
+      calls.push(code);
+      throw Object.assign(new Error(message), { data: { code } });
+    });
+    return { client, calls };
+  };
+
+  it("approve-proposal → proposals.approve, bound to the revision the card showed, nothing else", async () => {
+    const { client, calls } = recording({ success: true });
+    const result = await writeForFrame(
+      client,
+      act("approve-proposal", { proposalId: "other", dispositions: {} }, "2")
+    );
+    expect(calls).toEqual([
+      [
+        "proposals.approve",
+        {
+          proposalId: PROPOSAL,
+          expectedRevision: 2,
+          requireUndecided: true,
+          refusePageOnly: true,
+        },
+        undefined,
+      ],
+    ]);
+    expect(result).toEqual({ status: "approved", data: { result: "applied" } });
+  });
+
+  it("a sensitive approval the pod refuses for its proof asks the person, then approves again with it", async () => {
+    const calls: unknown[] = [];
+    const client = {
+      proposals: {
+        approve: {
+          mutate: async (input: Record<string, unknown>) => {
+            calls.push(input);
+            if (!input.presence)
+              throw Object.assign(new Error("A passkey is needed."), {
+                data: { code: "FORBIDDEN", reasonCode: "PRESENCE_REQUIRED" },
+              });
+            return { success: true };
+          },
+        },
+      },
+    } as unknown as BridgeClient;
+    const asked: unknown[] = [];
+    const proof = { challengeId: "c-1", signature: "s" };
+    const result = await writeForFrame(client, act("approve-proposal"), {
+      prove: async (subject) => {
+        asked.push(subject);
+        return proof as never;
+      },
+    });
+    expect(asked).toEqual([{ proposalId: PROPOSAL }]);
+    expect(calls).toEqual([
+      {
+        proposalId: PROPOSAL,
+        expectedRevision: 2,
+        requireUndecided: true,
+        refusePageOnly: true,
+      },
+      {
+        proposalId: PROPOSAL,
+        expectedRevision: 2,
+        requireUndecided: true,
+        refusePageOnly: true,
+        presence: proof,
+      },
+    ]);
+    expect(result).toEqual({ status: "approved", data: { result: "applied" } });
+  });
+
+  it("an approval naming no revision reaches no door", async () => {
+    for (const fingerprint of ["", "latest", "-1", "1.5"]) {
+      const { client, calls } = recording({ success: true });
+      const result = await writeForFrame(
+        client,
+        act("approve-proposal", {}, fingerprint)
+      );
+      expect(calls).toEqual([]);
+      expect(result).toMatchObject({
+        status: "denied",
+        data: { result: "denied" },
+      });
+      expect(result.error).toBe(ACT_NEEDS_REVISION);
+    }
+  });
+
+  it("revised meanwhile or decided already is STALE: the door's CONFLICT, never a second approval", async () => {
+    const revised = refusing(
+      "CONFLICT",
+      "This proposal was revised after you reviewed it."
+    );
+    expect(
+      await writeForFrame(revised.client, act("approve-proposal"))
+    ).toEqual({
+      status: "denied",
+      data: { result: "stale" },
+      error: "This proposal was revised after you reviewed it.",
+    });
+    // The second press of a double approve: the door says decided, the card
+    // reads stale (re-read), and nothing else was called.
+    const decided = refusing(
+      "CONFLICT",
+      "This proposal was already decided (Approved), so it cannot be approved."
+    );
+    expect(
+      await writeForFrame(decided.client, act("approve-proposal"))
+    ).toMatchObject({ status: "denied", data: { result: "stale" } });
+    expect(decided.calls).toEqual(["CONFLICT"]);
+  });
+
+  it("an agent's key or a viewer who may not review is DENIED with the door's code; a request they may not see is NOT_FOUND", async () => {
+    expect(
+      await writeForFrame(
+        refusing(
+          "FORBIDDEN",
+          "Approval is the human step: an agent cannot approve proposals."
+        ).client,
+        act("approve-proposal")
+      )
+    ).toEqual({
+      status: "denied",
+      data: { result: "denied" },
+      error: "Approval is the human step: an agent cannot approve proposals.",
+      code: "FORBIDDEN",
+    });
+    expect(
+      await writeForFrame(
+        refusing("NOT_FOUND", "Proposal not found").client,
+        act("reject-proposal")
+      )
+    ).toEqual({
+      status: "denied",
+      data: { result: "denied" },
+      error: "Proposal not found",
+      code: "NOT_FOUND",
+    });
+    // Anything else is failed, with no code: a retry, never "not yours".
+    const boom = await writeForFrame(
+      refusing("INTERNAL_SERVER_ERROR", "boom").client,
+      act("approve-proposal")
+    );
+    expect(boom).toMatchObject({
+      status: "denied",
+      data: { result: "failed" },
+    });
+    expect(boom).not.toHaveProperty("code");
+  });
+
+  it("an approval the pod answers without applying is FAILED, never applied; a queued one is applied", async () => {
+    const handedBack = await writeForFrame(
+      recording({ success: false, partial: { applied: 1 } }).client,
+      act("approve-proposal")
+    );
+    expect(handedBack).toEqual({
+      status: "denied",
+      data: { result: "failed" },
+      error: APPROVAL_NOT_APPLIED,
+    });
+    expect(
+      await writeForFrame(recording({}).client, act("approve-proposal"))
+    ).toMatchObject({ data: { result: "failed" } });
+    expect(
+      await writeForFrame(
+        recording({ success: true, queued: true }).client,
+        act("approve-proposal")
+      )
+    ).toEqual({ status: "approved", data: { result: "applied" } });
+  });
+
+  it("a page-only request is refused by the door (BAD_REQUEST): denied with its words and code", async () => {
+    expect(
+      await writeForFrame(
+        refusing(
+          "BAD_REQUEST",
+          "Open it to approve: approving this skill turns its code on, and only its page shows the code."
+        ).client,
+        act("approve-proposal")
+      )
+    ).toEqual({
+      status: "denied",
+      data: { result: "denied" },
+      error:
+        "Open it to approve: approving this skill turns its code on, and only its page shows the code.",
+      code: "BAD_REQUEST",
+    });
+  });
+
+  it("only a decided act tells the console to read its proposals again", () => {
+    const approved = {
+      status: "approved" as const,
+      data: { result: "applied" },
+    };
+    expect(proposalDecidedBy(act("approve-proposal"), approved)).toBe(PROPOSAL);
+    expect(proposalDecidedBy(act("reject-proposal"), approved)).toBe(PROPOSAL);
+    expect(
+      proposalDecidedBy(act("approve-proposal"), {
+        status: "denied",
+        data: { result: "stale" },
+      })
+    ).toBeNull();
+    expect(
+      proposalDecidedBy(
+        req("act", {
+          action: "set-space-icon",
+          subjectId: PROPOSAL,
+          input: { icon: null },
+          fingerprint: "x",
+        }),
+        approved
+      )
+    ).toBeNull();
+  });
+
+  it("reject-proposal → proposals.reject with the person's reason, or none", async () => {
+    const { client, calls } = recording({ success: true });
+    expect(
+      await writeForFrame(
+        client,
+        act("reject-proposal", { reason: "Wrong client", status: "x" })
+      )
+    ).toEqual({ status: "approved", data: { result: "applied" } });
+    await writeForFrame(client, act("reject-proposal"));
+    expect(calls).toEqual([
+      [
+        "proposals.reject",
+        { proposalId: PROPOSAL, expectedRevision: 2, reason: "Wrong client" },
+        undefined,
+      ],
+      [
+        "proposals.reject",
+        { proposalId: PROPOSAL, expectedRevision: 2 },
+        undefined,
+      ],
+    ]);
+    // Bound like Approve: a reject naming no revision reaches no door.
+    const unbound = recording({ success: true });
+    expect(
+      await writeForFrame(unbound.client, act("reject-proposal", {}, "latest"))
+    ).toMatchObject({ status: "denied", error: ACT_NEEDS_REVISION });
+    expect(unbound.calls).toEqual([]);
+    // Rejecting a decided request is stale too (the door's CONFLICT).
+    expect(
+      await writeForFrame(
+        refusing("CONFLICT", "This proposal was already decided (Approved).")
+          .client,
+        act("reject-proposal")
+      )
+    ).toMatchObject({ status: "denied", data: { result: "stale" } });
   });
 });

@@ -30,9 +30,11 @@ import { isHostProvidedFrameSpecifier } from "../renderables/cell-source-checks.
 import {
   importsBaseKit,
   kitLayersImportedBy,
+  kitModulesEmbeddedBy,
 } from "../renderables/renderer-bundle.js";
 import type { Locale } from "../i18n/locale.js";
 import type { CellFrameProposed } from "./proposed-input.js";
+import type { CellFrameHostInset, CellFramePlacement } from "./page-cell.js";
 import {
   frameTokensWithBrand,
   type SurfaceContextAnchor,
@@ -147,6 +149,19 @@ export interface CellFrameInitContext {
    * the frame is answered denied. Absent: the frame draws the object as it is.
    */
   proposed?: CellFrameProposed;
+  /**
+   * Frame contract 37 (`page-cell.ts`): sent ONLY to a cell that declared
+   * `presentation: page` (it IS the object's page, the host draws none
+   * around it). Where the host placed it: `side` (the beside panel) or
+   * `page` (the whole window). Absent: an older host, or not a page cell.
+   */
+  placement?: CellFramePlacement;
+  /**
+   * Frame contract 37: the CSS px the host's overlaid window controls take
+   * at the start and the end of the page cell's top row; the cell pads its
+   * header by them, so the person sees one header. Absent: pad nothing.
+   */
+  hostInset?: CellFrameHostInset;
 }
 
 const BASE64 =
@@ -280,23 +295,11 @@ export function cellModuleFrameKit(
   modules:
     Pick<Partial<CellFrameHostModules>, "kit" | "kitLayers"> | null | undefined
 ): CellModuleFrameKit {
-  let kit = cellModuleNeedsKit(code);
-  const layers = new Set(cellModuleKitLayers(code));
-  for (;;) {
-    const before = `${kit} ${layers.size}`;
-    const sources = [
-      ...(kit && typeof modules?.kit === "string" ? [modules.kit] : []),
-      ...[...layers].map(
-        (layer) => cellModuleKitLayerSource(modules?.kitLayers, layer) ?? ""
-      ),
-    ];
-    for (const source of sources) {
-      if (cellModuleNeedsKit(source)) kit = true;
-      for (const layer of kitLayersImportedBy(source)) layers.add(layer);
-    }
-    if (`${kit} ${layers.size}` === before)
-      return { kit, layers: [...layers].sort() };
-  }
+  return kitModulesEmbeddedBy(
+    code,
+    typeof modules?.kit === "string" ? modules.kit : undefined,
+    (layer) => cellModuleKitLayerSource(modules?.kitLayers, layer)
+  );
 }
 
 /**

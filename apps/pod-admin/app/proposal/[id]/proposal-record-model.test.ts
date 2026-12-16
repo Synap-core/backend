@@ -194,6 +194,47 @@ describe("recordValue — each value in its type's reading", () => {
   });
 });
 
+describe("proposedRecord — a field set to another item the pod did not name", () => {
+  // Live shape (request d4407543, 11 Dec 2026): an automation sets a change's
+  // `session` to a bare id. Dropped, the request drew an empty change under
+  // Approve and Reject.
+  it("is still a row, said as another item, never a bare id or nothing", () => {
+    const record = proposedRecord({
+      changes: [
+        {
+          path: "properties.session",
+          label: "Session",
+          operation: "update",
+          after: UUID,
+        },
+      ],
+      action: "update",
+      targetName: "Synap-core/backend#1878",
+      kind: "change",
+    });
+    expect(record?.fields.map((f) => [f.label, f.op, f.after])).toEqual([
+      ["Session", "change", { kind: "unnamed" }],
+    ]);
+  });
+
+  it("a machine key holding an id stays out (Advanced has it)", () => {
+    const record = proposedRecord({
+      changes: [
+        {
+          path: "properties.ownerId",
+          label: "OwnerId",
+          operation: "update",
+          after: UUID,
+        },
+      ],
+      action: "update",
+      targetName: "Ship it",
+      kind: "task",
+    });
+    expect(record?.fields).toEqual([]);
+  });
+});
+
 describe("proposedRecord — a skill create: the code is read whole, first", () => {
   // > 600 characters and > 40 lines: both the old text clip and the card's
   // fold would have cut it.

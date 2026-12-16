@@ -97,10 +97,10 @@ export function sectionOfPath(pathname: string): SpaceNavSection | null {
 }
 
 /**
- * A section's page inside a scope. Data and Engine read the scope itself
- * (`?scope=`). Display filters its lists by space (`?space=`, its shared
- * filter): a space opens it filtered; a project, which Display cannot
- * filter by yet, opens it whole with the project's sidebar kept.
+ * A section's page inside a scope. Data, Engine and Display read the scope
+ * itself (`?scope=`; Display through `display-where.ts`, for a space and a
+ * project alike). A space also sets Display's Space chip (`?space=`), so a
+ * link written before the scope was read lands filtered too.
  */
 export function sectionHref(
   scope: SpaceNavScope,
@@ -122,11 +122,10 @@ export function sectionHref(
  * One page of the pod sidebar's list (console-nav `NavItem`), opened inside
  * the scope: the scope rides along (`?scope=`, so the scope's sidebar
  * stays), and a page whose list filters by space (`spaceFilter`) opens
- * filtered to a space. A project, which no list filters by yet, opens it
- * whole with the project's sidebar kept; so does a page with no space
- * filter (Kinds, Automations, Tools, Views and boards). A Display tab with
- * parts is linked to its first part: its bare address redirects and would
- * drop the query.
+ * filtered to a space. Display's places read the scope itself, a project's
+ * included (`display-where.ts`); another list a project cannot filter opens
+ * whole with the project's sidebar kept. A Display tab with parts is linked
+ * to its first part: its bare address redirects and would drop the query.
  */
 export function scopedPageHref(scope: SpaceNavScope, page: NavItem): string {
   const tab = activeDisplayTab(page.href);

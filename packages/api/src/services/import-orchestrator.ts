@@ -16,6 +16,13 @@ import {
   eq,
   ProfileResolutionService,
 } from "@synap/database";
+import { planVaultStructure } from "../import/vault-structure.js";
+import {
+  readProjectsForModel,
+  readVaultStructureContext,
+} from "./import/vault-structure-context.js";
+import type { VaultStructure } from "@synap-core/types/imports";
+import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { createLogger } from "@synap-core/core";
 import {
   adaptItems,
@@ -62,13 +69,21 @@ import {
   buildCorpusMap,
   orderItemsByCorpusMap,
   planFolderHandling,
+  type CorpusFolderEntry,
+  type CorpusMap,
   type CorpusMapSummary,
 } from "../import/corpus-map.js";
-import { buildImportQualityReport } from "../import/quality-report.js";
+import {
+  buildImportQualityReport,
+  measureImportIntegrity,
+} from "../import/quality-report.js";
 import { SharedGraphResolver } from "../import/shared-graph-resolver.js";
 import { resolveIntelligenceService } from "../utils/intelligence-routing.js";
 import { searchService } from "@synap/search";
-import type { CompositeProposalOperation } from "@synap-core/types/proposals";
+import type {
+  CompositeProposalOperation,
+  ProposalItemDisposition,
+} from "@synap-core/types/proposals";
 import { createEventBackedProposal } from "../utils/event-backed-proposal.js";
 import { materializeCompositeGraph } from "../utils/materialize-composite.js";
 import { buildRuleLoopCallers } from "../utils/rule-loop-callers.js";
@@ -103,6 +118,7 @@ import {
   buildImportSummary,
   buildImportGraphProposalData,
   findPriorImportGraphProposal,
+  importInputKey,
   computeImportHomes,
   majorityWorkspaceFromHomes,
   stampScopeAwareHomesOnOps,
@@ -129,6 +145,43 @@ export type { OrchestratorContext };
 const logger = createLogger({ module: "import-orchestrator" });
 
 /**
+ * Who each row of a run IS (`planImportIdentities`), plus what the folder
+ * notes need from it: the row each folded row became, and the rows linked to
+ * an older pod entity by NAME alone (never a folder's parent: its notes would
+ * hang under an unrelated entity). ONE plan for every path: the AI path used
+ * to file none, so a new note named like any pod record of its kind (the
+ * vault's second "IA" note, another file's note) stopped the approval at the
+ * same-name gate (finding a19f7e22, proposal 9f87d016).
+ */
+async function planRunIdentities(
+  ctx: Parameters<typeof lookupImportIdentityCandidates>[0],
+  operations: CompositeProposalOperation[],
+  sourceByRef: ReadonlyMap<string, string>
+) {
+  const plan = planImportIdentities({
+    operations,
+    // Each row's source file, for rows read one per file: two same-name rows
+    // from different files are two things, never folded by name (rule 4).
+    sourceByRef,
+    ...(await lookupImportIdentityCandidates(ctx, operations)),
+  });
+  const keptRefs = new Set(
+    plan.operations.flatMap((o) =>
+      o.op === "create_entity" && o.ref ? [o.ref] : []
+    )
+  );
+  const foldedInto = new Map(
+    [...plan.linkedBySignal, ...plan.matchedByName].flatMap((d) =>
+      !keptRefs.has(d.ref) && d.target ? [[d.ref, d.target] as const] : []
+    )
+  );
+  const linkedByName = new Set(
+    plan.matchedByName.flatMap((d) => (keptRefs.has(d.ref) ? [d.ref] : []))
+  );
+  return { plan, foldedInto, linkedByName };
+}
+
+/**
  * The intake as a caller reads it: the path → document map is the pod's own
  * provenance wiring (`stampImportSourceDocuments`), up to one entry per item.
  */
@@ -148,7 +201,49 @@ interface ImportSourceRoot {
 
 /** Why a changed file is not re-read on the AI path. */
 const DEEP_CHANGED_REASON =
-  "the AI structuring path does not re-read a changed file yet: import it again without aiStructure to update it";
+  "the file changed but its note could not be rebuilt from it: import it again to update it";
+
+/** Why a run asked to be read by the AI was read without it. */
+const AI_UNAVAILABLE = "the AI that structures notes could not be reached";
+
+/**
+ * The first line of a vault note's structure context: the IS reads its
+ * markdown guidance when the context starts with "Markdown"
+ * (`resolveImportContextPrompt`, intelligence service import-context.ts).
+ */
+const MARKDOWN_CONTEXT_LEAD = "Markdown note from a vault";
+
+/** The structure context's lead line for a source (none for a chat export). */
+function contextLeadFor(source: ImportRevealSource): string | undefined {
+  return source === "obsidian" || source === "markdown"
+    ? MARKDOWN_CONTEXT_LEAD
+    : undefined;
+}
+
+/**
+ * The run's paths in Unicode NFC, the one form every match reads (identity,
+ * re-run keys, links). A macOS file name often arrives in NFD ("e" + a
+ * combining accent): the same file read twice in two forms was two files, so
+ * a re-import duplicated every accented note. The paths as sent are kept in
+ * `rawPaths` (the quality report names two forms of one path). Content is
+ * left as sent: its hash is what tells an edited file from an unchanged one.
+ */
+function withNfcPaths(input: ImportAnalyzeInput): ImportAnalyzeInput {
+  const rawPaths = input.rawPaths ?? input.items.map((it) => it.path);
+  const nfc = input.items.every((it) => it.path === it.path.normalize("NFC"));
+  return {
+    ...input,
+    rawPaths,
+    ...(nfc
+      ? {}
+      : {
+          items: input.items.map((it) => ({
+            ...it,
+            path: it.path.normalize("NFC"),
+          })),
+        }),
+  };
+}
 
 /** Why a CSV row was not imported — the one sentence the response carries. */
 export const CSV_ROWS_SKIPPED_REASON =
@@ -179,6 +274,12 @@ export type ImportAnalyzeInput = {
    * explicit `true` turns it on.
    */
   aiStructure?: boolean;
+  /**
+   * Internal: why the AI read was not done although asked (the intelligence
+   * service could not be reached). The run is read deterministically and the
+   * reason is said in its stats and quality report, never silently.
+   */
+  aiUnavailable?: string;
   /**
    * The CSV column→kind table plan (one cheap IS call per CSV, not per row).
    * Its own flag, ON unless explicitly `false`: without it a CSV of people
@@ -230,6 +331,11 @@ export type ImportAnalyzeInput = {
    * Absent → no identity, today's behaviour.
    */
   sourceRootId?: string;
+  /**
+   * Internal: the item paths as the caller sent them, before NFC
+   * (`withNfcPaths`). Set by the first door that normalises them.
+   */
+  rawPaths?: string[];
 };
 
 export type ImportApplyInput = {
@@ -482,6 +588,105 @@ export class ImportOrchestrator {
     });
   }
 
+  /**
+   * The AI path reads only new files; a CHANGED one still updates its own
+   * note, built from the file exactly as the deterministic path builds it
+   * (`buildImportProposal`), so the re-import plan (`planReimport`) turns it
+   * into the same field-by-field update with the same conflict rule. What
+   * the model drew out of the file earlier stays as it is. Its records only
+   * (`chg_<ref>`), never its links: those were filed with the first import.
+   */
+  private static changedFileNoteOps(
+    items: ReadonlyArray<ImportItem>,
+    root: ImportSourceRoot,
+    relationType: string | undefined,
+    validSlugs: Set<string>
+  ): { ops: CompositeProposalOperation[]; refByPath: Map<string, string> } {
+    const cls = classifyImportFiles(root.files, root.known);
+    const changed = items.filter(
+      (it) => it.sourceFile && cls.status.get(it.sourceFile) === "changed"
+    );
+    const refByPath = new Map<string, string>();
+    if (changed.length === 0) return { ops: [], refByPath };
+    const proposal = buildImportProposal(changed, relationType, validSlugs);
+    for (const it of proposal.items) {
+      if (it.sourceFile && !refByPath.has(it.sourceFile))
+        refByPath.set(it.sourceFile, `chg_${it.tempId}`);
+    }
+    const ops = (
+      importProposalToComposite(proposal)
+        .operations as CompositeProposalOperation[]
+    ).flatMap((op) =>
+      op.op === "create_entity" && op.ref
+        ? [{ ...op, ref: `chg_${op.ref}` }]
+        : []
+    );
+    return { ops, refByPath };
+  }
+
+  /**
+   * A vault import's projects and views (`planVaultStructure`, decision
+   * 99b638b1): its project folders proposed as projects (their notes and the
+   * records drawn from them filed into each), and its views as saved filters
+   * with a stable key. Markdown / Obsidian sources only. Returns the ops with
+   * both added (entity ops filed into their project), what the review shows
+   * (`structure`) and the dispositions of what is filed unticked; with
+   * `operations`, only what was planned over them is returned as `operations`
+   * (the caller appends).
+   */
+  private static async withVaultStructure(
+    ops: CompositeProposalOperation[],
+    args: {
+      userId: string;
+      source: string;
+      items: ReadonlyArray<{
+        path: ReadonlyArray<string>;
+        metadata?: Record<string, unknown>;
+      }>;
+      refOfItem: (i: number) => string | undefined;
+      workspaceId: string | null;
+      corpusMap: CorpusMap;
+      folderHandling: ReadonlyArray<CorpusFolderEntry> | undefined;
+    }
+  ): Promise<{
+    operations: CompositeProposalOperation[];
+    structure: VaultStructure | null;
+    dispositions: Record<string, ProposalItemDisposition>;
+  }> {
+    const none = { operations: ops, structure: null, dispositions: {} };
+    if (args.source !== "markdown" && args.source !== "obsidian") return none;
+    if (!ops.some((o) => o.op === "create_entity")) return none;
+    const context = await readVaultStructureContext({
+      userId: args.userId,
+      workspaceId: args.workspaceId,
+    });
+    const plan = planVaultStructure({
+      items: args.items,
+      refOfItem: args.refOfItem,
+      operations: ops,
+      corpusMap: args.corpusMap,
+      folderHandling: args.folderHandling ?? [],
+      workspaceId: args.workspaceId,
+      existingProjects: context.existingProjects,
+      heldViewKeys: context.heldViewKeys,
+      kindPlural: (slug) => {
+        const noun = resolveObjectNounPlural(slug);
+        return noun ? noun.charAt(0).toUpperCase() + noun.slice(1) : slug;
+      },
+      withheld: context.withheld,
+    });
+    const { structure } = plan;
+    const empty =
+      structure.projects.length === 0 &&
+      structure.views.length === 0 &&
+      !structure.withheld;
+    return {
+      operations: plan.operations,
+      structure: empty ? null : structure,
+      dispositions: plan.dispositions,
+    };
+  }
+
   /** Item paths the deep path should read: new files and files with no key. */
   private static newFilesOnly<T extends Pick<ImportItem, "sourceFile">>(
     items: T[],
@@ -553,7 +758,8 @@ export class ImportOrchestrator {
    * materializes until `apply()`. The caller then passes the SAME `operations`
    * (or proposalId SSOT) so what the user previewed is exactly what is created.
    */
-  async analyze(input: ImportAnalyzeInput) {
+  async analyze(rawInput: ImportAnalyzeInput) {
+    const input = withNfcPaths(rawInput);
     let { workspaceId } = this.ctx;
     const { userId } = this.ctx;
     // Optional workspaceId for IS routing + the live-search resolver — a pod-wide
@@ -691,6 +897,13 @@ export class ImportOrchestrator {
     let fileByRef = new Map<string, string>();
     let proposedIdentityResolutionByRef: Record<string, { verb: "separate" }> =
       {};
+    // Which file rows were folded or linked by name (the quality report's
+    // lost bodies), and the file each drawn-out record came from.
+    let runFolds: {
+      foldedInto: ReadonlyMap<string, string>;
+      linkedByName: ReadonlySet<string>;
+    } | null = null;
+    let recordFileByRef = new Map<string, string>();
     let stats: Record<string, unknown> = {};
     let mode: "deep" | "shallow" = "shallow";
     // The op ref each item's record carries (`itemRefs[i]` is `items[i]`'s).
@@ -699,6 +912,10 @@ export class ImportOrchestrator {
     // path reads only NEW files: an unchanged one has nothing to structure,
     // a changed one is listed, not re-read (`DEEP_CHANGED_REASON`).
     const root = await this.readSourceRoot(input, items);
+    // Every item, before the AI path keeps only the new files: a changed one
+    // still updates its note, and a run that falls back reads them all.
+    const allItems = items;
+    let aiFallback: string | null = input.aiUnavailable ?? null;
     if (root && isProse && input.aiStructure === true) {
       items = ImportOrchestrator.newFilesOnly(items, root);
     }
@@ -707,7 +924,7 @@ export class ImportOrchestrator {
     // only: a folder is never an entity (decision 1ca54306). Folders stay as
     // path data on their notes; a folder note parents the folder's other notes
     // (`planFolderHandling`, after the graph is built, on the reordered items).
-    const corpusMap = buildCorpusMap(
+    let corpusMap = buildCorpusMap(
       items.map((it) => ({ pathSegments: it.path, title: it.title }))
     );
     items = orderItemsByCorpusMap(
@@ -727,6 +944,10 @@ export class ImportOrchestrator {
     let deepStructureMeta: StructureRunMeta | null | undefined;
 
     if (isProse && input.aiStructure === true && items.length > 0) {
+      // The pod's projects the model may file a note into. Read before the
+      // model call: a failed read is this import's failure, never "the AI is
+      // unavailable".
+      const availableProjects = await readProjectsForModel(userId);
       try {
         const { client } = await resolveIntelligenceService({
           userId,
@@ -740,12 +961,16 @@ export class ImportOrchestrator {
             availableProfiles,
             validSlugs,
             availableWorkspaces,
+            availableProjects,
             runWorkspaceId: workspaceId,
             resolveExisting: makeGraphResolver(searchService, {
               userId,
               workspaceId: wsId,
             }),
             validateEntity,
+            ...(contextLeadFor(input.source)
+              ? { contextLead: contextLeadFor(input.source) }
+              : {}),
             ...(importContext.instructions
               ? { instructions: importContext.instructions }
               : {}),
@@ -760,11 +985,37 @@ export class ImportOrchestrator {
               o.op === "create_entity" && o.ref ? [o.ref] : []
             )
           );
-          const folders = planFolderHandling(items, corpusMap, (i) =>
-            srcRefs.has(`src${i}`) ? `src${i}` : undefined
+          const ids = await planRunIdentities(
+            this.ctx,
+            deep.operations,
+            new Map(
+              items.flatMap((it, i) =>
+                it.sourceFile ? [[`src${i}`, it.sourceFile] as const] : []
+              )
+            )
+          );
+          identities = summarizeIdentities(ids.plan);
+          proposedIdentityResolutionByRef = ids.plan.identityResolutionByRef;
+          runFolds = ids;
+          // Each note (`src<i>`) and each record drawn out of one names the
+          // file it came from (its source document is stamped from this).
+          recordFileByRef = new Map([
+            ...deep.recordSourceFileByRef,
+            ...items.flatMap((it, i) =>
+              it.sourceFile ? [[`src${i}`, it.sourceFile] as const] : []
+            ),
+          ]);
+          const folders = planFolderHandling(
+            items,
+            corpusMap,
+            (i) =>
+              srcRefs.has(`src${i}`)
+                ? (ids.foldedInto.get(`src${i}`) ?? `src${i}`)
+                : undefined,
+            { canBeFolderNote: (ref) => !ids.linkedByName.has(ref) }
           );
           // Content graph, then folder-note hierarchy links.
-          operations = [...deep.operations, ...folders.operations];
+          operations = [...ids.plan.operations, ...folders.operations];
           corpusMapSummary = folders.corpusMap;
           itemRefs = items.map((_, i) => `src${i}`);
           aiTyped = deep.stats.entityCount;
@@ -772,13 +1023,24 @@ export class ImportOrchestrator {
           stats = { ...deep.stats, corpusMap: corpusMapSummary };
           summary = buildImportSummary(
             operations,
-            input.items.map((i) => i.path)
+            input.items.map((i) => i.path),
+            { matchedByName: identities.matchedByName }
           );
         }
       } catch (e) {
         logger.warn(
           { e, userId },
           "import.analyze deep failed, falling back to shallow"
+        );
+        // Said, never silent: the run is read deterministically, every file
+        // (the AI path had kept only the new ones).
+        aiFallback = AI_UNAVAILABLE;
+        corpusMap = buildCorpusMap(
+          allItems.map((it) => ({ pathSegments: it.path, title: it.title }))
+        );
+        items = orderItemsByCorpusMap(
+          allItems.map((it) => ({ ...it, pathSegments: it.path })),
+          corpusMap
         );
       }
     }
@@ -843,36 +1105,19 @@ export class ImportOrchestrator {
       // entity, a same-name row with a different strong signal is created as
       // a distinct subject (`separate`). Otherwise one same-name row refuses
       // the whole approval at the weak same-name gate.
-      const identityPlan = planImportIdentities({
-        operations: graphOps,
-        // Each row's source file, for rows read one per file: two same-name
-        // rows from different files are two things, never folded by name
-        // (rule 4). Rows of a table or export carry none and fold as before.
-        sourceByRef: fileByRef,
-        ...(await lookupImportIdentityCandidates(this.ctx, graphOps)),
-      });
+      // Rows of a table or export carry no source file and fold as before.
+      const {
+        plan: identityPlan,
+        foldedInto,
+        linkedByName,
+      } = await planRunIdentities(this.ctx, graphOps, fileByRef);
       identities = summarizeIdentities(identityPlan);
       proposedIdentityResolutionByRef = identityPlan.identityResolutionByRef;
+      runFolds = { foldedInto, linkedByName };
       // Folder notes, decided on the rows as identities left them: a row
       // folded into an earlier one is that row, and a note linked to an older
       // pod entity by NAME alone never parents this folder (its notes would
       // hang under an unrelated entity); that folder stays `tag`.
-      const keptRefs = new Set(
-        identityPlan.operations.flatMap((o) =>
-          o.op === "create_entity" && o.ref ? [o.ref] : []
-        )
-      );
-      const foldedInto = new Map(
-        [...identityPlan.linkedBySignal, ...identityPlan.matchedByName].flatMap(
-          (d) =>
-            !keptRefs.has(d.ref) && d.target ? [[d.ref, d.target] as const] : []
-        )
-      );
-      const linkedByName = new Set(
-        identityPlan.matchedByName.flatMap((d) =>
-          keptRefs.has(d.ref) ? [d.ref] : []
-        )
-      );
       const folders = planFolderHandling(
         items,
         corpusMap,
@@ -902,7 +1147,8 @@ export class ImportOrchestrator {
       if (reimportLine) summary = `${summary}, ${reimportLine}`;
     }
 
-    // The AI path keys the notes of the new files it read (`src<i>`).
+    // The AI path keys the notes of the new files it read (`src<i>`), and a
+    // changed file updates its own note from the file (`changedFileNoteOps`).
     if (root && !reimport && mode === "deep") {
       const srcByPath = new Map<string, string>();
       items.forEach((it, i) => {
@@ -910,10 +1156,17 @@ export class ImportOrchestrator {
           srcByPath.set(it.sourceFile, `src${i}`);
         }
       });
+      const changed = ImportOrchestrator.changedFileNoteOps(
+        allItems,
+        root,
+        input.relationType,
+        validSlugs
+      );
+      for (const [path, ref] of changed.refByPath) srcByPath.set(path, ref);
       fileByRef = new Map([...srcByPath].map(([path, ref]) => [ref, path]));
       reimport = await this.planStableIdentity(
         root,
-        operations ?? [],
+        [...(operations ?? []), ...changed.ops],
         (path) => srcByPath.get(path),
         DEEP_CHANGED_REASON
       );
@@ -926,6 +1179,19 @@ export class ImportOrchestrator {
     // unchanged file, every dropped item named by its entity id.
     if (reimport)
       operations = settleReimportRelations(operations ?? [], reimport);
+    const vault = await ImportOrchestrator.withVaultStructure(
+      operations ?? [],
+      {
+        userId,
+        source: input.source,
+        items,
+        refOfItem: (i) => itemRefs[i],
+        workspaceId,
+        corpusMap,
+        folderHandling: corpusMapSummary?.folderHandling,
+      }
+    );
+    operations = vault.operations;
     // A re-run in which every file is unchanged, or changed only where it
     // cannot be written (a conflict, a document body), has nothing to file:
     // like a preview, no proposal, no session, nothing staged, no operation.
@@ -1033,6 +1299,15 @@ export class ImportOrchestrator {
       this.ctx.workspaceId = fencedRunSpace;
     }
     homes = computeImportHomes(ops);
+    if (aiFallback) stats = { ...stats, aiFallback };
+    const integrity = measureImportIntegrity({
+      items,
+      refOfItem: (i) => itemRefs[i],
+      ...(runFolds ? runFolds : {}),
+      rawPaths: input.rawPaths ?? input.items.map((it) => it.path),
+      knownPaths: [...(root?.known.values() ?? [])].map((k) => k.path),
+    });
+    stats = { ...stats, integrity };
 
     const quality = buildImportQualityReport({
       operations: ops,
@@ -1042,6 +1317,8 @@ export class ImportOrchestrator {
       itemCount: input.items.length,
       runWorkspaceId: workspaceId,
       aiStructured: input.aiStructure === true,
+      integrity,
+      fileRefs: new Set(itemRefs.filter(Boolean)),
     });
 
     // Dry-run / previewOnly: return the full graph + quality without filing a
@@ -1052,6 +1329,19 @@ export class ImportOrchestrator {
     // IDEMPOTENCY: identical graph already proposed by THIS user → hand back the
     // existing proposal rather than a clone. `deduplicated: true` keeps that
     // honest at the caller. previewOnly files nothing, so it needs no lookup.
+    // An AI-read run is keyed by what it read, not by what the model made.
+    const inputKey =
+      mode === "deep"
+        ? importInputKey({
+            workspaceId: workspaceId ?? null,
+            projectId: this.ctx.projectId ?? null,
+            source: input.source,
+            items: input.items as ReadonlyArray<{
+              path?: string;
+              content?: string;
+            }>,
+          })
+        : null;
     const priorProposal = filesNothing
       ? null
       : await findPriorImportGraphProposal({
@@ -1059,6 +1349,7 @@ export class ImportOrchestrator {
           workspaceId: workspaceId ?? null,
           projectId: this.ctx.projectId ?? null,
           operations: ops,
+          inputKey,
           ...(input.idempotencyNamespace
             ? { idempotencyNamespace: input.idempotencyNamespace }
             : {}),
@@ -1107,10 +1398,13 @@ export class ImportOrchestrator {
         : null;
     // Each entity created or updated from a file names the source document it
     // was read from (`importSourceDocumentId`). Not part of the dedup key.
-    if (intake?.sourceDocumentIdByPath && fileByRef.size > 0) {
+    // A record drawn out of a note names that note's file too, so it links to
+    // the ONE document that produced it (`writeProducedEdges`).
+    const documentFileByRef = new Map([...recordFileByRef, ...fileByRef]);
+    if (intake?.sourceDocumentIdByPath && documentFileByRef.size > 0) {
       stampImportSourceDocuments(
         ops,
-        fileByRef,
+        documentFileByRef,
         intake.sourceDocumentIdByPath
       ).forEach((op, i) => {
         ops[i] = op;
@@ -1169,12 +1463,19 @@ export class ImportOrchestrator {
           sourceId: targetId,
           workspaceId: workspaceId ?? null,
           projectId: this.ctx.projectId ?? null,
+          inputKey,
           ...(input.idempotencyNamespace
             ? { idempotencyNamespace: input.idempotencyNamespace }
             : {}),
           quality,
           homes,
           corpusMap: corpusMapSummary,
+          ...(vault.structure
+            ? {
+                vaultStructure: vault.structure,
+                dispositions: vault.dispositions,
+              }
+            : {}),
           ...(identities ? { identities } : {}),
           ...(reimport ? { reimport: reimport.summary } : {}),
           ...(Object.keys(proposedIdentityResolutionByRef).length > 0
@@ -1589,7 +1890,8 @@ export class ImportOrchestrator {
    * operations + summary/stats. Prose-only (deep path); structured sources should
    * keep using `analyze()` where 1 row = 1 entity is already correct.
    */
-  async analyzeLarge(input: ImportAnalyzeInput, opts?: LargeImportOpts) {
+  async analyzeLarge(rawInput: ImportAnalyzeInput, opts?: LargeImportOpts) {
+    const input = withNfcPaths(rawInput);
     // Deterministic unless the caller opted in (D4). The chunked deep path
     // below exists to keep cross-chunk dedup ACROSS model calls; with no model
     // call there is nothing to chunk, so the deterministic run is `analyze()`'s
@@ -1622,7 +1924,9 @@ export class ImportOrchestrator {
       input.items
     );
     // Stable identity (wave 2), as in analyze(): read only NEW files; an
-    // unchanged one has nothing to structure, a changed one is listed.
+    // unchanged one has nothing to structure, a changed one updates its note
+    // from the file (`changedFileNoteOps`).
+    const allItems = items;
     const root = await this.readSourceRoot(input, items);
     if (root) items = ImportOrchestrator.newFilesOnly(items, root);
 
@@ -1635,11 +1939,28 @@ export class ImportOrchestrator {
       corpusMap
     );
 
-    const { client } = await resolveIntelligenceService({
-      userId,
-      workspaceId: wsId,
-      capability: "default",
-    });
+    let client: Awaited<
+      ReturnType<typeof resolveIntelligenceService>
+    >["client"];
+    try {
+      ({ client } = await resolveIntelligenceService({
+        userId,
+        workspaceId: wsId,
+        capability: "default",
+      }));
+    } catch (e) {
+      // No AI to read with: the run is read deterministically (every file,
+      // each one note), and says why, instead of failing the whole import.
+      logger.warn(
+        { e, userId },
+        "import.analyzeLarge: no intelligence service, reading deterministically"
+      );
+      return this.analyze({
+        ...input,
+        aiStructure: false,
+        aiUnavailable: AI_UNAVAILABLE,
+      });
+    }
     // Same one assembler as analyze(); every chunk reads the same guidelines.
     const importContext = await assembleStructureContext({
       db,
@@ -1674,8 +1995,15 @@ export class ImportOrchestrator {
     let wikilinkLinksResolved = 0;
     let wikilinkLinksUnresolved = 0;
     const homesByWorkspace: Record<string, number> = {};
+    // Each note and each record drawn out of one → the file it came from.
+    const recordFileByRef = new Map<string, string>();
+    const extractedDropped = { "section-copy": 0, "no-own-content": 0 };
+    let sectionCopiesRemoved = 0;
+    const kindCorrected: Record<string, number> = {};
 
     const totalChunks = Math.max(1, Math.ceil(items.length / chunkSize));
+    // The pod's projects the model may file a note into, read once.
+    const availableProjects = await readProjectsForModel(userId);
     for (let c = 0; c < totalChunks; c++) {
       const chunk = items.slice(c * chunkSize, (c + 1) * chunkSize);
       if (chunk.length === 0) continue;
@@ -1697,10 +2025,14 @@ export class ImportOrchestrator {
           availableProfiles,
           validSlugs,
           availableWorkspaces,
+          availableProjects,
           runWorkspaceId: workspaceId,
           resolveExisting: (slug, title) => shared.resolveExisting(slug, title),
           seedExistingNames: shared.getExistingEntityNames(),
           validateEntity,
+          ...(contextLeadFor(input.source)
+            ? { contextLead: contextLeadFor(input.source) }
+            : {}),
           ...(importContext.instructions
             ? { instructions: importContext.instructions }
             : {}),
@@ -1711,6 +2043,12 @@ export class ImportOrchestrator {
       // Re-namespace this chunk's refs so they never collide with another
       // chunk's `e0`/`src0`/… and stay stable for the cross-chunk apply.
       const prefix = `c${c}_`;
+      for (const [ref, file] of deep.recordSourceFileByRef)
+        recordFileByRef.set(`${prefix}${ref}`, file);
+      chunk.forEach((it, k) => {
+        if (it.sourceFile)
+          recordFileByRef.set(`${prefix}src${k}`, it.sourceFile);
+      });
       for (const op of deep.operations) {
         if (op.op === "create_entity") {
           const newRef = op.ref ? `${prefix}${op.ref}` : undefined;
@@ -1750,6 +2088,11 @@ export class ImportOrchestrator {
       degradedToNote += deep.stats.degradedToNote;
       for (const [t, n] of Object.entries(deep.stats.degradedByProfile ?? {}))
         degradedByProfile[t] = (degradedByProfile[t] ?? 0) + n;
+      for (const [r, n] of Object.entries(deep.stats.extractedDropped))
+        extractedDropped[r as keyof typeof extractedDropped] += n;
+      sectionCopiesRemoved += deep.stats.sectionCopiesRemoved;
+      for (const [t, n] of Object.entries(deep.stats.kindCorrected))
+        kindCorrected[t] = (kindCorrected[t] ?? 0) + n;
       sourceDocCount += deep.stats.sourceDocCount;
       itemsProcessed += deep.stats.itemsProcessed;
       itemsFailed += deep.stats.itemsFailed;
@@ -1787,10 +2130,36 @@ export class ImportOrchestrator {
         o.op === "create_entity" && o.ref ? [o.ref] : []
       )
     );
-    const folders = planFolderHandling(items, corpusMap, (i) => {
-      const ref = `c${Math.floor(i / chunkSize)}_src${i % chunkSize}`;
-      return srcRefs.has(ref) ? ref : undefined;
-    });
+    // Who each row IS, as on every other path (`planRunIdentities`).
+    const ids = await planRunIdentities(
+      this.ctx,
+      operations,
+      new Map(
+        items.flatMap((it, i) =>
+          it.sourceFile
+            ? [
+                [
+                  `c${Math.floor(i / chunkSize)}_src${i % chunkSize}`,
+                  it.sourceFile,
+                ] as const,
+              ]
+            : []
+        )
+      )
+    );
+    const identities = summarizeIdentities(ids.plan);
+    const proposedIdentityResolutionByRef = ids.plan.identityResolutionByRef;
+    operations.length = 0;
+    operations.push(...ids.plan.operations);
+    const folders = planFolderHandling(
+      items,
+      corpusMap,
+      (i) => {
+        const ref = `c${Math.floor(i / chunkSize)}_src${i % chunkSize}`;
+        return srcRefs.has(ref) ? (ids.foldedInto.get(ref) ?? ref) : undefined;
+      },
+      { canBeFolderNote: (ref) => !ids.linkedByName.has(ref) }
+    );
     operations.push(...folders.operations);
 
     // The notes of the new files it read are keyed (`c<chunk>_src<i>`), and
@@ -1807,10 +2176,17 @@ export class ImportOrchestrator {
           );
         }
       });
+      const changed = ImportOrchestrator.changedFileNoteOps(
+        allItems,
+        root,
+        input.relationType,
+        validSlugs
+      );
+      for (const [path, ref] of changed.refByPath) srcByPath.set(path, ref);
       fileByRef = new Map([...srcByPath].map(([path, ref]) => [ref, path]));
       reimport = await this.planStableIdentity(
         root,
-        operations,
+        [...operations, ...changed.ops],
         (path) => srcByPath.get(path),
         DEEP_CHANGED_REASON
       );
@@ -1818,6 +2194,17 @@ export class ImportOrchestrator {
       operations.length = 0;
       for (const op of settled) operations.push(op);
     }
+    const vault = await ImportOrchestrator.withVaultStructure([...operations], {
+      userId,
+      source: input.source,
+      items,
+      refOfItem: (i) => `c${Math.floor(i / chunkSize)}_src${i % chunkSize}`,
+      workspaceId,
+      corpusMap,
+      folderHandling: folders.corpusMap.folderHandling,
+    });
+    operations.length = 0;
+    for (const op of vault.operations) operations.push(op);
     const nothingChanged =
       reimport !== null &&
       !reimport.filesSomething &&
@@ -1829,10 +2216,21 @@ export class ImportOrchestrator {
     if (nothingChanged) operations.length = 0;
     const filesNothing = input.previewOnly === true || nothingChanged;
     const reimportLine = reimport ? describeReimport(reimport.summary) : "";
+    const refOfLargeItem = (i: number) =>
+      `c${Math.floor(i / chunkSize)}_src${i % chunkSize}`;
+    const integrity = measureImportIntegrity({
+      items,
+      refOfItem: refOfLargeItem,
+      foldedInto: ids.foldedInto,
+      linkedByName: ids.linkedByName,
+      rawPaths: input.rawPaths ?? input.items.map((it) => it.path),
+      knownPaths: [...(root?.known.values() ?? [])].map((k) => k.path),
+    });
     const summary =
       buildImportSummary(
         operations,
-        input.items.map((i) => i.path)
+        input.items.map((i) => i.path),
+        { matchedByName: identities.matchedByName }
       ) + (reimportLine ? `, ${reimportLine}` : "");
 
     const stats = {
@@ -1847,6 +2245,9 @@ export class ImportOrchestrator {
       documentCount,
       degradedToNote,
       degradedByProfile,
+      extractedDropped,
+      sectionCopiesRemoved,
+      kindCorrected,
       sourceDocCount,
       byType,
       wikilinkLinksResolved,
@@ -1854,6 +2255,7 @@ export class ImportOrchestrator {
       homesByWorkspace,
       chunks: totalChunks,
       corpusMap: folders.corpusMap,
+      integrity,
     };
 
     // Same session mint rules as analyze() (N≥2 / forceSession / playbook / pass-through).
@@ -1925,17 +2327,27 @@ export class ImportOrchestrator {
       itemCount: input.items.length,
       runWorkspaceId: workspaceId,
       aiStructured: input.aiStructure === true,
+      integrity,
+      fileRefs: new Set(items.map((_, i) => refOfLargeItem(i))),
     });
 
     let proposalId: string | null = null;
     let deduplicated = false;
-    // IDEMPOTENCY — same contract as analyze(); see the note there.
+    // IDEMPOTENCY — same contract as analyze(); see the note there. The AI
+    // read is keyed by what it read (`importInputKey`).
+    const inputKey = importInputKey({
+      workspaceId: workspaceId ?? null,
+      projectId: this.ctx.projectId ?? null,
+      source: input.source,
+      items: input.items as ReadonlyArray<{ path?: string; content?: string }>,
+    });
     const priorProposal = filesNothing
       ? null
       : await findPriorImportGraphProposal({
           userId,
           workspaceId: workspaceId ?? null,
           projectId: this.ctx.projectId ?? null,
+          inputKey,
           operations,
           ...(input.idempotencyNamespace
             ? { idempotencyNamespace: input.idempotencyNamespace }
@@ -1973,10 +2385,12 @@ export class ImportOrchestrator {
             },
           })
         : null;
-    if (intake?.sourceDocumentIdByPath && fileByRef.size > 0) {
+    // Each note and each record drawn out of one names its ONE file.
+    const documentFileByRef = new Map([...recordFileByRef, ...fileByRef]);
+    if (intake?.sourceDocumentIdByPath && documentFileByRef.size > 0) {
       const stamped = stampImportSourceDocuments(
         operations,
-        fileByRef,
+        documentFileByRef,
         intake.sourceDocumentIdByPath
       );
       stamped.forEach((op, i) => {
@@ -2034,13 +2448,24 @@ export class ImportOrchestrator {
           sourceId: batchId,
           workspaceId: workspaceId ?? null,
           projectId: this.ctx.projectId ?? null,
+          inputKey,
           ...(input.idempotencyNamespace
             ? { idempotencyNamespace: input.idempotencyNamespace }
             : {}),
           quality,
           homes,
           corpusMap: stats.corpusMap,
+          ...(vault.structure
+            ? {
+                vaultStructure: vault.structure,
+                dispositions: vault.dispositions,
+              }
+            : {}),
+          identities,
           ...(reimport ? { reimport: reimport.summary } : {}),
+          ...(Object.keys(proposedIdentityResolutionByRef).length > 0
+            ? { proposedIdentityResolutionByRef }
+            : {}),
         }),
       });
       proposalId = (created as { id?: string })?.id ?? null;

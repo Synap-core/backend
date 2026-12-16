@@ -319,7 +319,7 @@ export const proposals = pgTable(
     correlationIdIdx: index("proposals_correlation_id_idx").on(
       table.correlationId
     ),
-    sessionIdIdx: index("proposals_session_id_idx").on(table.sessionId),
+    sessionIdIdx: index("idx_proposals_session_id").on(table.sessionId),
     projectIdIdx: index("proposals_project_id_idx").on(table.projectId),
     stepRunIdIdx: index("idx_proposals_step_run_id").on(table.stepRunId),
     // At-most-one PENDING proposal per normalized change, GLOBAL across agents

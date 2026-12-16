@@ -1,0 +1,476 @@
+"use client";
+
+/**
+ * A CLEANUP PACK, reviewed item by item (pod health W3 lane E). The change
+ * view of a `pod_hygiene/cleanup_pack` request on its own page: the pack's
+ * ONE decision (Approve / Reject) stays the request's decision bar; this
+ * draws each item and its own door.
+ *
+ *   waiting   each row: its subject (a door to its page), why (the caption
+ *             and the analysis claim), and ONE menu holding its decision:
+ *             Apply (the default),
+ *             Leave out (`proposals.rejectItem`), Keep as it is (`rejectItem`
+ *             with `accepted`: never proposed again). An item only a
+ *             person's approval applies is marked. The measured facts of
+ *             every item sit behind ONE toggle, so a row carries one control
+ *             (the screen budget: rules/surfaces).
+ *   applied   each row wears what the pod recorded (applied, refused with
+ *             its reason, being undone, undone, left out); an applied item
+ *             whose action has an undo offers Undo (`proposals.revertItem`).
+ *
+ * An update pack (`entity/update_pack`, `update-pack-model.ts`) is drawn by
+ * the same rows: each item's change as its why, Apply or Leave out.
+ *
+ * A pack with no readable item is a failed read, never an empty one.
+ */
+
+import { useState } from "react";
+import {
+  Button,
+  Dropdown,
+  DropdownItem,
+  DropdownMenu,
+  DropdownTrigger,
+} from "@heroui/react";
+import { ChevronDown, Sparkles, UserCheck } from "lucide-react";
+import { trpc } from "../../../lib/trpc";
+import { kindIcon, kindLabel } from "../../_lib/object/kind-icon";
+import { StatusPill } from "../../(admin)/components/status-pill";
+import { statusPillFor } from "../../(admin)/components/status-tone";
+import {
+  PACK_ROWS_SHOWN,
+  decisionWrite,
+  rowOutcomeState,
+  shownGroups,
+  type CleanupPackReview as Review,
+  type CleanupPackRow,
+  type PackItemDecision,
+} from "./cleanup-pack-model";
+import { proposalPageT } from "./copy";
+
+type T = ReturnType<typeof proposalPageT>;
+
+/** Each decision's catalog keys: its word, and what it does. */
+const DECISION_WORDS = {
+  apply: { label: "pack.decision.apply", hint: "pack.decisionHint.apply" },
+  leave_out: {
+    label: "pack.decision.leave_out",
+    hint: "pack.decisionHint.leave_out",
+  },
+  keep: { label: "pack.decision.keep", hint: "pack.decisionHint.keep" },
+} as const satisfies Record<PackItemDecision, { label: string; hint: string }>;
+
+function Subject({ row }: { row: CleanupPackRow }) {
+  const Icon = kindIcon(row.subject.kind);
+  const name = row.subject.name || kindLabel(row.subject.kind);
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <Icon
+        aria-label={kindLabel(row.subject.kind)}
+        className="h-3.5 w-3.5 shrink-0 text-foreground/55"
+      />
+      {row.href ? (
+        <a
+          href={row.href}
+          data-pack-subject={row.ref}
+          className="min-w-0 break-words text-[13.5px] text-foreground underline decoration-foreground/20 underline-offset-2 hover:decoration-foreground/60"
+        >
+          {name}
+        </a>
+      ) : (
+        <span className="min-w-0 break-words text-[13.5px] text-foreground">
+          {name}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * The item's measured facts, drawn when the reader asked for them (ONE
+ * toggle for the whole pack, so a row carries one control). Unmeasured says
+ * so, never 0.
+ */
+function Facts({ row, t }: { row: CleanupPackRow; t: T }) {
+  if (row.facts.length === 0) return null;
+  return (
+    <dl
+      data-pack-facts={row.ref}
+      className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[12px]"
+    >
+      {row.facts.map((f) => (
+        <div key={f.key} className="contents">
+          <dt className="text-foreground/60">{f.label}</dt>
+          <dd className="break-words text-foreground/85">
+            {f.value === null ? t("pack.notMeasured") : String(f.value)}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/**
+ * The item's ONE decision control while the pack waits: its current choice,
+ * and the menu to change it. Each change is written at once through the
+ * pod's per-item door; the request is then read again.
+ */
+function DecisionMenu({
+  proposalId,
+  review,
+  row,
+  t,
+}: {
+  proposalId: string;
+  review: Review;
+  row: CleanupPackRow;
+  t: T;
+}) {
+  const utils = trpc.useUtils();
+  const reject = trpc.proposals.rejectItem.useMutation();
+  const restore = trpc.proposals.restoreItem.useMutation();
+  const [failed, setFailed] = useState(false);
+  const pending = reject.isPending || restore.isPending;
+  const choose = (to: PackItemDecision) => {
+    const write = decisionWrite(row.decision, to);
+    if (!write) return;
+    setFailed(false);
+    const settle = {
+      // The disposition is the pod's: read the request again.
+      onSuccess: () => void utils.proposals.invalidate(),
+      onError: () => setFailed(true),
+    };
+    if (write.door === "restoreItem") {
+      restore.mutate({ proposalId, itemRef: row.ref }, settle);
+    } else {
+      reject.mutate(
+        {
+          proposalId,
+          itemRef: row.ref,
+          ...(write.reasonCode ? { reasonCode: write.reasonCode } : {}),
+        },
+        settle
+      );
+    }
+  };
+  const name = row.subject.name || kindLabel(row.subject.kind);
+  return (
+    <span className="flex shrink-0 items-center gap-2">
+      {failed && (
+        <span role="alert" className="text-[12px] text-status-down">
+          {t("item.failed")}
+        </span>
+      )}
+      <Dropdown placement="bottom-end">
+        <DropdownTrigger>
+          <Button
+            size="sm"
+            variant="flat"
+            radius="md"
+            data-pack-decision={row.decision}
+            data-item-ref={row.ref}
+            aria-label={t("pack.decisionMenu", { name })}
+            className="h-7 min-w-0 px-2.5 text-[12.5px]"
+            isLoading={pending}
+            endContent={<ChevronDown aria-hidden size={13} />}
+          >
+            {t(DECISION_WORDS[row.decision].label)}
+          </Button>
+        </DropdownTrigger>
+        <DropdownMenu
+          aria-label={t("pack.decisionMenu", { name })}
+          selectionMode="single"
+          disallowEmptySelection
+          selectedKeys={new Set([row.decision])}
+          onAction={(key) => choose(String(key) as PackItemDecision)}
+        >
+          {review.decisions.map((d) => (
+            <DropdownItem
+              key={d}
+              description={t(DECISION_WORDS[d].hint)}
+              data-pack-choice={d}
+            >
+              {t(DECISION_WORDS[d].label)}
+            </DropdownItem>
+          ))}
+        </DropdownMenu>
+      </Dropdown>
+    </span>
+  );
+}
+
+/** Once applied: what the pod recorded for this item, and its Undo. */
+function OutcomeMark({
+  proposalId,
+  row,
+  t,
+}: {
+  proposalId: string;
+  row: CleanupPackRow;
+  t: T;
+}) {
+  const utils = trpc.useUtils();
+  const revert = trpc.proposals.revertItem.useMutation();
+  const [failed, setFailed] = useState(false);
+  const state = rowOutcomeState(row);
+  // The one status door: the outcome word's tone and label.
+  const pill = statusPillFor(state);
+  const undo = () => {
+    setFailed(false);
+    revert.mutate(
+      { proposalId, ref: row.ref },
+      {
+        onSuccess: () => void utils.proposals.invalidate(),
+        // Read again either way: a refused undo leaves the item applied,
+        // a lapsed claim may have been taken by another undo.
+        onError: () => {
+          setFailed(true);
+          void utils.proposals.invalidate();
+        },
+      }
+    );
+  };
+  return (
+    <span className="flex shrink-0 flex-wrap items-center gap-2">
+      {failed && (
+        <span role="alert" className="text-[12px] text-status-down">
+          {t("pack.undoFailed")}
+        </span>
+      )}
+      {pill ? (
+        <span data-pack-outcome={state}>
+          <StatusPill kind={pill.kind} label={pill.label} />
+        </span>
+      ) : (
+        <span
+          data-pack-outcome="applying"
+          className="text-[12px] text-foreground/60"
+        >
+          {t("pack.applying")}
+        </span>
+      )}
+      {row.canUndo && (
+        <Button
+          size="sm"
+          variant="light"
+          radius="md"
+          data-verb="undo-item"
+          data-item-ref={row.ref}
+          className="h-7 min-w-0 px-2 text-[12.5px]"
+          isLoading={revert.isPending}
+          onPress={undo}
+        >
+          {t("pack.undo")}
+        </Button>
+      )}
+    </span>
+  );
+}
+
+function PackRow({
+  proposalId,
+  review,
+  row,
+  showFacts,
+  t,
+}: {
+  proposalId: string;
+  review: Review;
+  row: CleanupPackRow;
+  showFacts: boolean;
+  t: T;
+}) {
+  const refused =
+    row.outcome?.outcome === "refused" ? row.outcome.reason : undefined;
+  return (
+    <li data-pack-item={row.ref} className="flex min-w-0 flex-col gap-1 py-2.5">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <Subject row={row} />
+        {review.decidable ? (
+          <DecisionMenu
+            proposalId={proposalId}
+            review={review}
+            row={row}
+            t={t}
+          />
+        ) : review.applied || row.outcome ? (
+          /* A failed approval may still have applied some items: what the
+             pod recorded is said; Undo only on an applied pack. */
+          <OutcomeMark proposalId={proposalId} row={row} t={t} />
+        ) : null}
+      </div>
+      {row.reasonLine && (
+        <p className="pl-5 text-[12.5px] text-foreground/75">
+          {row.reasonLine}
+        </p>
+      )}
+      {refused && (
+        <p className="pl-5 text-[12px] text-status-down">{refused}</p>
+      )}
+      {review.applied &&
+        row.decision === "keep" &&
+        rowOutcomeState(row) === "skipped_by_reviewer" && (
+          <p className="pl-5 text-[12px] text-foreground/60">
+            {t("pack.keptAfter")}
+          </p>
+        )}
+      {(row.humanOnly && review.decidable) || row.origin === "analysis" ? (
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 pl-5 text-[12px] text-foreground/65">
+          {row.humanOnly && review.decidable && (
+            <span data-pack-human-only="" className="flex items-center gap-1">
+              <UserCheck aria-hidden size={12} />
+              {t("pack.humanOnly")}
+            </span>
+          )}
+          {row.origin === "analysis" && (
+            <span className="flex items-center gap-1">
+              <Sparkles aria-hidden size={12} />
+              {t("pack.fromAnalysis")}
+            </span>
+          )}
+        </p>
+      ) : null}
+      {showFacts && row.facts.length > 0 && (
+        <div className="pl-5">
+          <Facts row={row} t={t} />
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** The counts under the heading: what approving applies, or what it did. */
+function Glance({ review, t }: { review: Review; t: T }) {
+  const parts: string[] = [];
+  if (review.applied) {
+    const count = (o: string) =>
+      review.rows.filter((r) => r.outcome?.outcome === o).length;
+    const applied = count("applied");
+    const refused = count("refused");
+    const undone = count("reverted");
+    if (applied > 0) parts.push(t("pack.receiptApplied", { n: applied }));
+    if (refused > 0) parts.push(t("pack.receiptRefused", { n: refused }));
+    if (undone > 0) parts.push(t("pack.receiptUndone", { n: undone }));
+  } else {
+    parts.push(
+      t("pack.glance", { apply: review.willApply, total: review.total })
+    );
+  }
+  if (review.leftOut > 0)
+    parts.push(t("pack.glanceLeftOut", { n: review.leftOut }));
+  if (review.kept > 0) parts.push(t("pack.glanceKept", { n: review.kept }));
+  if (parts.length === 0) return null;
+  return (
+    <p data-pack-glance="" className="text-[12.5px] text-foreground/70">
+      {parts.map((part, i) => (
+        <span key={part}>
+          {i > 0 && <span aria-hidden> · </span>}
+          {part}
+        </span>
+      ))}
+    </p>
+  );
+}
+
+export function CleanupPackReview({
+  proposalId,
+  review,
+}: {
+  proposalId: string;
+  review: Review;
+}) {
+  const t = proposalPageT();
+  const utils = trpc.useUtils();
+  const [all, setAll] = useState(false);
+  const [showFacts, setShowFacts] = useState(false);
+
+  if (review.readFailed) {
+    return (
+      <section
+        role="alert"
+        data-pack-read-failed=""
+        className="flex flex-col items-start gap-2 rounded-lg bg-status-down/5 px-4 py-3.5 ring-1 ring-inset ring-status-down/25"
+      >
+        <h2 className="font-heading text-[15px] font-medium text-foreground">
+          {t("pack.readFailed")}
+        </h2>
+        <p className="text-[12.5px] text-foreground/75">
+          {t("pack.readFailedHint")}
+        </p>
+        <Button
+          size="sm"
+          variant="flat"
+          radius="md"
+          className="h-7 px-2.5 text-[12.5px]"
+          onPress={() => void utils.proposals.get.invalidate()}
+        >
+          {t("pack.retry")}
+        </Button>
+      </section>
+    );
+  }
+
+  const groups = all
+    ? review.groups
+    : shownGroups(review.groups, PACK_ROWS_SHOWN);
+  return (
+    <section
+      aria-label={t("pack.count", { n: review.total })}
+      data-cleanup-pack=""
+      className="flex flex-col gap-2 rounded-lg bg-foreground/[0.03] px-4 py-3.5 ring-1 ring-inset ring-foreground/10"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <h2 className="font-heading text-[15px] font-medium text-foreground">
+          {t("pack.count", { n: review.total })}
+        </h2>
+        {review.rows.some((r) => r.facts.length > 0) && (
+          <Button
+            size="sm"
+            variant="light"
+            data-pack-facts-toggle={showFacts ? "on" : "off"}
+            aria-expanded={showFacts}
+            className="h-7 min-w-0 px-1 text-[12.5px] text-foreground/65"
+            onPress={() => setShowFacts((v) => !v)}
+          >
+            {showFacts ? t("pack.factsHide") : t("pack.factsShow")}
+          </Button>
+        )}
+      </div>
+      <Glance review={review} t={t} />
+      {groups.map((group) => (
+        <div key={group.action} data-pack-group={group.action}>
+          <h3 className="pt-1 text-[12.5px] font-medium text-foreground/80">
+            {group.heading}
+          </h3>
+          <ul className="flex flex-col divide-y divide-foreground/[0.05]">
+            {group.rows.map((row) => (
+              <PackRow
+                key={row.ref}
+                proposalId={proposalId}
+                review={review}
+                row={row}
+                showFacts={showFacts}
+                t={t}
+              />
+            ))}
+          </ul>
+        </div>
+      ))}
+      {!all && review.total > PACK_ROWS_SHOWN && (
+        <Button
+          size="sm"
+          variant="light"
+          className="self-start px-1 text-[12.5px] text-foreground/65"
+          onPress={() => setAll(true)}
+        >
+          {t("pack.showAll", { n: review.total })}
+        </Button>
+      )}
+      {review.unreadable > 0 && (
+        <p data-pack-unreadable="" className="text-[12px] text-status-stale">
+          {t("pack.unreadable", { n: review.unreadable })}
+        </p>
+      )}
+    </section>
+  );
+}

@@ -93,6 +93,12 @@ export const CELL_BRIDGE_READ_OPS = {
   // label, as a `:::synap-ask` directive names it. A session or a slot the
   // viewer cannot read is an error, never an empty answer.
   "sessions.ask": ["id", "slot"],
+  // One REQUEST (frame contract 36, `proposals/card.ts`): the read a
+  // proposal card draws from, the viewer's own `proposals.get` (its
+  // visibility floor and review verdict) projected lean by the pod to a
+  // `ProposalCardAnswer`, never the request's payload. A request the viewer
+  // may not see is NOT_FOUND, whether it exists or not.
+  "proposals.get": ["id"],
   "playbook.process": ["playbookId", "playbookIds"],
   "playbook.scorecard": ["playbookId"],
   // `id`, not `projectId`: naming one project is not a lens; the pod floors it.
@@ -283,7 +289,33 @@ export const CELL_BRIDGE_READ_OPS = {
     "limit",
   ],
   "entities.window": ["from", "to", "statusCategories", "timeZone", "limit"],
+  // A CHANNEL (frame contract 34, `chat-turn.ts`): the room a page shows,
+  // read as its own page reads it, so the app's room (`RoomView`) runs in a
+  // frame on its own tRPC hooks. `chat.channel` is `chat.getChannel` (the
+  // channel, its linked object and its type, which say whether the person may
+  // write; its context items when `includeContext` is true); `chat.messages` is `chat.getMessages`, one
+  // keyset page, newest first (`cursor`: the last id of the previous page),
+  // at most `CHAT_MESSAGES_FRAME_MAX_LIMIT` a page; `chat.members` is
+  // `chat.listRoomMembers` (who is in the room: the authors' names and kinds).
+  // All on the viewer's floor (the channel visibility rule), one object by
+  // its id: no lens.
+  // Frame contract 37 (`chat-room.ts`, the channel wave): `chat.channel`
+  // answers the room's `place` when `includePlace` is true (its space and
+  // project, named on the viewer's floor); `chat.mentionables` is
+  // `chat.listMentionables` (the composer's `@` and `#`: `query` ranks,
+  // `kinds` narrows to some of `CHAT_MENTIONABLE_KINDS`, `limit` at most
+  // `CHAT_MENTIONABLES_MAX_LIMIT` a list); `chat.search` is
+  // `chat.searchMessages` in that one channel (`query` required, `limit` at
+  // most `CHAT_SEARCH_FRAME_MAX_LIMIT`).
+  "chat.channel": ["channelId", "includeContext", "includePlace"],
+  "chat.messages": ["channelId", "cursor", "limit"],
+  "chat.members": ["channelId"],
+  "chat.mentionables": ["channelId", "query", "kinds", "limit"],
+  "chat.search": ["channelId", "query", "limit"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
+
+/** The most messages one `chat.messages` page carries. */
+export const CHAT_MESSAGES_FRAME_MAX_LIMIT = 50;
 
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
 
@@ -298,6 +330,38 @@ export function isCellBridgeReadOp(op: unknown): op is CellBridgeReadOp {
     typeof op === "string" &&
     Object.prototype.hasOwnProperty.call(CELL_BRIDGE_READ_OPS, op)
   );
+}
+
+/**
+ * Reads only a renderer bundle from Synap may make (`FRAME_ROOM_SOURCE`), the
+ * same fence as `chat.send` (founder default of the renderers wave review,
+ * 15 Dec 2026, open to override): a conversation is the person's, so a
+ * third-party pack, an HTML page or a generated cell never reads every
+ * channel the viewer sees. Refused when a bundle from any other source
+ * declares one (the install door) and when any surface but a Synap bundle's
+ * installed cell, or the person's own draft (a local pack on their own
+ * computer), asks (the frame read door). `proposals.get` (frame contract
+ * 35) is fenced the same way (default of the proposal-card lane, open to
+ * override): what an AI asks to change is review material, read only by
+ * Synap's own card, whose Approve and Reject (`act`) are Synap-only too.
+ * The room's `chat.mentionables` and `chat.search` (frame contract 37, the
+ * channel wave) too: who and what the viewer may name, and what was said,
+ * are the person's.
+ */
+export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
+  new Set<CellBridgeReadOp>([
+    "chat.channel",
+    "chat.messages",
+    "chat.members",
+    // Frame contract 37: the room's `@` / `#` and its search.
+    "chat.mentionables",
+    "chat.search",
+    "proposals.get",
+  ]);
+
+/** True only for a read a Synap bundle alone may make. */
+export function isCellBridgeSynapOnlyReadOp(op: unknown): boolean {
+  return (CELL_BRIDGE_SYNAP_ONLY_READ_OPS as ReadonlySet<unknown>).has(op);
 }
 
 /**
@@ -420,6 +484,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "sessions.get": "unaffected",
   // One question of one session by its id (frame contract 23).
   "sessions.ask": "unaffected",
+  // One request by its id (frame contract 36).
+  "proposals.get": "unaffected",
   "playbook.process": "unaffected",
   "playbook.scorecard": "unaffected",
   "project.pillars": "unaffected",
@@ -488,6 +554,15 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // what is dated narrows to the project inside the space, as the list does.
   "events.window": "refused",
   "entities.window": "filters",
+  // One channel by its id, and its messages (frame contract 34).
+  "chat.channel": "unaffected",
+  "chat.messages": "unaffected",
+  "chat.members": "unaffected",
+  // The room's `@` / `#` and its search (frame contract 37): scoped by the
+  // ONE channel they name (its space, pod-wide when it has none), never by
+  // the frame's lens.
+  "chat.mentionables": "unaffected",
+  "chat.search": "unaffected",
 };
 
 /**
@@ -1058,8 +1133,9 @@ export function commandsListAnswer(
  * or an artifact such as `document`, `pull_request`), unmapped: the reader
  * decides which of them are kinds of its space. At most 30. THE rule: the
  * Home's "made" read (`lifecycle.home`) reads a space's playbooks through it,
- * and so does the space health check `produced-vs-declared`
- * (`services/space-contract/space-health-sources.ts`).
+ * and so do the space health check `produced-vs-declared`
+ * (`services/space-contract/space-health-sources.ts`) and the space-relevance
+ * facts (`services/automations/space-relevance.ts`).
  */
 export function playbookOutputKinds(p: Record<string, unknown>): string[] {
   const slots = [
@@ -2273,6 +2349,9 @@ export const CELL_BRIDGE_LIST_PARAMS: ReadonlySet<string> = new Set([
   "subjectIds",
   "types",
   "subjectTypes",
+  // `chat.mentionables` (frame contract 37): a narrowing list, the kinds
+  // the composer's menu names (`CHAT_MENTIONABLE_KINDS`), one answer.
+  "kinds",
 ]);
 
 /** The most keys one batch read answers; the rest are refused, never cut. */

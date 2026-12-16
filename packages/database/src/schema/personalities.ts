@@ -6,8 +6,9 @@
  * 0506 merged today's agent DUTIES (0469, `agent_duties`) in: every duty is a
  * pod-wide personality with the same slug, carrying its `write_mode` and
  * `worker`. An agent's DEFAULT is `users.agent_role` (the default
- * personality's slug; part of the agent's identity, 0395); what it CAN ALSO
- * BE is `agent_personalities`. Holding or wearing one NEVER changes access.
+ * personality's slug; no longer part of the agent's identity since 0530);
+ * what it CAN ALSO BE is `agent_personalities`. Holding or wearing one NEVER
+ * changes access.
  *
  * Design 880e6ec7 §3-4, founder decisions of 30 Nov 2026 (decision 5c657b30):
  * a personality is NOT an agent (agents are `users` rows) and NOT a skill

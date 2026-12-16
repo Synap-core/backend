@@ -61,8 +61,10 @@ import {
   desc,
   inArray,
   computeMessageHash,
-  emitMessageEvent,
+  dispatchMessageEvent,
+  oweMessageEvent,
   isUniqueViolation,
+  type OwedMessageEvent,
 } from "@synap/database";
 import {
   ChannelType,
@@ -1183,31 +1185,34 @@ export function registerThreadsRoutes(app: HubHono): void {
         return row;
       });
 
-      const messageIds = await db.transaction(async (tx) => {
+      // Keystone fact, owed with the batch (W-b): one fact per landed row,
+      // in the batch's own transaction — this door mirrors/imports a whole
+      // conversation, so direction follows each item's own role (user = the
+      // mirrored human/external side = inbound; assistant/system = the
+      // agent/system side = outbound). No workspaceId/entityId lookup here —
+      // honest absence over a per-item query (mirrors post-message.ts).
+      const { messageIds, owed } = await db.transaction(async (tx) => {
         const inserted: string[] = [];
-        for (const row of prepared) {
-          await tx.insert(messages).values(row);
-          inserted.push(row.id);
+        const facts: OwedMessageEvent[] = [];
+        for (let i = 0; i < prepared.length; i++) {
+          await tx.insert(messages).values(prepared[i]);
+          inserted.push(prepared[i].id);
+          facts.push(
+            await oweMessageEvent(tx, {
+              type:
+                prepared[i].role === "user"
+                  ? "message.received"
+                  : "message.sent",
+              userId: actingUserIds[i],
+              channelId: threadId,
+              messageId: prepared[i].id,
+              data: { role: prepared[i].role },
+            })
+          );
         }
-        return inserted;
+        return { messageIds: inserted, owed: facts };
       });
-
-      // Keystone fact write: one fact per landed row — this door mirrors/
-      // imports a whole conversation, so direction follows each item's own
-      // role (user = the mirrored human/external side = inbound; assistant/
-      // system = the agent/system side = outbound). Reached only after the
-      // transaction above lands the batch. No workspaceId/entityId lookup
-      // here — honest absence over a per-item query (mirrors post-message.ts).
-      for (let i = 0; i < prepared.length; i++) {
-        await emitMessageEvent({
-          type:
-            prepared[i].role === "user" ? "message.received" : "message.sent",
-          userId: actingUserIds[i],
-          channelId: threadId,
-          messageId: prepared[i].id,
-          data: { role: prepared[i].role },
-        });
-      }
+      for (const fact of owed) await dispatchMessageEvent(fact);
 
       // autoRespond: only fire for the LAST user message in the batch to
       // avoid spawning N IS jobs for an N-message replay.
@@ -1446,37 +1451,40 @@ export function registerThreadsRoutes(app: HubHono): void {
           }
         : clientMetadata;
 
-      await db.insert(messages).values({
-        id: msgId,
-        channelId: threadId,
-        role: body.role as MessageRole,
-        content: body.content,
-        userId,
-        authorType: ctxAgentUserId
-          ? MessageAuthorType.AI_AGENT
-          : MessageAuthorType.HUMAN,
-        ...(ctxAgentUserId
-          ? {
-              routedTeammateId: ctxAgentUserId,
-              routedSource: RoutedSource.DIRECT,
-            }
-          : {}),
-        hash,
-        ...(postMetadata ? { metadata: postMetadata } : {}),
-      });
+      const owed = await db.transaction(async (tx) => {
+        await tx.insert(messages).values({
+          id: msgId,
+          channelId: threadId,
+          role: body.role as MessageRole,
+          content: body.content,
+          userId,
+          authorType: ctxAgentUserId
+            ? MessageAuthorType.AI_AGENT
+            : MessageAuthorType.HUMAN,
+          ...(ctxAgentUserId
+            ? {
+                routedTeammateId: ctxAgentUserId,
+                routedSource: RoutedSource.DIRECT,
+              }
+            : {}),
+          hash,
+          ...(postMetadata ? { metadata: postMetadata } : {}),
+        });
 
-      // Keystone fact write: this door mirrors the MCP `synap_post_message`
-      // door — an identified acting identity posted into the channel, so it
-      // is always `message.sent` regardless of the chat-render `role`. No
-      // workspaceId/entityId lookup here — honest absence over a per-post
-      // query (mirrors post-message.ts).
-      await emitMessageEvent({
-        type: "message.sent",
-        userId,
-        channelId: threadId,
-        messageId: msgId,
-        data: { role: body.role },
+        // Keystone fact, owed with the insert (W-b): this door mirrors the
+        // MCP `synap_post_message` door — an identified acting identity
+        // posted into the channel, so it is always `message.sent` regardless
+        // of the chat-render `role`. No workspaceId/entityId lookup here —
+        // honest absence over a per-post query (mirrors post-message.ts).
+        return oweMessageEvent(tx, {
+          type: "message.sent",
+          userId,
+          channelId: threadId,
+          messageId: msgId,
+          data: { role: body.role },
+        });
       });
+      await dispatchMessageEvent(owed);
 
       // Who hears about it — the ONE resolution the MCP and tRPC post doors
       // share (`notify-room-post.ts`): @mentioned humans (an agent's operator

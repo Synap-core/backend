@@ -637,6 +637,8 @@ export const COMPOSITE_VIEW_TYPES = [
   "table",
   "kanban",
   "gallery",
+  // An import's daily notes by their day (`config.dateField`).
+  "calendar",
   "pipeline",
   "bento",
 ] as const;
