@@ -546,6 +546,8 @@ export function needsYouSlotClassSql(
       -- Parked (A4 check 3, \`isParked\`): owed, in no list.
       WHEN coalesce(jsonb_typeof(slot->'parkedAt') = 'string'
         AND slot->>'parkedAt' <> '', false) THEN NULL
+      -- Folded under a head still asked (A5, \`isFoldedHidden\`): no card.
+      WHEN ${foldedHiddenSql(col(s, "expected_outputs"))} THEN NULL
       WHEN NOT ${realAskerSql()} THEN 'from_system'
       WHEN ${session} = 'stopped' AND ${SLOT_ENDS_WITH_SESSION_SQL}
         AND NOT coalesce(${blocksOpenPr}, false) THEN 'stopped'
@@ -562,6 +564,32 @@ export function needsYouSlotClassSql(
         THEN 'review_later'
       ELSE 'needs_you'
     END)`;
+}
+
+/**
+ * SQL boolean over `slot` in its session's `outputs`: folded under a head
+ * that is still asked, or behind an earlier question folded under the same
+ * head (A5). THE twin of `isFoldedHidden` (@synap-core/types/needs-you):
+ * the same plain "still asked" facts, the same order (owedSince, then label).
+ */
+export function foldedHiddenSql(outputs: SQL): SQL {
+  return drizzleSql`coalesce(jsonb_typeof(slot->'foldedInto') = 'object'
+      AND coalesce(slot->'foldedInto'->>'key', '') <> ''
+      AND EXISTS (
+        SELECT 1 FROM jsonb_array_elements(
+          CASE WHEN jsonb_typeof(${outputs}) = 'array' THEN ${outputs} ELSE '[]'::jsonb END
+        ) AS o
+        WHERE o->>'owner' = 'human'
+          AND o->'answer' IS NULL
+          AND coalesce(o->>'retiredAt', '') = ''
+          AND o->>'status' IS DISTINCT FROM 'done'
+          AND o IS DISTINCT FROM slot
+          AND (o->>'key' = slot->'foldedInto'->>'key'
+            OR (o->'foldedInto'->>'key' = slot->'foldedInto'->>'key'
+              AND (coalesce(o->>'owedSince', '') COLLATE "C" < coalesce(slot->>'owedSince', '') COLLATE "C"
+                OR (coalesce(o->>'owedSince', '') = coalesce(slot->>'owedSince', '')
+                  AND coalesce(o->>'label', '') COLLATE "C" < coalesce(slot->>'label', '') COLLATE "C"))))
+      ), false)`;
 }
 
 function slotsOf(s: string): SQL {

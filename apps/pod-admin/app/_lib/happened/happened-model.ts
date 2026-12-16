@@ -84,15 +84,24 @@ export function happenedWindows(
  * The read of one window (`signals.list`, lens history). `cursor` pages the
  * window to older rows; it never runs past the window's start (`since`).
  */
+/**
+ * Where a Happened reads: a space, or a project (its filed records and its
+ * sessions, founder answer "project-activity": `readHappened` reads both the
+ * ledger and the events through what is filed in it).
+ */
+export type HappenedScope = { workspaceId: string } | { projectId: string };
+
 export function happenedReadInput(
-  scope: { workspaceId: string },
+  scope: HappenedScope,
   window: TimeRange,
   limit: number,
   cursor?: string
 ) {
   return {
     lens: "history" as const,
-    workspaceId: scope.workspaceId,
+    ...("workspaceId" in scope
+      ? { workspaceId: scope.workspaceId }
+      : { projectId: scope.projectId }),
     since: window.from.toISOString(),
     // `cursor` = strictly older than: the window's exclusive end at first.
     cursor: cursor ?? window.to.toISOString(),
@@ -138,4 +147,19 @@ export function happenedNextCursor(
   if (!oldest) return null;
   const at = oldest instanceof Date ? oldest : new Date(oldest);
   return Number.isFinite(at.getTime()) ? at.toISOString() : null;
+}
+
+/**
+ * A project's History page on one range: its Happened "Show all". The
+ * default range is encoded by omitting `?range=` (the chip's own rule).
+ */
+export function projectHistoryHref(
+  id: string,
+  range: string,
+  defaultRange: string
+): string {
+  const page = `/projects/${encodeURIComponent(id)}/history`;
+  return range === defaultRange
+    ? page
+    : `${page}?${HAPPENED_RANGE_PARAM}=${encodeURIComponent(range)}`;
 }

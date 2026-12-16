@@ -257,6 +257,35 @@ describe("advanceSessionStage — the gated path", () => {
     expect(olderEmits).toEqual([]);
   });
 
+  it("the owed fact carries the chain the move came with (bySystem), so a fact rule counts it", async () => {
+    const cause = {
+      by: "reaction",
+      reactionId: "r-loop",
+      transitionId: "t-1",
+      chainId: "chain-1",
+      depth: 3,
+    } as const;
+    await advanceSessionStage({
+      session: session("draft"),
+      toStage: "review",
+      userId: USER_ID,
+      stageWrite: "caller",
+      bySystem: { cause: cause as never },
+    });
+    expect(emits).toHaveLength(1);
+    expect(emits[0]).toMatchObject({ action: "stage_changed", cause });
+  });
+
+  it("a person's own advance owes its fact with no chain (it starts one)", async () => {
+    await advanceSessionStage({
+      session: session("draft"),
+      toStage: "review",
+      userId: USER_ID,
+      stageWrite: "caller",
+    });
+    expect(emits[0]).toMatchObject({ cause: null });
+  });
+
   it("carries the agent identity onto the gate proposal when an agent advanced", async () => {
     await advanceSessionStage({
       session: session("draft"),

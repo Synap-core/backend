@@ -3565,6 +3565,23 @@ function sessionFilingSummary(data: Record<string, unknown>): string {
 }
 
 /**
+ * " as <label>" for a proposal whose hand names a role (`handedRole`, the
+ * hand-role door's `{slug, label}`); "" when it names none.
+ */
+function handedRoleClause(data: Record<string, unknown>): string {
+  const role = data.handedRole;
+  if (!role || typeof role !== "object") return "";
+  const { label, slug } = role as Record<string, unknown>;
+  const name =
+    typeof label === "string" && label.trim()
+      ? label.trim()
+      : typeof slug === "string" && slug.trim()
+        ? slug.trim()
+        : null;
+  return name ? ` as ${name}` : "";
+}
+
+/**
  * Build a short human-readable summary of what's being proposed.
  * Example: `Create task "Design new onboarding flow"`
  *          `Delete entity ent_abc`
@@ -3682,9 +3699,11 @@ export function buildProposalSummary(
         ? `Take ${agent} off ${noun} "${name}"`
         : `Take ${agent} off a ${noun}`;
     }
+    // The role it wears for this work travels with the hand (`handedRole`).
+    const as = handedRoleClause(data);
     return name
-      ? `Hand ${noun} "${name}" to ${agent}`
-      : `Hand a ${noun} to ${agent}`;
+      ? `Hand ${noun} "${name}" to ${agent}${as}`
+      : `Hand a ${noun} to ${agent}${as}`;
   }
   // WHO IS ON A GOAL (W3) — the goal hand-off (`track/assign_agent`) and an
   // agent's participant change under `track/update`: names the goal, who, and
@@ -3717,7 +3736,11 @@ export function buildProposalSummary(
         ? data.targetName
         : undefined);
     if (goal) {
-      return `Start ${resolveObjectNoun("session").toLowerCase()} "${goal}"`;
+      // A start that hands its agents a role says it (`handedRole`).
+      const as = handedRoleClause(data);
+      return `Start ${resolveObjectNoun("session").toLowerCase()} "${goal}"${
+        as ? `, its agents handed${as}` : ""
+      }`;
     }
   }
 

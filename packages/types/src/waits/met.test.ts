@@ -8,6 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { DEV_LOOP_EVENT_TYPES as T } from "../events/dev-loop.js";
 import {
+  UNTIL_TO_ENDED,
   WAIT_LOOK_BACK,
   answerWaitMet,
   parseWaitUntil,
@@ -217,6 +218,33 @@ describe("the shared rules, as hold-resume reads them", () => {
     });
     // Not a subject ref: nothing to judge.
     expect(subjectWaitMet({ moves: "main:a/b" }, SINCE, [])).toBeNull();
+  });
+
+  it(`subjectWaitMet with to "ended" (W5a): only a move into done or lost wakes it, and an end that stands meets it`, () => {
+    const until = { moves: `entity:${EID}`, to: UNTIL_TO_ENDED };
+    // A pause, a move into review: not an end.
+    expect(
+      subjectWaitMet(until, SINCE, [
+        move(5, "review", "active"),
+        move(6, "on_hold", "paused"),
+      ])
+    ).toBeNull();
+    expect(
+      subjectWaitMet(until, SINCE, [
+        move(5, "review", "active"),
+        move(6, "lost_it", "lost"),
+      ])
+    ).toMatchObject({ by: "moved", move: { to: "lost_it" } });
+    expect(
+      subjectWaitMet(until, SINCE, [move(7, "won", "done")])
+    ).toMatchObject({ by: "moved", move: { to: "won" } });
+    // Ended before the Wait began: it stands where the Wait wants it.
+    expect(
+      subjectWaitMet(until, SINCE, [move(-5, "won", "done")])
+    ).toMatchObject({ by: "stands" });
+    expect(
+      subjectWaitMet(until, SINCE, [move(-5, "review", "active")])
+    ).toBeNull();
   });
 
   it("answerWaitMet matches the slot by key or label, answered by the owner", () => {

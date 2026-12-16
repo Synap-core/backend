@@ -661,6 +661,15 @@ export async function runFrameReadOp(
         slot: required(op, "a slot", str(p.slot)),
       });
     }
+    // One request (frame contract 36): the read a proposal card draws from,
+    // the viewer's own `proposals.get` projected lean; a request the viewer
+    // may not see is NOT_FOUND, never told apart from one that is not there.
+    case "proposals.get": {
+      const id = required(op, "an id", str(p.id));
+      if (!isUuid(id)) throw badRequest(`"${op}" id is not a request's id.`);
+      const { readProposalCard } = await import("../proposals/card-read.js");
+      return readProposalCard(ctx, id);
+    }
     case "playbook.process": {
       // By id, whatever the lens: the process reads the playbook on the
       // caller's floor and each part in the playbook's OWN space.

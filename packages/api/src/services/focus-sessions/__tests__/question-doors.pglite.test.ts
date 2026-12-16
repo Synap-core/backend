@@ -74,7 +74,7 @@ vi.mock("../notify-needs-you.js", async (importOriginal) => ({
 }));
 vi.mock("../slot-asked-event.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  logSlotsAsked: async () => 0,
+  oweSlotsAsked: async () => [],
 }));
 vi.mock("../block-guidelines.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

@@ -180,7 +180,7 @@ import {
   type SessionWorkedBy,
 } from "../services/focus-sessions/session-worked-by.js";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { ScopeFilterShape, resolveScope } from "../utils/scope-filter.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import {
@@ -1805,6 +1805,53 @@ export const focusSessionsRouter = router({
     }),
 
   /**
+   * THE REVIEW BUNDLE of ONE output (`review-bundle.ts`): what changed, its
+   * checks, how the run went and the decision left to the person, in one
+   * read: the "Review a result" page. A composition of the readers `get`
+   * uses, under the same read floor. A session the viewer cannot read, or an
+   * output key it does not declare as an outcome (an input slot is not one),
+   * is NOT_FOUND; a section that failed is
+   * `unavailable` inside the bundle, never an error of the whole read.
+   */
+  reviewBundle: protectedProcedure
+    .input(
+      z.object({
+        sessionId: z.string().uuid(),
+        outputKey: z.string().min(1).max(200),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const roster = rosterReadFor(ctx);
+      const userId = requireUserId(ctx.userId);
+      const row = await db.query.focusSessions.findFirst({
+        where: and(
+          eq(focusSessions.id, input.sessionId),
+          sessionReadableWhere({ userId, roster })
+        ),
+      });
+      if (!row) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `Focus session ${input.sessionId} not found`,
+        });
+      }
+      const { readSessionReviewBundle } =
+        await import("../services/focus-sessions/review-bundle.js");
+      const bundle = await readSessionReviewBundle(row, input.outputKey, {
+        database: db,
+        userId,
+        roster,
+      });
+      if (!bundle) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `This session declares no output with key "${input.outputKey}"`,
+        });
+      }
+      return bundle;
+    }),
+
+  /**
    * Get a single focus session by ID.
    * Scoped to the authenticated user — cannot read another user's session.
    *
@@ -2198,6 +2245,13 @@ export const focusSessionsRouter = router({
         expectedOutputs: z.array(expectedOutputItemSchema).default([]),
         channelId: z.string().uuid().optional(),
         agentIds: z.array(z.string()).default([]),
+        /**
+         * With `agentIds`: the ROLE the agents it is handed to wear for its
+         * work (a personality slug the person can wear, `hand-role.ts`).
+         * Checked by `createFocusSession` (`UNKNOWN_ROLE`; refused with no
+         * agent handed), never dropped.
+         */
+        role: z.string().min(1).max(200).optional(),
         // Optional project association. The active work context stays
         // independent from this persisted association.
         projectId: z.string().uuid().nullish(),
@@ -2255,6 +2309,7 @@ export const focusSessionsRouter = router({
         expectedOutputs: input.expectedOutputs,
         channelId: input.channelId ?? null,
         agentIds: input.agentIds,
+        ...(input.role !== undefined ? { role: input.role } : {}),
         parentSessionId: input.parentSessionId ?? null,
         forOutput: input.forOutput ?? null,
         blockedBySessionIds: input.blockedBySessionIds ?? [],
@@ -2319,6 +2374,10 @@ export const focusSessionsRouter = router({
    * comes off the roster in the same act, through the ONE detach door
    * (`detachSessionAgent`, as MCP `removeAgentId` and Hub PATCH do; a person
    * applies directly there too), after the append.
+   *
+   * `role` names the role the agent wears for this work (a personality slug
+   * the person can wear, `resolveHandRole`); one nobody can wear is refused
+   * (`UNKNOWN_ROLE` as `data.reasonCode`) before anything is written.
    */
   attachAgent: protectedProcedure
     .input(
@@ -2326,6 +2385,7 @@ export const focusSessionsRouter = router({
         id: z.string().uuid(),
         agentId: z.string().min(1),
         removeAgentId: z.string().min(1).optional(),
+        role: z.string().max(200).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -2360,12 +2420,16 @@ export const focusSessionsRouter = router({
           cause: { reasonCode: refused.reason },
         });
       }
+      const { assertHandRole } =
+        await import("../services/focus-sessions/hand-role.js");
+      const role = await assertHandRole(userId, input.role);
       const { attachSessionAgent, detachSessionAgent } =
         await import("../services/focus-sessions/attach-session-agent.js");
       const result = await attachSessionAgent({
         sessionId: input.id,
         agentId: input.agentId,
         userId,
+        role: role?.slug ?? null,
       });
       if (result.status === "not_found") {
         throw new TRPCError({
@@ -3162,9 +3226,14 @@ export const focusSessionsRouter = router({
         input.capabilityKind === "capability"
           ? await getCapabilityMemberParts([input.capabilityId])
           : [{ kind: input.capabilityKind, id: input.capabilityId }];
-      if (grantParts.length > 0) {
-        const workspaceId = session.workspaceId;
-        await db.transaction(async (tx) => {
+      // The grant's rows and its event (durable-events E2, FULL) commit
+      // together: the fact is OWED in the grant's transaction and delivered
+      // after commit (its history row, then every reactor). An empty
+      // container writes no grant row: its transaction owes the fact alone,
+      // after the `grants` edge above (the link door has no executor yet).
+      const workspaceId = session.workspaceId;
+      const granted = await db.transaction(async (tx) => {
+        if (grantParts.length > 0) {
           await tx.insert(vaultGrants).values(
             grantParts.map((p) => ({
               grantableType: p.kind,
@@ -3181,20 +3250,22 @@ export const focusSessionsRouter = router({
             sessionId: session.id,
             partIds: grantParts.map((p) => p.id),
           });
+        }
+        return oweEvent(tx, {
+          subjectType: "focus_session",
+          action: "grant_capability",
+          subjectId: session.id,
+          userId: ctx.userId,
+          workspaceId,
+          sessionId: session.id,
+          data: {
+            capabilityKind: input.capabilityKind,
+            capabilityId: input.capabilityId,
+          },
+          delivery: "full",
         });
-      }
-
-      emitSideEffects({
-        subjectType: "focus_session",
-        action: "grant_capability",
-        subjectId: session.id,
-        userId: ctx.userId,
-        workspaceId: session.workspaceId,
-        data: {
-          capabilityKind: input.capabilityKind,
-          capabilityId: input.capabilityId,
-        },
       });
+      await dispatchOwed(granted);
 
       return { granted: true, status: "granted" as const };
     }),

@@ -72,7 +72,8 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
     }),
     eventRepository: { append: async () => undefined },
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
 // A completed turn here DID its work: this suite is about what the turn end
@@ -175,6 +176,7 @@ import {
   playbookRuns,
   proposals,
   lifecycleTransitionOutbox,
+  eventOutbox,
   sessionStageRuns,
 } from "@synap/database";
 import { registerFocusSessionsRoutes } from "../../../routers/hub-protocol/rest/focus-sessions.js";
@@ -354,6 +356,9 @@ describe("a completed turn never completes a staged run with stages left", () =>
       relations,
       sessionStageRuns,
       lifecycleTransitionOutbox,
+      // A run's ask OWES its slot_asked fact in the slot's transaction
+      // (durable-events W-a): the owe needs its outbox table.
+      eventOutbox,
       // A gate pending on the session waits on the person (the turn end reads it).
       proposals,
     ]) {

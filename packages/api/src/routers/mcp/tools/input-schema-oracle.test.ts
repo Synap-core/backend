@@ -98,9 +98,14 @@ const SUBJECT_KEY =
 const BAR_KIND =
   "the pod keeps a cell's contentKind `document` and `command-bar` (founder 16 Dec 2026, finding eb0ffc6e): CONTENT_KINDS gains both, after the manifest was frozen";
 
+const HAND_ROLE =
+  "the role travels with the hand-off (orchestration, founder 15 Dec 2026, backend#1987): a hand-off names the role the agent wears, after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
   "synap_create_cell.properties.contentKind.enum": BAR_KIND,
   "synap_create_cell.properties.contentKind.description": BAR_KIND,
+  "synap_start_session.properties.role": HAND_ROLE,
+  "synap_update_session.properties.role": HAND_ROLE,
   "synap_get_document.properties.limit.description": DOCUMENT_DOORS_HONEST,
   "synap_get_document.properties.offset.description": DOCUMENT_DOORS_HONEST,
   "synap_create_document.properties.reads.description": DOCUMENT_DOORS_HONEST,
@@ -115,6 +120,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_get_timeline.properties.subjectTypes": TIMELINE_RANGE,
   "synap_get_timeline.properties.types": TIMELINE_RANGE,
   "synap_get_timeline.properties.cursor": TIMELINE_RANGE,
+  "synap_get_timeline.properties.projectId":
+    "a range narrows to a project: its filed records and its sessions (founder answer project-activity, session 9c36edea), after the manifest was frozen",
   "synap_ask_person.properties.resolvesWhen": RESOLVES_WHEN,
   "synap_ask_person.properties.subjectKey": SUBJECT_KEY,
   "synap_start_session.properties.outcomes.items.properties.subjectKey":

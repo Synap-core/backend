@@ -160,6 +160,16 @@ export const en = {
   "proposals.rule.deny.pod": "Your AIs may not {verb} {things}",
   "proposals.rule.tool.auto": "{who} may use “{name}”",
   "proposals.rule.tool.deny": "{who} may not use “{name}”",
+  // A cleanup item for a second agent of one program in one place (0530,
+  // `retire_agent` why `same_place`): what it is, then what pausing and
+  // removing it costs, said before the person approves.
+  "proposals.cleanup.samePlace":
+    "Same program and place as {kept} · one agent per program on a {computer}: pause it, then remove it from its page",
+  "proposals.cleanup.samePlace.anOlderAgent": "an older agent",
+  "proposals.cleanup.samePlace.usedWithinDay":
+    "Used in the last day: pausing it stops that work",
+  "proposals.cleanup.samePlace.keptLacksRole":
+    "{kept} does not wear {role} yet: give it that duty first; removing {extra} deletes its history and its saved key (`agents.{slug}`) stops working until `synap agents add --as {slug}` is run again",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -295,6 +305,13 @@ export const fr: Catalog<typeof en> = {
   "proposals.rule.deny.pod": "Vos IA ne peuvent pas {verb} les {things}",
   "proposals.rule.tool.auto": "{who} peut utiliser «\u00a0{name}\u00a0»",
   "proposals.rule.tool.deny": "{who} ne peut pas utiliser «\u00a0{name}\u00a0»",
+  "proposals.cleanup.samePlace":
+    "Même programme et même place que {kept} · un seul agent par programme sur un {computer} : mettez-le en pause, puis supprimez-le depuis sa page",
+  "proposals.cleanup.samePlace.anOlderAgent": "un agent plus ancien",
+  "proposals.cleanup.samePlace.usedWithinDay":
+    "Utilisé dans les dernières 24 heures : le mettre en pause arrête ce travail",
+  "proposals.cleanup.samePlace.keptLacksRole":
+    "{kept} n’a pas encore la fonction {role} : donnez-lui d’abord cette fonction ; supprimer {extra} efface son historique, et sa clé enregistrée (`agents.{slug}`) ne fonctionne plus tant que `synap agents add --as {slug}` n’est pas relancé",
 };
 
 export const proposalsCopy = { en, fr } as const;

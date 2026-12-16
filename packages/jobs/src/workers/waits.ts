@@ -75,6 +75,7 @@ import { randomUUID } from "node:crypto";
 import {
   and,
   backfillHoldWaits,
+  backfillStageChildWaits,
   currentHoldOf,
   db,
   drizzleSql,
@@ -1421,7 +1422,16 @@ export async function handleWaits(
     return { sent: ids.length };
   }
   if ("backfill" in data && data.backfill) {
-    return backfillHoldWaits(db, now);
+    const holds = await backfillHoldWaits(db, now);
+    // A step's child runs (W5a): their settle is a Wait. One that already
+    // ended is judged at once (its birth check), not at the safety net.
+    const stageChildren = await backfillStageChildWaits(db, now);
+    await sendEach(stageChildren.endedWaitIds, (id) => ({
+      data: { waitId: id, eventId: null, why: "birth" },
+      key: `wait:${id}:birth`,
+      seconds: WAIT_FACT_DEDUP_SECONDS,
+    }));
+    return { holds, stageChildren };
   }
   return tick(now);
 }

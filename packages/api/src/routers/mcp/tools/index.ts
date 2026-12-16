@@ -2848,6 +2848,18 @@ export function toolDefinitions() {
               )
           )
         ),
+        role: groupedInput(
+          "sessions",
+          launchInput(
+            "launch",
+            z
+              .string()
+              .optional()
+              .describe(
+                "With agentIds or handToAgentId: the role (personality slug) they wear for this work."
+              )
+          )
+        ),
         templateId: launchInput(
           "launch",
           z
@@ -3188,8 +3200,15 @@ export function toolDefinitions() {
             .string()
             .optional()
             .describe(
-              "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent — re-attaching an agent already on the session writes nothing. Another agent is refused when it cannot take the person's work (paused, not theirs, or its program or computer does not take this kind of work: code or a playbook run)."
+              "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent: re-adding an agent already on it writes nothing, unless `role` differs: it is re-handed (hand time moves). Another agent is refused when it cannot take the person's work (paused, not theirs, or its program or computer does not take this kind of work: code or a playbook run)."
             )
+        ),
+        role: groupedInput(
+          "sessions",
+          z
+            .string()
+            .optional()
+            .describe("With addAgentId: the role (personality slug) it wears.")
         ),
         removeAgentId: groupedInput(
           "sessions",
@@ -4206,7 +4225,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "What happened, newest first — read-only. A RANGE: `from` (ISO, or YYYY-MM-DD in the person's zone) and `to` (default now; a day counts whole), or a `preset`; narrow it to a space (`workspaceId`), a session, `types` or things (`subjectIds`). Range limits scale with scope: a refusal says how to narrow. Page with `nextCursor` as `cursor`. WITHOUT a range, name ONE of `goalId`, `sessionId`, `pr` (`owner/name#n` or url): its history (moves, decisions, asks, PR and CI facts). Items: `id`, `at`, `type`/`kind`, `actor`, `refs`; `truncated` = more. How: `load_skill` `system/synap/lenses`.",
+        "What happened, newest first — read-only. A RANGE: `from` (ISO, or YYYY-MM-DD in the person's zone) and `to` (default now; a day counts whole), or a `preset`; narrow it to a space (`workspaceId`), a project, a session, `types` or things (`subjectIds`). Range limits scale with scope: a refusal says how to narrow. Page with `nextCursor` as `cursor`. WITHOUT a range, name ONE of `goalId`, `sessionId`, `pr` (`owner/name#n` or url): its history (moves, decisions, asks, PR and CI facts). Items: `id`, `at`, `type`/`kind`, `actor`, `refs`; `truncated` = more. How: `load_skill` `system/synap/lenses`.",
       input: z.object({
         goalId: z.string().optional(),
         sessionId: z.string().optional(),
@@ -4215,6 +4234,7 @@ export function toolDefinitions() {
         to: z.string().optional(),
         preset: z.enum(TIMELINE_PRESETS).optional(),
         workspaceId: z.string().optional(),
+        projectId: z.string().optional(),
         subjectIds: z.array(z.string()).max(50).optional(),
         subjectTypes: z
           .array(z.string())

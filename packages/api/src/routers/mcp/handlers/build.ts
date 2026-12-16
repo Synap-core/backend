@@ -350,6 +350,8 @@ export async function launchPlaybook(
     trackId: trimmed(args.trackId),
     trackStage: trimmed(args.trackStage),
     handToAgentId: trimmed(args.handToAgentId),
+    // Checked by `playbooks.run` (`hand-role.ts`), never dropped.
+    role: trimmed(args.role),
     // Validated by `playbooks.run` (`playbookRunnerSchema`), never dropped.
     ...(args.runner !== undefined ? { runner: args.runner } : {}),
     ...(args.stageRunners !== undefined

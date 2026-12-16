@@ -2073,6 +2073,145 @@
       }
     },
     {
+      "key": "FOCUS_SESSION_SLOT_ASKED",
+      "type": "focus_session.slot_asked.completed",
+      "label": "Question asked",
+      "domain": "Focus sessions",
+      "description": "An agent asked the person something about one of a session's slots.",
+      "subject": { "type": "focus_session", "id": "the session" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": false,
+      "filterKeys": [
+        "askFingerprint",
+        "askedByAgentUserId",
+        "blockedReason",
+        "decisionId",
+        "expectedLabel",
+        "kind",
+        "sessionId",
+        "why"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": { "type": "string" },
+          "expectedLabel": { "type": "string" },
+          "kind": { "type": ["string", "null"] },
+          "blockedReason": { "type": ["string", "null"] },
+          "why": { "type": ["string", "null"] },
+          "ask": {},
+          "askFingerprint": { "type": ["string", "null"] },
+          "askedByAgentUserId": { "type": ["string", "null"] },
+          "decisionId": { "type": "string" }
+        },
+        "required": [
+          "sessionId",
+          "expectedLabel",
+          "blockedReason",
+          "why",
+          "ask",
+          "askFingerprint",
+          "askedByAgentUserId"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "FOCUS_SESSION_QUESTION_WITHDRAWN",
+      "type": "focus_session.question_withdrawn.completed",
+      "label": "Question withdrawn",
+      "domain": "Focus sessions",
+      "description": "An agent withdrew a question it had asked the person.",
+      "subject": { "type": "focus_session", "id": "the session" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": false,
+      "filterKeys": [
+        "expectedLabel",
+        "handedBack",
+        "note",
+        "questionId",
+        "sessionId",
+        "withdrawnAt",
+        "withdrawnBy"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": { "type": "string" },
+          "expectedLabel": { "type": ["string", "null"] },
+          "questionId": { "type": ["string", "null"] },
+          "withdrawnBy": { "type": "string" },
+          "note": { "type": "string" },
+          "handedBack": { "type": "boolean" },
+          "withdrawnAt": { "type": "string" }
+        },
+        "required": [
+          "sessionId",
+          "expectedLabel",
+          "questionId",
+          "withdrawnBy",
+          "note",
+          "handedBack",
+          "withdrawnAt"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "FOCUS_SESSION_SLOT_HANDED_BACK",
+      "type": "focus_session.slot_handed_back.completed",
+      "label": "Handed back",
+      "domain": "Focus sessions",
+      "description": "The person said \"Not mine\" about a slot an agent handed them.",
+      "subject": { "type": "focus_session", "id": "the session" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": false,
+      "filterKeys": [
+        "askMode",
+        "askedBy",
+        "blockedReason",
+        "expectedLabel",
+        "handedBackAt",
+        "handedBackBy",
+        "kind",
+        "messageId",
+        "sessionId"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": { "type": "string" },
+          "expectedLabel": { "type": "string" },
+          "kind": { "type": ["string", "null"] },
+          "blockedReason": { "type": ["string", "null"] },
+          "askMode": { "type": ["string", "null"] },
+          "askedBy": { "type": ["string", "null"] },
+          "handedBackBy": { "type": "string" },
+          "handedBackAt": { "type": "string" },
+          "messageId": { "type": ["string", "null"] }
+        },
+        "required": [
+          "sessionId",
+          "expectedLabel",
+          "blockedReason",
+          "askMode",
+          "askedBy",
+          "handedBackBy",
+          "handedBackAt"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
       "key": "FOCUS_SESSION_SLOT_ATTESTED",
       "type": "focus_session.slot_attested.completed",
       "label": "Marked as done by you",
@@ -3362,67 +3501,18 @@
       "reach": "log",
       "reachesMatcher": false,
       "waitable": false,
-      "filterKeys": [],
+      "filterKeys": ["fields"],
       "payloadSchema": {
         "type": "object",
-        "properties": {},
-        "additionalProperties": {}
-      }
-    },
-    {
-      "key": "FOCUS_SESSION_SLOT_ASKED",
-      "type": "focus_session.slot_asked.completed",
-      "label": "Question asked",
-      "domain": "Focus sessions",
-      "description": "An agent asked the person something about one of a session's slots.",
-      "subject": { "type": "focus_session", "id": "the session" },
-      "source": "pod",
-      "class": "fact",
-      "reach": "log",
-      "reachesMatcher": false,
-      "waitable": false,
-      "filterKeys": [],
-      "payloadSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": {}
-      }
-    },
-    {
-      "key": "FOCUS_SESSION_QUESTION_WITHDRAWN",
-      "type": "focus_session.question_withdrawn.completed",
-      "label": "Question withdrawn",
-      "domain": "Focus sessions",
-      "description": "An agent withdrew a question it had asked the person.",
-      "subject": { "type": "focus_session", "id": "the session" },
-      "source": "pod",
-      "class": "fact",
-      "reach": "log",
-      "reachesMatcher": false,
-      "waitable": false,
-      "filterKeys": [],
-      "payloadSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": {}
-      }
-    },
-    {
-      "key": "FOCUS_SESSION_SLOT_HANDED_BACK",
-      "type": "focus_session.slot_handed_back.completed",
-      "label": "Handed back",
-      "domain": "Focus sessions",
-      "description": "The person said \"Not mine\" about a slot an agent handed them.",
-      "subject": { "type": "focus_session", "id": "the session" },
-      "source": "pod",
-      "class": "fact",
-      "reach": "log",
-      "reachesMatcher": false,
-      "waitable": false,
-      "filterKeys": [],
-      "payloadSchema": {
-        "type": "object",
-        "properties": {},
+        "properties": {
+          "fields": { "type": "array", "items": { "type": "string" } },
+          "autoApproved": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": {}
+          }
+        },
+        "required": ["fields"],
         "additionalProperties": {}
       }
     },

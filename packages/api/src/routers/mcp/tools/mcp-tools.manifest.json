@@ -1823,6 +1823,10 @@
               "type": "string"
             }
           },
+          "role": {
+            "description": "With agentIds or handToAgentId: the role (personality slug) they wear for this work.",
+            "type": "string"
+          },
           "templateId": {
             "description": "Optional playbook UUID it follows from the start (omitted: bound on facts, see the description; null skips the suggestions). With launch: the playbook to run.",
             "type": ["string", "null"]
@@ -2525,7 +2529,11 @@
             "type": "string"
           },
           "addAgentId": {
-            "description": "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent — re-attaching an agent already on the session writes nothing. Another agent is refused when it cannot take the person's work (paused, not theirs, or its program or computer does not take this kind of work: code or a playbook run).",
+            "description": "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent: re-adding an agent already on it writes nothing, unless `role` differs: it is re-handed (hand time moves). Another agent is refused when it cannot take the person's work (paused, not theirs, or its program or computer does not take this kind of work: code or a playbook run).",
+            "type": "string"
+          },
+          "role": {
+            "description": "With addAgentId: the role (personality slug) it wears.",
             "type": "string"
           },
           "removeAgentId": {
@@ -3563,7 +3571,7 @@
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "What happened, newest first — read-only. A RANGE: `from` (ISO, or YYYY-MM-DD in the person's zone) and `to` (default now; a day counts whole), or a `preset`; narrow it to a space (`workspaceId`), a session, `types` or things (`subjectIds`). Range limits scale with scope: a refusal says how to narrow. Page with `nextCursor` as `cursor`. WITHOUT a range, name ONE of `goalId`, `sessionId`, `pr` (`owner/name#n` or url): its history (moves, decisions, asks, PR and CI facts). Items: `id`, `at`, `type`/`kind`, `actor`, `refs`; `truncated` = more. How: `load_skill` `system/synap/lenses`.",
+      "description": "What happened, newest first — read-only. A RANGE: `from` (ISO, or YYYY-MM-DD in the person's zone) and `to` (default now; a day counts whole), or a `preset`; narrow it to a space (`workspaceId`), a project, a session, `types` or things (`subjectIds`). Range limits scale with scope: a refusal says how to narrow. Page with `nextCursor` as `cursor`. WITHOUT a range, name ONE of `goalId`, `sessionId`, `pr` (`owner/name#n` or url): its history (moves, decisions, asks, PR and CI facts). Items: `id`, `at`, `type`/`kind`, `actor`, `refs`; `truncated` = more. How: `load_skill` `system/synap/lenses`.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3595,6 +3603,9 @@
             ]
           },
           "workspaceId": {
+            "type": "string"
+          },
+          "projectId": {
             "type": "string"
           },
           "subjectIds": {
@@ -10466,6 +10477,7 @@
         "correlationId": "sessions",
         "channelId": "sessions",
         "agentIds": "sessions",
+        "role": "sessions",
         "playbookName": "sessions",
         "handToAgentId": "sessions",
         "runner": "sessions",
@@ -10497,6 +10509,7 @@
         "expectedOutputs": "sessions",
         "addOutput": "sessions",
         "addAgentId": "sessions",
+        "role": "sessions",
         "removeAgentId": "sessions",
         "followPlaybookId": "sessions",
         "params": "sessions",

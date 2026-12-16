@@ -31,7 +31,10 @@ const { state, calls, dbStub } = vi.hoisted(() => {
     return node;
   }
   const shared = chain();
-  const dbStub = {
+  const dbStub: Record<string, unknown> = {
+    // The stamp and its owed event share one transaction (durable-events
+    // E2, FULL): the same stub, as the transaction handle.
+    transaction: async (fn: (tx: unknown) => unknown) => fn(dbStub),
     query: {
       focusSessions: {
         findFirst: async () => state.session,
@@ -58,6 +61,14 @@ vi.mock("@synap/database", async (importOriginal) => {
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/events")>()),
   emitSideEffects: vi.fn(),
+  // The triage event is OWED in the stamp's transaction, then dispatched.
+  oweEvent: vi.fn(async () => ({
+    id: "owed-1",
+    at: new Date(0),
+    type: "focus_session.triage_accepted.completed",
+    duplicate: false,
+  })),
+  dispatchOwed: vi.fn(async () => 1),
 }));
 vi.mock("../../../lib/event-helpers.js", () => ({
   logEvent: vi.fn(async () => "event-id"),

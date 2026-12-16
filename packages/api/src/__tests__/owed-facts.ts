@@ -19,7 +19,7 @@
 
 /** One owed fact, as its delivery fans it out (plus its catalog type). */
 export interface OwedFactCapture extends Record<string, unknown> {
-  /** `<subjectType>.<action>.completed`: the events row's type. */
+  /** `<subjectType>.<action>.completed` (or the fact's explicit `type`): the events row's type. */
   type: string;
   subjectType: string;
   action: string;
@@ -38,32 +38,76 @@ type OweEvent = (
   fact: Record<string, unknown>
 ) => Promise<{ id: string; type: string }>;
 
-/** The real `oweEvent`, each fact also handed to `onFact`. */
+type OweAndDispatch = (
+  fact: Record<string, unknown>
+) => Promise<{ id: string; type: string } | null>;
+
+/** The fact as its fan-out gives it, plus its id and type. */
+function captured(
+  f: Record<string, unknown>,
+  owed: { id: string; type: string }
+): OwedFactCapture {
+  return {
+    type: owed.type,
+    subjectType: f.subjectType as string,
+    action: f.action as string,
+    subjectId: f.subjectId as string,
+    userId: f.userId as string,
+    workspaceId: (f.workspaceId as string | null | undefined) ?? null,
+    sessionId: (f.sessionId as string | null | undefined) ?? null,
+    data: (f.data as Record<string, unknown>) ?? {},
+    eventId: owed.id,
+    durable: true,
+  };
+}
+
+/**
+ * The real `oweEvent` and `oweAndDispatch` (a door whose write already
+ * committed), each fact also handed to `onFact`.
+ */
 export function captureOwedFacts(
   actual: Record<string, unknown>,
-  onFact: (fact: OwedFactCapture) => void
-): { oweEvent: OweEvent } {
-  // `@synap/events` exports the one-fact door (`oweEvent`); every session
-  // door owes through it.
+  onFact: (fact: OwedFactCapture) => void,
+  opts: {
+    /**
+     * The catalog type whose owe FAILS (throws) now, or null: a test that
+     * proves a door owes IN its write's transaction makes the owe fail and
+     * reads the write rolled back with it.
+     */
+    failType?: () => string | null;
+  } = {}
+): { oweEvent: OweEvent; oweAndDispatch: OweAndDispatch } {
+  const refuse = (f: Record<string, unknown>) => {
+    // An explicit `type` (a catalogued type that predates the naming
+    // grammar: `message.sent`) is the fact's type.
+    const type =
+      typeof f.type === "string"
+        ? f.type
+        : `${String(f.subjectType)}.${String(f.action)}.completed`;
+    if (opts.failType?.() === type) {
+      throw new Error(`owe failed (test): ${type}`);
+    }
+  };
+  // `@synap/events` exports the one-fact doors; every session door owes
+  // through one of them.
   const owe = actual.oweEvent as OweEvent;
-  if (typeof owe !== "function") {
-    throw new Error("captureOwedFacts: @synap/events exports no oweEvent");
+  const oweAfter = actual.oweAndDispatch as OweAndDispatch;
+  if (typeof owe !== "function" || typeof oweAfter !== "function") {
+    throw new Error(
+      "captureOwedFacts: @synap/events exports no oweEvent / oweAndDispatch"
+    );
   }
   return {
     oweEvent: async (tx, f) => {
+      refuse(f);
       const owed = await owe(tx, f);
-      onFact({
-        type: owed.type,
-        subjectType: f.subjectType as string,
-        action: f.action as string,
-        subjectId: f.subjectId as string,
-        userId: f.userId as string,
-        workspaceId: (f.workspaceId as string | null | undefined) ?? null,
-        sessionId: (f.sessionId as string | null | undefined) ?? null,
-        data: (f.data as Record<string, unknown>) ?? {},
-        eventId: owed.id,
-        durable: true,
-      });
+      onFact(captured(f, owed));
+      return owed;
+    },
+    oweAndDispatch: async (f) => {
+      refuse(f);
+      const owed = await oweAfter(f);
+      if (owed) onFact(captured(f, owed));
       return owed;
     },
   };

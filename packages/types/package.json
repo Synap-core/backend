@@ -294,6 +294,10 @@
       "types": "./dist/proposals/readings/index.d.ts",
       "import": "./dist/proposals/readings/index.js"
     },
+    "./proposals/card": {
+      "types": "./dist/proposals/card.d.ts",
+      "import": "./dist/proposals/card.js"
+    },
     "./text": {
       "types": "./dist/text/index.d.ts",
       "import": "./dist/text/index.js"
