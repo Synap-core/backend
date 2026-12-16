@@ -318,4 +318,34 @@ describe("hub documents.createDocument — an agent's question definition", () =
       });
     expect(h.askSlots).toEqual([]);
   });
+
+  // Document 7684aee5 (15 Dec 2026): eleven asks with their JSON BARE (no
+  // ```json fence, the ask's fields at the top), written by an agent through
+  // this door, were neither filed nor refused: stored as cards nobody can answer.
+  const BARE = [
+    ":::synap-ask",
+    '{"mode":"choose","prompt":"A1: where?","options":[{"label":"Nowhere","value":"none","recommended":true}]}',
+    ":::",
+  ].join("\n");
+
+  it("an agent's ask with its JSON written bare is refused with the fix: no row, no slot", async () => {
+    await expect(create(agent(), `Plan.\n\n${BARE}\n`)).rejects.toThrow(
+      /not in a ```json block/
+    );
+    expect(await documentCount()).toBe(0);
+    expect(h.askSlots).toEqual([]);
+  });
+
+  it("an agent's prose-only ask (no props block, no reference) is refused too", async () => {
+    await expect(
+      create(agent(), "Plan.\n\n:::synap-ask\nWhich database?\n:::\n")
+    ).rejects.toThrow(/names no question/);
+    expect(await documentCount()).toBe(0);
+  });
+
+  it("a person's write of the same bare ask is stored as written", async () => {
+    const res = await create({}, `Plan.\n\n${BARE}\n`);
+    expect(await stored(res.documentId!)).toContain(BARE);
+    expect(h.askSlots).toEqual([]);
+  });
 });

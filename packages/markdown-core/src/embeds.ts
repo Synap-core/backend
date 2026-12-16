@@ -361,8 +361,11 @@ function isInsideAsk(
  *
  * A block is a DEFINITION when it has neither `sessionId` nor `slot` and its
  * first child is a ```json block. One with only one of the two attributes is
- * a broken reference (the reader says so) and is left alone. One with no props
- * block at all is left alone too: it names nothing, and the reader says that.
+ * a broken reference (the reader says so) and is left alone. One with neither
+ * attribute and no props block (prose only, or its JSON written bare, not in a
+ * ```json block) is a PROBLEM: it names nothing, so an agent's write of it
+ * would store a card nobody can answer (document 7684aee5, 15 Dec 2026: eleven
+ * bare-JSON asks stored, never filed, never refused).
  */
 export function scanAskDefinitions(markdown: string): AskDefinitionScan {
   const definitions: AskDefinition[] = [];
@@ -383,8 +386,20 @@ export function scanAskDefinitions(markdown: string): AskDefinitionScan {
     while (at < body.length && body[at]!.trim() === "") at++;
     const open = opensFence(body[at] ?? "");
     // The reader's props block is a code block whose FIRST info word is `json`.
-    if (!open || open.char === "$" || !/^json(?:\s|$)/i.test(open.info))
+    if (!open || open.char === "$" || !/^json(?:\s|$)/i.test(open.info)) {
+      // No props block and no reference: the reader draws nothing for it
+      // (`missing-ref`). One hidden in an HTML comment is not read as a
+      // directive at all, so nothing is stored as a card there.
+      const before = lines.slice(0, c.startLine).join("\n");
+      if (before.lastIndexOf("<!--") > before.lastIndexOf("-->")) continue;
+      problems.push({
+        line,
+        message: (body[at] ?? "").trim().startsWith("{")
+          ? "the JSON of this `:::synap-ask` is not in a ```json block, so it is read as prose and no question is filed: put it between a line of ```json and a line of ```, with the question under `ask`."
+          : "this `:::synap-ask` names no question: a new one starts with a ```json block holding `ask`, an existing one is referenced with `sessionId` and `slot`.",
+      });
       continue;
+    }
     if (/^\s/.test(lines[c.startLine] ?? "")) {
       problems.push({
         line,

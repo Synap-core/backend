@@ -48,11 +48,44 @@ describe("scanAskDefinitions", () => {
     expect(scanAskDefinitions(md).definitions).toEqual([]);
   });
 
-  it("no props block: left alone (the reader says it names nothing)", () => {
-    expect(scanAskDefinitions(":::synap-ask\nJust prose.\n:::")).toEqual({
+  it("no props block and no reference: a problem (it names nothing), never a definition", () => {
+    const prose = scanAskDefinitions(":::synap-ask\nJust prose.\n:::");
+    expect(prose.definitions).toEqual([]);
+    expect(prose.problems).toEqual([
+      { line: 1, message: expect.stringMatching(/names no question/) },
+    ]);
+    expect(scanAskDefinitions(":::synap-ask\n:::").problems).toHaveLength(1);
+  });
+
+  it("its JSON written bare (no ```json fence, document 7684aee5's shape): a problem naming the fence", () => {
+    const md = [
+      "### Decisions for you",
+      ":::synap-ask",
+      '{"mode":"choose","prompt":"A1: where?","options":[{"label":"Nowhere","value":"none","recommended":true},{"label":"Everywhere","value":"all"}]}',
+      ":::",
+      ":::synap-ask",
+      '{"mode":"choose","prompt":"Scope?","options":[{"label":"Small","value":"s"}]}',
+      ":::",
+    ].join("\n");
+    const scan = scanAskDefinitions(md);
+    expect(scan.definitions).toEqual([]);
+    expect(scan.problems.map((p) => p.line)).toEqual([2, 5]);
+    expect(scan.problems[0]!.message).toMatch(/not in a ```json block/);
+    // The reader agrees it draws nothing: the scanner and the reader see the same block.
+    expect(embedOf(md).diagnostics.map((d) => d.code)).toContain("missing-ref");
+  });
+
+  it("a prose-only ask the renderer does not read (a 4-space code block, an HTML comment) is left alone; one indented 1-3 spaces is read, so held", () => {
+    expect(scanAskDefinitions("    :::synap-ask\n    prose\n    :::")).toEqual({
       definitions: [],
       problems: [],
     });
+    expect(
+      scanAskDefinitions("  :::synap-ask\n  prose\n  :::").problems
+    ).toHaveLength(1);
+    expect(
+      scanAskDefinitions("<!--\n:::synap-ask\n{}\n:::\n-->")
+    ).toEqual({ definitions: [], problems: [] });
   });
 
   it("bad JSON, non-object JSON and an unclosed json fence are problems, never definitions", () => {
@@ -112,9 +145,12 @@ describe("scanAskDefinitions", () => {
   });
 
   it("only a first info word `json` is the props block (what readEmbed reads): ```json-x is not", () => {
-    expect(
-      scanAskDefinitions(definition().replace("```json", "```json-x"))
-    ).toEqual({ definitions: [], problems: [] });
+    const notJson = scanAskDefinitions(
+      definition().replace("```json", "```json-x")
+    );
+    expect(notJson.definitions).toEqual([]);
+    // …and with no props block and no reference, the block names nothing.
+    expect(notJson.problems[0]?.message).toMatch(/names no question/);
     // `json` followed by more info words is still the renderer's props block.
     expect(
       scanAskDefinitions(definition().replace("```json", "```json title=x"))

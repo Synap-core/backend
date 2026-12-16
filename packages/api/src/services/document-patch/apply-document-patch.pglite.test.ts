@@ -1909,4 +1909,48 @@ describe("applyDocumentPatch — an agent's question DEFINITION is materialized"
     expect(h.askSlots).toEqual([]);
     expect(h.previews).toBe(0);
   });
+
+  // Document 7684aee5 (15 Dec 2026): an agent wrote eleven asks with their
+  // JSON BARE (no ```json fence, the ask's fields at the top). The scanner
+  // saw no definition, so the door neither filed nor refused them.
+  const BARE = [
+    ":::synap-ask",
+    '{"mode":"choose","prompt":"A1: where?","options":[{"label":"Nowhere","value":"none","recommended":true}]}',
+    ":::",
+  ].join("\n");
+
+  it("an agent's ask with its JSON written bare is refused with the fix, nothing written, no slot", async () => {
+    const id = await newDocument();
+    h.agentAutoApply = true;
+    await expect(
+      asAgent(id, { ops: [{ op: "append", body: BARE }] })
+    ).rejects.toThrow(/not in a ```json block/);
+    expect((await row(id)).content).toBe(BODY);
+    expect(h.askSlots).toEqual([]);
+  });
+
+  it("an agent's edit that does not touch the bare asks already stored still applies", async () => {
+    const id = await newDocument(`${BODY}\n${BARE}\n`);
+    h.agentAutoApply = true;
+    const res = await asAgent(id, {
+      ops: [{ op: "replace_text", old: "on Friday", new: "on Monday" }],
+    });
+    expect(res.status).toBe("applied");
+    const { content } = await row(id);
+    expect(content).toContain("on Monday");
+    expect(content).toContain(BARE);
+    expect(h.askSlots).toEqual([]);
+  });
+
+  it("a person's write of the same bare ask is stored as written", async () => {
+    const id = await newDocument();
+    const res = await applyDocumentPatch({
+      userId: USER,
+      documentId: id,
+      baseRevision: 1,
+      ops: [{ op: "append", body: BARE }],
+    });
+    expect(res.status).toBe("applied");
+    expect((await row(id)).content).toContain(BARE);
+  });
 });

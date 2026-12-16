@@ -48,6 +48,7 @@ import {
   UnfiledAskDefinitionError,
 } from "./ask-definition-guard.js";
 import { createDocumentWithContent } from "./claim-document-revision.js";
+import { collectDiagnostics } from "@synap-core/markdown-core/diagnostics";
 
 const DEFINITION = [
   ":::synap-ask",
@@ -154,6 +155,86 @@ describe("holdsAskDefinition / assertNoUnfiledAskDefinition", () => {
       /\(Line 1: start `:::synap-ask` at the beginning of a line\.\)$/
     );
     expect(unfiledAskDefinitionRefusal([DEFINITION], null)).toBeNull();
+  });
+});
+
+// DERIVED from the reader, not from a list of shapes the guard knows: every
+// reference-less `:::synap-ask` the READER draws nothing for (its
+// `missing-ref` error) must be held, or an agent's write of it is neither
+// filed nor refused and lands as a card nobody can answer. Document 7684aee5
+// (15 Dec 2026): eleven asks with their JSON bare (no ```json fence) slipped
+// through every door this way.
+describe("every reference-less ask the reader cannot draw is held", () => {
+  const BODIES: Record<string, string[]> = {
+    "prose only": ["Which database?"],
+    empty: [],
+    "bare JSON, one line (document 7684aee5)": [
+      '{"mode":"choose","prompt":"A1: where?","options":[{"label":"Nowhere","value":"none","recommended":true}]}',
+    ],
+    "bare JSON, pretty-printed, with ask": [
+      "{",
+      '  "key": "pick",',
+      '  "ask": { "mode": "confirm", "prompt": "Ship?" }',
+      "}",
+      "",
+      "Ship?",
+    ],
+    "a ```js fence": ["```js", '{"ask":{"mode":"confirm"}}', "```"],
+    "a ```json-x fence": ["```json-x", '{"ask":{"mode":"confirm"}}', "```"],
+    "a ```json definition": [
+      "```json",
+      '{"key":"pick","ask":{"mode":"confirm","prompt":"Ship?"}}',
+      "```",
+      "",
+      "Ship?",
+    ],
+  };
+  const OPENERS: Record<string, string> = {
+    plain: ":::synap-ask",
+    labelled: ":::synap-ask[Pick one]",
+    "legacy props attribute": `:::synap-ask{cellProps='{"ask":{"mode":"confirm"}}'}`,
+    "indented 2": "  :::synap-ask",
+  };
+  const WRAPS: Record<string, (block: string) => string> = {
+    alone: (b) => b,
+    "after prose": (b) => `# Plan\n\nWe ship Friday.\n\n${b}\n\nAfter.`,
+    "in a section": (b) =>
+      `::::synap-section{id="d" owner="ai"}\n${b}\n::::`,
+    "in an HTML comment (renderer hides it)": (b) => `<!--\n${b}\n-->`,
+    "in a code fence (an example)": (b) => `\`\`\`\`md\n${b}\n\`\`\`\``,
+  };
+  const corpus = Object.entries(BODIES).flatMap(([bn, body]) =>
+    Object.entries(OPENERS).flatMap(([on, opener]) =>
+      Object.entries(WRAPS).map(([wn, wrap]) => {
+        const indent = opener.match(/^ */)![0];
+        const block = [
+          opener,
+          ...body.map((l) => (l ? indent + l : l)),
+          `${indent}:::`,
+        ].join("\n");
+        return { name: `${bn} / ${on} / ${wn}`, md: wrap(block) };
+      })
+    )
+  );
+  const drawsNothing = (md: string) =>
+    collectDiagnostics(md).some(
+      (d) => d.directive === "synap-ask" && d.code === "missing-ref"
+    );
+
+  it("the corpus holds both kinds: blocks the reader cannot draw, and blocks it never reads", () => {
+    const blind = corpus.filter((c) => drawsNothing(c.md));
+    expect(blind.length).toBeGreaterThan(50);
+    expect(corpus.length - blind.length).toBeGreaterThan(40);
+  });
+
+  it.each(corpus)("$name", ({ md }) => {
+    if (!drawsNothing(md)) return;
+    expect(holdsAskDefinition([md])).toBe(true);
+    // …and an agent's write of it is refused, a person's kept.
+    expect(() => assertNoUnfiledAskDefinition([md], "agent-1")).toThrow(
+      UnfiledAskDefinitionError
+    );
+    expect(() => assertNoUnfiledAskDefinition([md], null)).not.toThrow();
   });
 });
 
