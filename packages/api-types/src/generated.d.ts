@@ -29364,6 +29364,8 @@ export interface PacketEvaluationItem {
 	rationale: string | null;
 	createdAt: string;
 }
+/** The session's check jobs section (`ContinuationPacket.devboxJobs`). */
+export type PacketCheckJobsSection = PacketDevboxJobsSection;
 export interface SessionsOwingGrade {
 	count: number;
 	/** True when the read cap was hit — "at least this many". */
@@ -36808,8 +36810,8 @@ export interface SessionReviewBundle {
 		criteria: ReviewSection<{
 			items: OutcomeCriterion[];
 		}>;
-		/** The session's devbox jobs (session-wide: jobs name no output). */
-		devboxJobs: PacketDevboxJobsSection;
+		/** The session's check jobs (session-wide: jobs name no output). */
+		gates: PacketCheckJobsSection;
 	};
 	run: {
 		/** The session's completion record; null = never completed. */
