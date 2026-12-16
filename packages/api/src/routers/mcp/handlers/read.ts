@@ -47,6 +47,7 @@ import {
 import { fullUuidError, toolError } from "../tool-errors.js";
 import { parseTimeWindow } from "../tools/time-window-input.js";
 import { fitReply } from "./fit-reply.js";
+import { FIT_NOTICE_ROOM, REPLY_CAP_CHARS } from "../reply-cap-budget.js";
 
 import { parseEntityListFiltersInput } from "../../../utils/entity-list-filters-input.js";
 import {
@@ -108,6 +109,44 @@ function isInvalidUuidInput(err: unknown): boolean {
     e = rec.cause;
   }
   return false;
+}
+
+/**
+ * Where a body slice that starts at `start` and was asked to end at `asked`
+ * really ends: the most characters whose JSON still fits the reply cap next to
+ * `rest` (the reply without its content, plus room for the untrusted fence,
+ * the `slice` marks and the link). Never splits a surrogate pair, always moves
+ * on by at least one character.
+ */
+function fitDocumentSlice(
+  body: string,
+  start: number,
+  asked: number,
+  rest: Record<string, unknown>
+): number {
+  const room = Math.max(
+    1_000,
+    REPLY_CAP_CHARS - FIT_NOTICE_ROOM - 1_500 - JSON.stringify(rest).length
+  );
+  let end = Math.min(asked, body.length);
+  while (
+    end > start + 1 &&
+    JSON.stringify(body.slice(start, end)).length > room
+  ) {
+    // The JSON of a slice grows with its length: shrink in proportion.
+    const over = JSON.stringify(body.slice(start, end)).length - room;
+    end = Math.max(start + 1, end - Math.max(1, over));
+  }
+  const last = body.charCodeAt(end - 1);
+  if (
+    end < body.length &&
+    end > start + 1 &&
+    last >= 0xd800 &&
+    last <= 0xdbff
+  ) {
+    end -= 1;
+  }
+  return end;
 }
 
 export const readHandlers = {
@@ -534,9 +573,20 @@ export const readHandlers = {
     const body = fetched.document.content;
     const sliceAsked = args.limit !== undefined || args.offset !== undefined;
     const start = pageOffset(args.offset);
-    const end =
+    const asked =
       start +
       pageLimit(args.limit, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
+    // The slice is fitted HERE, to the room the reply cap leaves the content,
+    // so the cap never clips it afterwards: a clip the cursor did not know
+    // about made `nextOffset` skip the clipped characters (report 32033cb8).
+    // `end` is both what is returned and where `nextOffset` points.
+    const end =
+      sliceAsked && typeof body === "string"
+        ? fitDocumentSlice(body, start, asked, {
+            ...fetched,
+            document: { ...fetched.document, content: "" },
+          })
+        : asked;
     const result =
       sliceAsked && typeof body === "string"
         ? {
@@ -546,6 +596,12 @@ export const readHandlers = {
               contentTotal: body.length,
               offset: start,
               ...(end < body.length ? { nextOffset: end } : {}),
+              ...(end < Math.min(asked, body.length)
+                ? {
+                    limitApplied: end - start,
+                    note: `Asked ${asked - start} characters; this reply holds ${end - start} (the most one reply carries next to the rest of the document). Read on from \`nextOffset\`.`,
+                  }
+                : {}),
             },
           }
         : fetched;
