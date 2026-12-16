@@ -7861,6 +7861,7 @@ declare const COMPOSITE_VIEW_TYPES: readonly [
 	"table",
 	"kanban",
 	"gallery",
+	"calendar",
 	"pipeline",
 	"bento"
 ];
@@ -12589,6 +12590,7 @@ declare const VIEW_FILTER_OPERATORS: readonly [
 	"not_equals",
 	"contains",
 	"not_contains",
+	"starts_with",
 	"in",
 	"not_in",
 	"greater_than",
@@ -14010,6 +14012,25 @@ export interface CompositeCreateViewOp {
 	containerRef?: string;
 	/** Render config overrides, validated by the views door. */
 	config?: Record<string, unknown>;
+	/**
+	 * A SAVED FILTER instead of a fixed set (an import's views, decision
+	 * 99b638b1): stored as `query.filters`, so the list grows with the next
+	 * import. Never together with `entityRefs`.
+	 */
+	filters?: EntityFilter[];
+	/**
+	 * PIN the view to a project (`views.projectId`): a `create_project` ref of
+	 * this batch or an existing project id. A view pinned to a project that did
+	 * not apply (unticked, failed) is not made.
+	 */
+	projectRef?: string;
+	projectId?: string;
+	/**
+	 * The view's stable identity (`views.metadata.importKey`): a view the pod
+	 * already holds under this key in the same space is reused, never made
+	 * twice (a re-import finds the views its first run made).
+	 */
+	stableKey?: string;
 }
 /**
  * ── UI ops (a playbook's UI, 2026-11-09) ────────────────────────────────────
@@ -14187,6 +14208,16 @@ export interface CompositeCreateProjectOp {
 	evidenceEntityIds?: string[];
 	/** Server-stamped — any caller-supplied value is overwritten. */
 	evidence?: PlanProjectEvidence;
+	/**
+	 * An IMPORT's proposed project (a vault folder, decision 99b638b1): per-op
+	 * RESILIENT like the records beside it, never a plan. A reviewer may untick
+	 * it (a `reject` disposition on its `ref`); then, or when it does not
+	 * apply, its members are filed without it and its views are not made. A
+	 * project of the same name that already exists is reused, its subject
+	 * untouched. A batch whose only plan-kind ops are resilient projects is
+	 * not a plan (`isPlanOperation`).
+	 */
+	resilient?: true;
 }
 /**
  * A GOAL in the plan (pathway plan 368179d7, P7). Materialized through THE
@@ -37585,6 +37616,33 @@ export interface SessionUsage {
 	/** What the session's latest run spent; null = no run turn reported. */
 	cost: RunCostRead | null;
 }
+export interface ImportRunMade {
+	/** Records created by the run, all kinds. */
+	total: number;
+	byKind: Array<{
+		kind: string;
+		n: number;
+	}>;
+	projects: Array<{
+		id: string;
+		name: string;
+		reused: boolean;
+	}>;
+	views: Array<{
+		id: string;
+		name: string;
+		viewType: string;
+	}>;
+	/** The import's space (where its home is made), when it had one. */
+	workspaceId: string | null;
+	/** The ONE invitation: run this playbook with these params. */
+	homeInvite: {
+		params: {
+			what: string;
+		};
+		playbookId: string;
+	} | null;
+}
 declare const IMPORT_RUN_ITEM_STATUSES: readonly [
 	"failed",
 	"proposed",
@@ -37705,7 +37763,9 @@ export interface ImportRunView {
 		proposals: boolean;
 	};
 }
-export type ImportRunRead = ImportRunView | {
+export type ImportRunRead = (ImportRunView & {
+	made: ImportRunMade | null;
+}) | {
 	sessionId: string;
 	status: "not_import";
 };
