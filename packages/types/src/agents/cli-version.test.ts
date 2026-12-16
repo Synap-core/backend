@@ -57,22 +57,23 @@ describe("cliVersionBelow: the one rule the wake, the poll and the page read", (
     expect(compareCliVersions(CLI_MIN_VERSION, CLI_MIN_VERSION)).toBe(0);
   });
 
-  it("the shipped minimum lets a `next` build of its release through, never an older release", () => {
-    // A computer that follows npm `next` (synap-cli release-version.mjs:
-    // `<release>-next.<YYYYMMDD>.<sha7>`) carries the four changes from the
-    // 16 Dec 2026 build on; the release and everything after it pass too.
+  it("the shipped minimum is the 1.13.3 release: every 1.13.3 `next` build is refused, the next builds after it pass", () => {
+    // Two `next` builds of one day sort by sha, which is not an order:
+    // 1.13.3-next.20261216.bf289f4 (without synap-cli#171/#173) sorts above
+    // 1.13.3-next.20261216.7cf23fc. No prerelease floor can tell them apart.
+    expect(CLI_MIN_VERSION).toBe("1.13.3");
     for (const ok of [
-      "1.13.3-next.20261216.7cf23fc",
-      "1.13.3-next.20261217.0a1b2c3",
       "1.13.3",
-      "1.13.4-next.20261218.abcdef0",
+      "1.13.4-next.20261217.0a1b2c3",
+      "1.13.4",
       "1.14.0",
     ])
       expect(cliVersionBelow(ok, CLI_MIN_VERSION), ok).toBe(false);
     for (const old of [
       "1.13.2",
+      "1.13.3-next.20261216.7cf23fc",
+      "1.13.3-next.20261216.bf289f4",
       "1.13.3-next.20261215.50091de",
-      "1.13.3-next.20261210.g123456",
       "1.13.0",
     ])
       expect(cliVersionBelow(old, CLI_MIN_VERSION), old).toBe(true);

@@ -25,18 +25,14 @@
  * (#172) and fills the `{cwd}` wake placeholder (#173). Raised only once the
  * version is npm `latest`, never before.
  *
- * Written as a PRERELEASE floor, `<release>-next.<YYYYMMDD>`, so a computer
- * that follows npm `next` is not refused for being ahead: a `next` build is
+ * A plain release, never a prerelease floor: a `next` build is
  * `<release>-next.<YYYYMMDD>.<sha7>` (synap-cli `scripts/release-version.mjs`)
- * and sorts BELOW its release, so a bare "1.13.3" would refuse
- * 1.13.3-next.20261216.7cf23fc, the build that carries all four changes. The
- * date is the day the last of them merged on synap-cli main: every `next`
- * build of that day or later passes, every older one is refused, the
- * release and everything after it pass. Semver cannot order two builds of
- * one day (the sha is not an order), so a build of that same day from
- * before the last merge also passes.
+ * and two builds of one day sort by their sha, which is not an order
+ * (1.13.3-next.20261216.bf289f4, without #171 and #173, sorts ABOVE
+ * 1.13.3-next.20261216.7cf23fc, which has them). So every 1.13.3-next.* is
+ * refused; the next builds after this release are 1.13.4-next.* and pass.
  */
-export const CLI_MIN_VERSION = "1.13.3-next.20261216";
+export const CLI_MIN_VERSION = "1.13.3";
 
 /** The refusal code a computer below the minimum is answered (HTTP 426). */
 export const CLI_OUTDATED = "cli_outdated" as const;
