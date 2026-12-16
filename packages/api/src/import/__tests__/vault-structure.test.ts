@@ -201,6 +201,42 @@ describe("planVaultStructure: projects", () => {
   });
 });
 
+describe("planVaultStructure: nested project folders", () => {
+  // Under "5. Projects": an essay whose chapters are folders of their own,
+  // and an idea folder holding a sub-folder with its own folder note.
+  const NESTED: Note[] = [
+    ...["Intro", "Plan", "Sources"].map((title) => ({
+      path: ["5. Projects", "Essay"],
+      title,
+    })),
+    ...["One", "Two", "Three"].map((title) => ({
+      path: ["5. Projects", "Essay", "Drafts"],
+      title,
+    })),
+    { path: ["5. Projects", "Ideas"], title: "Inbox" },
+    { path: ["5. Projects", "Ideas", "Rocket"], title: "Rocket" },
+    ...["Engine", "Fuel"].map((title) => ({
+      path: ["5. Projects", "Ideas", "Rocket"],
+      title,
+    })),
+  ];
+
+  it("a chapter folder is part of its project; a confirmed sub-folder is its own", () => {
+    const plan = planVaultStructure(build(NESTED));
+    const byName = new Map(plan.structure.projects.map((p) => [p.name, p]));
+    expect([...byName.keys()].sort()).toEqual(["Essay", "Rocket"]);
+    expect(byName.get("Essay")).toMatchObject({
+      notes: 6,
+      signal: "folder",
+    });
+    expect(byName.get("Rocket")).toMatchObject({
+      notes: 3,
+      signal: "folder-note",
+      tickedByDefault: true,
+    });
+  });
+});
+
 describe("planVaultStructure: views are saved filters with a stable key", () => {
   it("never lists ids; every view carries its stable key", () => {
     const plan = planVaultStructure(build(VAULT, {}, 5));

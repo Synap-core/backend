@@ -17,7 +17,8 @@
  * exact name, and the planner names it exactly as the pod does). On
  * approval its notes, and the records drawn out of them, are filed into it
  * (`projectRef`), and its folder note becomes its subject. A note sits in
- * its deepest proposed project.
+ * its deepest proposed project; a folder inside another candidate is part of
+ * it unless its own folder note confirms it.
  *
  * VIEWS. Every view is a SAVED FILTER, never a list of ids, with a stable
  * key (`vaultViewKey`) so a re-import finds it instead of making a twin (a
@@ -211,9 +212,15 @@ export function planVaultStructure(
   }
   // Each note in its DEEPEST candidate folder that qualifies: deepest first,
   // a folder takes the notes no deeper project took; one that does not
-  // qualify leaves its notes to the folder around it.
+  // qualify leaves its notes to the folder around it. A folder INSIDE another
+  // candidate is a part of it (a chapter, a sub-folder), unless its own
+  // folder note confirms it: an essay's chapters are not ten projects.
+  const insideAnother = (c: Candidate): boolean =>
+    candidates.some((o) => o !== c && c.folder.startsWith(`${o.folder}/`));
   const qualifies = (c: Candidate, n: number): boolean =>
-    n > 0 && (n >= VAULT_PROJECT_MIN_NOTES || existingByName.has(norm(c.name)));
+    n > 0 &&
+    !(c.signal === "folder" && insideAnother(c)) &&
+    (n >= VAULT_PROJECT_MIN_NOTES || existingByName.has(norm(c.name)));
   const membersOf = new Map<Candidate, string[]>();
   const claimed = new Set<string>();
   for (const c of [...candidates].sort(

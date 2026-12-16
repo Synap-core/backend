@@ -10,14 +10,12 @@ import {
 } from "./import/item-homes.js";
 import {
   db,
-  getRequestGrant,
   resolveGraphWorkspaceFromSlugs,
   proposals,
   ProposalStatus,
   eq,
   ProfileResolutionService,
 } from "@synap/database";
-import { grantDeniedKey } from "../utils/grant-write-check.js";
 import { planVaultStructure } from "../import/vault-structure.js";
 import {
   readProjectsForModel,
