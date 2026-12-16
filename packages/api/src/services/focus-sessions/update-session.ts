@@ -184,6 +184,7 @@ import {
   type RemoveAs,
 } from "./child-run-acts.js";
 import { archivedAnswerHistory } from "./answer-history.js";
+import { escalationStopRefusal } from "./ask-escalation-stop.js";
 import {
   assertHandRole,
   ROLE_WITHOUT_HAND_SENTENCE,
@@ -3199,6 +3200,18 @@ export async function updateFocusSession(
       },
       { keepUnlisted: true }
     ).outputs;
+    // THE ESCALATION STOP (P11): an agent whose questions in this session
+    // were declined or lapsed `ASK_ESCALATION_STOP_AFTER` times poses no new
+    // one here. The whole write is refused, nothing changed (the declined
+    // re-ask's rule above): the agent sends it again without the question.
+    if (params.agentUserId && posed.some(posedBy(stored, posed))) {
+      const stop = await escalationStopRefusal({
+        sessionId,
+        agentUserId: params.agentUserId,
+        outputs: stored,
+      });
+      if (stop) return { status: "denied", reason: stop };
+    }
     const missing = slotsMissingUnblocks(stored, posed);
     // On the slots as they will be STAMPED: a question born retired (its
     // `resolvesWhen` already happened, "Not asked") is never posed, so it is

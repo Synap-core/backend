@@ -1354,6 +1354,8 @@ export function registerThreadsRoutes(app: HubHono): void {
             channelId: threadId,
             slotLabel: body.slotLabel,
             userId,
+            agentUserId: c.get("agentUserId") as string | undefined,
+            ...(body.ask ? { ask: body.ask as SlotAsk } : {}),
           }),
           body.slotLabel
         );

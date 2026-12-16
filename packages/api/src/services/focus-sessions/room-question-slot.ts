@@ -48,6 +48,9 @@ import type {
   BlockExpectedOutputResult,
 } from "./block-output.js";
 import { fileAsk } from "./file-ask.js";
+import { stampBlocked } from "./block-output.js";
+import { posedBy } from "./slot-asked-event.js";
+import { escalationStopRefusal } from "./ask-escalation-stop.js";
 import type { AskResolvesWhen } from "@synap-core/types/ask";
 import {
   vetAskResolvesWhen,
@@ -184,6 +187,13 @@ export async function checkRoomQuestionSlot(p: {
   channelId: string;
   slotLabel: string;
   userId: string;
+  /**
+   * The posting agent: its question is checked against the escalation stop
+   * (P11, `ask-escalation-stop.ts`) before anything is posted.
+   */
+  agentUserId?: string | null;
+  /** The question's ask, as the post would file it. */
+  ask?: SlotAsk;
 }): Promise<RoomQuestionSlotCheck> {
   const session = await resolveRoomSession(p.channelId);
   if (!session) return { status: "no_session" };
@@ -203,7 +213,30 @@ export async function checkRoomQuestionSlot(p: {
     : [];
   // WHAT IT UNBLOCKS (decision E) is ADVISED, never refused (rv-be-needs
   // F1): the filing (`blockExpectedOutput`) stamps the default and says so.
-  if (slots[findSlotIndex(slots, p.slotLabel)]) return { status: "ok" };
+  const existing = slots[findSlotIndex(slots, p.slotLabel)];
+  if (existing) {
+    // THE ESCALATION STOP (P11): only a question the post newly poses.
+    if (p.agentUserId) {
+      const stamped = stampBlocked(
+        [existing],
+        existing.label,
+        questionHandOver(existing, { ask: p.ask }).blockedReason,
+        undefined,
+        undefined,
+        undefined,
+        p.ask
+      );
+      if (stamped.some(posedBy([existing], stamped))) {
+        const stop = await escalationStopRefusal({
+          sessionId: session.id,
+          agentUserId: p.agentUserId,
+          outputs: slots,
+        });
+        if (stop) return { status: "stopped", reason: stop };
+      }
+    }
+    return { status: "ok" };
+  }
   const keys = deriveSlotKeys(slots);
   return {
     status: "unknown_label",

@@ -619,3 +619,149 @@ describe("the block door: the day cap and the cost (F6, A9)", () => {
     ).toBe(true);
   });
 });
+
+describe("the escalation stop (P11): 3 declined or lapsed, the next question is refused", () => {
+  const STOP = /post ONE summary in the session's room/;
+  /** One of `askedBy`'s questions that nobody answered in time. */
+  const lapsed = (n: number, askedBy: string): ExpectedOutput =>
+    ({
+      kind: "decision",
+      label: `Lapsed ${n}`,
+      owner: "human",
+      blockedReason: "decision",
+      askedBy,
+      ask: { mode: "confirm", prompt: `Lapsed ${n}?` },
+      retiredAt: new Date().toISOString(),
+      retiredReason: "lapsed",
+    }) as unknown as ExpectedOutput;
+  /** A question the person refused: handed back, so no `askedBy` left. */
+  const declined = (n: number): ExpectedOutput =>
+    ({
+      kind: "decision",
+      label: `Declined ${n}`,
+      answer: {
+        text: "No",
+        messageId: null,
+        answeredBy: USER,
+        answeredAt: new Date().toISOString(),
+        value: { type: "declined", reason: "Not now" },
+      },
+    }) as unknown as ExpectedOutput;
+  const work = (): ExpectedOutput =>
+    ({ kind: "document", label: "The draft" }) as ExpectedOutput;
+  const outputsOf = async (id: string) =>
+    (
+      await q<{ expected_outputs: ExpectedOutput[] }>(
+        `select expected_outputs from focus_sessions where id = $1`,
+        [id]
+      )
+    ).rows[0]!.expected_outputs;
+  /** The durable record of an ask `askedBy` posed on `label` in `sessionId`. */
+  const askedEvent = (sessionId: string, label: string, askedBy: string) =>
+    q(
+      `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id)
+       values (gen_random_uuid(), now(), 'focus_session.slot_asked.completed', $1, 'focus_session', $2::jsonb, $3)`,
+      [
+        sessionId,
+        JSON.stringify({
+          sessionId,
+          expectedLabel: label,
+          askedByAgentUserId: askedBy,
+        }),
+        USER,
+      ]
+    );
+  const ask = (sessionId: string, agentUserId: string) =>
+    updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId,
+      addOutput: {
+        ...bare(),
+        label: "One more question?",
+        why: "Only you can say.",
+      } as ExpectedOutput,
+    });
+
+  it("3 lapsed questions of this agent: its next one is refused, nothing changed", async () => {
+    const before = [
+      lapsed(1, AGENT),
+      lapsed(2, AGENT),
+      lapsed(3, AGENT),
+      work(),
+    ];
+    const id = await session(before);
+    const res = await ask(id, AGENT);
+    expect(res).toMatchObject({ status: "denied" });
+    expect((res as { reason: string }).reason).toMatch(STOP);
+    // Never drops the agent's work: the row is as it was.
+    expect(await outputsOf(id)).toEqual(before);
+  });
+
+  it("CONTROL: 2 lapsed, the question is filed", async () => {
+    const id = await session([lapsed(1, AGENT), lapsed(2, AGENT), work()]);
+    const res = await ask(id, AGENT);
+    expect(res).toMatchObject({ status: "updated" });
+    const slot = (await outputsOf(id)).find(
+      (o) => o.label === "One more question?"
+    );
+    expect(slot?.owner).toBe("human");
+  });
+
+  it("CONTROL: another agent's lapses never stop this one", async () => {
+    const id = await session([
+      lapsed(1, ASKER),
+      lapsed(2, ASKER),
+      lapsed(3, ASKER),
+    ]);
+    const res = await ask(id, AGENT);
+    expect(res).toMatchObject({ status: "updated" });
+  });
+
+  it("declines count for the agent that posed them (read from the asks' record), through the block door", async () => {
+    const id = await session([declined(1), declined(2), lapsed(3, AGENT)]);
+    await askedEvent(id, "Declined 1", AGENT);
+    await askedEvent(id, "Declined 2", AGENT);
+    await q(
+      `update focus_sessions set expected_outputs = expected_outputs || $2::jsonb where id = $1`,
+      [id, JSON.stringify([work()])]
+    );
+    const res = await fileAsk({
+      sessionId: id,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedLabel: "The draft",
+      blockedReason: "decision",
+      why: "Which tone?",
+      unblocks: "The draft goes out",
+      ask: { mode: "confirm", prompt: "Formal tone?" },
+    });
+    expect(res).toMatchObject({ status: "ask_refused" });
+    expect((res as { reason: string }).reason).toMatch(STOP);
+    expect(
+      (await outputsOf(id)).find((o) => o.label === "The draft")?.owner
+    ).toBeUndefined();
+  });
+
+  it("CONTROL: declines another agent posed do not count for this one", async () => {
+    const id = await session([
+      declined(1),
+      declined(2),
+      lapsed(3, AGENT),
+      work(),
+    ]);
+    await askedEvent(id, "Declined 1", ASKER);
+    await askedEvent(id, "Declined 2", ASKER);
+    const res = await fileAsk({
+      sessionId: id,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedLabel: "The draft",
+      blockedReason: "decision",
+      why: "Which tone?",
+      unblocks: "The draft goes out",
+      ask: { mode: "confirm", prompt: "Formal tone?" },
+    });
+    expect(res).toMatchObject({ status: "blocked" });
+  });
+});
