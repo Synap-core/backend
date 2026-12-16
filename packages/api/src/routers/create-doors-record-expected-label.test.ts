@@ -86,9 +86,17 @@ vi.mock("@synap/storage", () => ({
   },
 }));
 
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: vi.fn(),
   getBoss: vi.fn(),
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(),
+    type: "x",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 1,
 }));
 
 vi.mock("../utils/workspace-write-access.js", () => ({

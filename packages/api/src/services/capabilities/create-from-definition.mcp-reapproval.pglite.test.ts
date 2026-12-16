@@ -66,7 +66,13 @@ vi.mock("../../utils/split-brain-service.js", () => ({
   getSyncGenerationState: async () => ({ generation: 1, isPrimary: true }),
   invalidateSyncGenerationCache: vi.fn(),
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+// PARTIAL: a door owes its fact for real (`event_outbox`); the after-commit
+// delivery is not run.
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: vi.fn(),
+  dispatchOwed: async () => 0,
+}));
 vi.mock("../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 
 import { createCapabilityFromDefinition } from "./create-from-definition.js";

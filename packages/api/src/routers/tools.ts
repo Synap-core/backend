@@ -55,7 +55,7 @@ import {
   refuseFormRow,
   setToolApproved,
 } from "../services/capabilities/set-tool-approved.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { provisionInboundWebhook } from "../services/webhooks/provision-inbound-webhook.js";
 import { inboundWebhookProviderForTool } from "../services/webhooks/inbound-webhook-providers.js";
 
@@ -272,20 +272,23 @@ export const toolsRouter = router({
           .returning();
         return row!;
       };
-      const tool = methods
-        ? await db.transaction(async (tx) => {
-            const row = await insertTool(tx as unknown as typeof db);
-            await writeToolMethodRows(tx, row, methods);
-            return row;
-          })
-        : await insertTool(db);
-      emitSideEffects({
-        subjectType: "tool",
-        action: "create",
-        subjectId: tool.id,
-        userId,
-        workspaceId: input.workspaceId,
+      // The row (and its method rows) and its fact commit together
+      // (durable events W-d2).
+      const { tool, owed } = await db.transaction(async (tx) => {
+        const row = await insertTool(tx as unknown as typeof db);
+        if (methods) await writeToolMethodRows(tx, row, methods);
+        const owedFact = await oweEvent(tx, {
+          subjectType: "tool",
+          action: "create",
+          subjectId: row.id,
+          userId,
+          workspaceId: input.workspaceId ?? null,
+          data: {},
+          delivery: "full",
+        });
+        return { tool: row, owed: owedFact };
       });
+      await dispatchOwed(owed);
       return {
         tool: tool as Tool,
         status: "created" as const,
@@ -880,9 +883,22 @@ export const toolsRouter = router({
       if ("proposalId" in perm)
         return { status: "proposed" as const, proposalId: perm.proposalId };
 
-      await db.delete(tools).where(eq(tools.id, input.id));
+      // The delete and its fact commit together (durable events W-d2).
+      const owed = await db.transaction(async (tx) => {
+        await tx.delete(tools).where(eq(tools.id, input.id));
+        return oweEvent(tx, {
+          subjectType: "tool",
+          action: "delete",
+          subjectId: input.id,
+          userId,
+          workspaceId: existing.workspaceId ?? null,
+          data: {},
+          delivery: "full",
+        });
+      });
 
-      auditLog({
+      // The audit row IS the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "tool",
         action: "delete",
         phase: "completed",
@@ -890,15 +906,10 @@ export const toolsRouter = router({
         userId,
         workspaceId: existing.workspaceId ?? undefined,
         data: { id: input.id },
+        id: owed.id,
+        timestamp: owed.at,
       });
-
-      emitSideEffects({
-        subjectType: "tool",
-        action: "delete",
-        subjectId: input.id,
-        userId,
-        workspaceId: existing.workspaceId ?? undefined,
-      });
+      await dispatchOwed(owed);
 
       return { status: "deleted" as const, proposalId: null as string | null };
     }),

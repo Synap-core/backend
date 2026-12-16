@@ -47,6 +47,9 @@ vi.mock("@synap/database", async (importOriginal) => ({
   db: {
     ...(await import("../__tests__/no-users-db.js")).NO_USERS,
     insert: mockDbInsert,
+    // The insert and its owed fact share one transaction (durable events).
+    transaction: async (fn: (tx: unknown) => unknown) =>
+      fn({ insert: mockDbInsert }),
   },
   eq: vi.fn((a, b) => ({ field: a, value: b })),
   and: vi.fn((...conds) => ({ and: conds })),
@@ -64,6 +67,13 @@ vi.mock("@synap/database/schema", async (importOriginal) => ({
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/events")>()),
   emitSideEffects: vi.fn(),
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(),
+    type: "skill.create.completed",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 1,
 }));
 
 vi.mock("../utils/audit-log.js", () => ({

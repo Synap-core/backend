@@ -50,6 +50,13 @@ vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/events")>()),
   emitSideEffects: vi.fn(),
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(),
+    type: "x",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 1,
 }));
 vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/database")>()),
@@ -68,6 +75,15 @@ vi.mock("@synap/database", async (importOriginal) => ({
         returning: async () => [{ ...v }],
       }),
     }),
+    // The insert and its owed fact share one transaction (durable events).
+    transaction: async (fn: (tx: unknown) => unknown) =>
+      fn({
+        insert: () => ({
+          values: (v: Record<string, unknown>) => ({
+            returning: async () => [{ ...v }],
+          }),
+        }),
+      }),
   },
 }));
 vi.mock("../services/links/links-service.js", () => ({

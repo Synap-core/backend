@@ -101,6 +101,9 @@ vi.mock("../../../services/agent-identity-service.js", async (orig) => ({
 vi.mock("@synap/events", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   emitSideEffects: vi.fn(async () => undefined),
+  // A door owes its fact for real (`event_outbox`); the after-commit
+  // delivery is not run.
+  dispatchOwed: async () => 0,
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("../../../utils/audit-log.js", async (orig) => ({

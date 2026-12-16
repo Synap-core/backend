@@ -14,6 +14,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const { mockDb, repoUpdate } = vi.hoisted(() => ({
   mockDb: {
     query: { views: { findFirst: vi.fn().mockResolvedValue(undefined) } },
+    // The write and its owed fact share one transaction (durable events).
+    transaction: async (fn: (tx: unknown) => unknown) => fn({}),
   },
   repoUpdate: vi.fn(async (id: string, patch: Record<string, unknown>) => ({
     id,
@@ -45,7 +47,17 @@ vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("@synap/storage", () => ({
   storage: { buildPath: vi.fn(), upload: vi.fn() },
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: vi.fn(),
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(),
+    type: "x",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 1,
+}));
 vi.mock("../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn(async () => false),
   getSyncGenerationState: vi.fn(async () => ({
