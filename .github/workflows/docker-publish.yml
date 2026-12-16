@@ -263,7 +263,12 @@ jobs:
 
     services:
       postgres:
-        image: timescale/timescaledb-ha:pg15
+        image: ghcr.io/synap-core/timescaledb-ha:pg15@sha256:0c9bb9f0e4547b6b400567f1307cccf5adcb2ff76fa0b64ca8f100fa1d7b6da7
+        # GHCR mirror of timescale/timescaledb-ha (mirror-ci-images.yml): Docker
+        # Hub throttles anonymous pulls from GitHub's runners. Pinned by digest.
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
         env:
           POSTGRES_USER: synap
           POSTGRES_PASSWORD: testpass

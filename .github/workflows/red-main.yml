@@ -159,9 +159,12 @@ jobs:
     if: ${{ needs.name.outputs.bisect == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
-    # No token and no pod or bot secret: the probes run merged commits' code.
+    # No pod or bot secret, and a token that can only read: the probes run
+    # merged commits' code. packages: read pulls the CI database image from
+    # GHCR (mirror-ci-images.yml).
     permissions:
       contents: read
+      packages: read
     outputs:
       result: ${{ steps.probe.outputs.result }}
 
@@ -169,7 +172,12 @@ jobs:
     # fresh database per probe (scripts/ci/culprit-finder.mjs makeProbe).
     services:
       postgres:
-        image: timescale/timescaledb-ha:pg16
+        image: ghcr.io/synap-core/timescaledb-ha:pg16@sha256:6666a756bafd075dfdd9e2ca06361891ffdf27a3a83eac0d5b368df75494bb7f
+        # GHCR mirror of timescale/timescaledb-ha (mirror-ci-images.yml): Docker
+        # Hub throttles anonymous pulls from GitHub's runners. Pinned by digest.
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
