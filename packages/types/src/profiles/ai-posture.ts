@@ -102,3 +102,17 @@ export function readNearTwinPosture(
     ...(appendTo ? { appendTo } : {}),
   };
 }
+
+/**
+ * The posture with `nearTwin` set, or removed with null: the only key the
+ * agent door (`synap_change_kind_scope`) writes. Every other key is kept.
+ */
+export function withNearTwin(
+  current: AiPosture | null | undefined,
+  nearTwin: NearTwinPosture | null
+): AiPosture {
+  const next: AiPosture = { ...(current ?? {}) };
+  if (nearTwin === null) delete next.nearTwin;
+  else next.nearTwin = nearTwin;
+  return next;
+}

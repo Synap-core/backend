@@ -171,6 +171,8 @@ const ACCEPTED: Record<string, string> = {
     "a rule's strength (Know-how, founder 11 Dec 2026): guidance or must, omit to keep it",
   "synap_capture.properties.entities.items.properties.distinctFrom":
     "an agent's near-twin is linked, not filed (decision a74280cf, backend#1993): an item names the records it is NOT a twin of, after the manifest was frozen",
+  "synap_change_kind_scope.properties.aiPosture":
+    "a kind's near-twin posture rides the kind-settings door (decision a74280cf, backend#1993): aiPosture.nearTwin, after the manifest was frozen",
   "synap_set_start_page.properties.viewId":
     "one Home door (lane H3, founder 8 Dec 2026): a space's Home may be a view, finding 963f50e9",
   ...Object.fromEntries(

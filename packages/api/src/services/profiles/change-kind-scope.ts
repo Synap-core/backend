@@ -19,6 +19,13 @@
  *
  * What a change does NOT do: existing records keep their `workspaceId`
  * (`entityScope: "pod"` affects new records only), and twin kinds stay twins.
+ *
+ * THE KIND'S NEAR-TWIN POSTURE rides the same door (founder decision
+ * a74280cf): `aiPosture.nearTwin` (`@synap-core/types/profiles/ai-posture`)
+ * is a kind-level setting of `profiles.update` like its scope, so an agent
+ * proposes it here and the person approves it in one step. Only the
+ * `nearTwin` key is written: the approval MERGES it into the kind's posture as
+ * it stands then, so another posture key changed meanwhile is kept.
  */
 
 import { TRPCError } from "@trpc/server";
@@ -36,6 +43,12 @@ import {
   proposedMessageFor,
 } from "../../utils/permission-check.js";
 import type { WorkspaceOpsActor } from "../workspace-ops-doors.js";
+import {
+  readNearTwinPosture,
+  withNearTwin,
+  type AiPosture,
+  type NearTwinPosture,
+} from "@synap-core/types/profiles/ai-posture";
 
 export interface ChangeKindScopeInput {
   profileId: string;
@@ -45,6 +58,11 @@ export interface ChangeKindScopeInput {
   allowedWorkspaceIds?: string[];
   /** Whether NEW records of this kind are pod-wide or stay in one space. */
   entityScope?: "pod" | "workspace";
+  /**
+   * The kind's AI posture: only `nearTwin` is read (null removes it). Any
+   * other key is refused: the rest of the posture has no agent door.
+   */
+  aiPosture?: { nearTwin: NearTwinPosture | null };
   /** The acting lens; omitted ⇒ the kind's home workspace. */
   workspaceId?: string;
   reasoning?: string;
@@ -70,13 +88,16 @@ export async function changeKindScope(
   if (
     input.scope === undefined &&
     input.entityScope === undefined &&
-    input.allowedWorkspaceIds === undefined
+    input.allowedWorkspaceIds === undefined &&
+    input.aiPosture === undefined
   ) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: "Provide scope, allowedWorkspaceIds and/or entityScope",
+      message:
+        "Provide scope, allowedWorkspaceIds, entityScope and/or aiPosture",
     });
   }
+  const nearTwin = readNearTwinInput(input.aiPosture);
   // `profiles.update` grants `allowedWorkspaceIds` only while setting
   // `shared` — anything else would be a silent no-op on approval.
   if (input.allowedWorkspaceIds?.length && input.scope !== "shared") {
@@ -124,10 +145,21 @@ export async function changeKindScope(
   const grants = (input.allowedWorkspaceIds ?? []).filter(
     (id) => id !== existing.workspaceId
   );
-  if (!scopeChanges && !entityScopeChanges && grants.length === 0) {
+  const currentPosture =
+    (existing as { aiPosture?: AiPosture | null }).aiPosture ?? null;
+  const postureChanges =
+    nearTwin !== undefined &&
+    JSON.stringify(currentPosture?.nearTwin ?? null) !==
+      JSON.stringify(nearTwin);
+  if (
+    !scopeChanges &&
+    !entityScopeChanges &&
+    grants.length === 0 &&
+    !postureChanges
+  ) {
     return {
       status: "unchanged",
-      message: `Kind "${existing.slug}" already has that scope.`,
+      message: `Kind "${existing.slug}" already has that scope and posture.`,
     };
   }
 
@@ -174,6 +206,12 @@ export async function changeKindScope(
             fromEntityScope: existing.entityScope,
           }
         : {}),
+      ...(postureChanges
+        ? {
+            aiPosture: { nearTwin: nearTwin ?? null },
+            fromAiPosture: { nearTwin: currentPosture?.nearTwin ?? null },
+          }
+        : {}),
     },
   });
   if ("denied" in perm && perm.denied) {
@@ -186,7 +224,9 @@ export async function changeKindScope(
       proposalType: perm.proposalType,
       message: proposedMessageFor(
         perm.proposalType,
-        "Changing which spaces see this kind requires approval."
+        postureChanges && !scopeChanges && !entityScopeChanges && grants.length === 0
+          ? "Changing how AI treats this kind requires approval."
+          : "Changing which spaces see this kind requires approval."
       ),
     };
   }
@@ -206,6 +246,9 @@ export async function changeKindScope(
     ...(scopeChanges || grants.length > 0 ? { scope: input.scope } : {}),
     ...(grants.length > 0 ? { allowedWorkspaceIds: grants } : {}),
     ...(entityScopeChanges ? { entityScope: input.entityScope } : {}),
+    ...(postureChanges
+      ? { aiPosture: withNearTwin(currentPosture, nearTwin ?? null) }
+      : {}),
   });
   return {
     status: "updated",
@@ -216,4 +259,32 @@ export async function changeKindScope(
       entityScope: profile.entityScope,
     },
   };
+}
+
+/**
+ * The `nearTwin` an input asks for: undefined when it names none, null to
+ * remove it, else a posture `readNearTwinPosture` can read (refused
+ * otherwise, before the gate, so nothing unapprovable is filed).
+ */
+function readNearTwinInput(
+  aiPosture: ChangeKindScopeInput["aiPosture"]
+): NearTwinPosture | null | undefined {
+  if (aiPosture === undefined) return undefined;
+  const keys = Object.keys(aiPosture ?? {});
+  if (keys.some((k) => k !== "nearTwin") || !("nearTwin" in (aiPosture ?? {}))) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "aiPosture takes only nearTwin here ({refuseAt, adviseAt, logFrom?, refuseOntoCategories?, bodyChars?, appendTo?}, or null to remove it).",
+    });
+  }
+  if (aiPosture.nearTwin === null) return null;
+  if (!readNearTwinPosture({ nearTwin: aiPosture.nearTwin })) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "aiPosture.nearTwin needs refuseAt and adviseAt between 0 and 1, adviseAt not above refuseAt.",
+    });
+  }
+  return aiPosture.nearTwin;
 }

@@ -2,10 +2,15 @@ import { TRPCError } from "@trpc/server";
 import {
   db,
   proposals,
+  profiles,
   eq,
   getWorkspaceMembership,
   transitionProposal,
 } from "@synap/database";
+import {
+  withNearTwin,
+  type NearTwinPosture,
+} from "@synap-core/types/profiles/ai-posture";
 import { ProposalStatus } from "@synap/database/schema";
 import type { RendererRef, RendererSurface } from "@synap/database";
 import { profilesRouter } from "../../profiles.js";
@@ -522,8 +527,10 @@ export function registerProfileExecutors(): void {
   // FORBIDDEN instead of flipping APPROVED with nothing changed.
   //
   // PAYLOAD: `data: { profileId, slug, displayName, scope?, fromScope?,
-  // allowedWorkspaceIds?, entityScope?, fromEntityScope? }` (nested as
-  // `data.data`).
+  // allowedWorkspaceIds?, entityScope?, fromEntityScope?, aiPosture?:
+  // { nearTwin }, fromAiPosture? }` (nested as `data.data`). `aiPosture`
+  // carries ONLY `nearTwin`: it is MERGED into the kind's posture as it stands
+  // at approval (`withNearTwin`), so a posture key changed meanwhile stays.
   registerProposalExecutor({
     key: "profile/change_scope",
     async execute({ proposal, userId, input, deps }) {
@@ -544,6 +551,13 @@ export function registerProfileExecutors(): void {
             (id): id is string => typeof id === "string"
           )
         : undefined;
+      const posture = inner.aiPosture as
+        | { nearTwin?: NearTwinPosture | null }
+        | undefined;
+      const nearTwin =
+        posture && typeof posture === "object" && "nearTwin" in posture
+          ? (posture.nearTwin ?? null)
+          : undefined;
       if (typeof profileId !== "string" || !workspaceId) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -553,7 +567,8 @@ export function registerProfileExecutors(): void {
       if (
         scope === undefined &&
         entityScope === undefined &&
-        !allowedWorkspaceIds?.length
+        !allowedWorkspaceIds?.length &&
+        nearTwin === undefined
       ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -587,6 +602,20 @@ export function registerProfileExecutors(): void {
           : {}),
         ...(allowedWorkspaceIds?.length ? { allowedWorkspaceIds } : {}),
         ...(entityScope !== undefined ? { entityScope } : {}),
+        ...(nearTwin !== undefined
+          ? {
+              aiPosture: withNearTwin(
+                (
+                  await db
+                    .select({ aiPosture: profiles.aiPosture })
+                    .from(profiles)
+                    .where(eq(profiles.id, profileId))
+                    .limit(1)
+                )[0]?.aiPosture ?? null,
+                nearTwin
+              ),
+            }
+          : {}),
       });
 
       await markApproved(input.proposalId, userId);
