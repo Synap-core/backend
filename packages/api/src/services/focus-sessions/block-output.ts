@@ -71,8 +71,10 @@ import {
 } from "./block-guidelines.js";
 import { notifySessionNeedsYou } from "./notify-needs-you.js";
 import { archivedAnswerHistory } from "./answer-history.js";
+import { escalationStopRefusal } from "./ask-escalation-stop.js";
 import {
   oweSlotsAsked,
+  posedBy,
   slotsMissingUnblocks,
   unblocksAdvisedMessage,
 } from "./slot-asked-event.js";
@@ -267,7 +269,12 @@ async function loadSlot(
   expectedLabel: string
 ): Promise<
   | { ok: false; result: BlockExpectedOutputResult }
-  | { ok: true; slot: ExpectedOutput; workspaceId: string | null }
+  | {
+      ok: true;
+      slot: ExpectedOutput;
+      outputs: ExpectedOutput[];
+      workspaceId: string | null;
+    }
 > {
   const session = await db.query.focusSessions.findFirst({
     where: and(
@@ -288,7 +295,12 @@ async function loadSlot(
   if (slot.status === "done") {
     return { ok: false, result: { status: "already_done" } };
   }
-  return { ok: true, slot, workspaceId: session.workspaceId ?? null };
+  return {
+    ok: true,
+    slot,
+    outputs,
+    workspaceId: session.workspaceId ?? null,
+  };
 }
 
 export async function blockExpectedOutput(
@@ -326,6 +338,18 @@ export async function blockExpectedOutput(
     )
   ) {
     return { status: "ask_refused", reason: DECLINED_REASK_MESSAGE };
+  }
+
+  // THE ESCALATION STOP (P11): an agent whose questions in this session were
+  // declined or lapsed `ASK_ESCALATION_STOP_AFTER` times asks no new one
+  // here. Only a question this hand-over newly poses; nothing is written.
+  if (params.agentUserId && !params.askCause && handOverPoses(slot, params)) {
+    const stop = await escalationStopRefusal({
+      sessionId: params.sessionId,
+      agentUserId: params.agentUserId,
+      outputs: loaded.outputs,
+    });
+    if (stop) return { status: "ask_refused", reason: stop };
   }
 
   // ONE door for the ref floor — the same `isOutputRefVisible` the attach-output
@@ -701,6 +725,31 @@ function handOverMissingUnblocks(
     params.unblocks
   );
   return slotsMissingUnblocks([slot], stamped);
+}
+
+/**
+ * Does an agent's hand-over of `slot` newly pose a question (handed to the
+ * person anew, or re-posed with a changed ask: `posedBy`, the provenance
+ * stamp's own rule)? Pure.
+ */
+function handOverPoses(
+  slot: ExpectedOutput,
+  params: Pick<
+    BlockExpectedOutputParams,
+    "blockedReason" | "why" | "ref" | "ask" | "unblocks"
+  >
+): boolean {
+  const stamped = stampBlocked(
+    [slot],
+    slot.label,
+    params.blockedReason,
+    params.why,
+    undefined,
+    params.ref,
+    params.ask,
+    params.unblocks
+  );
+  return stamped.some(posedBy([slot], stamped));
 }
 
 /**
