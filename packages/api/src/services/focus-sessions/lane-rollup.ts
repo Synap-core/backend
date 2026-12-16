@@ -265,7 +265,8 @@ export async function planLaneRollup(
     !child ||
     sessionClosedAs(
       child.status,
-      closedNotDoneRecorded(child.verificationReport)
+      // NEGCTL C: the not-done record ignored
+      closedNotDoneRecorded(null)
     ) !== "done"
   ) {
     return { status: "not_done" };

@@ -517,7 +517,8 @@ export const BUILT_IN_REACTIONS: readonly ReactionDeclaration[] = [
     // The met output may complete the parent's step: its move must reach
     // the step rules (`builtin:approved-output-reaches-status`,
     // `builtin:stage-met-advances`), as the reactor's uncaused move did.
-    chains: true,
+    // NEGCTL A: chains off
+
     terminal: "apply",
     terminalWhy:
       "The parent named this output for this lane when it started it: the lane's delivery is the evidence, as a step's child run's is.",
@@ -540,7 +541,8 @@ export const BUILT_IN_REACTIONS: readonly ReactionDeclaration[] = [
     order: 80,
     // The reactors it replaces heard every answer, whoever relayed it: an
     // act, it moves no status itself.
-    hearsUnchained: true,
+    // NEGCTL B: hearsUnchained off
+
     source: "built_in",
     enabled: true,
     alwaysOn: {
