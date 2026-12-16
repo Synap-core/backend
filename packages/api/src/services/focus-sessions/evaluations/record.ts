@@ -11,7 +11,9 @@
  *      for it are refused — the projection would ignore them anyway, and a row
  *      that can never count is noise that burns an attempt.
  *   2. BOUNDED RETRIES. At most `MAX_NON_HUMAN_ATTEMPTS` non-human rows per
- *      criterion per session; the next is refused (`attempts_exhausted`).
+ *      criterion per session; the next is refused (`attempts_exhausted`). A
+ *      judge `unmeasured` over clipped material does not count there; it has
+ *      its own bound, `MAX_CLIPPED_JUDGE_VERDICTS` ({@link criterionAttempts}).
  *   3. ESCALATION, NOT A NEW STATUS — AND NOT MID-SESSION. When the LAST
  *      allowed non-human attempt on a REQUIRED criterion is not a pass, the
  *      row is `exhausted`: the criterion stays the AGENT's work, and the
@@ -71,6 +73,70 @@ import { attestExpectedOutput } from "../satisfy-expected-output.js";
 /** Non-human attempts allowed per criterion per session before escalation. */
 export const MAX_NON_HUMAN_ATTEMPTS = 2;
 
+/**
+ * Judge `unmeasured` verdicts given over CLIPPED material allowed per
+ * criterion before it is spent anyway (finding d294ec18). Such a verdict says
+ * the judge could not see enough of the work, not that the work misses the
+ * criterion, so it does not spend one of the {@link MAX_NON_HUMAN_ATTEMPTS}.
+ * It has its own bound so a criterion whose work never fits the material
+ * still reaches the person instead of being re-judged forever.
+ */
+export const MAX_CLIPPED_JUDGE_VERDICTS = 2;
+
+/**
+ * The `evidence` of a judge row whose material had to be cut. Written only by
+ * `evaluate.ts` on a judge verdict; read only by {@link isClippedUnmeasured}.
+ */
+export const CLIPPED_MATERIAL_EVIDENCE = { materialClipped: true } as const;
+
+/**
+ * True for a judge row that answered `unmeasured` over clipped material. Only
+ * a `judge` row counts: an agent's posted evidence lands on `evidence` rows,
+ * so it cannot claim the exemption.
+ */
+export function isClippedUnmeasured(
+  row: Pick<SessionEvaluationRow, "evaluatorKind" | "verdict" | "evidence">
+): boolean {
+  return (
+    row.evaluatorKind === "judge" &&
+    row.verdict === "unmeasured" &&
+    (row.evidence as { materialClipped?: unknown } | null)?.materialClipped ===
+      true
+  );
+}
+
+/**
+ * THE rule for how far a criterion's non-human checks have gone, read by the
+ * write door (refusal and `exhausted`), `pendingCriteria` (whose move it is,
+ * also for the close door) and the escalation. `attempts` = non-human rows
+ * that count; `clipped` = judge-unmeasured rows over clipped material;
+ * `spentBy` = which bound is reached, `null` while the agent can still check.
+ */
+export function criterionAttempts(
+  rows: ReadonlyArray<
+    Pick<SessionEvaluationRow, "evaluatorKind" | "verdict" | "evidence">
+  >
+): {
+  attempts: number;
+  clipped: number;
+  spentBy: "attempts" | "clipped" | null;
+} {
+  let attempts = 0;
+  let clipped = 0;
+  for (const r of rows) {
+    if (r.evaluatorKind === "human") continue;
+    if (isClippedUnmeasured(r)) clipped++;
+    else attempts++;
+  }
+  const spentBy =
+    attempts >= MAX_NON_HUMAN_ATTEMPTS
+      ? "attempts"
+      : clipped >= MAX_CLIPPED_JUDGE_VERDICTS
+        ? "clipped"
+        : null;
+  return { attempts, clipped, spentBy };
+}
+
 const logger = createLogger({ module: "criterion-evaluations" });
 
 /**
@@ -127,6 +193,11 @@ export type RecordSessionEvaluationResult =
        * 3): `evaluate_session` escalates it ({@link escalateFailingCriteria}).
        */
       exhausted: boolean;
+      /**
+       * Which bound this row reached when `exhausted`: the attempts, or the
+       * judge's verdicts over clipped material ({@link criterionAttempts}).
+       */
+      exhaustedBy?: "attempts" | "clipped";
     };
 
 /** The label of the owed slot an escalated criterion files. */
@@ -181,7 +252,11 @@ export async function recordSessionEvaluation(
     if (!criterion) return { status: "unknown_criterion" as const };
 
     const prior = await tx
-      .select({ evaluatorKind: sessionEvaluations.evaluatorKind })
+      .select({
+        evaluatorKind: sessionEvaluations.evaluatorKind,
+        verdict: sessionEvaluations.verdict,
+        evidence: sessionEvaluations.evidence,
+      })
       .from(sessionEvaluations)
       .where(
         and(
@@ -189,7 +264,7 @@ export async function recordSessionEvaluation(
           eq(sessionEvaluations.criterionKey, criterionKey)
         )
       );
-    const nonHuman = prior.filter((r) => r.evaluatorKind !== "human").length;
+    const spent = criterionAttempts(prior);
 
     let evaluatorId = params.evaluatorId ?? null;
     if (evaluatorKind === "human") {
@@ -201,8 +276,11 @@ export async function recordSessionEvaluation(
           reason: `"${criterionKey}" was already graded by a person — that verdict is final.`,
         };
       }
-      if (nonHuman >= MAX_NON_HUMAN_ATTEMPTS) {
-        return { status: "attempts_exhausted" as const, attempts: nonHuman };
+      if (spent.spentBy) {
+        return {
+          status: "attempts_exhausted" as const,
+          attempts: spent.attempts + spent.clipped,
+        };
       }
       if (evaluatorKind === "judge") {
         if (!evaluatorId) {
@@ -237,17 +315,18 @@ export async function recordSessionEvaluation(
       })
       .returning();
 
-    const exhausted =
+    const spentBy =
       evaluatorKind !== "human" &&
       params.verdict !== "pass" &&
-      nonHuman + 1 >= MAX_NON_HUMAN_ATTEMPTS &&
-      isCriterionRequired(criterion);
+      isCriterionRequired(criterion)
+        ? criterionAttempts([...prior, evaluation!]).spentBy
+        : null;
 
     return {
       status: "recorded" as const,
       evaluation: evaluation!,
       criterion,
-      exhausted,
+      spentBy,
       trackId: session.trackId ?? null,
     };
   });
@@ -281,7 +360,8 @@ export async function recordSessionEvaluation(
   return {
     status: "recorded",
     evaluation: outcome.evaluation,
-    exhausted: outcome.exhausted,
+    exhausted: outcome.spentBy !== null,
+    ...(outcome.spentBy ? { exhaustedBy: outcome.spentBy } : {}),
   };
 }
 
@@ -326,18 +406,20 @@ export async function escalateFailingCriteria(params: {
   for (const criterion of criteria) {
     const mine = rows.filter((r) => r.criterionKey === criterion.key);
     if (mine.some((r) => r.evaluatorKind === "human")) continue;
-    const attempts = mine.filter((r) => r.evaluatorKind !== "human").length;
-    if (attempts < MAX_NON_HUMAN_ATTEMPTS) continue;
+    const { attempts, clipped, spentBy } = criterionAttempts(mine);
+    if (!spentBy) continue;
     if (latest.get(criterion.key) === "pass") continue;
     // After any commit: the owed-slot door takes its own row lock.
     if (
       await fileCriterionSlot(
         session.id,
         criterion,
-        criterionSlotWhy(criterion)
+        criterionSlotWhy(criterion, spentBy)
       )
     ) {
-      escalated.push({ criterion, attempts });
+      // Every check it had, clipped ones included: the notification says
+      // "checked N times".
+      escalated.push({ criterion, attempts: attempts + clipped });
     }
   }
   const [first] = escalated;
@@ -368,8 +450,13 @@ export async function escalateFailingCriteria(params: {
  * The news a spent criterion is in the session room while the agent still
  * works (rule 3): what failed, and that the person is not asked yet.
  */
-export function criterionExhaustedNews(criterion: SessionCriterion): string {
-  return `"${criterion.statement}" is still not passing after ${MAX_NON_HUMAN_ATTEMPTS} checks. It stays with the agent; you are asked only if it still fails when the session is evaluated.`;
+export function criterionExhaustedNews(
+  criterion: SessionCriterion,
+  spentBy: "attempts" | "clipped" = "attempts"
+): string {
+  return spentBy === "clipped"
+    ? `"${criterion.statement}" could not be measured: the AI judge saw only part of the work ${MAX_CLIPPED_JUDGE_VERDICTS} times (it had to be cut to fit). It stays with the agent; you are asked only if it is still not passing when the session is evaluated.`
+    : `"${criterion.statement}" is still not passing after ${MAX_NON_HUMAN_ATTEMPTS} checks. It stays with the agent; you are asked only if it still fails when the session is evaluated.`;
 }
 
 /**
@@ -378,12 +465,19 @@ export function criterionExhaustedNews(criterion: SessionCriterion): string {
  * the needs-you tray. The statement is clipped so the whole sentence fits the
  * 500-char `why` ceiling the slot doors enforce.
  */
-export function criterionSlotWhy(criterion: SessionCriterion): string {
+export function criterionSlotWhy(
+  criterion: SessionCriterion,
+  spentBy: "attempts" | "clipped" = "attempts"
+): string {
   const statement =
     criterion.statement.length > CRITERION_WHY_STATEMENT_MAX
       ? `${criterion.statement.slice(0, CRITERION_WHY_STATEMENT_MAX - 1)}…`
       : criterion.statement;
-  return `Checked ${MAX_NON_HUMAN_ATTEMPTS} times and still not passing — mark "${statement}" pass or fail.`;
+  // Clipped: the judge could not see enough of the work to decide, which is
+  // not a failed check, and the person is told so.
+  return spentBy === "clipped"
+    ? `The AI judge saw only part of the work ${MAX_CLIPPED_JUDGE_VERDICTS} times — mark "${statement}" pass or fail.`
+    : `Checked ${MAX_NON_HUMAN_ATTEMPTS} times and still not passing — mark "${statement}" pass or fail.`;
 }
 
 /**
