@@ -318,6 +318,9 @@ const entityIdsByTitle = async (): Promise<string[]> =>
 let executeMCPToolViaHubProtocol: (typeof import("../adapter.js"))["executeMCPToolViaHubProtocol"];
 
 beforeAll(async () => {
+  // The PGlite client is made by the `@synap/database` mock factory, which
+  // runs only on the module's first import: import it before using it.
+  await import("@synap/database");
   await h.client!.exec(pgliteAllTablesDdl());
   for (const t of allSchemaTables()) {
     for (const ddl of uniqueIndexesFor(t)) await h.client!.exec(ddl);

@@ -120,7 +120,14 @@ async function call(tool: string, args: Record<string, unknown>) {
   ]);
   const text = (result.content as Array<{ type: string; text: string }>)[0]
     .text;
-  return { result, payload: JSON.parse(text) as Record<string, unknown> };
+  // An error reply is plain text ("failed"), not JSON.
+  let payload: Record<string, unknown> = {};
+  try {
+    payload = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    payload = { text };
+  }
+  return { result, payload };
 }
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
