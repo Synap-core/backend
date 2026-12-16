@@ -53526,7 +53526,12 @@
                     "type": "string",
                     "enum": ["answered", "withdrawn"]
                   },
-                  "messageId": { "type": "string", "format": "uuid" },
+                  "messageId": {
+                    "anyOf": [
+                      { "type": "string", "format": "uuid" },
+                      { "type": "string", "pattern": "^Q-[0-9a-f]{8}$/i" }
+                    ]
+                  },
                   "slotLabel": {
                     "type": "string",
                     "minLength": 1,
