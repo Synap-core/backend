@@ -389,7 +389,7 @@ export async function gateAgentRemoval(p: {
  * The child acts (plan 50e1ee8e W2): `removeAs` says a stop or a take over;
  * `handedToAgentId` (an agent the SAME act put on the session) makes it a
  * reassign. Either way the old run is fenced with that cause and who did it
- * (0536), and the room hears it (`tellRoomOfChildAct`).
+ * (0538), and the room hears it (`tellRoomOfChildAct`).
  */
 export async function removeSessionAgent(p: {
   userId: string;

@@ -4,7 +4,7 @@
  * (`runnerLiveSql`). One door for every act that replaces a run that is not a
  * newer claim: its agent taken off the session (`handoff`, the roster doors;
  * `stop`, `takeover` or `reassign` when the act says why) and the session
- * ending (`closed`, `setSessionStatus`), with who did it (0536). A newer
+ * ending (`closed`, `setSessionStatus`), with who did it (0538). A newer
  * claim fences through the claim itself (`services/focus-sessions/run-fence.ts`), which
  * names the process that took over.
  *
@@ -60,7 +60,7 @@ export const RUN_FENCE_CAUSES = [
 export type RunFenceCause = (typeof RUN_FENCE_CAUSES)[number];
 
 /**
- * Who fenced a run (0536): the person the act was for (who acted, or who
+ * Who fenced a run (0538): the person the act was for (who acted, or who
  * approved the agent's proposal) and the agent that acted or proposed it
  * (absent when the person acted directly). The `WorkUnitActor` shape.
  */

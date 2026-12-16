@@ -3515,7 +3515,16 @@ export async function updateFocusSession(
   // One path with the Hub PATCH door (`removeSessionAgent`). When nothing
   // else was asked for, its outcome IS the answer.
   let removal: AgentHandOffDecision | undefined;
-  if (params.removeAgentId !== undefined) {
+  // A PERSON's REASSIGN (an add and a removal of another agent in one patch)
+  // is not applied here: both halves land together, in the transaction that
+  // writes the rest of the patch (`reassignSessionAgent` below), so a refused
+  // or conflicting rest leaves the roster as it was and the room silent.
+  const personReassign =
+    !agentUserId &&
+    params.addAgentId !== undefined &&
+    params.removeAgentId !== undefined &&
+    params.removeAgentId.trim() !== params.addAgentId.trim();
+  if (params.removeAgentId !== undefined && !personReassign) {
     const removed = await removeSessionAgent({
       userId,
       agentUserId,
@@ -3935,7 +3944,7 @@ export async function updateFocusSession(
   // and its own idempotency. Deliberately NOT folded into `set` below: assigning
   // `agentIds` here would be a second wholesale writer of the column, which is
   // exactly the shape that left it unappendable in the first place.
-  if (params.addAgentId !== undefined) {
+  if (params.addAgentId !== undefined && !personReassign) {
     const { attachSessionAgent } = await import("./attach-session-agent.js");
     await attachSessionAgent({
       sessionId,
@@ -3944,6 +3953,8 @@ export async function updateFocusSession(
       role: handRole?.slug ?? null,
     });
   }
+  // A person's reassign: said in the room only once its transaction committed.
+  const reassignDone: { afterCommit?: () => Promise<void> } = {};
 
   // addOutput / completeOutput / a full expectedOutputs replace mutate the
   // JSONB deliverables array. Do the read-modify-write inside a transaction
@@ -3979,6 +3990,21 @@ export async function updateFocusSession(
 
   const written = await db
     .transaction(async (tx) => {
+      if (personReassign) {
+        const { reassignSessionAgent } =
+          await import("./attach-session-agent.js");
+        const reassigned = await reassignSessionAgent({
+          sessionId,
+          agentId: params.addAgentId!,
+          removeAgentId: params.removeAgentId!,
+          userId,
+          role: handRole?.slug ?? null,
+          actor: { userId, agentUserId: null },
+          ...(params.removeAs ? { removeAs: params.removeAs } : {}),
+          tx,
+        });
+        reassignDone.afterCommit = reassigned.afterCommit;
+      }
       if (params.workspaceId !== undefined) {
         const { applySessionWorkspaceMove } =
           await import("./move-session-workspace.js");
@@ -4089,6 +4115,7 @@ export async function updateFocusSession(
       throw err;
     });
   if (!Array.isArray(written)) return written;
+  await reassignDone.afterCommit?.();
   const [updated] = written;
   await stampSessionUpdate({
     proposalId: receiptId && undoable ? receiptId : undefined,

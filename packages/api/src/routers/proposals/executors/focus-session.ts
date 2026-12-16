@@ -153,7 +153,7 @@ async function approveAgentRemoval({
         sessionId,
         agentId,
         userId: owner.userId,
-        // The person who approved it, and the agent that asked (0536).
+        // The person who approved it, and the agent that asked (0538).
         fence: {
           cause: removalCause({ removeAs }),
           actor: { userId, agentUserId: proposal.agentUserId ?? null },
@@ -1627,7 +1627,7 @@ export function registerFocusSessionExecutors(): void {
         await import("../../../services/focus-sessions/attach-session-agent.js");
       // A REASSIGN (plan 50e1ee8e W2): the new agent on and the old one off
       // in ONE transaction, the old run fenced `reassign`, the person who
-      // approved and the agent that asked recorded (0536).
+      // approved and the agent that asked recorded (0538).
       const reassigned = reassignFrom
         ? await reassignSessionAgent({
             sessionId,

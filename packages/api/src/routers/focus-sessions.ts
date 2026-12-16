@@ -2377,9 +2377,12 @@ export const focusSessionsRouter = router({
    * nothing is written.
    *
    * `removeAgentId` HANDS OVER: the agent it replaces (the one nobody runs)
-   * comes off the roster in the same act, through the ONE detach door
-   * (`detachSessionAgent`, as MCP `removeAgentId` and Hub PATCH do; a person
-   * applies directly there too), after the append.
+   * comes off the roster in the same act and the same transaction as the
+   * append (`reassignSessionAgent`, the door MCP and Hub PATCH use for a
+   * person's reassign).
+   *
+   * A person's act, signed in (`assertSignedInPerson`): a key, an agent's
+   * included, is refused here; an agent's hand-off asks its own door.
    *
    * `role` names the role the agent wears for this work (a personality slug
    * the person can wear, `resolveHandRole`); one nobody can wear is refused
@@ -2395,6 +2398,12 @@ export const focusSessionsRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      // A person's act, signed in, as its Undo (`detachAgent`): an agent
+      // hands work on through synap_update_session addAgentId, which asks.
+      assertSignedInPerson(
+        ctx,
+        "Handing a session to an agent here is a person's act, signed in. An agent asks through synap_update_session addAgentId."
+      );
       const userId = requireUserId(ctx.userId);
       const [owned] = await db
         .select({ id: focusSessions.id })
@@ -2429,47 +2438,51 @@ export const focusSessionsRouter = router({
       const { assertHandRole } =
         await import("../services/focus-sessions/hand-role.js");
       const role = await assertHandRole(userId, input.role);
-      const { attachSessionAgent, detachSessionAgent } =
+      const { attachSessionAgent, reassignSessionAgent } =
         await import("../services/focus-sessions/attach-session-agent.js");
-      const result = await attachSessionAgent({
-        sessionId: input.id,
-        agentId: input.agentId,
-        userId,
-        role: role?.slug ?? null,
-      });
-      if (result.status === "not_found") {
-        throw new TRPCError({
+      const notFound = () =>
+        new TRPCError({
           code: "NOT_FOUND",
           message: `Focus session ${input.id} not found`,
         });
-      }
       const removing = input.removeAgentId?.trim();
       if (!removing || removing === input.agentId.trim()) {
+        const result = await attachSessionAgent({
+          sessionId: input.id,
+          agentId: input.agentId,
+          userId,
+          role: role?.slug ?? null,
+        });
+        if (result.status === "not_found") throw notFound();
         return {
           agentIds: result.agentIds,
           added: result.added,
           removed: false,
         };
       }
-      // A REASSIGN (plan 50e1ee8e W2): the old agent's run is fenced as
+      // A REASSIGN (plan 50e1ee8e W2): the new agent on and the old one off
+      // in ONE transaction (`reassignSessionAgent`), the old run fenced as
       // such, the person named, and the room hears "Handed to <agent>".
-      const detached = await detachSessionAgent({
+      const { attached, detached } = await reassignSessionAgent({
         sessionId: input.id,
-        agentId: removing,
+        agentId: input.agentId,
+        removeAgentId: removing,
         userId,
-        fence: {
-          cause: "reassign",
-          actor: { userId },
-          handedToAgentId: input.agentId.trim(),
-        },
+        role: role?.slug ?? null,
+        actor: { userId },
       });
+      if (attached.status === "not_found") throw notFound();
       return detached.status === "detached"
         ? {
             agentIds: detached.agentIds,
-            added: result.added,
+            added: attached.added,
             removed: detached.removed,
           }
-        : { agentIds: result.agentIds, added: result.added, removed: false };
+        : {
+            agentIds: attached.agentIds,
+            added: attached.added,
+            removed: false,
+          };
     }),
 
   /**

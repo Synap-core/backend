@@ -30,7 +30,7 @@
  *
  * Since 0510 a worker's run carries the RUN FENCE: which run of the session it
  * is (`run_epoch`, from its claim) and whether it was replaced (`fenced_at`,
- * `fenced_by`; since 0536 also who: `fenced_by_user_id`, `fenced_by_agent_id`).
+ * `fenced_by`; since 0538 also who: `fenced_by_user_id`, `fenced_by_agent_id`).
  * A fenced run is never live and its writes are refused
  * (`services/focus-sessions/run-fence.ts`).
  *
@@ -150,12 +150,12 @@ export const sessionRunners = pgTable(
      */
     fencedBy: text("fenced_by"),
     /**
-     * Who fenced it (0536): the person the act was for (who acted, or who
-     * approved the agent's proposal). NULL = before 0536, or a newer run's
+     * Who fenced it (0538): the person the act was for (who acted, or who
+     * approved the agent's proposal). NULL = before 0538, or a newer run's
      * claim.
      */
     fencedByUserId: text("fenced_by_user_id"),
-    /** The agent that acted or proposed the act (0536); NULL = the person acted directly. */
+    /** The agent that acted or proposed the act (0538); NULL = the person acted directly. */
     fencedByAgentId: text("fenced_by_agent_id"),
     firstSeenAt: timestamp("first_seen_at", {
       mode: "date",

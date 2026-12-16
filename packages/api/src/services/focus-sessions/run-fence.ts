@@ -28,7 +28,7 @@
  *     the child act that took it off, `stop`, `takeover`, `reassign`), the
  *     session ending (`closed`, `setSessionStatus`). The write is
  *     `fenceSessionRuns` (@synap/database) for all but a claim, with who
- *     did it (0536).
+ *     did it (0538).
  *   CHECK: only a request that names its run (`X-Synap-Session` + its process
  *     on the calling key) is checked ({@link readRequestRunFence}, one read,
  *     memoised per request): on every MCP write tool at the tools/call door,
@@ -584,8 +584,11 @@ export async function lazyClaimRun(p: {
 export interface FencedProcess {
   /** Its process key, as the poll named it. */
   process: string;
-  /** Why ({@link RunFenceKind}): its first fence, when several rows were fenced. */
-  cause: RunFenceKind;
+  /**
+   * Why ({@link RunFenceKind}): its first fence, when several rows were
+   * fenced. Absent when that fence recorded no cause: never guessed.
+   */
+  cause?: RunFenceKind;
 }
 
 /**
@@ -616,16 +619,17 @@ export async function fencedProcessesAmong(
         )
       );
     // One per process: the fence written first is what replaced it.
-    const first = new Map<string, { by: string; at: number }>();
+    const first = new Map<string, { by: string | null; at: number }>();
     for (const r of rows) {
       const at = r.at ? new Date(r.at).getTime() : 0;
       const seen = first.get(r.processKey);
-      if (!seen || at < seen.at)
-        first.set(r.processKey, { by: r.by ?? "closed", at });
+      if (!seen || at < seen.at) first.set(r.processKey, { by: r.by, at });
     }
     return [...first.entries()]
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([process, f]) => ({ process, cause: fenceKind(f.by) }));
+      .map(([process, f]) =>
+        f.by ? { process, cause: fenceKind(f.by) } : { process }
+      );
   } catch (err) {
     logger.warn({ err }, "fenced runs read failed (non-fatal)");
     return [];
@@ -637,7 +641,8 @@ export const FENCED_HEADER = "X-Synap-Fenced";
 /**
  * The poll reply header saying WHY each run {@link FENCED_HEADER} names was
  * replaced, in the same order: `run | handoff | closed | stop | takeover |
- * reassign`. A separate header, so `X-Synap-Fenced`'s format (the CLI parses
+ * reassign`, or an empty item when that fence recorded no cause (never
+ * guessed; the order still matches). A separate header, so `X-Synap-Fenced`'s format (the CLI parses
  * it) never changes.
  */
 export const FENCE_CAUSE_HEADER = "X-Synap-Fence-Cause";
@@ -654,7 +659,7 @@ export function withFencedHeader(
   if (fenced.length === 0) return res;
   const headers = new Headers(res.headers);
   headers.set(FENCED_HEADER, fenced.map((f) => f.process).join(","));
-  headers.set(FENCE_CAUSE_HEADER, fenced.map((f) => f.cause).join(","));
+  headers.set(FENCE_CAUSE_HEADER, fenced.map((f) => f.cause ?? "").join(","));
   return new Response(res.body, {
     status: res.status,
     statusText: res.statusText,

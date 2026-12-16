@@ -263,7 +263,7 @@ beforeAll(async () => {
   await h.client!.exec(migration("0389_session_runners_model.sql"));
   await h.client!.exec(migration("0497_session_runners_run_end.sql"));
   await h.client!.exec(migration("0510_session_runners_fence.sql"));
-  await h.client!.exec(migration("0536_session_runners_fence_actor.sql"));
+  await h.client!.exec(migration("0538_session_runners_fence_actor.sql"));
   await q(
     `insert into users (id, email, name, timezone, user_type, agent_type) values
       ($1, 'o@example.test', 'Owner', 'UTC', 'human', null),

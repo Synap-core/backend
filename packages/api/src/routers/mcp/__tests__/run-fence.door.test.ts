@@ -25,7 +25,7 @@ const h = vi.hoisted(() => ({
     computer: string | null;
   },
   /** The processes the stubbed poll read says were replaced, and why. */
-  fenced: [] as Array<{ process: string; cause: string }>,
+  fenced: [] as Array<{ process: string; cause?: string }>,
 }));
 
 vi.mock(
@@ -239,6 +239,13 @@ describe("MCP HTTP door: the poll reply names the replaced runs", () => {
     const res = await poll();
     expect(res.headers.get("x-synap-fenced")).toBe(`${GONE},${LIVE}`);
     expect(res.headers.get("x-synap-fence-cause")).toBe("stop,reassign");
+  });
+
+  it("a cause that was never recorded is an empty item, the order kept: never a guess", async () => {
+    h.fenced = [{ process: GONE }, { process: LIVE, cause: "stop" }];
+    const res = await poll();
+    expect(res.headers.get("x-synap-fenced")).toBe(`${GONE},${LIVE}`);
+    expect(res.headers.get("x-synap-fence-cause")).toBe(",stop");
   });
 
   it("no header when none was replaced", async () => {

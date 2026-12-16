@@ -68,7 +68,11 @@ import {
 } from "@synap/database";
 import { enrollRoomMember } from "../messaging/enroll-room-member.js";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
-import { tellRoomOfChildAct } from "./child-run-acts.js";
+import {
+  removalCause,
+  tellRoomOfChildAct,
+  type RemoveAs,
+} from "./child-run-acts.js";
 
 /** A transaction of the pool: the caller's, when one act writes several doors (a reassign). */
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -96,6 +100,12 @@ export interface AttachSessionAgentParams {
    * writes (a reassign's detach, `reassignSessionAgent`). Absent: its own.
    */
   tx?: Tx;
+  /**
+   * With `tx`: the hand-off proposals this attach settled are pushed here,
+   * for the caller to mark their notifications actioned once ITS transaction
+   * commits (a rollback then marks nothing). Required with `tx`.
+   */
+  settledAfterCommit?: string[];
 }
 
 export type AttachSessionAgentResult =
@@ -192,7 +202,12 @@ export async function attachSessionAgent(
 
     return { status: "attached", agentIds: next, added: true };
   };
-  const result = params.tx ? await body(params.tx) : await db.transaction(body);
+  if (params.tx) {
+    const result = await body(params.tx);
+    params.settledAfterCommit?.push(...expiredHandOffs);
+    return result;
+  }
+  const result = await db.transaction(body);
   markProposalNotificationsActioned(expiredHandOffs);
   return result;
 }
@@ -211,7 +226,7 @@ export type DetachSessionAgentResult =
 
 /**
  * Why an agent comes off, and who did it: the fence's cause and actor
- * (`fenceSessionRuns`, 0536) and the room line of a child act
+ * (`fenceSessionRuns`, 0538) and the room line of a child act
  * (`tellRoomOfChildAct`). Absent: a plain hand-off, nobody named.
  */
 export interface DetachFence {
@@ -236,7 +251,7 @@ export interface DetachFence {
  * it. Its worker runs on the session are fenced (0510, `fenceSessionRuns`):
  * a run of it still going, or a laptop that wakes later, can no longer write
  * here, the fence saying why (`fence.cause`: a plain `handoff`, or a child
- * act's `stop`, `takeover`, `reassign`) and who (0536); a child act's room
+ * act's `stop`, `takeover`, `reassign`) and who (0538); a child act's room
  * line follows the commit (`tellRoomOfChildAct`; with the caller's `tx`, the
  * caller says it). Not a governance gate, like the append door: the caller
  * decides.
@@ -322,10 +337,16 @@ function tellChildAct(
 
 /**
  * REASSIGN in one act (plan 50e1ee8e W2): put `agentId` on the session and
- * take `removeAgentId` off, in ONE transaction, so a reviewer's approval
- * never leaves the session with nobody or with both. The old agent's runs
- * are fenced with cause `reassign`; the room hears "Handed to <agent>" after
- * the commit. Answers each half as its own door would.
+ * take `removeAgentId` off, in ONE transaction, so neither a reviewer's
+ * approval nor a person's own act ever leaves the session with nobody or
+ * with both. The old agent's runs are fenced with cause `reassign` (or the
+ * `removeAs` the act named); the room hears it only after the commit.
+ * Answers each half as its own door would.
+ *
+ * With the caller's `tx` (a door that writes the rest of its patch in the
+ * same transaction), nothing is said or marked until the caller runs
+ * `afterCommit()` once that transaction committed: a rollback leaves no room
+ * line and no notification marked done. Without it, this runs it itself.
  */
 export async function reassignSessionAgent(params: {
   sessionId: string;
@@ -335,17 +356,23 @@ export async function reassignSessionAgent(params: {
   viaProposalId?: string;
   role?: string | null;
   actor?: RunFenceActor;
+  /** What the removal is (a child act), when the act named it; default: a reassign. */
+  removeAs?: RemoveAs;
+  tx?: Tx;
 }): Promise<{
   attached: AttachSessionAgentResult;
   detached: DetachSessionAgentResult;
+  /** The room line and the settled notifications: after the commit. */
+  afterCommit: () => Promise<void>;
 }> {
   const fence: DetachFence = {
-    cause: "reassign",
+    cause: removalCause({ removeAs: params.removeAs, reassign: true }),
     ...(params.actor ? { actor: params.actor } : {}),
     handedToAgentId: params.agentId.trim(),
     ...(params.viaProposalId ? { key: params.viaProposalId } : {}),
   };
-  const out = await db.transaction(async (tx) => {
+  const settled: string[] = [];
+  const body = async (tx: Tx) => {
     const attached = await attachSessionAgent({
       sessionId: params.sessionId,
       agentId: params.agentId,
@@ -353,6 +380,7 @@ export async function reassignSessionAgent(params: {
       ...(params.viaProposalId ? { viaProposalId: params.viaProposalId } : {}),
       ...(params.role !== undefined ? { role: params.role } : {}),
       tx,
+      settledAfterCommit: settled,
     });
     if (attached.status === "not_found")
       return { attached, detached: { status: "not_found" } as const };
@@ -364,9 +392,14 @@ export async function reassignSessionAgent(params: {
       tx,
     });
     return { attached, detached };
-  });
-  if (out.detached.status === "detached" && out.detached.removed) {
-    await tellChildAct(params.sessionId, fence, out.detached.fenced);
-  }
-  return out;
+  };
+  const out = params.tx ? await body(params.tx) : await db.transaction(body);
+  const afterCommit = async (): Promise<void> => {
+    markProposalNotificationsActioned(settled);
+    if (out.detached.status === "detached" && out.detached.removed) {
+      await tellChildAct(params.sessionId, fence, out.detached.fenced);
+    }
+  };
+  if (!params.tx) await afterCommit();
+  return { ...out, afterCommit };
 }

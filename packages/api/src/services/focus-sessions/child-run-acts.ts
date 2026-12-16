@@ -12,7 +12,7 @@
  *
  * Every act goes through the ONE detach door (`detachSessionAgent`), which
  * fences the old run (a late write gets 409 RUN_SUPERSEDED, its poll reads
- * `X-Synap-Fence-Cause`), records who caused it (0536) and, after its commit,
+ * `X-Synap-Fence-Cause`), records who caused it (0538) and, after its commit,
  * puts one plain line in the session's room ({@link tellRoomOfChildAct}).
  * No new door: `removeAs` rides the existing removal (MCP
  * `synap_update_session`, Hub `PATCH /focus-sessions/:id`, tRPC
@@ -58,6 +58,47 @@ export function removalCause(p: {
 /** The refusal of a `removeAs` sent with no `removeAgentId`: nothing to say it of. */
 export const REMOVE_AS_WITHOUT_REMOVAL_SENTENCE =
   "removeAs says why an agent comes off the session (stop, take_over): send it with removeAgentId.";
+
+/**
+ * The refusal of an AGENT's wholesale roster (`agentIds`) that leaves another
+ * agent out (anything but one plain swap): taking an agent off is its own
+ * governed write, never a side effect of a list.
+ */
+export const WHOLESALE_DROP_SENTENCE =
+  "An agent takes another agent off a session with removeAgentId (its own reviewed write), never by leaving it out of agentIds. To hand the session from one agent to another, send addAgentId with removeAgentId.";
+
+/**
+ * What an AGENT's wholesale roster (`agentIds`) does to the agents it leaves
+ * out (security review of #2040, the #1761 rule). Leaving itself out is the
+ * agent removing itself, which it may. Leaving out exactly ONE other agent
+ * while bringing exactly ONE new one is a swap: a reassign, filed as the
+ * one hand-off proposal that carries the removal (`swap`). Any other list
+ * that leaves another agent out is refused (`refuse`). `keep`: it leaves no
+ * other agent out, and the list goes on as before. Pure.
+ */
+export function agentWholesaleRoster(
+  actingAgentId: string,
+  roster: readonly string[],
+  agentIds: readonly string[]
+):
+  | { kind: "keep" }
+  | { kind: "swap"; addAgentId: string; removeAgentId: string }
+  | { kind: "refuse" } {
+  const wanted = new Set(agentIds.map((a) => a.trim()).filter(Boolean));
+  const droppedAll = roster.filter((a) => !wanted.has(a));
+  const dropped = droppedAll.filter((a) => a !== actingAgentId);
+  if (dropped.length === 0) return { kind: "keep" };
+  const added = [...wanted].filter((a) => !roster.includes(a));
+  if (
+    dropped.length === 1 &&
+    droppedAll.length === 1 &&
+    added.length === 1 &&
+    added[0] !== actingAgentId
+  ) {
+    return { kind: "swap", addAgentId: added[0]!, removeAgentId: dropped[0]! };
+  }
+  return { kind: "refuse" };
+}
 
 /**
  * The agent an AGENT's reassign takes off: the act hands the session to

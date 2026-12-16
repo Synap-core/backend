@@ -132,10 +132,12 @@ import { listNeedsYouOwed } from "../../../services/signals/needs-you-owed.js";
 import { sessionStarterNames } from "../../../services/focus-sessions/draft-asks.js";
 import { withoutServerOwnedSessionMetadata } from "../../../services/focus-sessions/session-metadata.js";
 import {
+  agentWholesaleRoster,
   REMOVE_AS,
   REMOVE_AS_WITHOUT_REMOVAL_SENTENCE,
   reassignReplaces,
   tellRoomOfRosterReplace,
+  WHOLESALE_DROP_SENTENCE,
 } from "../../../services/focus-sessions/child-run-acts.js";
 import {
   resolveHandRole,
@@ -2882,6 +2884,31 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       if (patch.removeAs !== undefined && patch.removeAgentId === undefined) {
         return c.json({ error: REMOVE_AS_WITHOUT_REMOVAL_SENTENCE }, 400);
       }
+      // An AGENT's wholesale roster never takes ANOTHER agent off ungated
+      // (the #1761 rule): one plain swap becomes the reassign below (ONE
+      // hand-off proposal carrying the removal, never auto-granted); any
+      // other list that leaves an agent out is refused, nothing written.
+      if (agentUserId && patch.agentIds !== undefined) {
+        const wholesale = agentWholesaleRoster(
+          agentUserId,
+          Array.isArray(existing.agentIds) ? existing.agentIds : [],
+          patch.agentIds
+        );
+        if (wholesale.kind === "refuse") {
+          return c.json({ error: WHOLESALE_DROP_SENTENCE }, 400);
+        }
+        if (wholesale.kind === "swap") {
+          if (
+            patch.addAgentId !== undefined ||
+            patch.removeAgentId !== undefined
+          ) {
+            return c.json({ error: WHOLESALE_DROP_SENTENCE }, 400);
+          }
+          delete patch.agentIds;
+          patch.addAgentId = wholesale.addAgentId;
+          patch.removeAgentId = wholesale.removeAgentId;
+        }
+      }
       // An agent's REASSIGN (hands the session to one agent, takes ANOTHER
       // off in the same act): ONE hand-off proposal carrying both halves,
       // never auto-granted (`replacesAgentId`).
@@ -2977,7 +3004,17 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // refusing the session), at once; an agent removing ANOTHER agent asks
       // its own door. Nothing else asked ⇒ its outcome answers.
       let removal: AgentHandOffDecision | undefined;
-      if (patch.removeAgentId !== undefined) {
+      // A PERSON's REASSIGN (an add and a removal of another agent in one
+      // patch) is not applied here: both halves land together, in the
+      // transaction that writes the rest of the patch (`reassignSessionAgent`
+      // below), so a refused or conflicting rest leaves the roster as it was
+      // and the room silent. The MCP door's rule.
+      const personReassign =
+        !agentUserId &&
+        patch.addAgentId !== undefined &&
+        patch.removeAgentId !== undefined &&
+        patch.removeAgentId.trim() !== patch.addAgentId.trim();
+      if (patch.removeAgentId !== undefined && !personReassign) {
         // The one removal path (`removeSessionAgent`), the MCP door's own.
         const removed = await removeSessionAgent({
           userId,
@@ -3330,8 +3367,14 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // A wholesale roster replace that took an agent off: said in the room
       // after the write, as every door that takes an agent off says it.
       const rosterChange: { replaced?: RosterReplaced } = {};
-      try {
-        [updated] = await writeSessionPatch(db, {
+      // A person's reassign, in the same transaction as the row write; said
+      // in the room only after it committed.
+      const reassigned: {
+        agentIds?: string[];
+        afterCommit?: () => Promise<void>;
+      } = {};
+      const writeRow = (database: Parameters<typeof writeSessionPatch>[0]) =>
+        writeSessionPatch(database, {
           sessionId: id,
           set,
           actor: workUnitActorOf(userId, agentUserId),
@@ -3342,6 +3385,31 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
             rosterChange.replaced = change;
           },
         });
+      try {
+        [updated] = !personReassign
+          ? await writeRow(db)
+          : await db.transaction(async (tx) => {
+              const rows = await writeRow(tx);
+              // AFTER the row update, as the append below: a wholesale
+              // replace sent with it never discards the reassign.
+              const { reassignSessionAgent } =
+                await import("../../../services/focus-sessions/attach-session-agent.js");
+              const r = await reassignSessionAgent({
+                sessionId: id,
+                agentId: patch.addAgentId!,
+                removeAgentId: patch.removeAgentId!,
+                userId,
+                role: handRole?.slug ?? null,
+                actor: { userId, agentUserId: null },
+                ...(patch.removeAs ? { removeAs: patch.removeAs } : {}),
+                tx,
+              });
+              reassigned.afterCommit = r.afterCommit;
+              if (r.detached.status === "detached") {
+                reassigned.agentIds = r.detached.agentIds;
+              }
+              return rows;
+            });
       } catch (err) {
         // Moved between the read above and the write: the same conflict.
         const stale = lifecycleConflictOf(err);
@@ -3350,6 +3418,10 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       }
       if (rosterChange.replaced) {
         await tellRoomOfRosterReplace(id, rosterChange.replaced);
+      }
+      await reassigned.afterCommit?.();
+      if (updated && reassigned.agentIds) {
+        updated = { ...updated, agentIds: reassigned.agentIds };
       }
 
       if (updated && ownCriteriaReceiptId) {
@@ -3405,7 +3477,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // where neither silently discards the other. Folding the append into `set`
       // instead would be a second append implementation with no lock — the exact
       // read-modify-write race the door exists to own.
-      if (updated && patch.addAgentId !== undefined) {
+      if (updated && patch.addAgentId !== undefined && !personReassign) {
         const { attachSessionAgent } =
           await import("../../../services/focus-sessions/attach-session-agent.js");
         const attached = await attachSessionAgent({
