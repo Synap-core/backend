@@ -88,6 +88,7 @@ export { apiKeysRouter } from "./routers/api-keys.js";
 export { ensureSynapCoreCapability } from "./services/capabilities/ensure-synap-core.js";
 export { ensureSystemSkills } from "./services/capabilities/ensure-system-skills.js";
 export { adoptLegacyAppKeys } from "./services/app-connect.js";
+export { backfillManagedPodSynapAiReach } from "./services/synap-ai-ceiling.js";
 export {
   ensureCoreRenderers,
   CORE_MCP_RENDERERS,

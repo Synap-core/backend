@@ -3,24 +3,35 @@
 /**
  * Pod apps (spec 17 PB4) as the pod admin sees them: apps that members
  * connected at this pod's sign-in door, grouped by app across members
- * (`apps.adminPodApps`), and the pod's one policy switch for them
- * (`apps.adminPolicy` / `apps.adminSetPolicy`, founder decision F4: members
- * may connect apps that are not Synap apps, default on).
+ * (`apps.adminPodApps`), and the pod's policy for them (`apps.adminPolicy`):
+ * which apps members may connect (`mode`: any app, Synap apps, or only the
+ * apps the admin approved; founder decision 15a58e96, a managed pod starts
+ * in the last) and the apps approved for EVERYONE, which members connect
+ * with no consent screen, within their own spaces
+ * (`apps.adminApprovePodApp` / `apps.adminRevokePodApproval`). An approval
+ * whose app changed its description since is flagged: members see the
+ * screen again until the admin approves it once more.
  *
  * One member's connection opens on its own app page (`/applications/key/…`,
  * the same `adminGet` / `adminRevoke` door as any App Connect app); "Revoke
  * for everyone" ends every member's connection of that app
- * (`apps.adminRevokeClient`). The switch gates NEW connections only, so the
- * card says how many unverified connections stay live when it is off.
+ * (`apps.adminRevokeClient`). The mode gates NEW connections only, so the
+ * card says how many unverified connections stay live under a stricter one.
  */
 
-import { Button, Switch, addToast } from "@heroui/react";
+import { Button, Input, addToast } from "@heroui/react";
 import Link from "next/link";
 import { useState } from "react";
 import { SquareCode } from "lucide-react";
+import { permissionLabel } from "@synap-core/types/grants";
 import { trpc } from "../../../../lib/trpc";
 import { formatRelative, readableError } from "../../../../lib/format";
 import { ConfirmModal } from "../../components/confirm-modal";
+import { FormModal } from "../../components/form-modal";
+import {
+  SegmentedChoice,
+  type SegmentedOption,
+} from "../../components/segmented-choice";
 import { HostName } from "../../../_lib/host-name";
 import {
   ResourceRowEmpty,
@@ -31,8 +42,19 @@ import { SectionCard } from "../../components/section-card";
 import { StatusPill } from "../../components/status-pill";
 import { approvalSentence, tierLabel } from "../../../apps/_lib/pod-app-view";
 import { appHref } from "./app-inventory";
+import { applicationsT } from "./copy";
+import {
+  podApprovalKey,
+  podApprovalName,
+  podApprovalTarget,
+  sortPodApprovals,
+  type PodApprovalRow,
+} from "./pod-approval-model";
+
+type PodAppsMode = "all" | "synap_only" | "approved_only";
 
 export function PodAppsCard() {
+  const t = applicationsT();
   const utils = trpc.useUtils();
   const groups = trpc.apps.adminPodApps.useQuery(undefined, {
     staleTime: 30_000,
@@ -46,10 +68,53 @@ export function PodAppsCard() {
     },
     onError: (err) =>
       addToast({
-        title: "Couldn't change it",
+        title: t("podApps.approved.failed"),
         description: readableError(err.message),
         color: "danger",
       }),
+  });
+  // Approve an app for everyone (from a member's connection, a lapsed
+  // approval, or the "Approve an app" form), and end an approval.
+  const [adding, setAdding] = useState<string | null>(null);
+  const [addError, setAddError] = useState<string | null>(null);
+  const approve = trpc.apps.adminApprovePodApp.useMutation({
+    onSuccess: (next) => {
+      utils.apps.adminPolicy.setData(undefined, next);
+      void utils.apps.podApproved.invalidate();
+      setAdding(null);
+      setAddError(null);
+      addToast({ title: t("podApps.approved.done"), color: "default" });
+    },
+    onError: (err) => {
+      if (adding !== null) {
+        setAddError(readableError(err.message) ?? t("podApps.approved.failed"));
+        return;
+      }
+      addToast({
+        title: t("podApps.approved.failed"),
+        description: readableError(err.message),
+        color: "danger",
+      });
+    },
+  });
+  const [endingApproval, setEndingApproval] = useState<PodApprovalRow | null>(
+    null
+  );
+  const endApproval = trpc.apps.adminRevokePodApproval.useMutation({
+    onSuccess: (next) => {
+      utils.apps.adminPolicy.setData(undefined, next);
+      void utils.apps.podApproved.invalidate();
+      setEndingApproval(null);
+      addToast({ title: t("podApps.approved.ended"), color: "default" });
+    },
+    onError: (err) => {
+      setEndingApproval(null);
+      addToast({
+        title: t("podApps.approved.failed"),
+        description: readableError(err.message),
+        color: "danger",
+      });
+    },
   });
   const [ending, setEnding] = useState<{
     clientId: string;
@@ -80,36 +145,150 @@ export function PodAppsCard() {
     },
   });
 
-  const allow = policy.data?.allowUnverified ?? true;
+  const mode: PodAppsMode | null = policy.data?.mode ?? null;
+  const allow = mode === "all";
   const stillLive = policy.data?.unverifiedLive ?? 0;
+  const approvals = sortPodApprovals(policy.data?.approved ?? []);
+  const approvedIds = new Set(
+    approvals.flatMap((a) => (a.clientId ? [a.clientId] : []))
+  );
+  const modeOptions: SegmentedOption<PodAppsMode>[] = [
+    { key: "all", label: t("podApps.mode.all") },
+    { key: "synap_only", label: t("podApps.mode.synap_only") },
+    { key: "approved_only", label: t("podApps.mode.approved_only") },
+  ];
+  const addTarget = adding === null ? null : podApprovalTarget(adding);
 
   return (
     <SectionCard
       title="Pod apps"
       hint="Apps your members connected to this pod by signing in. Each acts only in the spaces its member approved, and asks before changing anything unless that member turned on Apply automatically."
     >
-      <div className="flex items-start justify-between gap-4 px-1 pb-3">
-        <div className="min-w-0">
-          <p className="text-sm text-foreground/85">
-            Allow apps that are not Synap apps
-          </p>
-          <p className="mt-0.5 max-w-2xl text-pretty text-xs leading-5 text-foreground/65">
-            {allow
-              ? "Members may connect any app, within what they can do themselves. Unverified apps show their domain and a warning."
-              : `Only Synap apps can connect. A sign-in to an unverified app that is already under way stops at its next step. ${
-                  stillLive > 0
-                    ? `${stillLive} connection${stillLive === 1 ? "" : "s"} made before stay${stillLive === 1 ? "s" : ""} until revoked below.`
-                    : "No unverified app is connected."
-                }`}
-          </p>
+      <div className="flex flex-col gap-2 px-1 pb-3">
+        <p className="text-sm text-foreground/85">{t("podApps.mode.label")}</p>
+        {policy.isLoading ? (
+          <ResourceRowSkeleton count={1} />
+        ) : policy.error || !mode ? (
+          <ResourceRowError
+            message={t("podApps.mode.failed")}
+            onRetry={() => void policy.refetch()}
+          />
+        ) : (
+          <>
+            <SegmentedChoice
+              radio
+              options={modeOptions}
+              active={mode}
+              ariaLabel={t("podApps.mode.label")}
+              onSelect={(next) => {
+                if (next !== mode && !setPolicy.isPending) {
+                  setPolicy.mutate({ mode: next });
+                }
+              }}
+            />
+            <p className="max-w-2xl text-pretty text-xs leading-5 text-foreground/65">
+              {t(`podApps.mode.${mode}.hint`)}
+              {policy.data?.modeIsDefault && policy.data.managed
+                ? ` ${t("podApps.mode.managed")}`
+                : ""}
+              {mode !== "all"
+                ? ` ${t("podApps.mode.stillLive", { n: stillLive })}`
+                : ""}
+            </p>
+          </>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-2 border-t border-foreground/[0.06] px-1 py-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-sm text-foreground/85">
+              {t("podApps.approved.title")}
+            </p>
+            <p className="mt-0.5 max-w-2xl text-pretty text-xs leading-5 text-foreground/65">
+              {t("podApps.approved.hint")}
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant="flat"
+            radius="md"
+            className="min-h-10"
+            isDisabled={!policy.data}
+            onPress={() => {
+              setAddError(null);
+              setAdding("");
+            }}
+          >
+            {t("podApps.approved.add")}
+          </Button>
         </div>
-        <Switch
-          size="sm"
-          isSelected={allow}
-          isDisabled={policy.isLoading || setPolicy.isPending}
-          onValueChange={(on) => setPolicy.mutate({ allowUnverified: on })}
-          aria-label="Allow apps that are not Synap apps"
-        />
+        {policy.data && approvals.length === 0 ? (
+          <ResourceRowEmpty message={t("podApps.approved.empty")} />
+        ) : (
+          <ul className="flex flex-col divide-y divide-foreground/[0.06]">
+            {approvals.map((a) => (
+              <li
+                key={a.clientId ?? `host:${a.redirectHost}`}
+                className="flex flex-wrap items-center justify-between gap-2 py-2.5"
+              >
+                <div className="flex min-w-0 flex-col gap-1">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <HostName
+                      host={podApprovalName(a)}
+                      className="min-w-0 text-sm font-medium text-foreground"
+                    />
+                    <StatusPill
+                      kind={a.lapsed ? "stale" : "healthy"}
+                      label={
+                        a.lapsed
+                          ? t("podApps.approved.lapsed")
+                          : t("podApps.approved.ok")
+                      }
+                    />
+                    <span className="text-xs text-foreground/65">
+                      {t("podApps.approved.when", {
+                        when: formatRelative(a.approvedAt),
+                      })}
+                    </span>
+                  </div>
+                  <p className="text-xs leading-5 text-foreground/65">
+                    {a.lapsed
+                      ? t("podApps.approved.lapsedHint")
+                      : a.template.permissions.map(permissionLabel).join(" · ")}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {a.lapsed && a.clientId ? (
+                    <Button
+                      size="sm"
+                      variant="flat"
+                      color="primary"
+                      radius="md"
+                      className="min-h-10"
+                      isLoading={
+                        approve.isPending &&
+                        approve.variables?.clientId === a.clientId
+                      }
+                      onPress={() => approve.mutate({ clientId: a.clientId! })}
+                    >
+                      {t("podApps.approved.again")}
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="sm"
+                    variant="light"
+                    radius="md"
+                    className="min-h-10"
+                    onPress={() => setEndingApproval(a)}
+                  >
+                    {t("podApps.approved.end")}
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       {groups.isLoading ? (
@@ -143,26 +322,48 @@ export function PodAppsCard() {
                   <span className="text-xs tabular-nums text-foreground/65">
                     {g.live} member{g.live === 1 ? "" : "s"}
                   </span>
+                  {approvedIds.has(g.client_id) ? (
+                    <span className="text-xs text-foreground/65">
+                      · {t("podApps.approved.done")}
+                    </span>
+                  ) : null}
                 </div>
-                {g.live > 0 ? (
-                  <Button
-                    size="sm"
-                    variant="flat"
-                    color="danger"
-                    radius="md"
-                    className="min-h-10"
-                    onPress={() =>
-                      setEnding({
-                        clientId: g.client_id,
-                        domain: g.domain,
-                        verified: g.verified,
-                        live: g.live,
-                      })
-                    }
-                  >
-                    Revoke for everyone
-                  </Button>
-                ) : null}
+                <div className="flex flex-wrap items-center gap-2">
+                  {!approvedIds.has(g.client_id) && policy.data ? (
+                    <Button
+                      size="sm"
+                      variant="flat"
+                      radius="md"
+                      className="min-h-10"
+                      isLoading={
+                        approve.isPending &&
+                        approve.variables?.clientId === g.client_id
+                      }
+                      onPress={() => approve.mutate({ clientId: g.client_id })}
+                    >
+                      {t("podApps.approved.forEveryone")}
+                    </Button>
+                  ) : null}
+                  {g.live > 0 ? (
+                    <Button
+                      size="sm"
+                      variant="flat"
+                      color="danger"
+                      radius="md"
+                      className="min-h-10"
+                      onPress={() =>
+                        setEnding({
+                          clientId: g.client_id,
+                          domain: g.domain,
+                          verified: g.verified,
+                          live: g.live,
+                        })
+                      }
+                    >
+                      Revoke for everyone
+                    </Button>
+                  ) : null}
+                </div>
               </div>
               <ul className="flex flex-col gap-1 pl-6">
                 {g.members.map((m) => (
@@ -202,13 +403,62 @@ export function PodAppsCard() {
             {`Every member's connection of ${ending?.domain ?? "this app"} stops now (${ending?.live ?? 0} member${ending?.live === 1 ? "" : "s"}): its tokens, its sign-in renewals and its webhooks. A member can connect it again later${
               allow || ending?.verified
                 ? ""
-                : ", once you allow apps that are not Synap apps again"
+                : mode === "approved_only"
+                  ? ", while it is approved for everyone"
+                  : ", once you allow apps that are not Synap apps again"
             }.`}
           </p>
         }
         confirmLabel="Revoke for everyone"
         isPending={revokeAll.isPending}
       />
+
+      <ConfirmModal
+        isOpen={endingApproval !== null}
+        onClose={() => setEndingApproval(null)}
+        onConfirm={() =>
+          endingApproval && endApproval.mutate(podApprovalKey(endingApproval))
+        }
+        title={t("podApps.approved.endTitle", {
+          name: endingApproval ? podApprovalName(endingApproval) : "",
+        })}
+        consequence={
+          <p>
+            {t("podApps.approved.endConsequence", {
+              mode: mode ?? "all",
+            })}
+          </p>
+        }
+        confirmLabel={t("podApps.approved.end")}
+        isPending={endApproval.isPending}
+      />
+
+      {adding !== null ? (
+        <FormModal
+          title={t("podApps.add.title")}
+          submitLabel={t("podApps.add.submit")}
+          isPending={approve.isPending}
+          canSubmit={addTarget !== null}
+          error={addError}
+          onClose={() => {
+            setAdding(null);
+            setAddError(null);
+          }}
+          onSubmit={() => addTarget && approve.mutate(addTarget)}
+        >
+          <Input
+            autoFocus
+            size="sm"
+            label={t("podApps.add.field")}
+            description={t("podApps.add.fieldHint")}
+            value={adding}
+            onValueChange={(v) => {
+              setAdding(v);
+              setAddError(null);
+            }}
+          />
+        </FormModal>
+      ) : null}
     </SectionCard>
   );
 }

@@ -1165,8 +1165,8 @@ function ExpiredBody() {
 /**
  * Joined (`joinedDoors`). On a phone the mobile app leads (`pairLink`: it
  * opens THIS pod's sign-in with the email filled in; a hint, never a secret),
- * with its install page beside it. Then the company's own apps when the
- * reader may list them, the mobile app's install page off a phone, and last
+ * with its install page beside it. Then the apps the company uses
+ * (approved for everyone), the mobile app's install page off a phone, and last
  * the console. Focus moves to the headline so a screen reader hears the
  * outcome.
  */
@@ -1184,17 +1184,15 @@ function DoneBody({
   const t = inviteT();
   const onPhone = useIsPhone();
   const host = podApiHost();
-  /* The company's apps, when this reader may list them (a pod admin). A
-     member is refused (FORBIDDEN): that is the answer "not yours to list",
-     not a failure. Any other failure says so, with Try again. */
-  const apps = trpc.apps.adminPodApps.useQuery(undefined, {
+  /* "Apps your company uses": the apps a pod admin approved for everyone
+     (`apps.podApproved`), which every member reads, nobody's connections.
+     A failed read says so, with Try again. */
+  const apps = trpc.apps.podApproved.useQuery(undefined, {
     enabled: signedIn,
     retry: false,
     staleTime: 60_000,
   });
-  const appsCode = apps.error?.data?.code;
-  const appsFailed =
-    apps.isError && appsCode !== "FORBIDDEN" && appsCode !== "UNAUTHORIZED";
+  const appsFailed = apps.isError;
   const doors = joinedDoors({
     podUrl: podUrlOrNull() ?? "",
     email,

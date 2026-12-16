@@ -48,7 +48,10 @@ export function useDecideKeyRequest(label?: DoorLabel<{ requestId: string }>) {
 /**
  * `apiKeys.decideOAuthAuthorization`: an app or AI client connected by
  * consent. `needsProof`: the client is not "Sign in with Synap" (an app that
- * only signs the person in), the one consent the pod does not gate.
+ * only signs the person in), the one consent the pod does not gate. A call
+ * with `podApproved` (an app a pod admin approved for the whole pod) asks no
+ * proof either: the admin's approval was the setup act, and the server
+ * re-derives it (it refuses the call when the approval no longer holds).
  */
 export function useDecideOAuthAuthorization(opts: {
   needsProof: boolean;
@@ -62,8 +65,9 @@ export function useDecideOAuthAuthorization(opts: {
       redirectUri: string;
       codeChallenge?: string;
       state?: string;
+      podApproved?: boolean;
     }) =>
-      input.approve && opts.needsProof
+      input.approve && opts.needsProof && input.podApproved !== true
         ? labelled(
             {
               oauthConsent: {

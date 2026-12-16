@@ -3,58 +3,206 @@
  * singleton `pod_settings.settings.podApps` blob (the `machineDefaults`
  * pattern: no table, one jsonb key merged in place).
  *
- * `allowUnverified` (founder decision F4): a member may connect an app that
- * is not a Synap app (`isSynapApp`), within their own floor. Absent = ON.
- * OFF, the OAuth door refuses such an app at phase 1 of /authorize and on the
- * consent screen (`resolveClientAndRedirect`), before its metadata document
- * is fetched. Connections made before the switch went off are not touched:
- * the admin ends them from the Apps page (`apps.adminRevokeClient`).
+ * `mode` (founder, 15 Dec 2026, decision 15a58e96): which apps a member may
+ * connect at the pod's OAuth door.
+ *  - `all`: any app, within the member's own floor;
+ *  - `synap_only`: Synap apps only (`isSynapApp`). A self-registering MCP
+ *    client (claude.ai, DCR) still connects, as under the switch it replaces;
+ *  - `approved_only`: Synap apps, and the apps a pod admin approved for the
+ *    whole pod (`approved[]`). It also covers self-registering clients,
+ *    matched by client id or by the host their redirect URI points at.
+ * A mode gates NEW connections only: connections made before stay until the
+ * admin ends them from the Apps page (`apps.adminRevokeClient`).
  *
- * Written only by a signed-in pod admin through `apps.adminSetPolicy`, which
- * refuses an agent's credential; nothing else writes it.
+ * Read from older rows: `allowUnverified` (founder decision F4) absent =
+ * `all`, false = `synap_only`. A MANAGED pod (`managedBy`, "Change the
+ * owner") with no stored mode is `approved_only`; a self-serve pod is
+ * unchanged.
+ *
+ * Pod approval (`approved[]`): every member connects that app with NO consent
+ * screen (oauth/consent.ts `podConsentDecision`), within its `template` ∩ what
+ * the member may give ∩ the member's own spaces. An approval holds only for
+ * the description document it was given on (`documentSha256`): a changed
+ * document makes it lapse (the screen shows again, the admin sees it flagged)
+ * until an admin approves again.
+ *
+ * Written only by a signed-in pod admin through `apps.adminSetPolicy`,
+ * `apps.adminApprovePodApp` and `apps.adminRevokePodApproval`, which refuse an
+ * agent's credential; nothing else writes it.
  */
 
-import { db, eq, and, isNull, drizzleSql } from "@synap/database";
-import { apps, podSettings } from "@synap/database/schema";
+import {
+  db,
+  eq,
+  and,
+  isNull,
+  drizzleSql,
+  readPodManagedMark,
+} from "@synap/database";
+import {
+  apps,
+  podSettings,
+  type PodAppApproval,
+  type PodAppsMode,
+  type PodAppsPolicySetting,
+} from "@synap/database/schema";
 import { isSynapApp } from "../routers/oauth/config.js";
 
+export type { PodAppApproval, PodAppsMode };
+
+export const POD_APPS_MODES = [
+  "all",
+  "synap_only",
+  "approved_only",
+] as const satisfies readonly PodAppsMode[];
+
 export interface PodAppPolicy {
+  mode: PodAppsMode;
+  /** The mode is derived (no admin chose it): from the old switch or the managed default. */
+  modeIsDefault: boolean;
+  /** The pod is managed for its owner (`managedBy`). */
+  managed: boolean;
+  /** Members may connect an app that is not a Synap app without an approval (`mode === "all"`). */
   allowUnverified: boolean;
+  approved: PodAppApproval[];
   /** Who last changed it, and when; null while it is the default. */
   changedBy: string | null;
   changedAt: string | null;
 }
 
-export async function readPodAppPolicy(): Promise<PodAppPolicy> {
+function isMode(value: unknown): value is PodAppsMode {
+  return (POD_APPS_MODES as readonly unknown[]).includes(value);
+}
+
+/** The stored blob, or undefined (no row, or never set). A failed read throws. */
+async function readStored(): Promise<PodAppsPolicySetting | undefined> {
   const [pod] = await db
     .select({ settings: podSettings.settings })
     .from(podSettings)
     .orderBy(podSettings.createdAt)
     .limit(1);
-  const stored = pod?.settings?.podApps;
+  return pod?.settings?.podApps;
+}
+
+/** The approvals as stored, each kept only when it names an app. */
+function approvalsOf(
+  stored: PodAppsPolicySetting | undefined
+): PodAppApproval[] {
+  const list = Array.isArray(stored?.approved) ? stored!.approved : [];
+  return list.filter(
+    (a): a is PodAppApproval =>
+      !!a &&
+      (typeof a.clientId === "string" || typeof a.redirectHost === "string")
+  );
+}
+
+export async function readPodAppPolicy(): Promise<PodAppPolicy> {
+  const stored = await readStored();
+  const managed = (await readPodManagedMark(db)) !== null;
+  let mode: PodAppsMode;
+  let modeIsDefault = false;
+  if (isMode(stored?.mode)) {
+    mode = stored!.mode!;
+  } else {
+    modeIsDefault = true;
+    mode =
+      stored?.allowUnverified === false
+        ? "synap_only"
+        : managed
+          ? "approved_only"
+          : "all";
+  }
   return {
-    allowUnverified: stored?.allowUnverified !== false,
+    mode,
+    modeIsDefault,
+    managed,
+    allowUnverified: mode === "all",
+    approved: approvalsOf(stored),
     changedBy: stored?.changedBy ?? null,
     changedAt: stored?.changedAt ?? null,
   };
 }
 
-/** May an app with this OAuth `client_id` (a CIMD URL) connect right now? */
-export async function podAppMayConnect(clientId: string): Promise<boolean> {
-  if (isSynapApp(clientId)) return true;
-  return (await readPodAppPolicy()).allowUnverified;
+/** The host a redirect URI points at (lowercase), or null when it is not a URL. */
+export function redirectHostOf(
+  redirectUri: string | null | undefined
+): string | null {
+  if (!redirectUri) return null;
+  try {
+    return new URL(redirectUri).host.toLowerCase() || null;
+  } catch {
+    return null;
+  }
 }
 
-/** Set the policy. The caller has checked the pod admin; this only stores. */
-export async function setPodAppPolicy(input: {
-  allowUnverified: boolean;
-  changedBy: string;
-}): Promise<PodAppPolicy> {
-  const podApps = {
-    allowUnverified: input.allowUnverified,
-    changedBy: input.changedBy,
-    changedAt: new Date().toISOString(),
-  };
+/**
+ * The pod approval that names this client: by its `client_id` first, else
+ * (when `redirectUri` is given) by the host it redirects to. null = none.
+ */
+export function findPodApproval(
+  policy: Pick<PodAppPolicy, "approved">,
+  clientId: string,
+  redirectUri?: string | null
+): PodAppApproval | null {
+  const byId = policy.approved.find((a) => a.clientId === clientId);
+  if (byId) return byId;
+  const host = redirectHostOf(redirectUri);
+  if (!host) return null;
+  return (
+    policy.approved.find(
+      (a) => !a.clientId && a.redirectHost?.toLowerCase() === host
+    ) ?? null
+  );
+}
+
+/**
+ * May an app connect right now, under the pod's mode? `clientId` is its OAuth
+ * `client_id` (a CIMD URL, or a DCR id); `redirectUri` the one it asked to be
+ * answered at (matched by host for an approval made by redirect host);
+ * `selfRegistered` a client that registered itself (DCR, or a CIMD document
+ * that declares only `mcp.*`): `synap_only` lets it through, as the switch
+ * it replaces did; only `approved_only` covers it.
+ */
+export function podAppAdmits(
+  policy: Pick<PodAppPolicy, "mode" | "approved">,
+  client: {
+    clientId: string;
+    redirectUri?: string | null;
+    selfRegistered: boolean;
+  }
+): boolean {
+  if (isSynapApp(client.clientId)) return true;
+  switch (policy.mode) {
+    case "all":
+      return true;
+    case "synap_only":
+      return client.selfRegistered;
+    case "approved_only":
+      return (
+        findPodApproval(policy, client.clientId, client.redirectUri) !== null
+      );
+  }
+}
+
+/**
+ * May a pod app with this OAuth `client_id` (a CIMD URL) connect right now?
+ * Asked before its document is fetched; `redirectUri` is the one the request
+ * names (verified against the document right after).
+ */
+export async function podAppMayConnect(
+  clientId: string,
+  redirectUri?: string | null
+): Promise<boolean> {
+  if (isSynapApp(clientId)) return true;
+  return podAppAdmits(await readPodAppPolicy(), {
+    clientId,
+    redirectUri,
+    selfRegistered: false,
+  });
+}
+
+/** Merge a patch into the stored blob. The caller has checked the pod admin. */
+async function writePodApps(next: PodAppsPolicySetting): Promise<void> {
   const [existing] = await db
     .select({ id: podSettings.id })
     .from(podSettings)
@@ -65,21 +213,102 @@ export async function setPodAppPolicy(input: {
       .update(podSettings)
       .set({
         settings: drizzleSql`coalesce(${podSettings.settings}, '{}'::jsonb) || ${JSON.stringify(
-          { podApps }
+          { podApps: next }
         )}::jsonb`,
         updatedAt: new Date(),
       })
       .where(eq(podSettings.id, existing.id));
   } else {
-    await db.insert(podSettings).values({ settings: { podApps } });
+    await db.insert(podSettings).values({ settings: { podApps: next } });
   }
+}
+
+/**
+ * Set the mode (or, from an older surface, the old switch: on = `all`, off =
+ * `synap_only`). The caller has checked the pod admin; this only stores.
+ */
+export async function setPodAppPolicy(input: {
+  mode?: PodAppsMode;
+  allowUnverified?: boolean;
+  changedBy: string;
+}): Promise<PodAppPolicy> {
+  const mode: PodAppsMode =
+    input.mode ?? (input.allowUnverified === false ? "synap_only" : "all");
+  const stored = await readStored();
+  await writePodApps({
+    // The old switch follows the mode, so a reader that knows only it agrees.
+    allowUnverified: mode === "all",
+    mode,
+    approved: approvalsOf(stored),
+    changedBy: input.changedBy,
+    changedAt: new Date().toISOString(),
+  });
   return readPodAppPolicy();
 }
 
 /**
+ * Approve one app for the whole pod (replacing an earlier approval of the
+ * same client id or redirect host). The caller has checked the pod admin and
+ * built the approval from what the pod read itself (the document's hash and
+ * declared permissions), never from the request alone.
+ */
+export async function approvePodApp(input: {
+  approval: Omit<PodAppApproval, "approvedAt">;
+}): Promise<PodAppPolicy> {
+  const stored = await readStored();
+  const policy = await readPodAppPolicy();
+  const a = input.approval;
+  const others = policy.approved.filter((x) =>
+    a.clientId
+      ? x.clientId !== a.clientId
+      : !(!x.clientId && x.redirectHost === a.redirectHost)
+  );
+  await writePodApps({
+    ...(stored?.allowUnverified !== undefined
+      ? { allowUnverified: stored.allowUnverified }
+      : {}),
+    ...(isMode(stored?.mode) ? { mode: stored!.mode } : {}),
+    approved: [...others, { ...a, approvedAt: new Date().toISOString() }],
+    changedBy: a.approvedBy,
+    changedAt: new Date().toISOString(),
+  });
+  return readPodAppPolicy();
+}
+
+/**
+ * End one pod approval (by client id, or redirect host). Members who already
+ * connected keep their connection (their own now); new members see the
+ * consent screen, or under `approved_only` cannot connect it.
+ */
+export async function revokePodApproval(input: {
+  clientId?: string | null;
+  redirectHost?: string | null;
+  changedBy: string;
+}): Promise<{ removed: boolean; policy: PodAppPolicy }> {
+  const stored = await readStored();
+  const policy = await readPodAppPolicy();
+  const host = input.redirectHost?.toLowerCase() ?? null;
+  const kept = policy.approved.filter((x) =>
+    input.clientId
+      ? x.clientId !== input.clientId
+      : !(!x.clientId && x.redirectHost?.toLowerCase() === host)
+  );
+  if (kept.length === policy.approved.length) return { removed: false, policy };
+  await writePodApps({
+    ...(stored?.allowUnverified !== undefined
+      ? { allowUnverified: stored.allowUnverified }
+      : {}),
+    ...(isMode(stored?.mode) ? { mode: stored!.mode } : {}),
+    approved: kept,
+    changedBy: input.changedBy,
+    changedAt: new Date().toISOString(),
+  });
+  return { removed: true, policy: await readPodAppPolicy() };
+}
+
+/**
  * How many live connections of apps that are NOT Synap apps this pod holds —
- * what switching `allowUnverified` off leaves running (it gates new
- * connections only).
+ * what a stricter mode leaves running (it gates new connections only).
  */
 export async function countLiveUnverifiedConnections(): Promise<number> {
   const rows = await db

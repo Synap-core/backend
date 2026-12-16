@@ -57,6 +57,7 @@ import { summarizeAppConnectRequest } from "@synap-core/types/proposals/intent";
 
 import {
   appAccessOffer,
+  approvalGivesAnything,
   connectOAuthApp,
   connectOAuthAppAccess,
   currentOAuthAppApproval,
@@ -73,7 +74,13 @@ import {
   type OAuthAppKindGroup,
   type OAuthAppOfferItem,
 } from "../../services/app-connect.js";
-import { podAppMayConnect } from "../../services/pod-app-policy.js";
+import {
+  findPodApproval,
+  podAppAdmits,
+  readPodAppPolicy,
+  type PodAppApproval,
+  type PodAppPolicy,
+} from "../../services/pod-app-policy.js";
 import {
   resolveAskPairs,
   type ResolvedAskPair,
@@ -125,6 +132,8 @@ import {
   appGrantFingerprint,
   appNotForYou,
   appSignInReach,
+  consentedDocumentHolds,
+  currentDocumentSha256,
   describeAppSignIn,
   describePodAppActsAs,
   grantsDecision,
@@ -160,6 +169,7 @@ export type AuthorizeRefusal =
   | "unknown_client"
   | "app_cannot_sign_in"
   | "unverified_apps_off"
+  | "app_not_approved"
   | "app_description_unreadable"
   | "redirect_uri_missing"
   | "redirect_uri_mismatch"
@@ -470,6 +480,8 @@ export async function resolveClientAndRedirect(
   // document is fetched (or read from cache) here, before the redirect_uri is
   // trusted, because the document IS the list of redirect_uris.
   let client: StoredClient | null;
+  // The pod's app policy, read once when a pod app or MCP client needs it.
+  let policy: PodAppPolicy | undefined;
   if (isFirstPartyClientId(clientId)) {
     // A Synap app (desktop, Relay): declared in code, shipped with the pod.
     client = resolveFirstPartyClient(clientId);
@@ -481,14 +493,20 @@ export async function resolveClientAndRedirect(
       throw new AuthorizeUserError(APP_CANNOT_SIGN_IN, "app_cannot_sign_in");
     }
   } else if (isClientMetadataUrl(clientId)) {
-    // The pod admin's switch (F4), checked before the document is fetched: a
-    // pod that admits no unverified app fetches nothing for one. Phase 1, so
-    // /authorize and the consent screen both show it to the person.
-    if (!(await podAppMayConnect(clientId))) {
-      throw new AuthorizeUserError(
-        `This pod's admin has turned off apps that are not Synap apps, so ${new URL(clientId).host} cannot connect. Ask your pod admin to allow unverified apps.`,
-        "unverified_apps_off"
-      );
+    // The pod admin's mode, checked before the document is fetched: a pod
+    // that does not admit this app fetches nothing for it. Phase 1, so
+    // /authorize and the consent screen both show it to the person. The
+    // redirect URI named here is checked against the document right after,
+    // and the mode once more then (`assertPodAdmits`).
+    policy ??= await readPodAppPolicy();
+    if (
+      !podAppAdmits(policy, {
+        clientId,
+        redirectUri: params.redirectUri,
+        selfRegistered: false,
+      })
+    ) {
+      throw podAppRefusal(policy, new URL(clientId).host);
     }
     try {
       client = await resolveCimdClient(
@@ -534,8 +552,62 @@ export async function resolveClientAndRedirect(
       "redirect_uri_mismatch"
     );
   }
+  // The mode once more, now that the redirect URI is the client's own: this
+  // is where a self-registering client (claude.ai by DCR, or a document that
+  // declares only `mcp.*`) meets `approved_only`, matched by client id or by
+  // the host it redirects to. A Synap app and an approved sign-in app (`app`,
+  // approved on this pod already) are not pod apps under the mode.
+  if (client.clientKind === "dcr" || client.clientKind === "cimd") {
+    const refused = podModeRefusal(
+      (policy ??= await readPodAppPolicy()),
+      client,
+      redirectUri
+    );
+    if (refused) throw refused;
+  }
 
   return { client, redirectUri };
+}
+
+/**
+ * The pod's mode for a client whose redirect URI is verified as its own:
+ * null = admitted, else the refusal to show the person. Only a pod app or a
+ * self-registered client (`dcr`, `cimd`) is under the mode; a Synap app and an
+ * approved sign-in app (`app`) are not.
+ */
+function podModeRefusal(
+  policy: Pick<PodAppPolicy, "mode" | "approved">,
+  client: StoredClient,
+  redirectUri: string
+): AuthorizeUserError | null {
+  if (client.clientKind !== "dcr" && client.clientKind !== "cimd") return null;
+  if (
+    podAppAdmits(policy, {
+      clientId: client.clientId,
+      redirectUri,
+      selfRegistered: isMcpClient(client),
+    })
+  ) {
+    return null;
+  }
+  return podAppRefusal(policy, new URL(redirectUri).host || client.clientName);
+}
+
+/** The refusal for an app the pod's mode does not admit, in the mode's words. */
+function podAppRefusal(
+  policy: Pick<PodAppPolicy, "mode">,
+  host: string
+): AuthorizeUserError {
+  if (policy.mode === "approved_only") {
+    return new AuthorizeUserError(
+      `This pod's admin allows only the apps they approved, so ${host} cannot connect. Ask your pod admin to approve it.`,
+      "app_not_approved"
+    );
+  }
+  return new AuthorizeUserError(
+    `This pod's admin has turned off apps that are not Synap apps, so ${host} cannot connect. Ask your pod admin to allow unverified apps.`,
+    "unverified_apps_off"
+  );
 }
 
 /**
@@ -826,6 +898,22 @@ export interface OAuthConsentContext {
    * (`PodCredentialRequiredError`).
    */
   podCredentialRequired: boolean;
+  /**
+   * What the pod decides for this person and this request, before anything
+   * is shown (`podConsentDecision`): `silent` = the screen Allows at once
+   * (`podApproved` on the decision), with no choice and no proof asked of the
+   * person; `consent` = the person decides here, `reason` saying why (a lapsed
+   * approval is flagged to them). Optional so a screen written before it
+   * still types.
+   */
+  podConsent?: PodConsentView | null;
+}
+
+/** The pod's consent decision, as the consent screen reads it. */
+export interface PodConsentView {
+  decision: "silent" | "consent";
+  /** Why the person decides on the screen; null when it is silent. */
+  reason: PodConsentReason | null;
 }
 
 /**
@@ -851,6 +939,142 @@ function appPermissions(req: ValidatedAuthorizeRequest): {
     permissions: req.grantedScopes.filter(offerable),
     ignoredScopes: req.grantedScopes.filter((s) => !offerable(s)),
   };
+}
+
+/** Why the person decides on the consent screen (`podConsentDecision`). */
+export type PodConsentReason =
+  /** Not a pod app (a Synap app's device, an MCP client): its own screen. */
+  | "not_pod_app"
+  /** No pod approval names this app. */
+  | "not_approved"
+  /** Its description document changed since the approval: an admin looks again. */
+  | "lapsed"
+  /** The app asked for the screen (`prompt=consent`). */
+  | "prompt_consent"
+  /** The app asks for one more thing (`synap_ask`). */
+  | "asks_more"
+  /** The request needs a fresh sign-in first (`prompt=login`, `max_age`). */
+  | "sign_in_again"
+  /** The approval gives this person nothing in their own spaces. */
+  | "nothing_to_give";
+
+/** What the pod decides for one member and one request (`podConsentDecision`). */
+export type PodConsentDecision =
+  | {
+      /** Connect with no screen and no proof, giving exactly `pairs`. */
+      decision: "silent";
+      approval: PodAppApproval;
+      /** The (permission, space) pairs it gives, in the member's own spaces. */
+      pairs: AppApprovedRequest[];
+    }
+  | {
+      /** The member decides on the consent screen, as for any app. */
+      decision: "consent";
+      reason: PodConsentReason;
+      /** The approval that names it (lapsed, or held back), or null. */
+      approval: PodAppApproval | null;
+    }
+  | {
+      /** The pod's mode does not admit this app (`podApps.mode`). */
+      decision: "not_allowed";
+      refusal: AuthorizeUserError;
+    };
+
+/**
+ * THE one place the pod decides whether a member connects an app silently,
+ * on the consent screen, or not at all (founder, 15 Dec 2026, decision
+ * 15a58e96). The consent screen's context and the decision read it; a
+ * `prompt=none` answers from it too. Nothing in the browser decides it.
+ *
+ * - `not_allowed`: the pod's mode refuses this client (`podModeRefusal`, the
+ *   check `/authorize` already made: asked again here so a caller of this
+ *   function alone can never skip it).
+ * - `silent`: a pod admin approved this pod app for the whole pod, the
+ *   approval holds for the app's CURRENT description document, the request
+ *   asks for no screen (`prompt=consent`, a `synap_ask`, a fresh sign-in),
+ *   and the approval gives this member something. Its reach is the approved
+ *   template ∩ what the app asked and may be offered (`appPermissions`:
+ *   declared, never a review verb for an app that is not a Synap app) ∩ what
+ *   the member may give, in THEIR OWN spaces (`oauthAppOffer`). Pod-wide
+ *   reads are never given silently.
+ * - `consent`: anything else, with the reason. An MCP client and a client
+ *   approved by redirect host (no template) always show their screen.
+ *
+ * The session floors stay with the caller: the decision door refuses an
+ * agent, a device token and an old sign-in before it asks this.
+ */
+export async function podConsentDecision(
+  req: ValidatedAuthorizeRequest,
+  member: {
+    userId: string;
+    /** The request needs a fresh sign-in this session does not have. */
+    signInTooOld: boolean;
+  },
+  params: Pick<AuthorizeParams, "prompt" | "synapAsk">
+): Promise<PodConsentDecision> {
+  const policy = await readPodAppPolicy();
+  const refusal = podModeRefusal(policy, req.client, req.redirectUri);
+  if (refusal) return { decision: "not_allowed", refusal };
+  if (req.client.clientKind !== "cimd" || isMcpClient(req.client)) {
+    return { decision: "consent", reason: "not_pod_app", approval: null };
+  }
+  const clientId = req.client.clientId;
+  const approval = findPodApproval(policy, clientId);
+  if (!approval) {
+    return { decision: "consent", reason: "not_approved", approval: null };
+  }
+  const consent = (reason: PodConsentReason): PodConsentDecision => ({
+    decision: "consent",
+    reason,
+    approval,
+  });
+  const holds =
+    isSynapApp(clientId) ||
+    (approval.documentSha256 !== null &&
+      (await currentDocumentSha256(clientId)) === approval.documentSha256);
+  if (!holds) return consent("lapsed");
+  if (params.prompt === "consent") return consent("prompt_consent");
+  if (params.synapAsk) return consent("asks_more");
+  if (member.signInTooOld) return consent("sign_in_again");
+  const allowed = new Set(approval.template.permissions);
+  const { permissions } = appPermissions(req);
+  const podWide = oauthAppPodWideOffer(
+    permissions,
+    req.client.requestedPodWide ?? []
+  );
+  const perSpace = permissions.filter(
+    (p) => allowed.has(p) && !podWide.includes(p)
+  );
+  const offer = await oauthAppOffer(member.userId, perSpace);
+  const pairs = offer.flatMap((o) =>
+    o.workspaces.map((w) => ({
+      permission: o.permission,
+      workspaceId: w.workspaceId,
+    }))
+  );
+  if (pairs.length === 0) return consent("nothing_to_give");
+  return { decision: "silent", approval, pairs };
+}
+
+/** The person's live connection of this pod app, or null. */
+async function liveConnectionOf(ownerUserId: string, oauthClientId: string) {
+  const [row] = await db
+    .select({
+      id: apps.id,
+      oauthClientId: apps.oauthClientId,
+      metadata: apps.metadata,
+    })
+    .from(apps)
+    .where(
+      and(
+        eq(apps.ownerUserId, ownerUserId),
+        eq(apps.oauthClientId, oauthClientId),
+        isNull(apps.revokedAt),
+        isNull(apps.removedAt)
+      )
+    )
+    .limit(1);
+  return row ?? null;
 }
 
 /** The document's reason for one permission, as cached (0339b), or null. */
@@ -1207,6 +1431,19 @@ export async function getOAuthConsentContext(
   }
 
   const { permissions, ignoredScopes } = appPermissions(req);
+  // The pod's own decision for this member: `silent` = the screen Allows at
+  // once (approved for the whole pod), else the person decides here.
+  const decided = await podConsentDecision(
+    req,
+    { userId: callerUserId, signInTooOld: reauthenticate },
+    params
+  );
+  // Refused by the mode: resolveAuthorizeRequest above already threw it.
+  if (decided.decision === "not_allowed") throw decided.refusal;
+  const podConsent: PodConsentView =
+    decided.decision === "silent"
+      ? { decision: "silent", reason: null }
+      : { decision: "consent", reason: decided.reason };
   const podWide = oauthAppPodWideOffer(
     permissions,
     req.client.requestedPodWide ?? []
@@ -1230,6 +1467,7 @@ export async function getOAuthConsentContext(
   );
   return {
     ...base,
+    podConsent,
     app: {
       access,
       domain: new URL(req.client.clientId).host,
@@ -1296,6 +1534,12 @@ export interface OAuthDecisionInput extends AuthorizeParams {
   appSignInFingerprint?: string | null;
   /** Proof of presence (W3) for this authorization (`presence.challenge` `oauthConsent`). */
   presence?: PresenceProof | null;
+  /**
+   * A pod app approved for the whole pod (`podConsent.decision` `silent`):
+   * connect it as the approval gives, with no ticks and no proof. Re-derived
+   * here; refused when the approval no longer holds.
+   */
+  podApproved?: boolean;
 }
 
 /**
@@ -1385,13 +1629,38 @@ export async function decideOAuthAuthorization(
     throw new PodCredentialRequiredError(req.client.clientName);
   }
 
+  // Approved for the whole pod (decision 15a58e96): re-derived here, never
+  // the screen's copy. It must still hold for THIS request (same document,
+  // no `prompt=consent`, no `synap_ask`, something to give), else the person
+  // decides on the screen as for any app.
+  // The old sign-in was refused above, so this asks only for the approval.
+  const decided =
+    input.podApproved === true
+      ? await podConsentDecision(
+          req,
+          { userId: caller.id, signInTooOld: false },
+          input
+        )
+      : null;
+  if (decided?.decision === "not_allowed") throw decided.refusal;
+  const podApproved = decided?.decision === "silent" ? decided : null;
+  if (input.podApproved === true && !podApproved) {
+    throw new AuthorizeUserError(
+      `${req.client.clientName}'s approval for this pod changed since this page was shown — review it again.`,
+      "grant_changed"
+    );
+  }
+
   // Proof of presence (W3): connecting an app or an AI client is setup, and
   // this consent approves it in the same call, so the proof names this
   // authorization (its parameters, `oauthConsentId`) — checked here, where the
   // client's KIND is known from the pod's own record, never from the input,
   // before any code or app exists. "Sign in with Synap" (`app`: an app signing
-  // the person in, no AI and no key) is unchanged.
-  if (req.client.clientKind !== "app") {
+  // the person in, no AI and no key) is unchanged. A pod-approved app asks
+  // none: the setup act is the pod admin's approval (a fresh sign-in,
+  // `apps.adminApprovePodApp`), and what the person is given is only that
+  // approval within their own spaces.
+  if (req.client.clientKind !== "app" && !podApproved) {
     await assertPresenceForRequest({
       userId: caller.id,
       kind: "oauth_consent",
@@ -1426,93 +1695,137 @@ export async function decideOAuthAuthorization(
         "nothing_to_give"
       );
     }
-    // The short consent: the asked pairs, re-resolved here (never the
-    // screen's copy), and an approval that ADDS.
-    const podWide = oauthAppPodWideOffer(
-      permissions,
-      req.client.requestedPodWide ?? []
-    );
-    const ask = resolveConsentAsk(
-      input.synapAsk,
-      await oauthAppOffer(
+    if (podApproved) {
+      // The person already holds a connection that still acts as them: the
+      // code redeems to it as it is (never widened, never narrowed by the
+      // approval). Otherwise the approval connects it, within their spaces.
+      const held = await liveConnectionOf(caller.id, req.client.clientId);
+      const heldApproval = held
+        ? await currentOAuthAppApproval(caller.id, req.client.clientId)
+        : null;
+      const heldGives =
+        held !== null &&
+        heldApproval !== null &&
+        approvalGivesAnything(heldApproval) &&
+        (await consentedDocumentHolds(held));
+      appId = heldGives
+        ? held!.id
+        : (
+            await connectOAuthApp({
+              ownerUserId: caller.id,
+              oauthClientId: req.client.clientId,
+              name: `${req.client.clientName} (${new URL(req.client.clientId).host})`,
+              permissions,
+              podWide: [],
+              approved: podApproved.pairs,
+              ctx,
+              presenceChecked: "oauth.podApproved",
+            })
+          ).appId;
+      const now = await currentOAuthAppApproval(caller.id, req.client.clientId);
+      scopes = now?.access
+        ? [...now.access.permissions]
+        : [
+            ...new Set(
+              (await currentOAuthApproval(caller.id, req.client.clientId)).map(
+                (r) => r.permission
+              )
+            ),
+          ];
+    } else {
+      // The short consent: the asked pairs, re-resolved here (never the
+      // screen's copy), and an approval that ADDS.
+      const podWide = oauthAppPodWideOffer(
+        permissions,
+        req.client.requestedPodWide ?? []
+      );
+      const ask = resolveConsentAsk(
+        input.synapAsk,
+        await oauthAppOffer(
+          caller.id,
+          permissions.filter((p) => !podWide.includes(p))
+        )
+      );
+      const name = `${req.client.clientName} (${new URL(req.client.clientId).host})`;
+      // v2 (W3d): the full consent sends `access`; a short ask on a connection
+      // that holds a v2 access only adds permissions (and Q4's write place).
+      const held = await currentOAuthAppApproval(
         caller.id,
-        permissions.filter((p) => !podWide.includes(p))
-      )
-    );
-    const name = `${req.client.clientName} (${new URL(req.client.clientId).host})`;
-    // v2 (W3d): the full consent sends `access`; a short ask on a connection
-    // that holds a v2 access only adds permissions (and Q4's write place).
-    const held = await currentOAuthAppApproval(caller.id, req.client.clientId);
-    const v2Ask = ask !== null && addsThroughAccess(held?.access);
-    if (v2Ask) {
-      const notHeld = askPlacesNotHeld(held!.access!, ask!.pairs);
-      if (notHeld.length > 0) {
+        req.client.clientId
+      );
+      const v2Ask = ask !== null && addsThroughAccess(held?.access);
+      if (v2Ask) {
+        const notHeld = askPlacesNotHeld(held!.access!, ask!.pairs);
+        if (notHeld.length > 0) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: `This app asks for a place it does not have yet (${notHeld.join(", ")}): connect it again to choose its places.`,
+          });
+        }
+      }
+      if (!v2Ask && input.askWritePlace) {
         throw new TRPCError({
-          code: "CONFLICT",
-          message: `This app asks for a place it does not have yet (${notHeld.join(", ")}): connect it again to choose its places.`,
+          code: "BAD_REQUEST",
+          message:
+            "A place for its first change is chosen only when it asks for one.",
         });
       }
+      let connected: { appId: string };
+      if (v2Ask || (!ask && input.access)) {
+        connected = await connectOAuthAppAccess({
+          ownerUserId: caller.id,
+          oauthClientId: req.client.clientId,
+          name,
+          asked: accessAskedOf(req.client, permissions),
+          ...(v2Ask
+            ? {
+                add: {
+                  permissions: [
+                    ...new Set(ask!.pairs.map((p) => p.permission)),
+                  ],
+                  writePlace: input.askWritePlace ?? null,
+                },
+              }
+            : { access: input.access! }),
+          ctx,
+          presenceChecked: "oauth.consent",
+        });
+      } else {
+        connected = await connectOAuthApp({
+          ownerUserId: caller.id,
+          oauthClientId: req.client.clientId,
+          name,
+          permissions,
+          podWide: req.client.requestedPodWide ?? [],
+          approved: input.approved ?? [],
+          ctx,
+          // Checked above, for this authorization (a pod app is never `app`).
+          presenceChecked: "oauth.consent",
+          ...(ask
+            ? {
+                ask: ask.pairs.map(({ permission, workspaceId }) => ({
+                  permission,
+                  workspaceId,
+                })),
+              }
+            : {}),
+        });
+      }
+      appId = connected.appId;
+      // What the connection now holds: after an additive consent, more than
+      // what was ticked on this screen.
+      const now = await currentOAuthAppApproval(caller.id, req.client.clientId);
+      scopes = now?.access
+        ? [...now.access.permissions]
+        : [
+            ...new Set(
+              (ask
+                ? await currentOAuthApproval(caller.id, req.client.clientId)
+                : (input.approved ?? [])
+              ).map((r) => r.permission)
+            ),
+          ];
     }
-    if (!v2Ask && input.askWritePlace) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message:
-          "A place for its first change is chosen only when it asks for one.",
-      });
-    }
-    let connected: { appId: string };
-    if (v2Ask || (!ask && input.access)) {
-      connected = await connectOAuthAppAccess({
-        ownerUserId: caller.id,
-        oauthClientId: req.client.clientId,
-        name,
-        asked: accessAskedOf(req.client, permissions),
-        ...(v2Ask
-          ? {
-              add: {
-                permissions: [...new Set(ask!.pairs.map((p) => p.permission))],
-                writePlace: input.askWritePlace ?? null,
-              },
-            }
-          : { access: input.access! }),
-        ctx,
-        presenceChecked: "oauth.consent",
-      });
-    } else {
-      connected = await connectOAuthApp({
-        ownerUserId: caller.id,
-        oauthClientId: req.client.clientId,
-        name,
-        permissions,
-        podWide: req.client.requestedPodWide ?? [],
-        approved: input.approved ?? [],
-        ctx,
-        // Checked above, for this authorization (a pod app is never `app`).
-        presenceChecked: "oauth.consent",
-        ...(ask
-          ? {
-              ask: ask.pairs.map(({ permission, workspaceId }) => ({
-                permission,
-                workspaceId,
-              })),
-            }
-          : {}),
-      });
-    }
-    appId = connected.appId;
-    // What the connection now holds: after an additive consent, more than
-    // what was ticked on this screen.
-    const now = await currentOAuthAppApproval(caller.id, req.client.clientId);
-    scopes = now?.access
-      ? [...now.access.permissions]
-      : [
-          ...new Set(
-            (ask
-              ? await currentOAuthApproval(caller.id, req.client.clientId)
-              : (input.approved ?? [])
-            ).map((r) => r.permission)
-          ),
-        ];
   }
 
   // An app sign-in records EXACTLY what this person was shown (the same

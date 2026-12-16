@@ -265,15 +265,29 @@ vi.mock("../../services/app-connect.js", () => ({
 }));
 
 // The pod admin's pod-app policy (PB4). Read for real (pod_settings) in
-// services/pod-app.connections.pglite.test.ts; here the switch is a flag, and
-// the Synap-app rule is the real one.
+// services/pod-app.connections.pglite.test.ts; here the stored policy is a
+// flag (on = `all`, off = `synap_only`), and the rules that read it
+// (`podAppAdmits`, the Synap-app rule) are the real ones.
 const podAppPolicy = vi.hoisted(() => ({ allowUnverified: true }));
-vi.mock("../../services/pod-app-policy.js", async () => {
-  const { isSynapApp } =
-    await vi.importActual<typeof import("./config.js")>("./config.js");
+vi.mock("../../services/pod-app-policy.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../services/pod-app-policy.js")>();
+  const read = async () => ({
+    mode: podAppPolicy.allowUnverified
+      ? ("all" as const)
+      : ("synap_only" as const),
+    modeIsDefault: false,
+    managed: false,
+    allowUnverified: podAppPolicy.allowUnverified,
+    approved: [],
+    changedBy: null,
+    changedAt: null,
+  });
   return {
+    ...actual,
+    readPodAppPolicy: read,
     podAppMayConnect: async (clientId: string) =>
-      isSynapApp(clientId) || podAppPolicy.allowUnverified,
+      actual.podAppAdmits(await read(), { clientId, selfRegistered: false }),
   };
 });
 

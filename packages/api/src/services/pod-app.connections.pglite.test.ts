@@ -26,7 +26,14 @@
  *      the app's own site only, and dies on revoke;
  *   M  "apply automatically" starts off, is the owner's switch, an agent
  *      cannot flip it (the app's door nor the generic governance door), and
- *      revoke resets it.
+ *      revoke resets it;
+ *   E  apps approved for the whole pod (decision 15a58e96): `approved_only`
+ *      refuses an unapproved pod app AND an unapproved self-registered (DCR)
+ *      client; an approved app connects a member with NO screen and no proof
+ *      (presence enforced), within that member's own spaces; a changed
+ *      document or `prompt=consent` brings the screen back; a member reads
+ *      `podApproved`, never `adminPodApps`; a managed pod defaults to
+ *      `approved_only`.
  *
  * Seams replaced, and why: the event store (`EventRepository`) and `auditLog`
  * write through the postgres-js client this harness has not — both are
@@ -115,6 +122,9 @@ import { oauthApp } from "../routers/oauth/routes.js";
 import {
   decideOAuthAuthorization,
   getOAuthConsentContext,
+  podConsentDecision,
+  resolveAuthorizeRequest,
+  resolveClientAndRedirect,
 } from "../routers/oauth/consent.js";
 import { appsRouter } from "../routers/apps.js";
 import { router } from "../trpc.js";
@@ -964,5 +974,254 @@ describe("S7 — the pod app lists cost a fixed number of queries", () => {
         newest ? new Date(newest).getTime() : null
       );
     }
+  });
+});
+
+describe("E — apps approved for the whole pod (decision 15a58e96)", () => {
+  const TEAM = "https://team.example.com/.well-known/synap-client.json";
+  const TEAM_CB = "https://team.example.com/api/synap/callback";
+  const TEAM_SHA = createHash("sha256").update(`${TEAM}#1`).digest("hex");
+  const DCR = "dcr_e_claude";
+  const DCR_CB = "https://claude.ai/api/mcp/auth_callback";
+
+  beforeAll(async () => {
+    // Read "in the future": inside the re-read floor for the whole describe,
+    // so the consent screen and the approval read this cached copy (no fetch).
+    await q(
+      `insert into oauth_clients (client_id, client_kind, client_name, redirect_uris, scopes,
+         requested_permissions, requested_templates, metadata_fetched_at, metadata_expires_at, metadata_sha256, created_at)
+       values ($1, 'cimd', 'Team App', $2, '{}', $3, '{}', now() + interval '1 hour', now() + interval '2 hours', $4, now())`,
+      [TEAM, [TEAM_CB], [READ, CREATE], TEAM_SHA]
+    );
+    await q(
+      `insert into oauth_clients (client_id, client_kind, client_name, redirect_uris, scopes, created_at)
+       values ($1, 'dcr', 'Claude', $2, $3, now())`,
+      [DCR, [DCR_CB], ["mcp.read", "mcp.write"]]
+    );
+  });
+
+  const authorizeAt = (clientId: string, redirectUri: string) =>
+    oauthApp.request(
+      `/authorize?${new URLSearchParams({
+        response_type: "code",
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        scope: READ,
+        state: "st",
+        code_challenge: CHALLENGE,
+        code_challenge_method: "S256",
+      }).toString()}`
+    );
+
+  /** The pod's default: presence ENFORCED (no `presence` setting). */
+  const enforcePresence = () =>
+    q(`update pod_settings set settings = settings - 'presence'`);
+
+  const teamParams = (extra: Record<string, string> = {}) => ({
+    ...authorizeParams(TEAM, TEAM_CB),
+    ...extra,
+  });
+
+  it("approved_only refuses an unapproved pod app and an unapproved DCR client; approving each lets it in", async () => {
+    // synap_only keeps a self-registered client (claude.ai), as the F4 switch did.
+    await caller(ADMIN).adminSetPolicy({ mode: "synap_only" });
+    await expect(
+      resolveClientAndRedirect({ clientId: DCR, redirectUri: DCR_CB })
+    ).resolves.toMatchObject({ redirectUri: DCR_CB });
+
+    const policy = await caller(ADMIN).adminSetPolicy({
+      mode: "approved_only",
+    });
+    expect(policy).toMatchObject({ mode: "approved_only", changedBy: ADMIN });
+
+    const refused = await authorizeAt(TEAM, TEAM_CB);
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toMatch(/allows only the apps they approved/);
+    await expect(getOAuthConsentContext(teamParams(), MEMBER)).rejects.toThrow(
+      /allows only the apps they approved/
+    );
+    await expect(
+      resolveClientAndRedirect({ clientId: DCR, redirectUri: DCR_CB })
+    ).rejects.toThrow(/allows only the apps they approved/);
+    // A Synap app is never held by the mode.
+    expect((await authorizeAt(SYNAP_APP, SYNAP_CB)).status).toBe(302);
+
+    await caller(ADMIN).adminApprovePodApp({ clientId: TEAM });
+    expect((await authorizeAt(TEAM, TEAM_CB)).status).toBe(302);
+    // The DCR client is approved by the host it redirects to.
+    await caller(ADMIN).adminApprovePodApp({ redirectHost: "claude.ai" });
+    await expect(
+      resolveClientAndRedirect({ clientId: DCR, redirectUri: DCR_CB })
+    ).resolves.toMatchObject({ redirectUri: DCR_CB });
+  });
+
+  it("an approved app connects a member with no screen and no proof, only in that member's own spaces", async () => {
+    await caller(ADMIN).adminApprovePodApp({ clientId: TEAM });
+    await enforcePresence();
+    // The floor still holds for an app decided on the screen: no proof, refused.
+    await expect(
+      decideOAuthAuthorization(
+        {
+          ...authorizeParams(NOTES, NOTES_CB),
+          approve: true,
+          approved: [{ permission: READ, workspaceId: BRAND }],
+        },
+        MEMBER,
+        ctxOf(MEMBER)
+      )
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    const context = await getOAuthConsentContext(teamParams(), MEMBER);
+    expect(context.podConsent).toEqual({ decision: "silent", reason: null });
+    const { redirectTo } = await decideOAuthAuthorization(
+      { ...teamParams(), approve: true, podApproved: true },
+      MEMBER,
+      ctxOf(MEMBER)
+    );
+    const code = new URL(redirectTo).searchParams.get("code")!;
+    const { status, body } = await exchange(code, TEAM, TEAM_CB);
+    expect(status).toBe(200);
+    // MEMBER reads Brand only (a viewer: no write anywhere): the token holds
+    // the read in Brand, nothing in Shared (OWNER's), and no write.
+    const grants = await liveGrantSpaces(await keyIdOf(body.access_token));
+    expect(grants).toEqual([{ spaces: [BRAND], permissions: [READ] }]);
+    expect((await connection(TEAM, MEMBER)).approved_requests).toEqual([
+      { permission: READ, workspaceId: BRAND },
+    ]);
+  });
+
+  it("podConsentDecision is the one server-side answer: silent, consent with its reason, or not allowed", async () => {
+    const team = await resolveAuthorizeRequest(teamParams());
+    const fresh = { userId: MEMBER, signInTooOld: false };
+    // No approval yet: the member decides on the screen.
+    expect(await podConsentDecision(team, fresh, {})).toMatchObject({
+      decision: "consent",
+      reason: "not_approved",
+    });
+    await caller(ADMIN).adminApprovePodApp({ clientId: TEAM });
+    // Approved: silent, giving only the member's own spaces.
+    expect(await podConsentDecision(team, fresh, {})).toMatchObject({
+      decision: "silent",
+      pairs: [{ permission: READ, workspaceId: BRAND }],
+    });
+    // A request that needs a fresh sign-in is never silent.
+    expect(
+      await podConsentDecision(team, { userId: MEMBER, signInTooOld: true }, {})
+    ).toMatchObject({ decision: "consent", reason: "sign_in_again" });
+    // The mode is asked again here: a request resolved before approved_only
+    // came in is refused by the function alone.
+    const notes = await resolveAuthorizeRequest(
+      authorizeParams(NOTES, NOTES_CB)
+    );
+    await caller(ADMIN).adminSetPolicy({ mode: "approved_only" });
+    const refused = await podConsentDecision(notes, fresh, {});
+    expect(refused.decision).toBe("not_allowed");
+    expect(
+      refused.decision === "not_allowed" ? refused.refusal.message : ""
+    ).toMatch(/allows only the apps they approved/);
+    expect(await podConsentDecision(team, fresh, {})).toMatchObject({
+      decision: "silent",
+    });
+  });
+
+  it("a changed document lapses the approval: the screen shows, the admin sees it flagged", async () => {
+    await caller(ADMIN).adminApprovePodApp({ clientId: TEAM });
+    await q(
+      `update oauth_clients set metadata_sha256 = 'changed' where client_id = $1`,
+      [TEAM]
+    );
+    try {
+      const context = await getOAuthConsentContext(teamParams(), MEMBER);
+      expect(context.podConsent).toEqual({
+        decision: "consent",
+        reason: "lapsed",
+      });
+      await expect(
+        decideOAuthAuthorization(
+          { ...teamParams(), approve: true, podApproved: true },
+          MEMBER,
+          ctxOf(MEMBER)
+        )
+      ).rejects.toThrow(/approval for this pod changed/);
+      const admin = await caller(ADMIN).adminPolicy();
+      expect(admin.approved.find((a) => a.clientId === TEAM)).toMatchObject({
+        lapsed: true,
+      });
+    } finally {
+      await q(
+        `update oauth_clients set metadata_sha256 = $2 where client_id = $1`,
+        [TEAM, TEAM_SHA]
+      );
+    }
+  });
+
+  it("prompt=consent shows the screen of an approved app", async () => {
+    await caller(ADMIN).adminApprovePodApp({ clientId: TEAM });
+    const asked = await getOAuthConsentContext(
+      teamParams({ prompt: "consent" }),
+      MEMBER
+    );
+    expect(asked.podConsent).toEqual({
+      decision: "consent",
+      reason: "prompt_consent",
+    });
+    await expect(
+      decideOAuthAuthorization(
+        {
+          ...teamParams({ prompt: "consent" }),
+          approve: true,
+          podApproved: true,
+        },
+        MEMBER,
+        ctxOf(MEMBER)
+      )
+    ).rejects.toThrow(/approval for this pod changed/);
+  });
+
+  it("a member reads the apps the company uses, never anyone's connections", async () => {
+    await caller(ADMIN).adminApprovePodApp({ clientId: TEAM });
+    const apps = await caller(MEMBER).podApproved();
+    expect(apps).toEqual([
+      {
+        clientId: TEAM,
+        name: "Team App",
+        domain: "team.example.com",
+        href: "https://team.example.com",
+        verified: false,
+        permissions: [READ, CREATE],
+      },
+    ]);
+    await expect(caller(MEMBER).adminPodApps()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    for (const c of [caller(MEMBER), caller(ADMIN, SOME_AGENT)]) {
+      await expect(
+        c.adminApprovePodApp({ clientId: NOTES })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+  });
+
+  it("a managed pod with no stored mode is approved_only; a self-serve pod is all", async () => {
+    expect(await caller(ADMIN).adminPolicy()).toMatchObject({
+      mode: "all",
+      modeIsDefault: true,
+      managed: false,
+    });
+    await q(`update pod_settings set settings = settings || $1::jsonb`, [
+      JSON.stringify({
+        managedBy: {
+          userId: ADMIN,
+          since: "2026-12-15T00:00:00.000Z",
+          ownerUserId: OWNER,
+          inviteId: null,
+        },
+      }),
+    ]);
+    expect(await caller(ADMIN).adminPolicy()).toMatchObject({
+      mode: "approved_only",
+      modeIsDefault: true,
+      managed: true,
+    });
+    expect((await authorizeAt(TEAM, TEAM_CB)).status).toBe(400);
   });
 });
