@@ -14,7 +14,8 @@
  * utils/resolve-agent-governance-decision.ts, wired into the engine and the
  * capability gate) ranks matching rows by specificity — agent > class > any,
  * workspace > pod, exact action > profile or tool > glob > `*` — and takes
- * the top-ranked active row. For a tool run (target `capability`) it is the
+ * the top-ranked active row — except that a row an agent POSTURE wrote
+ * (`posture` set, 0536) never outranks a matching `deny`. For a tool run (target `capability`) it is the
  * ONLY answer to "may this run without asking?" (decision D2, 0435): a grant
  * means only "may use".
  */
@@ -110,6 +111,15 @@ export const governanceRules = pgTable(
     principalOwnerId: text("principal_owner_id"),
 
     verdict: governanceVerdictEnum("verdict").notNull(),
+
+    // The named agent posture (`@synap/governance-policy/postures`) whose
+    // writer (`applyAgentPosture`) wrote this row (0536). NULL for every
+    // other row: a person's own rule, an earned widening, a settings-mirror
+    // allow, a host seed. A posture's `propose` row only TIGHTENS: it never
+    // outranks a `deny` that also matches (`rankGovernanceRuleCandidates`).
+    // Also names the posture a SPACE posture's rows encode, so boot can
+    // re-apply it (`reconcileAgentPostures`).
+    posture: text("posture"),
 
     sourceProposalId: uuid("source_proposal_id"),
 

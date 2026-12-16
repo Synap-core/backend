@@ -5034,6 +5034,7 @@ ALTER TABLE "governance_rules" ADD COLUMN IF NOT EXISTS "revoked_reason" text; -
 ALTER TABLE "governance_rules" ADD COLUMN IF NOT EXISTS "target_subject_id" uuid; -- 0420
 ALTER TABLE "governance_rules" ADD COLUMN IF NOT EXISTS "target_subject_version" integer; -- 0420
 ALTER TABLE "governance_rules" ADD COLUMN IF NOT EXISTS "principal_owner_id" text; -- 0420
+ALTER TABLE "governance_rules" ADD COLUMN IF NOT EXISTS "posture" text; -- 0536
 
 CREATE INDEX IF NOT EXISTS "governance_rules_scope_principal_idx"
   ON "governance_rules" ("scope_kind", "workspace_id", "principal_kind", "agent_user_id")

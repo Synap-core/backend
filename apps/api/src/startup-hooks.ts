@@ -975,13 +975,19 @@ async function runStartupHooksInner(): Promise<void> {
   // that snapshot `REVERSIBLE_EVENT_KEYS` when it was applied; a key added to
   // the class since then acted while the agent's page said "Every change asks
   // you first". Re-applies the named posture through its one writer
-  // (`applyAgentPosture`) wherever the rows differ from it today; stamps
-  // nothing. Idempotent; non-fatal.
+  // (`applyAgentPosture`) wherever the rows differ from it today, pod
+  // postures and space postures (named by their rows' `posture` marker,
+  // 0536); stamps nothing else. Idempotent; non-fatal.
   try {
     const { reconcileAgentPostures } =
       await import("@synap/database/agent-governance");
     const result = await reconcileAgentPostures({ db });
-    if (result.reapplied.length > 0 || result.leftAlone.length > 0) {
+    if (
+      result.reapplied.length > 0 ||
+      result.leftAlone.length > 0 ||
+      result.spacesReapplied.length > 0 ||
+      result.spacesLeftAlone.length > 0
+    ) {
       logger.info(
         result,
         "Re-applied agent postures whose rules fell behind their class"

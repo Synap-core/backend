@@ -56355,6 +56355,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					createdBy: string;
 					expiresAt: Date | null;
 					id: string;
+					posture: string | null;
 					principalClass: string | null;
 					principalKind: "agent" | "any" | "class";
 					principalOwnerId: string | null;
@@ -56641,6 +56642,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					createdBy: string;
 					expiresAt: Date | null;
 					id: string;
+					posture: string | null;
 					principalClass: string | null;
 					principalKind: "agent" | "any" | "class";
 					principalOwnerId: string | null;
