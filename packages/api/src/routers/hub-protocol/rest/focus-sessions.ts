@@ -631,6 +631,15 @@ const CreateBodySchema = z
      * `deduped: true` (near-goal sessions ride `dedupCandidates`).
      */
     forceCreate: z.boolean().optional(),
+    /**
+     * The agent this start is governed as, for a key that is not itself an
+     * agent: the first-party IS naming the persona it runs (PATCH's rule,
+     * `actingAgentUserId`). Only an agent of the key's person (403 otherwise);
+     * an agent key's own identity always wins. With it, `agentIds` on the
+     * create is that agent's hand-off, decided by `gateAgentHandOff`, never
+     * the person's ungoverned add.
+     */
+    agentUserId: z.string().uuid().optional(),
   })
   .refine((b) => !!b.workspaceId || !!b.projectId || !!b.trackId, {
     message: "Provide a workspaceId, a projectId or a trackId",
@@ -2433,7 +2442,21 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // Capture agent so focus_session.create auto-approves; otherwise keep the
       // caller's own agent identity (normal governance).
       const ctxAgentUserId = c.get("agentUserId") as string | undefined;
-      const agentUserId = await resolveCaptureActorUserId(c, ctxAgentUserId);
+      // The acting agent, PATCH's resolution: the IS (an `is_internal` key)
+      // names its persona in the body; any other key's own agent wins, and a
+      // body agent that is not the key's person's is refused (FORBIDDEN →
+      // 403 through the catch below). The session-first flags below stay
+      // keyed on the KEY's agent (`ctxAgentUserId`).
+      const keyAgentUserId =
+        c.get("keyType") === "is_internal" ? undefined : ctxAgentUserId;
+      const resolvedAgentUserId = await actingAgentUserId(
+        { agentUserId: keyAgentUserId, userId },
+        body.agentUserId
+      );
+      const agentUserId =
+        body.agentUserId !== undefined
+          ? resolvedAgentUserId
+          : await resolveCaptureActorUserId(c, resolvedAgentUserId);
       const result = await createFocusSession({
         userId,
         workspaceId,

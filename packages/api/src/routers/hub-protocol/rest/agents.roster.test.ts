@@ -20,6 +20,10 @@ import { TRPCError } from "@trpc/server";
 
 const HUMAN = "11111111-1111-4111-8111-111111111111";
 const AGENT = "22222222-2222-4222-8222-222222222222";
+/** The persona the IS runs as: an agent of HUMAN's. */
+const PERSONA = "33333333-3333-4333-8333-333333333333";
+/** Someone else's agent. */
+const FOREIGN = "44444444-4444-4444-8444-444444444444";
 
 const h = vi.hoisted(() => ({
   rosterCalls: [] as Array<{ userId: string; opts: unknown }>,
@@ -80,6 +84,10 @@ vi.mock(
     },
   })
 );
+vi.mock("../agent-belongs-to.js", () => ({
+  agentBelongsTo: async (userId: string, agentUserId: string) =>
+    userId === HUMAN && agentUserId === PERSONA,
+}));
 vi.mock("../../../services/agent-dispatch/orchestrator.js", () => ({
   setOrchestrator: async (p: unknown) => {
     h.setCalls.push(p);
@@ -162,6 +170,34 @@ describe("GET /agents/roster", () => {
     const res = await buildApp("agent").request("/agents/roster?detail=full");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(ROSTER);
+    expect(h.rosterCalls).toEqual([
+      { userId: HUMAN, opts: { callerAgentUserId: AGENT } },
+    ]);
+  });
+
+  it("the IS names its persona: the rows preview THAT agent's hand-offs", async () => {
+    const res = await buildApp("is").request(
+      `/agents/roster?agentUserId=${PERSONA}`
+    );
+    expect(res.status).toBe(200);
+    expect(h.rosterCalls).toEqual([
+      { userId: HUMAN, opts: { callerAgentUserId: PERSONA } },
+    ]);
+  });
+
+  it("an agent that is not the key's person's is refused 403, nothing read", async () => {
+    const res = await buildApp("is").request(
+      `/agents/roster?agentUserId=${FOREIGN}`
+    );
+    expect(res.status).toBe(403);
+    expect(h.rosterCalls).toEqual([]);
+  });
+
+  it("an agent key's own identity wins over a named agent", async () => {
+    const res = await buildApp("agent").request(
+      `/agents/roster?agentUserId=${PERSONA}`
+    );
+    expect(res.status).toBe(200);
     expect(h.rosterCalls).toEqual([
       { userId: HUMAN, opts: { callerAgentUserId: AGENT } },
     ]);

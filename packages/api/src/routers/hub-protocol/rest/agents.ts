@@ -63,6 +63,7 @@ import {
 import { setOrchestrator } from "../../../services/agent-dispatch/orchestrator.js";
 import { isAgentCaller } from "../../../services/library/agent-door.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
+import { actingAgentUserId } from "../utils.js";
 import {
   AgentRosterQuerySchema,
   RosterResponseSchema,
@@ -229,17 +230,35 @@ export function registerAgentsRoutes(app: HubHono): void {
     if (!userId) return c.json({ error: "Unauthenticated" }, 403);
     const query = AgentRosterQuerySchema.safeParse({
       detail: c.req.query("detail"),
+      agentUserId: c.req.query("agentUserId"),
     });
     if (!query.success) {
       return c.json(
-        { error: "detail must be lean or full", details: query.error.issues },
+        {
+          error: "detail must be lean or full; agentUserId must be an id",
+          details: query.error.issues,
+        },
         400
       );
     }
     try {
-      // The person's roster; the calling agent decides only `handOff`.
+      // The person's roster; the calling agent decides only `handOff`. That
+      // agent is PATCH /focus-sessions' acting agent (`actingAgentUserId`):
+      // an agent key's own; the IS (an `is_internal` key, which names no
+      // agent) the persona it runs, `?agentUserId=`, only an agent of the
+      // key's person (FORBIDDEN → 403); else none (a person's own view).
+      const callerAgentUserId = await actingAgentUserId(
+        {
+          agentUserId:
+            c.get("keyType") === "is_internal"
+              ? undefined
+              : (c.get("agentUserId") as string | undefined),
+          userId,
+        },
+        query.data.agentUserId
+      );
       const roster = await readAgentsForHandoff(userId, {
-        callerAgentUserId: c.get("agentUserId") ?? null,
+        callerAgentUserId: callerAgentUserId ?? null,
       });
       return c.json(query.data.detail === "full" ? roster : leanRoster(roster));
     } catch (err) {
