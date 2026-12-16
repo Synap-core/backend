@@ -201,21 +201,20 @@ describe("spawn a project from a session", () => {
   it("the spawned project announces itself like every project create (audit + project.create)", async () => {
     // RV1 S4: spawn inserted through the bare repository — no audit row, no
     // `project.create` side effects — so listeners never heard of the project.
-    const { emitSideEffects } = await import("@synap/events");
+    // Since W-d2 the create OWES `project.create` in its transaction (the
+    // outbox delivers it) instead of emitting it after the write: the owed
+    // row is the announcement.
     const { auditLog } = await import("../../../utils/audit-log.js");
-    vi.mocked(emitSideEffects).mockClear();
     vi.mocked(auditLog).mockClear();
     const sessionId = await seedSession();
     const res = await spawnProjectFromSession({ sessionId, userId: USER });
     expect(res.status).toBe("spawned");
     if (res.status !== "spawned") return;
-    expect(emitSideEffects).toHaveBeenCalledWith(
-      expect.objectContaining({
-        subjectType: "project",
-        action: "create",
-        subjectId: res.projectId,
-      })
+    const owed = await q<{ type: string }>(
+      `select type from event_outbox where subject_key = $1`,
+      [`project:${res.projectId}`]
     );
+    expect(owed.rows.map((r) => r.type)).toEqual(["project.create.completed"]);
     expect(auditLog).toHaveBeenCalledWith(
       expect.objectContaining({
         subjectType: "project",
