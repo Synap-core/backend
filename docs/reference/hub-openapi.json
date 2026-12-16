@@ -46972,6 +46972,11 @@
                     "type": "array",
                     "items": { "type": "string" }
                   },
+                  "role": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
                   "subjectEntityId": { "type": "string", "format": "uuid" },
                   "parentSessionId": { "type": "string", "format": "uuid" },
                   "suspendedIntent": {

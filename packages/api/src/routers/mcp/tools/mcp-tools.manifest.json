@@ -2519,11 +2519,11 @@
             "type": "string"
           },
           "addAgentId": {
-            "description": "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent — re-attaching an agent already on the session writes nothing. Another agent is refused when it cannot take the person's work (paused, not theirs, or its program or computer does not take this kind of work: code or a playbook run).",
+            "description": "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent: re-adding an agent already on it writes nothing, unless `role` differs: it is re-handed (hand time moves). Another agent is refused when it cannot take the person's work (paused, not theirs, or its program or computer does not take this kind of work: code or a playbook run).",
             "type": "string"
           },
           "role": {
-            "description": "With addAgentId: the role (personality slug) it wears for this work.",
+            "description": "With addAgentId: the role (personality slug) it wears.",
             "type": "string"
           },
           "removeAgentId": {

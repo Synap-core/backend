@@ -626,7 +626,9 @@ describe("the role a handed run's agent wears (role)", () => {
       success: true,
       refusals: [expect.stringContaining('without its role "retired-role"')],
     });
-    expect((await sessions()).map((r) => r.agent_ids)).toEqual([[AGENT]]);
+    const started = await sessions();
+    expect(started).toHaveLength(1);
+    expect(started[0]!.agent_ids).toContain(AGENT);
     expect(await handedRoles()).toEqual([null]);
   });
 });

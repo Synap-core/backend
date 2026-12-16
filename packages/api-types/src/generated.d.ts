@@ -29715,18 +29715,29 @@ export interface StartHere {
 			/**
 			 * The ROLE this agent was handed the work in (a personality the
 			 * person can wear, `hand-role.ts`): wear its instructions and load
-			 * its skills for this session. Absent when the hand named none.
-			 * `available: false` = the person can no longer wear it (archived):
-			 * the slug and name stay, the instructions are null.
+			 * its skills (`roles[slug]`) for this session. Absent when the hand
+			 * named none. `status: "unavailable"` = the roles could not be
+			 * read: the slug is known, its words are not.
 			 */
 			role?: {
-				available: boolean;
-				instructions: string | null;
 				label: string;
-				skills: string[];
 				slug: string;
+			} | {
+				slug: string;
+				status: "unavailable";
 			};
 			startedAt: string | null;
+		}>;
+		/**
+		 * The words of each role an item names (`items[].role.slug`), ONCE
+		 * per slug: the instructions to wear and the skills to load.
+		 * `available: false` = the person can no longer wear it (archived):
+		 * no instructions. Absent when no item names a readable role.
+		 */
+		roles?: Record<string, {
+			available: boolean;
+			instructions: string | null;
+			skills: string[];
 		}>;
 	}
 	/**
@@ -52127,6 +52138,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				agentId: string;
 				id: string;
 				removeAgentId?: string | undefined;
+				role?: string | undefined;
 			};
 			meta: object;
 			output: {
@@ -53166,6 +53178,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				params?: Record<string, unknown> | undefined;
 				parentSessionId?: string | undefined;
 				projectId?: string | null | undefined;
+				role?: string | undefined;
 				subjectEntityId?: string | null | undefined;
 				targets?: string[] | undefined;
 				templateId?: string | undefined;
@@ -63623,6 +63636,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				projectId?: string | undefined;
 				reasoning?: string | undefined;
 				remember?: boolean | undefined;
+				role?: string | undefined;
 				runOn?: "synap_ai" | undefined;
 				runner?: unknown;
 				source?: string | undefined;
