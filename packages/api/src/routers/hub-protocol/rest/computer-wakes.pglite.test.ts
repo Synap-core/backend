@@ -4,8 +4,12 @@
  * Pinned: only a computer's own key reads it; every read stamps that key as
  * the waker (the wake lease) BEFORE the roster is read; the "Wakes agents"
  * switch off answers an empty list that says so; on, the list is exactly the
- * agents on THIS computer that the roster reads `can_wake` AND that have work
- * handed to them, and a handed read that failed is said, never dropped.
+ * agents on THIS computer that the waker can start (the roster reads them
+ * `can_wake`, or `awake` through a runner whose template wakes) AND that have
+ * work handed to them, and a handed read that failed is said, never dropped.
+ * It decides by SESSION, never by the agent's served stamp (finding
+ * be72c0ea): a session handed to an agent stamped awake, with no live run of
+ * it, is offered at once; one it runs now says `running`.
  *
  * It says what the computer takes and leaves out each session the agent may
  * not be handed there (decision a47cab7b).
@@ -127,7 +131,8 @@ const agentRow = (
   id: string,
   machine: string,
   state: string,
-  allowedWork: string[] = ["code", "work-folder"]
+  allowedWork: string[] = ["code", "work-folder"],
+  templateWake: unknown = null
 ) => ({
   agentUserId: id,
   allowedWork,
@@ -138,9 +143,13 @@ const agentRow = (
     slug: "claude-code",
     label: "Claude Code",
     version: null,
-    wake: null,
+    wake: templateWake,
   },
-  wake: { state, how: "runner", why: state === "can_wake" ? null : "no_waker" },
+  wake: {
+    state,
+    how: "runner",
+    why: state === "can_wake" || state === "awake" ? null : "no_waker",
+  },
 });
 
 beforeAll(async () => {
@@ -282,7 +291,7 @@ describe("GET /computers/me/wakes", () => {
     // waker skips S2 and starts S1, per session, not per agent.
     expect(body.agents[0]!.sessions).toEqual([
       { id: S1, running: false },
-      { id: S2, resume: true, running: true },
+      { id: S2, resume: true, running: true, quietSince: null },
     ]);
     expect(body.unreadable).toEqual(["broken-read"]);
     // The roster was read for the computer's person, AFTER this read renewed the lease.
@@ -292,6 +301,65 @@ describe("GET /computers/me/wakes", () => {
       [KEY]
     );
     expect(stamp.rows[0]!.worker_served_version).toBe(CLI_MIN_VERSION);
+  });
+
+  it("decides by session, not the served stamp: an agent a runner stamped awake is offered the session handed to it that no run of it works (be72c0ea)", async () => {
+    // Hermes, 16 Dec 2026: a one-shot run's stamp kept it `awake` for the
+    // live window; the session handed meanwhile waited 13 minutes.
+    const S8 = "00000000-0000-4000-8000-0000000000a8";
+    const S9 = "00000000-0000-4000-8000-0000000000a9";
+    const HANDED = "2026-12-16T11:09:51.930Z";
+    const wake = { program: "synap", args: ["worker", "--once"] };
+    h.roster = {
+      agents: [agentRow("stamped", MACHINE, "awake", undefined, wake)],
+      computers: [],
+    };
+    h.handed.set("stamped", {
+      count: 2,
+      countIsLowerBound: false,
+      items: [
+        { id: S8, goal: "g", startedAt: null, handedAt: HANDED },
+        {
+          id: S9,
+          goal: "g",
+          startedAt: null,
+          handedAt: HANDED,
+          resume: true,
+          quietSince: "2026-12-16T10:00:00.000Z",
+        },
+      ],
+    });
+    // A run of the agent works S9 now; nothing runs S8.
+    await q(
+      `INSERT INTO session_runners (session_id, client_key, user_id, agent_user_id, harness, conversation_id, process_key, state, last_seen_at)
+       VALUES ($1, 'key:k|conv:claude-code:c9', $2, 'stamped', 'claude-code', 'c9', 'hermes:9:1761600000000', 'busy', now())`,
+      [S9, PERSON]
+    );
+    const res = await get(appAs({ userId: PERSON, agentUserId: MACHINE }));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      agents: Array<{
+        agentUserId: string;
+        wake: { state: string };
+        sessions: unknown[];
+      }>;
+    };
+    expect(body.agents.map((a) => [a.agentUserId, a.wake.state])).toEqual([
+      ["stamped", "awake"],
+    ]);
+    // S8 is offered within this poll; S9, which its run works now, is not
+    // started twice (`running`, the waker's per-session dedupe). Each says
+    // when it was handed, and S9 since when it is quiet (caf1e9cf).
+    expect(body.agents[0]!.sessions).toEqual([
+      { id: S8, running: false, handedAt: HANDED },
+      {
+        id: S9,
+        resume: true,
+        running: true,
+        handedAt: HANDED,
+        quietSince: "2026-12-16T10:00:00.000Z",
+      },
+    ]);
   });
 
   it("with the switch off, an empty list that says so, and the roster is not read", async () => {

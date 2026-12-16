@@ -13,16 +13,28 @@
  * owns), BEFORE the roster is read, so the answer already counts this waker
  * `online` (`computer-waker.ts`, {@link WAKE_LEASE_MS}).
  *
- * WHAT IT ANSWERS: the agents on THIS computer that THE wake rule reads
- * `can_wake` (the hand-off roster, `readAgentsForHandoff`, no second
- * derivation) AND that have work handed to them (orient's `handedToYou`, the
- * same read an agent's own orient makes). The waker starts each one's worker;
- * it decides nothing here. With the "Wakes agents" switch off the list is
- * empty and says so (`wakesAgents: false`): the switch is the person's.
- * Each session says whether a run of THAT agent is on it now (`running`: a
- * live `session_runners` row of the agent, 0497), so the waker skips a
- * session already being run and starts the others: dedupe per session, not
- * per agent.
+ * WHAT IT ANSWERS: the agents on THIS computer that have work handed to
+ * them (orient's `handedToYou`, the same read an agent's own orient makes)
+ * and that the waker can start: THE wake rule (the hand-off roster,
+ * `readAgentsForHandoff`, no second derivation) reads them `can_wake`, or
+ * `awake` through a runner ({@link wakerMayStart}). The waker starts each
+ * one's worker; it decides nothing here. With the "Wakes agents" switch off
+ * the list is empty and says so (`wakesAgents: false`): the switch is the
+ * person's.
+ * THE LIST DECIDES BY SESSION, never by the agent's served stamp (finding
+ * be72c0ea): a runner's stamp keeps an agent `awake` for
+ * `PULL_LIVE_WINDOW_MS` after the process that made it is gone, and work
+ * handed in that window waited for the stamp to lapse (16 Dec 2026: 13
+ * minutes). Each session says whether a run of THAT agent is on it now
+ * (`running`: a live `session_runners` row of the agent, 0497), so the waker
+ * skips a session already being run and starts the others: dedupe per
+ * session, not per agent. Nothing starts twice: the waker never starts a
+ * second worker of an agent it already runs, and a `--once` worker exits when
+ * another worker of the agent runs on the computer (synap-cli `planWakes`,
+ * `holdAgentWorker`).
+ * Each session also says when the agent was last put on it (`handedAt`) and,
+ * for a session to resume, since when it is quiet (`quietSince`), as orient
+ * gives them to the worker: the waker sees a re-hand (finding caf1e9cf).
  * A waker whose CLI is below the pod's minimum (`X-Synap-Runner:
  * synap-waker/<v>`, `cliOutdatedRefusal`, plan d8d386c6 §2) is answered 426
  * `cli_outdated` AFTER its lease is stamped: its computer reads online and
@@ -85,6 +97,23 @@ import {
 import { recordDeviceReport } from "../../../services/fleet/devices.js";
 import { loadSessionRunnersFor } from "../../../services/focus-sessions/session-runners.js";
 
+/**
+ * Whether this computer's waker may start an agent of the roster: THE wake
+ * rule reads it `can_wake`, or `awake` through a runner (`how: "runner"`)
+ * whose template can start it. The second is a runner's stamp, not a process
+ * running now: the stamp outlives the run that made it, so it never hides
+ * handed work from the waker. The sessions decide (`running`), not the stamp.
+ */
+export function wakerMayStart(a: {
+  wake: { state: string; how: string | null };
+  template: { wake: unknown } | null;
+}): boolean {
+  if (a.wake.state === "can_wake") return true;
+  return (
+    a.wake.state === "awake" && a.wake.how === "runner" && !!a.template?.wake
+  );
+}
+
 /** What `GET /computers/me/wakes` answers (200). */
 const ComputerWakesSchema = z
   .object({
@@ -99,12 +128,16 @@ const ComputerWakesSchema = z
         name: z.string().nullable(),
         agentType: z.string().nullable(),
         template: z.unknown().nullable(),
-        wake: z.object({ state: z.literal("can_wake") }).passthrough(),
+        wake: z.object({ state: z.enum(["can_wake", "awake"]) }).passthrough(),
         sessions: z.array(
           z.object({
             id: z.string(),
             resume: z.literal(true).optional(),
             running: z.boolean(),
+            /** When the agent was last put on the session (ISO, pod clock). */
+            handedAt: z.string().optional(),
+            /** A session to resume: its newest activity, else when it went quiet. */
+            quietSince: z.string().nullable().optional(),
           })
         ),
       })
@@ -121,7 +154,7 @@ export function registerComputerWakesRoutes(app: HubHono): void {
     tags: ["Computers"],
     summary: "Which agents this computer's waker starts now",
     description:
-      "A connected computer's own key only (the device-flow key). Each call is the waker's poll and stamps its lease. Answers the agents on this computer that can wake and have work handed to them; an empty list with `wakesAgents: false` while the person's \"Wakes agents\" switch is off.",
+      "A connected computer's own key only (the device-flow key). Each call is the waker's poll and stamps its lease. Answers the agents on this computer that it can start (can wake, or awake through a runner) and that have work handed to them, each session saying whether a run of that agent is on it now; an empty list with `wakesAgents: false` while the person's \"Wakes agents\" switch is off.",
     responses: {
       200: { description: "The agents to start", schema: ComputerWakesSchema },
       401: { description: "Unauthorized", schema: ErrorSchema },
@@ -246,13 +279,18 @@ export function registerComputerWakesRoutes(app: HubHono): void {
       );
     }
     const mine = roster.agents.filter(
-      (a) =>
-        a.computer?.agentUserId === machine.id && a.wake.state === "can_wake"
+      (a) => a.computer?.agentUserId === machine.id && wakerMayStart(a)
     );
     const handedTo = [];
     const unreadable: string[] = [];
-    for (const a of mine) {
-      const handed = await readHandedToYou(machine.owner, a.agentUserId);
+    // Each agent's handed read is its own (orient's, one per agent of this
+    // computer): read together, never one after another.
+    const owner = machine.owner;
+    const handedReads = await Promise.all(
+      mine.map((a) => readHandedToYou(owner, a.agentUserId))
+    );
+    for (const [i, a] of mine.entries()) {
+      const handed = handedReads[i]!;
       if (!("items" in handed)) {
         // "unavailable" is a failed read, said; "paused" / "bound" cannot be
         // can_wake (the roster already refused them), so they never land here.
@@ -313,6 +351,8 @@ export function registerComputerWakesRoutes(app: HubHono): void {
           running: (runners.get(s.id) ?? []).some(
             (r) => r.live && r.agentUserId === a.agentUserId
           ),
+          ...(s.handedAt ? { handedAt: s.handedAt } : {}),
+          ...(s.resume ? { quietSince: s.quietSince ?? null } : {}),
         })),
       }));
     return c.json({

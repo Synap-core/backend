@@ -22,11 +22,16 @@
  *   names that same one: `withNobodyRunning`), waits on the person:
  *     - at once when the agent cannot be woken (`wake.state` `cant_wake`:
  *       nothing on its computer can start it);
- *     - when it can be woken (`can_wake`), once {@link NOBODY_RUNNING_AFTER_MS}
- *       passed since it was handed: the waker's lease (it polls well inside
- *       it) plus the live claim window (a started run calls the pod within
- *       it). Principled default, named so it can be overridden;
- *     - never while a runner serves the agent (`awake`): that runner takes it.
+ *     - when it can be woken (`can_wake`), or reads `awake` through a runner
+ *       (`how: "runner"`), once {@link NOBODY_RUNNING_AFTER_MS} passed since
+ *       it was handed: the waker's lease (it polls well inside it) plus the
+ *       live claim window (a started run calls the pod within it).
+ *       Principled default, named so it can be overridden. A runner's stamp
+ *       (`awake`) is when a process running the agent last called, and it
+ *       outlives that process by `PULL_LIVE_WINDOW_MS`: it never says this
+ *       SESSION is run. The live runner rows do (finding be72c0ea: a session
+ *       handed to an agent stamped awake waited 13 minutes, the person told
+ *       nothing).
  * Handed at: when the NAMED agent was last put on the roster,
  * `sessionHandedAtSql`, the very clock orient's `handedToYou` gives the
  * worker. Never the run's `holder.assignedAt`: that is when the RUN's holder
@@ -86,9 +91,28 @@ export function nobodyRunningSince(p: {
   now: Date;
 }): Date | null {
   if (p.wake === "cant_wake") return p.handedAt ?? p.now;
-  if (p.wake !== "can_wake" || !p.handedAt) return null;
+  // `can_wake`, or `awake` through a runner (`waitsOnPerson`): a run is due
+  // as soon as either can start one.
+  if (!p.handedAt) return null;
   const due = p.handedAt.getTime() + NOBODY_RUNNING_AFTER_MS;
   return p.now.getTime() >= due ? new Date(due) : null;
+}
+
+/**
+ * Whether a session handed to this agent, with no live run of it and no
+ * claim still counted, can wait on the person: a pull agent of the person
+ * that can take their work and is not paused, whatever its wake, except
+ * `awake` through something other than a runner (the pod itself, a
+ * connector: those take the work, they leave no runner row to read).
+ */
+export function waitsOnPerson(a: {
+  reach: string;
+  canTakeYourWork: boolean;
+  paused: boolean;
+  wake: Pick<AgentWake, "state" | "how">;
+}): boolean {
+  if (a.reach !== "pull" || !a.canTakeYourWork || a.paused) return false;
+  return a.wake.state !== "awake" || a.wake.how === "runner";
 }
 
 /** One session nobody runs, as the needs-you row and the holder read it. */
@@ -215,13 +239,7 @@ export async function listSessionsNobodyRuns(q: {
   ]);
   const waiting = new Map(
     [...agentRows.values()]
-      .filter(
-        (a) =>
-          a.reach === "pull" &&
-          a.canTakeYourWork &&
-          !a.paused &&
-          (a.wake.state === "cant_wake" || a.wake.state === "can_wake")
-      )
+      .filter(waitsOnPerson)
       .map((a) => [a.agentUserId, a] as const)
   );
   if (waiting.size === 0) return { sessions: [], truncated: false };
