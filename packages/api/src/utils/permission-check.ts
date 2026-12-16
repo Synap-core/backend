@@ -91,6 +91,7 @@ import {
 import { randomUUID } from "crypto";
 import { resolveProposalTargetId } from "./proposal-target-id.js";
 import { createLogger } from "@synap-core/core";
+import { shadowD4Verdict, verdictOf } from "./d4-shadow-verdict.js";
 import {
   readDeferredWrites,
   replayableDeferredPair,
@@ -1391,6 +1392,10 @@ export async function checkPermissionOrPropose(
     );
     return { denied: true, reason: "Permission check error" };
   }
+  // D4 shadow (finding 960ff25a): inside an AI-service turn with no agent on
+  // this write, log what the gate would decide with the turn's `act.sub` as
+  // the agent. Measures only: not awaited, never changes `result`.
+  shadowD4Verdict(opts, verdictOf(result), previewPermissionDecision);
   // D6: a write (executed OR proposed) attributed to a STALE session is the
   // agent coming back — revive the session and its stale run. Here because
   // this is the one door every governed write passes; never on a denial,

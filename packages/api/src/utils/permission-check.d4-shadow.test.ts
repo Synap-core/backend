@@ -1,0 +1,375 @@
+/**
+ * D4 SHADOW VERDICT (finding 960ff25a): a write decided with NO agent inside
+ * an AI-service turn logs what the gate WOULD decide with the turn's `act.sub`
+ * as the agent, and changes nothing.
+ *
+ * Drives the REAL gate with the REAL request scopes (`runWithDelegatedTurnAgent`,
+ * `runWithActingAgent` share one AsyncLocalStorage with the gate: partial mock
+ * of `@synap/database`). Asserts reachability: the log line exists only on the
+ * lane it measures, with the verdicts the two ladders produce.
+ *
+ * Also pins what the lead asked of it: the dry-run it runs writes nothing (every
+ * write method and side-effect door is a spy), and it is bounded (one shadow
+ * per request, a process cap, the rest dropped and counted).
+ *
+ * Seen red on the negative control (NEG_REF), which removes the hook from
+ * `checkPermissionOrPropose`, both bounds, and the dry-run guard on the
+ * receipt-session resolve: the first test finds no line, the zero-writes test
+ * sees `resolveAgentProposalSessionOnce` called, each bound test runs every
+ * shadow.
+ */
+
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const {
+  mockVerifyPermission,
+  mockDbSelect,
+  mockDbInsert,
+  mockDbUpdate,
+  mockDbDelete,
+  mockDbTransaction,
+  mockInsertPendingProposal,
+  mockResolveSessionOnce,
+  mockResolveOrCreateSession,
+  mockEmitAiDecision,
+  mockBroadcast,
+  mockEmitSideEffects,
+  mockFromProposal,
+  mockLogger,
+} = vi.hoisted(() => ({
+  mockVerifyPermission: vi.fn().mockResolvedValue({ allowed: true }),
+  mockDbSelect: vi.fn(),
+  mockDbInsert: vi.fn(),
+  mockDbUpdate: vi.fn(),
+  mockDbDelete: vi.fn(),
+  mockDbTransaction: vi.fn(),
+  mockInsertPendingProposal: vi.fn(),
+  mockResolveSessionOnce: vi.fn(),
+  mockResolveOrCreateSession: vi.fn(),
+  mockEmitAiDecision: vi.fn().mockResolvedValue(undefined),
+  mockBroadcast: vi.fn().mockResolvedValue(undefined),
+  mockEmitSideEffects: vi.fn().mockResolvedValue(undefined),
+  mockFromProposal: vi.fn().mockResolvedValue(undefined),
+  mockLogger: {
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    debug: vi.fn(),
+  },
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@synap/database")>();
+  const { randomUUID } = await import("crypto");
+  mockDbInsert.mockImplementation(() => ({
+    values: () => ({
+      returning: vi.fn().mockResolvedValue([{ id: randomUUID() }]),
+    }),
+  }));
+  // Every write method of the handle is a spy, so "the dry-run wrote
+  // nothing" is an assertion, not an absence of mocks.
+  const chain = () => {
+    const c: Record<string, unknown> = {
+      set: vi.fn(() => c),
+      where: vi.fn(() => c),
+      returning: vi.fn().mockResolvedValue([]),
+      then: (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) =>
+        Promise.resolve([]).then(res, rej),
+    };
+    return c;
+  };
+  mockDbUpdate.mockImplementation(chain);
+  mockDbDelete.mockImplementation(chain);
+  mockDbTransaction.mockImplementation(async (cb) =>
+    cb({ insert: mockDbInsert, update: mockDbUpdate, delete: mockDbDelete })
+  );
+  return {
+    ...actual,
+    db: {
+      insert: mockDbInsert,
+      update: mockDbUpdate,
+      delete: mockDbDelete,
+      select: mockDbSelect,
+      transaction: mockDbTransaction,
+      query: {
+        focusSessions: { findFirst: vi.fn().mockResolvedValue(undefined) },
+      },
+    },
+    insertPendingProposal: mockInsertPendingProposal,
+    findExistingPendingDuplicate: vi.fn().mockResolvedValue(null),
+    resolveAgentProposalSessionOnce: mockResolveSessionOnce,
+    deriveProposalProjectId: vi.fn().mockResolvedValue(null),
+    resolveOrCreateAgentProposalSession: mockResolveOrCreateSession,
+    deriveAgentProposalSessionGoal: vi.fn(() => "Agent update · track"),
+    proposals: {},
+    entities: {},
+    users: { id: "id", userType: "userType", agentMetadata: "agentMetadata" },
+    workspaces: { id: "id", settings: "settings" },
+    eq: vi.fn((a, b) => ({ field: a, value: b })),
+    and: vi.fn((...conds) => ({ and: conds })),
+    inArray: vi.fn((col, arr) => ({ inArray: [col, arr] })),
+    gte: vi.fn((a, b) => ({ gte: [a, b] })),
+    desc: vi.fn((a) => ({ desc: a })),
+    isNotNull: vi.fn((a) => ({ isNotNull: a })),
+    drizzleSql: Object.assign(
+      vi.fn(() => ({})),
+      { raw: vi.fn(() => ({})) } // session-kind.ts builds a module-level drizzleSql.raw
+    ),
+    verifyPermission: mockVerifyPermission,
+    ProposalStatus: { PENDING: "pending", AUTO_APPROVED: "auto_approved" },
+    ProfileResolutionService: class {
+      resolveProfile = vi.fn().mockResolvedValue({ id: "p1", slug: "task" });
+    },
+  };
+});
+
+vi.mock("./ai-feedback-events.js", () => ({
+  emitAiDecision: mockEmitAiDecision,
+}));
+vi.mock("@synap/jobs", () => ({
+  broadcastNotification: mockBroadcast,
+}));
+vi.mock("@synap/events", () => ({
+  emitSideEffects: mockEmitSideEffects,
+}));
+vi.mock("../notifications/NotificationService.js", () => ({
+  NotificationService: { fromProposal: mockFromProposal },
+}));
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
+  createLogger: vi.fn(() => mockLogger),
+}));
+vi.mock("@synap-core/types", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/types")>()),
+  isLikelyUUID: vi.fn(() => false),
+}));
+
+import { runWithActingAgent, runWithDelegatedTurnAgent } from "@synap/database";
+import { inspect } from "node:util";
+import {
+  checkPermissionOrPropose as strict,
+  previewPermissionDecision,
+} from "./permission-check.js";
+import type { PermissionCheckOpts } from "./permission-check.js";
+import {
+  MAX_SHADOWS_IN_FLIGHT,
+  d4ShadowDropped,
+  settleD4ShadowVerdicts,
+  shadowD4Verdict,
+} from "./d4-shadow-verdict.js";
+
+const gate = (opts: Record<string, unknown>) =>
+  strict(opts as unknown as PermissionCheckOpts);
+
+const OPERATOR = "user-abc";
+const TURN_AGENT = "agent-turn-synap-ai";
+
+/** A goal write as the track doors send it from a D4 turn: no persona. */
+const TRACK_WRITE = {
+  userId: OPERATOR,
+  workspaceId: "ws-123",
+  subjectType: "track",
+  action: "update",
+  source: "hub-rest",
+  data: { id: "track-1", name: "Launch" },
+} as const;
+
+/** The agent's policy for the next test: every write proposes (rung 5). */
+let agentMetadata: Record<string, unknown> = { writesRequireProposal: true };
+
+/**
+ * An agent row answers only a `users` read (its projection names
+ * `agentMetadata`) whose condition names an agent; any other `.limit()` read is
+ * a workspace with default settings, any other read is empty. The condition is
+ * read with `inspect`: the governance ladder in `@synap/database` builds it
+ * with the REAL drizzle `eq`, a circular object `JSON.stringify` throws on (the
+ * gate then answers "Permission check error").
+ */
+function setupSelects() {
+  mockDbSelect.mockImplementation((projection?: Record<string, unknown>) => {
+    let cond = "";
+    const readsAgent = !!projection && "agentMetadata" in projection;
+    const b: Record<string, unknown> = {
+      from: vi.fn(() => b),
+      where: vi.fn((c: unknown) => {
+        cond = inspect(c, { depth: 6, breakLength: Infinity });
+        return b;
+      }),
+      orderBy: vi.fn(() => b),
+      innerJoin: vi.fn(() => b),
+      leftJoin: vi.fn(() => b),
+      limit: vi.fn(async () =>
+        readsAgent && cond.includes("agent-")
+          ? [{ userType: "agent", agentMetadata, hostUserId: null }]
+          : [{ settings: {} }]
+      ),
+      then: (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) =>
+        Promise.resolve([]).then(res, rej),
+    };
+    return b;
+  });
+}
+
+function shadowLines() {
+  return mockLogger.info.mock.calls.filter(
+    (call) => call[1] === "d4-shadow-verdict"
+  );
+}
+
+const inTurn = <T>(fn: () => T) =>
+  runWithDelegatedTurnAgent(
+    { operatorUserId: OPERATOR, agentUserId: TURN_AGENT },
+    fn
+  );
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  agentMetadata = { writesRequireProposal: true };
+  mockVerifyPermission.mockResolvedValue({ allowed: true });
+  mockInsertPendingProposal.mockResolvedValue({
+    proposal: { id: "prop-1", status: "pending" },
+    deduped: false,
+  });
+  setupSelects();
+});
+
+describe("D4 shadow verdict", () => {
+  it("a goal write in a D4 turn with no agent logs actual=execute, shadow=propose, and still executes", async () => {
+    const result = await inTurn(() => gate(TRACK_WRITE));
+    await settleD4ShadowVerdicts();
+
+    // The actual decision is the person's ladder, unchanged.
+    expect(result).toMatchObject({ granted: true });
+    expect(mockInsertPendingProposal).not.toHaveBeenCalled();
+
+    const lines = shadowLines();
+    expect(lines).toHaveLength(1);
+    expect(lines[0][0]).toMatchObject({
+      eventKey: "track/update",
+      source: "hub-rest",
+      actual: "execute",
+      shadow: "propose",
+      shadowReason: null,
+      differs: true,
+      agentUserId: TURN_AGENT,
+      count: expect.any(Number),
+    });
+  });
+
+  it("a body-persona write (G1) in a D4 turn logs nothing", async () => {
+    await inTurn(() => gate({ ...TRACK_WRITE, agentUserId: "agent-body" }));
+    await settleD4ShadowVerdicts();
+    expect(shadowLines()).toHaveLength(0);
+  });
+
+  it("a key-path agent write logs nothing, even beside a turn agent", async () => {
+    await runWithActingAgent("agent-key", () => gate(TRACK_WRITE));
+    await runWithActingAgent("agent-key", () =>
+      inTurn(() => gate(TRACK_WRITE))
+    );
+    await settleD4ShadowVerdicts();
+    expect(shadowLines()).toHaveLength(0);
+  });
+
+  it("CONTROL: a person's write outside any AI-service turn logs nothing", async () => {
+    await gate(TRACK_WRITE);
+    await settleD4ShadowVerdicts();
+    expect(shadowLines()).toHaveLength(0);
+  });
+  it("the dry-run the shadow runs writes nothing, on a propose and on an execute", async () => {
+    const writeSpies = {
+      insert: mockDbInsert,
+      update: mockDbUpdate,
+      delete: mockDbDelete,
+      transaction: mockDbTransaction,
+      insertPendingProposal: mockInsertPendingProposal,
+      resolveAgentProposalSessionOnce: mockResolveSessionOnce,
+      resolveOrCreateAgentProposalSession: mockResolveOrCreateSession,
+      emitAiDecision: mockEmitAiDecision,
+      broadcastNotification: mockBroadcast,
+      emitSideEffects: mockEmitSideEffects,
+      notification: mockFromProposal,
+    };
+    const asAgent = (opts: Record<string, unknown>) =>
+      inTurn(() =>
+        previewPermissionDecision({
+          ...opts,
+          agentUserId: TURN_AGENT,
+        } as unknown as PermissionCheckOpts)
+      );
+
+    // rung 5: the agent proposes every write.
+    await expect(asAgent(TRACK_WRITE)).resolves.toEqual({
+      decision: "propose",
+    });
+    // No policy of its own: `entity.create` is auto-approved (a receipt on
+    // the real path, none in a dry-run).
+    agentMetadata = {};
+    await expect(
+      asAgent({
+        ...TRACK_WRITE,
+        subjectType: "entity",
+        action: "create",
+        data: { id: "ent-1", title: "Note" },
+      })
+    ).resolves.toEqual({ decision: "execute" });
+
+    expect(mockDbSelect).toHaveBeenCalled();
+    for (const [name, spy] of Object.entries(writeSpies)) {
+      expect(spy, name).not.toHaveBeenCalled();
+    }
+  });
+
+  it("is bounded: one shadow in flight per request, the rest dropped", async () => {
+    const before = d4ShadowDropped();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const slowPreview = vi.fn(async () => {
+      await held;
+      return { decision: "propose" as const };
+    });
+
+    // ONE request (one turn scope) throughout.
+    await inTurn(async () => {
+      shadowD4Verdict(TRACK_WRITE, "execute", slowPreview);
+      shadowD4Verdict(TRACK_WRITE, "execute", slowPreview);
+      expect(slowPreview).toHaveBeenCalledTimes(1);
+      expect(d4ShadowDropped().request - before.request).toBe(1);
+
+      release();
+      await settleD4ShadowVerdicts();
+      // Settled: the same request may shadow its next write.
+      shadowD4Verdict(TRACK_WRITE, "execute", slowPreview);
+      await settleD4ShadowVerdicts();
+    });
+    expect(slowPreview).toHaveBeenCalledTimes(2);
+    expect(shadowLines()).toHaveLength(2);
+  });
+
+  it(`is bounded: at most ${MAX_SHADOWS_IN_FLIGHT} shadows in flight in the process, the rest dropped`, async () => {
+    const before = d4ShadowDropped();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const slowPreview = vi.fn(async () => {
+      await held;
+      return { decision: "deny" as const, reason: "a rung refused" };
+    });
+
+    // Each `inTurn` is its own request.
+    for (let i = 0; i < MAX_SHADOWS_IN_FLIGHT + 2; i++) {
+      inTurn(() => shadowD4Verdict(TRACK_WRITE, "execute", slowPreview));
+    }
+    expect(slowPreview).toHaveBeenCalledTimes(MAX_SHADOWS_IN_FLIGHT);
+    expect(d4ShadowDropped().process - before.process).toBe(2);
+
+    release();
+    await settleD4ShadowVerdicts();
+    const lines = shadowLines();
+    expect(lines).toHaveLength(MAX_SHADOWS_IN_FLIGHT);
+    expect(lines[0][0]).toMatchObject({
+      shadow: "deny",
+      shadowReason: "a rung refused",
+      dropped: expect.objectContaining({ process: expect.any(Number) }),
+    });
+  });
+});
