@@ -493,7 +493,7 @@ describe("Starts its agents — the card", () => {
     });
     expect(off.line).toBe("Run this once on devbox:");
     expect(off.setup?.command).toBe(
-      "npm install -g @synap-core/cli@next && synap waker install"
+      "npm install -g @synap-core/cli@latest && synap waker install"
     );
     // Turned on before it was set up: step two is already done.
     const on = startAgentsCard(
@@ -602,12 +602,12 @@ describe("Starts its agents — the card", () => {
 describe("setupCommandFor — the ONE command, by OS", () => {
   it("macOS and Linux install a service; Linux says how to keep it after logout", () => {
     expect(setupCommandFor("darwin")).toEqual({
-      command: "npm install -g @synap-core/cli@next && synap waker install",
+      command: "npm install -g @synap-core/cli@latest && synap waker install",
       note: null,
       noteCommand: null,
     });
     expect(setupCommandFor("linux")).toEqual({
-      command: "npm install -g @synap-core/cli@next && synap waker install",
+      command: "npm install -g @synap-core/cli@latest && synap waker install",
       note: "It stops when you log out. To keep it running on a server, run this once:",
       noteCommand: "sudo loginctl enable-linger $USER",
     });
@@ -615,12 +615,12 @@ describe("setupCommandFor — the ONE command, by OS", () => {
 
   it("any other OS is never handed the service command", () => {
     expect(setupCommandFor("win32")).toEqual({
-      command: "npx @synap-core/cli@next waker",
+      command: "npx @synap-core/cli@latest waker",
       note: "On Windows, it can’t start on its own: keep this running (a service manager can start it at boot).",
       noteCommand: null,
     });
     expect(setupCommandFor(null).command).toBe(
-      "npx @synap-core/cli@next waker"
+      "npx @synap-core/cli@latest waker"
     );
     expect(setupCommandFor(null).note).toBe(
       "Keep this running (a service manager can start it at boot)."

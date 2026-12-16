@@ -352,12 +352,12 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
     expect(mac).toMatchObject({
       kind: "known",
       setup: {
-        command: "npm install -g @synap-core/cli@next && synap waker install",
+        command: "npm install -g @synap-core/cli@latest && synap waker install",
         note: null,
       },
     });
     expect(at("win32")).toMatchObject({
-      setup: { command: "npx @synap-core/cli@next waker" },
+      setup: { command: "npx @synap-core/cli@latest waker" },
     });
     expect(at("linux")).toMatchObject({
       setup: { noteCommand: "sudo loginctl enable-linger $USER" },
