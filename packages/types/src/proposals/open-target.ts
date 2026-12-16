@@ -12,10 +12,16 @@
  *     applied by a rule, refused): the page draws it waiting, or its decided
  *     line above the object;
  *   - an approved create: the ONE object it made (`landed`, the pod's read of
- *     what the approval made that the reader may open), decided line above.
+ *     what the approval made that the reader may open), decided line above;
+ *   - a DOCUMENT create still waiting: the page of the id it will be written
+ *     under (founder, 15 Dec 2026: pending creates open on the object page).
+ *     The filer reserves it (`data.id`, read first as the request's target)
+ *     and the approval writes the row under exactly `targetId`, so the page
+ *     is the document's own; it draws "not created yet" until then.
  * It stays on the request page (null) for everything with no such object:
- *   - a create still waiting or refused (no object yet), a delete or removal
- *     (the object is going away);
+ *   - any other create still waiting, a create refused (no object, nor ever
+ *     one), a create with no readable target id; a delete or removal (the
+ *     object is going away; no door files a document delete for review);
  *   - a capture graph (many objects at once), or an item pack (N records
  *     reviewed item by item; its target is the pack's own id, no object);
  *   - a failed or stopped approval, a withdrawn or expired request (the
@@ -59,6 +65,15 @@ const OPENS_ON_OBJECT: ReadonlySet<string> = new Set([
 
 /** Applied: an approved create has made its object. */
 const APPLIED: ReadonlySet<string> = new Set(["approved", "auto_approved"]);
+
+/**
+ * The pages whose object a waiting create names up front: the id the filer
+ * reserved, the one its approval writes (`document/create` writes
+ * `proposal.targetId`). Their page draws the object not created yet.
+ */
+const RESERVED_CREATE_PAGES: ReadonlySet<ProposalObjectPage> = new Set([
+  "document",
+]);
 
 /** The object is going away: nothing to open it on. */
 const REMOVALS: ReadonlySet<string> = new Set([
@@ -118,6 +133,18 @@ function madeObject(
   return made.length === 1 ? made[0]! : null;
 }
 
+/** A waiting create's reserved object, on a page that draws it not created yet; else null. */
+function reservedObject(
+  p: ProposalOpenFacts
+): { page: ProposalObjectPage; id: string } | null {
+  if (p.status !== "pending") return null;
+  const page = proposalObjectPageOf(p.targetType);
+  if (!page || !RESERVED_CREATE_PAGES.has(page)) return null;
+  return p.targetId && isLikelyUUID(p.targetId)
+    ? { page, id: p.targetId }
+    : null;
+}
+
 /** Where a request opens on its object, or null: its own request page. */
 export function proposalOpenTarget(
   p: ProposalOpenFacts,
@@ -132,7 +159,7 @@ export function proposalOpenTarget(
   });
   if (REMOVALS.has(action)) return null;
   if (action === "create") {
-    const made = madeObject(p);
+    const made = madeObject(p) ?? reservedObject(p);
     return made ? { ...made, change: p.id } : null;
   }
   const page = proposalObjectPageOf(p.targetType);

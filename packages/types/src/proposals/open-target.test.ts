@@ -130,9 +130,76 @@ describe("an approved create opens the live object it made (S6)", () => {
   });
 });
 
+describe("a document create still waiting opens on the id it reserved", () => {
+  const docCreate = {
+    ...base,
+    proposalType: "create",
+    data: { data: { id: DOC }, changeType: "create", targetType: "document" },
+  };
+
+  it("waiting: the document's page, the request named", () => {
+    expect(proposalOpenPath(docCreate)).toBe(
+      `/open/document/${DOC}?change=${ID}`
+    );
+    // Spelled `<kind>.create` or with the plural target kind alike.
+    expect(
+      proposalOpenTarget({
+        ...docCreate,
+        proposalType: "document.create",
+        targetType: "documents",
+      })
+    ).toEqual({ page: "document", id: DOC, change: ID });
+  });
+
+  it("negative control: no reserved id (none, or not an id), the request page", () => {
+    expect(proposalOpenPath({ ...docCreate, targetId: null })).toBeNull();
+    expect(proposalOpenPath({ ...docCreate, targetId: "draft-1" })).toBeNull();
+  });
+
+  it("negative control: refused, or set aside, the request page (no object, nor ever one)", () => {
+    for (const status of ["rejected", "withdrawn", "expired"]) {
+      expect(proposalOpenPath({ ...docCreate, status })).toBeNull();
+    }
+  });
+
+  it("negative control: any other kind's waiting create, the request page", () => {
+    for (const targetType of ["entity", "focus_session", "skill", "rule"]) {
+      expect(
+        proposalOpenPath({
+          ...docCreate,
+          targetType,
+          data: { data: { id: DOC }, changeType: "create", targetType },
+        })
+      ).toBeNull();
+    }
+  });
+
+  it("approved: the document it made, as any create (`landed`), never the reserved id unread", () => {
+    expect(
+      proposalOpenPath({
+        ...docCreate,
+        status: "approved",
+        landed: [{ kind: "document", id: MADE, role: "created" }],
+      })
+    ).toBe(`/open/document/${MADE}?change=${ID}`);
+    // Nothing landed the reader may open: the request page, as before.
+    expect(proposalOpenPath({ ...docCreate, status: "approved" })).toBeNull();
+  });
+
+  it("`?details=1` keeps the full request card", () => {
+    expect(proposalOpenPath(docCreate, { details: true })).toBeNull();
+  });
+
+  it("a capture graph that creates a document stays on the request page", () => {
+    expect(
+      proposalOpenPath({ ...docCreate, proposalType: "import.graph" })
+    ).toBeNull();
+  });
+});
+
 describe("what stays on the request page", () => {
-  it("a create (no object yet) and a delete (the object is going)", () => {
-    for (const changeType of ["create", "delete"]) {
+  it("a delete or a removal (the object is going), a document's or an entity's", () => {
+    for (const changeType of ["delete", "remove", "detach", "unlink"]) {
       expect(
         proposalOpenPath({
           ...base,
@@ -142,7 +209,11 @@ describe("what stays on the request page", () => {
       ).toBeNull();
     }
     expect(
-      proposalOpenPath({ ...base, proposalType: "entity.delete" })
+      proposalOpenPath({
+        ...base,
+        targetType: "entity",
+        proposalType: "entity.delete",
+      })
     ).toBeNull();
   });
 
