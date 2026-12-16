@@ -4,9 +4,10 @@
  * day").
  *
  * Measures: the asks POSED by an agent in the window, from their durable
- *   record (`focus_session.slot_asked.completed`, `logSlotsAsked`: one row
- *   per newly posed ask, re-sending the same ask is not a second one), with
- *   an agent named (`askedByAgentUserId`). A person handing themselves a
+ *   record (`focus_session.slot_asked.completed`: one fact per newly posed
+ *   ask, owed in the write's transaction by `oweSlotsAsked` and appended to
+ *   `events` when `dispatchOwed` delivers it; re-sending the same ask is not
+ *   a second one), with an agent named (`askedByAgentUserId`). A person handing themselves a
  *   card is not an agent's question. Value = per day, one decimal.
  * Population: the whole pod.
  * Window: 7 days. Cadence: daily.

@@ -4385,10 +4385,16 @@ export async function updateFocusSession(
   await dispatchOwed(askedOwed);
 
   // WHAT ASKING COSTS (A5): an agent's write that posed a question hears
-  // the soft caps, its own count included (logged just above).
+  // the soft caps, its own asks included: read AFTER the dispatch above
+  // appended their `events` rows, and counted from `askedOwed` when a
+  // delivery is still owed.
   const askCost =
     agentUserId && newlyAskedSlots(outputsBefore, outputsAfter).length > 0
-      ? await readAskCost({ agentUserId, outputs: outputsAfter })
+      ? await readAskCost({
+          agentUserId,
+          outputs: outputsAfter,
+          owedAskIds: askedOwed.map((o) => o.id),
+        })
       : null;
   const costLine = askCost ? askCostWarning(askCost) : null;
   if (costLine && mutatesOutputs) warnings.push(costLine);
