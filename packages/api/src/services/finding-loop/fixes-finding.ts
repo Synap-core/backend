@@ -62,7 +62,6 @@ import {
 
 const logger = createLogger({ module: "finding-loop/fixes-finding" });
 
-
 export type FixesFindingResult =
   /** Moved to the policy's `to` status. */
   | "fixed"

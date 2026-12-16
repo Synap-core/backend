@@ -73,9 +73,8 @@ export const FINDING_LOOP_POLICY: Readonly<
 };
 
 /** The kinds a `Fixes-finding:` line may name. */
-export const FIXES_LINE_KINDS: readonly string[] = Object.keys(
-  FINDING_LOOP_POLICY
-);
+export const FIXES_LINE_KINDS: readonly string[] =
+  Object.keys(FINDING_LOOP_POLICY);
 
 /** The near-twin policy of a kind, or null when it has none. */
 export function nearTwinPolicyFor(

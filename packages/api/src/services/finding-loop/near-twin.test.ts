@@ -219,9 +219,9 @@ describe("refusingTwins", () => {
 
 describe("nearTwinText / nearTwinBody", () => {
   it("reads the description first, then summary, description, evidence properties", () => {
-    expect(nearTwinBody({ description: " d ", properties: { summary: "s" } })).toBe(
-      "d"
-    );
+    expect(
+      nearTwinBody({ description: " d ", properties: { summary: "s" } })
+    ).toBe("d");
     expect(nearTwinBody({ properties: { summary: "s", evidence: "e" } })).toBe(
       "s"
     );

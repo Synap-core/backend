@@ -38,7 +38,11 @@ describe("fixesFindingNoticeLine", () => {
         evidenceAppended: false,
       },
       { named: "bbbbbb22", result: "not_found" },
-      { named: "abcdef", result: "ambiguous", reason: "abcdef matches 2 findings: name more of the id." },
+      {
+        named: "abcdef",
+        result: "ambiguous",
+        reason: "abcdef matches 2 findings: name more of the id.",
+      },
     ]);
     expect(line).toBe(
       'Synap-core/backend#2001 Fixes-finding: c79d7be2 "A finding stays open" moved from open to fixed; ' +

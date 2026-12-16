@@ -427,7 +427,11 @@ describe("findDuplicateCandidates — near-twin leg (founder decision a74280cf)"
       status: "checked",
       twins: [twin("fixed-1", "done", 0.95), twin("open-2", "open", 0.72)],
     });
-    expect(check).toEqual({ status: "clear", subject: "entity", candidates: [] });
+    expect(check).toEqual({
+      status: "clear",
+      subject: "entity",
+      candidates: [],
+    });
   });
 
   it("a near-twin read that could not look is unchecked, never clear", async () => {

@@ -48,10 +48,7 @@ export type DuplicateSubjectType = "entity" | "playbook" | "project" | "kind";
  *                      `services/finding-loop/policy.ts`).
  */
 export type DuplicateMatchReason =
-  | "same_identity"
-  | "same_name"
-  | "similar_name"
-  | "similar_claim";
+  "same_identity" | "same_name" | "similar_name" | "similar_claim";
 
 export interface DuplicateCandidate {
   /** A live record, or a pending proposal that would create one. */
@@ -127,8 +124,7 @@ function readCandidate(value: unknown): DuplicateCandidate | null {
     ...(typeof row.forRef === "string" ? { forRef: row.forRef } : {}),
     ...(typeof row.forTitle === "string" ? { forTitle: row.forTitle } : {}),
     ...(row.sample === true ? { sample: true as const } : {}),
-    ...(typeof row.similarity === "number" &&
-    Number.isFinite(row.similarity)
+    ...(typeof row.similarity === "number" && Number.isFinite(row.similarity)
       ? { similarity: row.similarity }
       : {}),
   };

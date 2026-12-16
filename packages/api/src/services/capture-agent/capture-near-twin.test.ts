@@ -59,8 +59,7 @@ describe("nearTwinRefusal", () => {
       ).evidenceAdded
     ).toBe("the body");
     expect(
-      nearTwinRefusal({ ref: "f3", profileSlug: "finding" }, TWIN)
-        .evidenceAdded
+      nearTwinRefusal({ ref: "f3", profileSlug: "finding" }, TWIN).evidenceAdded
     ).toBeNull();
   });
 });
@@ -97,9 +96,7 @@ describe("nearTwinEvidenceOps", () => {
 
   it("files nothing when the item adds nothing, the twin has it, or the cap would pass", () => {
     expect(nearTwinEvidenceOps([refusal(null)])).toEqual([]);
-    expect(nearTwinEvidenceOps([refusal("8 findings still open")])).toEqual(
-      []
-    );
+    expect(nearTwinEvidenceOps([refusal("8 findings still open")])).toEqual([]);
     expect(
       nearTwinEvidenceOps([
         refusal("x".repeat(20), "y".repeat(EVIDENCE_MAX_CHARS - 10)),

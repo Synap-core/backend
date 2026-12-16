@@ -184,7 +184,9 @@ describe("applyFixesFinding", () => {
     ]);
     const line = fixesFindingEvidenceLine(merged(""), "2026-12-15");
     expect((await row(a)).properties.evidence).toBe(line);
-    expect((await row(b)).properties.evidence).toBe(`seen in session 1\n${line}`);
+    expect((await row(b)).properties.evidence).toBe(
+      `seen in session 1\n${line}`
+    );
     expect((await row(b)).status).toBe("fixed");
   });
 
