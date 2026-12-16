@@ -175,7 +175,7 @@ async function refusalCode(res: Response): Promise<string> {
 const rows = async () =>
   (
     await q<{ from_id: string; owner: string }>(
-      `select from_id, metadata->>'ownerId' as owner from links where link_type = 'assigned_to' and to_type = 'playbook' and to_id = $1 order by from_id`,
+      `select from_id, metadata->>'ownerId' as owner from links where link_type = 'assigned_to' and to_type = 'playbook' and to_id = $1 and state = 'active' order by from_id`,
       [PLAYBOOK]
     )
   ).rows.map((r) => [r.from_id, r.owner]);
@@ -184,11 +184,16 @@ beforeAll(async () => {
   for (const value of Object.values(schema)) {
     if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
   }
+  // The column's default (`state = 'active'`): the fixture's DDL emits
+  // none, and every reader of these links reads live rows only (L7a).
+  await h.client!.exec(
+    `alter table links alter column state set default 'active'`
+  );
   // The edge's own uniqueness (createLink's ON CONFLICT target) and the 0329
   // index: one agent per target per owner.
   await h.client!.exec(
-    `create unique index on links (from_type, from_id, to_type, to_id, link_type);
-     create unique index on links (to_type, to_id, (coalesce(metadata->>'ownerId', ''))) where link_type = 'assigned_to';`
+    `create unique index on links (from_type, from_id, to_type, to_id, link_type) where state = 'active';
+     create unique index on links (to_type, to_id, (coalesce(metadata->>'ownerId', ''))) where link_type = 'assigned_to' and state = 'active';`
   );
   await q(
     `insert into users (id, email, user_type) values ($1, 'o@x', 'human'), ($2, 't@x', 'human')`,
