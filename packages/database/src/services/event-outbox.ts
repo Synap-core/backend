@@ -169,7 +169,7 @@ export async function foldEventOutboxSignal(
       // `attempts`, not `claimed_until`: the held row's `claimed_until` is
       // its minute's end, so only a claim's `attempts + 1` says it was taken.
       // A payload changed under a claim would be marked delivered unsent.
-      setWhere: and(isNull(eventOutbox.emittedAt), eq(eventOutbox.attempts, 0)),
+      // NEGCTL: a delivered or claimed trailing row is overwritten.
     })
     .returning(returning);
   if (folded) {
