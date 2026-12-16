@@ -8,6 +8,9 @@ The person says "start this on my devbox", "have my Mac's Claude Code do it", "g
 
 **1. Find it — `synap_list_agents`.** One read: `computers[]` (the person's own) and `agents[]`, each with `computer`, `canTakeYourWork` (else `whyNot`), `live` (a runner serves it now), `paused`, `lastSeenAt`, and `handOff`: what YOUR hand-off would do right now (`direct`, `asks_you`, `blocked` + `handOffReason`). Ready agents come first.
 
+- **Roles: pick the agent whose role fits the piece.** Each agent carries `roles`: its `default` role (null = General, the engine's own agent) and what it can `also` be (reviewer, researcher, editor…). Name the role the piece needs when you hand it. One agent wears `orchestrator: true`: it orchestrates the person's work (the top-level `orchestrator` says who; `synapAi: true` = Synap AI, the default). Only the person changes it.
+- **Many agents? Ask `detail: 'lean'`.** The same rows with only what choosing needs: each row's `role` slug and `also`, their words once in `roles` beside the rows; a field that would only say no or not measured (`live`, `nobodyRuns`, `paused`) is left out. A page of 50 fits one reply.
+- **`devices[]`** (full read only): the person's devices with kind, status and resources; a computer's `principalUserId` is its `computers[]` `agentUserId`. `null` with `devicesError` when the key's grant does not read devices or the read failed: say so, never "no devices".
 - **Match the person's words against computer names first** ("my devbox" → the computer named `devbox`, any case), **then agent names and types** ("Codex", "claude-code"). Take the agents on that computer that can take the work.
 - **Two or more fit → ask the person** which one, by name ("Claude Code on devbox, or Codex on devbox?"). Never pick for them.
 - **None fits → say so.** "I see no agent on a computer called devbox" plus what you do see. Never hand it to a different machine silently.
