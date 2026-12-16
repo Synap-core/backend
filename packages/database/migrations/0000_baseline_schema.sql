@@ -6245,7 +6245,8 @@ END $$;
 -- stamped by the wait at most once a minute; never on focus_sessions (0277's
 -- trigger would wake the waiter). Mirrors 0342_session_runners.sql + 0373 (process)
 -- + 0384 (state) + 0389 (model, provider) + 0497 (exit code, verdict, launcher)
--- + 0510 (run fence: epoch, fenced at / by) + 0538 (who fenced it).
+-- + 0510 (run fence: epoch, fenced at / by) + 0537 (verdict reason)
+-- + 0538 (who fenced it).
 CREATE TABLE IF NOT EXISTS "session_runners" (
   "session_id"      uuid        NOT NULL REFERENCES "focus_sessions"("id") ON DELETE CASCADE,
   "client_key"      text        NOT NULL,
@@ -6266,6 +6267,7 @@ CREATE TABLE IF NOT EXISTS "session_runners" (
   "provider"           text,
   "exit_code"          text,
   "verdict"            text,
+  "verdict_reason"     text,
   "launched_by"        text,
   "run_epoch"          integer,
   "fenced_at"          timestamptz,

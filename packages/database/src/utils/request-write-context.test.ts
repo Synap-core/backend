@@ -26,6 +26,8 @@ import {
   getRequestProcess,
   parseRunnerState,
   parseRunReport,
+  parseRunReason,
+  RUN_REASON_MAX,
   runWithRunReport,
   getRequestRunReport,
   getRequestRunnerState,
@@ -454,6 +456,45 @@ describe("the run report (0497)", () => {
         })
       )
     ).toBeUndefined();
+  });
+
+  it("the reason (0537) rides with the verdict: decoded, one line, capped; never without a verdict", () => {
+    const why =
+      "un environnement inscriptible est nécessaire pour créer le pack Musique.";
+    // What the CLI sends: percent-encoded UTF-8 (a header must be a ByteString).
+    expect(
+      parseRunReport(
+        from({
+          "x-synap-run-verdict": "blocked",
+          "x-synap-run-reason": encodeURIComponent(why),
+        })
+      )
+    ).toEqual({ verdict: "blocked", reason: why });
+    // No verdict: the reason is not kept, and alone it says nothing.
+    expect(
+      parseRunReport(from({ "x-synap-run-reason": encodeURIComponent(why) }))
+    ).toBeUndefined();
+    // A reason that does not decode is dropped; the verdict stands.
+    expect(
+      parseRunReport(
+        from({ "x-synap-run-verdict": "failed", "x-synap-run-reason": "100%" })
+      )
+    ).toEqual({ verdict: "failed" });
+  });
+
+  it("parseRunReason: control characters become one space, cut to RUN_REASON_MAX whole characters", () => {
+    expect(parseRunReason(encodeURIComponent("a\u0000b\n\tc\u2028d  e"))).toBe(
+      "a b c d e"
+    );
+    expect(parseRunReason(encodeURIComponent("é".repeat(400)))).toBe(
+      "é".repeat(RUN_REASON_MAX)
+    );
+    const emoji = parseRunReason(encodeURIComponent("😀".repeat(400)))!;
+    expect(Array.from(emoji)).toHaveLength(RUN_REASON_MAX);
+    expect(emoji).not.toMatch(/[\uD800-\uDBFF]$/);
+    expect(parseRunReason(encodeURIComponent(" \n "))).toBeUndefined();
+    expect(parseRunReason("%E9")).toBeUndefined();
+    expect(parseRunReason(undefined)).toBeUndefined();
   });
 
   it("rides the request: read inside, gone outside", () => {

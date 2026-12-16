@@ -877,6 +877,8 @@ export function reportedModelColumns(own: {
 //   X-Synap-Running      the worker's poll: every live run's X-Synap-Process
 //   X-Synap-Run-Exit     the run's exit code, or its signal name (with `ended`)
 //   X-Synap-Run-Verdict  done | blocked | failed (with `ended`)
+//   X-Synap-Run-Reason   why, with the verdict: percent-encoded UTF-8, one
+//                        line, at most 300 characters once decoded (0537)
 //   X-Synap-Runner       `<program>/<version>`: which program launched it
 //   X-Synap-Runner-Mode  `once`: a one-shot worker, which never stamps the
 //                        agent's served time
@@ -885,6 +887,7 @@ export const SESSION_HEADER = "x-synap-session";
 export const RUNNING_HEADER = "x-synap-running";
 export const RUN_EXIT_HEADER = "x-synap-run-exit";
 export const RUN_VERDICT_HEADER = "x-synap-run-verdict";
+export const RUN_REASON_HEADER = "x-synap-run-reason";
 export const RUNNER_PROGRAM_HEADER = "x-synap-runner";
 export const RUNNER_MODE_HEADER = "x-synap-runner-mode";
 
@@ -898,6 +901,32 @@ const LAUNCHER_OF: Readonly<Record<string, RunLauncher>> = {
   "synap-bridge": "bridge",
 };
 
+/** The longest run reason kept, in characters (the CLI sends at most this). */
+export const RUN_REASON_MAX = 300;
+
+/**
+ * A run's reason as the pod keeps it: the header value percent-decoded (UTF-8),
+ * control characters and runs of whitespace made one space, cut to
+ * {@link RUN_REASON_MAX} characters (whole code points). `undefined` for an
+ * empty value or one that does not decode (a lone `%`, bytes that are not UTF-8).
+ */
+export function parseRunReason(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    return undefined;
+  }
+  const line = decoded
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\x00-\x1F\x7F-\x9F\u2028\u2029]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const cut = Array.from(line).slice(0, RUN_REASON_MAX).join("").trim();
+  return cut || undefined;
+}
+
 /** An exit code (`0`, `137`, `-1`) or a signal name (`SIGTERM`). */
 const EXIT_RE = /^(?:-?\d{1,5}|SIG[A-Z0-9]{2,12})$/;
 
@@ -910,6 +939,8 @@ export interface RunReport {
   exitCode?: string;
   /** The run's verdict (`X-Synap-Run-Verdict`). */
   verdict?: RunVerdict;
+  /** Why, with the verdict (`X-Synap-Run-Reason`, 0537): kept only with a verdict. */
+  reason?: string;
   /** The program that launched it (`X-Synap-Runner`). */
   launchedBy?: RunLauncher;
   /** A one-shot worker (`X-Synap-Runner-Mode: once`). */
@@ -942,6 +973,7 @@ export function parseRunReport(
   const verdict = RUN_VERDICTS.find(
     (v) => v === clean(RUN_VERDICT_HEADER).toLowerCase()
   );
+  const reason = verdict ? parseRunReason(clean(RUN_REASON_HEADER)) : undefined;
   const program = clean(RUNNER_PROGRAM_HEADER).split("/")[0] ?? "";
   const launchedBy = Object.hasOwn(LAUNCHER_OF, program)
     ? LAUNCHER_OF[program]
@@ -952,6 +984,7 @@ export function parseRunReport(
     ...(running.length > 0 ? { running } : {}),
     ...(EXIT_RE.test(exit) ? { exitCode: exit } : {}),
     ...(verdict ? { verdict } : {}),
+    ...(reason ? { reason } : {}),
     ...(launchedBy ? { launchedBy } : {}),
     ...(once ? { once: true } : {}),
   };
