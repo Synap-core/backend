@@ -39954,101 +39954,272 @@
         ],
         "responses": {
           "200": {
-            "description": "The roster",
+            "description": "The roster: lean (default), or full with `detail=full`",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "agents": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "agentUserId": { "type": "string" },
-                          "name": { "type": ["string", "null"] },
-                          "agentType": { "type": ["string", "null"] },
-                          "computer": { "type": ["string", "null"] },
-                          "role": {
-                            "type": ["string", "null"],
-                            "description": "Its default role's slug; null = General."
-                          },
-                          "also": {
-                            "type": "array",
-                            "items": { "type": "string" },
-                            "description": "Only when it can also be other roles: their slugs."
-                          },
-                          "live": {
-                            "type": "boolean",
-                            "enum": [true],
-                            "description": "Only when a runner serves it now."
-                          },
-                          "nobodyRuns": {
-                            "type": "boolean",
-                            "description": "Only when measured: true = nothing on its computer runs it now."
-                          },
-                          "wake": {
-                            "type": "string",
-                            "enum": ["awake", "can_wake", "cant_wake"]
-                          },
-                          "wakeWhy": { "type": "string" },
-                          "canTakeYourWork": { "type": "boolean" },
-                          "whyNot": { "type": "string" },
-                          "handOff": {
-                            "type": "string",
-                            "enum": ["direct", "asks_you", "blocked"]
-                          },
-                          "handOffReason": { "type": "string" },
-                          "paused": { "type": "boolean", "enum": [true] },
-                          "orchestrator": { "type": "boolean", "enum": [true] }
-                        },
-                        "required": [
-                          "agentUserId",
-                          "name",
-                          "agentType",
-                          "computer",
-                          "role",
-                          "wake",
-                          "canTakeYourWork",
-                          "handOff"
-                        ]
-                      }
-                    },
-                    "computers": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "agentUserId": { "type": ["string", "null"] },
-                          "name": { "type": "string" },
-                          "agents": { "type": "number" }
-                        },
-                        "required": ["agentUserId", "name", "agents"]
-                      }
-                    },
-                    "roles": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "slug": { "type": "string" },
-                          "label": { "type": "string" },
-                          "sentence": { "type": ["string", "null"] }
-                        },
-                        "required": ["slug", "label", "sentence"]
-                      }
-                    },
-                    "orchestrator": {
+                  "anyOf": [
+                    {
                       "type": "object",
                       "properties": {
-                        "agentUserId": { "type": ["string", "null"] },
-                        "synapAi": { "type": "boolean" }
+                        "agents": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "agentUserId": { "type": "string" },
+                              "name": { "type": ["string", "null"] },
+                              "agentType": { "type": ["string", "null"] },
+                              "computer": { "type": ["string", "null"] },
+                              "role": {
+                                "type": ["string", "null"],
+                                "description": "Its default role's slug; null = General."
+                              },
+                              "also": {
+                                "type": "array",
+                                "items": { "type": "string" },
+                                "description": "Only when it can also be other roles: their slugs."
+                              },
+                              "live": {
+                                "type": "boolean",
+                                "enum": [true],
+                                "description": "Only when a runner serves it now."
+                              },
+                              "nobodyRuns": {
+                                "type": "boolean",
+                                "description": "Only when measured: true = nothing on its computer runs it now."
+                              },
+                              "wake": {
+                                "type": "string",
+                                "enum": ["awake", "can_wake", "cant_wake"]
+                              },
+                              "wakeWhy": { "type": "string" },
+                              "canTakeYourWork": { "type": "boolean" },
+                              "whyNot": { "type": "string" },
+                              "handOff": {
+                                "type": "string",
+                                "enum": ["direct", "asks_you", "blocked"]
+                              },
+                              "handOffReason": { "type": "string" },
+                              "paused": { "type": "boolean", "enum": [true] },
+                              "orchestrator": {
+                                "type": "boolean",
+                                "enum": [true]
+                              }
+                            },
+                            "required": [
+                              "agentUserId",
+                              "name",
+                              "agentType",
+                              "computer",
+                              "role",
+                              "wake",
+                              "canTakeYourWork",
+                              "handOff"
+                            ]
+                          }
+                        },
+                        "computers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "agentUserId": { "type": ["string", "null"] },
+                              "name": { "type": "string" },
+                              "agents": { "type": "number" }
+                            },
+                            "required": ["agentUserId", "name", "agents"]
+                          }
+                        },
+                        "roles": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "slug": { "type": "string" },
+                              "label": { "type": "string" },
+                              "sentence": { "type": ["string", "null"] }
+                            },
+                            "required": ["slug", "label", "sentence"]
+                          }
+                        },
+                        "orchestrator": {
+                          "type": "object",
+                          "properties": {
+                            "agentUserId": { "type": ["string", "null"] },
+                            "synapAi": { "type": "boolean" }
+                          },
+                          "required": ["agentUserId", "synapAi"],
+                          "description": "Who orchestrates the person's work: the agent they named, or Synap AI (`synapAi: true`)."
+                        }
                       },
-                      "required": ["agentUserId", "synapAi"],
-                      "description": "Who orchestrates the person's work: the agent they named, or Synap AI (`synapAi: true`)."
+                      "required": [
+                        "agents",
+                        "computers",
+                        "roles",
+                        "orchestrator"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "agents": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "agentUserId": { "type": "string" },
+                              "name": { "type": ["string", "null"] },
+                              "agentType": { "type": ["string", "null"] },
+                              "duty": {
+                                "type": ["object", "null"],
+                                "properties": {
+                                  "slug": { "type": "string" },
+                                  "label": { "type": "string" },
+                                  "sentence": { "type": ["string", "null"] }
+                                },
+                                "required": ["slug", "label", "sentence"],
+                                "description": "The old field: `roles.default` carries the same."
+                              },
+                              "roles": {
+                                "type": "object",
+                                "properties": {
+                                  "default": {
+                                    "type": ["object", "null"],
+                                    "properties": {
+                                      "slug": { "type": "string" },
+                                      "label": { "type": "string" },
+                                      "sentence": { "type": ["string", "null"] }
+                                    },
+                                    "required": ["slug", "label", "sentence"]
+                                  },
+                                  "also": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "slug": { "type": "string" },
+                                        "label": { "type": "string" },
+                                        "sentence": {
+                                          "type": ["string", "null"]
+                                        }
+                                      },
+                                      "required": ["slug", "label", "sentence"]
+                                    }
+                                  }
+                                },
+                                "required": ["default", "also"]
+                              },
+                              "orchestrator": { "type": "boolean" },
+                              "computer": {
+                                "type": ["object", "null"],
+                                "properties": {
+                                  "agentUserId": { "type": ["string", "null"] },
+                                  "name": { "type": "string" },
+                                  "belongsTo": { "type": ["string", "null"] }
+                                },
+                                "required": ["agentUserId", "name", "belongsTo"]
+                              },
+                              "lastSeenOn": { "type": ["string", "null"] },
+                              "reach": { "type": "string" },
+                              "canTakeYourWork": { "type": "boolean" },
+                              "whyNot": { "type": ["string", "null"] },
+                              "live": { "type": "boolean" },
+                              "paused": { "type": "boolean" },
+                              "lastSeenAt": { "type": ["string", "null"] },
+                              "servedAt": { "type": ["string", "null"] },
+                              "nobodyRuns": {
+                                "type": ["boolean", "null"],
+                                "description": "true = nothing runs it now; null = not measured."
+                              },
+                              "open": {
+                                "type": ["object", "null"],
+                                "additionalProperties": {}
+                              },
+                              "template": {
+                                "type": ["object", "null"],
+                                "additionalProperties": {}
+                              },
+                              "wake": {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["awake", "can_wake", "cant_wake"]
+                                  },
+                                  "how": { "type": ["string", "null"] },
+                                  "why": { "type": ["string", "null"] }
+                                },
+                                "required": ["state", "how", "why"]
+                              },
+                              "allowedWork": {
+                                "type": "array",
+                                "items": { "type": "string" }
+                              },
+                              "handOff": {
+                                "type": "string",
+                                "enum": ["direct", "asks_you", "blocked"]
+                              },
+                              "handOffReason": { "type": ["string", "null"] }
+                            },
+                            "required": [
+                              "agentUserId",
+                              "name",
+                              "agentType",
+                              "duty",
+                              "roles",
+                              "orchestrator",
+                              "computer",
+                              "lastSeenOn",
+                              "reach",
+                              "canTakeYourWork",
+                              "whyNot",
+                              "live",
+                              "paused",
+                              "lastSeenAt",
+                              "servedAt",
+                              "nobodyRuns",
+                              "open",
+                              "template",
+                              "wake",
+                              "allowedWork",
+                              "handOff",
+                              "handOffReason"
+                            ],
+                            "additionalProperties": {}
+                          }
+                        },
+                        "computers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "agentUserId": { "type": ["string", "null"] },
+                              "name": { "type": "string" },
+                              "belongsTo": { "type": ["string", "null"] },
+                              "agents": { "type": "number" }
+                            },
+                            "required": [
+                              "agentUserId",
+                              "name",
+                              "belongsTo",
+                              "agents"
+                            ]
+                          }
+                        },
+                        "orchestrator": {
+                          "type": "object",
+                          "properties": {
+                            "agentUserId": { "type": ["string", "null"] },
+                            "synapAi": { "type": "boolean" }
+                          },
+                          "required": ["agentUserId", "synapAi"],
+                          "description": "Who orchestrates the person's work: the agent they named, or Synap AI (`synapAi: true`)."
+                        }
+                      },
+                      "required": ["agents", "computers", "orchestrator"]
                     }
-                  },
-                  "required": ["agents", "computers", "roles", "orchestrator"]
+                  ]
                 }
               }
             }

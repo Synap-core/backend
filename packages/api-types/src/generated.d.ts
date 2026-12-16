@@ -34174,6 +34174,9 @@ export interface HandoffAgent {
 	 * can hand work "to my reviewer" without guessing from names. `null` =
 	 * General, the engine's own agent. A value the catalog no longer lists
 	 * shows its slug, never null.
+	 *
+	 * The OLD field: `roles.default` carries the same thing. Kept for the
+	 * readers that already read `duty`; a new reader reads `roles`.
 	 */
 	duty: {
 		label: string;
@@ -34186,7 +34189,7 @@ export interface HandoffAgent {
 	 */
 	roles: HandoffRoles;
 	/**
-	 * The person's designated orchestrator (`user_preferences`, 0529): the
+	 * The person's designated orchestrator (`user_preferences`, 0534): the
 	 * agent they named, else their Synap AI. At most one row is `true`.
 	 */
 	orchestrator: boolean;
