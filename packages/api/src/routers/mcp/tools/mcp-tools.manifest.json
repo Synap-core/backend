@@ -7984,7 +7984,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Change which Spaces see a kind (profile) and where its NEW records live. scope \"shared\" (+ allowedWorkspaceIds) makes the kind resolve in those spaces; \"workspace\" pins it to its home and revokes grants. entityScope \"pod\" makes NEW records pod-wide (existing records keep their space). Use it when another space needs a kind — never define a twin kind. Always a proposal for an agent; the kind's owner (or a pod admin for a system kind) approves. To add one space to an already-shared kind, use synap_grant_profile_access.",
+      "description": "Change which Spaces see a kind (profile) and where its NEW records live. scope \"shared\" (+ allowedWorkspaceIds) makes the kind resolve in those spaces; \"workspace\" pins it to its home and revokes grants. entityScope \"pod\" makes NEW records pod-wide (existing records keep their space). Use it when another space needs a kind — never define a twin kind. Always a proposal for an agent; its owner approves. To add one space to an already-shared kind, use synap_grant_profile_access.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -8008,6 +8008,14 @@
             "description": "Whether NEW records of this kind are pod-wide or stay in one space.",
             "type": "string",
             "enum": ["pod", "workspace"]
+          },
+          "aiPosture": {
+            "description": "{nearTwin: {refuseAt, adviseAt, …} | null}: AI twins.",
+            "type": "object",
+            "properties": {
+              "nearTwin": {}
+            },
+            "required": ["nearTwin"]
           },
           "workspaceId": {
             "description": "Acting workspace UUID; omit to use the kind's home workspace.",

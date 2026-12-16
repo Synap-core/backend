@@ -72,7 +72,7 @@ describe("nearTwinEvidenceOps", () => {
   const refusal = (
     added: string | null,
     before: string | null = TWIN.appendValue,
-    appendTo: typeof APPEND_TO | undefined = APPEND_TO
+    appendTo: typeof APPEND_TO | null = APPEND_TO
   ) => ({
     forRef: "f",
     forTitle: null,
@@ -116,7 +116,7 @@ describe("nearTwinEvidenceOps", () => {
   });
 
   it("files nothing without appendTo, when the item adds nothing, the twin has it, or the cap would pass", () => {
-    expect(nearTwinEvidenceOps([refusal("new", "old", undefined)])).toEqual([]);
+    expect(nearTwinEvidenceOps([refusal("new", "old", null)])).toEqual([]);
     expect(nearTwinEvidenceOps([refusal(null)])).toEqual([]);
     expect(nearTwinEvidenceOps([refusal("8 findings still open")])).toEqual([]);
     expect(

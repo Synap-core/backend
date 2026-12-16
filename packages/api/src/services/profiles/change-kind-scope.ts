@@ -147,10 +147,11 @@ export async function changeKindScope(
   );
   const currentPosture =
     (existing as { aiPosture?: AiPosture | null }).aiPosture ?? null;
+  // Compared key-order blind: a jsonb column hands keys back reordered.
   const postureChanges =
     nearTwin !== undefined &&
-    JSON.stringify(currentPosture?.nearTwin ?? null) !==
-      JSON.stringify(nearTwin);
+    canonicalJson(currentPosture?.nearTwin ?? null) !==
+      canonicalJson(nearTwin);
   if (
     !scopeChanges &&
     !entityScopeChanges &&
@@ -224,7 +225,10 @@ export async function changeKindScope(
       proposalType: perm.proposalType,
       message: proposedMessageFor(
         perm.proposalType,
-        postureChanges && !scopeChanges && !entityScopeChanges && grants.length === 0
+        postureChanges &&
+          !scopeChanges &&
+          !entityScopeChanges &&
+          grants.length === 0
           ? "Changing how AI treats this kind requires approval."
           : "Changing which spaces see this kind requires approval."
       ),
@@ -271,7 +275,10 @@ function readNearTwinInput(
 ): NearTwinPosture | null | undefined {
   if (aiPosture === undefined) return undefined;
   const keys = Object.keys(aiPosture ?? {});
-  if (keys.some((k) => k !== "nearTwin") || !("nearTwin" in (aiPosture ?? {}))) {
+  if (
+    keys.some((k) => k !== "nearTwin") ||
+    !("nearTwin" in (aiPosture ?? {}))
+  ) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message:
@@ -287,4 +294,17 @@ function readNearTwinInput(
     });
   }
   return aiPosture.nearTwin;
+}
+
+/** JSON with object keys sorted at every level: equal values, equal strings. */
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.entries(v as Record<string, unknown>).sort(([a], [b]) =>
+            a < b ? -1 : a > b ? 1 : 0
+          )
+        )
+      : v
+  );
 }

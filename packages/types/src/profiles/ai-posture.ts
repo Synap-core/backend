@@ -75,14 +75,18 @@ export function readNearTwinPosture(
   if (!n || typeof n !== "object") return null;
   if (!isScore(n.refuseAt) || !isScore(n.adviseAt)) return null;
   if (n.adviseAt > n.refuseAt) return null;
-  const logFrom = isScore(n.logFrom) ? Math.min(n.logFrom, n.adviseAt) : n.adviseAt;
+  const logFrom = isScore(n.logFrom)
+    ? Math.min(n.logFrom, n.adviseAt)
+    : n.adviseAt;
   const categories =
     Array.isArray(n.refuseOntoCategories) &&
     n.refuseOntoCategories.every((c) => typeof c === "string")
       ? n.refuseOntoCategories
       : ["open", "active"];
   const bodyChars =
-    typeof n.bodyChars === "number" && Number.isInteger(n.bodyChars) && n.bodyChars >= 0
+    typeof n.bodyChars === "number" &&
+    Number.isInteger(n.bodyChars) &&
+    n.bodyChars >= 0
       ? n.bodyChars
       : 500;
   const appendTo =

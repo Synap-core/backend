@@ -552,8 +552,7 @@ export function registerProfileExecutors(): void {
           )
         : undefined;
       const posture = inner.aiPosture as
-        | { nearTwin?: NearTwinPosture | null }
-        | undefined;
+        { nearTwin?: NearTwinPosture | null } | undefined;
       const nearTwin =
         posture && typeof posture === "object" && "nearTwin" in posture
           ? (posture.nearTwin ?? null)

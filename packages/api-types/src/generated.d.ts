@@ -5045,6 +5045,49 @@ export interface AiPosture {
 	openAfterCreate?: boolean;
 	attachOutputs?: boolean;
 	directives?: string[];
+	/**
+	 * An AI's new record that says what an existing one of this kind already
+	 * says, in other words, is a near-twin (founder decision a74280cf, "refuse
+	 * twins"). Absent: the kind has no near-twin check. Read through
+	 * {@link readNearTwinPosture}; the duplicate door
+	 * (`services/duplicates/near-twin.ts`) acts on it.
+	 */
+	nearTwin?: NearTwinPosture;
+}
+/**
+ * How a kind treats a near-twin. Similarity is the cosine (0-1) of the new
+ * record's text (title + the start of its body) to an existing record's
+ * stored embedding.
+ */
+export interface NearTwinPosture {
+	/**
+	 * At or above: a TWIN. An agent's capture onto one in `refuseOntoCategories`
+	 * is linked onto it, not filed. (Findings, calibrated 15 Dec 2026 on 162
+	 * confirmed twin pairs and 155 distinct pairs: 0.75 caught 71% of twins,
+	 * no false positive.)
+	 */
+	refuseAt: number;
+	/** At or above (under `refuseAt`): POSSIBLY the same. Said, never refused. */
+	adviseAt: number;
+	/** Scores from here up are logged for recalibration. Default `adviseAt`. */
+	logFrom?: number;
+	/**
+	 * Lifecycle categories of the existing record a twin is refused onto.
+	 * Default open and active: a twin of a done or lost record is advice (a
+	 * possible regression).
+	 */
+	refuseOntoCategories?: string[];
+	/** Characters of the body that join the title in the compared text. Default 500. */
+	bodyChars?: number;
+	/**
+	 * The property the refused record's evidence is appended to on the twin,
+	 * and the most characters it may hold. Absent: nothing is appended (the
+	 * caller is told to add it by hand).
+	 */
+	appendTo?: {
+		maxChars: number;
+		property: string;
+	};
 }
 /**
  * A VISUAL IDENTITY — a colour slot and a mark, the project model, shared.
@@ -12860,8 +12903,8 @@ export type DuplicateSubjectType = "entity" | "kind" | "playbook" | "project";
  *  - `similar_name`  — near-identical name tokens (projects only, today);
  *  - `similar_claim` — the same claim in other words: the item's text is
  *                      close to the record's stored embedding (kinds with a
- *                      near-twin policy only, today `finding`; api
- *                      `services/finding-loop/policy.ts`).
+ *                      near-twin posture only: `aiPosture.nearTwin`, api
+ *                      `services/duplicates/near-twin.ts`).
  */
 export type DuplicateMatchReason = "same_identity" | "same_name" | "similar_claim" | "similar_name";
 export interface DuplicateCandidate {
@@ -66801,6 +66844,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					attachOutputs?: boolean | undefined;
 					directives?: string[] | undefined;
 					explainWhy?: boolean | undefined;
+					nearTwin?: {
+						adviseAt: number;
+						appendTo?: {
+							maxChars: number;
+							property: string;
+						} | undefined;
+						bodyChars?: number | undefined;
+						logFrom?: number | undefined;
+						refuseAt: number;
+						refuseOntoCategories?: string[] | undefined;
+					} | undefined;
 					openAfterCreate?: boolean | undefined;
 				} | null | undefined;
 				allowedWorkspaceIds?: string[] | undefined;
