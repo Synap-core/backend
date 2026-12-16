@@ -269,7 +269,7 @@ export async function oweEvents(
       fact.delivery === "signal"
         ? {
             subjectKey: `signal:${fact.subjectType}:${fact.subjectId}`,
-            dedupeKey: `signal:${type}:${fact.subjectId}${fact.signalPart ? `:${fact.signalPart}` : ""}:${signalMinute(createdAt).minute}`,
+            dedupeKey: `signal:${type}:${fact.subjectId}:${signalMinute(createdAt).minute}`,
           }
         : null;
     if (!isCataloguedFactType(type) && !warnedUncatalogued.has(type)) {
