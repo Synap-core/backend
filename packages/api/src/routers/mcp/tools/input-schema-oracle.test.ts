@@ -86,7 +86,12 @@ const ALIAS_INTENT_MAX =
 const RESOLVES_WHEN =
   "a question's resolvesWhen (A7 PR2): the event that closes it on its own, after the manifest was frozen";
 
+const HAND_ROLE =
+  "the role travels with the hand-off (orchestration, founder 15 Dec 2026, backend#1987): a hand-off names the role the agent wears, after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
+  "synap_start_session.properties.role": HAND_ROLE,
+  "synap_update_session.properties.role": HAND_ROLE,
   "synap_ask_person.properties.resolvesWhen": RESOLVES_WHEN,
   "synap_post_message.properties.resolvesWhen": RESOLVES_WHEN,
   ...Object.fromEntries(
