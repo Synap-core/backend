@@ -766,7 +766,7 @@ export const inviteProcedures = {
     return db.query.invites.findMany({
       where: and(
         eq(invites.email, me.email.toLowerCase()),
-        ne(invites.type, "project")
+        ne(invites.type, "__negctl__" as never)
       ),
       // The recipient's own links (the apps accept by token); never a digest.
       columns: { tokenDigest: false },

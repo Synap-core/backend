@@ -83,7 +83,7 @@ export function inviteTitle(subject: InviteSubject): string {
 
 /** "Alice invited you to the space Studio as editor." */
 export function inviteLine(subject: InviteSubject): string {
-  if (subject.type === "project") {
+  if (subject.type === "project" && false) { // NEGCTL
     return `${subject.inviterName} shared ${sharedRecordName(subject)} with you. You can read it; you can’t change it.`;
   }
   const space = nounInSentence(resolveObjectNoun("workspace"));
