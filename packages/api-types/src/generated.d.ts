@@ -31918,6 +31918,14 @@ export interface ReactionDeclaration {
 	 */
 	hearsUnchained?: true;
 	/**
+	 * `false`: NOT under the chain-depth cap ({@link MAX_REACTION_DEPTH}). Only
+	 * for the system finishing a structure something DECLARED (a playbook's
+	 * lanes), never for a rule reacting: the cap stops rules from looping, and
+	 * such a rule's loop must be bounded by the structure itself. The same
+	 * exemption as the stage-child settle (#2004, `moves: false`).
+	 */
+	underChainGuard?: false;
+	/**
 	 * D3: a move into done or lost is PROPOSED unless this says `apply`. The
 	 * reason it is safe to apply goes in `terminalWhy`.
 	 */
@@ -31927,6 +31935,16 @@ export interface ReactionDeclaration {
 	source: "built_in" | "declared";
 	/** Built-in rules are on unless their owner paused them. */
 	enabled: boolean;
+	/**
+	 * Core plumbing: the rule cannot be paused. Pausing it would not stop a
+	 * feature, it would make a door silently do nothing (an answer recorded and
+	 * never acted on, a stuck run nobody is asked about). `why` is the
+	 * refusal's reason, as the person reads it; the rule is read on whatever
+	 * its row says ({@link listReactions}).
+	 */
+	alwaysOn?: {
+		why: string;
+	};
 	/**
 	 * A declared rule: who declared it, in the person's words (the relation and
 	 * the kinds at its two ends), for the Rules list. Absent on a built-in.
@@ -71949,6 +71967,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | undefined;
 			meta: object;
 			output: {
+				alwaysOnWhy: string | null;
 				chains: boolean;
 				declaredOn: {
 					kind: "relation";
