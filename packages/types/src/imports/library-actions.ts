@@ -14,10 +14,14 @@
  * Ids are derived from the chip's value (`date-k3x9`), so a re-read keeps the
  * same id for the same chip and a chip already run keeps its `proposalId`.
  *
- * Pure and dependency-free: safe in the pod, the browser, relay and the CLI.
+ * "Today" is the OWNER's day (`timeZone`, time plan T1): a date chip is for
+ * what is still coming in their day, never UTC's.
+ *
+ * Pure (`../time` only): safe in the pod, the browser, relay and the CLI.
  */
 
 import type { LibraryAction, LibraryActionKind } from "./library.js";
+import { addCalendarDays, timeZoneOr, todayInTimeZone } from "../time/zone.js";
 
 export interface LibraryActionInput {
   title?: string;
@@ -27,6 +31,8 @@ export interface LibraryActionInput {
   siteName?: string;
   /** "Today" for date detection (tests pass a fixed one). */
   now?: Date;
+  /** The owner's IANA zone: "today" is their day. UTC when absent. */
+  timeZone?: string;
 }
 
 /** Caps and floors shared by the detectors and the AI normaliser. */
@@ -176,6 +182,7 @@ interface DateHit {
   explicitYear: boolean;
 }
 
+/** `YYYY-MM-DD` of a real calendar day, else null (31 Feb is not one). */
 function iso(y: number, m: number, d: number): string | null {
   const dt = new Date(Date.UTC(y, m - 1, d));
   if (
@@ -185,7 +192,8 @@ function iso(y: number, m: number, d: number): string | null {
   ) {
     return null;
   }
-  return dt.toISOString().slice(0, 10);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${String(y).padStart(4, "0")}-${two(m)}-${two(d)}`;
 }
 
 /** "15:00", "3pm", "3:30 pm", "15h", "15h30" right after a date. */
@@ -207,10 +215,10 @@ function timeAfter(text: string, from: number): string | undefined {
   return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
-function findDates(text: string, now: Date): DateHit[] {
+/** Dates in `text`; a date with no year is its next one from `today`. */
+function findDates(text: string, today: string): DateHit[] {
   const hits: DateHit[] = [];
-  const year = now.getUTCFullYear();
-  const today = now.toISOString().slice(0, 10);
+  const year = Number(today.slice(0, 4));
   const push = (
     index: number,
     end: number,
@@ -287,16 +295,15 @@ function findDates(text: string, now: Date): DateHit[] {
   return hits.sort((x, y) => x.index - y.index);
 }
 
-function detectDates(text: string, title: string, now: Date): LibraryAction[] {
-  const today = now.toISOString().slice(0, 10);
-  const horizon = new Date(
-    now.getTime() + LIBRARY_ACTION_LIMITS.dateHorizonDays * 86_400_000
-  )
-    .toISOString()
-    .slice(0, 10);
+function detectDates(
+  text: string,
+  title: string,
+  today: string
+): LibraryAction[] {
+  const horizon = addCalendarDays(today, LIBRARY_ACTION_LIMITS.dateHorizonDays);
   const out: LibraryAction[] = [];
   const seen = new Set<string>();
-  for (const hit of findDates(text, now)) {
+  for (const hit of findDates(text, today)) {
     // A calendar chip is for what is coming, not for a date the page mentions.
     if (hit.date < today || hit.date > horizon || seen.has(hit.date)) continue;
     const sentence = sentenceAt(text, hit.index);
@@ -377,7 +384,7 @@ function detectReceipt(
   text: string,
   title: string,
   siteName: string | undefined,
-  now: Date
+  today: string
 ): LibraryAction[] {
   const haystack = `${title}\n${text}`;
   if (!RECEIPT_WORDS.test(haystack)) return [];
@@ -413,8 +420,8 @@ function detectReceipt(
     }
   }
   merchant ??= siteName?.trim() || undefined;
-  const dated = findDates(haystack, new Date(0)).find(
-    (d) => d.explicitYear && d.date <= now.toISOString().slice(0, 10)
+  const dated = findDates(haystack, "1970-01-01").find(
+    (d) => d.explicitYear && d.date <= today
   );
   return [
     makeAction(
@@ -516,11 +523,10 @@ function taskTitle(raw: string): string {
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
-function detectTasks(text: string, now: Date): LibraryAction[] {
+function detectTasks(text: string, today: string): LibraryAction[] {
   const out: LibraryAction[] = [];
   const dueIn = (line: string) =>
-    findDates(line, now).find((d) => d.date >= now.toISOString().slice(0, 10))
-      ?.date;
+    findDates(line, today).find((d) => d.date >= today)?.date;
   for (const line of text.split("\n")) {
     const m = TASK_LINE.exec(line);
     if (!m) continue;
@@ -585,15 +591,18 @@ export function mergeLibraryActions(
 export function detectLibraryActions(
   input: LibraryActionInput
 ): LibraryAction[] {
-  const now = input.now ?? new Date();
+  const today = todayInTimeZone(
+    timeZoneOr(input.timeZone),
+    input.now ?? new Date()
+  );
   const title = (input.title ?? "").trim();
   const body = (input.text ?? "").slice(0, LIBRARY_ACTION_LIMITS.textMax);
   const text = title && !body.startsWith(title) ? `${title}\n${body}` : body;
   return mergeLibraryActions(
-    detectReceipt(body, title, input.siteName, now),
-    detectDates(text, title, now),
+    detectReceipt(body, title, input.siteName, today),
+    detectDates(text, title, today),
     detectContacts(text),
-    detectTasks(text, now)
+    detectTasks(text, today)
   );
 }
 

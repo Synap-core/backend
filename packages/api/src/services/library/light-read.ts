@@ -48,6 +48,11 @@ import {
 } from "@synap-core/types/imports";
 import { isTransientUrlReadFailure } from "@synap-core/types/url-read";
 import {
+  DEFAULT_TIME_ZONE,
+  timeZoneOr,
+  todayInTimeZone,
+} from "@synap-core/types/time";
+import {
   groupIdsFromNames,
   loadGroupProfiles,
   scoreGroupSuggestions,
@@ -134,6 +139,26 @@ async function indexQuietly(deps: LightReadDeps, itemId: string) {
   }
 }
 
+/**
+ * The owner's zone for this read. A zone that cannot be read degrades to UTC
+ * (logged): a read never fails for it.
+ */
+async function ownerTimeZone(
+  deps: LightReadDeps,
+  itemId: string
+): Promise<string> {
+  if (!deps.timeZone) return DEFAULT_TIME_ZONE;
+  try {
+    return timeZoneOr(await deps.timeZone());
+  } catch (err) {
+    logger.warn(
+      { err, itemId },
+      "library light read: the owner's time zone could not be read — today is cut in UTC for this read"
+    );
+    return DEFAULT_TIME_ZONE;
+  }
+}
+
 /** What one job knows about the item, shared by both endings. */
 interface ReadJob {
   database: LibraryReadDb;
@@ -161,6 +186,8 @@ interface ReadJob {
   keepRead?: boolean;
   force?: boolean;
   now: Date;
+  /** The owner's zone: "today" for the summary and the date chips. */
+  timeZone: string;
   title: string;
   cardText: string;
   siteName?: string;
@@ -371,6 +398,7 @@ async function finishUnread(
     text: cardText,
     ...(job.siteName ? { siteName: job.siteName } : {}),
     now,
+    timeZone: job.timeZone,
   });
   const written = await writeRead(
     database,
@@ -449,7 +477,8 @@ async function summarizeRead(
         const answer = await deps.summarize({
           title,
           text: text.slice(0, LIGHT_READ_SUMMARY_INPUT_MAX),
-          today: now.toISOString().slice(0, 10),
+          // The owner's day, never UTC's.
+          today: todayInTimeZone(job.timeZone, now),
           // The same call picks groups: no second AI call for suggestions.
           groups: job.groups
             .slice(0, LIGHT_READ_GROUPS_OFFERED)
@@ -483,6 +512,7 @@ async function finishRead(
     text: cardText ? `${cardText}\n${text}` : text,
     ...(job.siteName ? { siteName: job.siteName } : {}),
     now,
+    timeZone: job.timeZone,
   });
   const { summary, usedAi, aiActions, aiGroups } = await summarizeRead(
     job,
@@ -627,6 +657,7 @@ export async function lightReadLibraryItem(args: {
     ...(reader && keepRead ? { keepRead: true } : {}),
     ...(args.force ? { force: true } : {}),
     now,
+    timeZone: await ownerTimeZone(deps, itemId),
     title: item.title || row.title,
     cardText: [card?.title, card?.description]
       .filter((t): t is string => !!t?.trim())

@@ -52,6 +52,31 @@ describe("detectLibraryActions — dates", () => {
     ).toEqual([]);
   });
 
+  it("today is the owner's day: a date that is today in their zone is still coming", () => {
+    // 20 Dec 23:30 UTC: still the 20th in UTC, already the 21st in Paris and
+    // still the 20th, 15:30, in Los Angeles.
+    const at = new Date("2026-12-20T23:30:00.000Z");
+    const chips = (timeZone?: string) =>
+      detectLibraryActions({
+        text: "Meeting on 2026-12-20 at 18:00",
+        now: at,
+        ...(timeZone ? { timeZone } : {}),
+      }).map((a) => a.value.date);
+    expect(chips()).toEqual(["2026-12-20"]);
+    expect(chips("America/Los_Angeles")).toEqual(["2026-12-20"]);
+    // In Paris the 20th is yesterday: no calendar chip.
+    expect(chips("Europe/Paris")).toEqual([]);
+    // A year-less date rolls to next year from the OWNER's today.
+    const yearless = (timeZone: string) =>
+      detectLibraryActions({
+        text: "Team meeting on December 20 at 10:00",
+        now: at,
+        timeZone,
+      })[0]?.value.date;
+    expect(yearless("America/Los_Angeles")).toBe("2026-12-20");
+    expect(yearless("Europe/Paris")).toBe("2027-12-20");
+  });
+
   it("reads French and ISO dates", () => {
     const fr = detectLibraryActions({
       text: "Rendez-vous le 2 décembre à 14h30",

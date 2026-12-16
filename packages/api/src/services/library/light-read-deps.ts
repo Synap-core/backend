@@ -4,7 +4,7 @@
  * IS (extraction, transcript, summary), storage, the budget and the index.
  */
 
-import type { db as DbType } from "@synap/database";
+import { personTimeZone, type db as DbType } from "@synap/database";
 import type { UrlRead, UrlReaderOffer } from "@synap-core/types/url-read";
 import type { ReadUrlOptions } from "../capabilities/url-readers.js";
 import type { CopyLibraryItemMediaResult } from "../media-copy/copy-library-item-media.js";
@@ -68,6 +68,11 @@ export interface LightReadDeps {
    * absent = nobody is told (tests).
    */
   notify?(input: { userId: string; itemId: string; metadata?: unknown }): void;
+  /**
+   * The owner's IANA zone (`personTimeZone`): "today" in the summary prompt
+   * and for the date chips is THEIR day, never UTC's. Absent = UTC (tests).
+   */
+  timeZone?(): Promise<string>;
   now(): Date;
 }
 
@@ -219,6 +224,7 @@ export function defaultLightReadDeps(args: {
           emitLibraryItemUpdated({ ...input, what: "read" })
       );
     },
+    timeZone: () => personTimeZone(args.database, args.userId),
     now: () => new Date(),
   };
 }
