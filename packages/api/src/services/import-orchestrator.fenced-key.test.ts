@@ -252,6 +252,7 @@ beforeEach(() => {
     operations: [],
     stats: { entityCount: 0 },
     structureMeta: null,
+    recordSourceFileByRef: new Map(),
   });
 });
 

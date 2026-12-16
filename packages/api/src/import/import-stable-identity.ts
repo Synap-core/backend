@@ -202,20 +202,34 @@ export interface ImportSourceLinkRow {
 export type KnownImportedItem = ImportSourceLinkRow;
 
 /**
- * Path → what this root imported there. A live entity wins over a deleted one;
- * a link left behind by a MOVE (the entity's `sourcePath` names another path)
- * is stale and ignored, so a new file at the old path is a new file.
+ * A path as the import compares it: Unicode NFC. A run reads its paths in NFC
+ * (`ImportOrchestrator` normalises them on entry); a path an earlier run
+ * stored in another form (NFD, as macOS file names often come) is the same
+ * file, so stored keys are compared in NFC on read, never migrated.
+ */
+export const importPathKey = (path: string): string => path.normalize("NFC");
+
+/**
+ * Path (NFC) → what this root imported there. A live entity wins over a
+ * deleted one; a link left behind by a MOVE (the entity's `sourcePath` names
+ * another path) is stale and ignored, so a new file at the old path is a new
+ * file. The row keeps the path as it was stored.
  */
 export function indexImportSourceLinks(
   rows: ReadonlyArray<ImportSourceLinkRow>
 ): Map<string, KnownImportedItem> {
   const known = new Map<string, KnownImportedItem>();
   for (const r of rows) {
-    if (!r.deleted && r.sourcePath !== null && r.sourcePath !== r.path) {
+    const key = importPathKey(r.path);
+    if (
+      !r.deleted &&
+      r.sourcePath !== null &&
+      importPathKey(r.sourcePath) !== key
+    ) {
       continue;
     }
-    const prior = known.get(r.path);
-    if (!prior || (prior.deleted && !r.deleted)) known.set(r.path, r);
+    const prior = known.get(key);
+    if (!prior || (prior.deleted && !r.deleted)) known.set(key, r);
   }
   return known;
 }

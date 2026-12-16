@@ -67,7 +67,10 @@ import {
   planFolderHandling,
   type CorpusMapSummary,
 } from "../import/corpus-map.js";
-import { buildImportQualityReport } from "../import/quality-report.js";
+import {
+  buildImportQualityReport,
+  measureImportIntegrity,
+} from "../import/quality-report.js";
 import { SharedGraphResolver } from "../import/shared-graph-resolver.js";
 import { resolveIntelligenceService } from "../utils/intelligence-routing.js";
 import { searchService } from "@synap/search";
@@ -194,6 +197,45 @@ const DEEP_CHANGED_REASON =
 /** Why a run asked to be read by the AI was read without it. */
 const AI_UNAVAILABLE = "the AI that structures notes could not be reached";
 
+/**
+ * The first line of a vault note's structure context: the IS reads its
+ * markdown guidance when the context starts with "Markdown"
+ * (`resolveImportContextPrompt`, intelligence service import-context.ts).
+ */
+const MARKDOWN_CONTEXT_LEAD = "Markdown note from a vault";
+
+/** The structure context's lead line for a source (none for a chat export). */
+function contextLeadFor(source: ImportRevealSource): string | undefined {
+  return source === "obsidian" || source === "markdown"
+    ? MARKDOWN_CONTEXT_LEAD
+    : undefined;
+}
+
+/**
+ * The run's paths in Unicode NFC, the one form every match reads (identity,
+ * re-run keys, links). A macOS file name often arrives in NFD ("e" + a
+ * combining accent): the same file read twice in two forms was two files, so
+ * a re-import duplicated every accented note. The paths as sent are kept in
+ * `rawPaths` (the quality report names two forms of one path). Content is
+ * left as sent: its hash is what tells an edited file from an unchanged one.
+ */
+function withNfcPaths(input: ImportAnalyzeInput): ImportAnalyzeInput {
+  const rawPaths = input.rawPaths ?? input.items.map((it) => it.path);
+  const nfc = input.items.every((it) => it.path === it.path.normalize("NFC"));
+  return {
+    ...input,
+    rawPaths,
+    ...(nfc
+      ? {}
+      : {
+          items: input.items.map((it) => ({
+            ...it,
+            path: it.path.normalize("NFC"),
+          })),
+        }),
+  };
+}
+
 /** Why a CSV row was not imported — the one sentence the response carries. */
 export const CSV_ROWS_SKIPPED_REASON =
   "no name and no email, phone, profile link or handle: the row identifies nobody";
@@ -280,6 +322,11 @@ export type ImportAnalyzeInput = {
    * Absent → no identity, today's behaviour.
    */
   sourceRootId?: string;
+  /**
+   * Internal: the item paths as the caller sent them, before NFC
+   * (`withNfcPaths`). Set by the first door that normalises them.
+   */
+  rawPaths?: string[];
 };
 
 export type ImportApplyInput = {
@@ -684,7 +731,8 @@ export class ImportOrchestrator {
    * materializes until `apply()`. The caller then passes the SAME `operations`
    * (or proposalId SSOT) so what the user previewed is exactly what is created.
    */
-  async analyze(input: ImportAnalyzeInput) {
+  async analyze(rawInput: ImportAnalyzeInput) {
+    const input = withNfcPaths(rawInput);
     let { workspaceId } = this.ctx;
     const { userId } = this.ctx;
     // Optional workspaceId for IS routing + the live-search resolver — a pod-wide
@@ -822,6 +870,13 @@ export class ImportOrchestrator {
     let fileByRef = new Map<string, string>();
     let proposedIdentityResolutionByRef: Record<string, { verb: "separate" }> =
       {};
+    // Which file rows were folded or linked by name (the quality report's
+    // lost bodies), and the file each drawn-out record came from.
+    let runFolds: {
+      foldedInto: ReadonlyMap<string, string>;
+      linkedByName: ReadonlySet<string>;
+    } | null = null;
+    let recordFileByRef = new Map<string, string>();
     let stats: Record<string, unknown> = {};
     let mode: "deep" | "shallow" = "shallow";
     // The op ref each item's record carries (`itemRefs[i]` is `items[i]`'s).
@@ -881,6 +936,9 @@ export class ImportOrchestrator {
               workspaceId: wsId,
             }),
             validateEntity,
+            ...(contextLeadFor(input.source)
+              ? { contextLead: contextLeadFor(input.source) }
+              : {}),
             ...(importContext.instructions
               ? { instructions: importContext.instructions }
               : {}),
@@ -906,6 +964,15 @@ export class ImportOrchestrator {
           );
           identities = summarizeIdentities(ids.plan);
           proposedIdentityResolutionByRef = ids.plan.identityResolutionByRef;
+          runFolds = ids;
+          // Each note (`src<i>`) and each record drawn out of one names the
+          // file it came from (its source document is stamped from this).
+          recordFileByRef = new Map([
+            ...deep.recordSourceFileByRef,
+            ...items.flatMap((it, i) =>
+              it.sourceFile ? [[`src${i}`, it.sourceFile] as const] : []
+            ),
+          ]);
           const folders = planFolderHandling(
             items,
             corpusMap,
@@ -1014,6 +1081,7 @@ export class ImportOrchestrator {
       } = await planRunIdentities(this.ctx, graphOps, fileByRef);
       identities = summarizeIdentities(identityPlan);
       proposedIdentityResolutionByRef = identityPlan.identityResolutionByRef;
+      runFolds = { foldedInto, linkedByName };
       // Folder notes, decided on the rows as identities left them: a row
       // folded into an earlier one is that row, and a note linked to an older
       // pod entity by NAME alone never parents this folder (its notes would
@@ -1194,6 +1262,14 @@ export class ImportOrchestrator {
     }
     homes = computeImportHomes(ops);
     if (aiFallback) stats = { ...stats, aiFallback };
+    const integrity = measureImportIntegrity({
+      items,
+      refOfItem: (i) => itemRefs[i],
+      ...(runFolds ? runFolds : {}),
+      rawPaths: input.rawPaths ?? input.items.map((it) => it.path),
+      knownPaths: [...(root?.known.values() ?? [])].map((k) => k.path),
+    });
+    stats = { ...stats, integrity };
 
     const quality = buildImportQualityReport({
       operations: ops,
@@ -1203,6 +1279,8 @@ export class ImportOrchestrator {
       itemCount: input.items.length,
       runWorkspaceId: workspaceId,
       aiStructured: input.aiStructure === true,
+      integrity,
+      fileRefs: new Set(itemRefs.filter(Boolean)),
     });
 
     // Dry-run / previewOnly: return the full graph + quality without filing a
@@ -1282,10 +1360,13 @@ export class ImportOrchestrator {
         : null;
     // Each entity created or updated from a file names the source document it
     // was read from (`importSourceDocumentId`). Not part of the dedup key.
-    if (intake?.sourceDocumentIdByPath && fileByRef.size > 0) {
+    // A record drawn out of a note names that note's file too, so it links to
+    // the ONE document that produced it (`writeProducedEdges`).
+    const documentFileByRef = new Map([...recordFileByRef, ...fileByRef]);
+    if (intake?.sourceDocumentIdByPath && documentFileByRef.size > 0) {
       stampImportSourceDocuments(
         ops,
-        fileByRef,
+        documentFileByRef,
         intake.sourceDocumentIdByPath
       ).forEach((op, i) => {
         ops[i] = op;
@@ -1765,7 +1846,8 @@ export class ImportOrchestrator {
    * operations + summary/stats. Prose-only (deep path); structured sources should
    * keep using `analyze()` where 1 row = 1 entity is already correct.
    */
-  async analyzeLarge(input: ImportAnalyzeInput, opts?: LargeImportOpts) {
+  async analyzeLarge(rawInput: ImportAnalyzeInput, opts?: LargeImportOpts) {
+    const input = withNfcPaths(rawInput);
     // Deterministic unless the caller opted in (D4). The chunked deep path
     // below exists to keep cross-chunk dedup ACROSS model calls; with no model
     // call there is nothing to chunk, so the deterministic run is `analyze()`'s
@@ -1869,6 +1951,11 @@ export class ImportOrchestrator {
     let wikilinkLinksResolved = 0;
     let wikilinkLinksUnresolved = 0;
     const homesByWorkspace: Record<string, number> = {};
+    // Each note and each record drawn out of one → the file it came from.
+    const recordFileByRef = new Map<string, string>();
+    const extractedDropped = { "section-copy": 0, "no-own-content": 0 };
+    let sectionCopiesRemoved = 0;
+    const kindCorrected: Record<string, number> = {};
 
     const totalChunks = Math.max(1, Math.ceil(items.length / chunkSize));
     for (let c = 0; c < totalChunks; c++) {
@@ -1896,6 +1983,9 @@ export class ImportOrchestrator {
           resolveExisting: (slug, title) => shared.resolveExisting(slug, title),
           seedExistingNames: shared.getExistingEntityNames(),
           validateEntity,
+          ...(contextLeadFor(input.source)
+            ? { contextLead: contextLeadFor(input.source) }
+            : {}),
           ...(importContext.instructions
             ? { instructions: importContext.instructions }
             : {}),
@@ -1906,6 +1996,12 @@ export class ImportOrchestrator {
       // Re-namespace this chunk's refs so they never collide with another
       // chunk's `e0`/`src0`/… and stay stable for the cross-chunk apply.
       const prefix = `c${c}_`;
+      for (const [ref, file] of deep.recordSourceFileByRef)
+        recordFileByRef.set(`${prefix}${ref}`, file);
+      chunk.forEach((it, k) => {
+        if (it.sourceFile)
+          recordFileByRef.set(`${prefix}src${k}`, it.sourceFile);
+      });
       for (const op of deep.operations) {
         if (op.op === "create_entity") {
           const newRef = op.ref ? `${prefix}${op.ref}` : undefined;
@@ -1945,6 +2041,11 @@ export class ImportOrchestrator {
       degradedToNote += deep.stats.degradedToNote;
       for (const [t, n] of Object.entries(deep.stats.degradedByProfile ?? {}))
         degradedByProfile[t] = (degradedByProfile[t] ?? 0) + n;
+      for (const [r, n] of Object.entries(deep.stats.extractedDropped))
+        extractedDropped[r as keyof typeof extractedDropped] += n;
+      sectionCopiesRemoved += deep.stats.sectionCopiesRemoved;
+      for (const [t, n] of Object.entries(deep.stats.kindCorrected))
+        kindCorrected[t] = (kindCorrected[t] ?? 0) + n;
       sourceDocCount += deep.stats.sourceDocCount;
       itemsProcessed += deep.stats.itemsProcessed;
       itemsFailed += deep.stats.itemsFailed;
@@ -2066,6 +2167,16 @@ export class ImportOrchestrator {
     if (nothingChanged) operations.length = 0;
     const filesNothing = input.previewOnly === true || nothingChanged;
     const reimportLine = reimport ? describeReimport(reimport.summary) : "";
+    const refOfLargeItem = (i: number) =>
+      `c${Math.floor(i / chunkSize)}_src${i % chunkSize}`;
+    const integrity = measureImportIntegrity({
+      items,
+      refOfItem: refOfLargeItem,
+      foldedInto: ids.foldedInto,
+      linkedByName: ids.linkedByName,
+      rawPaths: input.rawPaths ?? input.items.map((it) => it.path),
+      knownPaths: [...(root?.known.values() ?? [])].map((k) => k.path),
+    });
     const summary =
       buildImportSummary(
         operations,
@@ -2085,6 +2196,9 @@ export class ImportOrchestrator {
       documentCount,
       degradedToNote,
       degradedByProfile,
+      extractedDropped,
+      sectionCopiesRemoved,
+      kindCorrected,
       sourceDocCount,
       byType,
       wikilinkLinksResolved,
@@ -2092,6 +2206,7 @@ export class ImportOrchestrator {
       homesByWorkspace,
       chunks: totalChunks,
       corpusMap: folders.corpusMap,
+      integrity,
     };
 
     // Same session mint rules as analyze() (N≥2 / forceSession / playbook / pass-through).
@@ -2163,6 +2278,8 @@ export class ImportOrchestrator {
       itemCount: input.items.length,
       runWorkspaceId: workspaceId,
       aiStructured: input.aiStructure === true,
+      integrity,
+      fileRefs: new Set(items.map((_, i) => refOfLargeItem(i))),
     });
 
     let proposalId: string | null = null;
@@ -2219,10 +2336,12 @@ export class ImportOrchestrator {
             },
           })
         : null;
-    if (intake?.sourceDocumentIdByPath && fileByRef.size > 0) {
+    // Each note and each record drawn out of one names its ONE file.
+    const documentFileByRef = new Map([...recordFileByRef, ...fileByRef]);
+    if (intake?.sourceDocumentIdByPath && documentFileByRef.size > 0) {
       const stamped = stampImportSourceDocuments(
         operations,
-        fileByRef,
+        documentFileByRef,
         intake.sourceDocumentIdByPath
       );
       stamped.forEach((op, i) => {
