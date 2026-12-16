@@ -1,3 +1,4 @@
+import { setAmbientCatalogLocale } from "../i18n/ambient.js";
 import { describe, it, expect } from "vitest";
 import {
   CLEANUP_PACK_ACTIONS,
@@ -746,6 +747,43 @@ describe("retire_agent and move_agent reasons", () => {
     expect(cleanupItemReason(agentItem("same_place"), NOW)).toMatch(
       /^Same program and place as an older agent · /
     );
+  });
+
+  it("says what pausing and removing it costs: work of the last day, a role the one kept lacks (en + fr)", () => {
+    const costly = agentItem("same_place", [
+      { key: "keptName", value: "Claude Code" },
+      { key: "role", value: "crm-worker" },
+      { key: "roleLabel", value: "CRM keeper" },
+      { key: "keptWearsRole", value: "no" },
+      { key: "usedWithinDay", value: "yes" },
+    ]);
+    costly.subject.name = "CRM keeper · Claude Code";
+    expect(cleanupItemReason(costly, NOW)).toBe(
+      "Used in the last day: pausing it stops that work · " +
+        "Same program and place as Claude Code · one agent per program on a computer: pause it, then remove it from its page · " +
+        "Claude Code does not wear CRM keeper yet: give it that duty first; removing CRM keeper · Claude Code deletes its history and its saved key (`agents.crm-worker`) stops working until `synap agents add --as crm-worker` is run again"
+    );
+    // The one kept already wears it, nothing used lately: only the item.
+    const plain = agentItem("same_place", [
+      { key: "keptName", value: "Claude Code" },
+      { key: "role", value: "crm-worker" },
+      { key: "keptWearsRole", value: "yes" },
+      { key: "usedWithinDay", value: "no" },
+    ]);
+    expect(cleanupItemReason(plain, NOW)).toBe(
+      "Same program and place as Claude Code · one agent per program on a computer: pause it, then remove it from its page"
+    );
+    setAmbientCatalogLocale("fr");
+    try {
+      const fr = cleanupItemReason(costly, NOW);
+      expect(fr).toMatch(/^Utilisé dans les dernières 24 heures/);
+      expect(fr).toContain(
+        "Claude Code n’a pas encore la fonction CRM keeper : donnez-lui d’abord cette fonction ; supprimer CRM keeper · Claude Code efface son historique"
+      );
+      expect(fr).toContain("`synap agents add --as crm-worker`");
+    } finally {
+      setAmbientCatalogLocale("en");
+    }
   });
 
   it("reads a move_agent item back, and refuses one with no computer", () => {

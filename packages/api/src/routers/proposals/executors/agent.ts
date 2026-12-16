@@ -29,7 +29,8 @@
  *
  * `agent/wear_role` — a computer asked for an agent already working on it to
  * wear a role too (0530, `services/agent-role-request.ts`). Approval wears
- * it (`wearDecidedRole`); only the agent's person or a pod admin approves.
+ * it (`wearDecidedRole`); only the agent's person approves (a pod admin may
+ * reject it, never approve it).
  *
  * `agent/held_writes` — the writes an agent made past its daily write ceiling
  * on one UTC day, kept on ONE pack by the gate (`fileHeldWrites` in
@@ -405,11 +406,13 @@ export function registerAgentExecutors(): void {
           code: "NOT_FOUND",
           message: "This agent no longer exists.",
         });
-      if (!(await canDecidePendingConnection(userId, agent.createdByUserId)))
+      // Its person's decision only: a pod admin may reject it, never approve
+      // it (a role changes what the agent loads, for its person).
+      if (userId !== agent.createdByUserId)
         throw new TRPCError({
           code: "FORBIDDEN",
           message:
-            "Only the person this agent belongs to, or a pod admin, can give it a role.",
+            "Only the person this agent belongs to can give it a role. A pod admin can reject the request.",
         });
 
       const worn = await wearDecidedRole({ agentUserId, role: role.slug });

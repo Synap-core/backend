@@ -209,6 +209,8 @@ import {
   focusSessions,
   automations,
   automationRuns,
+  personalities,
+  agentPersonalities,
 } from "@synap/database";
 import {
   CLEANUP_ACTION_HUMAN_APPROVAL_ONLY,
@@ -230,6 +232,7 @@ import {
 import { profileRelationId } from "../actions/propose-reaction.js";
 import { olderAgentInPlace } from "../actions/retire-agent.js";
 import { samePlaceCandidates } from "../cleanup-pack.js";
+import { officialAgentDutiesSeedSql } from "../../../__tests__/agent-duties-seed.js";
 import { registerPodHygieneExecutors } from "../../../routers/proposals/executors/pod-hygiene.js";
 import { proposalExecRegistry } from "../../../routers/proposals/execution-registry.js";
 
@@ -286,6 +289,8 @@ const TABLES = [
   focusSessions,
   automations,
   automationRuns,
+  personalities,
+  agentPersonalities,
 ];
 
 const q = <T = Record<string, any>>(sql: string, params?: unknown[]) =>
@@ -672,6 +677,7 @@ describe("retire_agent", () => {
        values ('agent-kept', 'kept@x.test', 'Claude Code', 'agent', 'claude-code', $1, $2, 'antoine', $3, $3)`,
       [A, HOST, ago(300)]
     );
+    await h.client!.exec(officialAgentDutiesSeedSql());
     // The second one 0395 made for a role: recent, and used an hour ago.
     await q(
       `update users set host_user_id = $2, host_seat = 'antoine', agent_role = 'crm-worker', created_at = $3 where id = $1`,
@@ -679,7 +685,7 @@ describe("retire_agent", () => {
     );
     await q(`update api_keys set last_used_at = $2 where user_id = $1`, [
       AG,
-      ago(1),
+      new Date(Date.now() - 60 * 60 * 1000).toISOString(),
     ]);
     const out = await inspect("retire_agent", AG, {});
     expect(out).toMatchObject({ ok: true });
@@ -687,7 +693,17 @@ describe("retire_agent", () => {
     const facts = Object.fromEntries(
       out.evidence.facts!.map((f) => [f.key, f.value])
     );
-    expect(facts).toEqual({ why: "same_place", keptName: "Claude Code" });
+    // What pausing and removing it costs is measured: used within the day
+    // (risk medium), and a role the one kept does not wear.
+    expect(facts).toEqual({
+      why: "same_place",
+      keptName: "Claude Code",
+      role: "crm-worker",
+      roleLabel: "CRM keeper",
+      keptWearsRole: "no",
+      usedWithinDay: "yes",
+    });
+    expect(out.risk).toBe("medium");
     expect(await olderAgentInPlace(AG)).toEqual({
       id: "agent-kept",
       name: "Claude Code",
@@ -699,7 +715,7 @@ describe("retire_agent", () => {
     expect(await olderAgentInPlace(AG)).toBeNull();
     await q(`update users set host_seat = 'antoine' where id = 'agent-kept'`);
 
-    // The scan files exactly the extra, for its person.
+    // The scan files exactly the extra, for its person, at its risk.
     const found = await samePlaceCandidates();
     expect(found).toEqual([
       expect.objectContaining({
@@ -709,9 +725,24 @@ describe("retire_agent", () => {
           action: "retire_agent",
           subject: expect.objectContaining({ id: AG }),
           origin: "scan",
+          risk: "medium",
         }),
       }),
     ]);
+    // Not used in the last day, its role worn by the one kept: low, said so.
+    await q(`update api_keys set last_used_at = $2 where user_id = $1`, [
+      AG,
+      ago(3),
+    ]);
+    await q(
+      `update users set agent_role = 'crm-worker' where id = 'agent-kept'`
+    );
+    const calm = await inspect("retire_agent", AG, {});
+    if (!calm.ok) throw new Error("not offered");
+    expect(calm.risk ?? "low").toBe("low");
+    expect(
+      Object.fromEntries(calm.evidence.facts!.map((f) => [f.key, f.value]))
+    ).toMatchObject({ keptWearsRole: "yes", usedWithinDay: "no" });
   });
 
   it("offers a pull agent no runner ever served whose keys sat unused for 30 days, whatever else it did", async () => {

@@ -1122,6 +1122,10 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
               { places: r.groups.length },
               "0530: places still hold several agents of one program; the place index waits until one agent per place is kept"
             );
+          else if (r.state === "busy")
+            log.warn(
+              "0530: the users table stayed locked; the agent place index swap tries again at the next boot"
+            );
           else if (r.state === "swapped")
             log.info("0530: the agent place index replaced 0395's");
         })

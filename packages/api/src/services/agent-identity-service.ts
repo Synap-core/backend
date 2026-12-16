@@ -721,12 +721,14 @@ export async function findOrCreateServiceAgentUser(opts: {
  *   - pod admin's add click (`addAgentToComputer`, signed in, with presence);
  *   - the device flow's mint, once the person approved the computer's
  *     request on its page (`mintForApprovedRequest`);
- *   - the approval of an agent's connection that carried the role
- *     (`approvePendingAgentKey`, `agent/connect`);
- *   - the approval of a "wear this role" request (`agent/wear_role`);
- *   - `/setup/agent` asked by an operator credential (an issuer JWT or the
- *     provisioning token), never by a key: a key's ask is one of the two
- *     requests above.
+ *   - the approval, by the agent's person, of its connection that carried
+ *     the role (`approvePendingAgentKey`, `agent/connect`; a pod admin's
+ *     approval files an `agent/wear_role` request for the person instead);
+ *   - the person's approval of a "wear this role" request (`agent/wear_role`);
+ *   - `/setup/agent` asked by an operator credential (an issuer JWT, the
+ *     provisioning token, or a `setup.agent` key held for a pod admin),
+ *     never by a computer's or a person's own key: their ask is one of the
+ *     two requests above.
  * The owner checked is the agent's own person (`created_by_user_id`).
  */
 export async function wearDecidedRole(input: {

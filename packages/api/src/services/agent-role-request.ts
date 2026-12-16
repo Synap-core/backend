@@ -24,13 +24,22 @@ import {
   insertPendingProposal,
   proposals,
   ProposalStatus,
+  users,
 } from "@synap/database";
 import type { AgentDuty } from "@synap-core/types/agents";
+import { resolveServiceName } from "@synap-core/types/service-marks";
 import { openLink } from "../utils/deep-links.js";
 import { agentWearsRole } from "./personalities/agent-personalities.js";
 
 export const AGENT_WEAR_ROLE_TARGET_TYPE = "agent";
 export const AGENT_WEAR_ROLE_PROPOSAL_TYPE = "wear_role";
+/**
+ * `/setup/agent`'s refusal (409) of a role asked without `idempotent` of an
+ * agent that already works on that instance: the client predates 0530 (it
+ * reads `alreadyValid` without a key as an error). The role was still asked
+ * (`role`, with its `reviewUrl`).
+ */
+export const AGENT_ROLE_NEEDS_NEWER_CLI = "AGENT_ROLE_NEEDS_NEWER_CLI";
 
 /**
  * What `/setup/agent` did with the role it was asked (`role` on its answer).
@@ -76,16 +85,50 @@ export function askedAgentRoleOf(duty: AgentDuty): AskedAgentRole {
 }
 
 /**
+ * Who the request names: the agent by its program, on its computer, as its
+ * OS user ("Codex on devbox (OS user antoine)"), as an `agent/connect`
+ * request names the computer it came from.
+ */
+async function agentPlaceName(agentUserId: string): Promise<string> {
+  const [agent] = await db
+    .select({
+      agentType: users.agentType,
+      name: users.name,
+      hostUserId: users.hostUserId,
+      hostSeat: users.hostSeat,
+    })
+    .from(users)
+    .where(eq(users.id, agentUserId))
+    .limit(1);
+  const program = agent?.agentType
+    ? resolveServiceName(agent.agentType)
+    : agent?.name?.trim() || "This agent";
+  const [computer] = agent?.hostUserId
+    ? await db
+        .select({ name: users.name })
+        .from(users)
+        .where(eq(users.id, agent.hostUserId))
+        .limit(1)
+    : [];
+  const on = computer?.name?.trim() ? ` on ${computer.name.trim()}` : "";
+  const seat = agent?.hostSeat?.trim()
+    ? ` (OS user ${agent.hostSeat.trim()})`
+    : "";
+  return `${program}${on}${seat}`;
+}
+
+/**
  * Ask the person to let `agentUserId` wear `duty` (an `agent/wear_role`
  * request). Asks nothing when the agent already wears it, and joins the
- * request already waiting for the same agent and role.
+ * request already waiting for the same agent and role. `askedBy` says who
+ * asked (a computer, or an approval made by someone else than its person).
  */
 export async function requestAgentRole(input: {
   agentUserId: string;
   /** The agent's person: the request is theirs to decide. */
   ownerUserId: string;
-  agentName: string;
   duty: AgentDuty;
+  askedBy?: "computer" | "admin_approval";
 }): Promise<AgentRoleAnswer> {
   const { duty } = input;
   const asked = { slug: duty.slug, label: duty.label };
@@ -113,6 +156,11 @@ export async function requestAgentRole(input: {
       reviewUrl: openLink(waiting.id),
     };
 
+  const who = await agentPlaceName(input.agentUserId);
+  const why =
+    input.askedBy === "admin_approval"
+      ? `A pod admin approved ${who}'s connection, which asked for it to be ${duty.label} too; only its person gives it a role.`
+      : `${who} asked from its computer to be ${duty.label} too.`;
   // The pod's own db handle, named: never the package's internal default.
   const { proposal } = await insertPendingProposal(
     {
@@ -123,7 +171,7 @@ export async function requestAgentRole(input: {
       proposalType: "wear_role",
       data: {
         agentUserId: input.agentUserId,
-        name: input.agentName,
+        name: who,
         role: asked,
         // What the person gives it, read by the shared duty reading.
         duty: {
@@ -133,8 +181,8 @@ export async function requestAgentRole(input: {
           writeMode: duty.writeMode,
           worker: duty.worker,
         },
-        summary: `${input.agentName} asks to also be ${duty.label}`,
-        reasoning: `A computer asked for ${input.agentName} to be ${duty.label} too. One agent per program on a computer: approving gives it this role, nothing else changes.`,
+        summary: `${who} asks to also be ${duty.label}`,
+        reasoning: `${why} One agent per program on a computer: approving gives it this role, nothing else changes.`,
       },
       createdBy: input.ownerUserId,
       proposedByUserId: null,
@@ -148,4 +196,35 @@ export async function requestAgentRole(input: {
     proposalId: proposal.id,
     reviewUrl: openLink(proposal.id),
   };
+}
+
+/**
+ * The same request for a role read back from a stored request (its slug):
+ * resolved among the roles the agent's person can give; one they cannot
+ * give asks nothing (`not_wearable`).
+ */
+export async function requestAgentRoleBySlug(input: {
+  agentUserId: string;
+  ownerUserId: string;
+  role: AskedAgentRole;
+  askedBy: "computer" | "admin_approval";
+}): Promise<AgentRoleAnswer> {
+  const { resolveAgentDuty, UnknownAgentDutyError } =
+    await import("./agent-duties.js");
+  let duty: AgentDuty | null = null;
+  try {
+    duty = await resolveAgentDuty({
+      role: input.role.slug,
+      ownerUserId: input.ownerUserId,
+    });
+  } catch (err) {
+    if (!(err instanceof UnknownAgentDutyError)) throw err;
+  }
+  if (!duty) return { ...input.role, state: "not_wearable" };
+  return requestAgentRole({
+    agentUserId: input.agentUserId,
+    ownerUserId: input.ownerUserId,
+    duty,
+    askedBy: input.askedBy,
+  });
 }

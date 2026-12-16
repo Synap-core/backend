@@ -20,6 +20,8 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
+import type { SQL } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import {
   agentPlaceGroups,
   ensureAgentPlaceIndex,
@@ -215,5 +217,38 @@ describe("migration 0530 — one agent per program per computer", () => {
     ).rejects.toThrow(/idx_users_service_agent_place_unique/);
     await clean.close();
     await pg.close();
+  });
+
+  it("waits at most 3s for the users table; a lock timeout answers 'busy' and changes nothing", async () => {
+    const dialect = new PgDialect();
+    const seen: string[] = [];
+    const execute = async (q: SQL) => {
+      const text = dialect.sqlToQuery(q).sql;
+      seen.push(text);
+      if (/FROM pg_indexes/.test(text)) return { rows: [{ n: 0 }] };
+      if (/DROP INDEX/.test(text))
+        throw Object.assign(new Error("Failed query"), {
+          cause: Object.assign(
+            new Error("canceling statement due to lock timeout"),
+            { code: "55P03" }
+          ),
+        });
+      return { rows: [] };
+    };
+    const fake = {
+      execute,
+      transaction: async <T>(fn: (tx: { execute: typeof execute }) => T) =>
+        fn({ execute }),
+    };
+    expect(await ensureAgentPlaceIndex(fake as never)).toEqual({
+      state: "busy",
+    });
+    const timeoutAt = seen.findIndex((t) =>
+      /^SET LOCAL lock_timeout = '3s'$/.test(t)
+    );
+    const dropAt = seen.findIndex((t) => /DROP INDEX/.test(t));
+    expect(timeoutAt).toBeGreaterThan(-1);
+    expect(timeoutAt).toBeLessThan(dropAt);
+    expect(seen.some((t) => /CREATE UNIQUE INDEX/.test(t))).toBe(false);
   });
 });

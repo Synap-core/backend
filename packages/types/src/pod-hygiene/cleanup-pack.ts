@@ -41,6 +41,7 @@ import {
   resolveObjectNounPlural,
 } from "../vocabulary/index.js";
 import type { GovernanceRuleDraft } from "../proposals/governance-grant-options.js";
+import { proposalsT } from "../proposals/copy.js";
 import type { RelationReactionDeclaration } from "../relations/reactions.js";
 
 export const CLEANUP_PACK_SCHEMA = 3;
@@ -588,9 +589,31 @@ function baseReason(item: CleanupPackItemV3, now: Date): string {
       if (fact("why") === "same_place") {
         // A second agent of the same program in one place (0530): the older
         // one is kept; pausing this one is the first step, removing it frees
-        // the place.
-        const kept = fact("keptName");
-        return `Same program and place as ${typeof kept === "string" && kept ? kept : "an older agent"} · one agent per program on a ${computer}: pause it, then remove it from its page`;
+        // the place. What that costs is said first: work it did in the last
+        // day stops, and a role the one kept does not wear yet is lost
+        // with it (its history, and the CLI's saved key for that role).
+        const t = proposalsT();
+        const text = (v: unknown) => (typeof v === "string" ? v : "");
+        const kept =
+          text(fact("keptName")) ||
+          t("proposals.cleanup.samePlace.anOlderAgent");
+        const role = text(fact("role"));
+        return [
+          fact("usedWithinDay") === "yes"
+            ? t("proposals.cleanup.samePlace.usedWithinDay")
+            : null,
+          t("proposals.cleanup.samePlace", { kept, computer }),
+          role && fact("keptWearsRole") === "no"
+            ? t("proposals.cleanup.samePlace.keptLacksRole", {
+                kept,
+                role: text(fact("roleLabel")) || role,
+                slug: role,
+                extra: item.subject.name,
+              })
+            : null,
+        ]
+          .filter((part): part is string => part !== null)
+          .join(" · ");
       }
       if (fact("why") === "host_revoked") {
         const host = fact("hostName");

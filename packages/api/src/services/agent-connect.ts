@@ -778,13 +778,30 @@ export async function approvePendingAgentKey(args: {
   const template = (proposal?.data as { template?: unknown } | null)?.template;
   if (typeof template === "string" && template)
     await linkAgentToTemplate(key.userId, template);
-  // The role the connection asked (0530) is worn with this same approval:
-  // the person's decision, never the key's.
-  const { readAskedAgentRole } = await import("./agent-role-request.js");
+  // The role the connection asked (0530) is worn with this same approval
+  // when its PERSON approves: their decision, never the key's. A pod admin
+  // approving someone else's agent connects it, and the role becomes an
+  // `agent/wear_role` request its person decides.
+  const { readAskedAgentRole, requestAgentRoleBySlug } =
+    await import("./agent-role-request.js");
   const role = readAskedAgentRole(proposal?.data);
   if (role) {
-    const { wearDecidedRole } = await import("./agent-identity-service.js");
-    await wearDecidedRole({ agentUserId: key.userId, role: role.slug });
+    const [agent] = await db
+      .select({ owner: users.createdByUserId })
+      .from(users)
+      .where(eq(users.id, key.userId))
+      .limit(1);
+    if (agent?.owner && agent.owner === args.approverId) {
+      const { wearDecidedRole } = await import("./agent-identity-service.js");
+      await wearDecidedRole({ agentUserId: key.userId, role: role.slug });
+    } else if (agent?.owner) {
+      await requestAgentRoleBySlug({
+        agentUserId: key.userId,
+        ownerUserId: agent.owner,
+        role,
+        askedBy: "admin_approval",
+      });
+    }
   }
 
   // The approved key REPLACES only this computer's live key — here, at

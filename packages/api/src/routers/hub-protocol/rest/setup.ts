@@ -106,6 +106,7 @@ import {
   wearDecidedRole,
 } from "../../../services/agent-identity-service.js";
 import {
+  AGENT_ROLE_NEEDS_NEWER_CLI,
   askedAgentRoleOf,
   requestAgentRole,
   type AgentRoleAnswer,
@@ -1367,8 +1368,10 @@ export function registerSetupRoutes(app: HubHono): void {
 
       const agentUserId = provisioned.agentUserId;
       // The role asked, given only on the person's decision (0530). An
-      // operator credential is that decision: worn now (its default brings
-      // its skills as the `duty` preset). A key asks: below.
+      // operator credential (an issuer JWT, the provisioning token, or a
+      // `setup.agent` key held for a pod admin) is that decision: worn now
+      // (its default brings its skills as the `duty` preset). A key asks:
+      // below.
       const wornNow = async (): Promise<AgentRoleAnswer | undefined> => {
         // Never a key's ask (tripwire `personality-writes-person-only`).
         if (!duty || requireApproval) return undefined;
@@ -1398,10 +1401,29 @@ export function registerSetupRoutes(app: HubHono): void {
             ? await requestAgentRole({
                 agentUserId,
                 ownerUserId: agentCreatorId!,
-                agentName: agentLabel,
                 duty,
+                askedBy: "computer",
               })
             : await wornNow();
+        // An older CLI asks a role without `idempotent` and reads an answer
+        // with no key as a server error: it is told plainly to update, and
+        // where the role it asked for waits.
+        if (roleAnswer && requireApproval && body.idempotent !== true)
+          return c.json(
+            {
+              error: `Update the Synap CLI (npm i -g @synap-core/cli): ${agentLabel} on this computer already works, so it is not connected again. ${
+                roleAnswer.state === "proposed"
+                  ? `The role was asked of it: approve it at ${roleAnswer.reviewUrl ?? "your pod's review page"}.`
+                  : roleAnswer.state === "already"
+                    ? `It already is ${roleAnswer.label ?? roleAnswer.slug}.`
+                    : `It cannot be ${roleAnswer.label ?? roleAnswer.slug}: nothing changed.`
+              }`,
+              code: AGENT_ROLE_NEEDS_NEWER_CLI,
+              agentUserId,
+              role: roleAnswer,
+            },
+            409
+          );
         return c.json({
           agentUserId,
           workspaceId: ws?.id ?? null,

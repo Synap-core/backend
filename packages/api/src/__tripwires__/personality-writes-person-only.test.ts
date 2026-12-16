@@ -31,9 +31,13 @@
  *      only from a person's decision: pod admin's add click
  *      (`addAgentToComputer`, a signed-in tRPC door), the device flow's mint
  *      of a request the person approved (`mintForApprovedRequest`), the
- *      approval of a connection (`approvePendingAgentKey`) or of an
- *      `agent/wear_role` request (its executor), and `/setup/agent` asked by
- *      an operator credential (`wornNow`, which refuses a key's ask). The
+ *      approval of a connection by the agent's person
+ *      (`approvePendingAgentKey`; a pod admin's approval files an
+ *      `agent/wear_role` request instead) or of an `agent/wear_role` request
+ *      (its executor, the agent's person only), and `/setup/agent` asked by
+ *      an operator credential: an issuer JWT, the provisioning token or a
+ *      `setup.agent` key held for a pod admin (`wornNow`, which refuses a
+ *      computer's or person's key, `api_key_surface`). The
  *      identity door itself (`findOrCreateServiceAgentUser`,
  *      `provisionSurfaceAgentKey`) wears nothing, so no key route reaches it
  *      through them. Transitively: no Hub route reaches the click, and the

@@ -97,6 +97,7 @@ import {
   revokeMachine,
 } from "../../../services/machine-connect.js";
 import { provisionSurfaceAgentKey } from "../../../services/agent-identity-service.js";
+import { approvePendingAgentKey } from "../../../services/agent-connect.js";
 import { hubAuthMiddleware } from "../_middleware/auth.js";
 import { registerDeviceRoutes } from "./device.js";
 import { registerSetupRoutes } from "./setup.js";
@@ -571,6 +572,7 @@ describe("d812debd: a template's tool surface is its agents' first key's", () =>
 
 describe("0530: `synap agents add --as` on a computer whose engine already works", () => {
   const FIVE = "human-one-agent-per-program";
+  const ADMIN = "human-pod-admin";
   const ask = (bearer: string, body: Record<string, unknown>) =>
     app().request("/setup/agent", {
       method: "POST",
@@ -631,10 +633,22 @@ describe("0530: `synap agents add --as` on a computer whose engine already works
 
   beforeAll(async () => {
     await h.client!.exec(officialAgentDutiesSeedSql());
+    for (const id of [FIVE, ADMIN])
+      await q(
+        `insert into users (id, email, user_type, email_verified, timezone, locale, is_personal_agent)
+         values ($1, $1 || '@x', 'human', true, 'UTC', 'en', false)`,
+        [id]
+      );
+    // ADMIN runs the pod (an owner of the pod-admin space), not FIVE's agents.
     await q(
-      `insert into users (id, email, user_type, email_verified, timezone, locale, is_personal_agent)
-       values ($1, $1 || '@x', 'human', true, 'UTC', 'en', false)`,
-      [FIVE]
+      `insert into workspaces (id, name, owner_id, system_slug)
+       values ('00000000-0000-4000-8000-00000000ad01', 'Pod admin', $1, 'pod-admin')`,
+      [ADMIN]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role)
+       values ('00000000-0000-4000-8000-00000000ad02', '00000000-0000-4000-8000-00000000ad01', $1, 'owner')`,
+      [ADMIN]
     );
     registerAgentExecutors();
   });
@@ -667,6 +681,14 @@ describe("0530: `synap agents add --as` on a computer whose engine already works
       [body.role!.proposalId]
     );
     expect(filed).toEqual({ target_id: codex.agentUserId, status: "pending" });
+    // It names the agent on its computer, as a connection request does.
+    const [named] = await q<{ data: { reasoning: string } }>(
+      `select data from proposals where id = $1`,
+      [body.role!.proposalId]
+    );
+    expect(named!.data.reasoning).toMatch(
+      /^Codex on one-agent-box asked from its computer to be Reviewer too\./
+    );
     // Asked again before the person decides: the same request, not a second.
     const again = await ask(box.computer.apiKey, {
       agentType: "codex",
@@ -719,7 +741,7 @@ describe("0530: `synap agents add --as` on a computer whose engine already works
     ).toEqual([{ id: codex.agentUserId }]);
   });
 
-  it("an older CLI's role ask (no `idempotent`) never swaps the working key: the same request", async () => {
+  it("an older CLI's role ask (no `idempotent`) never swaps the working key: a typed refusal names the request", async () => {
     const { box, codex } = await boxWithCodex("older-cli-box");
     const before = await liveKeysOf(codex.agentUserId);
     const connects = h.connects.length;
@@ -728,12 +750,23 @@ describe("0530: `synap agents add --as` on a computer whose engine already works
       instanceId: "inst-codex",
       role: "reviewer",
     });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({
+    // An older CLI reads `alreadyValid` without a key as a server error: it
+    // is told to update, and where the role it asked for waits.
+    expect(res.status).toBe(409);
+    const refusal = (await res.json()) as {
+      code: string;
+      error: string;
+      role: { state: string; reviewUrl: string };
+    };
+    expect(refusal).toMatchObject({
+      code: "AGENT_ROLE_NEEDS_NEWER_CLI",
       agentUserId: codex.agentUserId,
-      alreadyValid: true,
       role: { slug: "reviewer", state: "proposed" },
     });
+    expect(refusal.error).toMatch(/^Update the Synap CLI/);
+    expect(refusal.error).toContain(
+      `The role was asked of it: approve it at ${refusal.role.reviewUrl}.`
+    );
     // No pending key filed: an approval of one would replace this instance's.
     expect(h.connects.length).toBe(connects);
     expect(await liveKeysOf(codex.agentUserId)).toEqual(before);
@@ -765,7 +798,7 @@ describe("0530: `synap agents add --as` on a computer whose engine already works
     expect(await roles(codex.agentUserId)).toEqual({ default: null, also: [] });
   });
 
-  it("only the agent's person (or a pod admin) approves the role", async () => {
+  it("only the agent's person approves the role: a pod admin, or anyone else, may not", async () => {
     const { box, codex } = await boxWithCodex("stranger-box");
     const res = await ask(box.computer.apiKey, {
       agentType: "codex",
@@ -774,9 +807,79 @@ describe("0530: `synap agents add --as` on a computer whose engine already works
       idempotent: true,
     });
     const { role } = (await res.json()) as { role: { proposalId: string } };
-    await expect(approveWear(role.proposalId, ONE)).rejects.toThrow(
-      /Only the person this agent belongs to/
-    );
+    for (const who of [ADMIN, ONE])
+      await expect(approveWear(role.proposalId, who)).rejects.toThrow(
+        /Only the person this agent belongs to can give it a role/
+      );
     expect(await roles(codex.agentUserId)).toEqual({ default: null, also: [] });
+  });
+
+  it("a pod admin approving the connection connects it, and files the role for its person", async () => {
+    const { box, codex } = await boxWithCodex("admin-approves-box");
+    const res = await ask(box.computer.apiKey, {
+      agentType: "codex",
+      instanceId: "inst-codex-second-key",
+      role: "reviewer",
+      idempotent: true,
+    });
+    const { pendingToken } = (await res.json()) as { pendingToken: string };
+    // The agent/connect request the door filed (filed by a stub here): it
+    // carries the role, as `fileAgentConnectProposal` stores it.
+    expect(h.connects.at(-1)).toMatchObject({
+      keyId: pendingToken,
+      role: { slug: "reviewer", label: "Reviewer" },
+    });
+    await q(
+      `insert into proposals (id, target_type, target_id, proposal_type, status, data, created_by)
+       values (gen_random_uuid(), 'agent', $1, 'connect', 'pending', $2::jsonb, $3)`,
+      [
+        codex.agentUserId,
+        JSON.stringify({
+          agentUserId: codex.agentUserId,
+          keyId: pendingToken,
+          requests: [],
+          asked: [],
+          role: { slug: "reviewer", label: "Reviewer" },
+        }),
+        FIVE,
+      ]
+    );
+    expect(
+      await approvePendingAgentKey({
+        keyId: pendingToken,
+        approverId: ADMIN,
+        presenceChecked: "applyProposalApproval",
+      })
+    ).toBe("approved");
+    // Connected, and nothing worn on the admin's say.
+    expect(await roles(codex.agentUserId)).toEqual({ default: null, also: [] });
+    const filed = await q<{
+      created_by: string;
+      status: string;
+      data: { role: { slug: string }; reasoning: string };
+    }>(
+      `select created_by, status, data from proposals where target_type = 'agent' and proposal_type = 'wear_role' and target_id = $1`,
+      [codex.agentUserId]
+    );
+    expect(filed).toHaveLength(1);
+    expect(filed[0]).toMatchObject({
+      created_by: FIVE,
+      status: "pending",
+      data: { role: { slug: "reviewer" } },
+    });
+    // It names the agent on its computer, and who approved the connection.
+    expect(filed[0]!.data.reasoning).toMatch(
+      /^A pod admin approved Codex on admin-approves-box's connection/
+    );
+    // Its person's own approval then wears it.
+    const [wear] = await q<{ id: string }>(
+      `select id from proposals where target_type = 'agent' and proposal_type = 'wear_role' and target_id = $1`,
+      [codex.agentUserId]
+    );
+    await approveWear(wear!.id);
+    expect(await roles(codex.agentUserId)).toEqual({
+      default: "reviewer",
+      also: [],
+    });
   });
 });

@@ -40,7 +40,29 @@ export type AgentPlaceIndexState =
   /** Swapped now: no place held two agents. */
   | { state: "swapped" }
   /** Kept as 0395 made it: these places hold several agents. */
-  | { state: "held"; groups: AgentPlaceGroup[] };
+  | { state: "held"; groups: AgentPlaceGroup[] }
+  /**
+   * Not swapped: the `users` table stayed locked past `LOCK_TIMEOUT` (a
+   * long write). Nothing changed; the next boot tries again.
+   */
+  | { state: "busy" };
+
+/**
+ * How long the swap waits for the `users` table. DROP/CREATE INDEX take a
+ * lock every read of `users` queues behind: a boot never holds the pod
+ * still waiting on a long write; it gives up and tries at the next boot.
+ */
+export const AGENT_PLACE_INDEX_LOCK_TIMEOUT = "3s";
+
+/** Postgres `lock_not_available`, the code a `lock_timeout` raises. */
+const LOCK_NOT_AVAILABLE = "55P03";
+const lockTimedOut = (err: unknown): boolean => {
+  for (let e = err as { code?: unknown; cause?: unknown } | undefined; e;) {
+    if (e.code === LOCK_NOT_AVAILABLE) return true;
+    e = e.cause as typeof e;
+  }
+  return false;
+};
 
 /** What runs the SQL: the pod's db, or a transaction of it (and PGlite's). */
 interface Executor {
@@ -108,15 +130,28 @@ async function hasIndex(database: Executor, name: string): Promise<boolean> {
 /**
  * Swap 0395's index for the place index once no place holds two agents;
  * else keep it and answer the groups. Idempotent and safe to run from two
- * processes at once (a transaction-scoped advisory lock, re-checked inside).
+ * processes at once (a transaction-scoped advisory lock, re-checked inside);
+ * it waits at most `AGENT_PLACE_INDEX_LOCK_TIMEOUT` for the table (`busy`).
  */
 export async function ensureAgentPlaceIndex(
   database: Database
 ): Promise<AgentPlaceIndexState> {
   if (await hasIndex(database, AGENT_PLACE_INDEX)) return { state: "in_place" };
+  try {
+    return await swapUnlessHeld(database);
+  } catch (err) {
+    if (lockTimedOut(err)) return { state: "busy" };
+    throw err;
+  }
+}
+
+function swapUnlessHeld(database: Database): Promise<AgentPlaceIndexState> {
   return database.transaction(async (tx) => {
     await tx.execute(
       sql`SELECT pg_advisory_xact_lock(hashtext('0530:agent-place-index'))`
+    );
+    await tx.execute(
+      sql.raw(`SET LOCAL lock_timeout = '${AGENT_PLACE_INDEX_LOCK_TIMEOUT}'`)
     );
     if (await hasIndex(tx, AGENT_PLACE_INDEX)) return { state: "in_place" };
     const groups = await agentPlaceGroups(tx);
