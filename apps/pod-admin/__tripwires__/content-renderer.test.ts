@@ -373,6 +373,9 @@ describe("content is drawn, never injected", () => {
         // A scope's Home bound to a page: its page runs as a record's
         // attached page does (`DocumentContentSection`; `scope-home.test.tsx`).
         join("app", "_lib", "scope-home", "scope-home.tsx"),
+        // A document's Look picker: the selected look's preview, ONE frame
+        // while the picker is open (`look-picker.test.tsx`).
+        join("app", "_lib", "look-picker", "look-picker.tsx"),
         join("app", "open", "_views", "document-view.tsx"),
         join("app", "open", "_views", "entity-body.tsx"),
         join("app", "proposal", "[id]", "LiveObject.tsx"),
@@ -475,6 +478,9 @@ describe("content is drawn, never injected", () => {
         // A scope's Home: its bound cell (one frame per page, anchored to the
         // space or the project) or its bound view (`scope-home.test.tsx`).
         join("app", "_lib", "scope-home", "scope-home.tsx"),
+        // A document's Look picker: the selected look drawing the document,
+        // one frame while the picker is open (`look-picker.test.tsx`).
+        join("app", "_lib", "look-picker", "look-picker.tsx"),
         // An engine object's page body (wave eb60e1fd): a bound cell, else
         // the bundle's `defaults.<kind>`, else the page's own body, one
         // frame per page (`engine-home-renderer.test.ts`).

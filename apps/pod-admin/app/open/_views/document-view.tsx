@@ -76,7 +76,7 @@ import {
   RenderedObject,
   useDrawsCell,
 } from "../../_lib/object/content/rendered-object";
-import { RendererSwitch } from "../../_lib/object/content/renderer-switch";
+import { DocumentLook } from "../../_lib/look-picker/look-picker";
 import { TimeDoor } from "../../_lib/object/time/time-panel";
 import { ShareMenu } from "../../_lib/object/share/share-menu";
 import { EDITABLE_DOCUMENT_TYPES } from "../../_lib/object/content/use-object-renderer";
@@ -237,15 +237,18 @@ export function DocumentView({
           : null,
         // The renderer drawing a text document, and the door to pick
         // another or the reader (absent when nothing can draw it here),
-        // then Share (in the card; the reader's bar draws its own: one
+        // with "Change look…" (the Look picker: the look saved for
+        // everyone), then Share (in the card; the reader's bar draws its own: one
         // Share either way), then the Time door: its requests, versions and
         // comments beside.
         secondaryActions: (
           <>
             {editable && (
-              <RendererSwitch
+              <DocumentLook
                 subject={editorSubject}
                 workspaceId={workspaceId}
+                title={title}
+                readBody={readBody}
               />
             )}
             {!reader && <ShareMenu documentId={id} />}
