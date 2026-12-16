@@ -331,6 +331,9 @@ beforeEach(() => {
   h.invalidated = [];
   h.onAction = null;
   h.previews = [];
+  // The device pick and the kept request live in sessionStorage too: a test
+  // starts with neither (forgetting the memory alone reloads them).
+  window.sessionStorage.clear();
   forgetPicks();
   forgetPendingLooks();
 });
