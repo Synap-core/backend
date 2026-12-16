@@ -67845,6 +67845,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					action: "refuse";
 				}>> | undefined;
 				proposalId: string;
+				requireUndecided?: boolean | undefined;
 				stopAt?: string | undefined;
 			};
 			meta: object;
