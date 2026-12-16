@@ -6098,7 +6098,7 @@
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "What happened, newest first — read-only. A RANGE: `from` (ISO, or YYYY-MM-DD in the person's zone) and `to` (default now; a day counts whole), or a `preset`; narrow it to a space (`workspaceId`), a session, `types` or things (`subjectIds`). Range limits scale with scope: a refusal says how to narrow. Page with `nextCursor` as `cursor`. WITHOUT a range, name ONE of `goalId`, `sessionId`, `pr` (`owner/name#n` or url): its history (moves, decisions, asks, PR and CI facts). Items: `id`, `at`, `type`/`kind`, `actor`, `refs`; `truncated` = more. How: `load_skill` `system/synap/lenses`.",
+      "description": "What happened, newest first — read-only. A RANGE: `from` (ISO, or YYYY-MM-DD in the person's zone) and `to` (default now; a day counts whole), or a `preset`; narrow it to a space (`workspaceId`), a project, a session, `types` or things (`subjectIds`). Range limits scale with scope: a refusal says how to narrow. Page with `nextCursor` as `cursor`. WITHOUT a range, name ONE of `goalId`, `sessionId`, `pr` (`owner/name#n` or url): its history (moves, decisions, asks, PR and CI facts). Items: `id`, `at`, `type`/`kind`, `actor`, `refs`; `truncated` = more. How: `load_skill` `system/synap/lenses`.",
       "parameters": [
         { "name": "goalId", "type": "string", "required": false },
         { "name": "sessionId", "type": "string", "required": false },
@@ -6120,6 +6120,7 @@
           ]
         },
         { "name": "workspaceId", "type": "string", "required": false },
+        { "name": "projectId", "type": "string", "required": false },
         { "name": "subjectIds", "type": "array<string>", "required": false },
         {
           "name": "subjectTypes",
@@ -6151,6 +6152,7 @@
             ]
           },
           "workspaceId": { "type": "string" },
+          "projectId": { "type": "string" },
           "subjectIds": {
             "maxItems": 50,
             "type": "array",

@@ -4225,7 +4225,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "What happened, newest first — read-only. A RANGE: `from` (ISO, or YYYY-MM-DD in the person's zone) and `to` (default now; a day counts whole), or a `preset`; narrow it to a space (`workspaceId`), a session, `types` or things (`subjectIds`). Range limits scale with scope: a refusal says how to narrow. Page with `nextCursor` as `cursor`. WITHOUT a range, name ONE of `goalId`, `sessionId`, `pr` (`owner/name#n` or url): its history (moves, decisions, asks, PR and CI facts). Items: `id`, `at`, `type`/`kind`, `actor`, `refs`; `truncated` = more. How: `load_skill` `system/synap/lenses`.",
+        "What happened, newest first — read-only. A RANGE: `from` (ISO, or YYYY-MM-DD in the person's zone) and `to` (default now; a day counts whole), or a `preset`; narrow it to a space (`workspaceId`), a project, a session, `types` or things (`subjectIds`). Range limits scale with scope: a refusal says how to narrow. Page with `nextCursor` as `cursor`. WITHOUT a range, name ONE of `goalId`, `sessionId`, `pr` (`owner/name#n` or url): its history (moves, decisions, asks, PR and CI facts). Items: `id`, `at`, `type`/`kind`, `actor`, `refs`; `truncated` = more. How: `load_skill` `system/synap/lenses`.",
       input: z.object({
         goalId: z.string().optional(),
         sessionId: z.string().optional(),
@@ -4234,6 +4234,7 @@ export function toolDefinitions() {
         to: z.string().optional(),
         preset: z.enum(TIMELINE_PRESETS).optional(),
         workspaceId: z.string().optional(),
+        projectId: z.string().optional(),
         subjectIds: z.array(z.string()).max(50).optional(),
         subjectTypes: z
           .array(z.string())

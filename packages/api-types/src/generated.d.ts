@@ -8338,6 +8338,11 @@ export interface EventsWindowAnswer {
 	items: EventsWindowItem[];
 	/** Pass back as `cursor` for the next (older) page; null on the last. */
 	nextCursor: string | null;
+	/**
+	 * `"scope"`: the read's scope (a project's records and sessions) held more
+	 * things than one read names; the page covers the first of them only.
+	 */
+	truncated?: "scope";
 }
 /**
  * What a frame is ABOUT, and the brand it draws in (frame contract v3).
@@ -51789,6 +51794,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				lean?: boolean | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
+				projectId?: string | undefined;
 				sessionId?: string | undefined;
 				since?: unknown;
 				subjectType?: "apiKey" | "chat" | "document" | "entity" | "member" | "message" | "project" | "relation" | "system" | "task" | "user" | "workspace" | undefined;
@@ -51872,6 +51878,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				cursor?: string | undefined;
 				from: unknown;
 				limit?: number | undefined;
+				projectId?: string | undefined;
 				sessionId?: string | undefined;
 				subjectIds?: string[] | undefined;
 				subjectTypes?: string[] | undefined;

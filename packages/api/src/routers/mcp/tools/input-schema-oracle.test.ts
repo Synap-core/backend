@@ -115,6 +115,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_get_timeline.properties.subjectTypes": TIMELINE_RANGE,
   "synap_get_timeline.properties.types": TIMELINE_RANGE,
   "synap_get_timeline.properties.cursor": TIMELINE_RANGE,
+  "synap_get_timeline.properties.projectId":
+    "a range narrows to a project: its filed records and its sessions (founder answer project-activity, session 9c36edea), after the manifest was frozen",
   "synap_ask_person.properties.resolvesWhen": RESOLVES_WHEN,
   "synap_ask_person.properties.subjectKey": SUBJECT_KEY,
   "synap_start_session.properties.outcomes.items.properties.subjectKey":
