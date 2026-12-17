@@ -40,6 +40,7 @@ import {
   GOOGLE_EVENT_MAPPING,
   GOOGLE_THREAD_MAPPING,
 } from "./google-sync-mappings.js";
+import { emptySyncGraph, mergeSyncGraph } from "./sync-graph.js";
 
 function handler(kind: string): SyncKindHandler {
   const found = getSyncKinds("google").find((x) => x.kind === kind);
@@ -280,6 +281,63 @@ describe("google kinds with no declared mapping (built-in)", () => {
     ]).toEqual([["event", "person", "company"], ["event"]]);
     expect(handler("contact").openableProfileSlugs).toEqual([]);
     expect(handler("email.thread").profileSlugs).toEqual(["person", "company"]);
+  });
+});
+
+describe("one chain per item: its own record, then what is extracted from it", () => {
+  it("marks the attendees extracted from their event, never the event itself", () => {
+    const { graph } = handler("event").mapItems(
+      [
+        {
+          id: "ev-1",
+          summary: "Acme sync",
+          start: { dateTime: "2026-09-01T10:00:00Z" },
+          attendees: [{ email: "jelle@acme-corp.io" }],
+        },
+      ],
+      ctxFor("event")
+    );
+    const byRef = new Map(graph.entities.map((e) => [e.ref, e]));
+    expect(byRef.get("event:ev-1")?.extractedFrom).toBeUndefined();
+    const item = { source: "google", externalId: "ev-1" };
+    expect(byRef.get("person:jelle@acme-corp.io")?.extractedFrom).toEqual(item);
+    expect(byRef.get("company:acme-corp.io")?.extractedFrom).toEqual(item);
+  });
+
+  it("a contact's person is its record; its company is extracted", () => {
+    const { graph } = handler("contact").mapItems(
+      [
+        {
+          resourceName: "people/c1",
+          names: [{ displayName: "Jelle Bets" }],
+          emailAddresses: [{ value: "jelle@acme-corp.io" }],
+        },
+      ],
+      ctxFor("contact")
+    );
+    const person = graph.entities.find((e) => e.profileSlug === "person");
+    expect(person?.extractedFrom).toBeUndefined();
+    expect(
+      graph.entities.find((e) => e.profileSlug === "company")?.extractedFrom
+    ).toEqual({ source: "google", externalId: "people/c1" });
+  });
+
+  it("a page that holds a person as a record AND as an extraction keeps it as a record", () => {
+    const person = (extracted: boolean) => ({
+      ref: "person:jelle@acme-corp.io",
+      profileSlug: "person",
+      title: "Jelle",
+      properties: {},
+      identity: { source: "email", externalId: "jelle@acme-corp.io", url: null },
+      ...(extracted
+        ? { extractedFrom: { source: "google", externalId: "ev-1" } }
+        : {}),
+    });
+    const graph = emptySyncGraph();
+    mergeSyncGraph(graph, { entities: [person(true)], relations: [] });
+    mergeSyncGraph(graph, { entities: [person(false)], relations: [] });
+    expect(graph.entities).toHaveLength(1);
+    expect(graph.entities[0]!.extractedFrom).toBeUndefined();
   });
 });
 

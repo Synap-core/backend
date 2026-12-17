@@ -1005,15 +1005,23 @@ describe("steady run under an auto rule", () => {
       },
       delivery: "shadow",
     });
-    // A correspondent's record is named as its link names it (provider `email`).
+    // ONE CHAIN per item: the event is the item's own record, its fact's id
+    // heads the chain; the attendee extracted from it joins that chain.
+    const ev1Fact = `owed-${owed.findIndex((f) => f.subjectId === "id:google:ev1") + 1}`;
     expect(owed).toContainEqual(
       expect.objectContaining({
         subjectId: "id:email:jelle@acme-corp.io",
         data: expect.objectContaining({
-          sync: expect.objectContaining({
+          sync: {
+            connectionId: "conn-1",
+            kind: "event",
+            runId,
+            // Named as its link names it (provider `email`).
             externalId: "jelle@acme-corp.io",
             externalProvider: "email",
-          }),
+            extractedFrom: { externalProvider: "google", externalId: "ev1" },
+            chainId: ev1Fact,
+          },
         }),
       })
     );
@@ -1023,13 +1031,44 @@ describe("steady run under an auto rule", () => {
         action: "create",
         origin: "sync",
         delivery: "shadow",
-        // The fan-out keys the matcher reads, plus where it came from.
+        // The fan-out keys the matcher reads, plus where it came from: the
+        // edge joins its source entity's chain.
         data: expect.objectContaining({
           relationType: "attended_by",
-          sync: { connectionId: "conn-1", kind: "event", runId },
+          fromEntityId: "id:google:ev1",
+          sync: { connectionId: "conn-1", kind: "event", runId, chainId: ev1Fact },
         }),
       })
     );
+    // Each page's records land before what is extracted from them.
+    const firstExtracted = h.upsert.mock.calls.findIndex(
+      (c) => (c[0] as { profileSlug: string }).profileSlug !== "event"
+    );
+    expect(
+      (h.upsert.mock.calls[0]![0] as { externalId: string }).externalId
+    ).toBe("ev1");
+    expect(firstExtracted).toBeGreaterThan(0);
+  });
+
+  it("a Gmail thread has no record yet: its correspondents name the thread and no chain (the mail-as-records gap)", async () => {
+    h.sync.kinds = {
+      event: { enabled: false },
+      "email.thread": { enabled: true },
+      contact: { enabled: false },
+    };
+    h.state = { "email.thread": { phase: "synced", cursor: CURSOR } };
+    await runConnectionSync({ provider: "google" });
+    const ana = h.owe.mock.calls
+      .map((c) => c[0] as { subjectId?: string; data?: { sync?: unknown } })
+      .find((f) => f.subjectId === "id:email:ana@acme-corp.io");
+    expect(ana?.data?.sync).toMatchObject({
+      kind: "email.thread",
+      extractedFrom: {
+        externalProvider: "google",
+        externalId: "18f2a1b3c4d5e6f7",
+      },
+      chainId: null,
+    });
   });
 
   it("logs each write under its owed id AFTER the commit, then dispatches it", async () => {

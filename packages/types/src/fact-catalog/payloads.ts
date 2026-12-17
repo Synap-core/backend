@@ -31,7 +31,8 @@ export const EmptyPayload = z.object({});
  * write owes): the connection, the kind it mirrors, the run, and the record as
  * its external link names it (`externalProvider` + `externalId`; absent on an
  * edge). `match` on a record merged into one already in the pod: found by its
- * own external link, or by a strong identity (an email, a phone).
+ * own external link, or by a strong identity (an email, a phone). One chain
+ * per imported item: the item's record, then what was extracted from it.
  */
 export const SyncWriteSource = z.looseObject({
   connectionId: id,
@@ -40,6 +41,19 @@ export const SyncWriteSource = z.looseObject({
   externalId: z.string().optional(),
   externalProvider: z.string().optional(),
   match: z.enum(["link", "identity"]).optional(),
+  /**
+   * Set when the entity was EXTRACTED from an item (an event's attendee, a
+   * thread's correspondent): that item, as its record's link names it. Absent
+   * = the write is the item's own record, whose fact's id heads the chain.
+   */
+  extractedFrom: z
+    .looseObject({ externalProvider: z.string(), externalId: z.string() })
+    .optional(),
+  /**
+   * The item's chain: its own record's fact id (an extraction, or an edge: its
+   * source entity's chain). Null while the item has no record in the pod.
+   */
+  chainId: id.nullable().optional(),
 });
 
 export const EntityCreatedPayload = z.looseObject({

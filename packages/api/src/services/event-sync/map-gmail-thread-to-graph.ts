@@ -28,6 +28,7 @@
 import type { SyncGraph } from "./sync-graph.js";
 import { writeCorrespondentsShape, isShapeSkip } from "./shape-writers.js";
 import { GOOGLE_THREAD_MAPPING } from "./google-sync-mappings.js";
+import { GOOGLE_PROVIDER } from "./map-gcal-to-graph.js";
 import {
   syncKindMappingSchema,
   type CorrespondentsMapping,
@@ -71,7 +72,7 @@ export interface GmailThreadGraph {
 export function mapGmailThreadToGraph(
   item: GmailThreadItem
 ): GmailThreadGraph | null {
-  const written = writeCorrespondentsShape(THREAD_MAPPING, item);
+  const written = writeCorrespondentsShape(THREAD_MAPPING, item, GOOGLE_PROVIDER);
   if (isShapeSkip(written)) return null;
   return {
     threadId: written.externalId,

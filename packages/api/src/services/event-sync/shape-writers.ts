@@ -28,6 +28,7 @@ import {
 import {
   emptySyncGraph,
   isAutomatedAddress,
+  markExtracted,
   mergeSyncGraph,
   parseAddressList,
   participantsGraph,
@@ -167,6 +168,9 @@ export function writeEventShape(
     )
   );
 
+  // The event is the item's own record; its people and companies are
+  // extracted from it.
+  markExtracted(graph, { source: provider, externalId }, ref);
   return { externalId, ref, graph, isAllDay };
 }
 
@@ -231,6 +235,12 @@ export function writeContactShape(
     ],
     relations: [],
   });
+  // The contact's person is the item's own record; its company is extracted.
+  markExtracted(
+    graph,
+    { source: provider, externalId },
+    email ? personRef(email) : `contact:${externalId}`
+  );
   return { externalId, graph };
 }
 
@@ -252,7 +262,8 @@ export interface CorrespondentsShapeResult {
  */
 export function writeCorrespondentsShape(
   mapping: CorrespondentsMapping,
-  item: unknown
+  item: unknown,
+  provider: string
 ): CorrespondentsShapeResult | ShapeSkip {
   const r = mapping.record;
   const m = r.message;
@@ -295,6 +306,9 @@ export function writeCorrespondentsShape(
 
   const graph = emptySyncGraph();
   mergeSyncGraph(graph, participantsGraph([...byEmail.values()]));
+  // GAP (mail-as-records slice): the thread has no record of its own yet, so
+  // its people are extracted from an item the pod does not hold.
+  markExtracted(graph, { source: provider, externalId });
   return { externalId, graph, lastMessageMs };
 }
 
@@ -312,7 +326,7 @@ export function writeShape(
     case "contact":
       return writeContactShape(mapping, item, provider);
     case "correspondents":
-      return writeCorrespondentsShape(mapping, item);
+      return writeCorrespondentsShape(mapping, item, provider);
   }
 }
 

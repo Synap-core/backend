@@ -106,6 +106,7 @@ import {
   separateSyncCreates,
   type SyncGraph,
   type SyncGraphEntity,
+  type SyncItemKey,
 } from "./sync-graph.js";
 import {
   getSyncKinds,
@@ -664,27 +665,57 @@ export interface UpsertSyncGraphResult {
  * so the feed of what a source brought (and what it became) reads it from the
  * event log. `externalProvider` + `externalId` name the record as its external
  * link does (a correspondent's provider is `email`, not the connection's).
+ *
+ * ONE CHAIN per item (founder rule, 17 Dec 2026: an item lands first as its
+ * own record, what is extracted from it links back). An item's own record is
+ * the chain's head: its fact's id is the chain id. What was extracted from it
+ * says `extractedFrom` (the item) and `chainId` (that head's fact id; null
+ * while the item has no record in the pod, e.g. a Gmail thread, or its record
+ * was held for review). An edge carries the chain of its source entity.
  */
 function syncWriteSource(
   ctx: SyncKindContext,
-  identity?: { source: string; externalId: string },
-  match?: "link" | "identity"
+  opts: {
+    identity?: { source: string; externalId: string };
+    match?: "link" | "identity";
+    extractedFrom?: SyncItemKey;
+    chainId?: string | null;
+  } = {}
 ): Record<string, unknown> {
   return {
     connectionId: ctx.connectionId,
     kind: ctx.kind,
     runId: ctx.runId ?? null,
-    ...(identity
-      ? { externalId: identity.externalId, externalProvider: identity.source }
+    ...(opts.identity
+      ? {
+          externalId: opts.identity.externalId,
+          externalProvider: opts.identity.source,
+        }
       : {}),
     // A merge: matched by its own external link, or by a strong identity.
-    ...(match ? { match } : {}),
+    ...(opts.match ? { match: opts.match } : {}),
+    ...(opts.extractedFrom
+      ? {
+          extractedFrom: {
+            externalProvider: opts.extractedFrom.source,
+            externalId: opts.extractedFrom.externalId,
+          },
+        }
+      : {}),
+    ...(opts.chainId !== undefined ? { chainId: opts.chainId } : {}),
   };
+}
+
+/** The key an item's record is found under when its extractions land. */
+function itemKey(item: SyncItemKey): string {
+  return `${item.source}:${item.externalId}`;
 }
 
 /** What landing one record did. */
 interface LandedEntity {
   entityId: string;
+  /** The chain its fact heads (an item's record) or belongs to; null: none. */
+  chainId: string | null;
   outcome: "created" | "merged";
   /** A matched record's refresh: written, held by the rule, or none to do. */
   refresh: "written" | "held" | "none";
@@ -731,8 +762,13 @@ async function landSyncEntity(
   e: SyncGraphEntity,
   handlers: SyncKindHandler[],
   ctx: SyncKindContext,
-  gate: SyncWriteGate
+  gate: SyncWriteGate,
+  /** An extraction: the chain of the item it came from (null: no record). */
+  itemChainId: string | null
 ): Promise<LandedEntity> {
+  const chain = e.extractedFrom
+    ? { extractedFrom: e.extractedFrom, chainId: itemChainId }
+    : {};
   const landed = await database.transaction(async (tx) => {
     const upserter = new EntityUpsertService(
       tx as unknown as typeof database,
@@ -761,7 +797,7 @@ async function landSyncEntity(
       const data = {
         profileSlug: e.profileSlug,
         source: ctx.provider,
-        sync: syncWriteSource(ctx, e.identity),
+        sync: syncWriteSource(ctx, { identity: e.identity, ...chain }),
       };
       const owed = await oweEvent(tx, {
         subjectType: "entity",
@@ -787,7 +823,7 @@ async function landSyncEntity(
     const data = {
       profileSlug: e.profileSlug,
       source: ctx.provider,
-      sync: syncWriteSource(ctx, e.identity, match),
+      sync: syncWriteSource(ctx, { identity: e.identity, match, ...chain }),
     };
     if (refresh === "written") {
       const owed = await oweEvent(tx, {
@@ -841,6 +877,8 @@ async function landSyncEntity(
   await dispatchOwed(landed.owed);
   return {
     entityId: landed.entityId,
+    // An item's own record heads its chain: its fact's id.
+    chainId: e.extractedFrom ? itemChainId : landed.owed.id,
     outcome: landed.outcome,
     refresh: landed.refresh,
   };
@@ -861,6 +899,10 @@ export async function upsertSyncGraph(
 ): Promise<UpsertSyncGraphResult> {
   const database = await getDb();
   const refToId = new Map<string, string>();
+  /** ref → the chain its fact heads or belongs to (an edge takes its source's). */
+  const refToChain = new Map<string, string | null>();
+  /** An item's record → its fact's id: the chain its extractions join. */
+  const chainByItem = new Map<string, string>();
   const deferred = emptySyncGraph();
   const byRef = new Map(graph.entities.map((e) => [e.ref, e]));
   let created = 0;
@@ -873,7 +915,13 @@ export async function upsertSyncGraph(
       deferred.entities.push(e);
   };
 
-  for (const e of graph.entities) {
+  // Each item's own record lands first, so what is extracted from it can name
+  // its chain.
+  const ordered = [
+    ...graph.entities.filter((e) => !e.extractedFrom),
+    ...graph.entities.filter((e) => e.extractedFrom),
+  ];
+  for (const e of ordered) {
     const idem = linkIdempotency(ctx.owner, e.identity.source);
     // Kind dedup BEFORE the upsert: an adopted entity gets the provider link, so
     // the upsert's exact external-link step lands on it instead of creating.
@@ -892,8 +940,21 @@ export async function upsertSyncGraph(
         continue;
       }
     }
-    const landed = await landSyncEntity(database, e, handlers, ctx, gate);
+    const landed = await landSyncEntity(
+      database,
+      e,
+      handlers,
+      ctx,
+      gate,
+      e.extractedFrom
+        ? (chainByItem.get(itemKey(e.extractedFrom)) ?? null)
+        : null
+    );
     refToId.set(e.ref, landed.entityId);
+    refToChain.set(e.ref, landed.chainId);
+    if (!e.extractedFrom && landed.chainId) {
+      chainByItem.set(itemKey(e.identity), landed.chainId);
+    }
     if (landed.outcome === "created") {
       created += 1;
       tallyProfile(byProfile, e.profileSlug, "created");
@@ -928,7 +989,9 @@ export async function upsertSyncGraph(
       deferred.relations.push(r);
       continue;
     }
-    const sync = syncWriteSource(ctx);
+    const sync = syncWriteSource(ctx, {
+      chainId: refToChain.get(r.sourceRef) ?? null,
+    });
     // The fan-out speaks the relation door's keys (`relations.create`), so a
     // reactor reads ONE shape whoever made the edge — the interaction reactor
     // reads `relationType` (a synced meeting's `attended_by`).
