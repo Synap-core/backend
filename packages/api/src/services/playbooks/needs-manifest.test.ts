@@ -130,16 +130,16 @@ describe("needsOf — the declared tools, in the run's own order", () => {
           "publish_post",
           "fireflies",
           "ibis-decision-analysis",
-          "gmail_send",
+          "crm_find",
         ],
       },
       ctx()
     );
     expect(m.permissions).toEqual([...SHORT_RUN_FLOOR, "web_search"].sort());
     expect(m.verbIds).toEqual([
+      "crm_find",
       "fireflies_import_last_meeting",
       "fireflies_search",
-      "gmail_send",
       "ibis-decision-analysis",
       "postiz_schedule_post",
     ]);
@@ -489,9 +489,10 @@ describe("diffNeeds", () => {
   });
 
   it("chains with needsOf: an edit that adds an intent adds its verbs", () => {
-    const before = needsOf({ stages: [], tools: ["gmail_send"] }, ctx());
+    const before = needsOf({ stages: [], tools: ["crm_find"] }, ctx());
+    expect(before.verbIds).toEqual(["crm_find"]);
     const after = needsOf(
-      { stages: [], tools: ["gmail_send", "publish_post"] },
+      { stages: [], tools: ["crm_find", "publish_post"] },
       ctx()
     );
     expect(diffNeeds(before, after).added).toEqual({
