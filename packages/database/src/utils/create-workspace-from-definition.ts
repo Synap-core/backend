@@ -201,6 +201,46 @@ export function unresolvedProfileReferences(
   );
 }
 
+/**
+ * The SYSTEM profiles the definition references (view scope, seed, entityLink)
+ * without declaring them, resolved to their rows BEFORE the workspace row is
+ * written (Synap report c2ba1917). The cross-reference check and the preflight
+ * both treat a system slug as resolved ("every pod seeds it"), but the create
+ * loop fills `profileMap` from the declared profiles only, so the official
+ * `operations` (company, person, deal), `finance` (company, person) and
+ * `content-os` (file) threw "Profile slug 'company' was not found in
+ * profileMap after profile creation — this is a bug" at the relations step,
+ * after writing an empty space. Read through the same lens the reconcile
+ * resolves an undeclared slug with (`getBySlug(s)ForWorkspace`: a system row is
+ * visible from every workspace). A system slug the pod does not carry is a
+ * failure HERE, before any write — never a half-built space.
+ */
+async function resolveUndeclaredSystemProfiles(
+  def: WorkspaceDefinitionInput,
+  workspaceId: string,
+  label: string
+): Promise<Record<string, string>> {
+  const declared = new Set((def.profiles ?? []).map((p) => p.slug));
+  const slugs = [...referencedProfileSlugs(def)].filter(
+    (s) => !declared.has(s) && SYSTEM_PROFILE_SLUGS.has(s)
+  );
+  if (slugs.length === 0) return {};
+  const found = await new ProfileRepository(
+    await getDb()
+  ).getBySlugsForWorkspace(slugs, workspaceId);
+  const missing = slugs.filter((s) => !found.has(s));
+  if (missing.length > 0) {
+    throw new Error(
+      `Definition validation failed for '${label}': system profile${missing.length > 1 ? "s" : ""} ${missing
+        .map((s) => `'${s}'`)
+        .join(
+          ", "
+        )} not found on this pod (seeded at boot by ensureSystemProfiles)`
+    );
+  }
+  return Object.fromEntries(slugs.map((s) => [s, found.get(s)!.id]));
+}
+
 // ─── Definition validation ────────────────────────────────────────────────────
 import { z } from "zod";
 
@@ -760,6 +800,12 @@ export async function createWorkspaceFromDefinition(
 
   const isResume = !!resumeFrom;
   const workspaceId = isResume ? resumeFrom!.workspaceId : randomUUID();
+  // Before the first write: the system kinds linked without being declared.
+  const undeclaredSystemProfiles = await resolveUndeclaredSystemProfiles(
+    definition,
+    workspaceId,
+    templateLabel
+  );
   /** Steps that already completed in a previous run (resume only). */
   const priorSteps = new Set(isResume ? resumeFrom!.completedSteps : []);
   const stepDone = (step: string) => priorSteps.has(step);
@@ -1055,8 +1101,10 @@ export async function createWorkspaceFromDefinition(
   }
   onProgress?.("member", 15, "Member ready");
 
-  // 3. Create profiles and collect slug → id mapping
-  const profileMap: Record<string, string> = {};
+  // 3. Create profiles and collect slug → id mapping. The system kinds the
+  // definition links without declaring are in it from the start (read above);
+  // the loop below adds the declared ones.
+  const profileMap: Record<string, string> = { ...undeclaredSystemProfiles };
   const profileRepo = new ProfileRepository(dbConn);
   const propDefRepo = new PropertyDefRepository(dbConn);
   const profilePropRepo = new ProfilePropertyRepository(dbConn);
@@ -1437,8 +1485,9 @@ export async function createWorkspaceFromDefinition(
       const sourceProfileId = profileMap[link.sourceProfileSlug];
       const targetProfileId = profileMap[link.targetProfileSlug];
       if (!sourceProfileId || !targetProfileId) {
-        // Validation already caught missing slugs; this handles slugs that resolved
-        // to system profiles not yet in profileMap (shouldn't happen post-validation).
+        // Validation caught unknown slugs and the undeclared system kinds were
+        // resolved before the workspace row; a slug still missing here is a
+        // declared profile the loop skipped (a profileKind conflict).
         await handleStepError(
           `relations[${link.sourceProfileSlug}->${link.targetProfileSlug}]`,
           new Error(
