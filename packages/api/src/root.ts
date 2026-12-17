@@ -75,6 +75,7 @@ import { connectorsRouter } from "./routers/connectors-trpc.js";
 import { notifCenterRouter } from "./routers/notif-center.js";
 import { connectionPrefsRouter } from "./routers/connection-prefs.js";
 import { proactiveRouter } from "./routers/proactive.js";
+import { consoleThemeRouter } from "./routers/console-theme.js";
 import { podHealthRouter } from "./routers/pod-health.js";
 import { backupsRouter } from "./routers/backups.js";
 import { syncManagementRouter } from "./routers/sync-management.js";
@@ -232,6 +233,8 @@ export const coreRouter = router({
   notifCenter: notifCenterRouter,
   connectionPrefs: connectionPrefsRouter,
   proactive: proactiveRouter,
+  // Pod admin › Settings › Appearance: the one stylesheet that re-skins the console.
+  consoleTheme: consoleThemeRouter,
   // Pod admin › Pod health: resource readings, alert thresholds, host actions.
   podHealth: podHealthRouter,
   backups: backupsRouter,

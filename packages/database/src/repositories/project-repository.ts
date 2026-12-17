@@ -7,8 +7,9 @@
 
 import { eq, and } from "drizzle-orm";
 import { projects } from "../schema/projects.js";
-import { BaseRepository } from "./base-repository.js";
+import { BaseRepository, type EchoReceipt } from "./base-repository.js";
 import type { EventRepository } from "./event-repository.js";
+import { runAfterCommit } from "./held-event-repository.js";
 import type { Project } from "../schema/projects.js";
 import {
   findProjectDedupCandidates,
@@ -113,10 +114,15 @@ export class ProjectRepository extends BaseRepository<
    * human create. Provenance is stamped into `metadata.provenance`.
    *
    * Emits: projects.create.completed
+   *
+   * `echo`: the id and time of the fact its caller owes (see `emitCompleted`).
+   * The insert runs in its own transaction, so a caller's transaction (a
+   * savepoint, then) survives the unique-violation race below.
    */
   async create(
     data: CreateProjectInput,
-    userId: string
+    userId: string,
+    echo?: EchoReceipt
   ): Promise<CreateProjectResult> {
     const match = await findProjectDedupCandidates(this.db, {
       userId,
@@ -163,24 +169,26 @@ export class ProjectRepository extends BaseRepository<
 
     let project: Project;
     try {
-      const [inserted] = await this.db
-        .insert(projects)
-        .values({
-          id: data.id,
-          name: data.name,
-          slug,
-          description: data.description,
-          status: data.status || "active",
-          phase: data.phase ?? null,
-          targetDate: data.targetDate ?? null,
-          colorSlot: data.colorSlot ?? null,
-          icon: data.icon ?? null,
-          settings: data.settings || {},
-          metadata,
-          userId,
-          workspaceId: data.workspaceId ?? null,
-        })
-        .returning();
+      const [inserted] = await this.db.transaction((sp: any) =>
+        sp
+          .insert(projects)
+          .values({
+            id: data.id,
+            name: data.name,
+            slug,
+            description: data.description,
+            status: data.status || "active",
+            phase: data.phase ?? null,
+            targetDate: data.targetDate ?? null,
+            colorSlot: data.colorSlot ?? null,
+            icon: data.icon ?? null,
+            settings: data.settings || {},
+            metadata,
+            userId,
+            workspaceId: data.workspaceId ?? null,
+          })
+          .returning()
+      );
       project = inserted;
     } catch (err: unknown) {
       // TOCTOU race: two concurrent creates of the same name both pass the
@@ -203,9 +211,10 @@ export class ProjectRepository extends BaseRepository<
       throw err;
     }
 
-    await this.emitCompleted("create", project, userId);
+    await this.emitCompleted("create", project, userId, echo);
     // Announce to the CP project directory (fire-and-forget; W1).
-    triggerCpProjectSync();
+    // Held to the commit when built on a caller's transaction (holdEchoes).
+    runAfterCommit(this.eventRepo, triggerCpProjectSync);
     return match.near.length > 0
       ? { ...project, dedupCandidates: match.near }
       : project;
@@ -213,12 +222,13 @@ export class ProjectRepository extends BaseRepository<
 
   /**
    * Update an existing project
-   * Emits: projects.update.completed
+   * Emits: projects.update.completed (`echo`: see `create`)
    */
   async update(
     id: string,
     data: UpdateProjectInput,
-    userId: string
+    userId: string,
+    echo?: EchoReceipt
   ): Promise<Project> {
     const [project] = await this.db
       .update(projects)
@@ -253,17 +263,18 @@ export class ProjectRepository extends BaseRepository<
       throw new Error("Project not found");
     }
 
-    await this.emitCompleted("update", project, userId);
+    await this.emitCompleted("update", project, userId, echo);
     // Announce to the CP project directory (fire-and-forget; W1).
-    triggerCpProjectSync();
+    // Held to the commit when built on a caller's transaction (holdEchoes).
+    runAfterCommit(this.eventRepo, triggerCpProjectSync);
     return project;
   }
 
   /**
    * Delete a project
-   * Emits: projects.delete.completed
+   * Emits: projects.delete.completed (`echo`: see `create`)
    */
-  async delete(id: string, userId: string): Promise<void> {
+  async delete(id: string, userId: string, echo?: EchoReceipt): Promise<void> {
     // Ownership is not re-checked here — the caller (tRPC router) gates via
     // checkPermissionOrPropose. Workspace members may delete projects they
     // did not create if the RBAC policy allows it.
@@ -279,10 +290,12 @@ export class ProjectRepository extends BaseRepository<
     await this.emitCompleted(
       "delete",
       { id } as Partial<Project> & { id: string },
-      userId
+      userId,
+      echo
     );
     // Announce to the CP project directory (fire-and-forget; W1). Projects are
     // hard-deleted, so the full-list push lets the CP tombstone the row.
-    triggerCpProjectSync();
+    // Held to the commit when built on a caller's transaction (holdEchoes).
+    runAfterCommit(this.eventRepo, triggerCpProjectSync);
   }
 }

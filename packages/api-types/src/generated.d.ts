@@ -54,6 +54,61 @@ declare const SESSION_CLOSE_OUTCOMES: readonly [
 	"not_done"
 ];
 export type SessionClosedAs = (typeof SESSION_CLOSE_OUTCOMES)[number];
+/** What the session's runners say, for the working rule. */
+export interface SessionRunnerFacts {
+	/** A runner of this session is live now (`runnerLiveSql`, the one rule). */
+	live: boolean;
+	/**
+	 * How the session's NEWEST run ended, when it did: it said `ended` (with
+	 * its exit code and verdict when it said them), or it was replaced (the run
+	 * fence). `null` = no run ended, or none ever ran.
+	 */
+	ended: SessionRunEnd | null;
+}
+/** How a worker's run ended, as the pod recorded it (0497, 0510). */
+export interface SessionRunEnd {
+	/** When it ended; null = not recorded. */
+	at: Date | string | null;
+	/** `RUN_VERDICTS` (done | blocked | failed); null = it said none. */
+	verdict: string | null;
+	/** Its process's exit code (text, a signal name fits); null = none said. */
+	exitCode: string | null;
+	/**
+	 * The session's declared deliverables at read time: `met` = every required
+	 * one that is not withdrawn is done; `unmet` = one is not; `none` = none
+	 * declared; null = not read.
+	 */
+	outputs: "met" | "none" | "unmet" | null;
+}
+declare const RUN_END_RESULTS: readonly [
+	"delivered",
+	"blocked",
+	"no_result"
+];
+export type RunEndResult = (typeof RUN_END_RESULTS)[number];
+/**
+ * The status key of an ended run's words (`resolveStatusLabel`, en and fr):
+ * a door hands the key, the reader resolves it in its own language.
+ */
+export type RunEndLabelKey = `run_${RunEndResult}`;
+/**
+ * The session's live state in ONE word, for the doors that print it (the
+ * continuation packet's `live.state`, the status read): `working` by THE rule
+ * above; else `ended` when its newest run ended (`sessionRunEnded`, how:
+ * `runEndResult`); else `idle`.
+ */
+export type SessionLiveState = "ended" | "idle" | "working";
+/** How the session's newest run ended, as a door prints it beside `ended`. */
+export interface SessionLiveEnd {
+	/** What it left behind (`runEndResult`); its words: status `run_<result>`. */
+	result: RunEndResult;
+	/** `RUN_VERDICTS`; null = the run said none. */
+	verdict: string | null;
+	/** Its process's exit code; null = none said. */
+	exitCode: string | null;
+	/** When it ended (ISO); null = not recorded. */
+	at: string | null;
+}
 declare const GRANT_ACTIONS: readonly [
 	"read",
 	"create",
@@ -4167,10 +4222,20 @@ export interface StatusOfWorkItem {
 	/** Its CURRENT hold, when it stands paused under one. */
 	hold?: RecordedHold | StatusOfWorkUnavailable;
 	holder: StatusOfWorkHolder | StatusOfWorkUnavailable;
-	/** Is an agent working on it now (the 5-minute rule). */
+	/**
+	 * Is an agent working on it now (the 5-minute rule; `ended` = its newest
+	 * run ended and none is live, how in `ended`: `sessionLiveState`).
+	 */
 	live: {
+		/**
+		 * How the newest run ended, when `state` is `ended`; its words by key
+		 * (`labelKey`, `resolveStatusLabel`). Absent = an older pod.
+		 */
+		ended?: (SessionLiveEnd & {
+			labelKey: RunEndLabelKey;
+		}) | null;
 		lastActivityAt: string | null;
-		state: "idle" | "working";
+		state: SessionLiveState;
 		status: "ok";
 	} | StatusOfWorkUnavailable;
 	/** It ended before its last stage; `null` otherwise. */
@@ -5079,6 +5144,49 @@ export interface AiPosture {
 	openAfterCreate?: boolean;
 	attachOutputs?: boolean;
 	directives?: string[];
+	/**
+	 * An AI's new record that says what an existing one of this kind already
+	 * says, in other words, is a near-twin (founder decision a74280cf, "refuse
+	 * twins"). Absent: the kind has no near-twin check. Read through
+	 * {@link readNearTwinPosture}; the duplicate door
+	 * (`services/duplicates/near-twin.ts`) acts on it.
+	 */
+	nearTwin?: NearTwinPosture;
+}
+/**
+ * How a kind treats a near-twin. Similarity is the cosine (0-1) of the new
+ * record's text (title + the start of its body) to an existing record's
+ * stored embedding.
+ */
+export interface NearTwinPosture {
+	/**
+	 * At or above: a TWIN. An agent's capture onto one in `refuseOntoCategories`
+	 * is linked onto it, not filed. (Findings, calibrated 15 Dec 2026 on 162
+	 * confirmed twin pairs and 155 distinct pairs: 0.75 caught 71% of twins,
+	 * no false positive.)
+	 */
+	refuseAt: number;
+	/** At or above (under `refuseAt`): POSSIBLY the same. Said, never refused. */
+	adviseAt: number;
+	/** Scores from here up are logged for recalibration. Default `adviseAt`. */
+	logFrom?: number;
+	/**
+	 * Lifecycle categories of the existing record a twin is refused onto.
+	 * Default open and active: a twin of a done or lost record is advice (a
+	 * possible regression).
+	 */
+	refuseOntoCategories?: string[];
+	/** Characters of the body that join the title in the compared text. Default 500. */
+	bodyChars?: number;
+	/**
+	 * The property the refused record's evidence is appended to on the twin,
+	 * and the most characters it may hold. Absent: nothing is appended (the
+	 * caller is told to add it by hand).
+	 */
+	appendTo?: {
+		maxChars: number;
+		property: string;
+	};
 }
 /**
  * A VISUAL IDENTITY — a colour slot and a mark, the project model, shared.
@@ -12970,9 +13078,13 @@ export type DuplicateSubjectType = "entity" | "kind" | "playbook" | "project";
  *  - `same_identity` — a strong identity atom (email, phone, url, handle,
  *                      external id) the door could not merge onto;
  *  - `same_name`     — the same normalized name, same kind;
- *  - `similar_name`  — near-identical name tokens (projects only, today).
+ *  - `similar_name`  — near-identical name tokens (projects only, today);
+ *  - `similar_claim` — the same claim in other words: the item's text is
+ *                      close to the record's stored embedding (kinds with a
+ *                      near-twin posture only: `aiPosture.nearTwin`, api
+ *                      `services/duplicates/near-twin.ts`).
  */
-export type DuplicateMatchReason = "same_identity" | "same_name" | "similar_name";
+export type DuplicateMatchReason = "same_identity" | "same_name" | "similar_claim" | "similar_name";
 export interface DuplicateCandidate {
 	/** A live record, or a pending proposal that would create one. */
 	ref: "proposal" | "record";
@@ -12994,6 +13106,8 @@ export interface DuplicateCandidate {
 	 * a row every list hides.
 	 */
 	sample?: true;
+	/** `similar_claim` only: the cosine similarity (0-1) that matched. */
+	similarity?: number;
 }
 export interface DuplicateCheck {
 	status: DuplicateCheckStatus;
@@ -24287,7 +24401,12 @@ export interface SubmitCaptureGraphResult {
 	 * refused (D3.2). Omitted when nothing is missing (`clear`).
 	 */
 	requiredLinks?: RequiredLinkCheck;
-	/** One sentence per missing required link (`requiredLinkWarnings`). */
+	/**
+	 * One sentence per item refused onto an open near-twin (`nearTwinWarnings`,
+	 * founder decision a74280cf), one per record an item may be the same as
+	 * (`nearTwinAdviceWarnings`, never refused), then one per missing required
+	 * link (`requiredLinkWarnings`).
+	 */
 	warnings?: string[];
 	/**
 	 * Per-coordinate PROJECT outcome — `linked` when a real pin stamped
@@ -24596,6 +24715,17 @@ export interface TimeWindowResult {
 	/** How many (kind or role, date field) pairs were looked at. 0 = nothing declares a date. */
 	temporalFields: number;
 }
+/** What filing one more question costs, said back on every result (§11.4 Friction). */
+export interface AskCost {
+	/** Open questions in the session, this one included. */
+	openInSession: number;
+	/** The soft cap of open questions per session. */
+	openPerSessionCap: number;
+	/** Questions this agent filed today, this one included. */
+	askedTodayByAgent: number;
+	/** The soft cap of questions per agent per day. */
+	perAgentPerDayCap: number;
+}
 /**
  * Acknowledgment integrity for the single-write MCP doors (C1).
  *
@@ -24660,6 +24790,8 @@ export interface PostChannelMessageResult {
 	 * label (`ask-text.ts`): filed anyway, said back.
 	 */
 	slot?: {
+		/** What asking cost (A9): open questions and asks today, against the soft caps. */
+		askCost?: AskCost;
 		/** ONE CARD PER QUESTION: the open card this question was filed on instead. */
 		deduped?: {
 			asked: string;
@@ -24831,6 +24963,12 @@ export interface SessionActivityLive {
 	 * an older pod.
 	 */
 	lastAgentWorkAt?: Date | string | null;
+	/**
+	 * The session's worker runs: one live now, and how the newest ended
+	 * (`SessionLiveFacts.runner`, the working rule reads it). Absent on an
+	 * older pod; `null` = the runners read failed.
+	 */
+	runner?: SessionRunnerFacts | null;
 }
 export interface SessionActivityWire {
 	sessionId: string;
@@ -29654,8 +29792,20 @@ export interface ContinuationPacket {
 	 * activity (`null` = nothing happened yet). The answer flips to idle on its
 	 * own `windowMs` after `lastActivityAt`; a reader that keeps the packet
 	 * re-judges with `isSessionWorkingNow` rather than trusting a stale `state`.
+	 * `ended`: the session's newest run ended and none is live (`sessionLiveState`,
+	 * finding 6a5973e9) — how, in `ended`.
 	 */
 	live: {
+		/**
+		 * How the newest run ended, when `state` is `ended` (else null): what
+		 * it left behind (`delivered` / `blocked` / `no_result`), the key
+		 * of its words (`labelKey`, status `run_<result>`: the reader
+		 * resolves it with `resolveStatusLabel`), its verdict and exit code
+		 * as the run said them, and when.
+		 */
+		ended: (SessionLiveEnd & {
+			labelKey: RunEndLabelKey;
+		}) | null;
 		lastActivityAt: string | null;
 		measuredAt: string;
 		/**
@@ -29675,7 +29825,7 @@ export interface ContinuationPacket {
 			status: "unavailable";
 		};
 		since: string | null;
-		state: "idle" | "working";
+		state: SessionLiveState;
 		status: "ok";
 		turnInFlight: boolean;
 		windowMs: number;
@@ -29863,10 +30013,20 @@ export interface StatusOf {
 	 * stands in a paused status under one (`listHolds`); absent otherwise.
 	 */
 	hold?: RecordedHold | Unavailable$1;
-	/** Sessions only: is an agent working on it now (the 5-minute rule). */
+	/**
+	 * Sessions only: is an agent working on it now (the 5-minute rule; `ended`
+	 * = its newest run ended and none is live: `sessionLiveState`).
+	 */
 	live?: {
+		/**
+		 * How the newest run ended, when `state` is `ended`; else null. Its
+		 * words by key (`labelKey`, `resolveStatusLabel`).
+		 */
+		ended?: (SessionLiveEnd & {
+			labelKey: RunEndLabelKey;
+		}) | null;
 		lastActivityAt: string | null;
-		state: "idle" | "working";
+		state: SessionLiveState;
 		status: "ok";
 	} | Unavailable$1;
 	/**
@@ -35551,7 +35711,46 @@ export type SyncCounts = {
 	fetched: number;
 	merged: number;
 	skipped: number;
+	/**
+	 * Of `skipped`, the records each intake rule skipped, by rule key (the
+	 * person's rules, applied before anything is written). Absent when no rule
+	 * skipped anything.
+	 */
+	skippedByRule?: Record<string, number>;
 };
+declare const intakeRuleSchema: z.ZodObject<{
+	description: z.ZodOptional<z.ZodString>;
+	key: z.ZodString;
+	label: z.ZodString;
+	when: z.ZodArray<z.ZodObject<{
+		any: z.ZodOptional<z.ZodString>;
+		contains: z.ZodOptional<z.ZodString>;
+		equals: z.ZodOptional<z.ZodString>;
+		matches: z.ZodOptional<z.ZodUnion<readonly [
+			z.ZodString,
+			z.ZodArray<z.ZodString>
+		]>>;
+		path: z.ZodString;
+	}, z.core.$strict>>;
+}, z.core.$strict>;
+export type IntakeRule = z.infer<typeof intakeRuleSchema>;
+/** One record of a dry run: its id in the provider and what it would become. */
+export interface IntakeTrialItem {
+	externalId: string | null;
+	outcome: "in" | "mapping" | "rule";
+	ruleKey?: string;
+}
+export interface KindIntake {
+	kind: string;
+	/** The person's rules for this connection, in the order they apply. */
+	exclude: IntakeRule[];
+	/** The rules the tool's author suggests: offered, never applied until accepted. */
+	suggested: IntakeRule[];
+	/** Why the kind's mapping or stored rules cannot be read (the kind's sync fails on it). */
+	error?: string;
+	/** Why the author's suggestions cannot be read (only the offer fails). */
+	suggestedError?: string;
+}
 declare const PUSH_CATEGORIES: readonly [
 	"blocking-ask",
 	"decision-blocking",
@@ -49730,6 +49929,33 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				host: string | null;
 			};
 		}>;
+		intakeDryRun: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				connectionId: string;
+				exclude?: unknown[] | undefined;
+				kind: string;
+				limit?: number | undefined;
+			};
+			meta: object;
+			output: {
+				comeIn: number;
+				items: IntakeTrialItem[];
+				kind: string;
+				read: number;
+				skippedByMapping: number;
+				skippedByRule: Record<string, number>;
+			};
+		}>;
+		intakeRules: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				connectionId: string;
+			};
+			meta: object;
+			output: {
+				kinds: KindIntake[];
+				provider: string;
+			};
+		}>;
 		migrateNangoToVault: import("@trpc/server").TRPCMutationProcedure<{
 			input: void;
 			meta: object;
@@ -49826,6 +50052,29 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				token: string;
 			};
 		}>;
+		setIntakeRules: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				connectionId: string;
+				exclude: unknown[];
+				kind: string;
+			};
+			meta: object;
+			output: {
+				exclude: {
+					description?: string | undefined;
+					key: string;
+					label: string;
+					when: {
+						any?: string | undefined;
+						contains?: string | undefined;
+						equals?: string | undefined;
+						matches?: string | string[] | undefined;
+						path: string;
+					}[];
+				}[];
+				kind: string;
+			};
+		}>;
 		setKeepSyncing: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				connectionId: string;
@@ -49909,6 +50158,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					fetched: number;
 					merged: number;
 					skipped: number;
+					skippedByRule?: Record<string, number> | undefined;
 				} & SyncCounts) | undefined;
 				enabled: boolean;
 				entityCount: number;
@@ -49956,6 +50206,64 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				synced: number;
 				toolIds: string[];
+			};
+		}>;
+	}>>;
+	consoleTheme: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		clear: import("@trpc/server").TRPCMutationProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				cleared: true;
+			};
+		}>;
+		get: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				css: string;
+				updatedAt: string;
+			} | {
+				css: null;
+				updatedAt: null;
+			};
+		}>;
+		set: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				css: string;
+			};
+			meta: object;
+			output: {
+				updatedAt: string;
 			};
 		}>;
 	}>>;
@@ -57206,6 +57514,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				removed: number;
 				status: "absent" | "removed";
+				warning?: string;
 			} | {
 				proposalId: string;
 				reviewPath?: string;
@@ -57420,6 +57729,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				removed: number;
 				status: "absent" | "removed";
+				warning?: string;
 			} | {
 				proposalId: string;
 				reviewPath?: string;
@@ -67721,6 +68031,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					attachOutputs?: boolean | undefined;
 					directives?: string[] | undefined;
 					explainWhy?: boolean | undefined;
+					nearTwin?: {
+						adviseAt: number;
+						appendTo?: {
+							maxChars: number;
+							property: string;
+						} | undefined;
+						bodyChars?: number | undefined;
+						logFrom?: number | undefined;
+						refuseAt: number;
+						refuseOntoCategories?: string[] | undefined;
+					} | undefined;
 					openAfterCreate?: boolean | undefined;
 				} | null | undefined;
 				allowedWorkspaceIds?: string[] | undefined;

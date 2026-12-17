@@ -15,6 +15,12 @@ export const en = {
   "panel.copyFailed": "Couldn’t copy the link.",
   "panel.retry": "Try again",
   "panel.time": "Time",
+  // The window controls over a cell that is its object's page (the room):
+  // the panel's own, and the full screen's (`page-window.ts`).
+  "panel.window": "Window",
+  "panel.fullScreen": "Full screen",
+  "panel.sidePanel": "Side panel",
+  "panel.back": "Back",
   // The off switch: whether a page's "open this" lands beside or replaces
   // the page. Remembered in this browser, for this person.
   "panel.switch.off": "Always open in this tab",
@@ -36,6 +42,10 @@ export const fr: Catalog<typeof en> = {
   "panel.copyFailed": "Impossible de copier le lien.",
   "panel.retry": "Réessayer",
   "panel.time": "Historique",
+  "panel.window": "Fenêtre",
+  "panel.fullScreen": "Plein écran",
+  "panel.sidePanel": "Panneau latéral",
+  "panel.back": "Retour",
   "panel.switch.off": "Toujours ouvrir dans cet onglet",
   "panel.switch.on": "Ouvrir de nouveau à côté de la page",
   "panel.switch.offDone": "Les éléments s’ouvrent maintenant dans cet onglet.",

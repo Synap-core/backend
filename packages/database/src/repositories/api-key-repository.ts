@@ -161,11 +161,25 @@ export class ApiKeyRepository extends BaseRepository<
     // We don't emit a standard event here
   }
 
+  /** The stored hash of a key's material (bcrypt, cost 12). */
+  static async hashKey(key: string): Promise<string> {
+    const bcrypt = await import("bcrypt");
+    return bcrypt.hash(key, 12);
+  }
+
   /**
    * Rotate an API key (create new, revoke old)
    * Emits: api_keys.rotate.completed
+   *
+   * `keyHash`: `hashKey(newKey)`, computed by a caller that runs this in its
+   * own transaction, so the ~250 ms bcrypt never runs while it holds locks.
    */
-  async rotate(id: string, newKey: string, userId: string): Promise<any> {
+  async rotate(
+    id: string,
+    newKey: string,
+    userId: string,
+    keyHash?: string
+  ): Promise<any> {
     // Get old key
     const oldKey = await this.db.query.apiKeys.findFirst({
       where: eq(apiKeys.id, id),
@@ -175,9 +189,8 @@ export class ApiKeyRepository extends BaseRepository<
       throw new Error("API key not found");
     }
 
-    // Hash new key
-    const bcrypt = await import("bcrypt");
-    const keyHash = await bcrypt.hash(newKey, 12);
+    // Hash new key (unless the caller already did, outside its transaction)
+    const newKeyHash = keyHash ?? (await ApiKeyRepository.hashKey(newKey));
 
     // Create new key.
     //
@@ -207,7 +220,7 @@ export class ApiKeyRepository extends BaseRepository<
         .values({
           keyName: oldKey.keyName,
           keyPrefix: oldKey.keyPrefix,
-          keyHash,
+          keyHash: newKeyHash,
           keyLookupHash: createHash("sha256").update(newKey).digest("hex"),
           keyType: oldKey.keyType,
           description: oldKey.description,

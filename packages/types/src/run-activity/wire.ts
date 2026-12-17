@@ -12,6 +12,8 @@
  * sections and are never merged.
  */
 
+import type { SessionRunnerFacts } from "./live.js";
+
 /**
  * The kinds of activity a session records. Linear's five activity types map
  * onto these (action → tool/write, elicitation → ask, response → note,
@@ -113,6 +115,12 @@ export interface SessionActivityLive {
    * an older pod.
    */
   lastAgentWorkAt?: Date | string | null;
+  /**
+   * The session's worker runs: one live now, and how the newest ended
+   * (`SessionLiveFacts.runner`, the working rule reads it). Absent on an
+   * older pod; `null` = the runners read failed.
+   */
+  runner?: SessionRunnerFacts | null;
 }
 
 export interface SessionActivityWire {

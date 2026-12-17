@@ -6,6 +6,7 @@
 
 export * from "./base-repository.js";
 export * from "./event-repository.js";
+export * from "./held-event-repository.js";
 export * from "./message-links-repository.js";
 
 // Dynamic Schema System Repositories

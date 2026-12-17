@@ -12,6 +12,7 @@ import {
   CELL_BRIDGE_ERROR_CODES,
   CELL_BRIDGE_LIST_PARAMS,
   COMMAND_BAR_CONTEXT_FIELDS,
+  COMMAND_BAR_MESSAGE_FIELDS,
   FRAME_COMMAND_BAR_MESSAGE_TYPES,
   CELL_FRAME_INPUTS,
   CELL_FRAME_PAGE_INIT_FIELDS,
@@ -83,7 +84,7 @@ import {
  * `chat.members`, the live op
  * `chat.send` and its turn messages (`turn`), and the two size limits
  * (`maxViewBytes`, `maxPackBytes`).
- * 35 is backend#2016's (words handed to ⌘K): it records its own shape.
+ * 35 was never released (backend#2016 landed as 38).
  * 36 adds `proposals.get`, the block actions `approve-proposal` and
  * `reject-proposal`, and from 36 also the bridge's error codes
  * (`CELL_BRIDGE_ERROR_CODES`).
@@ -92,7 +93,8 @@ import {
  * and from 37 also the page cell's init fields (`pageInit`), the read-mark
  * messages (`chat`) and the kinds the composer's menus name
  * (`mentionableKinds`).
- * 38 is backend#2016's (words handed to ⌘K): it records its own shape.
+ * 38 adds the command bar's show message fields (`commandBarMessage`:
+ * `open`, `context` and the handed words `query`).
  * 39 adds the palette brain's reads (`search.records` `viewTypes` and its
  * list param, `query.understand`, `intelligence.commands`), its writes
  * (`start_session`, `create_rule`, `run_command`) and the open kinds
@@ -136,7 +138,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   34: "fb860971cad9b05a4d2b0ab0df77d6642a1d7158da6e2aa973e29075c7ca0123",
   36: "0934c1b004b9bdc0f7022aecfa57c19bd30b06eb48f670febeab27b9dc42f550",
   37: "cf400c7129077f1515881bb7f2b29282e54c0a295bbb6e0f91107cfd53276b7b",
-  39: "f2433a98a0d456518ac13a081e1a7975d7bf1f5bf8a542ff26d076aade97fc14",
+  38: "d555884fd82f93ef9af8ce8fadf9a5f3ca79a2d68df5f3346daee18653115c29",
+  39: "0000000000000000000000000000000000000000000000000000000000000000",
 };
 
 describe("the frame contract's version", () => {
@@ -175,6 +178,7 @@ describe("the frame contract's version", () => {
           pageInit: CELL_FRAME_PAGE_INIT_FIELDS,
           chat: [FRAME_CHAT_PROTOCOL_VERSION, ...FRAME_CHAT_MESSAGE_TYPES],
           mentionableKinds: CHAT_MENTIONABLE_KINDS,
+          commandBarMessage: COMMAND_BAR_MESSAGE_FIELDS,
           podLensOps: [...CELL_BRIDGE_POD_LENS_OPS].sort(),
           openSlugKinds: FRAME_OPEN_SLUG_KINDS,
         })

@@ -19,6 +19,7 @@ import {
   entities,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
+import type { NearTwinPosture } from "@synap-core/types/profiles/ai-posture";
 import { listProjectsUsingWorkspaces } from "../../../utils/project-workspace.js";
 import { setProjectWorkspaceMembershipGoverned } from "../../../services/projects/project-workspace-membership.js";
 import { projectToSuitePackageDefinition } from "../../../services/project-to-suite-package-definition.js";
@@ -1166,6 +1167,13 @@ export const workspaceHandlers = {
         scope: args.scope,
         allowedWorkspaceIds: args.allowedWorkspaceIds,
         entityScope: args.entityScope,
+        ...(args.aiPosture !== undefined
+          ? {
+              aiPosture: args.aiPosture as {
+                nearTwin: NearTwinPosture | null;
+              },
+            }
+          : {}),
         workspaceId: args.workspaceId,
         reasoning: readReasoning(args),
       })

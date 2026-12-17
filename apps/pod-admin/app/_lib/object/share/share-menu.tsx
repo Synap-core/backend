@@ -168,11 +168,17 @@ export function ShareMenuView({
   link,
   audience,
   share,
+  iconOnly = false,
 }: {
   link: string;
   /** What the link opens, for the audience line. */
   audience: "document" | "page";
   share: ShareState;
+  /**
+   * The icon alone, named by its label: a window control over a page cell
+   * (`page-window.ts`), whose room on the cell's top row is a fixed size.
+   */
+  iconOnly?: boolean;
 }) {
   const t = exportT();
   const label = resolveActionLabel(
@@ -194,21 +200,39 @@ export function ShareMenuView({
         }}
       >
         <PopoverTrigger>
-          <Button
-            size="sm"
-            variant="bordered"
-            radius="md"
-            startContent={
-              running ? (
+          {iconOnly ? (
+            <Button
+              isIconOnly
+              size="sm"
+              variant="light"
+              radius="full"
+              aria-label={running ? t("share.running") : label}
+              title={label}
+              className="bg-background/80 backdrop-blur-sm"
+            >
+              {running ? (
                 <Spinner size="sm" color="current" aria-hidden />
               ) : (
-                <Share2 className="h-3.5 w-3.5" aria-hidden />
-              )
-            }
-          >
-            {/* While a PDF is being made the button says so; its name is its text. */}
-            {running ? t("share.running") : label}
-          </Button>
+                <Share2 className="h-4 w-4" aria-hidden />
+              )}
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="bordered"
+              radius="md"
+              startContent={
+                running ? (
+                  <Spinner size="sm" color="current" aria-hidden />
+                ) : (
+                  <Share2 className="h-3.5 w-3.5" aria-hidden />
+                )
+              }
+            >
+              {/* While a PDF is being made the button says so; its name is its text. */}
+              {running ? t("share.running") : label}
+            </Button>
+          )}
         </PopoverTrigger>
         <PopoverContent
           aria-label={label}
