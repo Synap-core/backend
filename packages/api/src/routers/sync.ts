@@ -71,6 +71,7 @@ import { upsertSyncPeer } from "./sync-management.js";
 import { flowValidationErrorMessage } from "../services/automations/validate-flow.js";
 import { safeTokenEqual } from "@synap/auth";
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
+import { readsNamedInSource } from "@synap-core/types/cell-bridge";
 
 const logger = createLogger({ module: "sync-receive" });
 
@@ -1259,6 +1260,10 @@ const SUPPLEMENTARY_TABLES: Partial<
           //
           // "generated" is the floor, not a default: do not restore the `??`.
           trustLevel: "generated",
+          // What its frame may read: the read ops its source names, never the
+          // peer's declaration and never NULL (a cell that declares nothing
+          // reads nothing, finding e8258461). Derived again on update.
+          reads: readsNamedInSource((row.rendererSource as string) ?? ""),
           // NULL unconditionally, for the reason trustLevel is floored: the
           // content fingerprint says "this exact content was approved (or
           // written by its operator) HERE" (decision Q9, migration 0396). A
@@ -1307,6 +1312,7 @@ const SUPPLEMENTARY_TABLES: Partial<
           status: values.status,
           version: values.version,
           trustLevel: values.trustLevel,
+          reads: values.reads,
           contentSha256: values.contentSha256,
           liveVersion: null,
           role: values.role,

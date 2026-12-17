@@ -280,10 +280,11 @@ beforeAll(async () => {
       [id, owner, ws, DEAL]
     );
   }
-  // A pod-wide cell type that declares nothing.
+  // A pod-wide cell type that declares the ops this file reads.
   await q(
     `insert into widget_definitions (type_key, workspace_id, name, renderer_type, renderer_source, is_active, reads)
-     values ('cell:pkg:open', null, 'Open', 'frame', 'export default () => null', true, null)`
+     values ('cell:pkg:open', null, 'Open', 'frame', 'export default () => null', true, $1::jsonb)`,
+    [JSON.stringify(["attention.needsYou", "capabilities.list", "connections.list", "data.kinds", "engine.map", "entities.count", "entities.get", "entities.list", "flow.of", "graph.skeleton", "playbook.process", "space.health", "work.graph"].map((op) => ({ op })))]
   );
   await q(
     `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Space map'), ($4,$5,$6,'B project')`,
