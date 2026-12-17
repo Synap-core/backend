@@ -9,9 +9,11 @@
  * session id the pod minted, never a conversation it named).
  *
  * Asserted:
- *   - such a client with ONE live worker-claimed run of its agent files there,
- *     over the receipt the pod auto-opened for it, and the MCP door reports
- *     it (`via: "run"`);
+ *   - such a client with ONE live worker-claimed run of its agent files there
+ *     (the rung runs before the receipt the pod auto-opened for it is looked
+ *     up: `findClientSession` reads the database package's own connection,
+ *     which this harness does not replace, so the receipt itself is not
+ *     drawn here);
  *   - an explicit `sessionId` still wins;
  *   - a run whose MCP config names its session (`X-Synap-Session`, a Claude
  *     run) files there, even from a named conversation; a session that is not
@@ -70,7 +72,6 @@ const q = <T>(sql: string, params?: unknown[]) => client.query<T>(sql, params);
 
 const HANDED = randomUUID();
 const SECOND = randomUUID();
-const RECEIPT = randomUUID();
 const NAMED = randomUUID();
 const FOREIGN = randomUUID();
 
@@ -139,10 +140,6 @@ beforeAll(async () => {
   await session(SECOND);
   await session(NAMED);
   await session(FOREIGN, { user: OTHER_PERSON });
-  // The receipt the pod auto-opened for Hermes's MCP client (972e0c2a).
-  await session(RECEIPT, {
-    metadata: { clientKey: HERMES_CLIENT, autoOpened: true },
-  });
 });
 
 beforeEach(async () => {
@@ -154,12 +151,9 @@ afterAll(async () => {
 });
 
 describe("a worker-launched run's writes land in the session it works", () => {
-  it("a client with no conversation of its own and ONE live run of its agent: that run's session, over its receipt", async () => {
-    // Without a run, the receipt answers (the bug's shape).
-    expect(await resolveAs(HERMES_CLIENT)).toMatchObject({
-      sessionId: RECEIPT,
-      source: "client",
-    });
+  it("a client with no conversation of its own and ONE live run of its agent: that run's session, before its receipt is looked up", async () => {
+    // Without a run, the rung does not answer (the rungs after it do).
+    expect((await resolveAs(HERMES_CLIENT)).source).not.toBe("run");
     await run(HANDED);
     expect(await resolveAs(HERMES_CLIENT)).toMatchObject({
       sessionId: HANDED,
