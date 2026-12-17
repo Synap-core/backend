@@ -22,6 +22,7 @@ import type { RunOptions } from "./engine.js";
 import { CONVERSION_MANIFEST } from "./manifest.js";
 import { selectManifestOps } from "./select.js";
 import { ATTACHMENT_FOLD_TEST_SCHEMA } from "./attachment-fold-test-schema.js";
+import { LIFECYCLE_PROJECTION_TEST_SCHEMA } from "./lifecycle-projection-test-schema.js";
 import {
   CELL_BRIDGE_DECLARED_MAX,
   CELL_BRIDGE_READ_OPS,
@@ -103,7 +104,13 @@ const readsOf = async (typeKey: string) => {
 
 beforeAll(async () => {
   pg = new PGlite();
-  await pg.exec(ATTACHMENT_FOLD_TEST_SCHEMA);
+  // The engine re-projects lifecycle columns after an op that changed rows
+  // (`reprojectAfterOp`): the tables it reads, then the ones this op reads.
+  await pg.exec(
+    `CREATE TABLE IF NOT EXISTS profiles (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), slug text);` +
+      LIFECYCLE_PROJECTION_TEST_SCHEMA +
+      ATTACHMENT_FOLD_TEST_SCHEMA
+  );
   sql = makePgliteSql(pg);
   const cell = async (
     typeKey: string,
