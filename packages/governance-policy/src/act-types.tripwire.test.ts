@@ -48,10 +48,16 @@ const split = (key: string) => {
   return { subjectType: key.slice(0, dot), action: key.slice(dot + 1) };
 };
 
-/** Every input that can make the engine execute a write, one at a time. */
-const WIDENERS: Array<
-  [string, Omit<AgentPolicyInput, "subjectType" | "action">]
-> = [
+type Widener = Omit<AgentPolicyInput, "subjectType" | "action">;
+
+/**
+ * Every input that can make the engine execute a write, one at a time, each
+ * with a CONTROL key it alone opens: the control proposes with no widener and
+ * executes with it, so a "propose" on an irreversible key below is the floor,
+ * not a widener that opens nothing. (A channel that lets an agent act is not
+ * here: it only passes a write on to the default list, it opens none itself.)
+ */
+const WIDENERS: Array<[string, Widener, string]> = [
   [
     "a rule naming the write says auto",
     {
@@ -59,40 +65,62 @@ const WIDENERS: Array<
       governanceRuleNamesWrite: true,
       governanceRuleId: "rule-exact",
     },
+    "entity.create",
   ],
-  ["a broad auto rule", { governanceRuleVerdict: "auto" }],
-  ["the agent owns the space", { isAgentOwnedWorkspace: true }],
+  ["a broad auto rule", { governanceRuleVerdict: "auto" }, "entity.create"],
   [
-    "every pod switch is on (optimistic pod)",
+    "the agent owns the space",
+    { isAgentOwnedWorkspace: true },
+    "entity.create",
+  ],
+  [
+    "the optimistic pod: its @internal row and every switch",
     {
+      governanceRuleVerdict: "auto",
       floorsYield: {
         agentDefinesKinds: true,
         agentBuildsStructure: true,
         internal: true,
       },
     },
+    "automation.create",
   ],
   [
     "it lands as a held draft",
     { heldAsDraft: true, heldBeforeAnyEffect: true },
+    "playbook.run",
   ],
-  ["the channel lets it act", { channelCapabilities: { canAct: true } }],
   [
     "a routine status move",
     { lifecycleMove: { intoTerminal: false, humanOnly: false } },
+    "entity.transition",
   ],
   [
     "an explicit observation",
     { subjectProfileSlug: "user_observation", subjectUoValidated: true },
+    "entity.create",
   ],
 ];
 
 /** All of them at once. */
-const ALL_WIDENERS: Omit<AgentPolicyInput, "subjectType" | "action"> =
-  Object.assign({}, ...WIDENERS.map(([, w]) => w));
+const ALL_WIDENERS: Widener = Object.assign({}, ...WIDENERS.map(([, w]) => w));
 
-const CASES: Array<[string, Omit<AgentPolicyInput, "subjectType" | "action">]> =
-  [...WIDENERS, ["every widener at once", ALL_WIDENERS]];
+const CASES: Array<[string, Widener]> = [
+  ...WIDENERS.map(([label, w]) => [label, w] as [string, Widener]),
+  ["every widener at once", ALL_WIDENERS],
+];
+
+/**
+ * Gate doors whose typed reach is `outward` and that send nothing: they bring
+ * data INTO the pod or file suggestions for review. Every other outward door
+ * must be `send_outside`.
+ */
+const OUTWARD_INBOUND_DOORS = [
+  "channel/bind",
+  "channel/create_external",
+  "messaging/import_history",
+  "proactive/recap",
+] as const satisfies readonly GateWriteDoor[];
 
 describe("act types: every governed door is classified", () => {
   it("non-vacuity: the derived set is the whole door set", () => {
@@ -133,9 +161,15 @@ describe("act types: every governed door is classified", () => {
       // Nothing to restore ⇔ delete; restorable ⇒ tidy.
       expect(type === "delete", door).toBe(reach === "destroy-hard");
       if (reach === "destroy-soft") expect(type, door).toBe("tidy");
-      // A send leaves the pod (outward) or is a shell (effect).
+      // A send leaves the pod (outward) or is a shell (effect); an outward
+      // door is a send unless it is named as bringing data in.
       if (type === "send_outside")
         expect(["outward", "effect"], door).toContain(reach);
+      if (
+        reach === "outward" &&
+        !(OUTWARD_INBOUND_DOORS as readonly string[]).includes(door)
+      )
+        expect(type, door).toBe("send_outside");
       // A publish widens who can see (scope).
       if (type === "publish") expect(reach, door).toBe("scope");
     }
@@ -161,14 +195,13 @@ describe("act types: every governed door is classified", () => {
 });
 
 describe("act types: an irreversible act never runs without a person", () => {
-  it("control: each widener executes an ordinary write", () => {
-    for (const [label, widener] of WIDENERS) {
-      const control = decideAgentPolicy({
-        ...widener,
-        subjectType: "entity",
-        action: "update",
-      });
-      expect(control.verdict, label).toBe("execute");
+  it("control: each widener alone opens its control key, which asks without it", () => {
+    for (const [label, widener, control] of WIDENERS) {
+      expect(decideAgentPolicy(split(control)).verdict, label).toBe("propose");
+      expect(
+        decideAgentPolicy({ ...widener, ...split(control) }).verdict,
+        label
+      ).toBe("execute");
     }
   });
 
@@ -185,12 +218,12 @@ describe("act types: an irreversible act never runs without a person", () => {
 
   it("the floor is its own rung: a send or a publish no earlier floor catches", () => {
     for (const key of [
-      "channel.create_external",
-      "channel.bind",
       "webhook.send",
       "channel_message.send",
       "capability.run",
       "workspace.configure_public_projection",
+      "messaging.messaging.external.send",
+      "property_def.retire",
     ]) {
       expect(
         decideAgentPolicy({ ...ALL_WIDENERS, ...split(key) }),
@@ -201,7 +234,11 @@ describe("act types: an irreversible act never runs without a person", () => {
   });
 
   it("does not over-reach: trash and archive still apply on an optimistic pod", () => {
-    const optimistic = { floorsYield: { internal: true } };
+    // The pod's @internal row (rung 2.8) and its switch.
+    const optimistic: Widener = {
+      governanceRuleVerdict: "auto",
+      floorsYield: { internal: true },
+    };
     for (const key of ["entity.delete", "automation.archive"]) {
       expect(
         decideAgentPolicy({ ...optimistic, ...split(key) }).verdict,

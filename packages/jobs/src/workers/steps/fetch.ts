@@ -51,7 +51,8 @@ export async function executeFetchStep(
   }
   // OUTWARD STEP OF AN AGENT'S AUTOMATION (H2), the webhook node's guard:
   // a request leaves the pod with run data in it, so a run judged under its
-  // agent's rules sends only when a rule names `webhook.send` for that agent.
+  // agent's rules never sends on its own: `webhook.send` is a send outside,
+  // floored at rung 2.52 (act types) whatever rule the agent has.
   const outward = await guardAgentOutwardEffect({
     governedAgentUserId: opts.governedAgentUserId,
     workspaceId: opts.workspaceId,
@@ -63,7 +64,7 @@ export async function executeFetchStep(
       outward.kind,
       outward.kind === "deny"
         ? `fetch denied by the governance of the agent this automation runs for: ${outward.reason ?? "denied"}`
-        : `fetch not sent: this automation runs under its agent's rules, and a request reaches outside the pod. A person approves this automation, or allows "webhook.send" for its agent, before it sends.`
+        : `fetch not sent: this automation runs under its agent's rules, and a request reaches outside the pod. A person approves this automation before it sends.`
     );
   }
 

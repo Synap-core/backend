@@ -679,8 +679,8 @@ export async function executeOutputStep(
         );
       }
       // OUTWARD STEP OF AN AGENT'S AUTOMATION (H2): a run judged under its
-      // agent's rules sends only when a rule names `webhook.send` for that
-      // agent, as a capability run does. Before any URL or vault work.
+      // agent's rules never sends on its own (`webhook.send` is a send
+      // outside, floored at rung 2.52). Before any URL or vault work.
       const webhookOutward = await guardAgentOutwardEffect({
         governedAgentUserId: automationContext.actorAgentUserId,
         workspaceId,
@@ -692,7 +692,7 @@ export async function executeOutputStep(
           webhookOutward.kind,
           webhookOutward.kind === "deny"
             ? `webhook denied by the governance of the agent this automation runs for: ${webhookOutward.reason ?? "denied"}`
-            : `webhook not sent: this automation runs under its agent's rules, and a webhook reaches outside the pod. A person approves this automation, or allows "webhook.send" for its agent, before it sends.`
+            : `webhook not sent: this automation runs under its agent's rules, and a webhook reaches outside the pod. A person approves this automation before it sends.`
         );
       }
 
@@ -1080,9 +1080,10 @@ export async function executeOutputStep(
 
       // OUTWARD STEP OF AN AGENT'S AUTOMATION (H2): a post into an EXTERNAL
       // channel leaves the pod (the bound platform delivers it), so a run
-      // judged under its agent's rules posts there only when a rule names
-      // `channel_message.send` for that agent. A post into a pod channel is
-      // internal and unchanged. Read only for such a run.
+      // judged under its agent's rules never posts there on its own
+      // (`channel_message.send` is a send outside, floored at rung 2.52). A
+      // post into a pod channel is internal and unchanged. Read only for such
+      // a run.
       if (automationContext.actorAgentUserId) {
         const dest = await db.query.channels.findFirst({
           where: eq(channels.id, channelId),
@@ -1101,7 +1102,7 @@ export async function executeOutputStep(
               channelOutward.kind,
               channelOutward.kind === "deny"
                 ? `channel_message denied by the governance of the agent this automation runs for: ${channelOutward.reason ?? "denied"}`
-                : `channel_message not posted: this automation runs under its agent's rules, and its channel is an outside one. A person approves this automation, or allows "channel_message.send" for its agent, before it posts there.`
+                : `channel_message not posted: this automation runs under its agent's rules, and its channel is an outside one. A person approves this automation before it posts there.`
             );
           }
         }

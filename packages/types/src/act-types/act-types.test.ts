@@ -74,10 +74,13 @@ describe("act types", () => {
     expect(isIrreversibleWrite("relation.delete")).toBe(true);
   });
 
+  it("a room that mirrors or points at outside data sends nothing", () => {
+    expect(actTypeOfEventKey("channel.create_external")).toBe("create_edit");
+    expect(actTypeOfEventKey("channel.bind")).toBe("create_edit");
+  });
+
   it("the sends and the publishes are irreversible", () => {
     for (const key of [
-      "channel.create_external",
-      "channel.bind",
       "webhook.send",
       "channel_message.send",
       "messaging.messaging.external.send",

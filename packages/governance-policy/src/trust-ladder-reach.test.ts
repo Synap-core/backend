@@ -102,8 +102,8 @@ const FIXTURES: Record<keyof typeof PROPOSE_REASON, AgentPolicyInput> = {
   },
   // Rung 2.52: a send outside (act type), no other floor on the key.
   IRREVERSIBLE_ACT: {
-    subjectType: "channel",
-    action: "create_external",
+    subjectType: "webhook",
+    action: "send",
   },
   UNTRUSTED_ORIGIN: {
     subjectType: "entity",

@@ -300,7 +300,8 @@ export const NAMED_RULE_ONLY_EVENT_KEYS = [
   // automation it is (`guardAgentOutwardEffect`, @synap/jobs): a webhook or a
   // `fetch` POST, and a channel post into an EXTERNAL channel. Only these
   // guards resolve these keys; the confused-deputy guard on the same keys
-  // force-proposes above this rung, so it is unchanged.
+  // force-proposes above this rung, so it is unchanged. Since act types they
+  // are `send_outside`: rung 2.52 floors them before any rule, named or not.
   "webhook.send",
   "channel_message.send",
 ] as const;
@@ -2350,11 +2351,17 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
   // (`floorsYield`) yields it: "never silent". An unclassified key (a read, a
   // legacy alias) has no act type and passes; every governed door is
   // classified (`act-types.tripwire.test.ts`).
-  // THE ONE PATH IT DOES NOT JUDGE: a capability run that carries its
-  // capability's own governance (the capability gate, rung 2.7). Its act type
-  // is its VERB's (a Gmail send, a compute spend), which only the gate can
-  // read; classifying verbs there is the next lane (founder's answer pending).
-  if (isIrreversibleWrite(eventKey) && input.capabilityGovernance == null) {
+  // THE ONE PATH IT DOES NOT JUDGE YET: a `capability.run` that carries its
+  // capability's own governance (the capability gate, rung 2.7). Every
+  // outside message (`gateMessagingSend`) and connected-service verb goes
+  // there, and a person's "auto" approval row naming the verb still runs it.
+  // Its act type is its VERB's (a Gmail send, a compute spend), which only the
+  // gate can read; classifying verbs there is the next lane (it stops live
+  // approval rows, so it waits on the founder's answer).
+  if (
+    isIrreversibleWrite(eventKey) &&
+    !(eventKey === "capability.run" && input.capabilityGovernance != null)
+  ) {
     return {
       verdict: "propose",
       reason: PROPOSE_REASON.IRREVERSIBLE_ACT,

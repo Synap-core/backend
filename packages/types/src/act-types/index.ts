@@ -34,11 +34,15 @@
  * tripwire `governance-policy/src/act-types.tripwire.test.ts` derives the set
  * of governed doors and fails on a door missing here or a stale one.
  *
- * A capability RUN (`capability/run`) is classified fail-closed as
- * `send_outside`: a run reaches outside unless its verb is a declared read.
- * The run's own verb (a Gmail send, a compute spend) is judged by the
- * capability gate (`@synap/capability-gate`); classifying verbs there is the
- * next lane.
+ * NOT YET FLOORED: a capability RUN judged by the capability gate
+ * (`@synap/capability-gate`, rung 2.7). Every outside message an agent sends
+ * (`gateMessagingSend`) and every connected-service verb goes through it, and
+ * a person's own "auto" approval row naming the verb still runs it without
+ * asking. The run's act type is its VERB's (a Gmail send, a compute spend),
+ * which only the gate can read; classifying verbs there is the next lane and
+ * waits on the founder's answer (it stops live approval rows). The door
+ * `capability/run` itself is classified fail-closed as `send_outside`, which
+ * floors a run judged WITHOUT that gate (the rules store).
  *
  * PURE and dependency-free.
  */
@@ -112,9 +116,11 @@ export const ACT_TYPE_BY_DOOR = {
   "cell/install": "create_edit",
   "cell/retire": "create_edit",
   "cell/update": "create_edit",
-  "channel/bind": "send_outside", // wires a room to an outside bridge
+  // Points an EXISTING room at a record (and its firewall label): sends nothing.
+  "channel/bind": "create_edit",
   "channel/create_branch": "create_edit",
-  "channel/create_external": "send_outside", // a channel outside the pod
+  // Mirrors an outside conversation INTO the pod (like import_history).
+  "channel/create_external": "create_edit",
   "channel/delete_external": "delete", // removed at the provider
   "channel/merge_branch": "delete",
   "channel/unbind": "create_edit",

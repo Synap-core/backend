@@ -34,7 +34,7 @@ export const GOVERNANCE_POLICY_SENTENCES = {
   DESTRUCTIVE_HARD_FLOOR:
     "This deletes, archives, purges or merges something, so it always waits for you.",
   IRREVERSIBLE_ACT:
-    "This sends something outside your pod, spends money, publishes or deletes for good, which cannot be taken back, so it always waits for you.",
+    "This sends something outside your pod, publishes or deletes for good, which cannot be taken back, so no rule lets an agent do it without you.",
   GOVERNANCE_RULE: "One of your rules says to ask you first.",
   HOST_ASKS_FIRST:
     "The computer this agent runs on asks you first, so its changes wait for you.",

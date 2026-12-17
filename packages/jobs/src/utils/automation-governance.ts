@@ -710,10 +710,10 @@ export async function guardProducerEffect(opts: {
  * the agent's ladder consulted at all: the entity writes of the same run were
  * judged, the webhook beside them was not.
  *
- * Governed here as outward, the way a capability run is: the keys are on the
- * engine's outward floor (`NAMED_RULE_ONLY_EVENT_KEYS`), so only a rule that
- * NAMES the send (`webhook.send`, `channel_message.send` for this agent)
- * lets it go without a person; a broad "Everything, always" never does. A
+ * Governed here as outward: the keys are on the engine's outward floor
+ * (`NAMED_RULE_ONLY_EVENT_KEYS`) and, since act types, are `send_outside`,
+ * floored at rung 2.52: no rule, not even one naming the send, lets it go
+ * without a person. A
  * `propose` or `deny` blocks the step and the caller fails closed, exactly as
  * a capability step of the same run does on a propose verdict (automations
  * have no interactive review surface).
