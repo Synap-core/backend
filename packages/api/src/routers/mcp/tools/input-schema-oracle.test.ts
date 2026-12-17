@@ -107,12 +107,16 @@ const CHILD_ACTS =
 const DOCUMENT_AT =
   "a document is read at a state (`at`: latest, released, a release number, a version id or a label; versions plan b24e4f1a, Track 2 slice 2), after the manifest was frozen";
 
+const RELAY_ANY_OWNER =
+  "synap_relay_answer relays a pod question from any owner agent, named by its id or `Q-<id8>` (plan b4e8769a A8, backend#2027), after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
   "synap_get_document.properties.at": DOCUMENT_AT,
   "synap_create_cell.properties.contentKind.enum": BAR_KIND,
   "synap_create_cell.properties.contentKind.description": BAR_KIND,
   "synap_start_session.properties.role": HAND_ROLE,
   "synap_update_session.properties.role": HAND_ROLE,
+  "synap_relay_answer.properties.messageId.description": RELAY_ANY_OWNER,
   "synap_get_document.properties.limit.description": DOCUMENT_DOORS_HONEST,
   "synap_get_document.properties.offset.description": DOCUMENT_DOORS_HONEST,
   "synap_create_document.properties.reads.description": DOCUMENT_DOORS_HONEST,
