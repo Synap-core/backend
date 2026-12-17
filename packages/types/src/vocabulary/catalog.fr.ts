@@ -897,6 +897,10 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
     "Les membres {objG, select, f {{objV, select, yes {de l’{obj}} other {de la {obj}}}} m {{objV, select, yes {de l’{obj}} other {du {obj}}}} other {de l’élément {Obj}}} décident",
   "vocabulary.membersDecide.unnamed": "Ses membres décident",
   "vocabulary.handedTo": "Confié à {name}",
+  "vocabulary.runEnded.delivered.reason": "Terminé\u00a0: livré ({reason})",
+  "vocabulary.runEnded.blocked.reason": "Terminé\u00a0: bloqué ({reason})",
+  "vocabulary.runEnded.no_result.reason":
+    "Terminé\u00a0: sans résultat ({reason})",
   "vocabulary.childAct.stopped": "Arrêté par {name}",
   "vocabulary.childAct.takenOver": "Repris par {name}",
   "vocabulary.childAct.someone": "quelqu’un",

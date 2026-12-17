@@ -322,12 +322,25 @@ describe("a run that ended wins over the activity window", () => {
     expect(sessionLiveState(quiet, NOW)).toBe("idle");
   });
 
-  it("prints the end: result, verdict, exit code, when", () => {
+  it("prints the end: result, verdict, reason, exit code, when", () => {
     expect(sessionLiveEnd(facts(), NOW)).toEqual({
       result: "no_result",
       verdict: null,
+      reason: null,
       exitCode: "0",
       at: ago(4 * M).toISOString(),
+    });
+  });
+
+  it("prints the run's own reason with its verdict (0537)", () => {
+    const why = "un environnement inscriptible est nécessaire";
+    const blocked = facts({
+      runner: { live: false, ended: end({ verdict: "blocked", reason: why }) },
+    });
+    expect(sessionLiveEnd(blocked, NOW)).toMatchObject({
+      result: "blocked",
+      verdict: "blocked",
+      reason: why,
     });
   });
 });
