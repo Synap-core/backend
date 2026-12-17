@@ -1807,7 +1807,8 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       "Design 2763e190 G2b: a worker run asks for a GitHub App token narrowed " +
       "to the repositories its person allowed agents to push to " +
       "(`repositories` narrows them further; default: all of them), with " +
-      "contents and pull requests write, valid at most one hour. Answered " +
+      "write access to push a branch and open its change for review (the " +
+      "answer's `permissions`), valid at most one hour. Answered " +
       "only for the LIVE CLAIMED run: the process and `epoch` of its " +
       "run-claim. 409 `RUN_SUPERSEDED` for a stale epoch or a replaced run " +
       "(stop, do not push); 409 `RUN_NOT_CLAIMED` / `RUN_NOT_LIVE`; 403 " +

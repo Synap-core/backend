@@ -49,6 +49,7 @@ import {
 } from "@synap/database";
 import { userPreferences } from "@synap/database/schema";
 
+import { GITHUB_PASS_PERMISSIONS } from "../../connectors/github-app-permissions.js";
 import { isSecureControlPlane } from "../renderers/control-plane-transport.js";
 import {
   checkLiveClaimedRun,
@@ -61,12 +62,6 @@ type Database = typeof db;
 
 /** The event every pass writes (catalogued: `GITHUB_PASS_MINTED`). */
 export const GITHUB_PASS_MINTED_EVENT_TYPE = "github.pass_minted";
-
-/** The permissions a run's pass carries: push a branch and open its PR. */
-export const GITHUB_PASS_PERMISSIONS = {
-  contents: "write",
-  pull_requests: "write",
-} as const;
 
 export const GITHUB_GRANT_MAX_REPOSITORIES = 20;
 

@@ -20,7 +20,7 @@
  *   - more than GITHUB_PASSES_PER_RUN_WINDOW passes per (session, epoch) in
  *     the window; a pass across two owners.
  *
- * Real: the session_runners migrations (0342 → 0510), the claim, the Hub
+ * Real: the session_runners migrations (0342 → 0538), the claim, the Hub
  * route, the grant door, the events table. Stubbed: the database handle
  * (PGlite), the pod's Control Plane credential and URL, and `fetch` (the
  * Control Plane).
@@ -197,6 +197,7 @@ beforeAll(async () => {
     "0389_session_runners_model.sql",
     "0497_session_runners_run_end.sql",
     "0510_session_runners_fence.sql",
+    "0538_session_runners_fence_actor.sql",
   ])
     await client.exec(migration(f));
   await client.exec(
