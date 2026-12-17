@@ -313,6 +313,7 @@ describe("GET /computers/me/wakes", () => {
     const S8 = "00000000-0000-4000-8000-0000000000a8";
     const S9 = "00000000-0000-4000-8000-0000000000a9";
     const HANDED = "2026-12-16T11:09:51.930Z";
+    const ANSWERED = "2026-12-16T11:30:00.000Z";
     const wake = { program: "synap", args: ["worker", "--once"] };
     h.roster = {
       agents: [agentRow("stamped", MACHINE, "awake", undefined, wake)],
@@ -322,12 +323,19 @@ describe("GET /computers/me/wakes", () => {
       count: 2,
       countIsLowerBound: false,
       items: [
-        { id: S8, goal: "g", startedAt: null, handedAt: HANDED },
+        {
+          id: S8,
+          goal: "g",
+          startedAt: null,
+          handedAt: HANDED,
+          signalAt: ANSWERED,
+        },
         {
           id: S9,
           goal: "g",
           startedAt: null,
           handedAt: HANDED,
+          signalAt: null,
           resume: true,
           quietSince: "2026-12-16T10:00:00.000Z",
         },
@@ -352,15 +360,17 @@ describe("GET /computers/me/wakes", () => {
       ["stamped", "awake"],
     ]);
     // Both are offered within this poll (an ended run is no run). Each says
-    // when it was handed, and S9 since when it is quiet (caf1e9cf).
+    // when it was handed, S9 since when it is quiet (caf1e9cf), and each when
+    // the newest input for the agent reached it, null for none (f426e7ef).
     expect(body.agents[0]!.sessions).toEqual([
-      { id: S8, running: false, handedAt: HANDED },
+      { id: S8, running: false, handedAt: HANDED, signalAt: ANSWERED },
       {
         id: S9,
         resume: true,
         running: false,
         handedAt: HANDED,
         quietSince: "2026-12-16T10:00:00.000Z",
+        signalAt: null,
       },
     ]);
   });

@@ -7678,7 +7678,8 @@
                       "resume": { "type": "boolean", "enum": [true] },
                       "running": { "type": "boolean" },
                       "handedAt": { "type": "string" },
-                      "quietSince": { "type": ["string", "null"] }
+                      "quietSince": { "type": ["string", "null"] },
+                      "signalAt": { "type": ["string", "null"] }
                     },
                     "required": ["id", "running"]
                   }

@@ -30356,6 +30356,15 @@ export interface StartHere {
 				slug: string;
 				status: "unavailable";
 			};
+			/**
+			 * When the newest INPUT for this agent reached the session (ISO, pod
+			 * clock): an answer of the person (in Synap, or relayed by another
+			 * of their agents), their words in its room, a hand-off post from
+			 * another session, a decided proposal filed under it. Null when
+			 * none. A worker whose run of it ended before this starts it again
+			 * (`session-signal-at.ts`). Absent on an older pod.
+			 */
+			signalAt?: string | null;
 			startedAt: string | null;
 		}>;
 		/**
