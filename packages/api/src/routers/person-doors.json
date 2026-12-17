@@ -81,6 +81,7 @@
     "playbooks.enrollments.enroll",
     "playbooks.enrollments.unenroll",
     "playbooks.setRunChoice",
+    "preferences.setAgentGithubPush",
     "preferences.setIntelligenceService",
     "preferences.updateViewMode",
     "propertyDefs.changeLifecycleOptions",
