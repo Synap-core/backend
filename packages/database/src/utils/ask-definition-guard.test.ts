@@ -127,8 +127,13 @@ describe("holdsAskDefinition / assertNoUnfiledAskDefinition", () => {
     expect(caught).toMatchObject({
       code: "BAD_REQUEST",
       statusCode: 400,
-      message: unfiledAskDefinitionMessage("write"),
+      // …naming where the block is.
+      message: `${unfiledAskDefinitionMessage("write")} (Line 1)`,
     });
+    // A write of several texts names the text, as planAskDefinitions does.
+    expect(
+      unfiledAskDefinitionRefusal(["Plain.", `Plan.\n\n${DEFINITION}`], "a")
+    ).toMatch(/\(Edit 2, line 3\)$/);
     // The fix names the working route.
     expect(unfiledAskDefinitionMessage("write")).toMatch(
       /synap_create_document \(no `attachTo`\).*synap_attach_surface/
@@ -232,6 +237,35 @@ describe("held exactly when the reader renders an ask it cannot draw", () => {
     { name: "a leaf ask", md: '::synap-ask{mode="confirm"}' },
     { name: "an inline ask", md: "Answer :synap-ask[this] please." },
     { name: "a filled leaf reference", md: `::synap-ask{${FILLED}}` },
+    // Prose that only MENTIONS an ask: plain text to the reader (micromark 4:
+    // a text directive follows no `:` and no `\`), so never held.
+    {
+      name: "prose: a block named mid-line",
+      md: "See the :::synap-ask block.",
+    },
+    {
+      name: "prose: a line that starts with the name",
+      md: ":::synap-ask blocks are how a question is asked.",
+    },
+    {
+      name: "prose: a leaf named",
+      md: "::synap-ask is a leaf, it draws nothing.",
+    },
+    {
+      name: "prose: an escaped colon",
+      md: "An escaped \\:synap-ask stays text.",
+    },
+    {
+      name: "prose: a table cell",
+      md: "| syntax |\n| --- |\n| :::synap-ask |",
+    },
+    // …and what the reader does draw: one colon after a word, and a root
+    // definition after a fence a list item left open (the item ends it).
+    { name: "an inline ask after a word", md: "x:synap-ask" },
+    {
+      name: "a definition after a fence a list item left open",
+      md: `- item\n  \`\`\`js\n  code\n\n:::synap-ask\n\`\`\`json\n{"ask":{"mode":"confirm"}}\n\`\`\`\n:::`,
+    },
   ];
   const drawsNothing = (md: string) =>
     collectDiagnostics(md).some(
@@ -271,13 +305,13 @@ describe("askWriterOf: the caller class every door inherits", () => {
     expect(askWriterOf(null)).toBe("person");
     expect(runWithGrant(KEY, () => askWriterOf(null))).toBe("unattributed");
     expect(runWithGrant(APP, () => askWriterOf(null))).toBe("person");
-    // A door that names no agent inside an agent's request says the words
-    // are not the agent's (the pod's own): kept.
+    // An agent acting in the request writes, even when its door names none;
+    // the pod's own words say so with `writer: "person"`.
     expect(
       runWithGrant(KEY, () =>
         runWithActingAgent("agent-1", () => askWriterOf(null))
       )
-    ).toBe("person");
+    ).toBe("agent");
   });
 
   it("an unattributed key's question is refused with its line and a fix that is true for it", () => {
@@ -316,6 +350,14 @@ describe("askWriterOf: the caller class every door inherits", () => {
     ).rejects.toThrow(/acts as no agent/);
     expect(storage.upload).not.toHaveBeenCalled();
     expect(createSpy).not.toHaveBeenCalled();
+  });
+
+  it("the pod's own words (system provenance) are kept inside a key's request", async () => {
+    await runWithGrant(KEY, () =>
+      create({ provenance: { createdByKind: "system" } })
+    );
+    expect(storage.upload).toHaveBeenCalledTimes(1);
+    expect(createSpy).toHaveBeenCalledTimes(1);
   });
 });
 

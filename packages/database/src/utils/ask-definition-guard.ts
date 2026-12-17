@@ -21,7 +21,9 @@
  * acts as NO agent and is not a person's app sign-in (an unattributed key: AI
  * on the gate's ladder, with no agent session a question could be filed on,
  * so its question is refused too), or a person (their app session, their
- * app sign-in, the pod's own work), whose bytes are kept.
+ * app sign-in), whose bytes are kept. A door writing the POD's own words
+ * (a system author, a system-provenance create) says so with
+ * `writer: "person"`: the pod's words are kept inside any request.
  */
 
 import {
@@ -38,27 +40,29 @@ import {
 export type AskWriter = "agent" | "unattributed" | "person";
 
 /**
- * The writer of a request's words. `agentUserId`: the agent the door NAMES as
- * the words' author (null when it says they are not an agent's: a person's,
- * or the pod's own, even inside an agent's request). With none named, a
- * request authenticated by a KEY (a grant is in force) that acts as no agent
- * and is not a person's app sign-in (`app_` client) is `unattributed`: a bare
- * personal token (MCP clients on it too), an inbound hook key, a service
- * key, an AI-service delegation that names no agent.
+ * The writer of a request's words: the agent the door names, else the agent
+ * acting in the request. With none, a request authenticated by a KEY (a grant
+ * is in force) that is not a person's app sign-in (`app_` client) is
+ * `unattributed`: a bare personal token (MCP clients on it too), an inbound
+ * hook key, a service key, an AI-service delegation that names no agent.
+ * The pod's own words are not derived here: their door passes `writer`.
  */
 export function askWriterOf(agentUserId: string | null | undefined): AskWriter {
-  if (agentUserId) return "agent";
-  if (getActingAgentUserId()) return "person";
+  if (agentUserId || getActingAgentUserId()) return "agent";
   const grant = getRequestGrant();
   return grant && !isAppPublicId(grant.clientId) ? "unattributed" : "person";
 }
 
 /**
- * The refusal an UNATTRIBUTED key's question gets, naming the block's line.
- * True for every such key: starting a session does not make it an agent.
+ * The refusal an UNATTRIBUTED key's question gets, naming where the block is
+ * (`Line 3`, or `Edit 2, line 3` for a write of several texts). True for
+ * every such key: starting a session does not make it an agent.
  */
-export function unattributedAskMessage(line: number, problem?: string): string {
-  return `This write holds a question (\`:::synap-ask\`, line ${line}), and the key it came with acts as no agent. A question is filed on an agent's session, so only an agent key can write one: nothing was written. Send it with an agent key, or remove the block (or write the question as plain text).${problem ? ` (Line ${line}: ${problem})` : ""}`;
+export function unattributedAskMessage(
+  where: string,
+  problem?: string
+): string {
+  return `This write holds a question (\`:::synap-ask\`) at ${where.charAt(0).toLowerCase()}${where.slice(1)}, and the key it came with acts as no agent. A question is filed on an agent's session, so only an agent key can write one: nothing was written. Send it with an agent key, or remove the block (or write the question as plain text).${problem ? ` (${where}: ${problem})` : ""}`;
 }
 
 /**
@@ -79,12 +83,14 @@ export function holdsAskDefinition(
 /**
  * Where the refusal is said: the document doors, an entity's BODY doors, a
  * FILE upload's properties, or an automation's STEP (a playbook or automation output, written with no
- * session of its own to file a question from).
+ * session of its own to file a question from), or a patch EDIT that makes a
+ * stored block visible (or changes it) outside the text it carries.
  */
-export type AskRefusalDoor = "document" | "body" | "file" | "step";
+export type AskRefusalDoor = "document" | "body" | "file" | "step" | "edit";
 
 /** The one working route, named in every refusal. */
 const ASK_DEFINITION_FIX: Record<AskRefusalDoor, string> = {
+  edit: "This edit makes a question block visible, or changes one, outside the text it carries (for example by removing the HTML comment around it): put that whole block in the edit itself (synap_update_document in your own session), so it is filed, or remove it.",
   document:
     'Write the document with synap_create_document (no `attachTo`) in your own session: that door files the question and stores its reference. Then attach it where it belongs with synap_attach_surface. Or ask with synap_ask_person and put its reference here (`:::synap-ask{sessionId="…" slot="…"}`).',
   body: 'If this entity has no body yet, write it as a document with synap_create_document({entityId}) in your own session; if it already has one, change that body with synap_update_document in your own session. Both doors file the question and store its reference. Or ask with synap_ask_person and put its reference here (`:::synap-ask{sessionId="…" slot="…"}`).',
@@ -150,30 +156,24 @@ export function unfiledAskDefinitionRefusal(
 ): string | null {
   const writer = options?.writer ?? askWriterOf(agentUserId);
   if (writer === "person") return null;
-  let problem: string | null = null;
-  let firstLine: number | null = null;
-  let firstProblem: string | undefined;
-  let found = false;
-  for (const text of texts) {
+  // The FIRST block held, named as `planAskDefinitions` names it: its line,
+  // in its text (`Edit 2, line 3` when the write carries several texts).
+  for (const [index, text] of texts.entries()) {
     const scan = scanAskDefinitions(text, options);
-    if (scan.definitions.length > 0) {
-      found = true;
-      firstLine ??= scan.definitions[0]!.line;
-    }
-    if (scan.problems.length > 0) {
-      found = true;
-      problem ??= `Line ${scan.problems[0]!.line}: ${scan.problems[0]!.message}`;
-      if (firstLine === null || scan.problems[0]!.line < firstLine) {
-        firstLine = scan.problems[0]!.line;
-        firstProblem = scan.problems[0]!.message;
-      }
-    }
+    const definition = scan.definitions[0];
+    const problem = scan.problems[0];
+    if (!definition && !problem) continue;
+    const isProblem =
+      !!problem && (!definition || problem.line < definition.line);
+    const line = isProblem ? problem!.line : definition!.line;
+    const where =
+      texts.length > 1 ? `Edit ${index + 1}, line ${line}` : `Line ${line}`;
+    const detail = isProblem ? problem!.message : undefined;
+    if (writer === "unattributed") return unattributedAskMessage(where, detail);
+    const message = unfiledAskDefinitionMessage(at, door);
+    return `${message} (${detail ? `${where}: ${detail}` : where})`;
   }
-  if (!found) return null;
-  if (writer === "unattributed")
-    return unattributedAskMessage(firstLine ?? 1, firstProblem);
-  const message = unfiledAskDefinitionMessage(at, door);
-  return problem ? `${message} (${problem})` : message;
+  return null;
 }
 
 /**

@@ -605,6 +605,28 @@ describe("applyApprovedDocumentPatch — the approval half", () => {
     expect(after.content).toBe(before.content);
     expect(after.content_revision).toBe(before.content_revision);
   });
+
+  it("the pod's own words (a system author) are kept at approval, inside a key's request too", async () => {
+    const id = await newDocument();
+    const proposal = await proposalFor(id, [
+      { op: "replace_text", old: "on Friday", new: "on Monday" },
+    ]);
+    const block = ':::synap-ask\n{"mode":"confirm","prompt":"Go?"}\n:::';
+    const pods = {
+      targetId: id,
+      agentUserId: null,
+      data: {
+        ...proposal.data,
+        systemAuthor: "pod",
+        ops: [{ op: "append", body: block }],
+      },
+    };
+    const KEY = { scopes: [{ permissions: ["*"] }], clientId: null } as never;
+    await runWithGrant(KEY, () =>
+      applyApprovedDocumentPatch(pods as never, USER)
+    );
+    expect((await row(id)).content).toContain(block);
+  });
 });
 
 // DRAFT MERGE (founder, 6 Dec 2026, decision c52814f3): an edit approved after
@@ -1998,6 +2020,33 @@ describe("applyDocumentPatch — an agent's question DEFINITION is materialized"
     const res = await asKey("app_test", BARE, id);
     expect(res.status).toBe("applied");
     expect((await row(id)).content).toContain(BARE);
+    expect(h.askSlots).toEqual([]);
+  });
+
+  it("an unclosed stored ask does not strand the document: a whole-text edit below it goes through", async () => {
+    const open = BARE.replace(/\n:::$/, "");
+    const id = await newDocument(`${BODY}\n${open}\n\nWe ship it.`);
+    const content = (await row(id)).content;
+    const res = await asAgent(id, {
+      baseRevision: 1,
+      ops: [{ op: "replace_all", content: content.replace("ship it", "ship") }],
+    });
+    expect(res.status).toBe("proposed");
+    expect(h.askSlots).toEqual([]);
+  });
+
+  it("an edit that uncovers a stored definition (removes the comment around it) is judged: refused", async () => {
+    const id = await newDocument(`${BODY}\n<!--\n${DEFINITION}\n-->\n`);
+    h.agentAutoApply = true;
+    await expect(
+      asAgent(id, {
+        ops: [
+          { op: "replace_text", old: "<!--\n", new: "" },
+          { op: "replace_text", old: "\n-->", new: "" },
+        ],
+      })
+    ).rejects.toThrow(/makes a question block visible/);
+    expect((await row(id)).content).toContain("<!--");
     expect(h.askSlots).toEqual([]);
   });
 

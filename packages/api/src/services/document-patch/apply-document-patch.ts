@@ -98,7 +98,6 @@ import {
 import {
   materializeAskDefinitionsInOps,
   opsHoldAskDefinition,
-  opsMarkdown,
 } from "./materialize-asks.js";
 import { askNudgeFor, patchOpTexts } from "./ask-nudge.js";
 import {
@@ -1021,18 +1020,6 @@ export async function applyDocumentPatch(
   const askOptions = {
     unchanged: unchangedAskBlocks(baseContent, rendered.markdown),
   };
-  // Anyone else who cannot file a question (an unattributed key) is refused
-  // here, before the gate; a person's write and the pod's own keep their
-  // bytes (`askWriterOf` in `ask-definition-guard.ts`).
-  if (!agentUserId && !systemAuthor) {
-    assertNoUnfiledAskDefinition(
-      opsMarkdown(ops),
-      null,
-      "write",
-      "document",
-      askOptions
-    );
-  }
   if (agentUserId && !systemAuthor && opsHoldAskDefinition(ops, askOptions)) {
     await assertQuestionMayBeFiled(
       {
@@ -1064,6 +1051,22 @@ export async function applyDocumentPatch(
         input.userId
       );
     }
+  }
+  // The DOCUMENT after the edit is judged, not only the text the ops carry:
+  // an op that removes the comment around a stored block makes it visible
+  // (review 8). Blocks carried back unchanged are left alone; an agent's
+  // definitions in the ops were filed above and are references now. Anyone
+  // who cannot file a question (an unattributed key) is refused here, before
+  // the gate; a person's write and the pod's own keep their bytes. An HTML
+  // page is not markdown: no `:::synap-ask` renders in it.
+  if (!systemAuthor && doc.type !== "html") {
+    assertNoUnfiledAskDefinition(
+      [rendered.markdown],
+      agentUserId,
+      "write",
+      "edit",
+      { unchanged: unchangedAskBlocks(baseContent, rendered.markdown) }
+    );
   }
   // A prose question for the person, with no ask block anywhere in the
   // result: one advisory line on the receipt (`ask-nudge.ts`), agents only.
@@ -1443,11 +1446,15 @@ export async function applyApprovedDocumentPatch(
   // A block it carries back unchanged from the document as it is now is left
   // alone (review F4).
   assertNoUnfiledAskDefinition(
-    patchOpTexts(ops),
+    [newContent],
     systemAuthor ? null : proposal.agentUserId,
     "approval",
     "document",
-    { unchanged: unchangedAskBlocks(baseContent, newContent) }
+    {
+      unchanged: unchangedAskBlocks(baseContent, newContent),
+      // The pod's own words (a system author) are kept in any request.
+      ...(systemAuthor ? { writer: "person" as const } : {}),
+    }
   );
   // Re-diagnosed at approval: an embedded object may have gone since filing.
   const diagnostics = await diagnoseForDocument(
