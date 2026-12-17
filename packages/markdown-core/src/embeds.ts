@@ -24,7 +24,7 @@ import {
   closesFence,
   fenceColonsFor,
   opensFence,
-  parseAttributes,
+  parseAttributeBlock,
   scanContainers,
   splitLines,
   type ScannedContainer,
@@ -364,8 +364,11 @@ function isInsideAsk(
   containers: readonly ScannedContainer[],
   c: ScannedContainer
 ): boolean {
+  // Only a CLOSED ask owns what follows it: the reader hoists an unclosed
+  // ask's content back to its parent (`remarkRepairEmbeds`).
   for (let p = c.parent; p !== null; p = containers[p]!.parent) {
-    if (containers[p]!.name === "synap-ask") return true;
+    if (containers[p]!.name === "synap-ask" && containers[p]!.terminated)
+      return true;
   }
   return false;
 }
@@ -388,11 +391,19 @@ const leadingSpaces = (line: string) => line.length - line.trimStart().length;
  * ONE linear pass: which lines a reader hides (code fences, HTML comment
  * blocks, indented code) and which sit in a quote or a list item. A line
  * scan, never the parser (`read-never-parses-unbounded-content`): ~300x
- * cheaper, and every write door runs it.
+ * cheaper, and every write door runs it. A fence opened inside a quote or a
+ * list item ends with it, as the reader ends it.
+ *
+ * Not `scanContainers`' fence: that one is the splice scanner every section
+ * edit uses; it reads directive containers and their closers and ignores
+ * quotes and lists, on purpose. Where the two disagree on a root
+ * `:::synap-ask` opener, the ask is refused (`OPENER_NOT_READ`), never stored.
  */
 function lineContexts(lines: readonly string[]): LineContext[] {
   const out: LineContext[] = [];
   let fence: ReturnType<typeof opensFence> = null;
+  let fenceQuoted = false;
+  let fenceIndent: number | null = null;
   let comment = false;
   let listIndent: number | null = null;
   let prevBlank = true;
@@ -406,10 +417,19 @@ function lineContexts(lines: readonly string[]): LineContext[] {
     }
     const blank = inner.trim() === "";
     if (fence) {
-      if (closesFence(inner, fence)) fence = null;
-      out.push({ hidden: true, nested: quoted, inner });
-      prevBlank = false;
-      continue;
+      // The quote or list item that held the fence has ended: so has the fence.
+      const ended =
+        (fenceQuoted && !quoted) ||
+        (fenceIndent !== null && !blank && leadingSpaces(inner) < fenceIndent);
+      if (!ended) {
+        const own = fenceIndent !== null ? inner.slice(fenceIndent) : inner;
+        if (closesFence(own, fence)) fence = null;
+        out.push({ hidden: true, nested: quoted, inner });
+        prevBlank = false;
+        continue;
+      }
+      fence = null;
+      if (fenceIndent !== null) listIndent = null;
     }
     if (comment) {
       if (inner.includes("-->")) comment = false;
@@ -437,8 +457,11 @@ function lineContexts(lines: readonly string[]): LineContext[] {
     }
     prevCode = prevCode && blank;
     const body = inList ? inner.slice(listIndent!) : inner;
-    if (opensFence(body)) {
-      fence = opensFence(body);
+    const opened = opensFence(body);
+    if (opened) {
+      fence = opened;
+      fenceQuoted = quoted;
+      fenceIndent = inList ? listIndent : null;
       out.push({ hidden: true, nested: quoted || inList, inner });
       prevBlank = false;
       continue;
@@ -455,51 +478,126 @@ function lineContexts(lines: readonly string[]): LineContext[] {
   return out;
 }
 
-/** A `synap-ask` directive mention outside the blocks the container scan reads. */
+/** A `synap-ask` directive the reader draws, outside the container scan's blocks. */
 interface AskToken {
-  /** 0-based line. */
-  line: number;
-  /** Starts its (inner) line: a block (3+ colons) or a leaf (2). */
-  atStart: boolean;
-  colons: number;
+  /** A block (`:::`, its own line), a leaf (`::`, its own line) or inline (`:`). */
+  kind: "container" | "leaf" | "text";
   attributes: Record<string, string>;
+  /** The attribute block ran past the bound: read as no reference (refused). */
+  unbounded?: boolean;
 }
 
-/** The `{…}` attribute block opening at `from` (quotes respected), or "". */
-function attributeBlockAt(text: string, from: number): string {
-  if (text[from] !== "{") return "";
-  let quote: string | null = null;
-  for (let i = from + 1; i < text.length; i++) {
-    const c = text[i]!;
-    if (quote) {
-      if (c === quote) quote = null;
-    } else if (c === '"' || c === "'") quote = c;
-    else if (c === "}") return text.slice(from, i + 1);
-  }
-  return "";
-}
+/** The most a label or an attribute block is read for (linear work per mention). */
+const DIRECTIVE_PART_LIMIT = 4096;
 
-const ASK_TOKEN = /(^|[^\w:`])(:+)synap-ask(?![\w-])/g;
-
-/** Every `synap-ask` directive mention on a line the reader shows (code spans blanked). */
-function askTokens(line: number, inner: string): AskToken[] {
-  const text = inner.replace(/(`+)[^`][\s\S]*?\1/g, (m) =>
-    " ".repeat(m.length)
-  );
-  const out: AskToken[] = [];
-  for (const m of text.matchAll(ASK_TOKEN)) {
-    const colonsAt = m.index! + m[1]!.length;
-    let after = colonsAt + m[2]!.length + "synap-ask".length;
-    if (text[after] === "[") {
-      const close = text.indexOf("]", after);
-      if (close !== -1) after = close + 1;
+/**
+ * Blank every code span on a line (CommonMark: a run of N backticks closes at
+ * the next run of exactly N). Linear: one pass over the runs.
+ */
+function blankCodeSpans(text: string): string {
+  const runs: Array<[number, number]> = [];
+  for (let i = 0; i < text.length;) {
+    if (text[i] !== "`") {
+      i++;
+      continue;
     }
+    let j = i;
+    while (text[j] === "`") j++;
+    runs.push([i, j - i]);
+    i = j;
+  }
+  if (runs.length < 2) return text;
+  const byLength = new Map<number, number[]>();
+  runs.forEach(([, n], k) => {
+    const list = byLength.get(n);
+    if (list) list.push(k);
+    else byLength.set(n, [k]);
+  });
+  const next = new Map<number, number>();
+  const chars = text.split("");
+  for (let k = 0; k < runs.length;) {
+    const [start, n] = runs[k]!;
+    const list = byLength.get(n)!;
+    let p = next.get(n) ?? 0;
+    while (p < list.length && list[p]! <= k) p++;
+    next.set(n, p);
+    if (p >= list.length) {
+      k++;
+      continue;
+    }
+    const [closeAt, closeLength] = runs[list[p]!]!;
+    chars.fill(" ", start, closeAt + closeLength);
+    k = list[p]! + 1;
+  }
+  return chars.join("");
+}
+
+interface DirectiveTail {
+  end: number;
+  attributes: Record<string, string>;
+  unbounded?: boolean;
+}
+
+/**
+ * The directive part after `synap-ask` at `from`: its label and attributes,
+ * read the way micromark reads a directive, within `DIRECTIVE_PART_LIMIT`.
+ * `null`: not a directive (an unclosed label or invalid attributes).
+ */
+function directiveTail(text: string, from: number): DirectiveTail | null {
+  const unbounded = { end: text.length, attributes: {}, unbounded: true };
+  const part = (start: number) =>
+    text.slice(start, start + DIRECTIVE_PART_LIMIT);
+  const cut = (start: number) => start + DIRECTIVE_PART_LIMIT < text.length;
+  let at = from;
+  if (text[at] === "[") {
+    const close = part(at).indexOf("]");
+    if (close === -1) return cut(at) ? unbounded : null;
+    at += close + 1;
+  }
+  if (text[at] !== "{") return { end: at, attributes: {} };
+  const parsed = parseAttributeBlock(part(at), 0);
+  if (!parsed) return cut(at) ? unbounded : null;
+  return { end: at + parsed.end, attributes: parsed.attributes };
+}
+
+/**
+ * Every `synap-ask` directive the reader would draw on a shown line (code
+ * spans blanked), as micromark 4 reads one: a line-start `:::`/`::` mention
+ * is a block or a leaf only when the rest of its line is a label, attributes
+ * or blanks; inline, exactly ONE colon that follows no `:` and no `\`. Any
+ * other mention (`see the :::synap-ask block`, `\:synap-ask`) is plain text.
+ * Linear: each mention reads at most `DIRECTIVE_PART_LIMIT` characters.
+ */
+function askTokens(inner: string): AskToken[] {
+  const text = blankCodeSpans(inner);
+  const lead = leadingSpaces(text);
+  const out: AskToken[] = [];
+  const NAME = "synap-ask";
+  for (let p = text.indexOf(NAME); p !== -1; p = text.indexOf(NAME, p + 1)) {
+    const after = p + NAME.length;
+    if (/[\w-]/.test(text[after] ?? "")) continue;
+    let start = p;
+    while (start > 0 && text[start - 1] === ":") start--;
+    const colons = p - start;
+    if (colons === 0) continue;
+    if (colons >= 2) {
+      if (start !== lead || lead > 3) continue;
+      const tail = directiveTail(text, after);
+      if (!tail || text.slice(tail.end).trim() !== "") continue;
+      out.push({
+        kind: colons >= 3 ? "container" : "leaf",
+        attributes: tail.attributes,
+        ...(tail.unbounded ? { unbounded: true } : {}),
+      });
+      continue;
+    }
+    if (text[start - 1] === "\\") continue;
+    const tail = directiveTail(text, after);
+    if (!tail) continue;
     out.push({
-      line,
-      atStart:
-        text.slice(0, colonsAt).trim() === "" && leadingSpaces(text) <= 3,
-      colons: m[2]!.length,
-      attributes: parseAttributes(attributeBlockAt(text, after)),
+      kind: "text",
+      attributes: tail.attributes,
+      ...(tail.unbounded ? { unbounded: true } : {}),
     });
   }
   return out;
@@ -545,6 +643,10 @@ export function scanAskDefinitions(
     "this `:::synap-ask` sits inside a quote or a list, where no question is filed: start it at the beginning of a line, outside the quote or list.";
   const HALF =
     "this `:::synap-ask` reference needs both `sessionId` and `slot`, filled: one alone, or an empty one, names no question.";
+  const LEAF_OR_INLINE =
+    "a question is a `:::synap-ask` block on its own lines (three colons), not a leaf or inline `synap-ask`: it draws nothing.";
+  const OPENER_NOT_READ =
+    "this `:::synap-ask` follows a block left open above it (a code fence opened inside a list item or a quote), so it is not read as a question: close that fence first.";
   /** Lines owned by a block the container scan judges (its prose included). */
   const owned = new Uint8Array(lines.length);
   for (const c of scan.containers) {
@@ -552,9 +654,12 @@ export function scanAskDefinitions(
     const ctx = context[c.startLine];
     // Hidden from the reader (an HTML comment...): not an ask.
     if (!ctx || ctx.hidden) continue;
-    owned.fill(1, c.startLine, c.endLine + 1);
+    // An unclosed ask is bounded to its opener: the reader hoists what
+    // follows it, and an edit below it must not count as changing it.
+    const last = c.terminated ? c.endLine : c.startLine;
+    owned.fill(1, c.startLine, last + 1);
     const line = c.startLine + 1;
-    const text = lines.slice(c.startLine, c.endLine + 1).join("\n");
+    const text = lines.slice(c.startLine, last + 1).join("\n");
     const { sessionId, slot } = c.attributes;
     if (sessionId !== undefined || slot !== undefined) {
       if (!filled(sessionId) || !filled(slot)) problem(line, text, HALF);
@@ -632,24 +737,20 @@ export function scanAskDefinitions(
   for (let i = 0; i < lines.length; i++) {
     const ctx = context[i]!;
     if (owned[i] || ctx.hidden || !ctx.inner.includes("synap-ask")) continue;
-    for (const t of askTokens(i, ctx.inner)) {
-      if (filled(t.attributes.sessionId) && filled(t.attributes.slot)) continue;
-      const text = lines[i]!;
-      if (t.atStart && t.colons >= 3)
-        problem(
-          i + 1,
-          text,
-          t.attributes.sessionId !== undefined ||
-            t.attributes.slot !== undefined
+    for (const t of askTokens(ctx.inner)) {
+      const { sessionId, slot } = t.attributes;
+      if (!t.unbounded && filled(sessionId) && filled(slot)) continue;
+      problem(
+        i + 1,
+        lines[i]!,
+        t.kind !== "container"
+          ? LEAF_OR_INLINE
+          : sessionId !== undefined || slot !== undefined
             ? HALF
-            : NESTED
-        );
-      else
-        problem(
-          i + 1,
-          text,
-          "a question is a `:::synap-ask` block on its own lines (three colons), not a leaf or inline `synap-ask`: it draws nothing."
-        );
+            : ctx.nested
+              ? NESTED
+              : OPENER_NOT_READ
+      );
     }
   }
   problems.sort((a, b) => a.line - b.line);

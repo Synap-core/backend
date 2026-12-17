@@ -178,6 +178,7 @@ const NOT_READERS: Record<string, string> = {
   MIN_COLUMN_WIDTH: "data",
   MAX_COLUMN_WIDTH: "data",
   readColumnWidth: "attribute grammar",
+  parseAttributeBlock: "attribute grammar (one `{…}` block)",
   formatColumnWidth: "writer (an attribute value)",
   columnWeights: "arithmetic over widths",
   readColumns: "reads a parsed node, not markdown",

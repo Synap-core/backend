@@ -367,20 +367,82 @@ describe("scanAskDefinitions: what a reader would draw decides what is an ask (o
     ).toEqual([]);
   });
 
-  it("scans a 1M-character body holding 400 asks in one linear pass (bounded time)", () => {
-    const filler = "Some prose that goes on for a while. ".repeat(70);
-    const parts: string[] = [];
-    for (let i = 0; i < 400; i++)
-      parts.push(filler, i % 2 ? BARE : definition());
-    const md = parts.join("\n\n");
-    expect(md.length).toBeGreaterThan(1_000_000);
-    const t0 = performance.now();
+  // The best of three runs, in ms (at least 1, so a ratio never divides by ~0).
+  const timed = (run: () => void) => {
+    let best = Infinity;
+    for (let i = 0; i < 3; i++) {
+      const t0 = performance.now();
+      run();
+      best = Math.min(best, performance.now() - t0);
+    }
+    return Math.max(best, 1);
+  };
+
+  it("scans in linear time: 4x the body (and its asks) costs well under 9x (quadratic is 16x)", () => {
+    const body = (asks: number) => {
+      const filler = "Some prose that goes on for a while. ".repeat(70);
+      const parts: string[] = [];
+      for (let i = 0; i < asks; i++)
+        parts.push(filler, i % 2 ? BARE : definition());
+      return parts.join("\n\n");
+    };
+    const small = body(200);
+    const big = body(800);
+    expect(big.length).toBeGreaterThan(2_000_000);
+    const scan = scanAskDefinitions(big);
+    expect(scan.definitions).toHaveLength(400);
+    expect(scan.problems).toHaveLength(400);
+    const ratio =
+      timed(() => scanAskDefinitions(big)) /
+      timed(() => scanAskDefinitions(small));
+    expect(ratio).toBeLessThan(9);
+  });
+
+  it('one long line of unclosed `:synap-ask{"` mentions reads in linear time (each mention is bounded)', () => {
+    const line = (n: number) => ':synap-ask{"'.repeat(n);
+    const small = line(2_500);
+    const big = line(10_000);
+    expect(scanAskDefinitions(big).problems.length).toBe(10_000);
+    const ratio =
+      timed(() => scanAskDefinitions(big)) /
+      timed(() => scanAskDefinitions(small));
+    expect(ratio).toBeLessThan(9);
+  });
+
+  it("prose that only MENTIONS an ask is plain text to the reader: never a problem", () => {
+    for (const prose of [
+      "See the :::synap-ask block below.",
+      ":::synap-ask blocks are how a question is asked.",
+      "::synap-ask is a leaf, which draws nothing.",
+      "An escaped \\:synap-ask stays text.",
+      "Two colons ::synap-ask mid-line.",
+      "| syntax |\n| --- |\n| :::synap-ask |",
+    ]) {
+      expect(scanAskDefinitions(prose), prose).toEqual({
+        definitions: [],
+        problems: [],
+      });
+    }
+    // One colon after a word is still a text directive (micromark 4).
+    expect(scanAskDefinitions("x:synap-ask").problems).toHaveLength(1);
+  });
+
+  it("a code fence left open in a list item ends with the item: a root definition after it is judged", () => {
+    const md = `- item\n  \`\`\`js\n  code\n\n${definition()}\n`;
     const scan = scanAskDefinitions(md);
-    const ms = performance.now() - t0;
-    expect(scan.definitions).toHaveLength(200);
-    expect(scan.problems).toHaveLength(200);
-    // A line scan, never the parser: a per-ask re-join of the text before it
-    // (the old comment check) was O(asks x size).
-    expect(ms).toBeLessThan(20_000);
+    expect(scan.definitions).toEqual([]);
+    expect(scan.problems[0]?.message).toMatch(/block left open above it/);
+  });
+
+  it("an unclosed ask is bounded to its opener: an edit below it leaves it unchanged", () => {
+    const open = BARE.replace(/\n:::$/, "");
+    const stored = `Intro.\n\n${open}\n\nWe ship on Friday.`;
+    expect(scanAskDefinitions(stored).problems).toHaveLength(1);
+    const edited = stored.replace("Friday", "Monday");
+    expect(
+      scanAskDefinitions(edited, {
+        unchanged: unchangedAskBlocks(stored, edited),
+      }).problems
+    ).toEqual([]);
   });
 });

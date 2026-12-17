@@ -155,8 +155,9 @@ const isUnquotedChar = (c: string | undefined) =>
  * Parse an attribute block starting at `src[start] === "{"`. Returns the
  * decoded attributes and the index just past `}`, or null when the block is not
  * valid directive syntax (then the whole line is prose, as in micromark).
+ * Work is bounded by `src`: pass a bounded slice when `src` is untrusted.
  */
-function parseAttributeBlock(
+export function parseAttributeBlock(
   src: string,
   start: number
 ): { attributes: Record<string, string>; end: number } | null {
