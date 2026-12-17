@@ -271,9 +271,12 @@
  *      `text!`; a frame may open a `channel` or a `project`
  *      (`FRAME_OPEN_KINDS`) and a kind's page by its slug
  *      (`FRAME_OPEN_SLUG_KINDS`, `kind`); and the host-stamped POD-WIDE lens
- *      (`podWide` on the frame read door): the command bar's host may stamp
- *      it on `find.things` and `search.records` (`CELL_BRIDGE_POD_LENS_OPS`),
- *      and the pod refuses it for any other surface or op. A bundle that
+ *      (`podWide` on the frame read door): a frame asks with `lens: "pod"`
+ *      on `find.things` or `search.records` (`CELL_BRIDGE_POD_LENS_OPS`,
+ *      `frameAsksPodLens`), only the command bar's host honours the ask
+ *      (`CellFrameHostOptions.podLens`; any other host drops it) and stamps
+ *      `podWide`, and the pod refuses it for any other surface or op, a
+ *      project lens or filter, and a key bound to one space. A bundle that
  *      reads or writes any of these needs 39; a pod on 37 refuses them, so
  *      it holds the bundle. From 39 the shape also holds the pod lens ops and
  *      the slug kinds.

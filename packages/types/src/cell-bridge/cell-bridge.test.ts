@@ -525,6 +525,9 @@ describe("the read allowlist", () => {
         "search.records",
         "entities.recent",
         "commands.list",
+        // Frame contract 39: the palette brain's reads.
+        "query.understand",
+        "intelligence.commands",
         "ask.answer",
         "relations.from",
         "events.window",

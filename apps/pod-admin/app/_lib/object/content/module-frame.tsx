@@ -224,6 +224,12 @@ export function createModuleFrameHost(options: {
    */
   acts?: boolean;
   /**
+   * The command bar slot's host (frame contract 39): the frame's
+   * `lens: "pod"` on a search reaches the door as `podWide`. Absent: the ask
+   * is dropped (`createCellFrameHost`).
+   */
+  podLens?: boolean;
+  /**
    * No write door at all: every write the frame asks is answered denied (a
    * local pack's cell while the person has not turned writes on for the
    * tab, `local-pack/`). Reads are unchanged.
@@ -278,6 +284,7 @@ export function createModuleFrameHost(options: {
     frameWindow: options.frameWindow,
     mechanism: options.mechanism ?? "module",
     ...(options.acts === true ? { acts: true } : {}),
+    ...(options.podLens === true ? { podLens: true } : {}),
     lens,
     // Named in the leaf's read-budget warning (observe only).
     ...(readSurface ? { surfaceLabel: frameSurfaceKey(readSurface) } : {}),
@@ -359,9 +366,9 @@ function refusalAware(
   onRefused: (() => void) | undefined
 ): FrameRead {
   if (!onRefused) return read;
-  return async (op, params, load) => {
+  return async (op, params, load, asked) => {
     try {
-      return await read(op, params, load);
+      return await read(op, params, load, asked);
     } catch (err) {
       if (isProjectFilterRefusal(err)) onRefused();
       throw err;

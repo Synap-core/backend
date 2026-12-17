@@ -483,6 +483,29 @@ export function isCellBridgePodLensOp(op: unknown): boolean {
   return (CELL_BRIDGE_POD_LENS_OPS as ReadonlySet<unknown>).has(op);
 }
 
+/**
+ * How a frame ASKS for the pod-wide lens (frame contract 39): the param
+ * `lens: "pod"` on a read of `CELL_BRIDGE_POD_LENS_OPS`. It is no door param
+ * (in no op's list, so `pickBridgeParams` never forwards it): the frame host
+ * reads it, and only a host the command bar slot runs in
+ * (`CellFrameHostOptions.podLens`) turns it into the door's `podWide`; any
+ * other host drops it. The frame asks; the host stamps; the pod checks.
+ */
+export const CELL_BRIDGE_POD_LENS_PARAM = "lens" as const;
+export const CELL_BRIDGE_POD_LENS_VALUE = "pod" as const;
+
+/** Whether a frame's read asks for the pod-wide lens (the host may refuse it). */
+export function frameAsksPodLens(op: unknown, params: unknown): boolean {
+  return (
+    isCellBridgePodLensOp(op) &&
+    !!params &&
+    typeof params === "object" &&
+    !Array.isArray(params) &&
+    (params as Record<string, unknown>)[CELL_BRIDGE_POD_LENS_PARAM] ===
+      CELL_BRIDGE_POD_LENS_VALUE
+  );
+}
+
 /** The most spaces one project read runs in; the rest are counted in `omitted`. */
 export const CELL_BRIDGE_PROJECT_MAX_SPACES = 20;
 
