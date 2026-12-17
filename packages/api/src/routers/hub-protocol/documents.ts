@@ -101,7 +101,7 @@ function refuseUnattributedAskDefinition(
   throw new TRPCError({
     code: "PRECONDITION_FAILED",
     message:
-      "This write holds a question (`:::synap-ask`), and this key acts as no agent, so there is no session to file it on. Nothing was written. Write it with an agent key: start a session first (synap_start_session), then write again; the question is filed on it. Or ask with synap_ask_person and put its reference here (`:::synap-ask{sessionId=\"…\" slot=\"…\"}`).",
+      'This write holds a question (`:::synap-ask`), and this key acts as no agent, so there is no session to file it on. Nothing was written. Write it with an agent key: start a session first (synap_start_session), then write again; the question is filed on it. Or ask with synap_ask_person and put its reference here (`:::synap-ask{sessionId="…" slot="…"}`).',
   });
 }
 

@@ -365,23 +365,24 @@ describe("hub documents.createDocument — an agent's question definition", () =
 // never stored raw (it was: the "person" branch above stored it as written).
 describe("hub document doors — an unattributed key's question definition", () => {
   it("createDocument refuses a well-formed definition with the fix: no row, no slot", async () => {
-    await expect(create({})).rejects.toThrow(/acts as no agent.*synap_start_session/);
+    await expect(create({})).rejects.toThrow(
+      /acts as no agent.*synap_start_session/
+    );
     expect(await documentCount()).toBe(0);
     expect(h.askSlots).toEqual([]);
   });
 
   it("createDocument refuses a bare-JSON ask too", async () => {
-    await expect(
-      create({}, `Plan.\n\n${[":::synap-ask", '{"mode":"confirm","prompt":"Go?"}', ":::"].join("\n")}\n`)
-    ).rejects.toThrow(/acts as no agent/);
+    const bare = [":::synap-ask", '{"mode":"confirm","prompt":"Go?"}', ":::"];
+    await expect(create({}, `Plan.\n\n${bare.join("\n")}\n`)).rejects.toThrow(
+      /acts as no agent/
+    );
     expect(await documentCount()).toBe(0);
   });
 
   it("the patch, proposal and section doors refuse it before anything is read or written", async () => {
-    const caller = hubDocumentsRouter.createCaller({
-      userId: USER,
-      scopes: [],
-    } as never);
+    const ctx = { userId: USER, scopes: [] } as never;
+    const caller = hubDocumentsRouter.createCaller(ctx);
     const missing = randomUUID();
     await expect(
       caller.patchDocument({
