@@ -249,9 +249,8 @@ export const AI_PRESET_EXCLUSIONS: Readonly<Record<string, string>> = {
     "Space administration: chooses the provider every run of the space uses.",
   "workspace.configure_public_projection":
     "Space administration: publishes a space.",
-  // Inside the `@internal` reach on paper (`schema`), but these doors write
-  // the RBAC roles of `routers/roles.ts`: who may do what. An admin act asks
-  // (founder, 17 Dec 2026), so the key never holds them, whatever the mode.
+  // The RBAC roles of `routers/roles.ts` (who may do what): an admin act that
+  // asks in every mode (founder, 17 Dec 2026), floored at rung 2.
   "role.create": "Role definitions are the permission table itself.",
   "role.update": "Role definitions are the permission table itself.",
   "automation.execute":
