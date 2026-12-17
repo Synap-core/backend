@@ -116,7 +116,7 @@ export function TopNav({
   return (
     <header
       className="
-        flex h-11 shrink-0 items-center gap-3 px-4
+        pa-chrome flex h-11 shrink-0 items-center gap-3 px-4
         border-b border-foreground/[0.05]
       "
     >

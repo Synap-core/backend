@@ -103,12 +103,13 @@ function patchOf(u: Rec): Rec | null {
 }
 
 /**
- * The board change a request asks for, or null: not a whiteboard request,
- * not a change a board draws (a placement), or a payload it cannot read
- * (no board, no shape). A shape id that is not one (`shape:<id>`) is left
- * out, as the executor leaves it out.
+ * The board a request changes, or null: the board's view and the action,
+ * nothing of the shapes. WHERE a change opens needs no more than this, so a
+ * read that carries only these keys of `data` (the review set) still opens it.
  */
-export function boardChangeOf(p: BoardRequestFacts): BoardChange | null {
+export function boardViewIdOf(
+  p: BoardRequestFacts
+): { viewId: string; action: BoardChangeAction } | null {
   if (!isBoardKind(p.targetType)) return null;
   const action = resolveProposalAction({
     proposalType: p.proposalType ?? "",
@@ -119,7 +120,20 @@ export function boardChangeOf(p: BoardRequestFacts): BoardChange | null {
   const payload = boardPayloadOf(p);
   if (!payload) return null;
   const viewId = String(payload.viewId).trim();
-  if (!viewId) return null;
+  return viewId ? { viewId, action: action as BoardChangeAction } : null;
+}
+
+/**
+ * The board change a request asks for, or null: not a whiteboard request,
+ * not a change a board draws (a placement), or a payload it cannot read
+ * (no board, no shape). A shape id that is not one (`shape:<id>`) is left
+ * out, as the executor leaves it out.
+ */
+export function boardChangeOf(p: BoardRequestFacts): BoardChange | null {
+  const head = boardViewIdOf(p);
+  if (!head) return null;
+  const { viewId, action } = head;
+  const payload = boardPayloadOf(p)!;
   const documentId =
     typeof payload.documentId === "string" && payload.documentId
       ? payload.documentId
@@ -156,7 +170,7 @@ export function boardChangeOf(p: BoardRequestFacts): BoardChange | null {
   }
   if (fields.length === 0) return null;
   return {
-    action: action as BoardChangeAction,
+    action,
     viewId,
     documentId,
     fields,

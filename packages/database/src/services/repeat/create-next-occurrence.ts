@@ -8,8 +8,10 @@
  *               built-in reaction `builtin:closed-repeat-makes-next`, its
  *               `create_next_occurrence` effect, api; jobs already queued on
  *               `REPEAT_NEXT_QUEUE` before it are drained by that worker);
- *   - past_due: the item is still open after its due day in its owner's zone
- *               (the hourly `REPEAT_PAST_DUE_SCAN_QUEUE` sweep, jobs).
+ *   - past_due: the item is still open after it fell due in its owner's
+ *               zone: a date once its day has ended there, a timestamp once
+ *               that instant passed (THE due rule, `isPastDueIn`; the
+ *               hourly `REPEAT_PAST_DUE_SCAN_QUEUE` sweep, jobs).
  *
  * EXACTLY ONE NEXT ITEM. The next item carries `system_data.repeat =
  * {seriesId, previousId, slot, reason}`, and the unique partial index
@@ -61,15 +63,14 @@ import {
   REPEAT_MAX_OPEN_PER_SERIES,
   REPEAT_PROPERTY,
   REPEAT_SYSTEM_DATA_KEY,
-  dayInZone,
   formatRepeat,
-  isAllDayValue,
   nextOccurrence,
   parseRepeat,
   shiftDateValue,
   type RepeatLatePolicy,
   type RepeatStamp,
 } from "@synap-core/types/repeat";
+import { isPastDueIn } from "@synap-core/types/time";
 import { entities } from "../../schema/entities.js";
 import { isUniqueViolation } from "../../utils/pg-errors.js";
 
@@ -369,12 +370,14 @@ export async function createNextOccurrence(
   }
 }
 
-/** True when the item's due day has ended in `timeZone`. */
+/**
+ * True when the item has fallen due in its owner's `timeZone`: THE due rule
+ * (`isPastDueIn`, `@synap-core/types/time`), the one the status watcher's
+ * "late" asks too. A date is due at the end of that day in the zone; a
+ * timestamp at its instant.
+ */
 export function isLate(due: string, timeZone: string, now: Date): boolean {
-  const dueDay = isAllDayValue(due)
-    ? due.slice(0, 10)
-    : dayInZone(new Date(Date.parse(due)), timeZone);
-  return dueDay < dayInZone(now, timeZone);
+  return isPastDueIn(due, timeZone, now);
 }
 
 /** The series' transaction-scoped lock: one past-due creation at a time. */

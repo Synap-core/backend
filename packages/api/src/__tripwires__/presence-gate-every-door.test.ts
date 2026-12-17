@@ -794,6 +794,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "governanceRulesRouter.revoke only (a cleanup item's undo takes back the rule its request led to: takes power away, revoke is no SENSITIVE_ACTIONS path, and it runs as the person at proposals.revertItem)",
     "routers/proposals.ts":
       "secretsVaultRouter.create only, in proposals.repair's setup arm (a person storing a key they hold; create is no SENSITIVE_ACTIONS path, and the arm refuses an agent or a key and asks a fresh sign-in itself, assertFreshAuthentication)",
+    "services/surfaces/frame-read-ops.ts":
+      "intelligenceRouter.listCommands only (the frame read `intelligence.commands`, frame contract 39: a read of the viewer's commands on their own floor; listCommands is no SENSITIVE_ACTIONS path, registerCustomService is never called here)",
   };
 
   it("a server-side caller of a sensitive router names the check it rests on (presenceChecked)", () => {

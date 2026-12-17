@@ -5,6 +5,9 @@
  * key, order), then its own page to configure the rest (object creation:
  * ask the minimum, land on the detail page). Saved through
  * `aiProviders.upsert`, which sends every provider to the AI service.
+ *
+ * `preset` fills the form for a known provider (setting up dictation offers
+ * Groq and OpenAI, `voice-setup-model.ts`): the person adds only the key.
  */
 
 import {
@@ -41,12 +44,15 @@ const EMPTY: Draft = {
 export function AddProviderModal({
   onClose,
   onAdded,
+  preset,
 }: {
   onClose: () => void;
   onAdded: (providerId: string) => void;
+  /** The fields a known provider fills in advance; each stays editable. */
+  preset?: Partial<Draft>;
 }) {
   const utils = trpc.useUtils();
-  const [draft, setDraft] = useState<Draft>(EMPTY);
+  const [draft, setDraft] = useState<Draft>({ ...EMPTY, ...preset });
   const upsert = trpc.aiProviders.upsert.useMutation({
     onSuccess: (row) => {
       void utils.aiProviders.list.invalidate();

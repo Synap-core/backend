@@ -13,7 +13,7 @@
  * Approve, or the Reject sheet.
  */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, ButtonGroup, Checkbox } from "@heroui/react";
 import { Check, TriangleAlert } from "lucide-react";
 import {
@@ -153,6 +153,14 @@ export function DecisionBar({
   const [confirmPart, setConfirmPart] = useState(false);
   // Which approve is in flight: the whole request or the changes picked.
   const [partPressed, setPartPressed] = useState(false);
+  // A step closed without deciding (the Reject sheet, Approve's named
+  // confirm): the verb that opened it takes the focus back, so the keyboard
+  // is where it was (never the page).
+  const [returnTo, setReturnTo] = useState<"approve" | "reject" | null>(null);
+  const approveRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (step === "verbs" && returnTo === "approve") approveRef.current?.focus();
+  }, [step, returnTo]);
   const decision = useProposalDecision(p.id, onDecided, {
     onRejected: () => setStep("verbs"),
     expectedRevision: renderedRevision(p),
@@ -175,7 +183,10 @@ export function DecisionBar({
         busy={busy}
         pending={decision.rejecting}
         onRefuse={(why) => decision.reject(why ?? "")}
-        onCancel={() => setStep("verbs")}
+        onCancel={() => {
+          setReturnTo("reject");
+          setStep("verbs");
+        }}
       />
     );
   }
@@ -197,6 +208,7 @@ export function DecisionBar({
       kind="proposal"
       label={perChange ? t("hunks.rejectAll") : undefined}
       isDisabled={busy}
+      autoFocus={returnTo === "reject"}
       onPress={() => setStep("rejecting")}
     />
   );
@@ -317,6 +329,7 @@ export function DecisionBar({
         onCancel={() => {
           setStopAt(null);
           setConfirmPart(false);
+          setReturnTo("approve");
           setStep("verbs");
         }}
       />
@@ -425,6 +438,7 @@ export function DecisionBar({
         >
           <ButtonGroup>
             <Button
+              ref={approveRef}
               color="success"
               className="min-h-11 px-3 sm:px-4"
               startContent={

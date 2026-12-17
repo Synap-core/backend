@@ -336,8 +336,17 @@ describe("a whiteboard change opens on its board (Track 1 slice 1)", () => {
         })
       )
     ).toBeNull();
+  });
+
+  it("the board is read from its view and the action alone, never the shapes", () => {
+    // As the review-set read projects it: the shape arrays are gone.
+    const projected = {
+      ...update,
+      data: { changeType: "update_shapes", data: { viewId: VIEW } },
+    };
+    expect(proposalOpenPath(projected)).toBe(`/open/view/${VIEW}?change=${ID}`);
     expect(
-      proposalOpenPath(board("delete_shapes", { shapeIds: [] }))
+      proposalOpenPath({ ...projected, data: { changeType: "update_shapes" } })
     ).toBeNull();
   });
 

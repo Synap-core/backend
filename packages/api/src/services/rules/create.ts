@@ -18,7 +18,10 @@
 import { randomUUID } from "node:crypto";
 import { db, ownerAndActor, skills } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import { checkPermissionOrPropose } from "../../utils/permission-check.js";
+import {
+  checkPermissionOrPropose,
+  type IssuerTrust,
+} from "../../utils/permission-check.js";
 import {
   classifyRuleIntent,
   type RuleShape,
@@ -53,6 +56,13 @@ export interface CreateRuleGovernedInput {
   userId: string;
   /** Present ⇒ an AGENT authored this; the gate routes it to a proposal. */
   agentUserId?: string;
+  /**
+   * The FRAMED VIEW that asks (frame contract 39, the palette brain's
+   * `create_rule`): its trust as the pod resolved it (`resolveViewTrust`),
+   * handed to the gate as the issuer, so an untrusted cell's rule is a
+   * proposal, like an agent's. Absent: the caller's own rule, unchanged.
+   */
+  issuer?: IssuerTrust;
   /**
    * The approval replay of this write's proposal: who authored it (recorded
    * as the automation's actor) and whether a person approved it. The replay
@@ -334,6 +344,8 @@ export async function createRuleGoverned(
     workspaceId: workspaceId ?? undefined,
     subjectType: "rule",
     action: "create",
+    // An untrusted framed view always proposes (rung 4b).
+    ...(input.issuer ? { issuer: input.issuer } : {}),
     ...(input.reasoning ? { reasoning: input.reasoning } : {}),
     // FULL payload — an approved proposal must materialize the real rule
     // (intent + scope + expiry + both halves), never a labelled shell. That
