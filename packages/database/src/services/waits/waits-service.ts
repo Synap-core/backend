@@ -38,6 +38,7 @@ import {
   WAIT_EVENT_SUBJECT_TYPE,
   WAIT_EVENT_TYPES,
   isWaitEffect,
+  waitUntilNeedsZone,
   waitUntilOf,
   waitUntilProblem,
   type WaitEffect,
@@ -49,6 +50,7 @@ import {
 import type * as schema from "../../schema/index.js";
 import { events } from "../../schema/events.js";
 import { waits, type WaitRow } from "../../schema/waits.js";
+import { personTimeZone } from "../../utils/person-time-zone.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -225,6 +227,20 @@ async function appendWaitEvent(
   return id;
 }
 
+/**
+ * The owner's zone when reading `until` needs it (THE ONE DATE RULE,
+ * `waitUntilNeedsZone`: a whole day, or a time with no offset), else
+ * undefined (an instant with its offset or a fact needs none; nothing is
+ * read).
+ */
+async function calendarDayZoneOf(
+  db: WaitsExecutor,
+  input: Pick<CreateWaitInput, "until" | "userId">
+): Promise<string | undefined> {
+  if (!waitUntilNeedsZone(input.until)) return undefined;
+  return personTimeZone(db, input.userId);
+}
+
 /** NULL-safe equality (`IS NOT DISTINCT FROM`), as the unique index compares. */
 function sameAs(column: AnyPgColumn, value: string | null) {
   return value == null ? isNull(column) : eq(column, value);
@@ -242,7 +258,14 @@ export async function createWait(
 ): Promise<CreateWaitResult> {
   const problem = createWaitProblem(input);
   if (problem) return { status: "invalid", message: problem };
-  const until = waitUntilOf(input.until, { timeZone: input.timeZone });
+  // A calendar day is due at its START in the OWNER's zone (plan decision
+  // W5): a door that names no zone gets the owner's, read here, so the due
+  // time (`untilAt`) and the evaluator (which reads the same zone) agree.
+  const timeZone =
+    input.timeZone !== undefined
+      ? input.timeZone
+      : await calendarDayZoneOf(db, input);
+  const until = waitUntilOf(input.until, { timeZone });
   if (!until) {
     return { status: "invalid", message: "wait.until names nothing." };
   }

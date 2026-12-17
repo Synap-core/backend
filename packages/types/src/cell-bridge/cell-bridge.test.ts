@@ -11,6 +11,7 @@ import {
   CELL_FRAME_SANDBOX,
   CELL_FRAME_THEMED_BASE,
   FRAME_OPEN_KINDS,
+  FRAME_OPEN_SLUG_KINDS,
   buildCellFrameCsp,
   buildCellModuleFrameCsp,
   cellBridgeReadRefusal,
@@ -309,7 +310,10 @@ describe("the in-frame SDK", () => {
 
   it("open asks the parent to open one object by kind and id, and waits for nothing", () => {
     const { synap, posted } = boot();
-    expect(synap.opens).toEqual(FRAME_OPEN_KINDS);
+    expect(synap.opens).toEqual([
+      ...FRAME_OPEN_KINDS,
+      ...FRAME_OPEN_SLUG_KINDS,
+    ]);
     const id = "22222222-2222-4222-8222-222222222222";
     expect(synap.open("session", id)).toBeUndefined();
     expect(posted).toEqual([
@@ -524,6 +528,9 @@ describe("the read allowlist", () => {
         "search.records",
         "entities.recent",
         "commands.list",
+        // Frame contract 39: the palette brain's reads.
+        "query.understand",
+        "intelligence.commands",
         "ask.answer",
         "relations.from",
         "events.window",

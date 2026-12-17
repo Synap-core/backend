@@ -5,6 +5,9 @@
    Colours the console derives its palette from are #hex / rgba() only (HeroUI cannot parse color-mix()). */
 
 :root {
+  /* Every other corner (580 fixed ones in the console) scales with this: 8px becomes 14px. */
+  --pa-radius-scale: 1.75;
+
   /* Radii: Menteo --r-s / --r-m / --r-l (HeroUI small / medium / large). */
   --pa-radius-small: 12px;
   --pa-radius-medium: 18px;
@@ -58,6 +61,29 @@
 }
 
 .light {
+  /* Menteo's pastel field (peach, sky, sage, lilac) behind everything, and glass chrome over it. */
+  --pa-bloom:
+    radial-gradient(
+      60% 50% at 12% 0%,
+      rgba(245, 216, 196, 0.75) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      50% 45% at 92% 8%,
+      rgba(207, 224, 238, 0.75) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      55% 50% at 85% 100%,
+      rgba(207, 226, 211, 0.7) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      45% 45% at 4% 95%,
+      rgba(227, 220, 244, 0.7) 0%,
+      transparent 70%
+    );
+  --pa-chrome-fill: rgba(251, 250, 246, 0.55);
   --synap-background: #f3f0e9;
   --synap-paper: #fbfaf6;
   --synap-color: #1d1c19;
@@ -116,6 +142,28 @@
 }
 
 .dark {
+  --pa-bloom:
+    radial-gradient(
+      60% 50% at 12% 0%,
+      rgba(74, 51, 36, 0.85) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      50% 45% at 92% 8%,
+      rgba(38, 57, 74, 0.85) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      55% 50% at 85% 100%,
+      rgba(46, 66, 52, 0.8) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      45% 45% at 4% 95%,
+      rgba(53, 46, 77, 0.8) 0%,
+      transparent 70%
+    );
+  --pa-chrome-fill: rgba(42, 40, 36, 0.55);
   --synap-background: #1b1a17;
   --synap-paper: #24221f;
   --synap-color: #f3f0e9;

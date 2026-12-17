@@ -1259,6 +1259,23 @@ export function toolDefinitions() {
       }),
     }),
     defineTool({
+      name: "synap_get_operation",
+      group: "read",
+      access: fence.OPERATION_GET,
+      annotations: {
+        title: "Get operation",
+        readOnlyHint: true,
+        openWorldHint: false,
+      },
+      description:
+        "Read a write that answered `pending` (it was still running when its request's time ran out) by its `operationId`: `running`, `lost` (its request died first), or the write's own reply once it is done or failed. Sending the same call again also returns that reply, and never runs the write twice.",
+      input: z.object({
+        operationId: z
+          .string()
+          .describe("The `operationId` of a `pending` answer, verbatim."),
+      }),
+    }),
+    defineTool({
       name: "synap_template_health",
       group: "read",
       access: fence.READS("tool", "playbook", "automation", "view"),
@@ -4957,6 +4974,7 @@ export function toolDefinitions() {
       name: "synap_capture",
       group: "entry",
       access: fence.WRITE,
+      guardedWrite: "internal",
       supersedes: { method: "POST", route: "/capture/graph" },
       brief: {
         governance: null, // capture pipeline gates upstream, not per-entity checkPermissionOrPropose
@@ -7723,6 +7741,7 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_run_capability",
+      guardedWrite: "external",
       group: "capabilities",
       access: fence.WRITE,
       supersedes: { method: "POST", route: "/capabilities/execute" },

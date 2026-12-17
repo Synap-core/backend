@@ -8,7 +8,8 @@
  *
  * None of these controls is filled: the send button stays the one filled
  * control. The microphone is not drawn until the pod says it can write down
- * a recording (`useVoiceDoor`).
+ * a recording (`useVoiceDoor`); when it says it cannot, the setup door is
+ * drawn in its place (`voice-setup.tsx`).
  */
 
 import { Button, Spinner } from "@heroui/react";
@@ -27,6 +28,7 @@ import {
   transcriptOf,
 } from "./voice-model";
 import { useVoiceDoor } from "./voice-door";
+import { VoiceSetupPopover } from "./voice-setup";
 
 // ─── Attach ─────────────────────────────────────────────────────────────────
 
@@ -277,6 +279,8 @@ export function useDictation({
   return {
     /** Whether the microphone is drawn at all. */
     shown: door.shown,
+    /** No engine yet: the setup door is drawn in its place. */
+    setup: door.setup,
     phase,
     problem,
     start: () => void start(),
@@ -299,7 +303,10 @@ export function VoiceControl({
   size?: "sm" | "md";
 }) {
   const t = useT(COMMAND_BAR_CATALOGS);
-  if (!voice.shown) return null;
+  if (!voice.shown)
+    return voice.setup ? (
+      <VoiceSetupPopover variant="icon" size={size} isDisabled={isDisabled} />
+    ) : null;
   if (voice.phase === "listening") {
     return (
       <Button

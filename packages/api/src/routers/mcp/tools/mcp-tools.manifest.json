@@ -329,6 +329,25 @@
       }
     },
     {
+      "name": "synap_get_operation",
+      "annotations": {
+        "title": "Get operation",
+        "readOnlyHint": true,
+        "openWorldHint": false
+      },
+      "description": "Read a write that answered `pending` (it was still running when its request's time ran out) by its `operationId`: `running`, `lost` (its request died first), or the write's own reply once it is done or failed. Sending the same call again also returns that reply, and never runs the write twice.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "description": "The `operationId` of a `pending` answer, verbatim."
+          }
+        },
+        "required": ["operationId"]
+      }
+    },
+    {
       "name": "synap_template_health",
       "annotations": {
         "title": "Template health",
@@ -10425,6 +10444,9 @@
     },
     "synap_get_proposal": {
       "group": "governance"
+    },
+    "synap_get_operation": {
+      "group": "read"
     },
     "synap_template_health": {
       "group": "read"

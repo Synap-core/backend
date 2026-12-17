@@ -4,3 +4,4 @@
  */
 export * from "./zone.js";
 export * from "./range.js";
+export * from "./durations.js";

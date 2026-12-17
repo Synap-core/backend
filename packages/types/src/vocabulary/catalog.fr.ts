@@ -917,6 +917,12 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
     "{who} n’accepte pas {work}\u00a0: il accepte uniquement {takes}.",
   "vocabulary.refusal.route.wrong_work.none":
     "{who} n’accepte pas {work}\u00a0: ce que son programme accepte et ce que son ordinateur accepte n’ont rien en commun.",
+  "vocabulary.orchestratorHandOff.on":
+    "{who} confie du travail à vos agents dans cet espace sans vous demander. Retirer un agent ou en remplacer un vous demande toujours.",
+  "vocabulary.orchestratorHandOff.off":
+    "{who} vous demande avant de confier du travail à un autre de vos agents dans cet espace.",
+  "vocabulary.orchestratorHandOff.personOnly":
+    "Laisser votre orchestrateur confier du travail sans demander est votre choix\u00a0: un agent ou une application ne peut pas le faire.",
   "vocabulary.refusal.cliUpdate.installs_off":
     "Activez «\u00a0Installe depuis le pod\u00a0» pour cet ordinateur, ou exécutez `synap update` dessus.",
   "vocabulary.refusal.trustedFolder":

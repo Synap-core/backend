@@ -69,6 +69,7 @@ import { askPersonHandlers } from "./handlers/ask-person.js";
 import { parseJsonObject, withUiStructuredContent } from "./ui-tools.js";
 import { withReviewSet, writeReviewSet } from "./review-set.js";
 import { runToolWithWriteReceipt } from "./write-receipt.js";
+import { declaredArgNames, DOOR_WRITE_KEY_ARG } from "./define-tool.js";
 import {
   takeProposalUpdates,
   type ProposalUpdate,
@@ -145,7 +146,7 @@ export async function executeMCPToolViaHubProtocol(
     () =>
       executeToolCall(
         toolName,
-        args,
+        handlerArgs(toolName, args),
         userId,
         apiKeyScopes,
         _sessionUserId,
@@ -155,6 +156,21 @@ export async function executeMCPToolViaHubProtocol(
         signal
       )
   );
+}
+
+/**
+ * The arguments a handler sees: the undeclared write key
+ * (`DOOR_WRITE_KEY_ARG`) is the dispatcher's, read above by the write
+ * receipt; a tool that declares it keeps it.
+ */
+function handlerArgs(
+  toolName: string,
+  args: Record<string, unknown>
+): Record<string, unknown> {
+  if (!Object.hasOwn(args, DOOR_WRITE_KEY_ARG)) return args;
+  if (declaredArgNames(toolName)?.includes(DOOR_WRITE_KEY_ARG)) return args;
+  const { [DOOR_WRITE_KEY_ARG]: _key, ...rest } = args;
+  return rest;
 }
 
 async function executeToolCall(

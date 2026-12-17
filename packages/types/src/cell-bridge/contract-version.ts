@@ -262,5 +262,30 @@
  *      on 37 would never send it (the cell would open empty and drop the
  *      words), so it holds the bundle. From 38 the shape also holds the
  *      message's fields (`COMMAND_BAR_MESSAGE_FIELDS`).
+ *  39  the palette brain (wave 6f5b924c, lane W1b: what the browser's
+ *      palette reads and writes directly, through the bridge): the read
+ *      `search.records` takes `viewTypes` (a list param, the views it reads
+ *      by type); the reads `query.understand` (`query`: what the pod
+ *      understands of the words, `knowledge.search` `parseOnly`, lean through
+ *      `queryUnderstandAnswer`) and `intelligence.commands` (`limit`: the
+ *      viewer's AI commands, `intelligence.listCommands`, lean through
+ *      `intelligenceCommandsAnswer`); the write ops `start_session`
+ *      (`focusSessions.create`), `create_rule` (`skills.createRule`, its
+ *      scope `createRuleFrameScope`) and `run_command`
+ *      (`intelligence.runCommand`, `commandArgumentValues`), each with the
+ *      frame's identity, its trust resolved by the pod (an untrusted cell's
+ *      session or rule proposes; its command is refused), and the field rule
+ *      `text!`; a frame may open a `channel` or a `project`
+ *      (`FRAME_OPEN_KINDS`) and a kind's page by its slug
+ *      (`FRAME_OPEN_SLUG_KINDS`, `kind`); and the host-stamped POD-WIDE lens
+ *      (`podWide` on the frame read door): a frame asks with `lens: "pod"`
+ *      on `find.things` or `search.records` (`CELL_BRIDGE_POD_LENS_OPS`,
+ *      `frameAsksPodLens`), only the command bar's host honours the ask
+ *      (`CellFrameHostOptions.podLens`; any other host drops it) and stamps
+ *      `podWide`, and the pod refuses it for any other surface or op, a
+ *      project lens or filter, and a key bound to one space. A bundle that
+ *      reads or writes any of these needs 39; a pod on 38 refuses them, so
+ *      it holds the bundle. From 39 the shape also holds the pod lens ops and
+ *      the slug kinds.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 38;
+export const CELL_BRIDGE_CONTRACT_VERSION = 39;

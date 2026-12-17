@@ -4,9 +4,12 @@
  *
  *   assign  participant(agent) --assigned_to--> playbook | profile | project |
  *           workspace. The agent that takes that target's work when nobody
- *           named one. ONE agent per target PER OWNER (unique index, 0329):
- *           assigning replaces only this owner's previous agent on it, in one
- *           transaction — a teammate's assignment in a shared space stays.
+ *           named one. ONE ACTIVE agent per target PER OWNER (unique index,
+ *           0329, partial on active since 0535): assigning RELEASES only this
+ *           owner's previous agent on it, in one transaction — a teammate's
+ *           assignment in a shared space stays. An assignment that ends is
+ *           released through the link door, never deleted (links plan L7a,
+ *           decision 0180ee35): its row stays with who, when and why.
  *   pause   `users.agent_paused_at`. The route skips a paused agent when it
  *           picks for a person and refuses it by name. Keys are untouched.
  *
@@ -26,6 +29,8 @@ import {
   inArray,
   isUniqueViolation,
   links,
+  liveLinkWhere,
+  ne,
   playbooks,
   profiles,
   projects,
@@ -33,7 +38,13 @@ import {
 } from "@synap/database";
 import { isPodAdmin } from "../../utils/workspace-role.js";
 import { auditLog } from "../../utils/audit-log.js";
-import { createLink } from "../links/links-service.js";
+import {
+  commitLinkWrite,
+  insertLinks,
+  mergeLinkWrites,
+  releaseLinks,
+  type LinkTransaction,
+} from "../links/links-service.js";
 import { checkLinkEndpointVisible } from "../../routers/hub-protocol/rest/link-endpoint-visibility.js";
 import type { AssignmentTarget } from "./route.js";
 import { resolveAgentReachMany } from "./agent-binding.js";
@@ -162,39 +173,45 @@ export async function setAgentAssignment(p: {
     });
   }
 
-  const replaced = await db
-    .transaction(async (tx) => {
-      const dropped = await tx
-        .delete(links)
-        .where(
-          and(
-            eq(links.linkType, "assigned_to"),
-            eq(links.toType, p.target.type),
-            eq(links.toId, p.target.id),
-            // Removing: only THIS agent's edge. Assigning: this owner's agent on
-            // the target — never a teammate's.
-            p.assigned
-              ? drizzleSql`COALESCE(${links.metadata}->>'ownerId', '') = ${agent.ownerId}`
-              : eq(links.fromId, agent.id)
-          )
-        )
-        .returning({ fromId: links.fromId });
-      if (p.assigned) {
-        await createLink(
-          {
-            workspaceId: p.target.type === "workspace" ? p.target.id : null,
-            fromType: "participant",
-            fromId: agent.id,
-            toType: p.target.type,
-            toId: p.target.id,
-            linkType: "assigned_to",
-            metadata: { assignedBy: p.callerId, ownerId: agent.ownerId },
-          },
-          tx
-        );
-      }
-      return dropped.map((d) => d.fromId).filter((id) => id !== agent.id);
-    })
+  const replaced = await commitLinkWrite(async (tx) => {
+    const actor = { userId: p.callerId };
+    // Removing: only THIS agent's edge. Assigning: this owner's OTHER agent on
+    // the target — never a teammate's, and never the very edge being
+    // re-assigned (it stays as it is; the insert below is then a no-op).
+    const ended = await releaseAssignments(tx, {
+      target: p.target,
+      ...(p.assigned
+        ? { ownerId: agent.ownerId, keepFromId: agent.id }
+        : { fromId: agent.id }),
+      actor,
+      reason: p.assigned
+        ? "Replaced by another agent on this target"
+        : "Unassigned",
+    });
+    if (!p.assigned) return ended;
+    const created = await insertLinks(
+      tx,
+      [
+        {
+          workspaceId: p.target.type === "workspace" ? p.target.id : null,
+          fromType: "participant",
+          fromId: agent.id,
+          toType: p.target.type,
+          toId: p.target.id,
+          linkType: "assigned_to",
+          metadata: { assignedBy: p.callerId, ownerId: agent.ownerId },
+        },
+      ],
+      actor
+    );
+    return mergeLinkWrites(ended, created);
+  })
+    .then((write) =>
+      write.rows
+        .filter((r) => r.linkType === "assigned_to" && r.state !== "active")
+        .map((r) => r.fromId)
+        .filter((id) => id !== agent.id)
+    )
     .catch((err: unknown) => {
       // Two concurrent assigns of one target: the unique index refuses the
       // second — said as a conflict, never a 500.
@@ -227,6 +244,43 @@ export async function setAgentAssignment(p: {
     assigned: p.assigned,
     replaced,
   };
+}
+
+/**
+ * End assignments on one target by RELEASING them (links plan L7a): the row
+ * stays, with who, when and why, and `link.transition.completed` is owed in
+ * the same transaction (`assigned_to` is a status subject, L3). Either one
+ * agent's edge (`fromId`), or one owner's edges except `keepFromId` (the
+ * agent being assigned keeps its live edge). The released rows come back on
+ * the write (`state` no longer `active`).
+ */
+async function releaseAssignments(
+  tx: LinkTransaction,
+  p: {
+    target: { type: AssignmentTarget; id: string };
+    actor: { userId: string };
+    reason: string;
+  } & ({ fromId: string } | { ownerId: string; keepFromId: string })
+) {
+  const whose =
+    "fromId" in p
+      ? eq(links.fromId, p.fromId)
+      : and(
+          drizzleSql`COALESCE(${links.metadata}->>'ownerId', '') = ${p.ownerId}`,
+          ne(links.fromId, p.keepFromId)
+        );
+  return releaseLinks(
+    tx,
+    {
+      where: and(
+        eq(links.linkType, "assigned_to"),
+        eq(links.toType, p.target.type),
+        eq(links.toId, p.target.id),
+        whose
+      )!,
+    },
+    { actor: p.actor, reason: p.reason }
+  );
 }
 
 export async function setAgentPaused(p: {
@@ -315,7 +369,8 @@ export async function readAgentAssignment(p: {
         eq(links.fromType, "participant"),
         eq(links.toType, p.target.type),
         eq(links.toId, p.target.id),
-        drizzleSql`${links.metadata}->>'ownerId' = ${p.ownerId}`
+        drizzleSql`${links.metadata}->>'ownerId' = ${p.ownerId}`,
+        liveLinkWhere()
       )
     )
     .limit(1);
@@ -340,7 +395,8 @@ export async function loadAgentAssignments(
       and(
         eq(links.linkType, "assigned_to"),
         eq(links.fromType, "participant"),
-        inArray(links.fromId, [...new Set(agentUserIds)])
+        inArray(links.fromId, [...new Set(agentUserIds)]),
+        liveLinkWhere()
       )
     );
   for (const r of rows) {
@@ -386,7 +442,8 @@ export async function readStoredRunChoice(p: {
         eq(links.toType, "playbook"),
         eq(links.toId, p.playbookId),
         inArray(links.fromType, ["participant", "agent"]),
-        drizzleSql`${links.metadata}->>'ownerId' = ${p.ownerId}`
+        drizzleSql`${links.metadata}->>'ownerId' = ${p.ownerId}`,
+        liveLinkWhere()
       )
     )
     .limit(1);
@@ -459,20 +516,18 @@ export async function setRunChoice(p: {
       cause: { reasonCode: "SYNAP_AI_MISSING" },
     });
   }
-  const replaced = await db
-    .transaction(async (tx) => {
-      const dropped = await tx
-        .delete(links)
-        .where(
-          and(
-            eq(links.linkType, "assigned_to"),
-            eq(links.toType, "playbook"),
-            eq(links.toId, p.playbookId),
-            drizzleSql`COALESCE(${links.metadata}->>'ownerId', '') = ${p.callerId}`
-          )
-        )
-        .returning({ fromId: links.fromId });
-      await createLink(
+  const replaced = await commitLinkWrite(async (tx) => {
+    const actor = { userId: p.callerId };
+    const ended = await releaseAssignments(tx, {
+      target,
+      ownerId: p.callerId,
+      keepFromId: synapAi.id,
+      actor,
+      reason: "Replaced: Synap AI runs this playbook",
+    });
+    const created = await insertLinks(
+      tx,
+      [
         {
           workspaceId: null,
           fromType: "agent",
@@ -482,10 +537,17 @@ export async function setRunChoice(p: {
           linkType: "assigned_to",
           metadata: { assignedBy: p.callerId, ownerId: p.callerId },
         },
-        tx
-      );
-      return dropped.map((d) => d.fromId).filter((id) => id !== synapAi.id);
-    })
+      ],
+      actor
+    );
+    return mergeLinkWrites(ended, created);
+  })
+    .then((write) =>
+      write.rows
+        .filter((r) => r.linkType === "assigned_to" && r.state !== "active")
+        .map((r) => r.fromId)
+        .filter((id) => id !== synapAi.id)
+    )
     .catch((err: unknown) => {
       if (isUniqueViolation(err)) {
         throw new TRPCError({

@@ -214,7 +214,8 @@ async function restampPrimaryMark(
         eq(links.fromId, edge.fromId),
         eq(links.toType, edge.toType as never),
         eq(links.toId, edge.toId),
-        eq(links.linkType, edge.linkType)
+        eq(links.linkType, edge.linkType),
+        liveLinkWhere()
       )
     );
 }
@@ -242,7 +243,8 @@ async function restampArmOption(
         eq(links.fromId, edge.fromId),
         eq(links.toType, edge.toType as never),
         eq(links.toId, edge.toId),
-        eq(links.linkType, edge.linkType)
+        eq(links.linkType, edge.linkType),
+        liveLinkWhere()
       )
     );
 }

@@ -32,6 +32,7 @@ import {
   registerAgentUsersRoutes,
   registerAgentsRoutes,
   registerAuthRoutes,
+  registerOperationsRoutes,
   registerAutomationsRoutes,
   registerCapabilitiesRoutes,
   registerCapabilitiesCatalogRoutes,
@@ -337,6 +338,7 @@ for (const door of supersedesDoors()) {
 registerAuthRoutes(app); // /auth/status — bearer introspection
 registerDelegationRoutes(app); // /delegation/refresh — the IS renews its per-turn delegation (D4)
 registerUsersRoutes(app); // /users/me
+registerOperationsRoutes(app); // /operations/:id — a guarded write that answered pending
 // Static `/workspaces/ensure-template` BEFORE the `/workspaces/:id` family.
 registerWorkspacesEnsureTemplateRoutes(app); // /workspaces/ensure-template (Contract B)
 registerWorkspacesRoutes(app); // /workspaces, /workspaces/:id/*, /users/:id/context

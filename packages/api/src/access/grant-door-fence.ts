@@ -254,6 +254,16 @@ export const PROPOSAL_GET = READS("proposal", "entity");
 export const LOAD_SKILL = READS();
 
 /**
+ * Read one guarded write's operation: MCP `synap_get_operation` and Hub
+ * `GET /operations/:id` (`services/write-receipts/write-requests.ts`). It
+ * returns only the answer of a write the SAME caller made (the read is
+ * floored on the write's principal), which that write's own gate already
+ * admitted; no row of anyone else's. Any key that holds a live permission
+ * may read its own operations, as LOAD_SKILL.
+ */
+export const OPERATION_GET = READS();
+
+/**
  * THE AI TURN'S SKILLS READ (`GET /agent-skills/executable` and
  * `/agent-skills/executable/:id`, hub `skills.getSkills` / `getSkill`): what
  * the AI service's skill loader reads at the start of every turn, the
@@ -1449,6 +1459,8 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   [/^\/timeline\/?$/, NARROWED("session", TIMELINE_SUBJECTS)],
   // One proposal: the same door as MCP `synap_get_proposal` (PROPOSAL_GET).
   [route("/proposals/:id"), PROPOSAL_GET],
+  // One guarded write's operation: the same door as MCP `synap_get_operation`.
+  [route("/operations/:id"), OPERATION_GET],
   // The capability catalog of one space (`synap connect <tool>`, `synap
   // capability`; finding 3122ba42): `buildCapabilityCatalog` reads the
   // capability containers (subject `tool`, as `/installed`), their

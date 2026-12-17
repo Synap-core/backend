@@ -42,8 +42,8 @@ import {
 import { setKindIntake } from "../event-sync/sync-state-store.js";
 import type { SyncKindContext } from "../event-sync/sync-kind-registry.js";
 import { resolveRowSyncProvider } from "./capability-nango-sync.js";
+import { DAY_MS } from "@synap-core/types/time";
 
-const DAY_MS = 86_400_000;
 /** The most records a dry run reads (one provider page). */
 export const INTAKE_DRY_RUN_MAX = 50;
 

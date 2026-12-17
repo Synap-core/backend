@@ -9,6 +9,8 @@ const h = vi.hoisted(() => ({
   rows: new Map<string, Record<string, unknown>>(),
   readable: new Set<string>(),
   lens: vi.fn(),
+  /** The caller's stored zone (`users.timezone`). */
+  timezone: "UTC" as string | null,
 }));
 
 vi.mock("../../access/index.js", () => ({
@@ -43,11 +45,14 @@ vi.mock("@synap/database", async (importOriginal) => {
     );
   return {
     ...(await importOriginal<typeof import("@synap/database")>()),
-    // Only the caller's own display name ({me}) is read from `db`.
+    // Only the caller's own display name ({me}) and zone ({today}) are read
+    // from `db`.
     db: {
       select: () => ({
         from: () => ({
-          where: () => ({ limit: async () => [{ name: "Ada Lovelace" }] }),
+          where: () => ({
+            limit: async () => [{ name: "Ada Lovelace", timezone: h.timezone }],
+          }),
         }),
       }),
     },
@@ -141,6 +146,7 @@ beforeEach(() => {
     properties: {},
   });
   h.readable.add(SUBJECT);
+  h.timezone = "UTC";
 });
 
 describe("snippet.render", () => {
@@ -152,6 +158,30 @@ describe("snippet.render", () => {
     expect(out.misses).toEqual([
       { name: "unknown", kind: "literal-brace", count: 1 },
     ]);
+  });
+
+  it("{today} is the caller's own day in their zone, not UTC's", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      // 20 Dec 23:30 UTC: still the 20th in UTC, already the 21st in Paris.
+      vi.setSystemTime(new Date("2026-12-20T23:30:00.000Z"));
+      const today = async () =>
+        (await render({ values: { first: "Ada" } })).text.match(
+          /on (\d{4}-\d{2}-\d{2})\./
+        )?.[1];
+      expect(await today()).toBe("2026-12-20");
+      h.timezone = "Europe/Paris";
+      expect(await today()).toBe("2026-12-21");
+      // 21 Dec 03:00 UTC is still the 20th in Los Angeles.
+      vi.setSystemTime(new Date("2026-12-21T03:00:00.000Z"));
+      h.timezone = "America/Los_Angeles";
+      expect(await today()).toBe("2026-12-20");
+      // No usable zone stored: UTC.
+      h.timezone = null;
+      expect(await today()).toBe("2026-12-21");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a missing required variable refuses and names it", async () => {

@@ -41,6 +41,7 @@ import { isDeclinedAnswer } from "@synap-core/types/ask";
 import { ASK_ESCALATION_STOP_AFTER } from "@synap-core/types/ask/envelope";
 import { createLogger } from "@synap-core/core";
 import { FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE } from "./lifecycle-events.js";
+import { DAY_MS } from "@synap-core/types/time";
 import { normalizeExpectedLabel } from "./satisfy-expected-output.js";
 import {
   NO_POD_STAKES_FACTS,
@@ -52,8 +53,6 @@ const logger = createLogger({ module: "ask-escalation-stop" });
 
 /** How far back the asker of a declined question is read (a constant bound). */
 export const ASK_ESCALATION_WINDOW_DAYS = 30;
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** One posed ask, as its durable record (`focus_session.slot_asked`) says. */
 export interface PosedAsk {

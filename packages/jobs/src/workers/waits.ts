@@ -87,6 +87,7 @@ import {
   db,
   drizzleSql,
   eq,
+  personTimeZone,
   fireWait,
   focusSessions,
   HOLD_WAIT_ORIGIN,
@@ -124,6 +125,7 @@ import { createLogger } from "@synap-core/core";
 import type { TransitionCause } from "@synap-core/types/lifecycle";
 import { isUuid } from "@synap-core/types/property-render";
 import {
+  parseUntilDate,
   parseWaitUntil,
   waitMet,
   type WaitEffect,
@@ -358,7 +360,14 @@ async function readWaitFacts(
   }
   switch (target.kind) {
     case "date":
-      return { now };
+      // A calendar day is due at its START in the owner's zone (plan
+      // decision W5), as the door that bound it set its due time: the
+      // evaluator reads the same zone, never UTC midnight (an owner east of
+      // UTC was judged up to 14 h late). A failed read throws: a transient
+      // fault, the Wait stays waiting. An instant needs no zone.
+      return parseUntilDate(target.at)?.kind === "day"
+        ? { now, timeZone: await personTimeZone(db, wait.userId) }
+        : { now };
     case "fact": {
       if (target.ref.kind === "ai") {
         const { availability } = await readPodAiAvailability();

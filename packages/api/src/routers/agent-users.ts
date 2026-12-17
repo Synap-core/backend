@@ -22,6 +22,7 @@ import {
   inArray,
   isNull,
   drizzleSql,
+  ne,
   notAnAppAgent,
   pauseAutomationsOfAgents,
 } from "@synap/database";
@@ -100,7 +101,12 @@ import {
 } from "../services/agent-move.js";
 import { isAgentCaller } from "../services/library/agent-door.js";
 import { AGENT_POSTURE_NAMES } from "@synap/governance-policy/postures";
-import { createLink } from "../services/links/links-service.js";
+import {
+  commitLinkWrite,
+  insertLinks,
+  mergeLinkWrites,
+  releaseLinks,
+} from "../services/links/links-service.js";
 import { redispatchAfterAgentBound } from "../services/agent-dispatch/redispatch-on-choice.js";
 import {
   loadAgentAssignments,
@@ -1253,25 +1259,35 @@ export const agentUsersRouter = router({
         toolWorkspaceId = tool.workspaceId;
       }
 
-      // Replace, as ONE transaction: drop every existing binding edge of this
-      // agent, then write the new one through the links write door. A create
-      // that fails rolls the delete back — the agent keeps its old binding
-      // rather than silently losing it.
+      // Replace, as ONE transaction through the links write door: RELEASE
+      // every other live binding edge of this agent (links plan L7a: the old
+      // binding's row stays, with who, when and why), then write the new one.
+      // A create that fails rolls the release back — the agent keeps its old
+      // binding rather than silently losing it. Re-binding the same tool keeps
+      // its edge as it is.
       const toolId = input.toolId;
-      const removed = await db.transaction(async (tx) => {
-        const dropped = await tx
-          .delete(links)
-          .where(
-            and(
+      const actor = { userId: callerId };
+      const removed = await commitLinkWrite(async (tx) => {
+        const ended = await releaseLinks(
+          tx,
+          {
+            where: and(
               eq(links.fromType, "participant"),
               eq(links.fromId, agent.id),
               eq(links.toType, "tool"),
-              eq(links.linkType, "dispatched_via")
-            )
-          )
-          .returning({ toId: links.toId });
-        if (toolId) {
-          await createLink(
+              eq(links.linkType, "dispatched_via"),
+              ...(toolId ? [ne(links.toId, toolId)] : [])
+            )!,
+          },
+          {
+            actor,
+            reason: toolId ? "Bound to another tool" : "Unbound",
+          }
+        );
+        if (!toolId) return ended;
+        const created = await insertLinks(
+          tx,
+          [
             {
               workspaceId: toolWorkspaceId,
               fromType: "participant",
@@ -1281,11 +1297,11 @@ export const agentUsersRouter = router({
               linkType: "dispatched_via",
               metadata: { boundBy: callerId },
             },
-            tx
-          );
-        }
-        return dropped;
-      });
+          ],
+          actor
+        );
+        return mergeLinkWrites(ended, created);
+      }).then((write) => write.rows.filter((r) => r.state !== "active"));
 
       await auditLog({
         subjectType: "link",
