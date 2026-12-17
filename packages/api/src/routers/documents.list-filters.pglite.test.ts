@@ -253,12 +253,12 @@ describe("documents.list: filters", () => {
   });
 
   it("matches a typed % or _ as itself, never as a wildcard", async () => {
-    expect(
-      titles(await caller(OWNER).list({ search: "50%" }))
-    ).toEqual(["Margin 50% plan"]);
-    expect(
-      titles(await caller(OWNER).list({ search: "a_b" }))
-    ).toEqual(["a_b notes"]);
+    expect(titles(await caller(OWNER).list({ search: "50%" }))).toEqual([
+      "Margin 50% plan",
+    ]);
+    expect(titles(await caller(OWNER).list({ search: "a_b" }))).toEqual([
+      "a_b notes",
+    ]);
   });
 
   it("narrows to one space", async () => {

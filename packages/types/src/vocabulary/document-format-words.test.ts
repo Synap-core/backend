@@ -12,7 +12,9 @@ import {
 
 describe("document format words", () => {
   it("names each format in English", () => {
-    expect(DOCUMENT_FORMATS.map((f) => resolveDocumentFormatLabel(f, "en"))).toEqual([
+    expect(
+      DOCUMENT_FORMATS.map((f) => resolveDocumentFormatLabel(f, "en"))
+    ).toEqual([
       "Text",
       "Plain text",
       "Code",

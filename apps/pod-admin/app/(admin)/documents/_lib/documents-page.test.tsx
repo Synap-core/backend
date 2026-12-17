@@ -39,7 +39,10 @@ vi.mock("../../../../lib/trpc", () => ({
   trpc: {
     documents: {
       list: {
-        useInfiniteQuery: (input: unknown, options: Record<string, unknown>) => {
+        useInfiniteQuery: (
+          input: unknown,
+          options: Record<string, unknown>
+        ) => {
           h.asked.push(input);
           h.options.push(options);
           return {

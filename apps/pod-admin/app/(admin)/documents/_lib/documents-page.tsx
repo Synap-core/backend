@@ -39,10 +39,7 @@ import {
 } from "@synap-core/types/vocabulary";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { formatRelative, readableError } from "../../../../lib/format";
-import {
-  useConsoleLocale,
-  useT,
-} from "../../../../lib/i18n/locale-provider";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { openIn } from "../../../../lib/open-in";
 import { trpc } from "../../../../lib/trpc";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
@@ -57,10 +54,7 @@ import {
   useDebouncedQuery,
 } from "../../components/list-search-box";
 import { PageShell } from "../../components/page-header";
-import {
-  en as hubEn,
-  fr as hubFr,
-} from "../../components/section-hub-copy";
+import { en as hubEn, fr as hubFr } from "../../components/section-hub-copy";
 import { FOCUS_OUTLINE } from "../../display/_lib/focus";
 import { CATALOGS } from "./copy";
 import {
@@ -270,9 +264,7 @@ export function DocumentsPage() {
               className="flex flex-wrap items-center gap-2 px-3 pt-3 text-[11.5px] text-foreground/65"
             >
               <span>
-                {state === "partial"
-                  ? t("list.partial")
-                  : t("list.moreFailed")}
+                {state === "partial" ? t("list.partial") : t("list.moreFailed")}
               </span>
               {quiet(t("list.retry"), () =>
                 state === "partial"
