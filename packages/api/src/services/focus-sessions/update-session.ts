@@ -4183,7 +4183,7 @@ export async function updateFocusSession(
       await import("../agent-dispatch/binding-call.js");
     await postSessionNotice(
       sessionId,
-      ownAskWithdrawnLine(ownAskRetired, retireReason),
+      ownAskWithdrawnLine(ownAskRetired),
       `own-ask-withdrawn:${sessionId}:${ownAskRetired}:${updated?.updatedAt ? new Date(updated.updatedAt).toISOString() : ""}`
     ).catch((err: unknown) =>
       logger.warn({ err, sessionId }, "own-ask withdrawn room line not posted")
