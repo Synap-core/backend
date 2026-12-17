@@ -90,3 +90,37 @@ describe("a Review row's main door", () => {
     expect(html).toContain('aria-label="Open the decision: Title pb"');
   });
 });
+
+/* Review round 2 (8a3cf0d7): a waiting request never said when it ends, and
+   a row held out of Approve all never said why (the session page did). */
+describe("a Review row says when it ends and why it is held", () => {
+  const ordinary = {
+    targetName: "Q4 plan",
+    revisionHistory: [],
+    class: "objectWork",
+    revertable: true,
+  };
+
+  it('an ending request: "Ends <date> if nobody decides", from the pod\'s end', () => {
+    const html = render(
+      rowFor("ends", {
+        ...ordinary,
+        fate: { kind: "until_decided", endsAt: "2026-12-29T10:00:00.000Z" },
+      })
+    );
+    expect(html).toMatch(
+      /data-row-notes=""[^>]*>[^<]*Ends [^<]+ if nobody decides/
+    );
+  });
+
+  it("one that can't be undone says so, as the session page marks it", () => {
+    const html = render(rowFor("once", { ...ordinary, revertable: false }));
+    expect(html).toMatch(/data-row-notes=""[^>]*>[^<]*Can’t be undone/);
+  });
+
+  it("anti-vacuity: an ordinary named one says neither, and offers Approve", () => {
+    const html = render(rowFor("plain", ordinary));
+    expect(html).not.toContain("data-row-notes");
+    expect(html).toContain(">Approve<");
+  });
+});

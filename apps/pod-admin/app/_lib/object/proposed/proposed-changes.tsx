@@ -60,7 +60,6 @@ import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 import { trpc } from "../../../../lib/trpc";
 import { formatRelative } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
-import { useReceiverIdentity } from "../../receiver-shell";
 import {
   ProposalReviewBody,
   useProposalReview,
@@ -519,7 +518,6 @@ function ObjectRequest({
   decided: "line" | "details";
 }) {
   const { query, sourceExits, workspaceName } = useProposalReview(proposalId);
-  const { identity } = useReceiverIdentity();
   const unreadLine = useT(PROPOSED_CHANGES_CATALOGS)("decided.unread");
   if (query.isLoading) return <RequestLoading />;
   const p = query.data;
@@ -542,7 +540,6 @@ function ObjectRequest({
       story={{ story: null, read: { status: "off" } }}
       sourceExits={sourceExits}
       workspaceName={workspaceName}
-      identity={identity}
       // The request itself is read again, as its own page does: the object's
       // page then draws it decided, never the stale "waiting" read with its
       // verbs again above the object.

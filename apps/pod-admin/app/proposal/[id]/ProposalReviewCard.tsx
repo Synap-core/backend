@@ -204,6 +204,11 @@ import {
 import { MadeSection } from "./MadeSection";
 import { StatusMoveRow } from "./StatusMoveRow";
 import { EmptyChange } from "./EmptyChange";
+import { requestEndsLine } from "@synap-core/types/ask";
+import {
+  fateEndsAt,
+  type ProposalFate,
+} from "@synap-core/types/proposals/fate";
 import { SessionUpdateView } from "./SessionUpdateView";
 import { ProposedSession } from "./ProposedSession";
 import { ProposedStages } from "./ProposedStages";
@@ -757,11 +762,6 @@ export function ProposalReviewBody({
   sourceExits: ProposalSourceExit[];
   /** Kept for the hosts' call; the head names no space (founder, 17 Nov 2026). */
   workspaceName: string | null;
-  /**
-   * Kept for the hosts' call: who the reader is is read by user id
-   * (`useViewerId`), never this email.
-   */
-  identity?: string;
   onDecided: () => void;
   barClassName?: string;
   /**
@@ -1730,8 +1730,15 @@ export function ProposalReviewBody({
     />
   );
 
+  /* Never the verbs over a change nothing draws (review 0d30741a must-fix
+     1, 8a3cf0d7 must-fix 1): on EVERY layout, a waiting request whose
+     change the page cannot draw gets no bar, so nobody approves what they
+     cannot see. The pinned rule: `__tripwires__/no-blind-approve.test.ts`. */
+  const blindChange =
+    status === "pending" && !hasChange && !applying && inView !== "whiteboard";
+
   /* THE decision bar, the story's footer, pinned by its host. */
-  const footer = (
+  const footer = blindChange ? null : (
     <DecisionFooter
       className={`${actionable ? "sticky" : ""} ${barClassName}`}
       /* No sentence under the verbs (founder, 17 Nov 2026): what
@@ -1910,13 +1917,16 @@ export function ProposalReviewBody({
         <ChangeLine
           who={parts.actor?.name ?? null}
           at={headParts.at}
+          ends={requestEndsLine(
+            fateEndsAt((p as { fate?: ProposalFate | null }).fate)
+          )}
           reason={reasonMarks}
           note={why.proposer ?? null}
         />
-        {/* Never the verbs over a change nothing draws: it is decided on
-          the request's own page (`EmptyChange`'s door). A board change is
-          drawn by the board, or by its own body. */}
-        {(hasChange || inView === "whiteboard") && footer}
+        {/* Never the verbs over a change nothing draws (`blindChange`): it is
+          decided on the request's own page (`EmptyChange`'s door). A board
+          change is drawn by the board, or by its own body. */}
+        {footer}
       </div>
     );
   }
@@ -1984,7 +1994,8 @@ export function ProposalReviewBody({
           !applying &&
           !flat &&
           !verbsInFailedCard &&
-          !vaultBefore ? (
+          !vaultBefore &&
+          !blindChange ? (
             <p data-story-after="approve" className="text-[13.5px]">
               {rt("story.approveDoes", { change: heading })}
             </p>
@@ -2073,8 +2084,20 @@ export function ProposalReviewBody({
             )}
 
             {/* The change first; once it landed, the object it landed on, live,
-                with the change folded under it. */}
-            {nowChange}
+                with the change folded under it. A waiting change nothing draws
+                says so, with the fields it changes, and no verbs. */}
+            {blindChange ? (
+              <EmptyChange
+                proposalId={p.id}
+                changes={
+                  (p.review as { changes?: readonly ProposalChangeInput[] })
+                    .changes
+                }
+                onItsPage
+              />
+            ) : (
+              nowChange
+            )}
 
             {/* Why: ONE mark (its sentence on press), then the requester's own
               words, as theirs. Worded for every status: an approved proposal
