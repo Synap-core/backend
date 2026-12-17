@@ -74079,7 +74079,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					userId: string;
 					workspaceId: string | null;
 				}[];
-				from: string;
+				from: string | null;
 				nextCursor: string | null;
 				workspaces: Record<string, {
 					id: string;
