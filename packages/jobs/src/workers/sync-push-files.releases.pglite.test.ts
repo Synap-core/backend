@@ -138,7 +138,9 @@ beforeAll(async () => {
     (v): v is PgTable =>
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
-  for (const t of tables) await h.client!.exec(ddlFor(t));
+  // One table per name: the schema exports some tables under two names.
+  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
+  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
 
   const scoped = randomUUID();
   const whole = randomUUID();
