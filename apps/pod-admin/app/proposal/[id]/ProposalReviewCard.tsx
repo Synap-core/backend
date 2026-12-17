@@ -78,8 +78,10 @@ import { READS_WIDE_ATTR } from "../../_lib/receiver-shell";
 import { deriveDeferredWritesReview } from "@synap-core/types/proposals/deferred-writes";
 import { DocumentChanges } from "../../_lib/object/content/document-changes";
 import {
+  DocumentHunks,
   DocumentUpdateChanges,
-  useDocumentHunks,
+  useHunkDecisions,
+  type DocumentHunkReview,
 } from "./DocumentUpdateChanges";
 import { UpdatedDoor } from "./UpdatedDoor";
 import { DecidedLine, ProposedFrame } from "./ProposedFrame";
@@ -864,16 +866,31 @@ export function ProposalReviewBody({
   /* A text edit of a document, drawn inside the document on its own page
      while it waits (`changeInViewOf` "document"): each change decided on
      its own when its hunks are exact (`document-hunks-model.ts`), the
-     reader's decisions kept here, sent by the bar. */
-  const { review: hunks, onHunks } = useDocumentHunks(
-    place === "object" &&
-      status === "pending" &&
-      !!docChanges &&
-      p.targetType === "document" &&
-      htmlReplaceCandidate(payload) === null &&
-      // A partial approval revises the revision this page drew.
-      renderedRevision(p) !== undefined
-  );
+     reader's decisions kept here, sent by the bar. Only that body reads
+     the document for its changes (`DocumentHunks`); its mount does not
+     depend on the status, so the bar is not remounted when it decides. */
+  const hunkDecisions = useHunkDecisions();
+  const withHunks = (
+    draw: (hunks: DocumentHunkReview | null) => ReactNode
+  ): ReactNode =>
+    place === "object" && !!docChanges && p.targetType === "document" ? (
+      <DocumentHunks
+        {...hunkDecisions}
+        payload={payload}
+        documentId={p.targetId}
+        status={status}
+        enabled={
+          status === "pending" &&
+          htmlReplaceCandidate(payload) === null &&
+          // A partial approval revises the revision this page drew.
+          renderedRevision(p) !== undefined
+        }
+      >
+        {draw}
+      </DocumentHunks>
+    ) : (
+      draw(null)
+    );
   const edges = graphItems.flatMap((item) =>
     item.shape === "edge" ? [item.edge] : []
   );
@@ -1460,25 +1477,26 @@ export function ProposalReviewBody({
         <DeferredWritesList review={deferredWrites} />
       ) : docChanges ? (
         inFrame(
-          <DocumentUpdateChanges
-            payload={payload}
-            envelope={p.data}
-            documentId={p.targetType === "document" ? p.targetId : null}
-            workspaceId={p.workspaceId ? String(p.workspaceId) : null}
-            status={status}
-            actionable={actionable}
-            regions={docChanges}
-            fallback={<DocumentChanges changes={docChanges} />}
-            // On the page's own page, while it waits: an HTML page is
-            // drawn in its full-size frame there (decided, it folds).
-            fill={place === "object" && !decided}
-            // ...with no Before / After / Lines tabs: comparing versions is
-            // the document's History (D1 v2).
-            pageOnly={place === "object" && !decided}
-            // Each change decided on its own, where this reader decides it.
-            hunks={decidesHere ? hunks : null}
-            onHunks={decidesHere ? onHunks : undefined}
-          />
+          withHunks((hunks) => (
+            <DocumentUpdateChanges
+              payload={payload}
+              envelope={p.data}
+              documentId={p.targetType === "document" ? p.targetId : null}
+              workspaceId={p.workspaceId ? String(p.workspaceId) : null}
+              status={status}
+              actionable={actionable}
+              regions={docChanges}
+              fallback={<DocumentChanges changes={docChanges} />}
+              // On the page's own page, while it waits: an HTML page is
+              // drawn in its full-size frame there (decided, it folds).
+              fill={place === "object" && !decided}
+              // ...with no Before / After / Lines tabs: comparing versions is
+              // the document's History (D1 v2).
+              pageOnly={place === "object" && !decided}
+              // Each change decided on its own, where this reader decides it.
+              hunks={decidesHere ? hunks : null}
+            />
+          ))
         )
       ) : move && entityFramed ? (
         entityEdge(
@@ -1712,20 +1730,22 @@ export function ProposalReviewBody({
             )}
             {stopped && run && <ApplyingNow run={run} />}
             {decidesHere ? (
-              <DecisionBar
-                proposal={p}
-                mode={mode}
-                undo={undo}
-                onDecided={onDecided}
-                resume={stopped}
-                stopTwins={stoppedOnTwins(run) ? run.twins : null}
-                setupBlock={status === "pending" ? setupBlock : null}
-                toolEdits={status === "pending" ? toolEdits : null}
-                hunks={status === "pending" ? hunks : null}
-                // On the object the page draws its own line ("Approved by
-                // you · Undo") where the bar was: no toast saying it twice.
-                quietReceipt={place === "object"}
-              />
+              withHunks((hunks) => (
+                <DecisionBar
+                  proposal={p}
+                  mode={mode}
+                  undo={undo}
+                  onDecided={onDecided}
+                  resume={stopped}
+                  stopTwins={stoppedOnTwins(run) ? run.twins : null}
+                  setupBlock={status === "pending" ? setupBlock : null}
+                  toolEdits={status === "pending" ? toolEdits : null}
+                  hunks={status === "pending" ? hunks : null}
+                  // On the object the page draws its own line ("Approved by
+                  // you · Undo") where the bar was: no toast saying it twice.
+                  quietReceipt={place === "object"}
+                />
+              ))
             ) : (
               <DecideOnRequestPage proposalId={p.id} />
             )}
