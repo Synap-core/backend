@@ -47,6 +47,7 @@
     "focusSessions.grantCapability",
     "focusSessions.startOrchestrator",
     "forms.update",
+    "governanceRules.setOrchestratorHandOff",
     "governanceRules.setPodFloorDefault",
     "governanceRules.setPodSetting",
     "graph.addDependency",
