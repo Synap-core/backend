@@ -20,6 +20,12 @@
  *   several  a board shows ALL the requests waiting on it at once (founder,
  *            15 Dec 2026): every field names its request (`requestId`), and
  *            the state names the one the host's bar decides.
+ *   left out each shape is an ITEM the reviewer may leave out (slice 2): its
+ *            ref is its path (`proposalItemRefs`), written by the item-pack
+ *            doors (`proposals.rejectItem` / `restoreItem`,
+ *            `data.dispositions[ref]`). A left-out shape is not drawn
+ *            (`proposedBoardState`), and approval applies the others in the
+ *            one write (the `whiteboard/*` executors).
  */
 
 import type {
@@ -27,6 +33,11 @@ import type {
   CellFrameProposedField,
 } from "../cell-bridge/proposed-input.js";
 import { resolveProposalAction } from "../proposals/action.js";
+import {
+  isItemRejected,
+  readItemOutcomes,
+  readItemPackRefs,
+} from "../proposals/item-pack.js";
 
 /** The board changes a board draws on itself. */
 export const BOARD_CHANGE_ACTIONS = ["update_shapes", "delete_shapes"] as const;
@@ -153,11 +164,55 @@ export function boardChangeOf(p: BoardRequestFacts): BoardChange | null {
 }
 
 /**
+ * The refs a per-item door (`proposals.rejectItem` / `restoreItem`) may write
+ * a disposition for, on ANY proposal: a board change's shapes (`shape:<id>`,
+ * the paths `boardChangeOf` reads), else an item pack's
+ * (`readItemPackRefs`). Empty: the proposal has no item list, and the door
+ * leaves the ref unchecked (a composite graph keys its own `$opN` refs).
+ * It sits with the board reading because that reading depends on the item
+ * pack's model, never the reverse.
+ */
+export function proposalItemRefs(
+  p: Omit<BoardRequestFacts, "id"> & { id?: string }
+): string[] {
+  const board = boardChangeOf({ ...p, id: p.id ?? "" });
+  return board ? board.fields.map((f) => f.path) : readItemPackRefs(p.data);
+}
+
+/**
+ * "Kept N of M": how many of a decided request's items applied when the
+ * reviewer left some out, read from what approval recorded
+ * (`data.outcomes[ref]` = `skipped_by_reviewer`). Null when none was left
+ * out, or the request has no items (`proposalItemRefs`).
+ */
+export function keptOfItems(
+  p: Omit<BoardRequestFacts, "id"> & { id?: string }
+): { kept: number; of: number } | null {
+  const refs = proposalItemRefs(p);
+  if (refs.length === 0) return null;
+  const outcomes = readItemOutcomes(p.data);
+  const skipped = refs.filter(
+    (ref) => outcomes[ref]?.outcome === "skipped_by_reviewer"
+  ).length;
+  return skipped > 0 ? { kept: refs.length - skipped, of: refs.length } : null;
+}
+
+/** The fields of a request the reviewer has not left out. */
+function keptFields(
+  p: BoardRequestFacts,
+  change: BoardChange
+): CellFrameProposedField[] {
+  return change.fields.filter((f) => !isItemRejected(p.data, f.path));
+}
+
+/**
  * The board as the requests waiting on it would leave it, for the board's
  * cell (`synap:init` `proposed`): the request the host's bar decides
  * (`shown`) first, then every other request waiting on the same board, each
- * field named by its request. Null when the shown request is not a board
- * change: the host keeps its own drawing.
+ * field named by its request. A shape a request's reviewer left out is not
+ * drawn for that request (it will not change); another request on the same
+ * shape still is. Null when the shown request is not a board change: the
+ * host keeps its own drawing.
  */
 export function proposedBoardState(
   shown: BoardRequestFacts,
@@ -165,11 +220,12 @@ export function proposedBoardState(
 ): CellFrameProposed | null {
   const own = boardChangeOf(shown);
   if (!own) return null;
-  const fields = [...own.fields];
+  const fields = keptFields(shown, own);
   for (const other of waiting) {
     if (other.id === shown.id) continue;
     const change = boardChangeOf(other);
-    if (change && change.viewId === own.viewId) fields.push(...change.fields);
+    if (change && change.viewId === own.viewId)
+      fields.push(...keptFields(other, change));
   }
   return { op: "update", fields, requestId: shown.id };
 }

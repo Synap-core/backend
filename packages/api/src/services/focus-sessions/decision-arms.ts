@@ -42,6 +42,7 @@ import {
   focusSessions,
   isLifecycleCategory,
   links,
+  liveLinkWhere,
   notifications,
 } from "@synap/database";
 import {
@@ -141,6 +142,7 @@ export async function resolveDecisionArms(
     )
     .where(
       and(
+        liveLinkWhere(),
         eq(links.linkType, DEPENDENCY_LINK_TYPE),
         eq(links.fromType, "session"),
         eq(links.toType, "entity"),
@@ -273,6 +275,7 @@ export async function sweepDecisionArms(): Promise<number> {
     .innerJoin(entities, eq(drizzleSql`${entities.id}::text`, links.toId))
     .where(
       and(
+        liveLinkWhere(),
         eq(links.linkType, DEPENDENCY_LINK_TYPE),
         eq(links.fromType, "session"),
         eq(links.toType, "entity"),

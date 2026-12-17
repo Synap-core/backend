@@ -1412,17 +1412,30 @@ export async function runAcrossProjectSpaces(
  * project (`getSystemMapOverview`'s project narrow, the cross-cutting data
  * lens), read ONCE over the viewer's whole floor. One read, not one per
  * space: a thing homed in one space that wears a role in another is
- * counted once, and a link between two of its spaces is kept.
+ * counted once, and a link between two of its spaces is kept. A caller
+ * whose key is bound to a space or granted some reads only the project's
+ * spaces it reads (`inSpaces`), as `graph.skeleton` does: never wider than
+ * its single-space read.
  */
 export async function readProjectDataKinds(
   ctx: Context,
-  projectId: string
+  projectId: string,
+  inSpaces?: readonly string[]
 ): Promise<DataKindsAnswer> {
-  const { graphRouter } = await import("../../routers/graph.js");
+  if (!ctx.userId) {
+    throw new TRPCError({ code: "UNAUTHORIZED", message: "Sign in." });
+  }
+  const { readSystemMapOverview } = await import("../../routers/graph.js");
   return dataKindsAnswer(
-    await graphRouter
-      .createCaller(ctx)
-      .getSystemMapOverview({ allData: true, projectId })
+    await readSystemMapOverview(
+      {
+        userId: ctx.userId,
+        agentUserId: ctx.agentUserId ?? null,
+        isHubProtocol: ctx.isHubProtocol,
+      },
+      { allData: true, includePodWide: false, projectId },
+      inSpaces
+    )
   );
 }
 

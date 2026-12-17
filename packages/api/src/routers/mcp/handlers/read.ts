@@ -565,6 +565,9 @@ export const readHandlers = {
       userId,
       documentId: args.documentId,
       ...(args.format === "readable" ? { format: "readable" as const } : {}),
+      // A state (`at`): only `latest` carries `revision`; `at` says which
+      // ref resolved. Absent, the answer is the plain read.
+      ...(typeof args.at === "string" ? { at: args.at } : {}),
     });
     // Body slicing, ONLY when the caller asked for a slice: a default cut would
     // let a read-modify-write (`synap_update_document`) write back half a body.

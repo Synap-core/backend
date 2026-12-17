@@ -1283,6 +1283,65 @@ describe("W-seam: an effect registered from outside fires for any origin", () =>
     }
   });
 
+  it("not_yet: met, but the effect's own re-check says not yet: nothing written, the Wait waits on and fires once on the next fact", async () => {
+    let notYet = true;
+    const fx = fixtureEffect();
+    registerWaitEffect("move_status", {
+      async apply(tx, input) {
+        if (!notYet) return fx.handler.apply(tx, input);
+        // A write before the answer: rolled back with it.
+        await (tx as typeof db).execute(
+          drizzleSql`update focus_sessions set goal = 'too early' where id = ${input.wait.subjectId}`
+        );
+        return { status: "not_yet" as const, outcomeCode: "fixture_not_yet" };
+      },
+    });
+    try {
+      const thing = await session();
+      const subject = await session();
+      const id = await fixtureWait(subject, {
+        moves: `focus_session:${thing}`,
+        to: "ended",
+      });
+      await deliver(await closeThing(thing));
+      expect(await drain()).toEqual(["waiting"]);
+      expect(await goalOf(subject)).toBe("g");
+      expect(await waitRow(id)).toMatchObject({
+        state: "waiting",
+        outcome_code: null,
+      });
+      expect(await waitEvents(id)).toEqual(["wait.created"]);
+      // Judged again (a redelivery): still not yet, still nothing written.
+      expect(
+        await evaluateWait({ waitId: id, eventId: null, why: "event" })
+      ).toBe("waiting");
+      expect(await waitEvents(id)).toEqual(["wait.created"]);
+
+      // The thing is reopened and ends again; now the effect applies, once.
+      notYet = false;
+      await setSessionStatus(db, {
+        sessionId: thing,
+        from: "closed",
+        to: "active",
+        actor: HUMAN,
+      });
+      const again = await closeThing(thing);
+      await deliver(again);
+      expect(await drain()).toEqual(["fired"]);
+      expect(await goalOf(subject)).toBe("effected");
+      expect(await waitRow(id)).toMatchObject({
+        state: "fired",
+        outcome_code: "met",
+      });
+      expect(await waitEvents(id)).toEqual(["wait.created", "wait.fired"]);
+      await deliver(again);
+      await drain();
+      expect(fx.calls.filter((c) => c.wait.id === id)).toHaveLength(1);
+    } finally {
+      registerWaitEffect("move_status", null);
+    }
+  });
+
   it("a handler that throws (a transient fault) rolls the fire back and leaves the Wait waiting, to be tried again", async () => {
     let fail = true;
     const fx = fixtureEffect();

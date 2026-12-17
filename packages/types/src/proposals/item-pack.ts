@@ -7,6 +7,10 @@
  *   - `entity/update_pack` (filed through the gate, so its items sit inside
  *     the request-shaped envelope at `proposals.data.data`; shape below).
  *
+ * A board change (`whiteboard/update_shapes`, `delete_shapes`) shares its
+ * review mechanic, its shapes as items (`proposalItemRefs`), but applies
+ * the kept ones in ONE write, never one by one.
+ *
  * Both share ONE review mechanic, decided here so the pod, desktop and relay
  * cannot fork it:
  *   - every item has a `ref`, unique in its pack;
@@ -156,7 +160,9 @@ export function tallyItemPack(
  * The refs a per-item door may write a disposition for: a cleanup pack's
  * top-level `items[].ref`, or an update pack's (inside the request-shaped
  * envelope). Empty when the proposal is neither — the door then leaves the ref
- * unchecked (a composite graph keys its own `$opN` refs).
+ * unchecked (a composite graph keys its own `$opN` refs). The per-item doors
+ * read `proposalItemRefs` (`../whiteboard/proposed-board`), which adds a
+ * board change's shapes to these.
  */
 export function readItemPackRefs(data: unknown): string[] {
   const top = asRecord(data);

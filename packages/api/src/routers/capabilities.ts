@@ -874,10 +874,10 @@ export const capabilitiesRouter = router({
 
   /**
    * Enable / disable (approve) a single capability verb (its backing skill) —
-   * the capability-scoped counterpart to `skills.setApproved`. Gated on the
-   * CONTAINER the skill belongs to: a pod-scoped (null-workspace) skill requires
-   * pod-admin (the pod owner/operator); a workspace-scoped skill requires the
-   * workspace owner. Leaves `skills.setApproved` intact — this is the
+   * the capability-scoped counterpart to `skills.setApproved`. Gated, inside
+   * `setSkillApproved`, on the skill's scope: a pod-scoped or unscoped skill
+   * requires pod-admin whatever space its row names; a skill that stays in its
+   * space requires the workspace owner. Leaves `skills.setApproved` intact — this is the
    * capability-surface enable path so the legitimate operator can flip a verb on
    * without the (intentionally separate) skills-router gate.
    */

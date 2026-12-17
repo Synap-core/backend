@@ -292,12 +292,17 @@ describe("lessons scanner — the real DB tier", () => {
       subject_user_id: OWNER,
     });
     const data = rows[0].data as {
-      data: { id: string; stages: Array<{ lessons?: string[] }> };
+      data: {
+        id: string;
+        expectedVersion: number;
+        stages: Array<{ lessons?: string[] }>;
+      };
       sourceSessionIds: string[];
       rationale: string;
       lessonsRevision: boolean;
     };
     expect(data.data.id).toBe(pb);
+    expect(typeof data.data.expectedVersion).toBe("number");
     // REPLACED, not appended — the stored stage no longer carries the old line.
     expect(data.data.stages[0].lessons).toEqual([
       "NEVER close without a green typecheck",

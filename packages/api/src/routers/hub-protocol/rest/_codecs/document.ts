@@ -5,6 +5,7 @@
 import { z } from "@hono/zod-openapi";
 import { DocumentPatchOpsSchema } from "../../../../services/document-patch/patch-ops.js";
 import { DOCUMENT_READ_FORMATS } from "../../../../services/document-patch/read-document.js";
+import { DOCUMENT_AT_MAX_LENGTH } from "../../../../services/document-patch/document-at.js";
 import { uuidQueryParam } from "./_openapi.js";
 
 export const DocumentTypeSchema = z
@@ -34,6 +35,12 @@ export const WireDocumentSchema = z
     contentOmitted: z.literal("binary").optional(),
     /** With `contentOmitted`: the file door that signs the bytes (`GET /files/{entityId}/url`), null when no file entity you can read holds it. */
     fileUrlPath: z.string().nullable().optional(),
+    /** An `at` read: the version row served (null for `latest`). */
+    versionId: z.string().nullable().optional(),
+    /** An `at` read: true only for `latest`, the one state that carries `revision`. */
+    isLatest: z.boolean().optional(),
+    /** An `at` read: which ref resolved (`contract`, `asked`, `ref`, the row and its release). */
+    at: z.record(z.string(), z.unknown()).optional(),
   })
   .passthrough()
   .openapi("Document");
@@ -79,6 +86,11 @@ export const GetDocumentQuerySchema = z
     userId: z.string(),
     /** `raw` (default) = stored markdown; `readable` = embeds replaced by their fallback. */
     format: z.enum(DOCUMENT_READ_FORMATS).optional(),
+    /**
+     * Which state to read: `latest` (default), `released`, a release number,
+     * a version id or a release label. Only `latest` carries `revision`.
+     */
+    at: z.string().max(DOCUMENT_AT_MAX_LENGTH).optional(),
   })
   .openapi("GetDocumentQuery");
 

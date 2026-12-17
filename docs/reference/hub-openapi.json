@@ -2792,7 +2792,10 @@
           "scope": { "type": ["object", "null"], "additionalProperties": {} },
           "refreshAutomationId": { "type": ["string", "null"] },
           "contentOmitted": { "type": "string", "enum": ["binary"] },
-          "fileUrlPath": { "type": ["string", "null"] }
+          "fileUrlPath": { "type": ["string", "null"] },
+          "versionId": { "type": ["string", "null"] },
+          "isLatest": { "type": "boolean" },
+          "at": { "type": "object", "additionalProperties": {} }
         },
         "required": ["id", "userId", "title"],
         "additionalProperties": {}
@@ -14535,6 +14538,12 @@
             "required": false,
             "name": "format",
             "in": "query"
+          },
+          {
+            "schema": { "type": "string", "maxLength": 200 },
+            "required": false,
+            "name": "at",
+            "in": "query"
           }
         ],
         "responses": {
@@ -14556,6 +14565,14 @@
           },
           "403": {
             "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found. An `at` read that finds no such state says why in `code`: NO_RELEASE, RELEASE_NOT_FOUND or VERSION_NOT_FOUND",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -39962,6 +39979,17 @@
             "description": "lean (default): what choosing who takes work needs. full: every field of the roster (`agentUsers.roster`).",
             "name": "detail",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "For a key that is not itself an agent (the IS naming the persona it runs): the agent whose hand-offs each row's `handOff` previews. Only an agent of the key's person; an agent key's own identity always wins."
+            },
+            "required": false,
+            "description": "For a key that is not itself an agent (the IS naming the persona it runs): the agent whose hand-offs each row's `handOff` previews. Only an agent of the key's person; an agent key's own identity always wins.",
+            "name": "agentUserId",
+            "in": "query"
           }
         ],
         "responses": {
@@ -47414,7 +47442,8 @@
                     "items": { "type": "string", "format": "uuid" },
                     "maxItems": 100
                   },
-                  "forceCreate": { "type": "boolean" }
+                  "forceCreate": { "type": "boolean" },
+                  "agentUserId": { "type": "string", "format": "uuid" }
                 },
                 "required": ["userId", "goal"]
               }
