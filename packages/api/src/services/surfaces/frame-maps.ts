@@ -63,6 +63,7 @@ import {
   type KindsMapAnswer,
 } from "@synap-core/types/cell-bridge";
 import { createHash } from "node:crypto";
+import { alias } from "drizzle-orm/pg-core";
 import { TRPCError } from "@trpc/server";
 import {
   filterUsedInSpace,
@@ -603,9 +604,6 @@ export interface DataSpacesLens {
   inSpaces?: readonly string[];
 }
 
-/** The most links `data.spaces` reads to count the links between spaces. */
-export const DATA_SPACES_MAX_PAIRS = GRAPH_SKELETON_MAX_LINKS;
-
 /**
  * `data.spaces` (frame contract 40, the Data map's bubbles, founder 17 Dec
  * 2026): what the viewer reads BY SPACE and how the things of two spaces
@@ -621,11 +619,9 @@ export const DATA_SPACES_MAX_PAIRS = GRAPH_SKELETON_MAX_LINKS;
  *   - the links: each relation between two of those things (both ends
  *     semi-joined to the same floor, under the `relations` visibility rule)
  *     and each field that names one of them (`entity_property_index`, the
- *     base property defs, as `data.kinds` reads them pod-wide), as the pair
- *     of their ends' home spaces. Each thing's id and home space is read to
- *     place the ends (`GRAPH_SKELETON_MAX_NODES`, as the whole graph), the
- *     links up to `DATA_SPACES_MAX_PAIRS` (one past a ceiling says the read
- *     was cut); the answer carries counts only, never an id.
+ *     base property defs, as `data.kinds` reads them pod-wide), COUNTED in
+ *     SQL per pair of their ends' home spaces (each end joined to its
+ *     thing): no row and no id leaves the database, and no ceiling cuts it.
  *
  * Every read runs together. The fold (`dataSpacesAnswer`) keeps a link only
  * between two spaces it lists.
@@ -658,97 +654,81 @@ export async function readDataSpaces(
     AccessContext.from(ctx).withLens(workspaceLens)
   ).predicate(relations);
   const count = drizzleSql<number>`count(*)::int`;
-  const [counts, spaceRows, homes, relationPairs, fieldPairs] =
-    await Promise.all([
-      db
-        .select({
-          workspaceId: entities.workspaceId,
-          kind: entities.type,
-          count,
-        })
-        .from(entities)
-        .where(thingsWhere)
-        .groupBy(entities.workspaceId, entities.type),
-      only && only.length === 0
-        ? Promise.resolve([])
-        : db
-            .select({
-              id: workspaces.id,
-              name: workspaces.name,
-              archivedAt: workspaces.archivedAt,
-            })
-            .from(workspaces)
-            .where(
-              and(
-                userVisibleWhere(workspaces.id, userId),
-                only ? inArray(workspaces.id, [...only]) : undefined
+  // Each link's two ends, joined to their things for their home spaces and
+  // COUNTED per pair of spaces in SQL: no id leaves the database.
+  const src = alias(entities, "src");
+  const dst = alias(entities, "dst");
+  const [counts, spaceRows, relationPairs, fieldPairs] = await Promise.all([
+    db
+      .select({
+        workspaceId: entities.workspaceId,
+        kind: entities.type,
+        count,
+      })
+      .from(entities)
+      .where(thingsWhere)
+      .groupBy(entities.workspaceId, entities.type),
+    only && only.length === 0
+      ? Promise.resolve([])
+      : db
+          .select({
+            id: workspaces.id,
+            name: workspaces.name,
+            archivedAt: workspaces.archivedAt,
+          })
+          .from(workspaces)
+          .where(
+            and(
+              userVisibleWhere(workspaces.id, userId),
+              only ? inArray(workspaces.id, [...only]) : undefined
+            )
+          ),
+    db
+      .select({ source: src.workspaceId, target: dst.workspaceId, count })
+      .from(relations)
+      .innerJoin(src, eq(src.id, relations.sourceEntityId))
+      .innerJoin(dst, eq(dst.id, relations.targetEntityId))
+      .where(
+        and(
+          eq(relations.sourceKind, "entity"),
+          eq(relations.targetKind, "entity"),
+          relationFloor,
+          only ? inArray(relations.workspaceId, [...only]) : undefined,
+          inArray(relations.sourceEntityId, thingIds),
+          inArray(relations.targetEntityId, thingIds)
+        )
+      )
+      .groupBy(src.workspaceId, dst.workspaceId),
+    db
+      .select({ source: src.workspaceId, target: dst.workspaceId, count })
+      .from(entityPropertyIndex)
+      .innerJoin(
+        propertyDefs,
+        eq(entityPropertyIndex.propertyDefId, propertyDefs.id)
+      )
+      .innerJoin(src, eq(src.id, entityPropertyIndex.entityId))
+      .innerJoin(dst, eq(dst.id, entityPropertyIndex.valueEntityId))
+      .where(
+        and(
+          // As `data.kinds` reads fields: the base defs, plus the space's
+          // own overlay in a space's lens.
+          workspaceLens
+            ? or(
+                isNull(propertyDefs.workspaceId),
+                eq(propertyDefs.workspaceId, workspaceLens)
               )
-            ),
-      // Each thing's home space, to place each end of a link (two narrow
-      // columns, as `graph.skeleton` reads its things; one past the ceiling
-      // says it was cut).
-      db
-        .select({ id: entities.id, workspaceId: entities.workspaceId })
-        .from(entities)
-        .where(thingsWhere)
-        .limit(GRAPH_SKELETON_MAX_NODES + 1),
-      db
-        .select({
-          source: relations.sourceEntityId,
-          target: relations.targetEntityId,
-        })
-        .from(relations)
-        .where(
-          and(
-            eq(relations.sourceKind, "entity"),
-            eq(relations.targetKind, "entity"),
-            isNotNull(relations.sourceEntityId),
-            isNotNull(relations.targetEntityId),
-            relationFloor,
-            only ? inArray(relations.workspaceId, [...only]) : undefined,
-            inArray(relations.sourceEntityId, thingIds),
-            inArray(relations.targetEntityId, thingIds)
-          )
+            : isNull(propertyDefs.workspaceId),
+          inArray(entityPropertyIndex.entityId, thingIds),
+          inArray(entityPropertyIndex.valueEntityId, thingIds)
         )
-        .limit(DATA_SPACES_MAX_PAIRS + 1),
-      db
-        .select({
-          source: entityPropertyIndex.entityId,
-          target: entityPropertyIndex.valueEntityId,
-        })
-        .from(entityPropertyIndex)
-        .innerJoin(
-          propertyDefs,
-          eq(entityPropertyIndex.propertyDefId, propertyDefs.id)
-        )
-        .where(
-          and(
-            isNotNull(entityPropertyIndex.valueEntityId),
-            // As `data.kinds` reads fields: the base defs, plus the space's
-            // own overlay in a space's lens.
-            workspaceLens
-              ? or(
-                  isNull(propertyDefs.workspaceId),
-                  eq(propertyDefs.workspaceId, workspaceLens)
-                )
-              : isNull(propertyDefs.workspaceId),
-            inArray(entityPropertyIndex.entityId, thingIds),
-            inArray(entityPropertyIndex.valueEntityId, thingIds)
-          )
-        )
-        .limit(DATA_SPACES_MAX_PAIRS + 1),
-    ]);
-  const home = new Map<string, string | null>();
-  for (const h of homes) home.set(h.id, h.workspaceId ?? null);
-  const pairs: Array<{ source: string | null; target: string | null }> = [];
-  for (const p of [
-    ...relationPairs.slice(0, DATA_SPACES_MAX_PAIRS),
-    ...fieldPairs.slice(0, DATA_SPACES_MAX_PAIRS),
-  ]) {
-    if (!p.source || !p.target) continue;
-    if (!home.has(p.source) || !home.has(p.target)) continue;
-    pairs.push({ source: home.get(p.source)!, target: home.get(p.target)! });
-  }
+      )
+      .groupBy(src.workspaceId, dst.workspaceId),
+  ]);
+  const pairs = [...relationPairs, ...fieldPairs].map((p) => ({
+    source: p.source ?? null,
+    target: p.target ?? null,
+    count: Number(p.count),
+  }));
   return dataSpacesAnswer({
     counts: counts.map((c) => ({
       workspaceId: c.workspaceId ?? null,
@@ -761,9 +741,5 @@ export async function readDataSpaces(
       archived: w.archivedAt != null,
     })),
     pairs,
-    pairsCut:
-      homes.length > GRAPH_SKELETON_MAX_NODES ||
-      relationPairs.length > DATA_SPACES_MAX_PAIRS ||
-      fieldPairs.length > DATA_SPACES_MAX_PAIRS,
   });
 }

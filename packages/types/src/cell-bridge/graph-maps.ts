@@ -1333,10 +1333,11 @@ export interface DataSpacesSpaceRow {
   archived: boolean;
 }
 
-/** One link's ends' spaces (both ends already floored things). */
+/** The home spaces of a link's two ends (both floored things), and how many links share them (default 1). */
 export interface DataSpacesPairRow {
   source: string | null;
   target: string | null;
+  count?: number;
 }
 
 export interface DataSpacesParts {
@@ -1344,9 +1345,9 @@ export interface DataSpacesParts {
   counts: readonly DataSpacesCountRow[];
   /** The spaces the viewer reads (named), the empty ones too. */
   spaces: readonly DataSpacesSpaceRow[];
-  /** The home spaces of each link's two ends. */
+  /** The home spaces of the links' two ends, counted. */
   pairs: readonly DataSpacesPairRow[];
-  /** The links read were cut by their ceiling. */
+  /** The links were not all read (a ceiling). */
   pairsCut?: boolean;
 }
 
@@ -1423,9 +1424,11 @@ export function dataSpacesAnswer(parts: DataSpacesParts): DataSpacesAnswer {
     if (ka === kb || !kept.has(ka) || !kept.has(kb)) continue;
     const [source, target] = ka < kb ? [a, b] : [b, a];
     const key = `${spaceKey(source)}|${spaceKey(target)}`;
+    const n = p.count === undefined ? 1 : (countOrNull(p.count) ?? 0);
+    if (n <= 0) continue;
     const had = linkCounts.get(key);
-    if (had) had.count += 1;
-    else linkCounts.set(key, { source, target, count: 1 });
+    if (had) had.count += n;
+    else linkCounts.set(key, { source, target, count: n });
   }
   const links = [...linkCounts.values()].sort(
     (a, b) =>

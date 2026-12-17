@@ -270,7 +270,7 @@ describe("a read narrowed to one space (frame contract 40)", () => {
     expect(h.ran).toEqual([{ op: "data.kinds", workspaceId: WA }]);
   });
 
-  it("a key bound to space A in its own lens cannot narrow to space B", async () => {
+  it("a key bound to space A, in its own lens, is refused another space (the host space rule)", async () => {
     const res = await read(map("data.kinds", { space: WB }, WA), {
       keyWorkspaceId: WA,
     });

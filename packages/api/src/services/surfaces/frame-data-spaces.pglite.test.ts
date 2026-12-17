@@ -18,8 +18,12 @@
  *    (1), W3 at 0 and archived (rules out "an empty space vanishes"); WB and
  *    its thing are absent (rules out "the map shows a space the viewer
  *    cannot read"); W1–W2 counts 2 (a relation and a field: rules out "a
- *    field link is not counted"), W1–pod-wide 1, the link inside W1 none,
- *    Bob's link none; no id of a thing crosses;
+ *    field link is not counted"; Bob's pod-wide relation and W2's overlay
+ *    field are not: rules out "the relation floor or the field scope is
+ *    skipped"), W1–pod-wide 1, the link inside W1 none, Bob's link none; no
+ *    id of a thing crosses;
+ *  - narrowed to no space at all: nothing (rules out "an empty list reads
+ *    as the whole floor");
  *  - narrowed to W2 (`inSpaces`, a granted key): W2 alone, no link (its far
  *    end is not listed), no pod-wide bucket (rules out "a granted key sees
  *    the pod-wide things");
@@ -82,6 +86,7 @@ const N3 = randomUUID(); // W2's note
 const P = randomUUID(); // Alice's pod-wide person
 const HIDDEN = randomUUID(); // Bob's thing in WB
 const DEF = randomUUID();
+const DEF_W2 = randomUUID(); // W2's own overlay field: not read pod-wide
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -133,6 +138,9 @@ beforeAll(async () => {
     rel(N1, T1, W1, ALICE),
     rel(T1, P, null, ALICE),
     rel(HIDDEN, N1, WB, BOB),
+    // Bob's own pod-wide link between two things Alice reads: a pod-wide
+    // relation stays its author's, so it is not counted for Alice.
+    rel(N2, N3, null, BOB),
   ]) {
     await q(
       `insert into relations (id, user_id, workspace_id, source_kind, target_kind, source_entity_id, target_entity_id, type)
@@ -145,8 +153,12 @@ beforeAll(async () => {
     [DEF]
   );
   await q(
-    `insert into entity_property_index (entity_id, property_def_id, value_entity_id) values ($1,$2,$3)`,
-    [N3, DEF, T1]
+    `insert into property_defs (id, slug, value_type, constraints, workspace_id) values ($1,'mentions_w2','entity_id','{}'::jsonb,$2)`,
+    [DEF_W2, W2]
+  );
+  await q(
+    `insert into entity_property_index (entity_id, property_def_id, value_entity_id) values ($1,$2,$3), ($4,$5,$6)`,
+    [N3, DEF, T1, N3, DEF_W2, N1]
   );
 });
 
@@ -204,6 +216,13 @@ describe("data.spaces", () => {
     ]);
     expect(a.links).toEqual([]);
     expect(a.total).toBe(1);
+  });
+
+  it("narrowed to no space at all: nothing", async () => {
+    const a = await read(null, []);
+    expect(a.spaces).toEqual([]);
+    expect(a.links).toEqual([]);
+    expect(a.total).toBe(0);
   });
 
   it("in a space's lens: that space alone", async () => {

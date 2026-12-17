@@ -67,6 +67,8 @@ describe("the pod's maps in the op table", () => {
       "kind",
       "limit",
       "offset",
+      // Frame contract 40: a pod-wide frame narrows it to one space.
+      "space",
     ]);
     expect(CELL_BRIDGE_READ_OPS["engine.map"]).toEqual([]);
     for (const op of ["kinds.map", "data.map", "engine.map"] as const) {
@@ -1128,8 +1130,8 @@ describe("dataKindsDrawn", () => {
 });
 
 describe("data.kinds in the op table", () => {
-  it("is a pod-wide read with no params", () => {
-    expect(CELL_BRIDGE_READ_OPS["data.kinds"]).toEqual([]);
+  it("is a pod-wide read whose one param narrows it to a space (frame contract 40)", () => {
+    expect(CELL_BRIDGE_READ_OPS["data.kinds"]).toEqual(["space"]);
     expect(CELL_BRIDGE_SPACE_READ_OPS.has("data.kinds")).toBe(false);
     expect(CELL_BRIDGE_PROJECT_SPACE_OPS.has("data.kinds")).toBe(false);
   });
@@ -1642,6 +1644,23 @@ describe("dataSpacesAnswer", () => {
       { source: lo, target: hi, count: 2 },
       { source: null, target: A, count: 1 },
     ]);
+  });
+
+  it("adds counted pairs, and drops a pair counted 0", () => {
+    const a = dataSpacesAnswer({
+      counts: [
+        { workspaceId: A, kind: "note", count: 1 },
+        { workspaceId: B, kind: "note", count: 1 },
+      ],
+      spaces: [],
+      pairs: [
+        { source: A, target: B, count: 7 },
+        { source: B, target: A, count: 3 },
+        { source: A, target: null, count: 0 },
+      ],
+    });
+    expect(a.links).toHaveLength(1);
+    expect(a.links[0]!.count).toBe(10);
   });
 
   it("says it was cut when the links read was, or a space holds more kinds than it carries", () => {

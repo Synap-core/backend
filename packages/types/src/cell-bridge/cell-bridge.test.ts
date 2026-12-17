@@ -522,6 +522,7 @@ describe("the read allowlist", () => {
         "data.map",
         "engine.map",
         "data.kinds",
+        "data.spaces",
         "graph.skeleton",
         "work.graph",
         "find.things",

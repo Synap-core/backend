@@ -1208,7 +1208,6 @@ export async function frameRead(
     lens: surface.workspaceId,
     projectId: input.projectId ?? null,
     projectFilter,
-    podWide,
     principal,
   });
 
@@ -1243,7 +1242,8 @@ export async function frameRead(
   const load = sanitizeFrameReadLoad(input.loadId, input.depth);
   await db.insert(frameReadLog).values({
     userId,
-    workspaceId: surface.workspaceId,
+    // A read narrowed to one space is logged in that space.
+    workspaceId: narrowSpace ?? surface.workspaceId,
     // A project filter is logged in the same column (its `spacesRead` stays
     // null: one space, narrowed, not read across the project).
     projectId:
@@ -1387,7 +1387,6 @@ async function spaceNarrowOf(
     lens: string | null;
     projectId: string | null;
     projectFilter: string | null;
-    podWide: boolean;
     principal: Principal;
   }
 ): Promise<string | null> {
@@ -1409,11 +1408,13 @@ async function spaceNarrowOf(
       "Only a cell or a draft narrows a read to one space."
     );
   }
-  if (at.projectId || at.projectFilter || at.podWide) {
+  // (The pod-wide stamp never reaches here: the door refuses it for every op
+  // but the command bar's two searches, which do not narrow.)
+  if (at.projectId || at.projectFilter) {
     throw new FrameReadError(
       400,
       FRAME_SPACE_NARROW_REFUSED,
-      "A read narrowed to one space takes no project lens, filter or pod-wide stamp."
+      "A read narrowed to one space takes no project lens or filter."
     );
   }
   if (at.lens && at.lens !== raw) {
