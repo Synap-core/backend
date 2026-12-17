@@ -22,7 +22,9 @@ import {
   normalizeEnumOptions,
   readStoredEnum,
   withAddedEnumOption,
+  isTemporalRole,
   type EffectiveProperty,
+  type TemporalRole,
 } from "@synap/database";
 
 import type { ProposedKindField } from "../../services/profiles/proposed-kind-field.js";
@@ -239,6 +241,17 @@ export async function defineProfile(
   // then the agent's proposal limit). The direct path ignores them and adds
   // them below through ONE `createPropertyDefs`.
   const checkedFields = fieldSpecs.map(checkFieldSpec);
+  // A field's declared TEMPORAL ROLE (`temporalRole`: at, start, end, due, or
+  // null to clear), by stored slug. It never rides a field's create: it is
+  // set on an EXISTING field through the edit door, below.
+  const declaredRoles = new Map<string, TemporalRole | null>();
+  for (const spec of fieldSpecs) {
+    if (typeof spec.slug !== "string" || !("temporalRole" in spec)) continue;
+    const role = spec.temporalRole;
+    if (role === null || isTemporalRole(role)) {
+      declaredRoles.set(slugifyPropertyKey(spec.slug) || spec.slug, role);
+    }
+  }
   const carried = checkedFields.flatMap((c) => ("field" in c ? [c.field] : []));
   const refusedFields = checkedFields.flatMap((c) =>
     "entry" in c ? [c.entry] : []
@@ -364,6 +377,49 @@ export async function defineProfile(
     }
   }
 
+  // A field that ALREADY exists and declares a different temporal role: the
+  // property-def EDIT door (governed: an agent gets a proposal) sets it on
+  // this kind's link and re-indexes the kind's records. A NEW field's role
+  // waits until the field exists (its outcome says so).
+  const roleOutcomeBySlug = new Map<string, Record<string, unknown>>();
+  for (const field of carried) {
+    if (!declaredRoles.has(field.slug)) continue;
+    const role = declaredRoles.get(field.slug) ?? null;
+    const stored = storedOf(field);
+    if (!stored) {
+      roleOutcomeBySlug.set(field.slug, {
+        status: "deferred",
+        message: `'${field.slug}' does not exist on this kind yet, so its temporal role was not set. Once it exists, re-call ${labels.door} with the same field and \`temporalRole\` to set it.`,
+      });
+      continue;
+    }
+    if ((stored.temporalRole ?? null) === role) continue;
+    try {
+      roleOutcomeBySlug.set(
+        field.slug,
+        withReviewUrl({
+          ...((await caller.profiles.updatePropertyDef({
+            userId: input.userId,
+            workspaceId: input.workspaceId,
+            propertyDefId: stored.id,
+            temporalRole: { profileId, role },
+            reasoning:
+              input.reasoning ??
+              (role === null
+                ? `'${field.slug}' no longer says when '${profileSlug}' records happen.`
+                : `'${field.slug}' is the ${role} date of '${profileSlug}' records, so the time window counts them.`),
+            ...(input.agentUserId ? { agentUserId: input.agentUserId } : {}),
+          })) as Record<string, unknown>),
+        })
+      );
+    } catch (err) {
+      roleOutcomeBySlug.set(field.slug, {
+        status: "error",
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
   // A field ALREADY on the kind that did not grow is reported `unchanged`
   // BEFORE anything is filed (ticket fd146324): the create door never rewrites
   // a stored definition, so a create proposal for it could only be approved
@@ -373,7 +429,10 @@ export async function defineProfile(
     if (outcomeBySlug.has(field.slug)) continue;
     const stored = storedOf(field);
     if (!stored || changesLink(stored, field)) continue;
-    outcomeBySlug.set(field.slug, alreadyOnKind(stored, field.slug));
+    outcomeBySlug.set(
+      field.slug,
+      roleOutcomeBySlug.get(field.slug) ?? alreadyOnKind(stored, field.slug)
+    );
   }
 
   // ONE call for every other valid field (ticket a375443d): on an existing
@@ -445,6 +504,12 @@ export async function defineProfile(
               status: "error",
               error: "No outcome was reported for this field.",
             }),
+            // The role's own receipt when it is not already the field's.
+            ...(roleOutcomeBySlug.has(checked.field.slug) &&
+            outcomeBySlug.get(checked.field.slug) !==
+              roleOutcomeBySlug.get(checked.field.slug)
+              ? { temporalRole: roleOutcomeBySlug.get(checked.field.slug) }
+              : {}),
           }
   );
 

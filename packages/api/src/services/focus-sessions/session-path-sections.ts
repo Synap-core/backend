@@ -46,6 +46,7 @@ import {
   focusSessions,
   proposals,
   links,
+  liveLinkWhere,
   artifacts,
   and,
   eq,
@@ -59,6 +60,7 @@ import {
   sessionLastAgentWorkSql,
   sessionTurnInFlightSql,
   listHolds,
+  uuidFromTextSql,
 } from "@synap/database";
 import {
   buildObjectActionTitle,
@@ -334,12 +336,21 @@ async function readEdges(
         ),
     })
     .from(links)
-    .innerJoin(focusSessions, eq(drizzleSql`${focusSessions.id}::text`, other))
+    // The key is probed with the value cast, never the key cast to text: a
+    // cast key cannot use the primary-key index (rule read-performance;
+    // MEASURED 13 Dec 2026 on the founder's pod: 124,720 calls at 124 ms,
+    // 5.2% of all statement time, 59 ms with a seq scan of 54,815 sessions,
+    // 3 ms as a key probe).
+    .innerJoin(
+      focusSessions,
+      eq(focusSessions.id, uuidFromTextSql(drizzleSql`${other}`))
+    )
     .where(
       and(
         eq(links.fromType, "session"),
         eq(links.toType, "session"),
         inArray(links.linkType, ["blocked_by", "spawned_from"]),
+        liveLinkWhere(),
         inArray(anchor, ids),
         eq(focusSessions.userId, userId)
       )

@@ -77,11 +77,9 @@ import {
   liveRunStatusWhere,
   isNull,
   MessageAuthorType,
+  gte,
+  lte,
   openRoomQuestionConditions as sharedOpenRoomQuestionConditions,
-  proposals,
-  ProposalStatus,
-  inArray,
-  or,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
 import { createLogger } from "@synap-core/core";
@@ -109,7 +107,6 @@ import {
   ASK_CHANGED_PREFIX,
   ASK_INVALID_PREFIX,
   SLOT_MOVED_ON_PHRASES,
-  type Ask,
   type AskAnswerValue,
   type AskAnswerRefusalCode,
   type AskStakes,
@@ -144,8 +141,7 @@ import {
   criterionMetBy,
   type AttestExpectedOutputResult,
 } from "./satisfy-expected-output.js";
-import { AWAITED_GATE_PROPOSAL_TYPES, readCriteria } from "@synap/playbooks";
-import type { PROPOSE_REASON } from "@synap/governance-policy";
+import { readCriteria } from "@synap/playbooks";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
 import { sessionGrantWorkspaceId } from "../../access/session-counted-spaces.js";
 import { notifySessionNeedsYou } from "./notify-needs-you.js";
@@ -173,19 +169,24 @@ import {
   type BlockExpectedOutputResult,
 } from "./block-output.js";
 import { updateExpectedOutputsLocked } from "./delegate-output.js";
-import { emitSideEffects } from "@synap/events";
-import { logEvent } from "../../lib/event-helpers.js";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import {
   FOCUS_SESSION_SUBJECT_TYPE,
   FOCUS_SESSION_RELAY_CORRECT_ACTION,
-  FOCUS_SESSION_RELAY_CORRECTED_EVENT_TYPE,
-  FOCUS_SESSION_QUESTION_WITHDRAWN_EVENT_TYPE,
-  FOCUS_SESSION_SLOT_HANDED_BACK_EVENT_TYPE,
+  FOCUS_SESSION_QUESTION_WITHDRAW_ACTION,
+  FOCUS_SESSION_SLOT_HAND_BACK_ACTION,
 } from "./lifecycle-events.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { shortenTitle } from "@synap-core/types/titles";
 import { clip } from "../../utils/section-excerpt.js";
 import { materializeApprovedDocument } from "../proposals/materialize-approved-document.js";
+import {
+  NO_POD_STAKES_FACTS,
+  podForcesCommitment,
+  readPodStakesFacts,
+  type PodStakesFacts,
+  type StakesAsk,
+} from "./ask-stakes.js";
 
 const logger = createLogger({ module: "session-answer" });
 
@@ -331,9 +332,11 @@ export async function claimQuestionAnswered(
 async function stampOpenQuestion(
   questionId: string,
   key: "pendingRelay" | "closed",
-  value: SlotPendingRelay | QuestionClosed
+  value: SlotPendingRelay | QuestionClosed,
+  /** The transaction to stamp in (a door that owes its fact with it). */
+  executor: Pick<typeof db, "update"> = db
 ): Promise<boolean> {
-  const stamped = await db
+  const stamped = await executor
     .update(messages)
     .set({
       metadata: drizzleSql`jsonb_set(${messages.metadata}, ${roomPostPath(key)}::text[], ${JSON.stringify(value)}::jsonb, true)`,
@@ -357,10 +360,12 @@ async function stampOpenQuestion(
  */
 async function dropRelayedQuestionStamp(
   questionId: string,
-  key: "pendingRelay" | "answer"
+  key: "pendingRelay" | "answer",
+  /** The transaction to write in (a door that owes its fact with it). */
+  executor: Pick<typeof db, "update"> = db
 ): Promise<boolean> {
   const answerPath = drizzleSql`${messages.metadata}->${ROOM_POST_META_KEY}->'answer'`;
-  const dropped = await db
+  const dropped = await executor
     .update(messages)
     .set({
       metadata: drizzleSql`${messages.metadata} #- ${roomPostPath(key)}::text[]`,
@@ -375,6 +380,36 @@ async function dropRelayedQuestionStamp(
     )
     .returning({ id: messages.id });
   return dropped.length > 0;
+}
+
+/**
+ * The full id of the ONE agent question of this room whose id starts with a
+ * `Q-<id8>` short id (`questionShortId`), or null when none or more than one
+ * does. A uuid RANGE on the id (its first 8 hex digits fixed), never a text
+ * cast of the key: uuids order as their hex spelling.
+ */
+async function resolveQuestionShortId(
+  channelId: string,
+  shortId: string
+): Promise<string | null> {
+  const head = shortId.slice(2).toLowerCase();
+  const rows = await db
+    .select({ id: messages.id, metadata: messages.metadata })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.channelId, channelId),
+        gte(messages.id, `${head}-0000-0000-0000-000000000000`),
+        lte(messages.id, `${head}-ffff-ffff-ffff-ffffffffffff`),
+        eq(messages.authorType, MessageAuthorType.AI_AGENT),
+        isNull(messages.deletedAt)
+      )
+    )
+    .limit(2);
+  const questions = rows.filter(
+    (r) => readRoomPostMeta(r.metadata)?.kind === "question"
+  );
+  return questions.length === 1 ? questions[0]!.id : null;
 }
 
 /**
@@ -1765,19 +1800,49 @@ export async function notMineSessionSlot(p: {
       eq(focusSessions.id, p.sessionId),
       eq(focusSessions.userId, p.userId)
     ),
-    columns: { id: true, channelId: true },
+    columns: { id: true, channelId: true, workspaceId: true },
   });
-  const result = await unblockExpectedOutput(p);
+  const at = new Date().toISOString();
+  // The hand-back's event (durable-events E2, FULL), OWED in the hand-back's
+  // own transaction when the slot really was the person's: it commits iff
+  // the stamp does, and is delivered below (its history row, then every
+  // reactor). The room line is posted after commit, so the fact does not
+  // name its message.
+  let handBackOwed: OwedEvent | undefined;
+  const result = await unblockExpectedOutput(p, {
+    owe: async (tx, held) => {
+      if (!session || held?.owner !== "human") return;
+      handBackOwed = await oweEvent(tx, {
+        subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+        action: FOCUS_SESSION_SLOT_HAND_BACK_ACTION,
+        subjectId: session.id,
+        userId: p.userId,
+        workspaceId: session.workspaceId ?? null,
+        sessionId: session.id,
+        source: "api",
+        data: {
+          sessionId: session.id,
+          expectedLabel: held.label,
+          kind: held.kind,
+          blockedReason: held.blockedReason ?? null,
+          askMode: held.ask?.mode ?? null,
+          askedBy: held.askedBy ?? null,
+          handedBackBy: p.userId,
+          handedBackAt: at,
+        },
+        delivery: "full",
+      });
+    },
+  });
+  if (handBackOwed) await dispatchOwed(handBackOwed);
   if (result.status !== "unblocked" || !session) return result;
   // Who held it, read under the unblock's own lock (never a read before it).
   const slot = result.before;
   if (slot?.owner !== "human") return result;
 
-  const at = new Date().toISOString();
-  let messageId: string | null = null;
   if (session.channelId) {
     try {
-      const posted = await postChannelMessage({
+      await postChannelMessage({
         channelId: session.channelId,
         content: ASK_COPY.notMineReceipt(result.expectedLabel),
         role: "user",
@@ -1787,40 +1852,12 @@ export async function notMineSessionSlot(p: {
         // would swallow a later, real hand-back of the same slot. The post
         // door's short content window guards a fast retry.
       });
-      messageId = posted.messageId;
     } catch (err) {
       logger.warn(
         { err, sessionId: session.id },
         "not mine: the room line failed — the slot is handed back"
       );
     }
-  }
-  try {
-    await logEvent(
-      p.userId,
-      FOCUS_SESSION_SLOT_HANDED_BACK_EVENT_TYPE,
-      {
-        sessionId: session.id,
-        expectedLabel: result.expectedLabel,
-        kind: result.kind,
-        blockedReason: slot.blockedReason ?? null,
-        askMode: slot.ask?.mode ?? null,
-        askedBy: slot.askedBy ?? null,
-        handedBackBy: p.userId,
-        handedBackAt: at,
-        messageId,
-      },
-      {
-        subjectId: session.id,
-        subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-        source: "api",
-      }
-    );
-  } catch (err) {
-    logger.warn(
-      { err, sessionId: session.id },
-      "not mine: the history row failed — the slot is handed back"
-    );
   }
   return result;
 }
@@ -2010,10 +2047,16 @@ export type RelayDisposition = (typeof RELAY_DISPOSITIONS)[number];
  * (Hub `POST /focus-sessions/:id/answers/relay`, MCP `synap_relay_answer`)
  * before {@link relaySessionAnswer}.
  */
+/** A room question's short id, as an agent's chat shows it (`questionShortId`). */
+const QUESTION_SHORT_ID_RE = /^Q-[0-9a-f]{8}$/i;
+
 export const RelaySessionAnswerInputSchema = z.object({
   disposition: z.enum(RELAY_DISPOSITIONS),
-  // The EXACT question: a room question's message id, and/or a slot label.
-  messageId: z.string().uuid().optional(),
+  // The EXACT question: a room question's message id (or its `Q-<id8>`
+  // short form, as chats show it), and/or a slot label.
+  messageId: z
+    .union([z.string().uuid(), z.string().regex(QUESTION_SHORT_ID_RE)])
+    .optional(),
   slotLabel: z.string().min(1).max(500).optional(),
   // The person's words, verbatim — required for `answered`. Over the answer
   // cap they are kept whole as a document (`relaySessionAnswer`).
@@ -2109,63 +2152,15 @@ export type RelaySessionAnswerResult =
     };
 
 /**
- * What the pod knows about where a slot's answer leads — facts an agent cannot
- * author, read by {@link readRelayPodFacts}.
+ * What the pod knows about where a slot's answer leads: the ONE stakes rule
+ * (`./ask-stakes.ts`), shared with the question door's checks (F5).
  */
-export interface RelayPodFacts {
-  /**
-   * The session is stopped at its plan/deploy gate: a PENDING proposal of an
-   * awaited gate type (`AWAITED_GATE_PROPOSAL_TYPES`) filed in it.
-   */
-  gatePending: boolean;
-  /** Objects with a PENDING human-only status move (`HUMAN_ONLY_STATUS`). */
-  humanOnlyMoveOn: ReadonlySet<string>;
-}
+export type RelayPodFacts = PodStakesFacts;
 
-const NO_RELAY_POD_FACTS: RelayPodFacts = {
-  gatePending: false,
-  humanOnlyMoveOn: new Set(),
-};
-
-/** The governance rung's reason code on a human-only status move proposal. */
-const HUMAN_ONLY_STATUS_REASON =
-  "HUMAN_ONLY_STATUS" satisfies keyof typeof PROPOSE_REASON;
+const NO_RELAY_POD_FACTS: RelayPodFacts = NO_POD_STAKES_FACTS;
 
 /** A slot's ask as `effectiveSlotAsk` reads it. */
-type RelayAsk = SlotAsk | Ask | null;
-
-/** The in-pod entities a slot is ABOUT: its `ref` and what its ask looked at. Pure. */
-function slotEntityIds(slot: ExpectedOutput, ask: RelayAsk): string[] {
-  const ids = new Set<string>();
-  const ref = slot.ref;
-  if (ref && "kind" in ref && ref.kind === "entity") ids.add(ref.id);
-  for (const r of ask?.lookedAt ?? []) if (r.kind === "entity") ids.add(r.id);
-  return [...ids];
-}
-
-/**
- * A COMMITMENT the pod forces from its own facts (founder default: plan/deploy
- * gates, human-only status moves, provide-secret, spend). Pure.
- *   - GATE: the session is stopped at its plan/deploy gate, or the gate raised
- *     the ask (`askCause.kind === 'gate'`) — a relayed "yes" while the gate is
- *     pending would read as the go-ahead the gate exists to take;
- *   - HUMAN-ONLY STATUS: the slot is about (its `ref`, or what its ask looked
- *     at) an object with a pending human-only status move;
- *   - a provide-SECRET is forced by `effectiveAskStakes` itself.
- * NOT computable, stated: SPEND — no pod fact marks a write as spending, so
- * the agent's declared `stakes` stays the only signal for it.
- */
-function podForcesCommitment(p: {
-  slot: ExpectedOutput | null;
-  ask: RelayAsk;
-  facts: RelayPodFacts;
-}): boolean {
-  if (!p.slot) return false;
-  if (p.facts.gatePending || p.slot.askCause?.kind === "gate") return true;
-  return slotEntityIds(p.slot, p.ask).some((id) =>
-    p.facts.humanOnlyMoveOn.has(id)
-  );
-}
+type RelayAsk = StakesAsk;
 
 /** One read of the pending proposals {@link podForcesCommitment} looks for. */
 async function readRelayPodFacts(
@@ -2173,42 +2168,7 @@ async function readRelayPodFacts(
   slot: ExpectedOutput | null
 ): Promise<RelayPodFacts> {
   if (!slot) return NO_RELAY_POD_FACTS;
-  const entityIds = slotEntityIds(slot, effectiveSlotAsk(slot));
-  const rows = await db
-    .select({
-      proposalType: proposals.proposalType,
-      targetId: proposals.targetId,
-      governanceReason: proposals.governanceReason,
-    })
-    .from(proposals)
-    .where(
-      and(
-        eq(proposals.status, ProposalStatus.PENDING),
-        or(
-          and(
-            eq(proposals.sessionId, sessionId),
-            inArray(proposals.proposalType, [...AWAITED_GATE_PROPOSAL_TYPES])
-          ),
-          ...(entityIds.length > 0
-            ? [
-                and(
-                  eq(proposals.governanceReason, HUMAN_ONLY_STATUS_REASON),
-                  inArray(proposals.targetId, entityIds)
-                ),
-              ]
-            : [])
-        )
-      )
-    );
-  const gates = AWAITED_GATE_PROPOSAL_TYPES as readonly string[];
-  return {
-    gatePending: rows.some((r) => gates.includes(r.proposalType)),
-    humanOnlyMoveOn: new Set(
-      rows
-        .filter((r) => r.governanceReason === HUMAN_ONLY_STATUS_REASON)
-        .map((r) => r.targetId)
-    ),
-  };
+  return readPodStakesFacts(sessionId, [slot]);
 }
 
 /**
@@ -2400,7 +2360,13 @@ export async function relaySessionAnswer(p: {
   let label = wantedLabel;
   if (p.messageId) {
     const found = session.channelId
-      ? await findRoomQuestion(session.channelId, p.messageId)
+      ? await findRoomQuestion(
+          session.channelId,
+          QUESTION_SHORT_ID_RE.test(p.messageId)
+            ? ((await resolveQuestionShortId(session.channelId, p.messageId)) ??
+                "")
+            : p.messageId
+        )
       : null;
     if (!found) return { status: "no_such_question" };
     if (found.meta.answer || found.meta.closed || found.meta.pendingRelay) {
@@ -2432,18 +2398,30 @@ export async function relaySessionAnswer(p: {
     return notOpen(slot.answer);
   }
 
-  // 3. Whose it is: the asker's.
+  // 3. Whose it is: the asker's. RELAY FROM ANY AGENT (A8): another agent
+  // of the owner (the session is floored on them above) may carry the
+  // person's ANSWER to a question it names exactly (its id or `Q-<id8>`,
+  // or its slot): the person answered wherever they were. The stakes rule
+  // still holds: a commitment waits for the person's tap. Withdrawing stays
+  // the asker's: only the agent that asked knows its need is gone.
   const mine = question
     ? question.agentUserId === p.agentUserId
     : slot?.askedBy
       ? slot.askedBy === p.agentUserId
       : (session.agentIds ?? []).includes(p.agentUserId);
-  if (!mine) return { status: "not_yours" };
+  if (!mine && p.disposition !== "answered") return { status: "not_yours" };
   const now = p.now ?? new Date();
   const facts = await readRelayPodFacts(session.id, slot);
 
   if (p.disposition === "withdrawn") {
-    return withdrawRelayedQuestion({ ...p, now, question, slot, facts });
+    return withdrawRelayedQuestion({
+      ...p,
+      workspaceId: session.workspaceId ?? null,
+      now,
+      question,
+      slot,
+      facts,
+    });
   }
 
   // A REFUSAL is the person's own tap for now (plan d717d6ac §3, phase 2
@@ -2634,6 +2612,8 @@ function isOpenAsk(slot: ExpectedOutput): boolean {
 /** WITHDRAWN — close the agent's own question; hand its slot back; record why. */
 async function withdrawRelayedQuestion(p: {
   sessionId: string;
+  /** The session's space: the withdraw's fact carries it, as every slot fact does. */
+  workspaceId: string | null;
   userId: string;
   agentUserId: string;
   note?: string;
@@ -2656,41 +2636,61 @@ async function withdrawRelayedQuestion(p: {
     return { status: "persons_step" };
   }
 
-  let questionId: string | null = null;
-  if (p.question) {
-    const closed: QuestionClosed = {
-      reason: "withdrawn",
-      at: p.now.toISOString(),
-      by: p.agentUserId,
-      note,
-    };
-    if (!(await stampOpenQuestion(p.question.id, "closed", closed))) {
-      return { status: "not_open" };
-    }
-    questionId = p.question.id;
-  }
-  // The agent's need is gone, so the person's turn on the slot is too: the
-  // ONE hand-back (`stampUnblocked`) — never `retiredAt`, the deliverable is
-  // still owed, now by the agent.
-  let handedBack = false;
-  if (owed && p.slot) {
-    const label = p.slot.label;
-    handedBack = await updateExpectedOutputsLocked(p.sessionId, (current) => {
-      const again = selectSlotToAnswer(current, label);
-      if ("refused" in again || current[again.index]!.owner !== "human") {
+  // ONE transaction: the question's close, the slot's hand-back and the
+  // withdraw's event (durable-events E2, FULL), owed with them, so the
+  // record commits iff the withdraw does. Delivered after commit.
+  const closed: QuestionClosed = {
+    reason: "withdrawn",
+    at: p.now.toISOString(),
+    by: p.agentUserId,
+    note,
+  };
+  const label = owed && p.slot ? p.slot.label : null;
+  const expectedLabel = p.slot?.label ?? null;
+  const done = await db.transaction(async (tx) => {
+    // LOCK ORDER (F3): the session row FIRST, then the room's message, as
+    // the correction and every slot write take them. Taking the message
+    // first here while a correction holds the session and waits on the
+    // message deadlocks the two.
+    await tx
+      .select({ id: focusSessions.id })
+      .from(focusSessions)
+      .where(eq(focusSessions.id, p.sessionId))
+      .for("update");
+    let questionId: string | null = null;
+    if (p.question) {
+      if (!(await stampOpenQuestion(p.question.id, "closed", closed, tx))) {
         return null;
       }
-      return stampUnblocked(current, current[again.index]!.label);
-    });
-  }
-  if (!questionId && !handedBack) return { status: "not_open" };
-
-  const expectedLabel = p.slot?.label ?? null;
-  try {
-    await logEvent(
-      p.userId,
-      FOCUS_SESSION_QUESTION_WITHDRAWN_EVENT_TYPE,
-      {
+      questionId = p.question.id;
+    }
+    // The agent's need is gone, so the person's turn on the slot is too: the
+    // ONE hand-back (`stampUnblocked`) — never `retiredAt`, the deliverable
+    // is still owed, now by the agent.
+    const handedBack =
+      label !== null &&
+      (await updateExpectedOutputsLocked(
+        p.sessionId,
+        (current) => {
+          const again = selectSlotToAnswer(current, label);
+          if ("refused" in again || current[again.index]!.owner !== "human") {
+            return null;
+          }
+          return stampUnblocked(current, current[again.index]!.label);
+        },
+        { executor: tx }
+      ));
+    if (!questionId && !handedBack) return null;
+    const event = await oweEvent(tx, {
+      subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+      action: FOCUS_SESSION_QUESTION_WITHDRAW_ACTION,
+      subjectId: p.sessionId,
+      userId: p.userId,
+      workspaceId: p.workspaceId,
+      sessionId: p.sessionId,
+      agentUserId: p.agentUserId,
+      source: "api",
+      data: {
         sessionId: p.sessionId,
         expectedLabel,
         questionId,
@@ -2699,18 +2699,13 @@ async function withdrawRelayedQuestion(p: {
         handedBack,
         withdrawnAt: p.now.toISOString(),
       },
-      {
-        subjectId: p.sessionId,
-        subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-        source: "api",
-      }
-    );
-  } catch (err) {
-    logger.warn(
-      { err, sessionId: p.sessionId },
-      "relay withdraw: the history row failed — the withdraw stands"
-    );
-  }
+      delivery: "full",
+    });
+    return { questionId, handedBack, event };
+  });
+  if (!done) return { status: "not_open" };
+  const { questionId, handedBack } = done;
+  await dispatchOwed(done.event);
   return {
     status: "withdrawn",
     questionId,
@@ -2754,9 +2749,11 @@ export type CorrectRelayedAnswerResult =
  */
 export async function dropPendingRelayStamps(
   channelId: string,
-  label: string
+  label: string,
+  /** The transaction to read and write in (a door that owes its fact with it). */
+  executor: Pick<typeof db, "select" | "update"> = db
 ): Promise<string[]> {
-  const rows = await db
+  const rows = await executor
     .select({ id: messages.id, metadata: messages.metadata })
     .from(messages)
     .where(
@@ -2776,7 +2773,9 @@ export async function dropPendingRelayStamps(
     .map((r) => r.id);
   const dropped: string[] = [];
   for (const id of ids) {
-    if (await dropRelayedQuestionStamp(id, "pendingRelay")) dropped.push(id);
+    if (await dropRelayedQuestionStamp(id, "pendingRelay", executor)) {
+      dropped.push(id);
+    }
   }
   return dropped;
 }
@@ -2859,6 +2858,33 @@ export async function correctRelayedAnswer(p: {
     return { status: "session_ended" };
   }
   const now = p.now ?? new Date();
+  // The correction's event (durable-events E2, FULL), OWED in the
+  // correction's own transaction: it commits iff the correction does, and
+  // is delivered at the end (its history row, then every reactor).
+  let correctionOwed: OwedEvent | undefined;
+  const oweCorrection = async (
+    tx: Parameters<typeof oweEvent>[0],
+    corrected: Extract<CorrectRelayedAnswerResult, { status: "corrected" }>
+  ) => {
+    correctionOwed = await oweEvent(tx, {
+      subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+      action: FOCUS_SESSION_RELAY_CORRECT_ACTION,
+      subjectId: session.id,
+      userId: p.userId,
+      workspaceId: session.workspaceId ?? null,
+      sessionId: session.id,
+      source: "api",
+      data: {
+        sessionId: session.id,
+        expectedLabel: corrected.expectedLabel,
+        questionId: corrected.questionId,
+        dropped: corrected.dropped,
+        relayedBy: corrected.relayedBy,
+        correctedAt: now.toISOString(),
+      },
+      delivery: "full",
+    });
+  };
 
   let result: CorrectRelayedAnswerResult = { status: "no_relayed_answer" };
   let reopenDecisionId: string | null = null;
@@ -2877,69 +2903,81 @@ export async function correctRelayedAnswer(p: {
         decisionId?: string;
       };
     } = {};
-    await updateExpectedOutputsLocked(session.id, (current) => {
-      const again = selectSlotToAnswer(current, label);
-      if ("refused" in again) return null;
-      const live = current[again.index]!;
-      if (live.pendingRelay) {
-        lock.dropped = {
-          kind: "pending",
-          relayedBy: live.pendingRelay.relayedBy,
-          questionId: null,
-        };
-        const { pendingRelay: _dropped, ...rest } = live;
-        return current.map((o, i) => (i === again.index ? rest : o));
+    // ONE transaction: the slot's half, the room's half and the event.
+    const corrected = await db.transaction(async (tx) => {
+      await updateExpectedOutputsLocked(
+        session.id,
+        (current) => {
+          const again = selectSlotToAnswer(current, label);
+          if ("refused" in again) return null;
+          const live = current[again.index]!;
+          if (live.pendingRelay) {
+            lock.dropped = {
+              kind: "pending",
+              relayedBy: live.pendingRelay.relayedBy,
+              questionId: null,
+            };
+            const { pendingRelay: _dropped, ...rest } = live;
+            return current.map((o, i) => (i === again.index ? rest : o));
+          }
+          const answer = live.answer;
+          if (
+            answer?.via === "relayed" &&
+            answer.relayedBy &&
+            !answer.confirmedAt
+          ) {
+            lock.dropped = {
+              kind: "answer",
+              relayedBy: answer.relayedBy,
+              questionId: answer.messageId,
+              ...(live.decisionId ? { decisionId: live.decisionId } : {}),
+            };
+            // The one re-ask: archives the answer, hands the slot to the person.
+            // No push: they are the one who just said "Not what I said".
+            return stampBlocked(
+              current,
+              live.label,
+              live.blockedReason ?? "decision",
+              answer.question ?? live.why ?? null,
+              now,
+              undefined,
+              live.ask ?? askFromSnapshot(answer.askSnapshot)
+            );
+          }
+          return null;
+        },
+        { executor: tx }
+      );
+      const hit = lock.dropped;
+      if (!hit) return null;
+      // The room half of the same stamp.
+      let questionId: string | null = null;
+      if (session.channelId) {
+        if (hit.kind === "pending") {
+          questionId =
+            (await dropPendingRelayStamps(session.channelId, label, tx))[0] ??
+            null;
+        } else if (
+          hit.questionId &&
+          (await dropRelayedQuestionStamp(hit.questionId, "answer", tx))
+        ) {
+          questionId = hit.questionId;
+        }
       }
-      const answer = live.answer;
-      if (
-        answer?.via === "relayed" &&
-        answer.relayedBy &&
-        !answer.confirmedAt
-      ) {
-        lock.dropped = {
-          kind: "answer",
-          relayedBy: answer.relayedBy,
-          questionId: answer.messageId,
-          ...(live.decisionId ? { decisionId: live.decisionId } : {}),
-        };
-        // The one re-ask: archives the answer, hands the slot to the person.
-        // No push: they are the one who just said "Not what I said".
-        return stampBlocked(
-          current,
-          live.label,
-          live.blockedReason ?? "decision",
-          answer.question ?? live.why ?? null,
-          now,
-          undefined,
-          live.ask ?? askFromSnapshot(answer.askSnapshot)
-        );
-      }
-      return null;
+      const done = {
+        status: "corrected" as const,
+        dropped: hit.kind,
+        expectedLabel: label,
+        questionId,
+        relayedBy: hit.relayedBy,
+        reopened: true as const,
+      };
+      await oweCorrection(tx, done);
+      return { done, decisionId: hit.decisionId ?? null };
     });
-    const hit = lock.dropped;
-    if (!hit) return { status: "no_relayed_answer" };
-    // The room half of the same stamp.
-    let questionId: string | null = null;
-    if (session.channelId) {
-      if (hit.kind === "pending") {
-        questionId =
-          (await dropPendingRelayStamps(session.channelId, label))[0] ?? null;
-      } else if (
-        hit.questionId &&
-        (await dropRelayedQuestionStamp(hit.questionId, "answer"))
-      ) {
-        questionId = hit.questionId;
-      }
-    }
-    reopenDecisionId = hit.decisionId ?? null;
-    result = {
-      status: "corrected",
-      dropped: hit.kind,
-      expectedLabel: label,
-      questionId,
-      relayedBy: hit.relayedBy,
-      reopened: true,
-    };
+    if (!corrected) return { status: "no_relayed_answer" };
+    reopenDecisionId = corrected.decisionId;
+    result = corrected.done;
   } else if (p.questionId && session.channelId) {
     const found = await findRoomQuestion(session.channelId, p.questionId);
     const answer = found?.meta.answer;
@@ -2955,17 +2993,24 @@ export async function correctRelayedAnswer(p: {
         ? correctRelayedAnswer({ ...p, expectedLabel: found.slotLabel })
         : { status: "no_relayed_answer" };
     }
-    if (!(await dropRelayedQuestionStamp(found.id, "answer"))) {
-      return { status: "no_relayed_answer" };
-    }
-    result = {
-      status: "corrected",
-      dropped: "answer",
-      expectedLabel: null,
-      questionId: found.id,
-      relayedBy: answer.relayedBy,
-      reopened: true,
-    };
+    const relayedBy = answer.relayedBy;
+    const corrected = await db.transaction(async (tx) => {
+      if (!(await dropRelayedQuestionStamp(found.id, "answer", tx))) {
+        return null;
+      }
+      const done = {
+        status: "corrected" as const,
+        dropped: "answer" as const,
+        expectedLabel: null,
+        questionId: found.id,
+        relayedBy,
+        reopened: true as const,
+      };
+      await oweCorrection(tx, done);
+      return done;
+    });
+    if (!corrected) return { status: "no_relayed_answer" };
+    result = corrected;
   }
   if (result.status !== "corrected") return result;
 
@@ -3005,35 +3050,7 @@ export async function correctRelayedAnswer(p: {
     }
   }
 
-  const data = {
-    sessionId: session.id,
-    expectedLabel: result.expectedLabel,
-    questionId: result.questionId,
-    dropped: result.dropped,
-    relayedBy: result.relayedBy,
-    correctedAt: now.toISOString(),
-  };
-  try {
-    await logEvent(p.userId, FOCUS_SESSION_RELAY_CORRECTED_EVENT_TYPE, data, {
-      subjectId: session.id,
-      subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-      source: "api",
-    });
-    await emitSideEffects({
-      subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-      action: FOCUS_SESSION_RELAY_CORRECT_ACTION,
-      subjectId: session.id,
-      userId: p.userId,
-      workspaceId: session.workspaceId ?? undefined,
-      sessionId: session.id,
-      data,
-    });
-  } catch (err) {
-    logger.warn(
-      { err, sessionId: session.id },
-      "relay correction: the history row / reactor hop failed — the correction stands"
-    );
-  }
+  if (correctionOwed) await dispatchOwed(correctionOwed);
   return result;
 }
 
@@ -3063,7 +3080,7 @@ export function describeRelayRefusal(
       return {
         code: "NOT_FOUND",
         message:
-          "No agent question with that `messageId` in this session's room.",
+          "No agent question with that `messageId` (or `Q-<id8>`) in this session's room.",
       };
     case "not_open": {
       // Two shapes answer `not_open`: the relay's own (`answered` when it
@@ -3087,7 +3104,7 @@ export function describeRelayRefusal(
       return {
         code: "FORBIDDEN",
         message:
-          "Only the agent that asked a question may relay its answer (a slot with no room question: an agent on the session).",
+          "Only the agent that asked a question may withdraw it (a slot with no room question: an agent on the session). Any agent may relay the person's answer to it.",
       };
     case "quote_required":
       return {

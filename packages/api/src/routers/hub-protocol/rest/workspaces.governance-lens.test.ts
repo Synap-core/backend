@@ -88,17 +88,20 @@ describe("GET /workspaces/:id/governance — the lens", () => {
   it("an agent key asking about itself reads its own lens", async () => {
     expect(await get(appAs(CALLER_AGENT))).toEqual([
       WS,
-      { agentUserId: CALLER_AGENT },
+      { agentUserId: CALLER_AGENT, userId: USER },
     ]);
   });
 
   it("an agent named in the query wins over the caller", async () => {
     expect(
       await get(appAs(CALLER_AGENT), `?agentUserId=${NAMED_AGENT}`)
-    ).toEqual([WS, { agentUserId: NAMED_AGENT }]);
+    ).toEqual([WS, { agentUserId: NAMED_AGENT, userId: USER }]);
   });
 
   it("a person's key with no agent reads every agent's lens", async () => {
-    expect(await get(appAs())).toEqual([WS, { agentUserId: null }]);
+    expect(await get(appAs())).toEqual([
+      WS,
+      { agentUserId: null, userId: USER },
+    ]);
   });
 });

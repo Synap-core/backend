@@ -5,7 +5,12 @@
  */
 import { describe, expect, it } from "vitest";
 import { PROPOSAL_BATCH_MAX } from "@synap-core/types/proposals";
-import { runSweep, sweepPlan, type SweepRow } from "./proposed-sweep";
+import {
+  runSweep,
+  sweepMarkOf,
+  sweepPlan,
+  type SweepRow,
+} from "./proposed-sweep";
 import { summarizeBatch } from "../../../(admin)/review/_lib/review-rows";
 
 const row = (id: string, over: Partial<SweepRow> = {}): SweepRow => ({
@@ -22,7 +27,22 @@ const row = (id: string, over: Partial<SweepRow> = {}): SweepRow => ({
 });
 
 describe("sweepPlan — what one press takes", () => {
-  it("takes ordinary, undoable writes and lists every other row apart with why", () => {
+  it("takes everything the viewer may decide; only what needs input is apart (decision d3bf0b7b)", () => {
+    const twin = {
+      duplicateCheck: {
+        status: "possible",
+        subject: "entity",
+        candidates: [
+          {
+            ref: "record",
+            id: "ent-ada",
+            kind: "person",
+            title: "Ada Lovelace",
+            why: "same_name",
+          },
+        ],
+      },
+    };
     const plan = sweepPlan(
       [
         row("doc"),
@@ -31,21 +51,61 @@ describe("sweepPlan — what one press takes", () => {
         row("archive", { targetType: "entity", proposalType: "archive" }),
         row("grant", { class: "access" }),
         row("send", { revertable: false }),
+        row("pack", {
+          targetType: "entity",
+          proposalType: "update_pack",
+          revertable: false,
+          data: { data: { schema: 1, batchId: "b-1", items: [] } },
+        }),
+        row("twin", { targetType: "entity", data: twin }),
         row("theirs", { viewerCanReview: false }),
         row("unloaded", { revisionHistory: undefined }),
       ],
       null
     );
-    expect(plan.sweep.map((r) => r.id)).toEqual(["doc"]);
+    expect(plan.sweep.map((r) => r.id).sort()).toEqual(
+      ["archive", "delete", "doc", "grant", "pack", "send", "skill"].sort()
+    );
     expect(plan.apart.map((a) => [a.row.id, a.reason])).toEqual([
-      ["skill", "page_only"],
-      ["delete", "sensitive"],
-      ["archive", "high_risk"],
-      ["grant", "high_risk"],
-      ["send", "irreversible"],
+      ["twin", "needs_input"],
       ["theirs", "undecidable"],
       ["unloaded", "not_loaded"],
     ]);
+  });
+
+  it("marks an irreversible or high-risk row, for the reader only", () => {
+    expect(sweepMarkOf(row("send", { revertable: false }))).toBe(
+      "irreversible"
+    );
+    expect(
+      sweepMarkOf(
+        row("delete", { targetType: "entity", proposalType: "delete" })
+      )
+    ).toBe("high_risk");
+    expect(sweepMarkOf(row("grant", { class: "access" }))).toBe("high_risk");
+    expect(sweepMarkOf(row("doc"))).toBeNull();
+  });
+
+  it("proves a sensitive item up front, in the call that carries it", async () => {
+    const plan = sweepPlan(
+      [
+        row("doc"),
+        row("delete", { targetType: "entity", proposalType: "delete" }),
+      ],
+      null
+    );
+    const sent: Array<{ upFrontIds?: string[] }> = [];
+    await runSweep(plan, async (input) => {
+      sent.push(input);
+      return {
+        results: input.proposalIds.map((proposalId) => ({
+          proposalId,
+          success: true,
+        })),
+      };
+    });
+    expect(plan.upFrontIds).toEqual(["delete"]);
+    expect(sent[0]!.upFrontIds).toEqual(["delete"]);
   });
 
   it("orders structure first and binds each id to the revision the page rendered", () => {

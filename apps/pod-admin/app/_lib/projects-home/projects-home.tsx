@@ -11,8 +11,9 @@
  *   1. the pill          — the pod's search, typed here (`home-pill.tsx`);
  *   2. Projects          — ONE row that scrolls sideways, the projects that
  *                          need the person first; `projects.adminList` (a
- *                          member's twin: `projects.cards`) and ONE
- *                          `signals.countByProject` for the newest 50;
+ *                          member never draws this page: `home/page.tsx`)
+ *                          and ONE `signals.countByProject` for the cards
+ *                          the row draws (`PROJECT_COUNT_WINDOW`);
  *   3. Needs you         — the first requests, Review's own read
  *                          (`signals.list`, lens needs-you) and rows
  *                          (`reviewRows`), each a door into Requests;
@@ -25,9 +26,8 @@
  * section owns its reads and says its own failure with Retry: one failed
  * read never blanks another section, and is never drawn as "none".
  *
- * Pillar health is NOT on the cards yet: it costs one read per project today
- * (`projects.get({ include: ["pillars"] })`), and a row never asks once per
- * card. It joins the cards with a batch read.
+ * Pillar health is on the cards from the list read itself (`rootHealth` of
+ * `projects.adminList`): a row never asks once per card.
  */
 
 import { Button } from "@heroui/react";
@@ -63,8 +63,10 @@ import {
 } from "../../(admin)/projects/_lib/projects-grid-model";
 import {
   reviewRows,
+  rowOpenHref,
   type ProposalFacts,
 } from "../../(admin)/review/_lib/review-rows";
+import { kindIcon, kindLabel } from "../object/kind-icon";
 import { IdentityMark } from "../identity-mark/identity-mark";
 import { identityColor } from "../identity-mark/identity-mark-model";
 import { PROJECTS_HOME_CATALOGS } from "./copy";
@@ -136,17 +138,10 @@ function SectionHead({
 function ProjectsSection() {
   const t = useT(PROJECTS_HOME_CATALOGS);
   const role: NavAudience = useConsoleRole();
-  const isAdmin = role === "admin";
-  // The Projects page's own reads (same input, same freshness: one cache).
-  const adminQuery = trpc.projects.adminList.useQuery(undefined, {
+  // The Projects page's own read (same input, same freshness: one cache).
+  const query = trpc.projects.adminList.useQuery(undefined, {
     staleTime: 30_000,
-    enabled: isAdmin,
   });
-  const memberQuery = trpc.projects.cards.useQuery(undefined, {
-    staleTime: 30_000,
-    enabled: !isAdmin,
-  });
-  const query = isAdmin ? adminQuery : memberQuery;
   const projects = (query.data ?? []) as readonly ProjectCardLike[];
   // ONE count read for the projects the row chooses among, never one per card.
   const ids = rowCandidates(projects).map((p) => p.id);
@@ -382,40 +377,54 @@ function NeedsYouSection() {
           </p>
         ) : (
           <ul className="divide-y divide-foreground/[0.05]">
-            {rows.map((row) => (
-              <li key={row.key}>
-                <Link
-                  href={navHref("review", { focus: row.key })}
-                  prefetch={false}
-                  className="flex min-h-14 items-center gap-3 px-4 py-2.5 transition-colors hover:bg-foreground/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
-                >
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-[13px] font-medium text-foreground">
-                      {row.title}
+            {rows.map((row) => {
+              const Icon = kindIcon(row.nounKind);
+              return (
+                <li key={row.key}>
+                  {/* Review's door (`rowOpenHref`): a request opens on its
+                    object, the change drawn there; its kind is the row's
+                    mark, as in Review (review 0d30741a). */}
+                  <Link
+                    href={rowOpenHref(row)}
+                    prefetch={false}
+                    className="flex min-h-14 items-center gap-3 px-4 py-2.5 transition-colors hover:bg-foreground/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
+                  >
+                    <span
+                      data-row-kind={row.nounKind}
+                      role="img"
+                      aria-label={kindLabel(row.nounKind)}
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-content3 text-foreground/70"
+                    >
+                      <Icon aria-hidden className="h-3.5 w-3.5" />
                     </span>
-                    {(row.where || row.who) && (
-                      <span className="truncate text-[12px] text-foreground/65">
-                        {row.where && row.who
-                          ? t("needs.where", {
-                              where: row.where,
-                              who: row.who,
-                            })
-                          : (row.where ?? row.who)}
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate text-[13px] font-medium text-foreground">
+                        {row.title}
+                      </span>
+                      {(row.where || row.who) && (
+                        <span className="truncate text-[12px] text-foreground/65">
+                          {row.where && row.who
+                            ? t("needs.where", {
+                                where: row.where,
+                                who: row.who,
+                              })
+                            : (row.where ?? row.who)}
+                        </span>
+                      )}
+                    </span>
+                    {row.occurredAt && (
+                      <span className="shrink-0 text-[12px] tabular-nums text-foreground/65">
+                        {formatRelative(row.occurredAt, Date.now(), { locale })}
                       </span>
                     )}
-                  </span>
-                  {row.occurredAt && (
-                    <span className="shrink-0 text-[12px] tabular-nums text-foreground/65">
-                      {formatRelative(row.occurredAt, Date.now(), { locale })}
-                    </span>
-                  )}
-                  <ChevronRight
-                    className="h-3.5 w-3.5 shrink-0 text-foreground/45"
-                    aria-hidden
-                  />
-                </Link>
-              </li>
-            ))}
+                    <ChevronRight
+                      className="h-3.5 w-3.5 shrink-0 text-foreground/45"
+                      aria-hidden
+                    />
+                  </Link>
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>

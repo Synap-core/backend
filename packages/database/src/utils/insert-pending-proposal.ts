@@ -56,6 +56,29 @@ export function storedSessionSource(data: unknown): "derived" | undefined {
     : undefined;
 }
 
+/** The `proposals.data` key saying the write files into no project unless named. */
+const PROJECT_PLACEMENT_MARKER_KEY = "projectPlacement";
+
+/**
+ * The `data` marker a proposal carries when it files into a project ONLY when
+ * its caller named one (`ResolveProjectPlacementInput.explicitOnly`): an
+ * import graph. Spread it into the proposal's data; every door that resolves
+ * the proposal's project (the insert, the approval, the materializer) reads
+ * it back with `proposalProjectExplicitOnly`.
+ */
+export const PROJECT_PLACEMENT_EXPLICIT_ONLY = {
+  [PROJECT_PLACEMENT_MARKER_KEY]: "explicit",
+} as const;
+
+/** True when the proposal's data says it files into no project unless named. */
+export function proposalProjectExplicitOnly(data: unknown): boolean {
+  return (
+    (data as Record<string, unknown> | null | undefined)?.[
+      PROJECT_PLACEMENT_MARKER_KEY
+    ] === "explicit"
+  );
+}
+
 /**
  * The canonical PENDING-proposal row INSERT.
  *
@@ -617,11 +640,14 @@ export async function deriveProposalProjectId(
     focusProjectId?: string | null;
     /** Forwarded to the ladder — see `SessionSource`. */
     sessionSource?: SessionSource;
+    /** Forwarded to the ladder — see `ResolveProjectPlacementInput.explicitOnly`. */
+    explicitOnly?: boolean;
   },
   executor: typeof db | DbTx = db
 ): Promise<string | null> {
   const placement = await resolveProjectPlacement(executor, {
     explicitProjectId: input.projectId,
+    ...(input.explicitOnly ? { explicitOnly: true } : {}),
     sessionId: input.sessionId,
     sessionSource: input.sessionSource,
     // Vocabulary bridge: a proposal's `threadId` IS the ladder's `channelId`.
@@ -914,6 +940,7 @@ async function insertPendingProposalRow(
       sessionSource: input.sessionSource,
       threadId: input.threadId,
       focusProjectId: input.focusProjectId,
+      explicitOnly: proposalProjectExplicitOnly(input.data),
     },
     executor
   );

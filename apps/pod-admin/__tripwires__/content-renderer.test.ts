@@ -340,9 +340,15 @@ describe("content is drawn, never injected", () => {
         // The icon picker on a space's or project's header mark: the
         // bundle's `icon-picker` cell, placed directly.
         join("app", "_lib", "identity-mark", "editable-identity-mark.tsx"),
+        // Pod health's Work and Reactions: the bundle's `health-section`
+        // cell, placed by the page with no anchor (pod health W3).
+        join("app", "(admin)", "health", "_lib", "health-sections.tsx"),
         // The pod's maps on /data, /engine and /kinds: the bundle's map
         // cells, placed directly (`graph-cell.test.tsx`).
         join("app", "_lib", "graph-cell", "graph-cell.tsx"),
+        // A conversation's room: the bundle's `room` cell, placed by
+        // `CellByKey` (frame contract 34: `channel-room.test.ts`).
+        join("app", "open", "_views", "channel-room.tsx"),
         join(
           "app",
           "(admin)",
@@ -367,8 +373,16 @@ describe("content is drawn, never injected", () => {
         // A scope's Home bound to a page: its page runs as a record's
         // attached page does (`DocumentContentSection`; `scope-home.test.tsx`).
         join("app", "_lib", "scope-home", "scope-home.tsx"),
+        // A document's Look picker: the selected look's preview, ONE frame
+        // while the picker is open (`look-picker.test.tsx`).
+        join("app", "_lib", "look-picker", "look-picker.tsx"),
         join("app", "open", "_views", "document-view.tsx"),
         join("app", "open", "_views", "entity-body.tsx"),
+        // A record drawn by a cell that IS its page (frame contract 37,
+        // founder 16 Dec 2026): the page slot's cell, placed by `frame.page`
+        // through `CellByKey`, ONE frame per page, only when that cell
+        // declares `presentation: page` (`entity-view-page.test.tsx`).
+        join("app", "open", "_views", "entity-view.tsx"),
         join("app", "proposal", "[id]", "LiveObject.tsx"),
         join("app", "proposal", "[id]", "ProposedObject.tsx"),
         join("app", "proposal", "[id]", "ToolRunArguments.tsx"),
@@ -455,6 +469,16 @@ describe("content is drawn, never injected", () => {
         join("app", "open", "_views", "view-view.tsx"),
         join("app", "open", "_views", "entity-body.tsx"),
         join("app", "open", "_views", "document-view.tsx"),
+        // A conversation's room (frame contract 34): one `room` cell per
+        // conversation page or beside panel, with today's transcript as its
+        // fallback (`channel-room.test.ts`, `channel-view.test.tsx`).
+        join("app", "open", "_views", "channel-room.tsx"),
+        // A record drawn by a cell that IS its page (frame contract 37,
+        // founder 16 Dec 2026): its page slot's cell placed by `frame.page`,
+        // one frame per page, only for a cell that declares `presentation:
+        // page`; any other cell stays in `entity-body.tsx`
+        // (`entity-view-page.test.tsx`).
+        join("app", "open", "_views", "entity-view.tsx"),
         join("app", "(admin)", "home", "_lib", "member-cards.tsx"),
         // The icon picker cell on the header mark of a space or project.
         join("app", "_lib", "identity-mark", "editable-identity-mark.tsx"),
@@ -465,6 +489,9 @@ describe("content is drawn, never injected", () => {
         // A scope's Home: its bound cell (one frame per page, anchored to the
         // space or the project) or its bound view (`scope-home.test.tsx`).
         join("app", "_lib", "scope-home", "scope-home.tsx"),
+        // A document's Look picker: the selected look drawing the document,
+        // one frame while the picker is open (`look-picker.test.tsx`).
+        join("app", "_lib", "look-picker", "look-picker.tsx"),
         // An engine object's page body (wave eb60e1fd): a bound cell, else
         // the bundle's `defaults.<kind>`, else the page's own body, one
         // frame per page (`engine-home-renderer.test.ts`).
@@ -475,6 +502,9 @@ describe("content is drawn, never injected", () => {
         // Storage's disk forecast: the bundle's `forecast` cell, placed by
         // the page (`storage-view.test.tsx`).
         join("app", "(admin)", "disk", "_lib", "storage-view.tsx"),
+        // Pod health's Work and Reactions: the bundle's `health-section`
+        // cell, one frame per page (`health-sections.test.tsx`).
+        join("app", "(admin)", "health", "_lib", "health-sections.tsx"),
         // The pod's maps: the bundle's `data-map`, `engine-map`,
         // `kinds-map` and `entity-graph` cells, one frame per page (/data,
         // /engine, /kinds in its map view, /entities): `graph-cell.test.tsx`.
@@ -485,6 +515,10 @@ describe("content is drawn, never injected", () => {
         // an approved one landed, drawn as its page draws it:
         // `proposed-document.test.tsx`, `rendered-object.test.tsx`.
         join("app", "proposal", "[id]", "ProposedDocumentRendered.tsx"),
+        // A pending change of a whiteboard, drawn on the board by its own
+        // cell with the change as the proposed state (frame contract v9),
+        // the same way: `view-view-change.test.tsx`, `proposed-board.test.ts`.
+        join("app", "proposal", "[id]", "ProposedBoardRendered.tsx"),
         join("app", "proposal", "[id]", "LiveObject.tsx"),
         // Display's open look, its "Real data" view only: the kind's latest
         // record drawn as its card and its detail, mounted only when the
@@ -571,10 +605,17 @@ describe("content is drawn, never injected", () => {
         join("app", "(admin)", "projects", "[id]", "page.tsx"),
         // Storage's page mounts the forecast section (`ForecastSection`).
         join("app", "(admin)", "disk", "page.tsx"),
+        // Pod health's page mounts its sections (`HealthSections`): one
+        // frame per page.
+        join("app", "(admin)", "health", "page.tsx"),
         join("app", "(admin)", "workspaces", "[id]", "page.tsx"),
         join("app", "open", "[type]", "[id]", "OpenSurface.tsx"),
         join("app", "open", "_views", "attached-surface-view.tsx"),
-        join("app", "open", "_views", "entity-view.tsx"),
+        // A conversation's page and beside panel draw its room
+        // (`ChannelRoom`, frame contract 34: `channel-view.test.tsx`).
+        join("app", "open", "_views", "channel-view.tsx"),
+        // (`entity-view.tsx` is a first-order site now: it places the page
+        // cell itself, frame contract 37.)
         join("app", "open", "_views", "map-view.tsx"),
         // A project's hosted page (lane G2): its Home (`ScopeHome`) and its
         // map tab (`SpaceMap`), one frame each, only the open tab mounted

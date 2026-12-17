@@ -107,6 +107,16 @@ export interface EventDefinition {
    */
   reachesMatcher?: false;
   /**
+   * `true` = an outbound webhook receives it ONLY when its subscription
+   * LISTS the type: a catch-all subscription (an empty `eventTypes`, legacy
+   * rows only) never does (`WEBHOOK_OPT_IN_ONLY_TYPES`, the match rule in
+   * `jobs/workers/webhook-worker.ts`). For a type that carries what a person
+   * was asked or said, or a Wait's internals (plan decision W7): sending it
+   * to an outside URL takes someone opting in to that type. Absent = a
+   * catch-all receives it.
+   */
+  webhookOptIn?: true;
+  /**
    * Reserved for event-keyed Waits (Waits plan): the type is a `fact` that
    * reaches the `fan-out`, so a Wait MAY key on it once the event-keyed form
    * exists. Today a Wait keys on a status move, a dev fact, an answer or a
@@ -437,6 +447,32 @@ const EmittedEventTypes = {
     reach: "fan-out",
     waitable: true,
   },
+  // A LINK's state moved (links plan L3, the seventh subject): the link door
+  // owes this when it releases or voids a link of a type reactions use
+  // (`blocked_by`, `replaces`, `assigned_to`, `serves`). Subject: the row.
+  LINK_TRANSITIONED: {
+    type: "link.transition.completed",
+    label: "Link released or voided",
+    domain: "Links",
+    description:
+      "Fires when a dependency, a replacement, an assignment or a goal link stops holding (released, or voided as a mistake).",
+    filterKeys: [
+      "from",
+      "to",
+      "fromCategory",
+      "category",
+      "actorKind",
+      "linkType",
+      "fromType",
+      "toType",
+    ],
+    subject: { type: "link", id: "the `links` row (the edge)" },
+    payload: P.LinkTransitionPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
 
   // ── Proposal governance ──────────────────────────────────────────────────
   PROPOSAL_CREATED: {
@@ -533,16 +569,19 @@ const EmittedEventTypes = {
     waitable: true,
   },
 
-  // ── Links (the dependency door) ──────────────────────────────────────────
-  // Emitted by THE dependency door (`services/links/dependency-links.ts`) for
-  // `blocked_by` (X waits on Y, any unit-of-work kinds) and `replaces` edges.
-  // data: { linkType, fromType, fromId, toType, toId }.
+  // ── Links (THE link write door) ──────────────────────────────────────────
+  // Owed by THE link write door (`api/services/links/links-service.ts`, plan
+  // "Links keep their history" L2) in the write's transaction, for every link
+  // type it writes (`blocked_by`, `replaces`, `serves`, `uses`, `advances`,
+  // `attaches`, `produced`, …: filter on `linkType`).
+  // data: { linkType, fromType, fromId, toType, toId } (+ `reason` on a
+  // release, a void or a delete).
   LINK_CREATED: {
     type: "link.create.completed",
-    label: "Dependency declared",
+    label: "Link added",
     domain: "Links",
     description:
-      "A unit of work was marked as blocked by (or replacing) another.",
+      "Two things were linked: a unit of work blocked by (or replacing) another, a goal served, a space used, a surface attached.",
     filterKeys: ["linkType", "fromType", "toType"],
     subject: { type: "link", id: "the `links` row (the edge)" },
     payload: P.LinkPayload,
@@ -553,12 +592,41 @@ const EmittedEventTypes = {
   },
   LINK_DELETED: {
     type: "link.delete.completed",
-    label: "Dependency removed",
+    label: "Link removed",
     domain: "Links",
-    description: "A blocked-by (or replaces) edge was removed.",
+    description:
+      "A link was deleted, with its reason (a mistake, an undo, a revert, a merge, an uninstall).",
     filterKeys: ["linkType", "fromType", "toType"],
     subject: { type: "link", id: "the `links` row (the edge)" },
     payload: P.LinkPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  LINK_RELEASED: {
+    type: "link.release.completed",
+    label: "Link released",
+    domain: "Links",
+    description:
+      "A link held and was let go (a dependency dropped, an assignment ended); the link is kept with who, when and why.",
+    filterKeys: ["linkType", "fromType", "toType"],
+    subject: { type: "link", id: "the `links` row (the edge)" },
+    payload: P.LinkEndedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  LINK_VOIDED: {
+    type: "link.void.completed",
+    label: "Link voided",
+    domain: "Links",
+    description:
+      "A link was made by mistake: kept on record, counted by no reader.",
+    filterKeys: ["linkType", "fromType", "toType"],
+    subject: { type: "link", id: "the `links` row (the edge)" },
+    payload: P.LinkEndedPayload,
     source: "pod",
     class: "fact",
     reach: "fan-out",
@@ -685,6 +753,9 @@ const EmittedEventTypes = {
     source: "pod",
     class: "fact",
     reach: "fan-out",
+    // What someone wrote in a channel: listed subscriptions only (decision
+    // 712468b1: a catch-all no longer receives it, deliberately).
+    webhookOptIn: true,
     waitable: true,
   },
 
@@ -723,6 +794,9 @@ const EmittedEventTypes = {
     source: "connector:*",
     class: "fact",
     reach: "fan-out",
+    // What someone outside wrote to the person: listed subscriptions only
+    // (decision 712468b1).
+    webhookOptIn: true,
     waitable: true,
   },
   // REMOVED 2026-09-08 — `external_channel.created.completed` had ZERO
@@ -907,7 +981,57 @@ const EmittedEventTypes = {
     source: "pod",
     class: "fact",
     reach: "fan-out",
+    // The person's answer and words: listed subscriptions only (decision
+    // 1539f6d5: a catch-all no longer receives it, deliberately).
+    webhookOptIn: true,
     waitable: true,
+  },
+  // Owed FULL since E-wave W-a (it was logged only before).
+  FOCUS_SESSION_SLOT_ASKED: {
+    type: "focus_session.slot_asked.completed",
+    label: "Question asked",
+    domain: "Focus sessions",
+    description:
+      "An agent asked the person something about one of a session's slots.",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.SlotAskedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    // The person's question and words: listed subscriptions only.
+    webhookOptIn: true,
+    waitable: false,
+  },
+  // Owed FULL since E-wave W-a (it was logged only before).
+  FOCUS_SESSION_QUESTION_WITHDRAWN: {
+    type: "focus_session.question_withdrawn.completed",
+    label: "Question withdrawn",
+    domain: "Focus sessions",
+    description: "An agent withdrew a question it had asked the person.",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.QuestionWithdrawnPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    // The person's question and words: listed subscriptions only.
+    webhookOptIn: true,
+    waitable: false,
+  },
+  // Owed FULL since E-wave W-a (it was logged only before).
+  FOCUS_SESSION_SLOT_HANDED_BACK: {
+    type: "focus_session.slot_handed_back.completed",
+    label: "Handed back",
+    domain: "Focus sessions",
+    description:
+      'The person said "Not mine" about a slot an agent handed them.',
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.SlotHandedBackPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    // The person's question and words: listed subscriptions only.
+    webhookOptIn: true,
+    waitable: false,
   },
   FOCUS_SESSION_SLOT_ATTESTED: {
     type: "focus_session.slot_attested.completed",
@@ -933,6 +1057,9 @@ const EmittedEventTypes = {
     source: "pod",
     class: "fact",
     reach: "fan-out",
+    // The person's answer and words: listed subscriptions only (decision
+    // 1539f6d5: a catch-all no longer receives it, deliberately).
+    webhookOptIn: true,
     waitable: true,
   },
   FOCUS_SESSION_TRIAGE_ACCEPTED: {
@@ -1079,6 +1206,10 @@ const EmittedEventTypes = {
     reach: "fan-out",
     // Never reaches the matcher: `routers/channels/messaging.ts` emits it with no workspace.
     reachesMatcher: false,
+    // Listed subscriptions only, like the message itself (decision 712468b1,
+    // extended by default: the family stays uniform, so `channel_message.*`
+    // names an opt-in-only family). The payload carries no text.
+    webhookOptIn: true,
     waitable: false,
   },
   CHANNEL_MESSAGE_DELETED: {
@@ -1093,6 +1224,10 @@ const EmittedEventTypes = {
     reach: "fan-out",
     // Never reaches the matcher: `routers/channels/messaging.ts` emits it with no workspace.
     reachesMatcher: false,
+    // Listed subscriptions only, like the message itself (decision 712468b1,
+    // extended by default: the family stays uniform, so `channel_message.*`
+    // names an opt-in-only family). The payload carries no text.
+    webhookOptIn: true,
     waitable: false,
   },
   EXTERNAL_WEBHOOK_RECEIVED: {
@@ -1126,6 +1261,9 @@ const EmittedEventTypes = {
     source: "connector:*",
     class: "fact",
     reach: "fan-out",
+    // What the person wrote to someone outside: listed subscriptions only
+    // (decision 712468b1).
+    webhookOptIn: true,
     waitable: true,
   },
   // A device's push registration (`notifications/push-devices.ts`).
@@ -1509,6 +1647,58 @@ void catalogHalvesDisjoint;
 
 export type OperationalEventType =
   (typeof OperationalEventTypes)[keyof typeof OperationalEventTypes]["type"];
+
+/**
+ * The chat producer's types a webhook receives only by LISTING them. They
+ * are not catalog facts: `@synap/api`'s `emitChatEvent` sends them to
+ * webhooks as `chat.v1` (`utils/chat-realtime-broadcast.ts`). `chat:message`
+ * is a message someone wrote in a channel (decision 712468b1).
+ */
+export const CHAT_WEBHOOK_OPT_IN_TYPES = ["chat:message"] as const;
+
+/**
+ * The types a webhook receives only by LISTING them (`webhookOptIn`): never
+ * through a catch-all subscription. Derived from the catalog, plus the chat
+ * producer's {@link CHAT_WEBHOOK_OPT_IN_TYPES}.
+ */
+export const WEBHOOK_OPT_IN_ONLY_TYPES: ReadonlySet<string> = new Set([
+  ...Object.values(OperationalEventTypes as Record<string, EventDefinition>)
+    .filter((e) => e.webhookOptIn === true)
+    .map((e) => e.type),
+  ...CHAT_WEBHOOK_OPT_IN_TYPES,
+]);
+
+/** The catalogued types an automation can match (`reach: "fan-out"`). */
+const FAN_OUT_TYPES: readonly string[] = Object.values(
+  OperationalEventTypes as Record<string, EventDefinition>
+)
+  .filter((e) => e.reach === "fan-out")
+  .map((e) => e.type);
+
+/**
+ * Does an automation trigger `pattern` that is NOT the type itself reach an
+ * opt-in-only type (follow-up F1 of decision 712468b1)? Only when the
+ * pattern names an opt-in-only family: every fan-out type it covers is
+ * opt-in (`channel_message.*`, `external_message.*`, the `message.received`
+ * alias). A wider pattern (`focus_session.*`, `*`) never does: whoever
+ * wrote it asked for moves, not for what a person wrote or was asked. A
+ * trigger that names the type exactly always matches (the caller checks that
+ * first). `covers` is the caller's own pattern match (the matcher's
+ * `matchPattern` without this rule), so the two can never disagree on what a
+ * pattern covers.
+ */
+export function patternReachesOptInTypes(
+  pattern: string,
+  covers: (eventType: string, pattern: string) => boolean
+): boolean {
+  let any = false;
+  for (const type of FAN_OUT_TYPES) {
+    if (!covers(type, pattern)) continue;
+    if (!WEBHOOK_OPT_IN_ONLY_TYPES.has(type)) return false;
+    any = true;
+  }
+  return any;
+}
 
 /**
  * Convenience: get the type string from a catalog key.

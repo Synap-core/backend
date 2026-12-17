@@ -27,28 +27,41 @@ export const en = {
   "auto.switch": "Install updates automatically",
   "auto.on": "New releases on your channel are installed as they come.",
   "auto.off": "Nothing is installed until you update by hand.",
-  "auto.host.mark.ok": "Scheduled",
-  "auto.host.mark.attention": "Not running",
+  "auto.intentOn": "Automatic updates are switched on here.",
+  "auto.intentOff": "Automatic updates are switched off here.",
+  "auto.host.mark.scheduled": "Scheduled",
+  "auto.host.mark.notRunning": "Not running",
   "auto.host.mark.waiting": "Waiting",
-  "auto.host.mark.unknown": "Not reported",
+  "auto.host.mark.notScheduled": "Not scheduled",
+  "auto.host.mark.serverDecides": "Set on the server",
+  "auto.host.mark.notReportedYet": "Not reported yet",
+  "auto.host.mark.unreadable": "Unreadable",
   "auto.host.on":
-    "This server updates nightly {window} (server time), channel {channel}.",
+    "This server updates nightly {window} (server time) on the {channel} channel.",
+  "auto.host.onNoWindow":
+    "This server updates nightly on the {channel} channel.",
   "auto.host.overrideOn":
-    "This server’s own policy file decides: it updates nightly {window} (server time), channel {channel}.",
+    "This server’s own settings decide, not this switch: it updates nightly {window} (server time) on the {channel} channel. To change that, edit the policy on the server.",
+  "auto.host.overrideOnNoWindow":
+    "This server’s own settings decide, not this switch: it updates nightly on the {channel} channel. To change that, edit the policy on the server.",
   "auto.host.overrideOff":
-    "This server’s own policy file decides: no automatic updates.",
+    "This server’s own settings turn automatic updates off, and this switch can’t change that. To change it, edit the policy on the server.",
   "auto.host.timerOff":
-    "The setting is on but this server’s update timer is off: run sudo synap units install on the server.",
+    "Your setting is on, but this server’s update timer is off, so nothing installs by itself. Run this on the server:",
   "auto.host.timerInactive":
-    "The setting is on but this server’s update timer isn’t active. Update by hand below.",
+    "Your setting is on, but this server’s update timer can’t run here (it is masked, or systemd isn’t available), and installing it again wouldn’t help.",
   "auto.host.hostOff":
-    "This server isn’t set to update by itself, whatever this setting says. Update by hand below.",
+    "This server isn’t set to update by itself yet, so nothing installs until you update it by hand.",
   "auto.host.pending":
-    "Not applied yet: this server hasn’t picked up the setting. It checks every few minutes.",
-  "auto.host.absent": "This server hasn’t reported its update status yet.",
-  "auto.host.unreadable": "This server’s update status couldn’t be read.",
+    "Not applied yet: this server hasn’t picked up this setting. It checks regularly.",
+  "auto.host.pendingStuck": "If this stays, check the server.",
+  "auto.host.absent":
+    "This server hasn’t reported its update status yet. This is normal just after an update; check again in a few minutes.",
+  "auto.host.unreadable":
+    "This server’s update status couldn’t be read. Tell the person who runs the server.",
   "auto.host.unknown":
-    "This pod’s version doesn’t report its server’s update timer yet.",
+    "This pod is too old to show its server’s update schedule. Update it once by hand to see it here.",
+  "auto.door.updateNow": "Update by hand",
   "auto.channel": "Channel",
   "auto.adminOnly": "Only a pod admin can change these.",
   "auto.save.failed": "Couldn’t save",
@@ -90,30 +103,41 @@ export const fr: Catalog<typeof en> = {
     "Les nouvelles versions de votre canal sont installées dès qu’elles sortent.",
   "auto.off":
     "Rien n’est installé tant que vous ne mettez pas à jour vous-même.",
-  "auto.host.mark.ok": "Planifiée",
-  "auto.host.mark.attention": "À l’arrêt",
+  "auto.intentOn": "Les mises à jour automatiques sont activées ici.",
+  "auto.intentOff": "Les mises à jour automatiques sont désactivées ici.",
+  "auto.host.mark.scheduled": "Planifiée",
+  "auto.host.mark.notRunning": "À l’arrêt",
   "auto.host.mark.waiting": "En attente",
-  "auto.host.mark.unknown": "Non communiqué",
+  "auto.host.mark.notScheduled": "Non planifiée",
+  "auto.host.mark.serverDecides": "Défini sur le serveur",
+  "auto.host.mark.notReportedYet": "Pas encore communiqué",
+  "auto.host.mark.unreadable": "Illisible",
   "auto.host.on":
-    "Ce serveur se met à jour chaque nuit {window} (heure du serveur), canal {channel}.",
+    "Ce serveur se met à jour chaque nuit {window} (heure du serveur), sur le canal {channel}.",
+  "auto.host.onNoWindow":
+    "Ce serveur se met à jour chaque nuit, sur le canal {channel}.",
   "auto.host.overrideOn":
-    "Le fichier de politique propre à ce serveur décide : il se met à jour chaque nuit {window} (heure du serveur), canal {channel}.",
+    "Les réglages propres à ce serveur priment sur ce bouton : il se met à jour chaque nuit {window} (heure du serveur), sur le canal {channel}. Pour changer cela, modifiez la politique sur le serveur.",
+  "auto.host.overrideOnNoWindow":
+    "Les réglages propres à ce serveur priment sur ce bouton : il se met à jour chaque nuit, sur le canal {channel}. Pour changer cela, modifiez la politique sur le serveur.",
   "auto.host.overrideOff":
-    "Le fichier de politique propre à ce serveur décide : pas de mise à jour automatique.",
+    "Les réglages propres à ce serveur désactivent les mises à jour automatiques, et ce bouton n’y change rien. Pour changer cela, modifiez la politique sur le serveur.",
   "auto.host.timerOff":
-    "Le réglage est activé mais le minuteur de mise à jour de ce serveur est désactivé : lancez sudo synap units install sur le serveur.",
+    "Votre réglage est activé, mais le minuteur de mise à jour de ce serveur est désactivé : rien ne s’installera seul. À lancer sur le serveur :",
   "auto.host.timerInactive":
-    "Le réglage est activé mais le minuteur de mise à jour de ce serveur n’est pas actif. Mettez à jour à la main ci-dessous.",
+    "Votre réglage est activé, mais le minuteur de mise à jour de ce serveur ne peut pas fonctionner ici (il est masqué, ou systemd n’est pas disponible), et le réinstaller n’y changerait rien.",
   "auto.host.hostOff":
-    "Ce serveur n’est pas configuré pour se mettre à jour seul, quel que soit ce réglage. Mettez à jour à la main ci-dessous.",
+    "Ce serveur n’est pas encore configuré pour se mettre à jour seul : rien ne s’installe tant que vous ne le mettez pas à jour vous-même.",
   "auto.host.pending":
-    "Pas encore appliqué : ce serveur n’a pas encore pris le réglage en compte. Il vérifie régulièrement.",
+    "Pas encore appliqué : ce serveur n’a pas encore relevé ce réglage. Il vérifie régulièrement.",
+  "auto.host.pendingStuck": "Si cela dure, vérifiez le serveur.",
   "auto.host.absent":
-    "Ce serveur n’a pas encore communiqué son état de mise à jour.",
+    "Ce serveur n’a pas encore communiqué son état de mise à jour. C’est normal juste après une mise à jour ; revenez dans quelques minutes.",
   "auto.host.unreadable":
-    "Impossible de lire l’état de mise à jour de ce serveur.",
+    "Impossible de lire l’état de mise à jour de ce serveur. Prévenez la personne qui l’administre.",
   "auto.host.unknown":
-    "Cette version du pod ne communique pas encore l’état du minuteur de son serveur.",
+    "Ce pod est trop ancien pour afficher le calendrier de mise à jour de son serveur. Mettez-le à jour une fois vous-même pour le voir ici.",
+  "auto.door.updateNow": "Mettre à jour vous-même",
   "auto.channel": "Canal",
   "auto.adminOnly": "Seul un administrateur du pod peut les modifier.",
   "auto.save.failed": "Enregistrement impossible",
@@ -123,7 +147,7 @@ export const fr: Catalog<typeof en> = {
   "now.title": "Mettre à jour maintenant",
   "now.hint": "À lancer sur la machine qui héberge votre pod",
   "now.body":
-    "Cette console ne peut pas lancer de commandes sur la machine hôte : la mise à jour à la main se fait dans un terminal sur celle-ci.",
+    "Cette console ne peut pas lancer de commandes sur la machine hôte : mettre à jour vous-même se fait dans un terminal sur celle-ci.",
 
   "renderers.title": "Affichages",
   "renderers.door":

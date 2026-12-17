@@ -88,8 +88,12 @@ export const SYNAP_WIDGET_SDK = `
     navigate: function(target) { post({ type: 'synap:navigate', target: target }); },
     /** Show a toast notification in the host app. */
     toast: function(msg, level) { post({ type: 'synap:toast', message: msg, level: level || 'info' }); },
-    /** Report an error (renders error state in host). */
-    error: function(msg) { post({ type: 'synap:error', message: msg }); },
+    /** Report an error (renders error state in host); \`reason\` types it (\`needs-subject\`). */
+    error: function(msg, reason) {
+      var m = { type: 'synap:error', message: msg };
+      if (typeof reason === 'string') m.reason = reason;
+      post(m);
+    },
   };
   window.synap = api;
   /** @deprecated the old name of window.synap (same object). */
@@ -98,6 +102,13 @@ export const SYNAP_WIDGET_SDK = `
   // v2: promise-based data API
   var _pending = {};
   var _pendingId = 0;
+  // A refusal as an Error: its words, and the code the host typed it with
+  // (frame contract 36) as \`code\` and \`data.code\`; none from an older host.
+  function _bridgeError(m) {
+    var err = new Error(m.error);
+    if (typeof m.code === 'string') { err.code = m.code; err.data = { code: m.code }; }
+    return err;
+  }
 
   window.addEventListener('message', function(e) {
     if (!e.data || typeof e.data.type !== 'string') return;
@@ -105,7 +116,7 @@ export const SYNAP_WIDGET_SDK = `
       var p = _pending[e.data.id];
       if (!p) return;
       delete _pending[e.data.id];
-      if (e.data.error) { p.reject(new Error(e.data.error)); }
+      if (e.data.error) { p.reject(_bridgeError(e.data)); }
       else { p.resolve(e.data.type === 'synap:mutate:result' ? { status: e.data.status, data: e.data.data, proposalId: e.data.proposalId } : e.data.data); }
     }
   });
@@ -201,6 +212,12 @@ export const SYNAP_VIEW_SDK: string = `
     var _pending = {};
     var _pendingId = 0;
     var _bridgeSubs = [];
+    // A refusal as an Error, with the host's code (frame contract 36).
+    var _bridgeError = function(m) {
+      var err = new Error(m.error);
+      if (typeof m.code === 'string') { err.code = m.code; err.data = { code: m.code }; }
+      return err;
+    };
 
     var post = function(msg) { window.parent.postMessage(msg, '*'); };
 
@@ -229,7 +246,9 @@ export const SYNAP_VIEW_SDK: string = `
           // 3 Dec 2026: "This renderer was opened without anything to show").
           // Contract v9's 'proposed' (the object as a pending request would
           // leave it) too: a host sends it only to a cell that declared it.
-          var V3_FIELDS = ['locale', 'anchor', 'projectId', 'goalId', 'filters', 'brand', 'proposed'];
+          // Contract 37's 'placement' and 'hostInset' (page-cell.ts): sent
+          // only to a cell that IS the object's page (presentation: page).
+          var V3_FIELDS = ['locale', 'anchor', 'projectId', 'goalId', 'filters', 'brand', 'proposed', 'placement', 'hostInset'];
           for (var i = 0; i < V3_FIELDS.length; i++) {
             if (Object.prototype.hasOwnProperty.call(ctx, V3_FIELDS[i])) context[V3_FIELDS[i]] = ctx[V3_FIELDS[i]];
           }
@@ -247,7 +266,7 @@ export const SYNAP_VIEW_SDK: string = `
           if (!entry) break;
           delete _pending[msg.id];
           clearTimeout(entry.timer);
-          if (msg.error) { entry.reject(new Error(msg.error)); }
+          if (msg.error) { entry.reject(_bridgeError(msg)); }
           else { entry.resolve(msg.data); }
           break;
         }
@@ -256,7 +275,7 @@ export const SYNAP_VIEW_SDK: string = `
           if (!entry2) break;
           delete _pending[msg.id];
           clearTimeout(entry2.timer);
-          if (msg.error) { entry2.reject(new Error(msg.error)); }
+          if (msg.error) { entry2.reject(_bridgeError(msg)); }
           else { entry2.resolve({ status: msg.status, data: msg.data, proposalId: msg.proposalId }); }
           break;
         }
@@ -332,7 +351,13 @@ export const SYNAP_VIEW_SDK: string = `
       },
       navigate: function(target) { post({ type: 'synap:navigate', target: target }); },
       toast: function(message, level) { post({ type: 'synap:toast', message: message, level: level || 'info' }); },
-      error: function(message) { post({ type: 'synap:error', message: message }); },
+      // The reason rides along (\`needs-subject\`: a cell opened on nothing
+      // asks for input, nothing failed); without it the host drew a failure.
+      error: function(message, reason) {
+        var m = { type: 'synap:error', message: message };
+        if (typeof reason === 'string') m.reason = reason;
+        post(m);
+      },
       resize: function(height) { post({ type: 'synap:resize', height: height }); },
       updateContext: function(meta) { post({ type: 'synap:context-update', meta: meta }); },
       openPanel: function(panelType, resourceId) {
@@ -414,7 +439,7 @@ export const SYNAP_VIEW_SDK: string = `
       toast: function(message, level) { bridge.toast(message, level); },
       updateContext: function(meta) { bridge.updateContext(meta); },
       subscribe: function(event, handler) { return bridge.subscribe(event, handler); },
-      error: function(message) { bridge.error(message); },
+      error: function(message, reason) { bridge.error(message, reason); },
       resize: function(height) { bridge.resize(height); },
       bridge: bridge,
       destroy: function() { if (bridge.destroy) bridge.destroy(); },

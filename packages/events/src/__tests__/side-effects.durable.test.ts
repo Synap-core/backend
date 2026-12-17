@@ -69,3 +69,119 @@ describe("the trigger hop marks a durable event", () => {
     expect("durable" in triggerJob()).toBe(false);
   });
 });
+
+describe("a durable fact's jobs are keyed on the fact (redelivery-safe)", () => {
+  const options = (queue: string): Record<string, unknown> => {
+    const call = send.mock.calls.find((c) => c[0] === queue);
+    expect(call, `no ${queue} job sent`).toBeDefined();
+    return (call![2] ?? {}) as Record<string, unknown>;
+  };
+  const stageToPost = {
+    ...BASE,
+    action: "stage_changed",
+    data: { sessionId: BASE.subjectId, toStage: "post" },
+  };
+
+  it("every job of a durable fan-out carries the fact's job id; a second delivery derives the SAME ids", async () => {
+    const { factJobId } = await import("../side-effects.js");
+    await emitSideEffects({ ...stageToPost, eventId: FACT, durable: true });
+    const first = {
+      match: options("automation-trigger-match").id,
+      recap: options("session-recap").id,
+    };
+    expect(first).toEqual({
+      match: factJobId(
+        FACT,
+        "automation-trigger-match",
+        "automation-trigger-match",
+        0
+      ),
+      recap: factJobId(FACT, "session-recap-trigger", "session-recap", 0),
+    });
+    send.mockClear();
+    // The outbox redelivers the same fact: pg-boss's ON CONFLICT on these
+    // ids enqueues nothing new.
+    await emitSideEffects({ ...stageToPost, eventId: FACT, durable: true });
+    expect({
+      match: options("automation-trigger-match").id,
+      recap: options("session-recap").id,
+    }).toEqual(first);
+  });
+
+  it("another fact, other ids", async () => {
+    const other = "33333333-3333-4333-8333-333333333333";
+    await emitSideEffects({ ...stageToPost, eventId: FACT, durable: true });
+    const a = options("session-recap").id;
+    send.mockClear();
+    await emitSideEffects({ ...stageToPost, eventId: other, durable: true });
+    expect(options("session-recap").id).not.toBe(a);
+  });
+
+  it("a plain emit (no durable fact) is untouched: no job id", async () => {
+    await emitSideEffects({ ...stageToPost, eventId: FACT });
+    expect(options("session-recap").id).toBeUndefined();
+    expect(options("automation-trigger-match").id).toBeUndefined();
+  });
+});
+
+describe("the fact-keyed send keeps pg-boss's two call forms", () => {
+  const OBJECT_FORM = "object-form-probe";
+  let registered = false;
+  async function probe() {
+    const { registerReactor } = await import("../side-effects.js");
+    if (registered) return;
+    registered = true;
+    // A reactor that enqueues through pg-boss's request-object form.
+    registerReactor({
+      id: OBJECT_FORM,
+      match: (p) => p.action === OBJECT_FORM,
+      async handler(p, { boss }) {
+        await boss.send({
+          name: "probe-queue",
+          data: { subjectId: p.subjectId },
+          options: { retryLimit: 2 },
+        });
+      },
+    });
+  }
+
+  it("the object form reaches pg-boss as ONE argument, keyed on the fact, its options kept", async () => {
+    await probe();
+    const { factJobId } = await import("../side-effects.js");
+    await emitSideEffects({
+      ...BASE,
+      action: OBJECT_FORM,
+      eventId: FACT,
+      durable: true,
+    });
+    const call = send.mock.calls.find(
+      (c) => (c[0] as { name?: string })?.name === "probe-queue"
+    );
+    expect(call, "no object-form send").toBeDefined();
+    // pg-boss 10.4.2 checkSendArgs: "send object API only accepts 1 argument".
+    expect(call).toHaveLength(1);
+    expect(call![0]).toEqual({
+      name: "probe-queue",
+      data: { subjectId: BASE.subjectId },
+      options: {
+        retryLimit: 2,
+        id: factJobId(FACT, OBJECT_FORM, "probe-queue", 0),
+      },
+    });
+  });
+
+  it("a plain emit's object form is untouched", async () => {
+    await probe();
+    await emitSideEffects({ ...BASE, action: OBJECT_FORM });
+    const call = send.mock.calls.find(
+      (c) => (c[0] as { name?: string })?.name === "probe-queue"
+    );
+    expect(call).toEqual([
+      {
+        name: "probe-queue",
+        data: { subjectId: BASE.subjectId },
+        options: { retryLimit: 2 },
+      },
+    ]);
+  });
+});

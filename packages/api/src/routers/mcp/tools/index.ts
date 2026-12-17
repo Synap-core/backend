@@ -18,7 +18,7 @@ import {
 import { toSafeToolError, validateUuidArgs } from "../tool-errors.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { USER_OBSERVATION_CATEGORIES } from "../../../services/knowledge/remember-fact.js";
-import { ASK_INPUT } from "./ask-wire-schema.js";
+import { ASK_INPUT, RESOLVES_WHEN_INPUT } from "./ask-wire-schema.js";
 import { DOCUMENT_RULES } from "./document-rules.js";
 import { CAPTURE_TABLE_MAX_ROWS } from "../../../services/capture-agent/capture-table.js";
 import { SKILL_SCOPES } from "../../../services/capture-agent/capture-plan.js";
@@ -113,10 +113,25 @@ import {
 // DERIVED from it (below), never hand-copied.
 import {
   ASK_LIMITS,
+  ASK_SUBJECT_KEY_MAX_CHARS,
+  ASK_SUBJECT_KEY_PATTERN,
   ASK_URGENCIES,
   RELAY_SURFACE_MAX_CHARS,
 } from "@synap-core/types/ask";
+
+/**
+ * A question's `subjectKey` on the MCP wire: the SAME bound and format the
+ * slot wire parses (`AskSubjectKeySchema`), stated, so a model is told what
+ * the door accepts. No description on the wire (token budget ratchet): what
+ * the key is for is taught on demand in `system/synap/asks`.
+ */
+const ASK_SUBJECT_KEY_WIRE = z
+  .string()
+  .max(ASK_SUBJECT_KEY_MAX_CHARS)
+  .regex(new RegExp(ASK_SUBJECT_KEY_PATTERN))
+  .optional();
 import { RELAY_DISPOSITIONS } from "../../../services/focus-sessions/session-answer.js";
+import { TIMELINE_PRESETS } from "../handlers/timeline-window.js";
 
 import { automationDataContractSchema } from "../../automations.js";
 import { playbookStageSchema } from "../../../schemas/playbook-stage.js";
@@ -172,6 +187,7 @@ import {
 import { SESSION_CHANGE_KINDS } from "../../../services/focus-sessions/session-changes.js";
 import { REVIEW_PACKAGES } from "@synap-core/types/proposals/review-package";
 import { TRACK_PARTICIPANT_ACTIONS } from "../handlers/track-participants.js";
+import { REMOVE_AS } from "../../../services/focus-sessions/child-run-acts.js";
 import {
   MOVE_HOLD_INPUT,
   SESSION_MOVE_HOLD_INPUT,
@@ -615,6 +631,7 @@ const SESSION_OUTCOMES_INPUT = z
         .describe(
           "Only with owner='human', and expected then: ONE line saying what MOVES when the person answers — the next step, session or PR that waits on the answer ('the EU launch deploy', 'session Pricing page starts'). A hand-over without it lands with 'The agent goes on with this work' and a warning."
         ),
+      subjectKey: ASK_SUBJECT_KEY_WIRE,
       ref: z
         .xor([
           z.strictObject({
@@ -1059,7 +1076,7 @@ export function toolDefinitions() {
       group: "read",
       access: fence.SEAMED,
       narrow:
-        "Read the body in slices: pass `limit` (characters) and `offset` (the previous `nextOffset`).",
+        "Read the body in slices: pass `limit` (characters) and `offset` (the previous `slice.nextOffset`).",
       teaches: ["document.read", "get_document"],
       annotations: {
         title: "Get document",
@@ -1067,7 +1084,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        'Get a document by ID: its markdown `content`, the `revision` to pass back as `baseRevision` when you edit it (synap_update_document), its top-level `sections` (id, owner ai|human, title — you may only rewrite `ai` ones), and `diagnostics` (embeds that will not render, each with a `fix`; null + diagnosticsError when they could not be checked). `format: "readable"` replaces every embed with its markdown fallback. Documents are long-form content (meeting notes, research, writeups, reports); get documentId from entity.documentId or search results.',
+        "Get a document by ID: its markdown `content`, the `revision` to pass back as `baseRevision` when you edit it (synap_update_document), its top-level `sections` (id, owner ai|human, title — you may only rewrite `ai` ones), and `diagnostics` (embeds that will not render, each with a `fix`; null + diagnosticsError when they could not be checked). Documents are long-form content (meeting notes, research, writeups, reports); get documentId from entity.documentId or search results.",
       input: z.object({
         documentId: z.string().describe("Document UUID"),
         format: z
@@ -1076,8 +1093,22 @@ export function toolDefinitions() {
           .describe(
             "raw (default) = the stored markdown, embeds as directives (what you edit). readable = embeds replaced by their fallback text (what you quote or summarise)."
           ),
-        limit: z.number().optional().describe("Max content chars (slice)"),
-        offset: z.number().optional().describe("Chars to skip (nextOffset)"),
+        limit: z
+          .number()
+          .optional()
+          .describe(
+            "Max content chars (slice). One reply carries about 12k at most: a larger limit returns fewer, and `slice.nextOffset` always points at the first character not returned."
+          ),
+        offset: z
+          .number()
+          .optional()
+          .describe("Chars to skip (the previous `slice.nextOffset`)"),
+        at: z
+          .string()
+          .optional()
+          .describe(
+            "latest (default), released, a release number, a version id or a release label. Only latest has a `revision`."
+          ),
       }),
     }),
     defineTool({
@@ -1830,7 +1861,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Create a Document: text to read or write (spec, memo, brief, research, notes, a status read-out, a report's source); a dashboard to monitor is a bento (synap_create_view), not a document of embeds. THREE modes: (1) markdown — `content`, with live embeds (:::synap-view, :::synap-entity, :::synap-cell). (2) a link — `url` (no `content`) for a file or page you have a LINK to but no bytes (a Google Doc, a PDF URL). (3) an HTML artifact — `type: \"html\"`, `content` a whole page to present or share outside the pod (a report: markdown first, its HTML generated from it). Pod admin RUNS it at `/open/<id>` in an isolated frame (scripts run; no network, so inline every script, style, font and image: no CDN; pod data only through the read-only bridge `window.synap.query(op, params)`, on the ops it declares in `reads`; at most 2 MB: a bigger page is refused). The receipt's `warnings` name what will not run. A page is not taken with `url` (send it as `content`) or `entityId` (an entity body is read as markdown): attach it with `attachTo`. Pass `entityId` to make it an existing entity's BODY: an entity has ONE body, so when it already has one the call is REFUSED before anything is written (`replaceBody: true` replaces it on purpose). A RELATED document is its own entity, linked with synap_link_entities. Also creating the entity? Prefer synap_create_entity with `content` (one call). Real file bytes: `synap_store_file` (≤10MB inline; bigger: `synap_request_upload`, then `synap_store_file({uploadToken})`). Attachment only happens when the document auto-approved; a proposal-gated one has no row to link yet, and the response says so. " +
+        "Create a Document: text to read or write (spec, memo, brief, research, notes, a status read-out, a report's source); a dashboard to monitor is a bento (synap_create_view), not a document of embeds. THREE modes: (1) markdown — `content`, with live embeds (:::synap-view, :::synap-entity, :::synap-cell). (2) a link — `url` (no `content`) for a file or page you have a LINK to but no bytes (a Google Doc, a PDF URL). (3) an HTML artifact — `type: \"html\"`, `content` a whole page to present or share outside the pod (a report: markdown first, its HTML generated from it). Pod admin RUNS it at `/open/<id>` in an isolated frame (scripts run; no network, so inline every script, style, font and image: no CDN; pod data only through the read-only bridge `window.synap.query(op, params)`, on the ops it declares in `reads`; at most 2 MB: a bigger page is refused). The receipt's `warnings` name what will not run. A page is not taken with `url` (send it as `content`) or `entityId` (an entity body is read as markdown): attach it with `attachTo`. Pass `entityId` to make it an existing entity's BODY: an entity has ONE body, so when it already has one the call is REFUSED before anything is written (`replaceBody: true` replaces it on purpose). A RELATED document is its own entity, linked with synap_link_entities. Also creating the entity? Prefer synap_create_entity with `content` (one call; not when the body holds a `:::synap-ask`). Real file bytes: `synap_store_file` (≤10MB inline; bigger: `synap_request_upload`, then `synap_store_file({uploadToken})`). Attachment only happens when the document auto-approved; a proposal-gated one has no row to link yet, and the response says so. " +
         DOCUMENT_RULES,
       input: z.object({
         attachTo: z
@@ -1910,7 +1941,7 @@ export function toolDefinitions() {
           .array(z.unknown())
           .optional()
           .describe(
-            'An html page\'s declared reads: [{op, params?}] of window.synap.query; "*" = any. Others are refused.'
+            'An html page\'s declared reads: [{op, params?}] of window.synap.query. `op` must be a frame read op by name (never "*"); in `params`, a value of "*" means any value of that param. Anything else is refused.'
           ),
         reasoning: z
           .string()
@@ -2069,6 +2100,7 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_request_upload",
+      repeatable: "each upload of a same-named file needs its own URL",
       group: "data",
       access: fence.WRITE,
       annotations: {
@@ -2476,7 +2508,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Define a new entity KIND — AND the door for ADDING A FIELD to a kind that already exists. It is SLUG-IDEMPOTENT: re-call it with an EXISTING slug and it returns that profile and adds only the `properties[]` that are not there yet (an existing field reports status 'unchanged' and is never rewritten — with ONE exception: re-declare an existing field with its `constraints.enum` PLUS new values to ADD allowed values. Governed like any schema change, and refused for the kind's status field and for a value one typo away from an allowed one (send the allowed one instead). This is the door when a write was refused because no allowed value fits). So to add `wedge_stage` to `question`, call this with slug 'question' and just that one field — there is NO separate add-property tool, and schema editing is NOT browser-only. A field takes `valueType`, `constraints` (an enum of allowed values lives here), `defaultValue`, `required`, and `overlay: true` to add it as a WORKSPACE OVERLAY instead of a base field on the kind — which is what you want for a field that only one domain should see, on a pod-wide kind like note/task/question. Call list_profiles + extend-first (load_skill system/synap-schema/extend-first) BEFORE minting a new slug. A hat on an existing kind — including item, task, deal — is a ROLE (synap_define_role / attach_facet), never a sibling kind. Prefer parentProfileSlug of the closest parent over a disconnected slug. A relationship-with-its-own-life (buyer×seller×price×stage) is its own kind (deal *precedent*), not a twin of CRM deal. POD-WIDE default. Slugs are NORMALISED to lowercase words joined by '-' (social_account_audit → social-account-audit, botScore → botscore): the result's `notice`/`normalized` names every rewrite — use the stored slugs in code and later calls. Governed: 'proposed' is success; a NEW kind's `properties` ride that same proposal (one approval creates the kind and its fields, so do not re-call for them). Creates it on this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates); landing it on app-bases main publishes it. A kind gets no look by default: the reply's `nextSurface` says which surface to propose.",
+        "Define a new entity KIND — AND the door for ADDING A FIELD to a kind that already exists. It is SLUG-IDEMPOTENT: re-call it with an EXISTING slug and it returns that profile and adds only the `properties[]` that are not there yet (an existing field reports status 'unchanged' and is never rewritten — with ONE exception: re-declare an existing field with its `constraints.enum` PLUS new values to ADD allowed values. Governed like any schema change, and refused for the kind's status field and for a value one typo away from an allowed one (send the allowed one instead). This is the door when a write was refused because no allowed value fits). So to add `wedge_stage` to `question`, call this with slug 'question' and just that one field — there is NO separate add-property tool, and schema editing is NOT browser-only. A field takes `valueType`, `constraints` (an enum of allowed values lives here), `defaultValue`, `required`, and `overlay: true` to add it as a WORKSPACE OVERLAY instead of a base field on the kind — which is what you want for a field that only one domain should see, on a pod-wide kind like note/task/question. Call list_profiles + extend-first (load_skill system/synap-schema/extend-first) BEFORE minting a new slug. A hat on an existing kind — including item, task, deal — is a ROLE (synap_define_role / attach_facet), never a sibling kind. Prefer parentProfileSlug of the closest parent over a disconnected slug. A relationship-with-its-own-life (buyer×seller×price×stage) is its own kind (deal *precedent*), not a twin of CRM deal. POD-WIDE default. Slugs are NORMALISED to lowercase words joined by '-' (social_account_audit → social-account-audit, botScore → botscore): the result's `notice`/`normalized` names every rewrite — use the stored slugs in code and later calls. Governed: 'proposed' is success; a NEW kind's `properties` ride that same proposal (one approval creates the kind and its fields, so do not re-call for them). A kind gets no look by default: the reply's `nextSurface` says which surface to propose.",
       input: z.object({
         slug: z
           .string()
@@ -2555,6 +2587,13 @@ export function toolDefinitions() {
                 .optional()
                 .describe(
                   "Create the field as a workspace-scoped overlay (invisible to other workspaces) instead of a base field on the kind."
+                ),
+              temporalRole: z
+                .enum(["at", "start", "end", "due"])
+                .nullable()
+                .optional()
+                .describe(
+                  "Existing date field: when records happen; null clears."
                 ),
             })
           )
@@ -2814,6 +2853,18 @@ export function toolDefinitions() {
               .optional()
               .describe(
                 "Optional agent ids to hand this session to (find them, and the computer each runs on, with synap_list_agents). Naming another agent is a hand-off: it is refused when that agent cannot take the person's work (paused, not theirs), and may wait on the person's approval."
+              )
+          )
+        ),
+        role: groupedInput(
+          "sessions",
+          launchInput(
+            "launch",
+            z
+              .string()
+              .optional()
+              .describe(
+                "With agentIds or handToAgentId: the role (personality slug) they wear for this work."
               )
           )
         ),
@@ -3157,8 +3208,15 @@ export function toolDefinitions() {
             .string()
             .optional()
             .describe(
-              "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent — re-attaching an agent already on the session writes nothing. Another agent is refused when it cannot take the person's work (paused, not theirs, or its program or computer does not take this kind of work: code or a playbook run)."
+              "APPEND one agent user id to the session roster (optional) — how you hand work already in flight to an agent; find it, and its computer, with synap_list_agents. Idempotent: re-adding an agent already on it writes nothing, unless `role` differs: it is re-handed (hand time moves). Another agent is refused when it cannot take the person's work (paused, not theirs, or its program or computer does not take this kind of work: code or a playbook run)."
             )
+        ),
+        role: groupedInput(
+          "sessions",
+          z
+            .string()
+            .optional()
+            .describe("With addAgentId: the role (personality slug) it wears.")
         ),
         removeAgentId: groupedInput(
           "sessions",
@@ -3166,9 +3224,12 @@ export function toolDefinitions() {
             .string()
             .optional()
             .describe(
-              "Take ONE agent off the session roster (optional); the others stay. Yourself: applies at once (you will not work this session). Another agent: a proposal unless a rule allows it, like handing work on. Idempotent."
+              "One agent off. Yourself: at once. Another: proposed unless a rule allows; with addAgentId (reassign) always proposed. removeAs: stop ends its run, take_over makes it yours."
             )
         ),
+        // Its words ride `removeAgentId`'s (the token budget: one field, no
+        // second description).
+        removeAs: groupedInput("sessions", z.enum(REMOVE_AS).optional()),
         followPlaybookId: groupedInput(
           "sessions",
           z
@@ -3446,6 +3507,7 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_rerun_session",
+      repeatable: "a rerun is a new run by design",
       group: "sessions",
       actsOnSession: true,
       access: fence.WRITE,
@@ -3603,7 +3665,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "The person answered your question HERE, in this chat, instead of in Synap: relay their answer to the question you asked (a room question you posted, or a slot you handed them). Name the EXACT question — `messageId` (the id synap_post_message returned) and/or `slotLabel`; never guess the newest. `quote` = their words VERBATIM, never your paraphrase or summary; `value` = the pick you read in them, for a confirm/choose ask. A routine question is answered and marked relayed by you. A commitment (a plan/deploy gate, a human-only status move, an approval card, a grade, handing over a secret/connection/file, or an ask you marked stakes 'commitment' — mark deploy, spend, publish, delete) is NOT answered: it returns status 'awaiting_tap' and waits for the person's own tap — do not act on it yet. When your question is overtaken (you no longer need it), disposition 'withdrawn' + `note` closes it and hands its slot back to you.",
+        "The person answered a pod question HERE, in this chat, instead of in Synap: relay their answer to it, yours or another agent's (a room question, or a slot handed to them). Name the EXACT question: `messageId` (its id, or `Q-<id8>`) and/or `slotLabel`; never guess the newest. `quote` = their words VERBATIM, never your paraphrase or summary; `value` = the pick you read in them, for a confirm/choose ask. A routine question is answered and marked relayed by you. A commitment (a plan/deploy gate, a human-only status move, an approval card, a grade, handing over a secret/connection/file, or an ask marked stakes 'commitment': deploy, spend, publish, delete) is NOT answered: it returns status 'awaiting_tap' and waits for the person's own tap; do not act on it yet. When YOUR question is overtaken, disposition 'withdrawn' + `note` closes it and hands its slot back to you.",
       input: z.object({
         sessionId: z.string().describe("The focus session you asked in."),
         disposition: z
@@ -3615,7 +3677,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "Your room question's message id (from synap_post_message)."
+            "The room question's id (from synap_post_message), or `Q-<id8>`."
           ),
         slotLabel: z
           .string()
@@ -3694,6 +3756,7 @@ export function toolDefinitions() {
           .describe(
             "ONE line: what moves once they answer ('the EU launch deploy')."
           ),
+        subjectKey: ASK_SUBJECT_KEY_WIRE,
         blockedReason: z
           .enum(BLOCKED_REASONS)
           .optional()
@@ -3747,6 +3810,7 @@ export function toolDefinitions() {
           .describe(
             "Your own handle for this ask: the same key again UPDATES your open ask (wherever it was filed) instead of adding a second one."
           ),
+        resolvesWhen: RESOLVES_WHEN_INPUT.nullable().optional(),
         sessionId: z
           .string()
           .optional()
@@ -4173,14 +4237,24 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "What happened to a goal, a session or a pull request, newest first — read-only. Name exactly ONE: `goalId` (its history: step moves, checks, sessions, decisions, status moves), `sessionId` (its start, its status moves with their `hold`, the dev facts of its PRs and devbox jobs: pr_opened / pr_merged / pr_closed, checks_finished; its decisions and asks; its chain: stage_moved, child_started, runner_seen, room_post (one line, never the body: open the room at refs.messageId)) or `pr` (`owner/name#n` or its url: its PR facts and CI runs). Each event: `id`, `kind`, `at` (when it HAPPENED), `recordedAt` only when the pod recorded it a second or more later (a backdated move, a late webhook), `actor` (named by the pod) and `refs` (doors: sessionId, proposalId, url, messageId, channelId, runnerId). `truncated` = older events exist.",
+        "What happened, newest first — read-only. A RANGE: `from` (ISO, or YYYY-MM-DD in the person's zone) and `to` (default now; a day counts whole), or a `preset`; narrow it to a space (`workspaceId`), a project, a session, `types` or things (`subjectIds`). Range limits scale with scope: a refusal says how to narrow. Page with `nextCursor` as `cursor`. WITHOUT a range, name ONE of `goalId`, `sessionId`, `pr` (`owner/name#n` or url): its history (moves, decisions, asks, PR and CI facts). Items: `id`, `at`, `type`/`kind`, `actor`, `refs`; `truncated` = more. How: `load_skill` `system/synap/lenses`.",
       input: z.object({
-        goalId: z.string().optional().describe("A goal (track) id."),
-        sessionId: z.string().optional().describe("A focus session id."),
-        pr: z
-          .string()
+        goalId: z.string().optional(),
+        sessionId: z.string().optional(),
+        pr: z.string().optional(),
+        from: z.string().optional(),
+        to: z.string().optional(),
+        preset: z.enum(TIMELINE_PRESETS).optional(),
+        workspaceId: z.string().optional(),
+        projectId: z.string().optional(),
+        subjectIds: z.array(z.string()).max(50).optional(),
+        subjectTypes: z
+          .array(z.string())
+          .max(20)
           .optional()
-          .describe("A pull request: `owner/name#n` or its GitHub url."),
+          .describe("Default: entity, document."),
+        types: z.array(z.string()).max(20).optional(),
+        cursor: z.string().optional(),
       }),
     }),
     defineTool({
@@ -4188,15 +4262,21 @@ export function toolDefinitions() {
       group: "sessions",
       // The roster of agents (+ their computers and dispatch tool) for hand-off.
       access: fence.READS("agent", "tool"),
-      narrow: "Lower `limit` and page with `offset`.",
+      narrow: "Pass `detail: 'lean'`, or lower `limit` and page with `offset`.",
       annotations: {
         title: "List agents and computers",
         readOnlyHint: true,
         openWorldHint: false,
       },
       description:
-        "Who can take the person's work, and on which COMPUTER — read-only. `devices[]`: their devices (kind, status, resources; a computer's `principalUserId` is its agentUserId; `null` with `devicesError` when not granted or unreadable). `computers[]` are theirs (match their words, e.g. 'my devbox', against these names first, then agent names/types; 2+ fit → ask). Each agent: `computer`, `canTakeYourWork` (else `whyNot`), `live` (a runner serves it now), `paused`, `lastSeenAt`, `servedAt` (when a process running it last called; null = never measured), `nobodyRuns` (true = nothing on its computer runs it now; false = a runner served it in the live window; null = not measured, or not a pull agent on a computer), and `handOff` — what YOUR hand-off would do now: `direct`, `asks_you` (the person approves it first: give them the reply's review link), `blocked` (`handOffReason`); ready ones come first. Hand NEW work: `synap_start_session` with `agentIds:[agentUserId]`, a goal and 2-5 criteria; work in flight ('this session'): `synap_update_session` `addAgentId`. Then follow its room (`synap_get_thread_context` on the session's `channelId`; outcomes via `synap_get_session`) and report back. Paused, not live or `nobodyRuns: true`: say so, never hand off silently. How: `load_skill` `system/synap/hand-off`.",
+        "Who can take the person's work, and on which COMPUTER — read-only. `computers[]` are theirs (match their words, e.g. 'my devbox', against these names first, then agent names/types; 2+ fit → ask); `devices[]` their devices (`null` + `devicesError` when not granted). Each agent: `computer`, `roles` (`default`, `also`: pick the one whose role fits the piece), `canTakeYourWork` (else `whyNot`), `live` (a runner serves it now), `paused`, `nobodyRuns` (true = nothing runs it now; null = not measured), `orchestrator: true` on the person's orchestrator, and `handOff` — what YOUR hand-off would do now: `direct`, `asks_you` (the person approves first: give them the review link), `blocked` (`handOffReason`); ready ones first. `detail:'lean'`: only what choosing needs (`role` slug and `also` per row), 50 agents in one reply. Hand NEW work: `synap_start_session` with `agentIds:[agentUserId]`, a goal and 2-5 criteria; work in flight: `synap_update_session` `addAgentId`. Then follow its room (`synap_get_thread_context` on its `channelId`) and report back. Paused, not live or `nobodyRuns: true`: say so, never hand off silently. Every field, and how: `load_skill` `system/synap/hand-off`.",
       input: z.object({
+        detail: z
+          .enum(["lean", "full"])
+          .optional()
+          .describe(
+            "lean: what choosing needs. full (default): every field, with devices."
+          ),
         limit: z.number().optional().describe("Page size, default 50, max 200"),
         offset: z.number().optional().describe("nextOffset of the prior reply"),
       }),
@@ -4250,7 +4330,7 @@ export function toolDefinitions() {
           .enum(CONTENT_KINDS)
           .optional()
           .describe(
-            "Optional renderer SLOT — WHAT this cell renders. 'entity-detail' = one entity's full page, 'entity-card' = one entity's small block, 'entity-profile' = a whole profile's dashboard, 'collection' = a view of many entities, 'widget' (the default) = generic and placeable only. Only a slot other than 'widget' is offered as a profile renderer."
+            "Optional renderer SLOT — WHAT this cell renders. 'entity-detail' = one entity's full page, 'entity-card' = one entity's small block, 'entity-profile' = a whole profile's dashboard, 'collection' = a view of many entities, 'document' = a text document, 'command-bar' = the command bar, 'widget' (the default) = generic and placeable only. Only the first four are offered as a profile renderer."
           ),
         // Parsed as the placement the cell service takes (a view UUID and
         // nothing else), advertised as main's open `{viewId}`.
@@ -4948,6 +5028,10 @@ export function toolDefinitions() {
                 .describe(
                   "UUID of an entity that already exists: this LINKS it, its fields untouched (the properties you send are dropped)."
                 ),
+              distinctFrom: z
+                .array(z.string())
+                .optional()
+                .describe("Ids this is NOT a twin of (see `warnings`)."),
               updateExisting: z
                 .boolean()
                 .optional()
@@ -5954,6 +6038,7 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_run_worker",
+      repeatable: "each run of a worker is a new run",
       group: "tracks",
       access: fence.WRITE,
       annotations: {
@@ -6398,19 +6483,34 @@ export function toolDefinitions() {
       // `workspaces.setPrimarySurface`: the workspace/update gate (ADMIN floor).
       access: fence.WRITE,
       annotations: {
-        title: "Set space start page",
+        title: "Set a space or project Home",
         readOnlyHint: false,
         destructiveHint: false,
         openWorldHint: false,
       },
       description:
-        "Set what a Space opens on, its Home: a view (viewId: a bento, board or whiteboard), a cell (cellKey, from synap_list_cells for that workspace), a website (url; with podAppClientId for a pod app), or clear:true for none. Exactly one. A cell that cannot open in that space is refused before anything is filed. Governed: an agent always proposes — `proposed` is success.",
+        'Set what a Space or a Project opens on, its Home: a view (viewId: a bento, board or whiteboard), a document (documentId: a markdown or HTML page, shown full page), a cell (cellKey, from synap_list_cells; a space only), a website (url; with podAppClientId for a pod app; a space only), or clear:true for none. Name the space (workspaceId) or the project (projectId), and exactly one page. A view, document or cell that cannot open is refused before anything is filed. Same Home as synap_attach_surface with slot "detail". Governed: an agent always proposes — `proposed` is success.',
       input: z.object({
-        workspaceId: z.string().describe("Workspace UUID"),
+        workspaceId: z
+          .string()
+          .optional()
+          .describe("The space (workspace UUID). Not with projectId."),
+        projectId: z
+          .string()
+          .optional()
+          .describe(
+            "The project (UUID) instead of a space: its Home is a view, a document or none."
+          ),
         viewId: z
           .string()
           .optional()
           .describe("The view to open on: a bento, board or whiteboard."),
+        documentId: z
+          .string()
+          .optional()
+          .describe(
+            "The document to open on, full page: a markdown or HTML document you can read."
+          ),
         cellKey: z
           .string()
           .optional()
@@ -6699,7 +6799,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        'Change which Spaces see a kind (profile) and where its NEW records live. scope "shared" (+ allowedWorkspaceIds) makes the kind resolve in those spaces; "workspace" pins it to its home and revokes grants. entityScope "pod" makes NEW records pod-wide (existing records keep their space). Use it when another space needs a kind — never define a twin kind. Always a proposal for an agent; the kind\'s owner (or a pod admin for a system kind) approves. To add one space to an already-shared kind, use synap_grant_profile_access.',
+        'Change which Spaces see a kind (profile) and where its NEW records live. scope "shared" (+ allowedWorkspaceIds) makes the kind resolve in those spaces; "workspace" pins it to its home and revokes grants. entityScope "pod" makes NEW records pod-wide (existing records keep their space). Use it when another space needs a kind — never define a twin kind. Always a proposal for an agent; its owner approves. To add one space to an already-shared kind, use synap_grant_profile_access.',
       input: z.object({
         profileId: z.string().describe("Profile UUID."),
         scope: z
@@ -6716,6 +6816,10 @@ export function toolDefinitions() {
           .describe(
             "Whether NEW records of this kind are pod-wide or stay in one space."
           ),
+        aiPosture: z
+          .object({ nearTwin: z.unknown() })
+          .optional()
+          .describe("{nearTwin: {refuseAt, adviseAt, …} | null}: AI twins."),
         workspaceId: z
           .string()
           .optional()
@@ -6799,7 +6903,7 @@ export function toolDefinitions() {
           .record(z.string(), z.unknown())
           .optional()
           .describe(
-            "View configuration. Table columns: visibleColumns (property slugs, in order), hiddenColumns, columnWidths; grouping: groupByField."
+            "View configuration. Table: visibleColumns (property slugs, in order), hiddenColumns, columnWidths, groupByField. Calendar: layout month|week|day|agenda. Map: latitudeField+longitudeField or locationField, colorField, sizeField, showRoutes, basemap blank|outline|none."
           ),
         initialContent: z
           .record(z.string(), z.unknown())
@@ -7078,6 +7182,8 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_post_message",
+      // A post that asks the AI to answer: asking again is asking again.
+      repeatable: (args) => args.triggerAI === true,
       group: "entry",
       access: fence.WRITE,
       teaches: ["feed.post"],
@@ -7122,6 +7228,7 @@ export function toolDefinitions() {
             "With kind 'question': the label of the session output the question is about. The question is filed ON that output (it becomes the person's, with your question as its why), so it shows as a card they can answer; their answer is recorded as its `answer` and hands it back to you."
           ),
         ask: ASK_INPUT.optional(),
+        resolvesWhen: RESOLVES_WHEN_INPUT.nullable().optional(),
         toSessionId: z
           .string()
           .optional()
@@ -7267,7 +7374,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Take a proposal out of the review queue so it never lands. YOUR OWN (pending or failed; matched on your agent identity, not the session) is WITHDRAWN, not scored: a write you now know is wrong (a duplicate, a superseded plan, a mistaken read). Another's is REJECTED (the `reason` is recorded and feeds that agent's scorecard) only by this rule, refused otherwise: An agent may reject its own proposals, and another agent's pending one only when its session has ended or its agent has been inactive for 14 days; a person decides every other one. To replace a failed one with a corrected request, file that request with `supersedes` instead. The reply's `status` says which. " +
+        "Take a proposal out of the review queue so it never lands. YOUR OWN (pending or failed; matched on your agent identity, not the session) is WITHDRAWN, not scored: a write you now know is wrong (a duplicate, a superseded plan, a mistaken read). Another's is REJECTED (the `reason` is recorded and feeds that agent's scorecard) only by this rule, refused otherwise: An agent may reject its own proposals, and another agent's pending one only when its agent has been inactive for 14 days; a person decides every other one. To replace a failed one with a corrected request, file that request with `supersedes` instead. The reply's `status` says which. " +
         "There is NO approve tool: approval is the HUMAN step (an agent approving its own write would be self-approving); point the user at the proposal's review link. Rejecting only PREVENTS a change from landing.",
       input: z.object({
         proposalId: z
@@ -7752,6 +7859,7 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_trigger_automation",
+      repeatable: "each trigger fires the automation again",
       group: "capabilities",
       access: fence.WRITE,
       brief: {

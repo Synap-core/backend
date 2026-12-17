@@ -5,3 +5,6 @@
 
 /** Characters (not tokens) one text block may carry, ~4K tokens. */
 export const REPLY_CAP_CHARS = 16_000;
+
+/** Room the fitted reply keeps for its `fit` notice and `nextOffset`. */
+export const FIT_NOTICE_ROOM = 1_200;

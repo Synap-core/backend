@@ -40,6 +40,12 @@
  *     flood, an update Yjs cannot apply) closes the relay: the frame is told
  *     `refused failed`, the page is told why (`onEnd`) and shows a failure.
  *
+ * READ-ONLY (`readOnly`): a frame that draws a proposed state (a board with
+ * a pending change on it, frame contract v9) joins the room to SEE it and
+ * never writes it: the relay says `read` whatever the server's verdict, so
+ * its update or write-back is the violation it is under a `read` verdict.
+ * Deciding the change is the host's bar, never a write from the frame.
+ *
  * A second `open` (a frame that remounted its editor) is answered with the
  * whole state again: the document, the others' carets and the last word
  * about the room.
@@ -184,6 +190,8 @@ export function createFrameRoomRelay(options: {
   onEnd(end: FrameRoomRelayEnd): void;
   /** Every word the host says about the room (the page may show some). */
   onState?(state: FrameRoomState): void;
+  /** The frame only reads the room: the verdict is `read`, whatever the server's. */
+  readOnly?: boolean;
   now?: () => number;
 }): FrameRoomRelay {
   const now = options.now ?? (() => Date.now());
@@ -356,7 +364,7 @@ export function createFrameRoomRelay(options: {
     const events: RoomConnectionEvents = {
       access: (v) => {
         if (phase !== "open") return;
-        verdict = accessState(v);
+        verdict = accessState(options.readOnly ? { access: "read" } : v);
         say(verdict);
         // Every connect is a new socket the room knows nothing of: the
         // frame's presence is announced again, with a newer clock (the

@@ -145,6 +145,7 @@ import type {
   ProposalReviewGraph,
   CompositeProposalData,
   CompositeCreateEntityOp,
+  CompositeCreateProjectOp,
   CompositeCreateRelationOp,
   CompositeUpdateOperation,
   ProposalPartReach,
@@ -577,6 +578,38 @@ function governancePolicySentence(
  * list well below this and offers "Show all"). */
 export const RUN_SUBJECTS_RESOLVED_MAX = 50;
 
+/**
+ * How long before its proposal a correlated event can be recorded. The
+ * proposal's own `.requested` event is written while the proposal is built,
+ * just before its row. Measured on the founder's pod (14 Dec 2026, 60 days,
+ * 34,721 correlated events of 18,247 proposals): the earliest was 1 min 56 s
+ * before its proposal's `created_at`, none an hour before. Later events (an
+ * approval weeks after) are read: the bound is a floor only.
+ */
+export const CORRELATED_EVENT_LEAD_MS = 60 * 60 * 1000;
+
+/**
+ * The constant lower time bound of a page's correlated events read
+ * (`getCorrelatedEventsBatch`): {@link CORRELATED_EVENT_LEAD_MS} before the
+ * page's earliest proposal, so the `events` hypertable plans and scans only
+ * the chunks those events can be in (finding cb8a0090).
+ */
+export function correlatedEventsSince(
+  rows: ReadonlyArray<{ createdAt: Date | string }>
+): Date {
+  let earliest = Infinity;
+  for (const r of rows) {
+    const t = new Date(r.createdAt).getTime();
+    if (Number.isFinite(t)) earliest = Math.min(earliest, t);
+  }
+  // A stored proposal always has one (`created_at` is NOT NULL): no date is a
+  // broken row, said as an error, never read as "no history".
+  if (!Number.isFinite(earliest)) {
+    throw new Error("correlated events: no proposal on the page has a date");
+  }
+  return new Date(earliest - CORRELATED_EVENT_LEAD_MS);
+}
+
 export async function enrichProposalsForDisplay(
   inputRows: ProposalRow[],
   userId: string,
@@ -898,7 +931,11 @@ export async function enrichProposalsForDisplay(
     // round-trip per proposal → pool exhaustion). Grouped in memory below.
     correlationIds.length > 0
       ? eventRepo
-          .getCorrelatedEventsBatch(correlationIds, userId)
+          .getCorrelatedEventsBatch(
+            correlationIds,
+            userId,
+            correlatedEventsSince(rows)
+          )
           .then((events) => {
             const grouped = new Map<string, EventRecord[]>();
             for (const ev of events) {
@@ -1683,6 +1720,7 @@ export async function enrichProposalsForDisplay(
             category: skillTarget.values.category as string | null,
             metadata: skillTarget.values.metadata,
             slug: skillTarget.slug,
+            kind: skillTarget.values.kind as string | null,
           }),
         }
       : undefined;
@@ -2116,7 +2154,11 @@ export async function enrichProposalsForDisplay(
       ),
       // FATE on silence (pending only) and who WAITS on it:
       // the context card's "If you ignore it" and "Waiting on it" lines.
-      ...proposalFateFields(row),
+      // A request something waits on never ends unanswered (its fate says so).
+      ...proposalFateFields({
+        ...row,
+        waits: waitsByProposal.get(String(row.id))?.waits ?? null,
+      }),
       ...proposalWaitsFields(row.id, waitsByProposal),
       // REPLACED (supersede, `insertPendingProposal`): the newer proposal's id,
       // the door "Replaced by a newer version" opens. Withdrawn rows only.
@@ -2142,6 +2184,12 @@ export async function enrichProposalsForDisplay(
       ...(principal ? { principal } : {}),
       ...(approverName ? { approverName } : {}),
       targetName,
+      // The KIND of the entity a request changes, as the viewer may read it
+      // (`entityById` is name-floored): rows say "Decision", "Finding", never
+      // the generic "Entity" (`proposalSubjectKind`; review 0d30741a).
+      ...(row.targetType === "entity" && entityMeta?.type
+        ? { targetProfileSlug: entityMeta.type }
+        : {}),
       ...(row.sessionId && sessionGoalById.has(row.sessionId)
         ? { sessionGoal: sessionGoalById.get(row.sessionId)! }
         : {}),
@@ -2850,7 +2898,15 @@ function buildConfigReviewItems(
         fields: Object.entries((op.patch ?? {}) as Record<string, unknown>)
           .filter(([, value]) => value !== undefined)
           .map(([key, value]) => {
-            const after = excerptOf(value);
+            // A body rewrite shows its new text, not its write envelope.
+            const after = excerptOf(
+              key === "body" &&
+                value &&
+                typeof value === "object" &&
+                "content" in value
+                ? (value as { content: unknown }).content
+                : value
+            );
             const now = target?.values?.[key];
             const before =
               now === undefined || now === null || now === ""
@@ -3083,19 +3139,57 @@ const UPDATE_REVIEW_KIND = {
   NonNullable<ProposalReviewGraph["updates"]>[number]["kind"]
 >;
 
+/** One project's review item: the same shape in a plan and outside one. */
+function projectReviewItem(
+  op: CompositeCreateProjectOp
+): NonNullable<ProposalReviewGraph["projects"]>[number] {
+  return {
+    ref: op.ref,
+    name: op.name,
+    ...(op.description ? { description: op.description } : {}),
+    ...(op.subjectRef ? { subjectRef: op.subjectRef } : {}),
+    ...(op.subjectEntityId ? { subjectEntityId: op.subjectEntityId } : {}),
+    ...(op.evidence ? { evidence: op.evidence } : {}),
+  };
+}
+
+/**
+ * A batch with no plan op can still carry projects: a vault import files the
+ * projects its folders become as `create_project` with `resilient: true`
+ * (decision 99b638b1), which apply one by one and so are not plan ops
+ * (`isPlanOperation`). They still need their review item, or the refusal
+ * guard throws for the whole proposal (finding 69037f6d: every vault import
+ * that proposed a project was unreadable). No `isPlan`: the batch is not
+ * all-or-none, and the reviewer keeps unticking a project on its own.
+ */
+function resilientProjectReviewItems(
+  data: CompositeProposalData,
+  renderedOpIndexes: Set<number>
+): Partial<ProposalReviewGraph> {
+  const projects: NonNullable<ProposalReviewGraph["projects"]> = [];
+  data.operations.forEach((op, index) => {
+    if (op.op !== "create_project" || op.resilient !== true) return;
+    renderedOpIndexes.add(index);
+    projects.push(projectReviewItem(op));
+  });
+  return projects.length > 0 ? { projects } : {};
+}
+
 /**
  * The CONNECTED-PLAN half of the review graph: typed project / session /
  * document nodes and ONE session-edge list, derived by `planSessionEdges` —
  * the same function the preflight validates and the materializer applies, so
  * a reviewer sees exactly the edges approval would write. Marks every plan op
- * it renders (the refusal guard's evidence). Returns `{}` for a composite with
- * no plan op, which keeps an entity/relation graph byte-identical.
+ * it renders (the refusal guard's evidence). A composite with no plan op gets
+ * only its resilient projects (`resilientProjectReviewItems`), so an
+ * entity/relation graph stays byte-identical.
  */
 function buildPlanReviewGraph(
   data: CompositeProposalData,
   renderedOpIndexes: Set<number>
 ): Partial<ProposalReviewGraph> {
-  if (!isPlanBatch(data.operations)) return {};
+  if (!isPlanBatch(data.operations))
+    return resilientProjectReviewItems(data, renderedOpIndexes);
   const projects: NonNullable<ProposalReviewGraph["projects"]> = [];
   const sessions: NonNullable<ProposalReviewGraph["sessions"]> = [];
   const documents: NonNullable<ProposalReviewGraph["documents"]> = [];
@@ -3108,16 +3202,7 @@ function buildPlanReviewGraph(
     switch (op.op) {
       case "create_project":
         renderedOpIndexes.add(index);
-        projects.push({
-          ref: op.ref,
-          name: op.name,
-          ...(op.description ? { description: op.description } : {}),
-          ...(op.subjectRef ? { subjectRef: op.subjectRef } : {}),
-          ...(op.subjectEntityId
-            ? { subjectEntityId: op.subjectEntityId }
-            : {}),
-          ...(op.evidence ? { evidence: op.evidence } : {}),
-        });
+        projects.push(projectReviewItem(op));
         return;
       case "create_session": {
         renderedOpIndexes.add(index);

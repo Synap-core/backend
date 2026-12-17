@@ -32,7 +32,8 @@ import {
   gt,
   inArray,
   computeMessageHash,
-  emitMessageEvent,
+  dispatchMessageEvent,
+  oweMessageEvent,
   getWorkspaceMembership,
 } from "@synap/database";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
@@ -444,45 +445,48 @@ export const channelsRouter = router({
       const messageId = randomUUID();
       const hash = computeMessageHash(messageId, input.content);
 
-      await db.insert(messages).values({
-        id: messageId,
-        channelId: channel.id,
-        role: MessageRole.USER,
-        authorType: MessageAuthorType.EXTERNAL,
-        content: input.content,
-        userId: channel.userId,
-        externalSource: input.externalSource,
-        previousHash: "",
-        hash,
-        metadata: {
-          senderName: input.senderName,
-          originalTimestamp: input.timestamp,
-          // `roomPost`, `sessionPost`, `routeChoice` are server-owned.
-          ...(withoutServerOwnedMessageMeta(input.metadata) ?? {}),
-        } as Record<
-          string,
-          unknown
-        > as (typeof messages.$inferInsert)["metadata"],
-      });
-
-      await db
-        .update(channels)
-        .set({ updatedAt: new Date() })
-        .where(eq(channels.id, channel.id));
-
-      // Keystone fact write: an external platform message just landed in this
-      // channel — inbound. Guarded by reaching here only after the insert above.
-      await emitMessageEvent({
-        type: "message.received",
-        userId: channel.userId,
-        channelId: channel.id,
-        messageId,
-        workspaceId: channel.workspaceId,
-        data: {
+      const owed = await db.transaction(async (tx) => {
+        await tx.insert(messages).values({
+          id: messageId,
+          channelId: channel.id,
+          role: MessageRole.USER,
+          authorType: MessageAuthorType.EXTERNAL,
+          content: input.content,
+          userId: channel.userId,
           externalSource: input.externalSource,
-          senderName: input.senderName,
-        },
+          previousHash: "",
+          hash,
+          metadata: {
+            senderName: input.senderName,
+            originalTimestamp: input.timestamp,
+            // `roomPost`, `sessionPost`, `routeChoice` are server-owned.
+            ...(withoutServerOwnedMessageMeta(input.metadata) ?? {}),
+          } as Record<
+            string,
+            unknown
+          > as (typeof messages.$inferInsert)["metadata"],
+        });
+
+        await tx
+          .update(channels)
+          .set({ updatedAt: new Date() })
+          .where(eq(channels.id, channel.id));
+
+        // Keystone fact write: an external platform message just landed in this
+        // channel — inbound. Guarded by reaching here only after the insert above.
+        return oweMessageEvent(tx, {
+          type: "message.received",
+          userId: channel.userId,
+          channelId: channel.id,
+          messageId,
+          workspaceId: channel.workspaceId,
+          data: {
+            externalSource: input.externalSource,
+            senderName: input.senderName,
+          },
+        });
       });
+      await dispatchMessageEvent(owed);
 
       emitChatEvent({
         event: EventNames.CHAT_MESSAGE,
@@ -673,42 +677,45 @@ export const channelsRouter = router({
       const messageId = randomUUID();
       const hash = computeMessageHash(messageId, input.content);
 
-      await db.insert(messages).values({
-        id: messageId,
-        channelId: input.channelId,
-        role: MessageRole.USER,
-        authorType: MessageAuthorType.AI_AGENT,
-        content: input.content,
-        userId: channel.userId, // channel owner as user context
-        previousHash: "",
-        hash,
-        metadata: {
-          agentUserId,
-          source: "hub-protocol",
-          // `roomPost`, `sessionPost`, `routeChoice` are server-owned.
-          ...(withoutServerOwnedMessageMeta(input.metadata) ?? {}),
-        } as Record<
-          string,
-          unknown
-        > as (typeof messages.$inferInsert)["metadata"],
-      });
+      const owed = await db.transaction(async (tx) => {
+        await tx.insert(messages).values({
+          id: messageId,
+          channelId: input.channelId,
+          role: MessageRole.USER,
+          authorType: MessageAuthorType.AI_AGENT,
+          content: input.content,
+          userId: channel.userId, // channel owner as user context
+          previousHash: "",
+          hash,
+          metadata: {
+            agentUserId,
+            source: "hub-protocol",
+            // `roomPost`, `sessionPost`, `routeChoice` are server-owned.
+            ...(withoutServerOwnedMessageMeta(input.metadata) ?? {}),
+          } as Record<
+            string,
+            unknown
+          > as (typeof messages.$inferInsert)["metadata"],
+        });
 
-      await db
-        .update(channels)
-        .set({ updatedAt: new Date() })
-        .where(eq(channels.id, input.channelId));
+        await tx
+          .update(channels)
+          .set({ updatedAt: new Date() })
+          .where(eq(channels.id, input.channelId));
 
-      // Keystone fact write: an external agent just posted
-      // into this A2AI channel — inbound from the pod's perspective. Guarded
-      // by reaching here only after the insert above.
-      await emitMessageEvent({
-        type: "message.received",
-        userId: channel.userId,
-        channelId: input.channelId,
-        messageId,
-        workspaceId: input.workspaceId,
-        data: { agentUserId },
+        // Keystone fact write: an external agent just posted
+        // into this A2AI channel — inbound from the pod's perspective. Guarded
+        // by reaching here only after the insert above.
+        return oweMessageEvent(tx, {
+          type: "message.received",
+          userId: channel.userId,
+          channelId: input.channelId,
+          messageId,
+          workspaceId: input.workspaceId,
+          data: { agentUserId },
+        });
       });
+      await dispatchMessageEvent(owed);
 
       // Emit — triggers Synap IS to respond
       emitChatEvent({
@@ -989,43 +996,46 @@ export const channelsRouter = router({
       const content = input.systemPromptOverride;
       const hash = computeMessageHash(messageId, content);
 
-      await db.insert(messages).values({
-        id: messageId,
-        channelId: input.channelId,
-        role: MessageRole.SYSTEM,
-        authorType: MessageAuthorType.AI_AGENT,
-        content,
-        userId: input.userId,
-        previousHash: "",
-        hash,
-        metadata: {
-          type: "skill_trigger",
-          systemPromptOverride: input.systemPromptOverride,
-          skillId: input.skillId,
+      const owed = await db.transaction(async (tx) => {
+        await tx.insert(messages).values({
+          id: messageId,
+          channelId: input.channelId,
+          role: MessageRole.SYSTEM,
+          authorType: MessageAuthorType.AI_AGENT,
+          content,
+          userId: input.userId,
+          previousHash: "",
+          hash,
+          metadata: {
+            type: "skill_trigger",
+            systemPromptOverride: input.systemPromptOverride,
+            skillId: input.skillId,
+            entityId: input.entityId,
+          } as Record<
+            string,
+            unknown
+          > as (typeof messages.$inferInsert)["metadata"],
+        });
+
+        await tx
+          .update(channels)
+          .set({ updatedAt: new Date() })
+          .where(eq(channels.id, input.channelId));
+
+        // Keystone fact write: the pod itself injects this skill-trigger turn
+        // into the channel — outbound (system/agent-authored). Guarded by
+        // reaching here only after the insert above.
+        return oweMessageEvent(tx, {
+          type: "message.sent",
+          userId: input.userId,
+          channelId: input.channelId,
+          messageId,
+          workspaceId: input.workspaceId,
           entityId: input.entityId,
-        } as Record<
-          string,
-          unknown
-        > as (typeof messages.$inferInsert)["metadata"],
+          data: { type: "skill_trigger", skillId: input.skillId },
+        });
       });
-
-      await db
-        .update(channels)
-        .set({ updatedAt: new Date() })
-        .where(eq(channels.id, input.channelId));
-
-      // Keystone fact write: the pod itself injects this skill-trigger turn
-      // into the channel — outbound (system/agent-authored). Guarded by
-      // reaching here only after the insert above.
-      await emitMessageEvent({
-        type: "message.sent",
-        userId: input.userId,
-        channelId: input.channelId,
-        messageId,
-        workspaceId: input.workspaceId,
-        entityId: input.entityId,
-        data: { type: "skill_trigger", skillId: input.skillId },
-      });
+      await dispatchMessageEvent(owed);
 
       // Emit chat event — causes IS to generate an AI response in this channel
       emitChatEvent({

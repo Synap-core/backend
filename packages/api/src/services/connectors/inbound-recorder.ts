@@ -48,8 +48,11 @@ import {
   MessageDirection,
   MessageDeliveryStatus,
   isUniqueViolation,
+  dispatchMessageEvent,
+  oweMessageEvent,
+  type MessageFactTx,
 } from "@synap/database";
-import { emitSideEffects, getBoss } from "@synap/events";
+import { dispatchOwed, getBoss, oweEvent, type OwedEvent } from "@synap/events";
 import { resolveIdentity } from "@synap/database";
 import {
   INBOUND_ATTACHMENT_QUEUE,
@@ -62,7 +65,6 @@ import {
 import { resolveExistingExternalUser } from "../external-user-mapping.js";
 import { accountHomeWorkspaceFor } from "./account-home-workspace.js";
 import { storedProviderId } from "./participant-lookup.js";
-import { emitMessageObservation } from "../../utils/emit-message-observation.js";
 import { withdrawDraftsSentOutside } from "../channels/held-sends.js";
 import {
   recordChannelOrigin,
@@ -1057,8 +1059,108 @@ export interface RecordInboundMessageResult {
 }
 
 /**
+ * The fan-out fact of a provider message just recorded, for automations and
+ * webhooks: `external_message.sent` for the owner's own message seen through
+ * the provider (sent from their phone, or the provider's copy of a send the
+ * pod made before the executor recorded it; never `received`: an auto-reply
+ * rule must not answer our own message), else `external_message.received`
+ * (with `isReply`, `repliesToMessageId`, `lastOutboundAt` when the channel had
+ * an outbound message before it): its subject and data, read in the insert's
+ * transaction, which owes it (W-b).
+ */
+async function externalMessageFactData(
+  tx: MessageFactTx,
+  p: {
+    args: RecordInboundMessageArgs;
+    channelId: string;
+    contextObjectId: string | null;
+    contextObjectType: string | null;
+    outbound: boolean;
+    sentAt: Date;
+    preview: string;
+    /** The row just inserted (never its own "last outbound"). */
+    rowId: string;
+  }
+): Promise<{ subjectId: string; data: Record<string, unknown> }> {
+  const { args, channelId } = p;
+  // Same guard as the observation log (and the outbound one in
+  // channels/send-message.ts): an EXTERNAL channel's `contextObjectId` may
+  // name a document/view/proposal, so only label it `entityId` when it IS an
+  // entity. `deriveMessageEnvelope` and `deriveEventSubjectEntityId` both read
+  // this key as an entity id: an unguarded document id made a rule's entity
+  // filter match a non-entity.
+  const entityId =
+    p.contextObjectType === "entity" ? p.contextObjectId : undefined;
+  // The latest OUTBOUND message before this one: an inbound after it is a
+  // reply; an outbound with none before it is the first contact.
+  const lastOutbound = await tx.query.messages.findFirst({
+    where: and(
+      eq(messages.channelId, channelId),
+      eq(messages.direction, MessageDirection.OUTBOUND),
+      isNull(messages.deletedAt),
+      lte(messages.timestamp, p.sentAt),
+      ne(messages.id, p.rowId)
+    ),
+    columns: { id: true, timestamp: true },
+    orderBy: [desc(messages.timestamp), desc(messages.id)],
+  });
+  const subjectId = (p.contextObjectId ?? channelId) as string;
+  if (p.outbound) {
+    return {
+      subjectId,
+      data: {
+        entityId,
+        channelId,
+        provider: args.provider,
+        threadId: args.externalId,
+        messageId: args.messageId,
+        source: "provider",
+        first: !lastOutbound,
+        messagePreview: p.preview,
+        content: args.text.slice(0, 4000),
+      },
+    };
+  }
+  return {
+    subjectId,
+    data: {
+      entityId,
+      channelId,
+      provider: args.provider,
+      threadId: args.externalId,
+      messageId: args.messageId,
+      participantName: args.participant,
+      // A reply: the channel had an outbound message before this one.
+      ...(lastOutbound
+        ? {
+            isReply: true,
+            repliesToMessageId: lastOutbound.id,
+            lastOutboundAt: lastOutbound.timestamp.toISOString(),
+          }
+        : {}),
+      messagePreview: p.preview,
+      // Full text so automations can extract URLs/structure past the 120-char
+      // preview. Bounded to 4k: this `data` blob is persisted verbatim in
+      // automation_runs.trigger_payload (+ forwarded to webhook subscribers),
+      // so an unbounded body would bloat the run log and over-expose message
+      // text. 4k covers any real chat message (Discord caps at 2k/4k).
+      content: args.text.slice(0, 4000),
+      // Bounded attachment list (cap 4, {type,url} only) so automations and
+      // webhooks see inbound media; same defensive bounding as `content`.
+      ...(args.attachments?.length
+        ? {
+            attachments: args.attachments
+              .slice(0, 4)
+              .map((a) => ({ type: a.type, url: a.url })),
+          }
+        : {}),
+    },
+  };
+}
+
+/**
  * Resolve-or-create the EXTERNAL channel, dedup-insert the message with its
- * direction, and emit `external_message.received` (inbound; with `isReply`,
+ * direction, and owe `external_message.received` (inbound; with `isReply`,
  * `repliesToMessageId`, `lastOutboundAt` when the channel had an outbound
  * message before it) or `external_message.sent` (outbound, source
  * 'provider').
@@ -1222,56 +1324,133 @@ export async function recordInboundMessage(
     }
   }
 
-  const [inserted] = await db
-    .insert(messages)
-    .values({
-      channelId,
+  const { inserted, owed, facts } = await db.transaction(async (tx) => {
+    const [inserted] = await tx
+      .insert(messages)
+      .values({
+        channelId,
+        userId: args.userId,
+        // Inbound = EXTERNAL/USER; outbound = the operator's own message,
+        // HUMAN/ASSISTANT, so the inbox attributes it to them.
+        role,
+        authorType,
+        messageCategory: MessageCategory.CHAT,
+        externalSource: args.provider,
+        content: args.text,
+        hash: inboundHash,
+        timestamp: sentAt,
+        direction,
+        deliveryStatus: outbound ? MessageDeliveryStatus.SENT : null,
+        externalMessageId,
+        // ONE merged metadata object — `sender` (attribution) and `attachments`
+        // (inbound media) coexist. Attachments are stored as {type,url} to match
+        // ConversationMessageMetadataSchema.attachments (AttachmentSchema drops
+        // `name`) and bounded to 4. Written only when at least one is present so a
+        // plain text message keeps a null metadata column as before.
+        ...(senderMetadata ||
+        args.attachments?.length ||
+        rfcHeaders ||
+        args.messageId
+          ? {
+              metadata: {
+                ...(senderMetadata ? { sender: senderMetadata } : {}),
+                // The provider's NATIVE message id, stored so a message can later
+                // be pinned/permalinked back to its source. ADDITIVE METADATA:
+                // `computeMessageHash` (@synap/database) hashes id + content only
+                // — metadata is NOT in the tamper-hash preimage — and the
+                // idempotency hash is sha256(provider:idempotencySeed), so this
+                // touches NEITHER chain.
+                ...(args.messageId
+                  ? { externalMessageId: args.messageId }
+                  : {}),
+                ...(args.attachments?.length
+                  ? {
+                      attachments: args.attachments
+                        .slice(0, 4)
+                        .map((a) => ({ type: a.type, url: a.url })),
+                    }
+                  : {}),
+                ...(rfcHeaders ? { emailHeaders: rfcHeaders } : {}),
+              } as (typeof messages.$inferInsert)["metadata"],
+            }
+          : {}),
+      })
+      .onConflictDoNothing()
+      .returning({ id: messages.id });
+    if (!inserted) return { inserted, owed: null, facts: [] as OwedEvent[] };
+
+    // Keystone fact, owed with the insert (W-b): `message.received` (or
+    // `.sent`, outbound), in the insert's own transaction, so analyzers can
+    // read the log and replay over history. Owed ONLY when a NEW row landed
+    // (NOT on an idempotent-conflict re-delivery). Runs regardless of
+    // `suppressSideEffects`, same as `search-index` below: this is a STORE of
+    // a fact (including for a historical backfill), not a fan-out replay.
+    // Points at the real channel (+ the bound entity, when linked) — never
+    // copies the message body.
+    const owed = await oweMessageEvent(tx, {
+      type: outbound ? "message.sent" : "message.received",
       userId: args.userId,
-      // Inbound = EXTERNAL/USER; outbound = the operator's own message,
-      // HUMAN/ASSISTANT, so the inbox attributes it to them.
-      role,
-      authorType,
-      messageCategory: MessageCategory.CHAT,
-      externalSource: args.provider,
-      content: args.text,
-      hash: inboundHash,
+      channelId,
+      messageId: inserted.id,
+      workspaceId: args.workspaceId,
+      // Only label the bound object an `entityId` when it actually IS an entity —
+      // an EXTERNAL channel can later be rebound to a document/view/proposal via
+      // channel.bind/updateChannel, and `contextObjectId` would then name one of
+      // those. Mirrors the outbound guard in channels/send-message.ts.
+      entityId: contextObjectType === "entity" ? contextObjectId : undefined,
+      // The message's REAL time, not now — so a historical backfill
+      // (channel.ingest, ≤2000 msgs) stamps each fact with when it actually
+      // happened, which is the whole point of a replayable-over-history log.
       timestamp: sentAt,
-      direction,
-      deliveryStatus: outbound ? MessageDeliveryStatus.SENT : null,
-      externalMessageId,
-      // ONE merged metadata object — `sender` (attribution) and `attachments`
-      // (inbound media) coexist. Attachments are stored as {type,url} to match
-      // ConversationMessageMetadataSchema.attachments (AttachmentSchema drops
-      // `name`) and bounded to 4. Written only when at least one is present so a
-      // plain text message keeps a null metadata column as before.
-      ...(senderMetadata ||
-      args.attachments?.length ||
-      rfcHeaders ||
-      args.messageId
-        ? {
-            metadata: {
-              ...(senderMetadata ? { sender: senderMetadata } : {}),
-              // The provider's NATIVE message id, stored so a message can later
-              // be pinned/permalinked back to its source. ADDITIVE METADATA:
-              // `computeMessageHash` (@synap/database) hashes id + content only
-              // — metadata is NOT in the tamper-hash preimage — and the
-              // idempotency hash is sha256(provider:idempotencySeed), so this
-              // touches NEITHER chain.
-              ...(args.messageId ? { externalMessageId: args.messageId } : {}),
-              ...(args.attachments?.length
-                ? {
-                    attachments: args.attachments
-                      .slice(0, 4)
-                      .map((a) => ({ type: a.type, url: a.url })),
-                  }
-                : {}),
-              ...(rfcHeaders ? { emailHeaders: rfcHeaders } : {}),
-            } as (typeof messages.$inferInsert)["metadata"],
-          }
-        : {}),
-    })
-    .onConflictDoNothing()
-    .returning({ id: messages.id });
+      data: {
+        authorType,
+        direction,
+        externalSource: args.provider,
+        threadId: args.externalId,
+      },
+    });
+    // The fan-out fact, owed with the row it is about (W-b). Bulk
+    // backfill/reconciliation suppresses it, so historical messages don't
+    // replay through webhook + automation-trigger reactors.
+    const facts: OwedEvent[] = [];
+    if (!args.suppressSideEffects) {
+      const { subjectId, data } = await externalMessageFactData(tx, {
+        args,
+        channelId,
+        contextObjectId,
+        contextObjectType,
+        outbound,
+        sentAt,
+        preview,
+        rowId: inserted.id,
+      });
+      facts.push(
+        outbound
+          ? await oweEvent(tx, {
+              subjectType: "external_message",
+              action: "sent",
+              subjectId,
+              userId: args.userId,
+              workspaceId: args.workspaceId,
+              data,
+              delivery: "full",
+            })
+          : await oweEvent(tx, {
+              subjectType: "external_message",
+              action: "received",
+              subjectId,
+              userId: args.userId,
+              workspaceId: args.workspaceId,
+              data,
+              delivery: "full",
+            })
+      );
+    }
+    return { inserted, owed, facts };
+  });
+  await dispatchMessageEvent(owed);
+  // After commit; never throws (a failed delivery stays owed for the sweeper).
+  if (facts.length) await dispatchOwed(facts);
 
   if (!inserted) {
     // Lost the race, an exact replay, or this provider message is already in
@@ -1320,38 +1499,6 @@ export async function recordInboundMessage(
     logger.warn({ err, channelId }, "search-index enqueue failed (non-fatal)");
   }
 
-  // Keystone fact write: append `message.received` to the `events` log
-  // alongside the `messages` insert above, so analyzers can read the log and
-  // replay over history — today an inbound message wrote ONLY to `messages`.
-  // Guarded on `inserted` (this branch only runs when a NEW row landed, i.e.
-  // NOT on an idempotent-conflict re-delivery — see the `if (!inserted)`
-  // early-return above). Runs regardless of `suppressSideEffects`, same as
-  // `search-index` above: this is a STORE of a fact (including for a
-  // historical backfill), not a fan-out replay. Points at the real channel
-  // (+ the bound entity, when linked) — never copies the message body.
-  await emitMessageObservation({
-    type: outbound ? "message.sent" : "message.received",
-    userId: args.userId,
-    channelId,
-    messageId: inserted.id,
-    workspaceId: args.workspaceId,
-    // Only label the bound object an `entityId` when it actually IS an entity —
-    // an EXTERNAL channel can later be rebound to a document/view/proposal via
-    // channel.bind/updateChannel, and `contextObjectId` would then name one of
-    // those. Mirrors the outbound guard in channels/send-message.ts.
-    entityId: contextObjectType === "entity" ? contextObjectId : undefined,
-    // The message's REAL time, not now — so a historical backfill
-    // (channel.ingest, ≤2000 msgs) stamps each fact with when it actually
-    // happened, which is the whole point of a replayable-over-history log.
-    timestamp: sentAt,
-    data: {
-      authorType,
-      direction,
-      externalSource: args.provider,
-      threadId: args.externalId,
-    },
-  });
-
   // Attachment ingest OFF the sensor path: fetch each attachment's bytes and
   // store it through the GOVERNED file door in a background job, then link the
   // resulting `file` entity to this channel + message. Never blocks the insert;
@@ -1378,36 +1525,12 @@ export async function recordInboundMessage(
   // Bulk backfill/reconciliation suppresses the fan-out so historical messages
   // don't replay through webhook + automation-trigger reactors. Everything above
   // (channel resolve + dedup insert) already ran; only the emit is skipped.
-  if (args.suppressSideEffects) {
-    return {
-      channelId,
-      contextObjectId,
-      inboundHash,
-      recorded: true,
-      messageRowId: inserted.id,
-    };
-  }
-
-  const entityId = contextObjectType === "entity" ? contextObjectId : undefined;
-  // The latest OUTBOUND message before this one: an inbound after it is a
-  // reply; an outbound with none before it is the first contact.
-  const lastOutbound = await db.query.messages.findFirst({
-    where: and(
-      eq(messages.channelId, channelId),
-      eq(messages.direction, MessageDirection.OUTBOUND),
-      isNull(messages.deletedAt),
-      lte(messages.timestamp, sentAt),
-      ne(messages.id, inserted.id)
-    ),
-    columns: { id: true, timestamp: true },
-    orderBy: [desc(messages.timestamp), desc(messages.id)],
-  });
-
-  if (outbound) {
-    // A message the person sent from the provider itself closes the drafts
-    // of this conversation it replaces (CRM Messages contract b4f8c2cd, E).
-    // The echo of a pod send never does (held-sends.ts, the echo guard).
-    // Best effort: the message is recorded whatever happens here.
+  // A message the person sent from the provider itself closes the drafts of
+  // this conversation it replaces (CRM Messages contract b4f8c2cd, E). The
+  // echo of a pod send never does (held-sends.ts, the echo guard). Skipped
+  // with the fan-out on a bulk backfill/reconciliation. Best effort: the
+  // message is recorded whatever happens here.
+  if (outbound && !args.suppressSideEffects) {
     await withdrawDraftsSentOutside({
       channelId,
       sentAt,
@@ -1420,91 +1543,7 @@ export async function recordInboundMessage(
         "outside send: the drafts it replaces could not be withdrawn"
       )
     );
-    // The owner's own message, seen through the provider (sent from their
-    // phone, or the provider's copy of a send the pod made before the
-    // executor recorded it). Never `received`: an auto-reply rule must not
-    // answer our own message.
-    await emitSideEffects({
-      subjectType: "external_message",
-      action: "sent",
-      subjectId: (contextObjectId ?? channelId) as string,
-      userId: args.userId,
-      workspaceId: args.workspaceId,
-      data: {
-        entityId,
-        channelId,
-        provider: args.provider,
-        threadId: args.externalId,
-        messageId: args.messageId,
-        source: "provider",
-        first: !lastOutbound,
-        messagePreview: preview,
-        content: args.text.slice(0, 4000),
-      },
-    }).catch((err) => {
-      logger.warn({ err, channelId }, "emitSideEffects failed (non-fatal)");
-    });
-    return {
-      channelId,
-      contextObjectId,
-      inboundHash,
-      recorded: true,
-      messageRowId: inserted.id,
-    };
   }
-
-  // Fire for ALL inbound messages (pre-linked or not). Automations with
-  // eventPattern "external_message.received.completed" match. When the channel
-  // is bound to a context entity, surface it so entity-scoped automations fire.
-  await emitSideEffects({
-    subjectType: "external_message",
-    action: "received",
-    subjectId: (contextObjectId ?? channelId) as string,
-    userId: args.userId,
-    workspaceId: args.workspaceId,
-    data: {
-      // Same guard as the observation log above (and the outbound one in
-      // channels/send-message.ts): an EXTERNAL channel's `contextObjectId` may
-      // name a document/view/proposal, so only label it `entityId` when it IS
-      // an entity. `deriveMessageEnvelope` and `deriveEventSubjectEntityId`
-      // both read this key as an entity id — an unguarded document id made a
-      // rule's entity filter match a non-entity.
-      entityId,
-      channelId,
-      provider: args.provider,
-      threadId: args.externalId,
-      messageId: args.messageId,
-      participantName: args.participant,
-      // A reply: the channel had an outbound message before this one.
-      ...(lastOutbound
-        ? {
-            isReply: true,
-            repliesToMessageId: lastOutbound.id,
-            lastOutboundAt: lastOutbound.timestamp.toISOString(),
-          }
-        : {}),
-      messagePreview: preview,
-      // Full text so automations can extract URLs/structure past the 120-char
-      // preview. Bounded to 4k: this `data` blob is persisted verbatim in
-      // automation_runs.trigger_payload (+ forwarded to webhook subscribers), so
-      // an unbounded body would bloat the run log and over-expose message text.
-      // 4k covers any real chat message (Discord caps at 2k/4k); links live early.
-      content: args.text.slice(0, 4000),
-      // Bounded attachment list (cap 4, {type,url} only) so automations/webhooks
-      // can see inbound media. Same defensive bounding as `content`: this blob is
-      // persisted verbatim in automation_runs.trigger_payload + forwarded to
-      // webhook subscribers, so it must stay small.
-      ...(args.attachments?.length
-        ? {
-            attachments: args.attachments
-              .slice(0, 4)
-              .map((a) => ({ type: a.type, url: a.url })),
-          }
-        : {}),
-    },
-  }).catch((err) => {
-    logger.warn({ err, channelId }, "emitSideEffects failed (non-fatal)");
-  });
 
   return {
     channelId,

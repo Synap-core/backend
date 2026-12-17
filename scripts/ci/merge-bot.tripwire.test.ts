@@ -37,6 +37,7 @@ import {
   MAX_QUEUE_FAILURES_PER_HEAD,
   MAX_TOGGLES_PER_SWEEP,
   MERGE_BOT_LOGIN,
+  NOT_MERGEABLE,
   RERUN_CHECK_NAME,
   commitCarriers,
   descendantNumbers,
@@ -1310,6 +1311,8 @@ if (args[1] === "graphql") {
   if (q.includes("pullRequests(")) say({ data: { repository: { pullRequests: { pageInfo: { hasNextPage: false }, nodes: data.prs } } } });
   if (q.includes("enqueuePullRequest")) {
     if (data.alreadyQueued) die("GraphQL: Pull request is already in the merge queue (enqueuePullRequest)");
+    const refusal = (data.refuseEnqueue || {})[(args.find((a) => a.startsWith("id=")) || "").slice(3)];
+    if (refusal) die(refusal);
     if (jump && data.refuseJump) die("GraphQL: jump not allowed");
     say({ data: { enqueuePullRequest: { mergeQueueEntry: { position: 1, state: "QUEUED" } } } });
   }
@@ -1701,6 +1704,73 @@ describe(
       });
       expect(r).toMatchObject({ code: 0, enqueued: [1], failures: 0 });
       expect(out).toMatch(/#1 was already queued/);
+    });
+
+    // GitHub's words, verbatim from the red push passes of 11-14 Dec (#1824,
+    // #1848, #1882): the listing, read right after main moved, said UNKNOWN.
+    const CONFLICT =
+      "gh: Pull request has merge conflicts and Pull request not in mergeable state";
+    it("an enqueue GitHub refuses as not mergeable is a skip: the pass stays green and the next PR is still enqueued", async () => {
+      const d = queueData();
+      const { r, calls, out } = await bot({
+        ...d,
+        prs: [d.prs[0], d.prs[3]],
+        refuseEnqueue: { PR_4: CONFLICT },
+      });
+      expect(r).toMatchObject({
+        code: 0,
+        enqueued: [1],
+        unmergeable: [4],
+        failures: 0,
+      });
+      // The jumper is not tried again without the jump: it would be refused alike.
+      expect(
+        mutations(calls, "enqueuePullRequest").map((c) => [
+          varOf(c, "id"),
+          varOf(c, "jump"),
+        ])
+      ).toEqual([
+        ["PR_4", "true"],
+        ["PR_1", "false"],
+      ]);
+      expect(out).toMatch(
+        /#4 not enqueued: GitHub refused it as not mergeable \(.*merge conflicts/
+      );
+      expect(out).not.toMatch(/could not be enqueued/);
+      expect(out).toMatch(
+        /1 refused as not mergeable \(#4\), 0 write\(s\) failed/
+      );
+    });
+    it("any other refused enqueue is still a failed write and turns the pass red", async () => {
+      const d = queueData();
+      const { r, out } = await bot({
+        ...d,
+        prs: [d.prs[0]],
+        refuseEnqueue: {
+          PR_1: 'gh: Pull request Required status check "Release gate" is expected.',
+        },
+      });
+      expect(r).toMatchObject({
+        code: 1,
+        enqueued: [],
+        unmergeable: [],
+        failures: 1,
+      });
+      expect(out).toMatch(/#1 could not be enqueued: .*is expected/);
+    });
+    it("NOT_MERGEABLE reads GitHub's conflict refusal, never another error", () => {
+      expect(NOT_MERGEABLE.test(CONFLICT)).toBe(true);
+      expect(NOT_MERGEABLE.test("Pull request not in mergeable state")).toBe(
+        true
+      );
+      for (const other of [
+        'Pull request Required status check "Full suite" is expected.',
+        "Pull request is already in the merge queue",
+        "Resource not accessible by integration",
+        "gh: HTTP 502",
+        "Bad credentials (HTTP 401)",
+      ])
+        expect(NOT_MERGEABLE.test(other), other).toBe(false);
     });
 
     it("a PR's CI run judges THAT PR only, and toggles no victim", async () => {

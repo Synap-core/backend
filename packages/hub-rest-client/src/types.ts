@@ -2501,7 +2501,9 @@ export interface HubView {
 
 /**
  * The surface find contract, a structural mirror of `@synap-core/types/surfaces`
- * (`SurfaceRow`, `SurfacesForObject`): this package has no dependencies.
+ * (`SurfaceRow`, `SurfacesForObject`): this package has no dependencies. The
+ * anchor kinds are pinned EQUAL to `AnchorKind` by
+ * `parity/surface-anchor-kind.floor.ts`.
  */
 export type HubSurfaceAnchorKind =
   | "entity"
@@ -2510,7 +2512,8 @@ export type HubSurfaceAnchorKind =
   | "project"
   | "track"
   | "playbook"
-  | "session";
+  | "session"
+  | "document";
 
 export interface HubSurfaceRow {
   id: string;

@@ -8,7 +8,13 @@
  *   - no file of the OAuth router other than `client-metadata.ts` makes an
  *     outbound request (fetch / node:http(s) / undici / the pinned GET);
  *   - the pinned GET is used only by the reviewed SSRF-safe clients;
- *   - the CIMD resolver is reached only through the consent module's phase 1.
+ *   - the CIMD resolver is reached only from its reviewed callers: the
+ *     consent module's phase 1, and a pod admin's approval of an app for the
+ *     whole pod (`services/pod-app-approval.ts`, decision 15a58e96), which
+ *     reads the document it approves through the same resolver (same SSRF
+ *     bounds, fetch budget and validation) so the approval pins THAT
+ *     document's hash. A stranger's URL reaches it only at /authorize; the
+ *     admin's door is a fresh sign-in with a proof of presence.
  */
 
 import { describe, expect, it } from "vitest";
@@ -59,11 +65,15 @@ describe("CIMD fetch tripwire", () => {
     ]);
   });
 
-  it("the CIMD resolver is reached only from consent.ts (phase 1 of /authorize)", () => {
+  it("the CIMD resolver is reached only from consent.ts (phase 1 of /authorize) and the admin's pod-wide approval", () => {
     const callers = sourceFiles(SRC)
       .filter((f) => !f.endsWith("client-metadata.ts"))
       .filter((f) => /\bresolveCimdClient\b/.test(readFileSync(f, "utf8")))
-      .map((f) => relative(SRC, f));
-    expect(callers).toEqual(["routers/oauth/consent.ts"]);
+      .map((f) => relative(SRC, f))
+      .sort();
+    expect(callers).toEqual([
+      "routers/oauth/consent.ts",
+      "services/pod-app-approval.ts",
+    ]);
   });
 });

@@ -260,7 +260,7 @@ export async function getPersonality(
  * never an app grant's: the turn wears what its person can wear, and the IS
  * turn itself stays bounded by the grant.
  */
-async function liveRowFor(
+export async function liveRowFor(
   userId: string,
   slug: string
 ): Promise<PersonalityRow | null> {
@@ -309,9 +309,15 @@ export type TurnPersonalityResolution =
   | { ok: true; personality: TurnPersonality | null }
   | { ok: false; error: string };
 
-/** The refusal sentence for a pick that names nothing the person can wear. */
-export function unknownPersonalitySentence(slug: string): string {
-  return `No personality "${slug}" is available to you (it does not exist or was archived). Pick one from GET /api/hub/personalities.`;
+/**
+ * The refusal sentence for a pick that names nothing the person can wear.
+ * `pickFrom` names where the caller finds one it can (default: the Hub list).
+ */
+export function unknownPersonalitySentence(
+  slug: string,
+  pickFrom = "Pick one from GET /api/hub/personalities."
+): string {
+  return `No personality "${slug}" is available to you (it does not exist or was archived). ${pickFrom}`;
 }
 
 /**

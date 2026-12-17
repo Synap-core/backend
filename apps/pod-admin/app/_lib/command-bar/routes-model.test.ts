@@ -13,6 +13,7 @@ import { en, fr } from "./copy";
 import {
   alreadyFiled,
   canTake,
+  defaultHighlight,
   failedOutcome,
   intentRows,
   keepOutcome,
@@ -22,7 +23,10 @@ import {
   noteTitle,
   processAct,
   requiredInputs,
+  rowGroup,
+  rowWrites,
   runOutcome,
+  startRow,
   SESSION_FROM_WORDS_HOLDS_FILE,
   STRONG_MATCH_TERMS,
   type ProcessMatchLike,
@@ -60,21 +64,28 @@ describe("the catalog", () => {
 });
 
 describe("the rows under what was typed", () => {
-  it("a strong process leads, then what the pod found, then Start work, then Keep as a note", () => {
+  it("what the pod found comes first (Open), then the process and Start work on (Start work), then Keep as a note (Keep)", () => {
     const list = rows({ find: ["a", "b"], process: process() });
     expect(list.map((r) => r.kind)).toEqual([
+      "find",
+      "find",
       "process",
-      "find",
-      "find",
       "session",
       "note",
     ]);
     expect(list.map((r) => r.key)).toEqual([
-      "process-p1",
       "find-a",
       "find-b",
+      "process-p1",
       "route-session",
       "route-note",
+    ]);
+    expect(list.map(rowGroup)).toEqual([
+      "open",
+      "open",
+      "start",
+      "start",
+      "keep",
     ]);
   });
 
@@ -301,6 +312,52 @@ describe("how a process row acts", () => {
   });
 });
 
+describe("Enter never writes by default", () => {
+  const asks = process({
+    id: "p2",
+    params: [{ name: "topic", required: true }],
+  });
+  const page = process({ id: "p3", runsWithoutSubject: false });
+
+  it("a row that runs, starts or keeps writes; a found row and a process's page or ask form do not", () => {
+    const list = rows({ find: ["a"], process: process() });
+    expect(list.map(rowWrites)).toEqual([false, true, true, true]);
+    expect(rowWrites(rows({ process: asks })[0]!)).toBe(false);
+    expect(rowWrites(rows({ process: page })[0]!)).toBe(false);
+  });
+
+  it("the default highlight is the first found row, whatever process matched", () => {
+    expect(defaultHighlight(rows({ find: ["a"], process: process() }))).toBe(0);
+    expect(rows({ find: ["a"], process: process() })[0]!.kind).toBe("find");
+  });
+
+  it("with nothing found and a process that would RUN, no row is highlighted: Enter has nothing to take", () => {
+    expect(defaultHighlight(rows({ process: process() }))).toBe(-1);
+    // A typo: only the two routes are listed.
+    expect(defaultHighlight(rows({ typed: "crmm" }))).toBe(-1);
+    // A file with no words: only "Keep as a note".
+    expect(defaultHighlight(rows({ typed: "", attached: true }))).toBe(-1);
+  });
+
+  it("with nothing found, a process that opens its page or asks first is a door: it is the default", () => {
+    expect(defaultHighlight(rows({ process: asks }))).toBe(0);
+    expect(defaultHighlight(rows({ process: page }))).toBe(0);
+  });
+
+  it("Cmd/Ctrl+Enter takes the highlighted route, else the first route: Start work before Keep", () => {
+    const list = rows({ find: ["a", "b"], process: process() });
+    // The default highlight is a found row: the first route is the process.
+    expect(startRow(list, defaultHighlight(list))).toBe(2);
+    // The person moved to "Keep as a note": that one.
+    expect(startRow(list, 4)).toBe(4);
+    // No highlight at all (a typo): "Start work on".
+    const typo = rows({ typed: "crmm" });
+    expect(typo[startRow(typo, -1)]!.kind).toBe("session");
+    // Only found rows (one letter): nothing to start.
+    expect(startRow(rows({ typed: "a", find: ["x"] }), 0)).toBe(-1);
+  });
+});
+
 describe("what Enter may take", () => {
   it("a find row at any time: it only opens a page", () => {
     expect(canTake({ kind: "find" }, true)).toBe(true);
@@ -329,7 +386,12 @@ describe("what Enter may take", () => {
     expect(moveHighlight(2, "ArrowDown", 3)).toBe(2);
     expect(moveHighlight(0, "ArrowUp", 3)).toBe(0);
     expect(moveHighlight(1, "ArrowUp", 3)).toBe(0);
-    expect(moveHighlight(4, "ArrowDown", 0)).toBe(0);
+    expect(moveHighlight(4, "ArrowDown", 0)).toBe(-1);
+  });
+
+  it("from no highlight, ArrowDown takes the first row and ArrowUp none", () => {
+    expect(moveHighlight(-1, "ArrowDown", 2)).toBe(0);
+    expect(moveHighlight(-1, "ArrowUp", 2)).toBe(-1);
   });
 });
 
@@ -372,7 +434,7 @@ describe("what a process run answers", () => {
     expect(out).not.toHaveProperty("door");
   });
 
-  it("a run already going names its session in the pod's words", () => {
+  it("a run already going is said in the catalog's words, never the pod's English sentence, with its session's door", () => {
     expect(
       runOutcome(
         "X",
@@ -385,21 +447,33 @@ describe("what a process run answers", () => {
     ).toEqual({
       kind: "said",
       tone: "ok",
-      message: { text: "Already running." },
+      message: { key: "route.run.alreadyRunning", vars: { name: "X" } },
       door: { key: "route.door.session", to: { object: "session", id: "s2" } },
     });
   });
 
   it("a run that did not start says why and is never read as started", () => {
-    for (const status of ["blocked", "skipped"]) {
+    for (const status of ["blocked", "skipped"] as const) {
       expect(
         runOutcome("X", answer({ status, message: "Not enabled here." }))
       ).toEqual({
         kind: "said",
         tone: "fail",
-        message: { text: "Not enabled here." },
+        // The headline is ours; the pod's sentence is only the reason.
+        message: { key: `route.run.${status}`, vars: { name: "X" } },
+        detail: "Not enabled here.",
       });
     }
+    expect(
+      runOutcome("X", answer({ status: "generated", proposalId: "pr2" }))
+    ).toMatchObject({
+      tone: "wait",
+      message: { key: "route.run.generated" },
+      door: { to: { object: "proposal", id: "pr2" } },
+    });
+    expect(
+      runOutcome("X", answer({ status: "draft", session: { id: "s3" } }))
+    ).toMatchObject({ tone: "ok", message: { key: "route.run.draft" } });
     // "running" with no session to land on is not a start either.
     expect(runOutcome("X", answer({ message: "?" }))).toMatchObject({
       kind: "said",
@@ -502,12 +576,7 @@ describe("a route that failed", () => {
       keepOutcome({ status: "applied", created: [] }),
       keepOutcome({ status: "proposed", created: [], proposalId: "p" }),
     ].flatMap((o) =>
-      o.kind === "said"
-        ? [
-            ...("key" in o.message ? [o.message.key] : []),
-            ...(o.door ? [o.door.key] : []),
-          ]
-        : []
+      o.kind === "said" ? [o.message.key, ...(o.door ? [o.door.key] : [])] : []
     );
     expect(keys.length).toBeGreaterThanOrEqual(8);
     for (const key of keys) expect(en).toHaveProperty([key]);

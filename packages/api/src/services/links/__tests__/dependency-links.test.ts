@@ -13,10 +13,18 @@ const { queue, inserts, deletes, dbStub } = vi.hoisted(() => {
   const queue: unknown[][] = [];
   const inserts: unknown[] = [];
   const deletes: unknown[] = [];
+  // An insert's RETURNING is the row it wrote: the queued result (its id)
+  // over the values given, as Postgres returns it.
+  let written: Record<string, unknown> | null = null;
   function chain(): Record<string, unknown> {
     const node: Record<string, unknown> = {
       then(resolve: (v: unknown) => unknown) {
-        return Promise.resolve(queue.shift() ?? []).then(resolve);
+        const rows = (queue.shift() ?? []) as Array<Record<string, unknown>>;
+        const over = written;
+        written = null;
+        return Promise.resolve(
+          over ? rows.map((r) => ({ ...over, ...r })) : rows
+        ).then(resolve);
       },
     };
     for (const m of [
@@ -31,19 +39,26 @@ const { queue, inserts, deletes, dbStub } = vi.hoisted(() => {
       node[m] = () => node;
     }
     node.values = (v: unknown) => {
-      inserts.push(v);
+      // THE link door inserts a batch: each row is one insert here.
+      const rows = (Array.isArray(v) ? v : [v]) as Array<
+        Record<string, unknown>
+      >;
+      inserts.push(...rows);
+      written = rows[0] ?? null;
       return node;
     };
     return node;
   }
   const shared = chain();
-  const dbStub = {
+  const dbStub: Record<string, unknown> = {
     select: () => shared,
     insert: () => shared,
     delete: () => {
       deletes.push(true);
       return shared;
     },
+    // THE link door writes in a transaction: the stub is its own.
+    transaction: async (fn: (tx: unknown) => unknown) => fn(dbStub),
   };
   return { queue, inserts, deletes, dbStub };
 });
@@ -52,6 +67,19 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return { ...actual, db: dbStub };
 });
+// THE link door owes its fact in the write's transaction: the owe and the
+// after-commit dispatch are captured here (their suites: links-door.pglite
+// and events owed-events.test.ts).
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  oweEvent: async (_tx: unknown, fact: { subjectId: string }) => ({
+    id: `owed-${fact.subjectId}`,
+    at: new Date(0),
+    type: "link.owed",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 0,
+}));
 
 const visibility = vi.fn(
   async (_e: unknown, _u: string, _w: unknown) =>
@@ -95,6 +123,31 @@ vi.mock("../../../utils/domain-mutation.js", () => ({
   },
 }));
 
+// A drop RELEASES a `blocked_by` row (L5): the release write (row lock,
+// state move, its transition owed in the outbox) runs for real in
+// blocked-by-release.pglite; here it is captured, and answers the queued rows.
+const releases: Array<{ selector: unknown; reason: unknown }> = [];
+vi.mock("../links-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  releaseLinks: async (
+    _tx: unknown,
+    selector: unknown,
+    opts: { reason: unknown }
+  ) => {
+    releases.push({ selector, reason: opts.reason });
+    return {
+      rows: (queue.shift() ?? []) as Array<{ id: string }>,
+      afterCommit: async () => {},
+    };
+  },
+}));
+// Its Wait (R3b): bound and ended for real in blocked-by-release.pglite.
+vi.mock("../blocked-by-waits.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  bindBlockedByWait: async () => "bound" as const,
+  endBlockedByWaits: async () => 0,
+}));
+
 const stamps: Array<Record<string, unknown>> = [];
 vi.mock("../../proposals/stamp-materialized.js", () => ({
   stampAutoApprovedCreate: async (o: Record<string, unknown>) => {
@@ -103,6 +156,7 @@ vi.mock("../../proposals/stamp-materialized.js", () => ({
 }));
 
 import {
+  DROPPED_WITHOUT_REASON_WARNING,
   governedDependencyLink,
   governedRemoveDependencyLink,
   readDependencyState,
@@ -128,6 +182,7 @@ beforeEach(() => {
   deletes.length = 0;
   mutations.length = 0;
   stamps.length = 0;
+  releases.length = 0;
   visibility.mockClear();
   oneEnd.mockClear();
   oneEnd.mockResolvedValue(null);
@@ -211,13 +266,18 @@ describe("validateDependencyEdge — the endpoint floor", () => {
   it("M1: removing floors ONLY the blocked end — a blocker the owner cannot see can still be dropped", async () => {
     visibility.mockResolvedValue({ status: 404, error: "Track not found" });
     queue.push([{ w: "ws-1", o: U }]); // from-end home
-    queue.push([{ id: "link-1", workspaceId: "ws-1" }]); // delete … returning
+    queue.push([{ id: "link-1", workspaceId: "ws-1" }]); // the released row
     const r = await governedRemoveDependencyLink({
       edge,
       userId: U,
       door: "test",
     });
-    expect(r).toEqual({ status: "removed", removed: 1 });
+    // No reason given: released all the same, and said so (D6).
+    expect(r).toEqual({
+      status: "removed",
+      removed: 1,
+      warning: DROPPED_WITHOUT_REASON_WARNING,
+    });
     expect(visibility).not.toHaveBeenCalled();
     expect(oneEnd).toHaveBeenCalledWith("entity", T1, U, null);
   });
@@ -334,21 +394,25 @@ describe("governedDependencyLink — governance + event", () => {
     });
   });
 
-  it("delete emits link.delete per removed row", async () => {
+  it("a removal RELEASES the edge with its reason, never a delete (L5)", async () => {
     queue.push([{ w: "ws-1" }]);
-    queue.push([{ id: "link-3", workspaceId: "ws-1" }]);
+    queue.push([{ id: "link-3", workspaceId: "ws-1" }]); // the released row
     const r = await governedRemoveDependencyLink({
       edge,
       userId: U,
       door: "test",
     });
-    expect(r).toEqual({ status: "removed", removed: 1 });
-    expect(gate.mock.calls[0]![0]).toMatchObject({ action: "delete" });
-    expect(mutations[0]).toMatchObject({
-      subjectType: "link",
-      action: "delete",
-      subjectId: "link-3",
+    // No reason given: released all the same, and said so (D6).
+    expect(r).toEqual({
+      status: "removed",
+      removed: 1,
+      warning: DROPPED_WITHOUT_REASON_WARNING,
     });
+    expect(gate.mock.calls[0]![0]).toMatchObject({ action: "delete" });
+    expect(releases).toEqual([
+      { selector: { edge }, reason: "Removed (no reason given)" },
+    ]);
+    expect(deletes).toHaveLength(0);
   });
 });
 

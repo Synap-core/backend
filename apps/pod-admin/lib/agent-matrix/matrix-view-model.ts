@@ -33,9 +33,9 @@ import {
 export interface MarkView {
   glyph: string;
   tone: (typeof MATRIX_MARKS)[MatrixMark]["tone"];
-  /** The mark's words ("Acts", "Mixed"). */
+  /** The mark’s words ("Goes ahead", "Mixed"). */
   label: string;
-  /** The split in words, only when it is mixed ("2 acts, 1 asks first"). */
+  /** The split in words, only when it is mixed ("2 goes ahead, 1 asks first"). */
   splitWords: string | null;
 }
 

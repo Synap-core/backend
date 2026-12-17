@@ -70,14 +70,18 @@ vi.mock("@synap/events", async (importOriginal) => ({
   emitSideEffects: vi.fn(async (e: Record<string, unknown>) => {
     h.emits.push(e);
   }),
-  // The durable event door (plan E2): owed in the advance's transaction,
-  // dispatched after it. Faked: this suite reads the older emit.
-  oweEvent: async () => ({
-    id: "owed-1",
-    at: new Date(0),
-    type: "focus_session.stage_changed.completed",
-    duplicate: false,
-  }),
+  // The durable event door (plan E2, FULL): the advance's `stage_changed`
+  // is owed in its transaction and dispatched after it; the owed fact IS
+  // the event, recorded beside any other emit.
+  oweEvent: async (_tx: unknown, fact: Record<string, unknown>) => {
+    h.emits.push(fact);
+    return {
+      id: "owed-1",
+      at: new Date(0),
+      type: "focus_session.stage_changed.completed",
+      duplicate: false,
+    };
+  },
   dispatchOwed: async () => 0,
 }));
 vi.mock("../../playbooks/stage-gate.js", () => ({

@@ -59,6 +59,7 @@ describe("who sees the onboarding step", () => {
     hasSavedChoice: false,
     waiting: 3,
     narrowed: false,
+    role: "admin" as const,
   };
   it("a person with items waiting who never chose", () => {
     expect(showReviewOnboarding(base)).toBe(true);
@@ -67,6 +68,9 @@ describe("who sees the onboarding step", () => {
     expect(showReviewOnboarding({ ...base, hasSavedChoice: true })).toBe(false);
     expect(showReviewOnboarding({ ...base, waiting: 0 })).toBe(false);
     expect(showReviewOnboarding({ ...base, narrowed: true })).toBe(false);
+  });
+  it("never to a member, nor an owner who keeps operations off: they get the default (founder, 15 Dec 2026)", () => {
+    expect(showReviewOnboarding({ ...base, role: "member" })).toBe(false);
   });
   it("never while the saved choice is unknown — loading or a failed read", () => {
     expect(showReviewOnboarding({ ...base, prefsLoaded: false })).toBe(false);

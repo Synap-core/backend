@@ -43,6 +43,7 @@ import {
 import { isImportRunSession } from "@synap-core/types/imports";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { importItemsWhere } from "../imports/read-model.js";
+import { readImportRunMade, type ImportRunMade } from "./import-run-made.js";
 import { classifyDegradedReason } from "../capture-agent/capture-degraded-guidance.js";
 import {
   deriveImportRun,
@@ -61,7 +62,8 @@ export const IMPORT_RUN_PROPOSALS_MAX = 1000;
 export const IMPORT_RUN_DETAIL_MAX = 20;
 
 export type ImportRunRead =
-  ImportRunView | { status: "not_import"; sessionId: string };
+  | (ImportRunView & { made: ImportRunMade | null })
+  | { status: "not_import"; sessionId: string };
 
 const str = (v: unknown): string | null =>
   typeof v === "string" && v.trim() ? v : null;
@@ -70,8 +72,13 @@ const str = (v: unknown): string | null =>
 export function importRunFacts(row: {
   manifestIds: unknown;
   curation: unknown;
+  runResult?: unknown;
 }): ImportRunSessionFacts {
   const curation = row.curation as Record<string, unknown> | null;
+  const result =
+    row.runResult && typeof row.runResult === "object"
+      ? (row.runResult as Record<string, unknown>)
+      : null;
   const groups = Array.isArray(curation?.groups) ? curation!.groups : [];
   return {
     curation:
@@ -90,6 +97,14 @@ export function importRunFacts(row: {
     manifestIds: Array.isArray(row.manifestIds)
       ? row.manifestIds.filter((id): id is string => typeof id === "string")
       : [],
+    runResult: result
+      ? {
+          proposalId: str(result.proposalId),
+          filesProcessed: result.filesProcessed,
+          filesFailed: result.filesFailed,
+          reimport: result.reimport,
+        }
+      : null,
   };
 }
 
@@ -128,11 +143,14 @@ export async function readImportRun(args: {
   const [session] = await database
     .select({
       id: focusSessions.id,
+      title: focusSessions.title,
       ownerId: focusSessions.userId,
       intake: drizzleSql<unknown>`${focusSessions.metadata} -> 'intake'`,
       manifestIds: drizzleSql<unknown>`${focusSessions.metadata} #> '{run,sourceDocumentIds}'`,
       // A curate import's groups are few (the person names them): whole.
       curation: drizzleSql<unknown>`${focusSessions.metadata} -> 'importCuration'`,
+      // The job's own result (a run that filed nothing records it here).
+      runResult: drizzleSql<unknown>`${focusSessions.metadata} #> '{run,result}'`,
     })
     .from(focusSessions)
     .where(
@@ -159,7 +177,7 @@ export async function readImportRun(args: {
   // it as gone, it is never sent to the uuid column.
   const manifestIds = facts.manifestIds.slice(0, IMPORT_RUN_ITEMS_MAX);
   const lookup = manifestIds.filter((id) => isUuid(id));
-  const [byManifest, curated, filed, detail] = await Promise.all([
+  const [byManifest, curated, filed, detail, made] = await Promise.all([
     lookup.length
       ? database
           .select(DOC_COLUMNS)
@@ -190,11 +208,15 @@ export async function readImportRun(args: {
         >`${proposals.data} #>> '{importBuild,groupKey}'`,
         filesProcessed: drizzleSql<unknown>`${proposals.data} #> '{quality,counts,filesProcessed}'`,
         filesFailed: drizzleSql<unknown>`${proposals.data} #> '{quality,counts,filesFailed}'`,
+        filesNotStructured: drizzleSql<unknown>`${proposals.data} #> '{quality,counts,filesNotStructured}'`,
+        filesEmpty: drizzleSql<unknown>`${proposals.data} #> '{quality,counts,filesEmpty}'`,
         reimportFiles: drizzleSql<unknown>`${proposals.data} #> '{reimport,files}'`,
         reimportUnchanged: drizzleSql<unknown>`${proposals.data} #> '{reimport,unchanged}'`,
         reimportDeletedInPod: drizzleSql<unknown>`${proposals.data} #> '{reimport,deletedInPod}'`,
         needsAHomeCount: drizzleSql<unknown>`${proposals.data} -> 'needsAHomeCount'`,
         hasNeedsAHome: drizzleSql<boolean>`jsonb_typeof(${proposals.data} -> 'needsAHome') = 'array'`,
+        linkedByName: drizzleSql<unknown>`${proposals.data} #> '{identities,matchedByName}'`,
+        linkedBySignal: drizzleSql<unknown>`${proposals.data} #> '{identities,linkedBySignal}'`,
       })
       .from(proposals)
       .where(eq(proposals.sessionId, session.id))
@@ -211,6 +233,13 @@ export async function readImportRun(args: {
       .where(eq(proposals.sessionId, session.id))
       .orderBy(desc(proposals.createdAt), desc(proposals.id))
       .limit(IMPORT_RUN_DETAIL_MAX),
+    // What its approved proposals made (the result page, decision 99b638b1).
+    readImportRunMade({
+      sessionId: session.id,
+      userId: args.userId,
+      sessionTitle: session.title ?? null,
+      database,
+    }),
   ]);
 
   const seen = new Set<string>();
@@ -232,7 +261,7 @@ export async function readImportRun(args: {
       (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   );
 
-  return deriveImportRun({
+  const view = deriveImportRun({
     sessionId: session.id,
     facts: { ...facts, manifestIds },
     docs,
@@ -250,4 +279,5 @@ export async function readImportRun(args: {
       proposals: filed.length > IMPORT_RUN_PROPOSALS_MAX,
     },
   });
+  return { ...view, made };
 }

@@ -174,6 +174,26 @@ describe("sessionUpdateView", () => {
     expect(SESSION_UPDATE_KEYS.has("agentName")).toBe(true);
   });
 
+  it("a REASSIGN (both halves in one request) reads as the hand-off, naming who it replaces", () => {
+    const v = sessionUpdateView(
+      {
+        id: "s1",
+        addAgentId: "a2",
+        agentName: "Codex",
+        removeAgentId: "a1",
+        removedAgentName: "Claude Code",
+      },
+      null
+    );
+    expect(v?.roster).toEqual({
+      change: "added",
+      agentId: "a2",
+      agentName: "Codex",
+      replaces: { agentId: "a1", agentName: "Claude Code" },
+    });
+    expect(SESSION_UPDATE_KEYS.has("removedAgentName")).toBe(true);
+  });
+
   it("nothing it owns: null", () => {
     expect(sessionUpdateView({ id: "s1", sessionName: "x" }, null)).toBeNull();
     expect(sessionUpdateView(null, null)).toBeNull();

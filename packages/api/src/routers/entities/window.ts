@@ -32,7 +32,10 @@ export const entityWindowInput = z.object({
   projectId: z.string().uuid().optional(),
   /** Inclusive lower bound (ISO-8601). */
   from: z.coerce.date(),
-  /** Exclusive upper bound: consecutive windows tile. At most 93 days after `from`. */
+  /**
+   * Exclusive upper bound: consecutive windows tile. At most
+   * `TIME_READ_CAPS.dated.wideDays` after `from`.
+   */
   to: z.coerce.date(),
   /** Only records in these lifecycle categories (a role's date: its facet's). */
   statusCategory: z

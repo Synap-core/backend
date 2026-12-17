@@ -6,9 +6,9 @@
  *
  * Who draws an object: its own choice (a view's bound cell, a record's or a
  * kind's look: `resolveObjectRenderer`, `@synap-core/types/renderer-resolution`)
- * → the pod's pack for its type → the default pack → the only installed pack
- * (a pod with one pack and no choice, as every pod before packs) → the basic
- * look. The pack rungs are `resolvePackFallback` below: its answer IS a
+ * → the pod's pack for its type → the default pack (`effectiveDefaultPack`:
+ * the chosen one, else the oldest install, so a pod with one pack and no
+ * choice draws as every pod before packs) → the basic look. The pack rungs are `resolvePackFallback` below: its answer IS a
  * pack-drawn host's `localFallback`, the one rung `resolveObjectRenderer`
  * leaves to the host. The resolution module imports nothing (the leaf rule,
  * `renderables.test.ts`), so the walk lives here, beside the choices it reads;
@@ -113,6 +113,29 @@ export function rendererPackChoiceProblems(
   return problems;
 }
 
+/**
+ * THE pod's default pack: the ONE rule every surface reads (the API's
+ * `renderers.status` legacy fields and host modules, pod admin's "Default"
+ * mark, and the walk below), so what is marked Default is what draws:
+ *   1. the chosen default (`choices.default`), when it is installed;
+ *   2. else the OLDEST install (`packs` is oldest install first, as
+ *      `renderers.status` returns them): the only pack on a pod with one,
+ *      and on a pod with two or more and no default row (which the API's
+ *      install invariant prevents) the pack the pod drew with first.
+ * Null only when no pack is installed.
+ */
+export function effectiveDefaultPack<P extends { slug: string }>(
+  packs: readonly P[],
+  choices: RendererPackChoices | null | undefined
+): P | null {
+  const chosen = choices?.default;
+  return (
+    (chosen ? packs.find((p) => p.slug === chosen) : undefined) ??
+    packs[0] ??
+    null
+  );
+}
+
 /** Which rung of the pack walk answered. */
 export type PackFallbackVia = "type-choice" | "default-pack" | "only-pack";
 
@@ -138,10 +161,10 @@ export interface ResolvePackFallbackInput {
  * The cell a host that draws through packs falls back to (plan a12d63d3 §3):
  *   1. the pack chosen for the content type, when it is installed and its
  *      `defaults` name an installed cell for it;
- *   2. the DEFAULT pack, the same way;
- *   3. the ONLY installed pack, the same way: a pod with one pack and no
- *      choice draws as every pod did before packs;
- *   4. nothing (the host's basic look).
+ *   2. the DEFAULT pack (`effectiveDefaultPack`, the one rule), the same
+ *      way: on a pod with one pack and no choice that is the only pack
+ *      (`via: "only-pack"`), so it draws as every pod did before packs;
+ *   3. nothing (the host's basic look).
  * A chosen pack that was removed, or that lacks the cell, falls to the next
  * rung; never an error. The answer is the host's `localFallback`.
  */
@@ -164,9 +187,14 @@ export function resolvePackFallback(
     if (!installed(cellKey)) return null;
     return { ref: { kind: "cell", cellKey, props: {} }, pack: pack.slug, via };
   };
+  const def = effectiveDefaultPack(packs, choices);
   return (
     drawWith(choices?.types[contentType], "type-choice") ??
-    drawWith(choices?.default, "default-pack") ??
-    (packs.length === 1 ? drawWith(packs[0]!.slug, "only-pack") : null)
+    drawWith(
+      def?.slug,
+      packs.length === 1 && def?.slug !== choices?.default
+        ? "only-pack"
+        : "default-pack"
+    )
   );
 }

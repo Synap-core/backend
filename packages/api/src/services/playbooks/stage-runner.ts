@@ -282,8 +282,7 @@ async function askWhoWorksIt(p: {
     await import("../focus-sessions/delegate-output.js");
   const { normalizeExpectedLabel } =
     await import("../focus-sessions/expected-label.js");
-  const { blockExpectedOutput } =
-    await import("../focus-sessions/block-output.js");
+  const { fileAsk } = await import("../focus-sessions/file-ask.js");
   const wanted = normalizeExpectedLabel(label);
   const declared = await updateExpectedOutputsLocked(
     p.session.id,
@@ -307,7 +306,7 @@ async function askWhoWorksIt(p: {
     yes: { description: "The run's agent does this step" },
     no: { description: "Name another agent for it in the session" },
   };
-  await blockExpectedOutput({
+  await fileAsk({
     sessionId: p.session.id,
     userId: p.session.userId,
     expectedLabel: label,

@@ -108,10 +108,8 @@ const FORGED: Record<string, unknown> = {
     relayedBy: "forged-agent",
     relayedAt: "2020-01-01T00:00:00.000Z",
   },
-  // The question's life, written only by the question door (A3): an agent
-  // filing its slot under another question's subject, closing it on an
-  // event of its choosing, keeping it alive, or forging how it closed.
-  subjectKey: "pr:forged/repo#1",
+  // The question's life, written only by its doors: an agent closing it
+  // on an event of its choosing, keeping it alive, or forging how it closed.
   resolvesWhen: { moves: "date:2020-01-01" },
   lapsesAt: "2099-01-01T00:00:00Z",
   onLapse: "recommended",
@@ -124,6 +122,8 @@ const FORGED: Record<string, unknown> = {
     sessionId: "99999999-9999-4999-8999-999999999999",
     key: "forged-question",
   },
+  parkedAt: "2026-09-02T09:00:00.000Z",
+  foldedInto: { key: "head", at: "2026-09-02T09:00:00.000Z" },
 };
 
 describe("a declared slot carries no receipt it did not earn", () => {
@@ -234,9 +234,12 @@ describe("a declared slot carries no receipt it did not earn", () => {
       [
         "the approval executor (the write an AI caller reaches)",
         "../routers/proposals/executors/focus-session.ts",
-        // Keyed at birth (`stampSlotKeys`, A2) around the floor — the floor
-        // itself is what this asserts, so the wrapper is allowed, not required.
-        [/expectedOutputs:\s*(?:stampSlotKeys\(\s*)?sanitizeDeclaredOutputs\(/],
+        // Keyed at birth (`stampSlotKeys`, A2) and filed through the question
+        // door (`fileAskList`, A3) around the floor — the floor itself is what
+        // this asserts, so the wrappers are allowed, not required.
+        [
+          /expectedOutputs:\s*(?:stampSlotKeys\(\s*)?(?:fileAskList\(\s*\[\],\s*)?sanitizeDeclaredOutputs\(/,
+        ],
       ],
     ];
 

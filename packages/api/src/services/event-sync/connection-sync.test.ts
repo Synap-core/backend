@@ -22,6 +22,8 @@ const h = vi.hoisted(() => ({
   upsert: vi.fn(),
   relCreate: vi.fn(),
   emit: vi.fn(),
+  /** The progress signals owed (`oweEvent`, delivery `signal`). */
+  owe: vi.fn(),
   send: vi.fn(),
   notify: vi.fn(),
   proposalStatus: vi.fn(),
@@ -162,6 +164,13 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...actual,
     emitSideEffects: h.emit,
     getBoss: () => ({ send: h.send }),
+    // The progress SIGNAL is owed through the outbox (W-b); recorded here,
+    // its delivery is the outbox's (owed-events.test.ts).
+    oweEvent: async (_tx: unknown, fact: Record<string, unknown>) => {
+      h.owe(fact);
+      return { id: "owed-1", at: new Date(), type: "", duplicate: false };
+    },
+    dispatchOwed: async () => 0,
   };
 });
 
@@ -174,6 +183,8 @@ vi.mock("@synap/database", async (importOriginal) => {
         entities: { findMany: async () => h.entityRows },
         tools: { findMany: async () => h.toolRows },
       },
+      // The progress signal is owed in its own transaction.
+      transaction: async (fn: (tx: unknown) => unknown) => fn({}),
       // The event kind refreshes a matched event's times through db.update.
       update: (...args: unknown[]) => {
         h.dbUpdate(...args);
@@ -788,12 +799,15 @@ describe("first run of a connection → ONE grouped import proposal", () => {
       });
       expect(typeof h.state[kind]!.cursor).toBe("string");
     }
-    expect(h.emit).toHaveBeenCalledWith(
+    expect(h.owe).toHaveBeenCalledWith(
       expect.objectContaining({
         subjectType: "connection_sync",
         action: "progress",
         subjectId: "conn-1",
         origin: "sync",
+        // Each kind folds apart (F7).
+        signalPart: "event",
+        delivery: "signal",
         data: expect.objectContaining({
           kind: "event",
           phase: "review_ready",
@@ -909,13 +923,8 @@ describe("steady run under an auto rule", () => {
         logData: expect.objectContaining({ type: "attended_by" }),
       })
     );
-    // No bare fan-out for a write — progress events are the only direct emits.
-    expect(
-      h.emit.mock.calls.filter(
-        (c) =>
-          (c[0] as { subjectType: string }).subjectType !== "connection_sync"
-      )
-    ).toEqual([]);
+    // No bare fan-out for a write: progress is an owed signal now (W-b).
+    expect(h.emit.mock.calls).toEqual([]);
   });
 
   it("a synced meeting's attendee edge reaches the interaction reactor (the seam: this producer's fan-out → the REAL reactor)", async () => {
@@ -2040,5 +2049,118 @@ describe("counts.byProfile — what a run found", () => {
     expect((h.state.event!.counts as { byProfile?: Tally }).byProfile).toEqual(
       expected
     );
+  });
+});
+
+describe("intake rules act before the write (Sources S3)", () => {
+  const PROMO_THREAD = {
+    id: "t-promo",
+    messages: [
+      {
+        id: "p1",
+        internalDate: "1784000000000",
+        labelIds: ["INBOX", "CATEGORY_PROMOTIONS"],
+        headers: [
+          { name: "From", value: "Deals <deals@shop.example>" },
+          { name: "To", value: "me@perso.me" },
+        ],
+      },
+      {
+        id: "p2",
+        internalDate: "1784000500000",
+        labelIds: ["SENT"],
+        headers: [
+          { name: "From", value: "me@perso.me" },
+          { name: "To", value: "deals@shop.example" },
+        ],
+      },
+    ],
+  };
+  const PAGE = {
+    ...GMAIL_PAGE,
+    count: 2,
+    threads: [...GMAIL_PAGE.threads, PROMO_THREAD],
+  };
+  const PROMOTIONS = {
+    key: "promotions",
+    label: "Promotions",
+    when: [
+      { any: "messages", path: "labelIds", contains: "CATEGORY_PROMOTIONS" },
+    ],
+  };
+  const completions = () =>
+    h.record.mock.calls
+      .map((c) => c[0] as Record<string, unknown>)
+      .filter((r) => r.subjectType === "connector_sync");
+
+  beforeEach(() => {
+    h.sync.kinds = {
+      event: { enabled: false },
+      contact: { enabled: false },
+      "email.thread": {
+        intake: { "conn-1": { exclude: [PROMOTIONS] } },
+      },
+    };
+    scriptVerbs({ gmail_list_threads: () => run(PAGE) });
+  });
+
+  it("steady auto: a skipped thread writes nothing and emits nothing; the run counts it under its rule", async () => {
+    h.state["email.thread"] = {
+      phase: "synced",
+      cursor: "2026-09-10T00:00:00.000Z",
+    };
+    h.decision.mockResolvedValue({
+      verdict: "auto",
+      source: "rule",
+      ruleId: "r1",
+    });
+    await runConnectionSync({ provider: "google" });
+
+    const written = h.upsert.mock.calls.map(
+      (c) => (c[0] as { externalId: string }).externalId
+    );
+    expect(written).toContain("ana@acme-corp.io");
+    expect(written.some((id) => id.includes("shop.example"))).toBe(false);
+    // No event for anything the rule skipped.
+    expect(
+      h.record.mock.calls.some((c) =>
+        JSON.stringify(c[0]).includes("shop.example")
+      )
+    ).toBe(false);
+    expect(h.state["email.thread"]!.counts).toMatchObject({
+      fetched: 2,
+      skipped: 1,
+      skippedByRule: { promotions: 1 },
+    });
+    expect(completions()).toHaveLength(1);
+    expect(
+      (completions()[0]!.data as { counts: Record<string, unknown> }).counts
+    ).toMatchObject({
+      skipped: 1,
+      skippedByKindRule: { "email.thread": { promotions: 1 } },
+    });
+  });
+
+  it("first import: the one proposal holds nothing the rule skipped", async () => {
+    await runConnectionSync({ provider: "google", reason: "connect" });
+    expect(h.submit).toHaveBeenCalledTimes(1);
+    const filed = JSON.stringify(h.submit.mock.calls[0]);
+    expect(filed).toContain("ana@acme-corp.io");
+    expect(filed).not.toContain("shop.example");
+    expect(h.state["email.thread"]!.counts).toMatchObject({
+      skippedByRule: { promotions: 1 },
+    });
+  });
+
+  it("another connection's rules are not this connection's", async () => {
+    h.sync.kinds["email.thread"] = {
+      intake: { "conn-2": { exclude: [PROMOTIONS] } },
+    };
+    await runConnectionSync({ provider: "google", reason: "connect" });
+    expect(JSON.stringify(h.submit.mock.calls[0])).toContain("shop.example");
+    expect(
+      (h.state["email.thread"]!.counts as { skippedByRule?: unknown })
+        .skippedByRule
+    ).toBeUndefined();
   });
 });

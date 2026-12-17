@@ -110,6 +110,14 @@ export interface ResolveProjectPlacementInput {
    * relational gravity. Bounded to exactly these ids — no wider graph walk.
    */
   relatedEntityIds?: string[];
+  /**
+   * Only rung 1 counts: the write files into a project only when its caller
+   * named one. An import (a vault, a folder) is a person's material, not the
+   * work of the session or agent that ran it: the session's, channel's or
+   * focus's project is never stamped on what it brought in (dogfood 15 Dec
+   * 2026: 79 vault records filed into the importing agent's project).
+   */
+  explicitOnly?: boolean;
 }
 
 const NONE: ProjectPlacement = {
@@ -137,6 +145,14 @@ export async function resolveProjectPlacement(
       projectId: input.explicitProjectId,
       rung: 1,
       reason: "explicit project supplied by the caller",
+    };
+  }
+
+  if (input.explicitOnly) {
+    return {
+      projectId: null,
+      rung: null,
+      reason: "files into a project only when the caller names one",
     };
   }
 

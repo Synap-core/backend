@@ -4,7 +4,7 @@
  * "Makes" read says so, and the page keeps its place in the tree whether a
  * step is selected or not (its flow frame must never mount again).
  */
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -24,7 +24,16 @@ import {
   ProcessStepPanel,
   StepPanelShell,
 } from "./step-panel";
-import type { ProcessStepDetail } from "./step-panel-model";
+import { PR_MOVES_ITS_CHANGE_FLOW } from "./pr-moves-its-change.fixture";
+import {
+  automationStepDetail,
+  type ProcessStepDetail,
+} from "./step-panel-model";
+
+// A French test that fails must not leave the next test speaking French.
+afterEach(() => {
+  h.locale = "en";
+});
 
 const html = (el: ReactElement) => renderToStaticMarkup(el);
 const text = (markup: string) =>
@@ -131,6 +140,7 @@ describe("AutomationStepPanel", () => {
             { value: "pull_request", label: "A pull request" },
             { value: "workflow_run", label: "workflow_run" },
           ],
+          facts: [],
         }}
       />
     );
@@ -161,6 +171,7 @@ describe("AutomationStepPanel", () => {
           total: 2,
           looksAt: null,
           branches: [],
+          facts: [],
         }}
       />
     );
@@ -168,6 +179,210 @@ describe("AutomationStepPanel", () => {
     expect(text(markup)).not.toContain("Step ");
     // Its kind is its title: said once.
     expect(count(text(markup), "Trigger")).toBe(1);
+  });
+});
+
+describe("AutomationStepPanel: what the step does (founder, 14 Dec 2026)", () => {
+  const panel = (id: string) =>
+    html(
+      <AutomationStepPanel
+        onClose={() => {}}
+        detail={automationStepDetail(PR_MOVES_ITS_CHANGE_FLOW, {
+          type: "step",
+          id,
+        })!}
+      />
+    );
+
+  it("every step of his automation draws at least one labelled field", () => {
+    h.locale = "en";
+    const steps = PR_MOVES_ITS_CHANGE_FLOW.nodes.filter(
+      (n) => n.type !== "trigger"
+    );
+    expect(steps).toHaveLength(19);
+    for (const n of steps) {
+      expect(count(panel(n.id), "data-step-field="), n.id).toBeGreaterThan(0);
+    }
+  });
+
+  it("a write reads as what it does, then what it sets, key by key", () => {
+    const page = text(panel("move"));
+    expect(page).toContain("Move the change and keep its head");
+    expect(page.indexOf("Update a record")).toBeGreaterThan(
+      page.indexOf("Does")
+    );
+    expect(page.indexOf("{{steps.upsert.output.entityId}}")).toBeGreaterThan(
+      page.indexOf("Record")
+    );
+    expect(page.indexOf("Change status")).toBeGreaterThan(page.indexOf("Sets"));
+    expect(page).toContain("{{steps.when-merged.output.value}}");
+    // Read-only: Close is its one control.
+    expect(count(panel("move"), "<button")).toBe(1);
+  });
+
+  it("stays within the screen's budget on every step: one Close, a Show all per long field", () => {
+    for (const n of PR_MOVES_ITS_CHANGE_FLOW.nodes) {
+      if (n.type === "trigger") continue;
+      const markup = panel(n.id);
+      const controls = count(markup, "<button") + count(markup, "<a ");
+      expect(controls, n.id).toBeLessThanOrEqual(3);
+    }
+  });
+
+  it("a secret is said to be set and its value is not in the page", () => {
+    const markup = html(
+      <AutomationStepPanel
+        onClose={() => {}}
+        detail={automationStepDetail(
+          {
+            nodes: [
+              {
+                id: "call",
+                type: "fetch",
+                data: {
+                  method: "POST",
+                  url: "https://api.example.com/v1",
+                  headers: { Authorization: "Bearer live-abc123def456ghi789" },
+                  apiKey: "sk-live-0123456789abcdefghij",
+                },
+              },
+            ],
+          },
+          { type: "step", id: "call" }
+        )!}
+      />
+    );
+    const page = text(markup);
+    expect(markup).not.toContain("live-abc123def456ghi789");
+    expect(markup).not.toContain("sk-live-0123456789abcdefghij");
+    expect(page).toContain("Authorization");
+    expect(count(page, "Set, not shown")).toBe(2);
+    expect(page).toContain("https://api.example.com/v1");
+  });
+
+  it("no secret is in the markup, an attribute included, whatever field holds it", () => {
+    const SECRETS = [
+      "T0AAA/B0BBB/XXXXtail",
+      "abc-in-body",
+      "sig-val-1",
+      "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlLXBhcnQ",
+      "pw-in-endpoint",
+      "482193",
+      "ghp_FAKEfakeFAKEfakeFAKEfake0123",
+      "xoxb-0000000000-fakefakefake",
+    ];
+    const node = {
+      id: "call",
+      type: "fetch",
+      data: {
+        label: "Deploy with ghp_FAKEfakeFAKEfakeFAKEfake0123",
+        expression: "{{trigger.kind}}",
+        cases: [{ value: "xoxb-0000000000-fakefakefake", label: "Slack" }],
+        method: "POST",
+        url: "https://hooks.slack.com/services/T0AAA/B0BBB/XXXXtail?sig=sig-val-1&page=2",
+        body: '{"api_key":"abc-in-body","name":"Ada Lovelace"}',
+        note: "Send Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlLXBhcnQ then stop",
+        inputMapping: {
+          endpoint: "https://svc:pw-in-endpoint@host.example/x",
+          pin: 482193,
+        },
+      },
+    };
+    const stored = JSON.stringify(node);
+    for (const secret of SECRETS) expect(stored, secret).toContain(secret);
+    const markup = html(
+      <AutomationStepPanel
+        onClose={() => {}}
+        detail={automationStepDetail(
+          { nodes: [node] },
+          { type: "step", id: "call" }
+        )!}
+      />
+    );
+    for (const secret of SECRETS) expect(markup, secret).not.toContain(secret);
+    const page = text(markup);
+    expect(page).toContain("Ada Lovelace");
+    expect(page).toContain("page=2");
+    expect(page).toContain("then stop");
+  });
+
+  it("a long text is cut with Show all in place; a group of many rows too", () => {
+    const long = "word ".repeat(200).trim();
+    const markup = html(
+      <AutomationStepPanel
+        onClose={() => {}}
+        detail={{
+          id: "n",
+          title: "Ask",
+          kind: "Command",
+          index: 1,
+          total: 1,
+          looksAt: null,
+          branches: [],
+          facts: [
+            {
+              field: "prompt",
+              value: { kind: "text", text: long, mono: false },
+            },
+            {
+              field: "properties",
+              value: {
+                kind: "rows",
+                rows: Array.from({ length: 9 }, (_, i) => ({
+                  key: `k${i}`,
+                  label: `Key ${i}`,
+                  value: `v${i}`,
+                })),
+              },
+            },
+          ],
+        }}
+      />
+    );
+    const page = text(markup);
+    expect(page).not.toContain(long);
+    expect(page).toContain("…");
+    expect(count(page, "Show all")).toBe(2);
+    expect(page).toContain("Key 5");
+    expect(page).not.toContain("Key 6");
+  });
+
+  it("a step that runs a process is a door to that process's page", () => {
+    const markup = html(
+      <AutomationStepPanel
+        onClose={() => {}}
+        detail={{
+          id: "n",
+          title: "Run it",
+          kind: "Playbook run",
+          index: 1,
+          total: 1,
+          looksAt: null,
+          branches: [],
+          facts: [
+            {
+              field: "playbookId",
+              value: {
+                kind: "door",
+                object: "playbook",
+                id: "p 1",
+                name: "Fix a finding",
+              },
+            },
+          ],
+        }}
+      />
+    );
+    expect(markup).toContain('href="/processes/p%201"');
+    expect(text(markup)).toContain("Fix a finding");
+  });
+
+  it("says the fields in French through the vocabulary", () => {
+    h.locale = "fr";
+    const page = text(panel("when-draft"));
+    expect(page).toContain("Sinon");
+    expect(page).not.toContain("Otherwise");
+    h.locale = "en";
   });
 });
 

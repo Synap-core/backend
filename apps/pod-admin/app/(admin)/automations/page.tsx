@@ -328,7 +328,9 @@ function RulesInner() {
             rule.triggerConfig as Record<string, unknown> | null
           ).text,
       runs: pod ? reactionActivityPhrase(pod) : null,
-      origin: ruleOriginLabel(pod ? reactionRuleOrigin(pod) : "yours"),
+      origin:
+        ruleOriginLabel(pod ? reactionRuleOrigin(pod) : "yours") +
+        (pod?.alwaysOnWhy ? " · always on" : ""),
       space: spaceName(rule.workspaceId),
       lastRun: formatRelative(rule.lastRunAt, { empty: "never" }),
       pill: healthReady ? rulePill(rule, health) : undefined,

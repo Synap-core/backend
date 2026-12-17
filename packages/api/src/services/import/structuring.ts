@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   db,
   getDb,
@@ -29,7 +30,10 @@ import {
   withEffectiveProperties,
   type AccessibleProfileLike,
 } from "../../routers/capture.js";
-import { completeKnowledgeProperties } from "@synap/database";
+import {
+  completeKnowledgeProperties,
+  PROJECT_PLACEMENT_EXPLICIT_ONLY,
+} from "@synap/database";
 import {
   parseCsvTable,
   type CsvTablePlan,
@@ -42,6 +46,7 @@ import {
   findPriorCaptureGraphProposal,
 } from "../../utils/pending-capture-dedup.js";
 import type { OrchestratorContext } from "./types.js";
+import { majoritySpace } from "./item-homes.js";
 import {
   identitySignalsOf,
   type PodIdentityCandidate,
@@ -50,6 +55,12 @@ import { entityWriteVisibleWhere } from "../../routers/entities/helpers.js";
 import type { ImportAnalysisPlan } from "@synap/intelligence-client";
 import { buildImportTitle } from "../../import/import-title.js";
 import { reachableImportWorkspaces } from "./item-homes.js";
+import { relationTypesForStructurer } from "../../utils/relation-types.js";
+import type { StructureRelationType } from "../../import/import-deep.js";
+import {
+  buildKindShapes,
+  type KindShape,
+} from "../../import/extracted-records.js";
 
 const logger = createLogger({ module: "import-orchestrator/structuring" });
 
@@ -116,15 +127,7 @@ export function computeImportHomes(
 export function majorityWorkspaceFromHomes(
   homes: ImportHomesSummary
 ): string | null {
-  let best: string | null = null;
-  let bestN = 0;
-  for (const [id, n] of Object.entries(homes.byWorkspace)) {
-    if (n > bestN) {
-      best = id;
-      bestN = n;
-    }
-  }
-  return best;
+  return majoritySpace(Object.entries(homes.byWorkspace)) ?? null;
 }
 
 /**
@@ -182,6 +185,8 @@ export function buildImportGraphProposalData(input: {
   operations: CompositeProposalOperation[];
   source: string;
   sourceId: string;
+  /** An AI-read run's input key (`importInputKey`): wins over the graph's. */
+  inputKey?: string | null;
   /** Scope folded into the idempotency key (parity with the capture lane). */
   workspaceId?: string | null;
   projectId?: string | null;
@@ -198,16 +203,35 @@ export function buildImportGraphProposalData(input: {
   /** Who each row is — linked, matched by name, kept separate (the review). */
   identities?: unknown;
   /**
+   * A re-run of a source root (`import-stable-identity.ts`): what it updates,
+   * leaves unchanged, and the files imported before and absent now (`missing`,
+   * never deleted).
+   */
+  reimport?: unknown;
+  /**
    * `separate` resolutions the approval applies by op ref (a same-name row
    * backed by a different strong signal). See `applyProposalApproval`.
    */
   proposedIdentityResolutionByRef?: Record<string, { verb: "separate" }>;
+  /**
+   * A vault import's projects and views (`planVaultStructure`), for the
+   * review's Projects and Views steps.
+   */
+  vaultStructure?: unknown;
+  /**
+   * What is filed UNTICKED (`not_confirmed`): the review ticks it with
+   * `restoreItem`. Read by the approval like a reviewer's dispositions.
+   */
+  dispositions?: Record<string, unknown>;
 }): Record<string, unknown> {
   const idempotencyKey = importGraphIdempotencyKey(input);
   return {
     operations: input.operations,
     source: input.source,
     sourceId: input.sourceId,
+    // An import files into a project only when its caller named one
+    // (`projectId`), never into the project of the session that ran it.
+    ...PROJECT_PLACEMENT_EXPLICIT_ONLY,
     ...(idempotencyKey ? { idempotencyKey } : {}),
     ...(input.sourceDocumentIds?.length
       ? { sourceDocumentIds: input.sourceDocumentIds }
@@ -218,11 +242,16 @@ export function buildImportGraphProposalData(input: {
     ...(input.homes ? { homes: input.homes } : {}),
     ...(input.corpusMap ? { corpusMap: input.corpusMap } : {}),
     ...(input.identities ? { identities: input.identities } : {}),
+    ...(input.reimport ? { reimport: input.reimport } : {}),
     ...(input.proposedIdentityResolutionByRef
       ? {
           proposedIdentityResolutionByRef:
             input.proposedIdentityResolutionByRef,
         }
+      : {}),
+    ...(input.vaultStructure ? { vaultStructure: input.vaultStructure } : {}),
+    ...(input.dispositions && Object.keys(input.dispositions).length > 0
+      ? { dispositions: input.dispositions }
       : {}),
   };
 }
@@ -254,7 +283,19 @@ export function importGraphIdempotencyKey(input: {
   projectId?: string | null;
   operations: ReadonlyArray<CompositeProposalOperation>;
   idempotencyNamespace?: string;
+  /**
+   * An AI-read run's key: what was READ (`importInputKey`), not what the model
+   * made of it. The model's graph differs on every read, so a graph key never
+   * matched and the same unchanged folder re-filed a second proposal while
+   * the first still waited (dogfood, 15 Dec 2026).
+   */
+  inputKey?: string | null;
 }): string | null {
+  if (input.inputKey) {
+    return input.idempotencyNamespace
+      ? `${input.idempotencyNamespace}:${input.inputKey}`
+      : input.inputKey;
+  }
   const contentKey = computeImportGraphIdempotencyKey({
     workspaceId: input.workspaceId ?? null,
     projectId: input.projectId ?? null,
@@ -273,6 +314,7 @@ export async function findPriorImportGraphProposal(
     projectId?: string | null;
     operations: CompositeProposalOperation[];
     idempotencyNamespace?: string;
+    inputKey?: string | null;
   },
   /** Test seam only — production always uses the module-level connection. */
   database: typeof db = db
@@ -323,6 +365,16 @@ export type ProfileHints = {
    * this is `getEffectiveProperties` through the same door the materializer uses.
    */
   validateEntity: EntitySchemaValidator;
+  /**
+   * The relation types offered to the structuring model
+   * (`relationTypesForStructurer`); absent when the read failed.
+   */
+  availableRelationTypes?: StructureRelationType[];
+  /**
+   * The pod's kinds as they declare themselves (`buildKindShapes`): what the
+   * deep import checks a drawn-out record against after the AI step.
+   */
+  kindShapes?: ReadonlyMap<string, KindShape>;
   /**
    * Every accessible profile with its kind/role nature, the kinds a role may
    * sit on, and its effective property slugs — what the deterministic CSV
@@ -528,11 +580,20 @@ export async function resolveProfileHints(
   // by an item's own `workspaceId`. Filtered by the calling key's grant, with
   // no cap: the old `limit(8)` dropped spaces silently and offered spaces
   // outside the grant, whose pick then refused the whole import.
-  const wsRows = await reachableImportWorkspaces(db2, userId);
+  // The relation types a write in this space accepts, offered to the model so
+  // a link names what it is (finding 122ebfc3 round: 87% of an import's links
+  // were the generic `references`; the import sent no relation types, so the
+  // model saw only the IS defaults). A failed read omits it (logged).
+  const [wsRows, availableRelationTypes] = await Promise.all([
+    reachableImportWorkspaces(db2, userId),
+    relationTypesForStructurer(db2, workspaceId ?? null, "import"),
+  ]);
   return {
     availableProfiles,
     validSlugs: new Set(availableProfiles.map((p) => p.slug)),
+    kindShapes: buildKindShapes(withProps),
     availableWorkspaces: wsRows,
+    ...(availableRelationTypes ? { availableRelationTypes } : {}),
     validateEntity: makeEntitySchemaValidator(
       profileService,
       new PropertyValidationService(profileService),
@@ -887,4 +948,36 @@ export async function linkExistingImportTargets(
     }
   }
   return linked;
+}
+
+/**
+ * What an AI-read import READ, as one key: its space, project, source and
+ * each file's path and content hash (sorted). Two runs that read the same
+ * files the same way are the same import, whatever the model made of them.
+ */
+export function importInputKey(input: {
+  workspaceId?: string | null;
+  projectId?: string | null;
+  source: string;
+  items: ReadonlyArray<{ path?: string; content?: string }>;
+}): string {
+  const files = input.items
+    .map(
+      (it) =>
+        `${it.path ?? ""}\u0000${createHash("sha256")
+          .update(it.content ?? "")
+          .digest("hex")}`
+    )
+    .sort();
+  const h = createHash("sha256")
+    .update(
+      JSON.stringify([
+        input.workspaceId ?? null,
+        input.projectId ?? null,
+        input.source,
+        files,
+      ])
+    )
+    .digest("hex");
+  return `ai-input:${h}`;
 }

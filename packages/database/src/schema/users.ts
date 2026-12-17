@@ -138,6 +138,21 @@ export interface AgentMetadata {
    */
   takes?: WorkProtocol[];
   /**
+   * COMPUTER principals only: the person turned on "Update automatically"
+   * (plan d8d386c6 §2; `machines.setAutoUpdate`): when the pod says its CLI
+   * is below the minimum, the computer updates it itself. Absent = off; a
+   * computer connected from 0511 on starts with it on (`ensureMachineAgent`).
+   */
+  autoUpdate?: boolean;
+  /**
+   * COMPUTER principals only: the folders its person added to what it trusts
+   * (plan d8d386c6 §3; `machines.setTrustedFolders`, `computerTrustedFoldersOf`).
+   * A run started inside a trusted folder loads that folder's project
+   * settings; anywhere else it runs isolated from them. Its worker always
+   * trusts the folder it starts in and its work root. Absent = none added.
+   */
+  trustedFolders?: string[];
+  /**
    * How many pushes a day this agent's work may send its person (founder
    * decision 9bc9f75c, 2026-11-04). Absent = unlimited, the default. Written
    * only by `agentUsers.setPushLimit`; read by the push producer
@@ -164,6 +179,11 @@ export const users = pgTable("users", {
   // Synap-specific fields
   avatarUrl: text("avatar_url"),
   timezone: text("timezone").default("UTC").notNull(),
+  /**
+   * When the person CHOSE their zone (`users.setTimeZone`, source person).
+   * Null = never chosen: the device's zone may still fill in the default.
+   */
+  timezoneChosenAt: timestamp("timezone_chosen_at", { withTimezone: true }),
   locale: text("locale").default("en").notNull(),
 
   // User type: 'human' (Kratos-authenticated) or 'agent' (AI agent)
@@ -203,9 +223,10 @@ export const users = pgTable("users", {
   // agents inside" D1): "antoine", "agent". NULL = an agent made before seats.
   // Part of the identity, so a second OS user never lands on another's agent.
   hostSeat: text("host_seat"),
-  // The agent's JOB (0395): a slug ("crm-worker"); `name` carries its label.
-  // NULL = the engine's plain agent. `agent_type` stays the ENGINE. Identity:
-  // one agent per (person, engine, computer, seat, role).
+  // The agent's DEFAULT ROLE (0395; a personality's slug since 0506,
+  // "crm-worker"). NULL = none. `agent_type` stays the ENGINE. NOT part of the
+  // identity since 0530: one agent per (person, engine, computer, seat), and
+  // a role is something it wears (this default, plus `agent_personalities`).
   agentRole: text("agent_role"),
   // PAUSED (0329, agent routing W1b): THE route skips a paused agent when it
   // picks for a person, and refuses it by name. Pausing never revokes keys.

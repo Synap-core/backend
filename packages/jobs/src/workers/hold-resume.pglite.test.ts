@@ -16,6 +16,8 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   emitted: [] as Array<Record<string, unknown>>,
+  owed: [] as Array<Record<string, unknown>>,
+  dispatched: [] as string[],
   followUps: [] as Array<Record<string, unknown>>,
   /** The pod's latest pulled AI availability (`aiHoldMet`). */
   latest: null as null | { availableSince: string | null; checkedAt: string },
@@ -57,6 +59,21 @@ vi.mock("@synap/events", () => ({
   dispatchLifecycleTransition: vi.fn(async () => true),
   emitSideEffects: vi.fn(async (p: Record<string, unknown>) => {
     h.emitted.push(p);
+  }),
+  // A goal's resume owes its `track.update` (FULL; the outbox itself is
+  // pinned in api goal-resume-owed-once.pglite.test.ts): recorded here.
+  oweEvent: vi.fn(async (_tx: unknown, fact: Record<string, unknown>) => {
+    h.owed.push(fact);
+    return {
+      id: `owed-${h.owed.length}`,
+      at: new Date(),
+      type: "x",
+      duplicate: false,
+    };
+  }),
+  dispatchOwed: vi.fn(async (owed: { id: string }) => {
+    h.dispatched.push(owed.id);
+    return 1;
   }),
   registerReactor: vi.fn(),
 }));
@@ -248,11 +265,23 @@ describe("the hourly sweep (until.date)", () => {
     expect(h.followUps).toContainEqual(
       expect.objectContaining({ subjectType: "track", subjectId: trackId })
     );
-    expect(h.emitted.at(-1)).toMatchObject({
+    // Its `track.update` owed (FULL) in the move's transaction, then
+    // dispatched once the move committed; no fire-and-forget emit.
+    expect(h.owed.at(-1)).toMatchObject({
       subjectType: "track",
       action: "update",
       subjectId: trackId,
+      data: { trackId, projectId, fromStatus: "paused", toStatus: "active" },
+      delivery: "full",
+      // The fact's id and time, the ones the goal door's echo was appended
+      // under (its receipt): the delivery adopts that row.
+      id: expect.any(String),
+      at: expect.any(Date),
     });
+    expect(h.dispatched).toContain(`owed-${h.owed.length}`);
+    expect(h.emitted).not.toContainEqual(
+      expect.objectContaining({ subjectType: "track", subjectId: trackId })
+    );
   });
 });
 

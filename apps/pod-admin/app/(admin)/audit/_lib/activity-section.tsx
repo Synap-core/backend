@@ -31,16 +31,15 @@ import {
 import { useFocusRow } from "../../components/use-focus-row";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { CATALOGS } from "./copy";
-import {
-  presenceMissingQuery,
-  type PresenceMissingLens,
-} from "./presence-missing-link";
+import { type PresenceMissingLens } from "./presence-missing-link";
 import {
   type ActorSummary,
   type AuditFilters,
   type WorkspaceSummary,
 } from "./filter-bar";
 import { formatTimestamp, shortId } from "../../../../lib/format";
+import { NEEDS_YOU_POLL_MS } from "../../components/attention-live";
+import { AUDIT_PAGE_SIZE, auditQueryInput } from "./audit-live";
 import { TimelineList } from "../../../_lib/timeline/timeline-list";
 import { auditEntry } from "../../../_lib/timeline/timeline-model";
 
@@ -60,7 +59,6 @@ interface AuditEvent {
   metadata?: Record<string, unknown> | null;
 }
 
-const PAGE_SIZE = 50;
 /** Rows shown before "Show all". */
 const SHOWN_ROWS = 25;
 
@@ -91,51 +89,27 @@ export function ActivitySection({
   onAvailableActors: (actors: ActorSummary[]) => void;
   onAvailableWorkspaces: (ws: WorkspaceSummary[]) => void;
 }) {
-  // Backend takes a single workspaceId — when the user has selected zero
-  // or many we send `undefined` and filter client-side. With exactly one
-  // selected we push it to the server for an indexed scan.
-  const wsForBackend =
-    filters.workspaceIds.length === 1 ? filters.workspaceIds[0] : undefined;
-  const userForBackend =
-    filters.userIds.length === 1 ? filters.userIds[0] : undefined;
-  // Backend takes a single action — push first selection only.
-  const actionForBackend = filters.actions[0];
-
   const [page, setPage] = useState(0);
   const t = useT(CATALOGS);
 
+  // Every selected action goes to the server (`auditQueryInput`); a workspace
+  // or a person only when exactly one is selected.
   const queryInput = useMemo(
-    () => ({
-      workspaceId: wsForBackend,
-      userId: userForBackend,
-      subjectType: filters.subjectType || undefined,
-      action: actionForBackend,
-      fromDate: filters.fromDate,
-      toDate: filters.toDate,
-      limit: PAGE_SIZE,
-      offset: page * PAGE_SIZE,
-      presenceMissing: presenceMissingQuery(lens),
-    }),
-    [
-      wsForBackend,
-      userForBackend,
-      filters.subjectType,
-      actionForBackend,
-      filters.fromDate,
-      filters.toDate,
-      page,
-      lens,
-    ]
+    () => auditQueryInput(filters, page, lens),
+    [filters, page, lens]
   );
+  const actionsKey = filters.actions.join("\u0000");
+  const workspacesKey = filters.workspaceIds.join("\u0000");
+  const usersKey = filters.userIds.join("\u0000");
 
   // Reset to page 0 whenever filters (other than page) change.
   useEffect(() => {
     setPage(0);
   }, [
-    wsForBackend,
-    userForBackend,
+    workspacesKey,
+    usersKey,
     filters.subjectType,
-    actionForBackend,
+    actionsKey,
     filters.fromDate,
     filters.toDate,
     lens,
@@ -146,7 +120,9 @@ export function ActivitySection({
     // answer lands, instead of blanking to a skeleton.
     placeholderData: keepPreviousData,
     staleTime: 15_000,
-    refetchInterval: 60_000,
+    // Kept live by the console's socket (`auditLiveRead`, `useAttentionLive`);
+    // this poll only carries what the socket does not hear.
+    refetchInterval: NEEDS_YOU_POLL_MS,
   });
 
   // Expired session → login, not a dead "couldn't load" error.
@@ -175,15 +151,10 @@ export function ActivitySection({
   }, [auditQuery.data]);
 
   // Apply client-side filters that the backend didn't apply:
-  //   • action multi-select (we sent only the first to the server)
   //   • workspace multi-select (only sent when exactly one)
   //   • user multi-select (only sent when exactly one)
   const filtered = useMemo(() => {
     let out = events;
-    if (filters.actions.length > 1) {
-      const set = new Set(filters.actions);
-      out = out.filter((e) => set.has(e.action));
-    }
     if (filters.workspaceIds.length > 1) {
       const set = new Set(filters.workspaceIds);
       out = out.filter((e) => e.workspaceId && set.has(e.workspaceId));
@@ -193,7 +164,7 @@ export function ActivitySection({
       out = out.filter((e) => set.has(e.userId));
     }
     return out;
-  }, [events, filters.actions, filters.workspaceIds, filters.userIds]);
+  }, [events, filters.workspaceIds, filters.userIds]);
 
   const [showAll, setShowAll] = useState(false);
   const byId = useMemo(
@@ -271,7 +242,7 @@ export function ActivitySection({
       </div>
 
       {/* Pagination */}
-      {events.length >= PAGE_SIZE && (
+      {events.length >= AUDIT_PAGE_SIZE && (
         <div className="mt-3 flex justify-center">
           <Button
             size="sm"

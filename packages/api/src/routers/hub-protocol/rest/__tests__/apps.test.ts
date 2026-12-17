@@ -283,6 +283,9 @@ vi.mock("../../../../services/presence/gate.js", async () => {
       verdict: null,
       pass: mintPresencePass(args.path, args.userId, false),
     }),
+    // The tRPC apps router asks it for an app approved for the whole pod
+    // (`apps.adminApprovePodApp`); `report` mode: no verdict, no refusal.
+    assertPresenceForRequest: async () => null,
   };
 });
 

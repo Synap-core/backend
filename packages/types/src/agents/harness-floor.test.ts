@@ -17,8 +17,9 @@
  * themselves (`officialAgentTemplateOf`), so they have no copy to pin.
  *
  * WHAT IT DOES NOT SEE: whether `official-agents.ts` still equals the
- * catalog's yaml (a template added or changed after the copy): that half is
- * the catalog's own parity check, in synap-app.
+ * catalog's yaml (a template added or changed after the copy). No test holds
+ * that half, in this repo or in synap-app: the copy is re-made by hand when a
+ * catalog agent yaml changes (`official-agents.ts`).
  */
 import { describe, expect, it } from "vitest";
 import { OFFICIAL_AGENT_TEMPLATES } from "../agent-template/official-agents.js";

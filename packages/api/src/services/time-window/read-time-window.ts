@@ -44,6 +44,7 @@
  * `entityReadVisibleWhere` + `projectLensWhere` for a project, and
  * `listableEntityWhere` (no probe or demo rows).
  */
+import { TIME_READ_CAPS, timeCapRefusal } from "@synap-core/types/cell-bridge";
 import {
   and,
   drizzleSql as sql,
@@ -52,10 +53,12 @@ import {
   inArray,
   isNull,
   listableEntityWhere,
+  personTimeZone,
   type LifecycleCategory,
   type TemporalRole,
 } from "@synap/database";
 import { entities } from "@synap/database/schema";
+import { isTimeZone } from "@synap-core/types/time";
 import type { SQL } from "drizzle-orm";
 import {
   entityLensWhere,
@@ -64,8 +67,6 @@ import {
 import { projectLensWhere } from "../../utils/project-scope.js";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
 
-/** The widest window one read may ask for: a quarter (93 days). */
-export const TIME_WINDOW_MAX_DAYS = 93;
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const TIME_WINDOW_DEFAULT_LIMIT = 200;
 export const TIME_WINDOW_MAX_LIMIT = 1000;
@@ -81,7 +82,8 @@ export interface TimeWindowInput {
   /**
    * The IANA zone an all-day date is read in (a date with no time part names
    * a day, not an instant): "2026-12-12" is in the window when that day, in
-   * this zone, overlaps it. Default UTC.
+   * this zone, overlaps it. Default: the person's own zone
+   * (`users.timezone`, `personTimeZone`).
    */
   timeZone?: string;
   /** Only records (or, for a role's date, facets) in these categories. */
@@ -143,16 +145,6 @@ export interface TimeWindowResult {
   temporalFields: number;
 }
 
-function isTimeZone(zone: string): boolean {
-  if (!/^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)*$/.test(zone)) return false;
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: zone });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** A caller mistake the door answers as 400, never an empty window. */
 export class TimeWindowInputError extends Error {
   readonly code = "TIME_WINDOW_INVALID" as const;
@@ -183,13 +175,12 @@ export function assertTimeWindow(input: {
       "from must be earlier than to — that window is empty or inverted and can never match a record."
     );
   }
-  if (
-    input.to.getTime() - input.from.getTime() >
-    TIME_WINDOW_MAX_DAYS * DAY_MS
-  ) {
-    throw new TimeWindowInputError(
-      `A window spans at most ${TIME_WINDOW_MAX_DAYS} days; ask for consecutive windows (to of one = from of the next).`
-    );
+  // THE time caps, the dated ladder: a space or a project reads a quarter
+  // (`TIME_READ_CAPS.dated.wideDays`). The window names no kind or thing
+  // yet, so no narrower scope widens it.
+  const maxDays = TIME_READ_CAPS.dated.wideDays;
+  if (input.to.getTime() - input.from.getTime() > maxDays * DAY_MS) {
+    throw new TimeWindowInputError(timeCapRefusal(maxDays));
   }
 }
 
@@ -579,7 +570,10 @@ async function prepareTimeWindow(
     TIME_WINDOW_MAX_LIMIT
   );
   const full = input.detail === "full";
-  const { links, podScopeKindIds } = await loadTemporalLinks(db);
+  const [{ links, podScopeKindIds }, timeZone] = await Promise.all([
+    loadTemporalLinks(db),
+    input.timeZone ?? personTimeZone(db, input.userId),
+  ]);
   if (links.length === 0) {
     return {
       links,
@@ -598,7 +592,7 @@ async function prepareTimeWindow(
     scope: entityScopeWhere(input, podScopeKindIds),
     from: input.from,
     to: input.to,
-    timeZone: input.timeZone ?? "UTC",
+    timeZone,
     statusCategories: input.statusCategories,
     limit,
     full,

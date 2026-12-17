@@ -35,11 +35,24 @@ vi.mock("./oauth/client-metadata.js", async (importOriginal) => {
   };
 });
 
-// The pod admin's unverified-apps policy (PB4) reads pod settings before the
-// metadata fetch; it is not what this file pins, so it lets the app through.
+// The pod admin's pod-app policy (PB4) reads pod settings before the
+// metadata fetch; it is not what this file pins, so it lets every app
+// through (`all`, nothing approved for the whole pod).
 vi.mock("../services/pod-app-policy.js", async (importOriginal) => {
   const actual = (await importOriginal()) as Record<string, unknown>;
-  return { ...actual, podAppMayConnect: vi.fn(async () => true) };
+  return {
+    ...actual,
+    podAppMayConnect: vi.fn(async () => true),
+    readPodAppPolicy: vi.fn(async () => ({
+      mode: "all",
+      modeIsDefault: true,
+      managed: false,
+      allowUnverified: true,
+      approved: [],
+      changedBy: null,
+      changedAt: null,
+    })),
+  };
 });
 
 vi.mock("../utils/split-brain-service.js", () => ({
@@ -51,7 +64,18 @@ const refusals = vi.hoisted(() => vi.fn());
 vi.mock("./oauth/refusal-log.js", () => ({
   logOAuthRefusal: (fields: unknown) => refusals(fields),
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: vi.fn(),
+  // Durable events: a door owes its fact in its write; not under test here.
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(),
+    type: "x",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 1,
+}));
 
 // Import AFTER mocks.
 import { db } from "@synap/database";

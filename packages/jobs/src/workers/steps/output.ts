@@ -33,13 +33,18 @@ import {
   canonicalLifecycleOptionKey,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
-import { MessageRole, MessageAuthorType } from "@synap/database/schema";
+import {
+  ChannelType,
+  MessageRole,
+  MessageAuthorType,
+} from "@synap/database/schema";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { emitSideEffects } from "@synap/events";
 import { causeOfAutomationChain } from "@synap-core/types/lifecycle";
 import { resolveAuthoredVaultRefs } from "../../utils/authored-vault-refs.js";
 import {
   checkAutomationWriteOrPropose,
+  guardAgentOutwardEffect,
   guardProducerEffect,
   PolicyBlockedError,
 } from "../../utils/automation-governance.js";
@@ -673,6 +678,23 @@ export async function executeOutputStep(
             : `webhook cannot auto-execute: an agent produced this trigger, so a human-owned automation may not POST to an external URL with the owner's credentials ungoverned (confused-deputy guard).`
         );
       }
+      // OUTWARD STEP OF AN AGENT'S AUTOMATION (H2): a run judged under its
+      // agent's rules sends only when a rule names `webhook.send` for that
+      // agent, as a capability run does. Before any URL or vault work.
+      const webhookOutward = await guardAgentOutwardEffect({
+        governedAgentUserId: automationContext.actorAgentUserId,
+        workspaceId,
+        subjectType: "webhook",
+        action: "send",
+      });
+      if ("block" in webhookOutward) {
+        throw new PolicyBlockedError(
+          webhookOutward.kind,
+          webhookOutward.kind === "deny"
+            ? `webhook denied by the governance of the agent this automation runs for: ${webhookOutward.reason ?? "denied"}`
+            : `webhook not sent: this automation runs under its agent's rules, and a webhook reaches outside the pod. A person approves this automation, or allows "webhook.send" for its agent, before it sends.`
+        );
+      }
 
       const url = config.url as string;
       let headers = (config.headers ?? {}) as Record<string, string>;
@@ -1054,6 +1076,35 @@ export async function executeOutputStep(
         throw new Error(
           "channel_message could not resolve a target channel (no channelId/channelEntityRef/channelType, and no automation run channel)"
         );
+      }
+
+      // OUTWARD STEP OF AN AGENT'S AUTOMATION (H2): a post into an EXTERNAL
+      // channel leaves the pod (the bound platform delivers it), so a run
+      // judged under its agent's rules posts there only when a rule names
+      // `channel_message.send` for that agent. A post into a pod channel is
+      // internal and unchanged. Read only for such a run.
+      if (automationContext.actorAgentUserId) {
+        const dest = await db.query.channels.findFirst({
+          where: eq(channels.id, channelId),
+          columns: { channelType: true },
+        });
+        // An unreadable destination is not "internal": fail closed.
+        if (!dest || dest.channelType === ChannelType.EXTERNAL) {
+          const channelOutward = await guardAgentOutwardEffect({
+            governedAgentUserId: automationContext.actorAgentUserId,
+            workspaceId,
+            subjectType: "channel_message",
+            action: "send",
+          });
+          if ("block" in channelOutward) {
+            throw new PolicyBlockedError(
+              channelOutward.kind,
+              channelOutward.kind === "deny"
+                ? `channel_message denied by the governance of the agent this automation runs for: ${channelOutward.reason ?? "denied"}`
+                : `channel_message not posted: this automation runs under its agent's rules, and its channel is an outside one. A person approves this automation, or allows "channel_message.send" for its agent, before it posts there.`
+            );
+          }
+        }
       }
 
       // Tag proactive channel messages so the feed can identify their type

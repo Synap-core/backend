@@ -142,9 +142,14 @@ import {
   type SessionParent,
   type SessionRoom,
   type SessionStarter,
+  primaryMoveFilled,
 } from "../session-status";
 import { objectViewsT } from "./copy";
-import { SessionRunSection, runLineRefetchMs } from "./session-run";
+import {
+  RUN_LINE_REFETCH_MS,
+  SessionRunSection,
+  runLineRefetchMs,
+} from "./session-run";
 import { sessionRunView } from "../agent-runs";
 import { useSessionMoves } from "../use-session-moves";
 import {
@@ -152,10 +157,25 @@ import {
   NeedsYouSection,
   ProposedChangesSection,
 } from "./session-needs-you";
-import { useBeside } from "../../beside/beside-host";
+import { BesideFirstLink, useOpenBesideFirst } from "../../beside/beside-door";
 import { useWorkRead, WorkSection } from "./work-section";
 import { PlanStepsSection } from "./plan-steps-section";
-import { ImportRunSection } from "../import-run/import-run-section";
+import {
+  ImportRunSection,
+  useImportRunRead,
+} from "../import-run/import-run-section";
+import { ImportRunLine } from "../import-run/import-run-line";
+import { ImportRunMadeSection } from "../import-run/import-run-made";
+import { importRunT } from "../import-run/copy";
+import {
+  importRunRefetchMs,
+  importRunStage,
+  reviewLeads,
+  runMadeOf,
+  runMadeShown,
+  runProgressOf,
+} from "../import-run/import-run-model";
+import { sessionReviewHref } from "../../../proposal/[id]/proposal-session-model";
 import { gatesDrawnAbove, restartPlace } from "../work-model";
 import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
@@ -200,9 +220,13 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
     { id },
     {
       retry: false,
-      // The run line moves on its own while a run is live or starting.
+      // The run line moves on its own while a run is live or starting, or
+      // while an import run's background read moves (its progress line).
       refetchInterval: (q) =>
-        q.state.data ? runLineRefetchMs(runViewOf(q.state.data)) : false,
+        q.state.data
+          ? runLineRefetchMs(runViewOf(q.state.data)) ||
+            importProgressRefetchMs(q.state.data.metadata)
+          : false,
     }
   );
   const report = trpc.focusSessions.document.useQuery(
@@ -241,7 +265,22 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
   // Where its work stands (the same read the section below draws): a run the
   // reader may continue keeps ONE restart at rest, and its gate cards are not
   // listed again under Proposed changes.
-  const work = useWorkRead(id);
+  // An import run (an import run IS its session) is moved by the pod itself:
+  // while it still brings items in or reads them, its stage and its items are
+  // read again (`importRunRefetchMs`), and stop once the stage moves on.
+  const importRun = isImportRunSession(query.data?.metadata);
+  const work = useWorkRead(id, {
+    refetchInterval: (read) =>
+      importRun ? importRunRefetchMs(importRunStage(read, id)?.key) : false,
+  });
+  const importStage = importRun ? importRunStage(work.read, id) : null;
+  const importRefetchMs = importRunRefetchMs(importStage?.key);
+  const runRead = useImportRunRead(id, {
+    enabled: importRun,
+    refetchMs: importRefetchMs,
+  });
+  const waitingForReview =
+    runRead.data?.status === "import" ? runRead.data.items.proposed.total : 0;
 
   // Two mutations, not one with a flag: the dry run's pending state must
   // never spin the real run's confirm button (`ConfirmModal.isPending`).
@@ -291,6 +330,35 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
   const runIsTheNextMove = owner && run.kind === "not_running";
   const mark = sessionStatusMark(session);
   const { primary, more } = sessionMoves(session);
+  // An import run on Review with items waiting: the header's ONE filled
+  // button is "Review N items" (founder product question B, default), the
+  // status move steps back, and the Items section draws no second door.
+  const reviewButton =
+    owner && importRun && reviewLeads(importStage?.key, waitingForReview) ? (
+      <Button
+        as={Link}
+        href={sessionReviewHref(id)}
+        size="sm"
+        radius="md"
+        color="primary"
+        variant="solid"
+      >
+        {importRunT()("items.reviewButton", { n: waitingForReview })}
+      </Button>
+    ) : null;
+  // What the run made, once a proposal of it is approved (decision
+  // 99b638b1): drawn at the top of its body, never while the header leads
+  // with Review. Its "Create this vault's home" is then the page's ONE
+  // filled button (the owner's), so the status move steps back.
+  const runMade =
+    importRun && !reviewButton && runRead.data?.status === "import"
+      ? runMadeOf(runRead.data)
+      : null;
+  const madeShown = runMadeShown(runMade) ? runMade : null;
+  const homeLeads = owner && !!madeShown?.homeInvite;
+  const open = (OPEN_SESSION_STATUSES as readonly string[]).includes(
+    session.status
+  );
   const starter = sessionStarter(session);
   const room = sessionRoom(
     session.continuation.room,
@@ -368,32 +436,45 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
             icon: mark.glyph ? GLYPH_ICON[mark.glyph] : undefined,
           }
         : null,
-      primaryAction: primary ? (
-        <Button
-          size="sm"
-          radius="md"
-          color="primary"
-          // One filled button: when nobody runs it, getting it run is the
-          // next move (Who runs it), so the status move steps back.
-          variant={runIsTheNextMove ? "flat" : "solid"}
-          isLoading={moves.pending === primary.key}
-          isDisabled={moves.pending !== null && moves.pending !== primary.key}
-          onPress={() => pick(primary)}
-        >
-          {primary.label}
-        </Button>
-      ) : restart === "header" ? (
-        <Button
-          size="sm"
-          radius="md"
-          color="primary"
-          variant="flat"
-          isLoading={rerunPreview.isPending}
-          onPress={previewRerun}
-        >
-          Run again
-        </Button>
-      ) : undefined,
+      primaryAction: withReview(
+        reviewButton,
+        primary ? (
+          <Button
+            size="sm"
+            radius="md"
+            color="primary"
+            // One filled button: when nobody runs it, getting it run is the
+            // next move (Who runs it), reviewing an import run's items is,
+            // or an open change's Approve is, so the status move steps back.
+            variant={
+              !reviewButton &&
+              !homeLeads &&
+              primaryMoveFilled({
+                runIsTheNextMove,
+                changeOpen: proposed.open,
+              })
+                ? "solid"
+                : "flat"
+            }
+            isLoading={moves.pending === primary.key}
+            isDisabled={moves.pending !== null && moves.pending !== primary.key}
+            onPress={() => pick(primary)}
+          >
+            {primary.label}
+          </Button>
+        ) : restart === "header" ? (
+          <Button
+            size="sm"
+            radius="md"
+            color="primary"
+            variant="flat"
+            isLoading={rerunPreview.isPending}
+            onPress={previewRerun}
+          >
+            Run again
+          </Button>
+        ) : undefined
+      ),
       secondaryActions: (
         <>
           {(more.length > 0 || restart === "more") && (
@@ -551,13 +632,29 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
           </p>
         )}
 
-        <SessionRunSection
-          sessionId={id}
-          work={session.work}
-          view={run}
-          owner={owner}
-          onRetry={() => void query.refetch()}
-        />
+        {/* What an import run made leads its body: the result, and the one
+          invitation to draw its home. */}
+        {madeShown && (
+          <ImportRunMadeSection made={madeShown} canMakeHome={owner} />
+        )}
+
+        {/* An open import run with no agent on it runs on the pod: never "Hand it to an agent". */}
+        {importRun &&
+        open &&
+        (run.kind === "unhanded" || run.kind === "none") ? (
+          <ImportRunLine
+            stage={importStage}
+            progress={runProgressOf(session.metadata)}
+          />
+        ) : (
+          <SessionRunSection
+            sessionId={id}
+            work={session.work}
+            view={run}
+            owner={owner}
+            onRetry={() => void query.refetch()}
+          />
+        )}
         <WorkSection subjectId={id} self sessionHref={sessionHref} />
         {owner && (
           <NeedsYouSection
@@ -575,8 +672,12 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
           })}
         />
         {/* An import run's items, only on a session that is one. */}
-        {isImportRunSession(session.metadata) && (
-          <ImportRunSection sessionId={id} />
+        {importRun && (
+          <ImportRunSection
+            sessionId={id}
+            refetchMs={importRefetchMs}
+            reviewInHeader={!!reviewButton}
+          />
         )}
 
         {report.isLoading ? (
@@ -1001,17 +1102,15 @@ function RoomSection({
   name: string | null;
   onRetry: () => void;
 }) {
-  const beside = useBeside();
-  const router = useRouter();
+  const openBesideFirst = useOpenBesideFirst();
   if (room.state === "none") return null;
   const channelId = room.channelId;
   const href = channelId ? objectPage("channel", channelId) : null;
   const RoomIcon = kindIcon("channel");
   const label = name ?? resolveObjectNoun("channel");
+  // Side panel first: beside the session, else its page.
   const openRoom = () => {
-    if (!channelId) return;
-    if (beside?.open("channel", channelId)) return;
-    if (href) router.push(href);
+    if (channelId && href) openBesideFirst("channel", channelId, href);
   };
   return (
     <SectionCard
@@ -1038,13 +1137,15 @@ function RoomSection({
           />
           <div className="flex min-w-0 flex-col gap-0.5">
             <p className="flex flex-wrap items-baseline gap-x-2">
-              {href ? (
-                <Link
+              {href && channelId ? (
+                <BesideFirstLink
+                  kind="channel"
+                  id={channelId}
                   href={href}
                   className="break-words rounded-sm text-[13px] font-medium text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
                   {label}
-                </Link>
+                </BesideFirstLink>
               ) : (
                 <span className="text-[13px] font-medium text-foreground">
                   {label}
@@ -1419,6 +1520,30 @@ function CriteriaSection({
       />
     </SectionCard>
   );
+}
+
+/**
+ * The header's actions when an import run leads with "Review N items": that
+ * button first, the status move (already flat) beside it.
+ */
+function withReview(review: ReactNode, rest: ReactNode): ReactNode {
+  if (!review) return rest;
+  return (
+    <>
+      {review}
+      {rest}
+    </>
+  );
+}
+
+/**
+ * The session read's refetch while an import run's background read moves
+ * (`metadata.run.progress` running): its progress line follows it.
+ */
+function importProgressRefetchMs(metadata: unknown): number | false {
+  if (!isImportRunSession(metadata)) return false;
+  const line = runProgressOf(metadata);
+  return line && line.kind !== "failed" ? RUN_LINE_REFETCH_MS : false;
 }
 
 /** Who runs it, read once from the session's holder (`sessionRunView`). */

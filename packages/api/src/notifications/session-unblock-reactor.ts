@@ -100,11 +100,14 @@ import {
   db,
   and,
   eq,
+  gte,
   inArray,
   focusSessions,
+  sessionEvaluations,
   entities,
   isLifecycleCategory,
   links,
+  liveLinkWhere,
   notifications,
   projectTracks,
   projects,
@@ -194,7 +197,7 @@ export function blockerEndedGroupKey(
 export function blockerEndedOutcome(delivered: boolean): string {
   return delivered
     ? "nothing else holds it up."
-    : "it waits until you re-plan: remove the wait, or point it at other work.";
+    : "it waits until you re-plan: let the wait go, or point it at other work.";
 }
 
 /** A status move that ENDS a goal — the only `track.update` this reacts to. */
@@ -298,6 +301,10 @@ async function answerMoved(payload: SideEffectPayload): Promise<void> {
         await import("../services/focus-sessions/evaluations/record.js");
       await fileDeclaredGradeSlots(sessionId);
     } else if (move.kind === "recheck_criterion") {
+      // Once per answer: a redelivered answer (the durable outbox delivers
+      // at least once) must not spend the criterion's next attempt. Checked
+      // after this answer already = this answer's re-check ran.
+      if (await checkedSince(sessionId, move.criterionKey, payload)) return;
       const { reevaluateCriteria } =
         await import("../services/dev-loop/session-outcome-door.js");
       await reevaluateCriteria({
@@ -317,6 +324,32 @@ async function answerMoved(payload: SideEffectPayload): Promise<void> {
       "Failed to re-check what a person's answer named"
     );
   }
+}
+
+/**
+ * Was the criterion evaluated at or after the answer (`data.answeredAt`)?
+ * No answer time: false (the re-check runs, as it always did).
+ */
+async function checkedSince(
+  sessionId: string,
+  criterionKey: string,
+  payload: SideEffectPayload
+): Promise<boolean> {
+  const at = payload.data?.answeredAt;
+  const since = typeof at === "string" ? new Date(at) : null;
+  if (!since || Number.isNaN(since.getTime())) return false;
+  const rows = await db
+    .select({ id: sessionEvaluations.id })
+    .from(sessionEvaluations)
+    .where(
+      and(
+        eq(sessionEvaluations.sessionId, sessionId),
+        eq(sessionEvaluations.criterionKey, criterionKey),
+        gte(sessionEvaluations.createdAt, since)
+      )
+    )
+    .limit(1);
+  return rows.length > 0;
 }
 
 /** The kind's OWN status move into a done category — a decision accepted. */
@@ -507,6 +540,7 @@ async function goalEnded(payload: SideEffectPayload): Promise<void> {
       .from(links)
       .where(
         and(
+          liveLinkWhere(),
           eq(links.linkType, REPLACES_LINK_TYPE),
           eq(links.fromType, "track"),
           eq(links.fromId, goal.id),
@@ -519,6 +553,7 @@ async function goalEnded(payload: SideEffectPayload): Promise<void> {
     .from(links)
     .where(
       and(
+        liveLinkWhere(),
         eq(links.linkType, DEPENDENCY_LINK_TYPE),
         eq(links.toType, "track"),
         inArray(links.toId, [goal.id, ...replaced])
@@ -740,6 +775,7 @@ async function entityDelivered(payload: SideEffectPayload): Promise<void> {
       .from(links)
       .where(
         and(
+          liveLinkWhere(),
           eq(links.linkType, REPLACES_LINK_TYPE),
           eq(links.fromType, "entity"),
           eq(links.fromId, entity.id),
@@ -752,6 +788,7 @@ async function entityDelivered(payload: SideEffectPayload): Promise<void> {
     .from(links)
     .where(
       and(
+        liveLinkWhere(),
         eq(links.linkType, DEPENDENCY_LINK_TYPE),
         eq(links.fromType, "session"),
         eq(links.toType, "entity"),

@@ -107,6 +107,41 @@ export function installBlockedHint(
 
 export type InstallTone = "healthy" | "stale";
 
+/**
+ * Whether a tool just added can reach its service, as the pod's install
+ * result says it (`result.connection`, the installed card's own connection).
+ * `state` is null only when no tool needs a connection; `unverified` is a
+ * connection the pod could not check.
+ */
+export interface InstallConnection {
+  required: boolean;
+  state:
+    "connected" | "missing" | "expired" | "unavailable" | "unverified" | null;
+}
+
+const CONNECTION_STATES = new Set([
+  "connected",
+  "missing",
+  "expired",
+  "unavailable",
+  "unverified",
+]);
+
+/**
+ * The install result's `connection`, read: null when the result carries none
+ * (another kind, or a pod older than the field), so nothing is claimed.
+ */
+export function installConnectionOf(result: unknown): InstallConnection | null {
+  const c = (result as { connection?: unknown } | null)?.connection as
+    { required?: unknown; state?: unknown } | null | undefined;
+  if (!c || typeof c !== "object" || typeof c.required !== "boolean")
+    return null;
+  if (!c.required) return { required: false, state: null };
+  return typeof c.state === "string" && CONNECTION_STATES.has(c.state)
+    ? { required: true, state: c.state as InstallConnection["state"] }
+    : { required: true, state: "unverified" };
+}
+
 export interface InstallSummary {
   tone: InstallTone;
   sentence: string;
@@ -114,6 +149,11 @@ export interface InstallSummary {
   workspaceId: string | null;
   /** Set when the install became a proposal someone must approve. */
   proposalId: string | null;
+  /**
+   * A tool's connection, as the pod reported it with the install; null for
+   * any other kind (and for a pod that reports none).
+   */
+  connection: InstallConnection | null;
 }
 
 type Bag = Record<string, unknown>;
@@ -131,7 +171,13 @@ function strings(value: unknown): string[] {
 }
 
 function done(sentence: string, tone: InstallTone = "healthy"): InstallSummary {
-  return { tone, sentence, workspaceId: null, proposalId: null };
+  return {
+    tone,
+    sentence,
+    workspaceId: null,
+    proposalId: null,
+    connection: null,
+  };
 }
 
 function describeTemplate(result: Bag): InstallSummary {
@@ -146,6 +192,7 @@ function describeTemplate(result: Bag): InstallSummary {
       } Install again to resume.`,
       workspaceId,
       proposalId: null,
+      connection: null,
     };
   }
   return {
@@ -156,6 +203,7 @@ function describeTemplate(result: Bag): InstallSummary {
         : "Already installed — the pod brought the existing space in line with this package.",
     workspaceId,
     proposalId: null,
+    connection: null,
   };
 }
 
@@ -202,6 +250,44 @@ function describeView(result: Bag): InstallSummary {
 }
 
 /**
+ * A tool: added, or brought up to date, and whether it can reach its service
+ * (`result.connection`, the installed card's own). `created` is the
+ * applier's ledger, never a boolean: the container's own status says whether
+ * it was already there. It reads as working only when the connection is
+ * connected or the tool needs none; a result that says nothing about the
+ * connection (an older pod) claims nothing.
+ */
+function describeCapability(result: Bag): InstallSummary {
+  const container = (result.created as { container?: { status?: unknown } })
+    ?.container;
+  const added =
+    container?.status === "reused"
+      ? "Already on your pod — the install brought it up to date."
+      : "Installed.";
+  const connection = installConnectionOf(result);
+  const summary = (sentence: string, tone: InstallTone): InstallSummary => ({
+    ...done(sentence, tone),
+    connection,
+  });
+  if (!connection) {
+    return summary(`${added} Could not check the connection.`, "stale");
+  }
+  if (!connection.required || connection.state === "connected") {
+    return summary(added, "healthy");
+  }
+  switch (connection.state) {
+    case "missing":
+      return summary(`${added} Not connected yet.`, "stale");
+    case "expired":
+      return summary(`${added} Needs you to reconnect.`, "stale");
+    case "unavailable":
+      return summary(`${added} This pod can't connect it yet.`, "stale");
+    default:
+      return summary(`${added} Could not check the connection.`, "stale");
+  }
+}
+
+/**
  * What the pod says it did, as one sentence — read from the result's own
  * fields, never inferred from the absence of an error.
  */
@@ -213,6 +299,7 @@ export function describeInstall(outcome: InstallOutcome): InstallSummary {
         "Sent for review. It installs once someone with access approves it.",
       workspaceId: null,
       proposalId: outcome.proposalId,
+      connection: null,
     };
   }
   const result = outcome.result as Bag;
@@ -224,11 +311,7 @@ export function describeInstall(outcome: InstallOutcome): InstallSummary {
     case "view":
       return describeView(result);
     case "capability":
-      return done(
-        result.created === false
-          ? "Already installed — nothing new was added."
-          : "Installed."
-      );
+      return describeCapability(result);
     case "cell":
       return done(
         result.changeType === "updated"

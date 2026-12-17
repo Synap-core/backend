@@ -15,12 +15,19 @@
 import { useCallback, useRef, useState } from "react";
 import { trpc } from "../../../lib/trpc";
 import {
+  PRESENCE_REQUIRED,
+  type PresenceRefusalCode,
+} from "@synap-core/types/presence";
+import {
+  PresenceDeclined,
   approveEachWithPresence,
   approveWithPresence,
   asPresenceCode,
   needsPresence,
+  proveApprovalSet,
   proveEachUpFront,
 } from "./presence-model";
+import { presenceT } from "./copy";
 import { usePresence } from "./presence-provider";
 import { usePodSensitivity } from "./use-sensitivity";
 
@@ -35,11 +42,12 @@ export type ApproveOutput = Awaited<ReturnType<ApproveMutation["mutateAsync"]>>;
 type BatchMutation = ReturnType<typeof trpc.proposals.batchApprove.useMutation>;
 export type BatchApproveInput = Omit<
   Parameters<BatchMutation["mutateAsync"]>[0],
-  "presenceByProposal"
+  "presenceByProposal" | "presenceSet"
 > & {
   /**
    * The items the page knows are sensitive (`needsPresence` on its rows):
-   * proved up front, one by one, before the batch is sent. Not sent to the pod.
+   * proved up front with ONE proof for all of them (each at its
+   * `expectedRevisions` entry), before the batch is sent. Not sent to the pod.
    */
   upFrontIds?: readonly string[];
 };
@@ -130,9 +138,14 @@ export function useApproveProposal(handlers: Handlers<ApproveOutput> = {}) {
 }
 
 /**
- * `proposals.batchApprove`, then each item the pod refused for its proof,
- * proved and sent again alone (`approveEachWithPresence`). The answer is the
- * batch's, with those items' new results in place.
+ * `proposals.batchApprove` with ONE proof of presence for the whole batch
+ * (founder, 15 Dec 2026, decision d3bf0b7b): the sensitive items are proved
+ * together, up front, by one confirmation whose challenge names each of them
+ * at the revision the page shows (`proveApprovalSet`). Any the pod still
+ * refused for a proof are proved together once more and sent again together.
+ * Only an item with no revision read (nothing to bind it to) is proved alone,
+ * as before (`approveEachWithPresence`). The answer is the batch's, with the
+ * retried items' new results in place.
  */
 export function useBatchApproveProposals(
   handlers: Handlers<BatchApproveOutput> = {}
@@ -144,22 +157,72 @@ export function useBatchApproveProposals(
       upFrontIds = [],
       ...input
     }: BatchApproveInput): Promise<BatchApproveOutput> => {
+      const t = presenceT();
+      const label = (n: number) => t("approvalSet", { n });
       const ids = new Set(input.proposalIds);
+      const revisions = input.expectedRevisions ?? {};
+      const upFront = upFrontIds.filter((id) => ids.has(id));
+      const presenceSet = await proveApprovalSet({
+        ids: upFront,
+        revisions,
+        prove,
+        label,
+        refusal: PRESENCE_REQUIRED,
+        upFront: true,
+      });
       const presenceByProposal = await proveEachUpFront({
-        ids: upFrontIds.filter((id) => ids.has(id)),
+        ids: upFront.filter((id) => revisions[id] === undefined),
         subjectOf: (proposalId) => ({ proposalId }),
         prove,
       });
-      const first = await batch.mutateAsync(
-        Object.keys(presenceByProposal).length > 0
-          ? { ...input, presenceByProposal }
-          : input
+      const first = await batch.mutateAsync({
+        ...input,
+        ...(Object.keys(presenceByProposal).length > 0
+          ? { presenceByProposal }
+          : {}),
+        ...(presenceSet ? { presenceSet } : {}),
+      });
+      let results = first.results;
+      const refusalOf = (r: BatchItem): PresenceRefusalCode | null =>
+        r.success ? null : asPresenceCode(r.reasonCode);
+
+      // Still refused for a proof, and bindable: one more proof for them all.
+      const bound = results.filter(
+        (r) => refusalOf(r) && revisions[r.proposalId] !== undefined
       );
-      const results = await approveEachWithPresence<BatchItem>({
-        results: first.results,
+      if (bound.length > 0) {
+        let again: Awaited<ReturnType<typeof proveApprovalSet>> = null;
+        try {
+          again = await proveApprovalSet({
+            ids: bound.map((r) => r.proposalId),
+            revisions,
+            prove,
+            label,
+            refusal: refusalOf(bound[0]!)!,
+          });
+        } catch (err) {
+          if (!(err instanceof PresenceDeclined)) throw err;
+        }
+        if (again) {
+          const retry = await batch.mutateAsync({
+            ...input,
+            proposalIds: Object.keys(again.set),
+            expectedRevisions: again.set,
+            presenceSet: again,
+          });
+          const byId = new Map(retry.results.map((r) => [r.proposalId, r]));
+          results = results.map((r) => byId.get(r.proposalId) ?? r);
+        }
+      }
+
+      // No revision read: nothing to bind a set to, so proved alone.
+      results = await approveEachWithPresence<BatchItem>({
+        results,
         refusalOf: (r) => {
-          const code = r.success ? null : asPresenceCode(r.reasonCode);
-          return code ? { id: r.proposalId, code } : null;
+          const code = refusalOf(r);
+          return code && revisions[r.proposalId] === undefined
+            ? { id: r.proposalId, code }
+            : null;
         },
         subjectOf: (proposalId) => ({ proposalId }),
         prove,

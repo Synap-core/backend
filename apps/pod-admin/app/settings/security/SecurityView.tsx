@@ -75,7 +75,7 @@ import {
   recoveryCodesFile,
   type RecoveryCall,
 } from "../../../lib/account-recovery";
-import { publicPodUrl } from "../../../lib/public-pod-url";
+import { podUrlOrNull } from "../../../lib/pod-address";
 import { initialFieldValues, KratosFields } from "../../_lib/kratos-fields";
 import { PasskeysCard } from "../../_lib/passkeys/passkeys-card";
 import { CopyButton, errorDetail } from "../../_lib/copy-button";
@@ -498,7 +498,7 @@ function CodesReveal({
 }) {
   const file = recoveryCodesFile({
     codes: codes.codes,
-    podUrl: publicPodUrl() ?? window.location.origin,
+    podUrl: podUrlOrNull() ?? window.location.origin,
     email,
     createdAt: codes.createdAt,
   });

@@ -1,7 +1,7 @@
 /**
  * Move an agent onto a computer — the one re-host door (founder-approved
  * 29 Nov 2026, pod note 836e13e2: no more duplicate agents), on PGlite with
- * every @synap/database table and 0395's unique identity index:
+ * every @synap/database table and 0530's unique place index:
  *
  *   - with TWO computers, the old adoption still guesses nothing (a second
  *     "<engine> on <computer>" would be minted), and the explicit move takes
@@ -15,11 +15,11 @@
  *   - its owner, signed in, moves it from one computer to another (its OS
  *     user stays behind), and a move onto where it already runs writes
  *     nothing;
- *   - a held place (TAKEN) has a way out that keeps the agent: its owner
- *     gives it a job with the move, in one write (same id; a job another
- *     agent holds there is still refused, and nothing is written), and the
- *     refusal says what frees a place (a job, or removing one), never
- *     "retire"; the move's list names who holds its place on each computer;
+ *   - a held place (TAKEN): one agent per program per computer (0530), so a
+ *     job given with the move no longer frees it (refused, nothing written);
+ *     the refusal says what frees a place (removing one), never "retire";
+ *     the move's list names who holds its place on each computer; its owner
+ *     gives it a job with a move onto a free place, in one write (same id);
  *   - through the doors: `POST /computers/me/agents/move` with the
  *     computer's own key (any other key is NOT_A_COMPUTER), and
  *     `agentUsers.move`, which every key is refused.
@@ -101,15 +101,13 @@ const VIA_ACCOUNT = "agent-move-account";
 const THEIRS = "agent-move-theirs";
 /** An OpenCode on no computer (the founder's case: its Mac place is held). */
 const OPEN = "agent-move-opencode";
-/** Holds the Mac's plain OpenCode place. */
+/** Holds the Mac's OpenCode place (with a duty: a duty is not a place, 0530). */
 const OPEN_ON_MAC = "agent-move-opencode-mac";
-/** Holds the Mac's OpenCode "crm-worker" place. */
-const OPEN_CRM_ON_MAC = "agent-move-opencode-crm-mac";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const MIGRATION = join(
   here,
-  "../../../database/migrations/0395_agents_inside_a_computer.sql"
+  "../../../database/migrations/0530_one_agent_per_program_per_computer.sql"
 );
 
 const q = <T>(text: string, params?: unknown[]) =>
@@ -159,12 +157,9 @@ let ccKey: string;
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.exec(officialAgentDutiesSeedSql());
-  if (existsSync(MIGRATION)) {
-    const index = readFileSync(MIGRATION, "utf8").match(
-      /CREATE UNIQUE INDEX IF NOT EXISTS idx_users_service_agent_identity_unique[\s\S]*?;/
-    );
-    if (index) await h.client!.exec(index[0]);
-  }
+  // The agent place index (0530), as the migration writes it.
+  if (existsSync(MIGRATION))
+    await h.client!.exec(readFileSync(MIGRATION, "utf8"));
   for (const id of [PERSON, OTHER, ADMIN])
     await q(
       `insert into users (id, email, user_type, email_verified, timezone, locale, is_personal_agent)
@@ -196,11 +191,10 @@ beforeAll(async () => {
   await agent(VIA_ACCOUNT, PERSON, "Claude", "claude-ai");
   await agent(THEIRS, OTHER, "Their Claude Code", "claude-code");
   await agent(OPEN, PERSON, "OpenCode (old)", "opencode");
-  await agent(OPEN_ON_MAC, PERSON, "OpenCode", "opencode", MAC);
   await agent(
-    OPEN_CRM_ON_MAC,
+    OPEN_ON_MAC,
     PERSON,
-    "CRM worker",
+    "OpenCode",
     "opencode",
     MAC,
     null,
@@ -371,9 +365,9 @@ describe("moving an agent onto a computer", () => {
 
 // The founder's dead end (29 Nov 2026): a computer-less agent whose place on
 // the Mac another agent of its engine holds. "Retire it" freed nothing (a
-// disconnected or paused agent keeps its row, so its place), and the agent
-// had no Job section to take a job before moving.
-describe("a held place: a job is the way out", () => {
+// disconnected or paused agent keeps its row, so its place). Since 0530 a
+// job is no way out either: one agent per program per computer.
+describe("a held place: one agent per program per computer (0530)", () => {
   it("the move's list names who holds its place on each computer", async () => {
     expect(
       await agentMoveTargets({ callerId: PERSON, agentUserId: OPEN })
@@ -402,25 +396,26 @@ describe("a held place: a job is the way out", () => {
       holder: { agentUserId: OPEN_ON_MAC, name: "OpenCode" },
     });
     const message = res.ok ? "" : res.message;
-    expect(message).toContain("give one of them a duty");
-    expect(message).toContain("a duty keeps the same agent and key");
+    expect(message).toContain("remove one of them");
     expect(message).toContain("does not free its place");
+    expect(message).not.toMatch(/duty/i);
     expect(message).not.toMatch(/retire/i);
   });
 
-  it("a job another agent holds there is still refused, and nothing is written", async () => {
-    const res = await moveAgentToComputer({
-      machineUserId: MAC,
-      agentUserId: OPEN,
-      door: { kind: "person", callerId: PERSON },
-      job: { role: "crm-worker" },
-    });
-    expect(res).toMatchObject({
-      ok: false,
-      code: "TAKEN",
-      holder: { agentUserId: OPEN_CRM_ON_MAC },
-    });
-    expect(res.ok ? "" : res.message).toContain("already has this duty");
+  it("a job given with the move frees nothing, whatever the holder's job: refused, nothing written", async () => {
+    for (const role of ["reviewer", "crm-worker"]) {
+      const res = await moveAgentToComputer({
+        machineUserId: MAC,
+        agentUserId: OPEN,
+        door: { kind: "person", callerId: PERSON },
+        job: { role },
+      });
+      expect(res).toMatchObject({
+        ok: false,
+        code: "TAKEN",
+        holder: { agentUserId: OPEN_ON_MAC },
+      });
+    }
     expect(await jobOf(OPEN)).toEqual({
       host_user_id: null,
       agent_role: null,
@@ -464,9 +459,9 @@ describe("a held place: a job is the way out", () => {
     });
   });
 
-  it("its owner gives it a duty and moves it in one write: the SAME agent, its name kept", async () => {
+  it("its owner gives it a duty and moves it in one write onto a free place: the SAME agent, its name kept", async () => {
     const res = await moveAgentToComputer({
-      machineUserId: MAC,
+      machineUserId: DEVBOX,
       agentUserId: OPEN,
       door: { kind: "person", callerId: PERSON },
       job: { role: "reviewer" },
@@ -474,13 +469,13 @@ describe("a held place: a job is the way out", () => {
     expect(res).toMatchObject({
       ok: true,
       agentUserId: OPEN,
-      machineUserId: MAC,
+      machineUserId: DEVBOX,
       fromMachineUserId: null,
       moved: true,
     });
     // A duty never renames the agent (founder, 30 Nov 2026).
     expect(await jobOf(OPEN)).toEqual({
-      host_user_id: MAC,
+      host_user_id: DEVBOX,
       agent_role: "reviewer",
       name: "OpenCode (old)",
     });
@@ -491,10 +486,10 @@ describe("a held place: a job is the way out", () => {
         [OPEN]
       )
     ).toEqual([{ skill_slugs: ["system/synap/reading", "system/synap/asks"] }]);
-    // The holder is untouched.
+    // The Mac's OpenCode is untouched.
     expect(await jobOf(OPEN_ON_MAC)).toEqual({
       host_user_id: MAC,
-      agent_role: null,
+      agent_role: "crm-worker",
       name: "OpenCode",
     });
   });

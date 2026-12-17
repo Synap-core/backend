@@ -53,6 +53,7 @@ import {
   resolveProjectPlacement,
   stampProvenance,
   storedSessionSource,
+  proposalProjectExplicitOnly,
   EXPOSURE_GRANT_RELATION_TYPE,
 } from "@synap/database";
 import {
@@ -1080,6 +1081,7 @@ async function linkSessionProduced(
     explicitProjectId: proposal.projectId,
     sessionId: proposal.sessionId,
     sessionSource: storedSessionSource(proposal.data),
+    explicitOnly: proposalProjectExplicitOnly(proposal.data),
   });
   if (placement.projectId) {
     // Report what the DOOR returned, not that we called it. `linkEntityToProject`

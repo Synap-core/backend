@@ -13,6 +13,7 @@ import { ASK_SKILL_HINT } from "../tools/ask-wire-schema.js";
 import { TRPCError } from "@trpc/server";
 import { AskSchema } from "@synap-core/types/ask";
 import type { SlotAsk } from "@synap/playbooks";
+import type { AskResolvesWhen as ResolvesWhenArg } from "@synap-core/types/ask";
 import { fullUuidError, toolError } from "../tool-errors.js";
 import { playbooksRouter } from "../../playbooks.js";
 import { createHubProtocolCallerContext } from "../../hub-protocol/utils.js";
@@ -94,6 +95,8 @@ import {
   stagesRevision,
 } from "../../../services/playbooks/stage-edits.js";
 import { compactPlaybookMatches } from "./match-playbooks-compact.js";
+import { fitCursorPage } from "./fit-reply.js";
+import { encodeDefinitionCursor } from "../../../utils/keyset-cursor.js";
 import type { SurfaceSpec } from "@synap-core/types/surfaces";
 import type { ProposalRevisionPatch } from "../../../services/proposals/proposals-service.js";
 import type {
@@ -153,7 +156,10 @@ function refusalOf(
 async function promoteOntoAttachment(
   ctx: McpToolContext,
   input: {
-    anchor: { kind: "playbook" | "workspace" | "project"; id: string };
+    anchor: {
+      kind: "playbook" | "workspace" | "project" | "document";
+      id: string;
+    };
     target: { kind: string; id: string };
     slot: string;
     cellKey: string | null;
@@ -344,6 +350,8 @@ export async function launchPlaybook(
     trackId: trimmed(args.trackId),
     trackStage: trimmed(args.trackStage),
     handToAgentId: trimmed(args.handToAgentId),
+    // Checked by `playbooks.run` (`hand-role.ts`), never dropped.
+    role: trimmed(args.role),
     // Validated by `playbooks.run` (`playbookRunnerSchema`), never dropped.
     ...(args.runner !== undefined ? { runner: args.runner } : {}),
     ...(args.stageRunners !== undefined
@@ -552,6 +560,21 @@ export const buildHandlers = {
       return promoteOntoAttachment(ctx, {
         anchor: { kind: "playbook", id: target.id },
         target: { kind: "playbook", id: target.id },
+        slot,
+        cellKey: clear ? null : cellKey!,
+        props,
+        workspaceId,
+        reasoning,
+      });
+    }
+    // ONE document's look (Look picker slice 3, `RENDERER_TARGETS.document`,
+    // store `attaches`): the same alias, the cell attached in the document's
+    // `detail` slot (made in the document's space unless `workspaceId` names
+    // another), the slot's earlier look taken off.
+    if (target.kind === "document") {
+      return promoteOntoAttachment(ctx, {
+        anchor: { kind: "document", id: target.id },
+        target: { kind: "document", id: target.id },
         slot,
         cellKey: clear ? null : cellKey!,
         props,
@@ -916,14 +939,37 @@ export const buildHandlers = {
     });
     // DEFAULT = the digest (founder's rule: a list returns what picks one; the
     // full object comes from a get). detail:'full' keeps the complete rows.
-    if (args.detail === "full") return ok({ ...result, playbooks: rows });
-    return ok({
-      ...result,
-      playbooks: rows.map((p) =>
-        toPlaybookDigest(p as unknown as Record<string, unknown>)
-      ),
-      note: PLAYBOOKS_DIGEST_NOTE,
-    });
+    // A page the reply cap would trim is fitted HERE, so `nextCursor` resumes
+    // at the first row left out, never after the page's last row (report
+    // 93d28c99): the cap alone would keep the door's cursor and skip rows.
+    const cursorAfter = (row: unknown) => {
+      const r = row as { createdAt: Date | string; id: string };
+      return encodeDefinitionCursor({ at: new Date(r.createdAt), id: r.id });
+    };
+    if (args.detail === "full") {
+      return ok(
+        fitCursorPage(
+          { ...result, playbooks: rows },
+          "playbooks",
+          rows,
+          cursorAfter
+        )
+      );
+    }
+    return ok(
+      fitCursorPage(
+        {
+          ...result,
+          playbooks: rows.map((p) =>
+            toPlaybookDigest(p as unknown as Record<string, unknown>)
+          ),
+          note: PLAYBOOKS_DIGEST_NOTE,
+        },
+        "playbooks",
+        rows,
+        cursorAfter
+      )
+    );
   },
   synap_match_playbooks: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
@@ -1645,6 +1691,51 @@ export const buildHandlers = {
       }
       ask = parsedAsk.data as SlotAsk;
     }
+    if (
+      args.resolvesWhen !== undefined &&
+      (args.kind !== "question" || args.slotLabel === undefined)
+    ) {
+      return toolError(
+        `Tool '${toolName}': resolvesWhen goes with kind 'question' and a slotLabel — it closes that question on its own.`
+      );
+    }
+    // WHAT ANSWERS IT WITHOUT THE PERSON (A7), checked BEFORE posting: a
+    // question whose fact already happened is NOT ASKED (nothing is posted,
+    // nothing handed over, no push).
+    let resolvesWhen: ResolvesWhenArg | undefined;
+    let derivedNote: string | undefined;
+    let lifeWarning: string | undefined;
+    if (agentUserId && args.kind === "question" && args.slotLabel?.trim()) {
+      const [{ vetRoomQuestionResolvesWhen }, { derivedResolvesWhenNote }] =
+        await Promise.all([
+          import("../../../services/focus-sessions/room-question-slot.js"),
+          import("../../../services/focus-sessions/ask-resolves-when.js"),
+        ]);
+      const life = await vetRoomQuestionResolvesWhen({
+        channelId: args.channelId,
+        slotLabel: args.slotLabel,
+        userId,
+        ...(ask ? { ask } : {}),
+        resolvesWhen: args.resolvesWhen,
+      });
+      if (life.status === "refused") {
+        return toolError(`Tool '${toolName}': ${life.reason}`);
+      }
+      if (life.status === "already") {
+        return ok({
+          status: "not_asked",
+          posted: false,
+          slotLabel: args.slotLabel,
+          resolvesWhen: life.resolvesWhen,
+          message: `${life.line} Nothing was posted.`,
+        });
+      }
+      if (life.status === "none" && life.warning) lifeWarning = life.warning;
+      if (life.status === "ok") {
+        resolvesWhen = life.resolvesWhen;
+        if (life.derived) derivedNote = derivedResolvesWhenNote(resolvesWhen);
+      }
+    }
     const { postChannelMessage } =
       await import("../../../services/messaging/post-message.js");
     const result = await postChannelMessage({
@@ -1661,13 +1752,20 @@ export const buildHandlers = {
       // The owed slot a question is about — the owner's reply is recorded on it.
       slotLabel: args.slotLabel,
       ...(ask ? { ask } : {}),
+      ...(resolvesWhen ? { resolvesWhen } : {}),
       userId,
       // `userId` is the human OWNER even on an agent key. Pass the agent
       // principal so the row records WHICH agent posted — otherwise every agent
       // in a shared channel writes an identical-looking message.
       ...(agentUserId ? { agentUserId } : {}),
     });
-    return ok(result);
+    return ok({
+      ...result,
+      ...(resolvesWhen ? { resolvesWhen } : {}),
+      ...(derivedNote ? { derived: derivedNote } : {}),
+      // A derived proposal already decided: posted anyway, the asker warned.
+      ...(lifeWarning ? { warnings: [lifeWarning] } : {}),
+    });
   },
   synap_revise_proposal: async (ctx) => {
     // `agentUserId` is the ACTING AGENT principal (RFC 8693 `act`) — the same

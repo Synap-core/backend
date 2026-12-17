@@ -95,8 +95,21 @@ vi.mock("../../../services/focus-sessions/update-session.js", async (orig) => {
   };
 });
 
+// THE link door owes each edge's fact in its transaction (`event_outbox`,
+// built below); the after-commit dispatch is captured, not run.
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  dispatchOwed: async () => 0,
+}));
+
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { focusSessions, links, proposals } from "@synap/database";
+import {
+  eventOutbox,
+  focusSessions,
+  lifecycleTransitionOutbox,
+  links,
+  proposals,
+} from "@synap/database";
 
 const { sessionHandlers } = await import("../handlers/session.js");
 
@@ -113,7 +126,12 @@ function ddlFor(table: PgTable): string {
     const type = BASIC.test(t) ? t : "text";
     return `"${c.name}" ${type}${c.primary ? " primary key default gen_random_uuid()" : ""}`;
   });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
+  return `create table "${cfg.name}" (${cols.join(", ")});${
+    // A raw fixture insert is a LIVE link, as on a pod (state defaults to active).
+    cfg.name === "links"
+      ? ` alter table "links" alter column "state" set default 'active';`
+      : ""
+  }`;
 }
 
 const q = <T>(sql: string, params?: unknown[]) =>
@@ -134,7 +152,7 @@ async function seedSession(
 
 const blockersOf = (sessionId: string) =>
   q<{ to_id: string }>(
-    `select to_id from links where link_type = 'blocked_by' and from_type = 'session' and from_id = $1 order by to_id`,
+    `select to_id from links where link_type = 'blocked_by' and state = 'active' and from_type = 'session' and from_id = $1 order by to_id`,
     [sessionId]
   ).then((r) => r.rows.map((x) => x.to_id));
 
@@ -155,12 +173,21 @@ async function call(
 
 describe("synap_update_session — blockers on a running session", () => {
   beforeAll(async () => {
-    for (const t of [focusSessions, links, proposals]) {
+    for (const t of [
+      eventOutbox,
+      focusSessions,
+      links,
+      proposals,
+      // A dropped blocker is RELEASED (L5): its state move is owed here.
+      lifecycleTransitionOutbox,
+    ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
-    // `insertDependencyEdge`'s ON CONFLICT target needs its unique index.
+    // `insertDependencyEdge`'s ON CONFLICT target needs its unique index:
+    // partial on ACTIVE links (0535), as on a pod, so a released edge can be
+    // made again.
     await h.client!.exec(
-      `create unique index idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type);`
+      `create unique index idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type) where state = 'active';`
     );
   }, 120_000);
 
@@ -231,7 +258,12 @@ describe("synap_update_session — blockers on a running session", () => {
       removeBlockedBySessionIds: [dropped],
     });
     expect(first.blockerRemovals).toEqual([
-      { blockerSessionId: dropped, status: "removed" },
+      // No reason on the MCP removal: released, and said so (D6).
+      {
+        blockerSessionId: dropped,
+        status: "removed",
+        warning: expect.stringContaining("no reason given"),
+      },
     ]);
     expect(await blockersOf(work)).toEqual([]);
     const again = await call({
@@ -255,7 +287,11 @@ describe("synap_update_session — blockers on a running session", () => {
     });
     expect(out.blockerLinks).toMatchObject([{ status: "linked" }]);
     expect(out.blockerRemovals).toEqual([
-      { blockerSessionId: dropped, status: "removed" },
+      {
+        blockerSessionId: dropped,
+        status: "removed",
+        warning: expect.stringContaining("no reason given"),
+      },
     ]);
     expect(await blockersOf(work)).toEqual([retry]);
   });

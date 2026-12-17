@@ -14,9 +14,15 @@
 import { describe, it, expect } from "vitest";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import {
+  NAME_MATCH_TEXT_UNTICKED,
   planImportIdentities,
+  planNameMatchedTextUpdates,
   type PodIdentityCandidate,
 } from "./import-identities.js";
+import {
+  BODY_PENDING,
+  type ImportedEntityNow,
+} from "./import-stable-identity.js";
 
 const li = (slug: string) => `https://www.linkedin.com/in/${slug}`;
 const person = (
@@ -212,5 +218,350 @@ describe("planImportIdentities", () => {
     ).toHaveLength(2);
     expect(plan.matchedByName.map((d) => d.ref)).toEqual(["t2", "t4"]);
     expect(plan.identityResolutionByRef).toEqual({});
+  });
+
+  it("a pod note an earlier keyed import read from ANOTHER file is not a name match", () => {
+    // Re-import of a vault: a new `beta/index.md` must not land on the
+    // `alpha/index.md` note the first run made (that note would then carry
+    // two files' keys). One from the SAME file still links.
+    const NOTE_ALPHA = "55555555-5555-4555-8555-555555555555";
+    const NOTE_HAND = "66666666-6666-4666-8666-666666666666";
+    const newNote = (ref: string): CompositeProposalOperation => ({
+      op: "create_entity",
+      profileSlug: "note",
+      ref,
+      title: "index",
+      properties: { content: "body" },
+    });
+    const candidate = (
+      id: string,
+      properties: Record<string, unknown>
+    ): PodIdentityCandidate => ({
+      id,
+      type: "note",
+      title: "index",
+      properties,
+    });
+
+    const otherFile = planImportIdentities({
+      operations: [newNote("t1")],
+      podCandidates: new Map([
+        [
+          "note|index",
+          [candidate(NOTE_ALPHA, { sourcePath: "alpha/index.md" })],
+        ],
+      ]),
+      signalHits: new Map(),
+      sourceByRef: new Map([["t1", "beta/index.md"]]),
+    });
+    expect(otherFile.matchedByName).toEqual([]);
+    expect(otherFile.identityResolutionByRef).toEqual({
+      t1: { verb: "separate" },
+    });
+
+    const sameFile = planImportIdentities({
+      operations: [newNote("t1")],
+      podCandidates: new Map([
+        [
+          "note|index",
+          [candidate(NOTE_ALPHA, { sourcePath: "beta/index.md" })],
+        ],
+      ]),
+      signalHits: new Map(),
+      sourceByRef: new Map([["t1", "beta/index.md"]]),
+    });
+    expect(sameFile.matchedByName.map((d) => d.target)).toEqual([NOTE_ALPHA]);
+
+    // A pod note with no `sourcePath` (made by hand) is unchanged: by name.
+    const byHand = planImportIdentities({
+      operations: [newNote("t1")],
+      podCandidates: new Map([["note|index", [candidate(NOTE_HAND, {})]]]),
+      signalHits: new Map(),
+      sourceByRef: new Map([["t1", "beta/index.md"]]),
+    });
+    expect(byHand.matchedByName.map((d) => d.target)).toEqual([NOTE_HAND]);
+  });
+
+  it("a name link never fills contentHash or the source document; it records the baseline a legacy note lacks", () => {
+    // Filled from the file, a `contentHash` would claim the pod holds the
+    // file's text: every later run would read it as unchanged.
+    const POD_NOTE = "77777777-7777-4777-8777-777777777777";
+    const plan = planImportIdentities({
+      operations: [
+        {
+          op: "create_entity",
+          profileSlug: "note",
+          ref: "t1",
+          title: "Plan",
+          properties: {
+            stage: "draft",
+            sourcePath: "plan.md",
+            contentHash: "h",
+            importFieldHashes: { title: "x" },
+            importSourceDocumentId: "doc",
+          },
+        },
+      ],
+      podCandidates: new Map([
+        [
+          "note|plan",
+          [{ id: POD_NOTE, type: "note", title: "Plan", properties: {} }],
+        ],
+      ]),
+      signalHits: new Map(),
+      sourceByRef: new Map([["t1", "plan.md"]]),
+    });
+    const fill = plan.operations.find((o) => o.op === "update_entity") as
+      Extract<CompositeProposalOperation, { op: "update_entity" }> | undefined;
+    // Its baseline is recorded (the pod note had none), never `contentHash`
+    // or the staged source document.
+    expect(fill?.patch.properties).toEqual({
+      stage: "draft",
+      sourcePath: "plan.md",
+      importFieldHashes: { title: "x" },
+    });
+  });
+
+  it("a keyed row linking a note with a baseline records none; an unkeyed row records none", () => {
+    const POD_NOTE = "88888888-8888-4888-8888-888888888888";
+    const keyed = {
+      op: "create_entity" as const,
+      profileSlug: "note",
+      ref: "t1",
+      title: "Plan",
+      properties: {
+        sourcePath: "plan.md",
+        contentHash: "h",
+        importFieldHashes: { title: "x" },
+      },
+    };
+    const linked = (properties: Record<string, unknown>, op = keyed) =>
+      planImportIdentities({
+        operations: [op],
+        podCandidates: new Map([
+          [
+            "note|plan",
+            [{ id: POD_NOTE, type: "note", title: "Plan", properties }],
+          ],
+        ]),
+        signalHits: new Map(),
+        sourceByRef: new Map([["t1", "plan.md"]]),
+      }).operations.filter((o) => o.op === "update_entity");
+    expect(
+      linked({ sourcePath: "plan.md", importFieldHashes: { title: "y" } })
+    ).toEqual([]);
+    expect(linked({}, { ...keyed, properties: {} as never })).toEqual([]);
+  });
+
+  it("the FILE wins the fold: a [[X]] record drawn out earlier folds into file X, never the other way", () => {
+    // S3 (15 Dec 2026): a note mentioning [[Atlas]] made an empty "Atlas"
+    // record before the file Atlas.md was read; the file folded into it and
+    // its 1,200 characters were lost.
+    const plan = planImportIdentities({
+      operations: [
+        {
+          op: "create_entity",
+          profileSlug: "note",
+          ref: "src0",
+          title: "Hub",
+          content: "See [[Atlas]].",
+        },
+        {
+          op: "create_entity",
+          profileSlug: "note",
+          ref: "e0",
+          title: "Atlas",
+          properties: { status: "draft" },
+        },
+        { op: "create_entity", profileSlug: "note", ref: "e1", title: "atlas" },
+        {
+          op: "create_entity",
+          profileSlug: "note",
+          ref: "src1",
+          title: "Atlas",
+          content: "The real body of Atlas.",
+        },
+        {
+          op: "create_relation",
+          type: "references",
+          sourceRef: "src0",
+          targetRef: "e0",
+        },
+        {
+          op: "create_relation",
+          type: "references",
+          sourceRef: "src0",
+          targetRef: "e1",
+        },
+      ],
+      podCandidates: new Map(),
+      signalHits: new Map(),
+      sourceByRef: new Map([
+        ["src0", "Hub.md"],
+        ["src1", "Atlas.md"],
+      ]),
+    });
+    const notes = plan.operations.filter((o) => o.op === "create_entity");
+    expect(notes.map((o) => o.ref)).toEqual(["src0", "src1"]);
+    const atlas = notes.find((o) => o.ref === "src1")!;
+    // The file's body stays, and it gains what the record knew and it lacked.
+    expect(atlas.op === "create_entity" && atlas.content).toBe(
+      "The real body of Atlas."
+    );
+    expect(atlas.op === "create_entity" && atlas.properties).toEqual({
+      status: "draft",
+    });
+    // Every link to the folded records lands on the file's note (through a chain).
+    const rels = plan.operations.filter((o) => o.op === "create_relation");
+    expect(rels.map((r) => r.op === "create_relation" && r.targetRef)).toEqual([
+      "src1",
+      "src1",
+    ]);
+    // The folded rows are named as folded into the file's row.
+    expect(plan.matchedByName.map((d) => [d.ref, d.target]).sort()).toEqual([
+      ["e0", "src1"],
+      ["e1", "src1"],
+    ]);
+  });
+
+  it("a pod note stored with an NFD path is the same file as the run's NFC path", () => {
+    const POD_NOTE = "99999999-9999-4999-8999-999999999999";
+    const path = "Économie/FAC - Science éco.md";
+    const plan = planImportIdentities({
+      operations: [
+        {
+          op: "create_entity",
+          profileSlug: "note",
+          ref: "t1",
+          title: "FAC - Science éco",
+        },
+      ],
+      podCandidates: new Map([
+        [
+          "note|fac - science éco",
+          [
+            {
+              id: POD_NOTE,
+              type: "note",
+              title: "FAC - Science éco".normalize("NFD"),
+              properties: { sourcePath: path.normalize("NFD") },
+            },
+          ],
+        ],
+      ]),
+      signalHits: new Map(),
+      sourceByRef: new Map([["t1", path]]),
+    });
+    // Same file: linked, not "a different file" (rule 4) and not separate.
+    expect(plan.separate).toEqual([]);
+    expect(plan.matchedByName.map((d) => d.target)).toEqual([POD_NOTE]);
+  });
+});
+
+describe("planNameMatchedTextUpdates (finding 58fee15d)", () => {
+  const OLD = "22222222-2222-4222-8222-222222222222";
+  const record: PodIdentityCandidate = {
+    id: OLD,
+    type: "note",
+    title: "Hashguard",
+    properties: {},
+  };
+  const file = {
+    ref: "src0",
+    path: "5. Projects/Started projects/Hashguard/Hashguard.md",
+    title: "Hashguard",
+    body: "Hashguard, the newer text of the file.",
+  };
+  const plan = (now: Partial<ImportedEntityNow> | undefined) =>
+    planNameMatchedTextUpdates({
+      files: [file],
+      linkedTo: new Map([["src0", record]]),
+      current: now
+        ? new Map([[OLD, { title: "Hashguard", properties: {}, ...now }]])
+        : new Map(),
+    });
+
+  it("other text in a body document: a new version of it, filed UNTICKED", () => {
+    const p = plan({
+      body: { documentId: "d1", revision: 4, content: "The Nov text." },
+    });
+    expect(p.operations).toEqual([
+      {
+        op: "update_entity",
+        ref: "src0~text",
+        entityId: OLD,
+        patch: { body: { content: file.body, baseRevision: 4 } },
+      },
+    ]);
+    expect(p.dispositions).toEqual({
+      "src0~text": { status: "reject", reasonCode: "not_confirmed" },
+    });
+    expect([...p.proposed]).toEqual(["src0"]);
+    expect(p.same.size).toBe(0);
+    // Listed as the re-import lists a changed file: the record's text and
+    // the file's.
+    expect(p.rows).toEqual([
+      expect.objectContaining({
+        path: file.path,
+        entityId: OLD,
+        updateRef: "src0~text",
+        applied: true,
+        tickedByDefault: false,
+        reason: NAME_MATCH_TEXT_UNTICKED,
+        fields: [
+          {
+            field: "body",
+            before: "The Nov text.",
+            after: file.body,
+            status: "update",
+          },
+        ],
+      }),
+    ]);
+  });
+
+  it("other text inline: the record's `content`, filed unticked", () => {
+    const p = plan({ properties: { content: "Short Nov text" } });
+    expect(p.operations[0]?.patch).toEqual({
+      properties: { content: file.body },
+    });
+    expect(p.dispositions["src0~text"]?.status).toBe("reject");
+  });
+
+  it("a record with no text: the update starts TICKED", () => {
+    const empty = plan({});
+    expect(empty.operations).toHaveLength(1);
+    expect(empty.dispositions).toEqual({});
+    expect(empty.rows[0]?.tickedByDefault).toBe(true);
+    const blankDoc = plan({
+      body: { documentId: "d1", revision: 2, content: "  \n" },
+    });
+    expect(blankDoc.operations[0]?.patch.body?.baseRevision).toBe(2);
+    expect(blankDoc.dispositions).toEqual({});
+  });
+
+  it("the same text: nothing proposed, counted as held", () => {
+    const p = plan({
+      body: {
+        documentId: "d1",
+        revision: 4,
+        content: `# Hashguard\n\n${file.body}`,
+      },
+    });
+    expect(p.operations).toEqual([]);
+    expect([...p.same]).toEqual(["src0"]);
+  });
+
+  it("a body document that could not be read, or a record not read: nothing proposed", () => {
+    const unread = plan({ bodyUnread: true });
+    expect(unread.operations).toEqual([]);
+    expect(unread.proposed.size).toBe(0);
+    expect(unread.rows[0]).toMatchObject({
+      applied: false,
+      reason: BODY_PENDING,
+    });
+    const notRead = plan(undefined);
+    expect(notRead.operations).toEqual([]);
+    expect(notRead.proposed.size).toBe(0);
   });
 });

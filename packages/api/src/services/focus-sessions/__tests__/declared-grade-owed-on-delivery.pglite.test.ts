@@ -20,6 +20,7 @@
  * reads once it is there, not that door.
  */
 
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
@@ -187,6 +188,8 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // A question's slot write binds its Wait (A6): `waits` and `events`.
+  await h.client!.exec(pgliteWaitsDdl());
 }, 120_000);
 afterAll(async () => h.client?.close());
 
@@ -226,9 +229,11 @@ describe("a grade declared up front is owed once its output is delivered (W5)", 
 
   it("is idempotent: a second run files no second slot and writes nothing", async () => {
     const id = await start([GRADE]);
+    // Nothing filed, so nothing asked and nothing owed.
     expect(await fileDeclaredGradeSlots(id)).toEqual({
       filed: [],
       outputs: null,
+      askedOwed: [],
     });
     const outputs = await outputsOf(id);
     expect(outputs.filter((o) => o.kind === "criterion")).toHaveLength(1);

@@ -50,7 +50,12 @@ import {
   waits,
 } from "@synap/database/schema";
 import { db, setSessionStatus } from "@synap/database";
-import { handleFocusSessionReaper } from "../focus-session-reaper.js";
+import {
+  handleFocusSessionReaper,
+  focusSessionHoldWaitsWhere,
+} from "../focus-session-reaper.js";
+import { PgDialect } from "drizzle-orm/pg-core";
+import { sql as drizzleSql } from "drizzle-orm";
 import { handleAutomationRunReaper } from "../automation-run-reaper.js";
 import { handlePlaybookRunReaper } from "../playbook-run-reaper.js";
 import {
@@ -446,6 +451,43 @@ describe("a session paused on a wait hold (answer: / proposal:) waits, it is not
     await handleFocusSessionReaper();
     expect(await statusOf("focus_sessions", pending)).toBe("paused");
     expect(await statusOf("focus_sessions", decided)).toBe("stale");
+  });
+
+  // rules/read-performance: the session or proposal a wait names is probed on
+  // its key. `'answer:' || lower(asker.id::text)` cast every row's key, a
+  // sequential scan of focus_sessions per hold (founder's pod, 13 Dec 2026:
+  // 12 ms a probe, ~1 s of each hourly sweep). Negative control: the cast
+  // form back keeps the cases above green and this one red.
+  it("reads the session or proposal a wait names by its key, never a scan that casts every key", async () => {
+    const { sql, params } = new PgDialect().sqlToQuery(
+      drizzleSql`select ${focusSessions.id} from ${focusSessions} where ${focusSessionHoldWaitsWhere()}`
+    );
+    await h.client!.exec(`set enable_seqscan = off;`);
+    try {
+      const res = await q<Record<string, unknown>>(
+        `EXPLAIN (FORMAT JSON) ${sql}`,
+        params as unknown[]
+      );
+      const raw = Object.values(res.rows[0]!)[0];
+      type Node = { "Node Type": string; Alias?: string; Plans?: Node[] };
+      const root = (
+        (typeof raw === "string" ? JSON.parse(raw) : raw) as Array<{
+          Plan: Node;
+        }>
+      )[0]!.Plan;
+      const all = (n: Node): Node[] => [n, ...(n.Plans ?? []).flatMap(all)];
+      const probes = all(root).filter(
+        (n) => n.Alias === "asker" || n.Alias === "wp"
+      );
+      expect(probes.map((n) => n.Alias).sort()).toEqual(["asker", "wp"]);
+      for (const n of probes) {
+        expect(n["Node Type"], JSON.stringify(n)).toMatch(
+          /^Index (Only )?Scan$/
+        );
+      }
+    } finally {
+      await h.client!.exec(`reset enable_seqscan;`);
+    }
   });
 
   it("only the CURRENT hold counts: a session resumed since its wait pause is reaped as usual", async () => {

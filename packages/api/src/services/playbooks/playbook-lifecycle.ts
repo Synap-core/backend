@@ -96,6 +96,7 @@ import {
   paramOwedSlots,
   PARAM_SLOT_CIRCUMSTANCE,
 } from "../focus-sessions/param-slots.js";
+import { fileAskList } from "../focus-sessions/file-ask-list.js";
 import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
@@ -117,19 +118,12 @@ import {
   extractCapabilities,
   getLinksFor,
 } from "../links/links-service.js";
-import { emitSideEffects } from "@synap/events";
 import { enqueueSessionRecall } from "../focus-sessions/session-recall.js";
 import { scopePlaybookToStage } from "./stage-of.js";
-import { logEvent } from "../../lib/event-helpers.js";
 import {
   recordConversion,
   type ConversionReceipt,
 } from "../focus-sessions/session-conversion.js";
-import {
-  FOCUS_SESSION_SUBJECT_TYPE,
-  FOCUS_SESSION_PROMOTE_ACTION,
-  FOCUS_SESSION_PROMOTED_EVENT_TYPE,
-} from "../focus-sessions/lifecycle-events.js";
 
 const logger = createLogger({ module: "playbook-lifecycle" });
 
@@ -836,10 +830,11 @@ export async function instantiateSessionRow(
       trackId: input.trackId ?? null,
       trackStage: input.trackStage ?? null,
       subjectEntityId: input.subjectId ?? null,
-      expectedOutputs: [
-        ...withBirthStageSlots(playbook, declaredOutputs),
-        ...paramSlots,
-      ],
+      expectedOutputs: fileAskList(
+        [],
+        [...withBirthStageSlots(playbook, declaredOutputs), ...paramSlots],
+        { door: "playbook_run" }
+      ),
       // Written in this body, so the approved-proposal path grades against
       // the same list as a direct instantiate (checked above).
       criteria: sessionCriteria,
@@ -1150,43 +1145,28 @@ export async function promoteSessionToPlaybook(
   // (shared with spawn-project, so the two verbs cannot disagree about the
   // shape). Prior art: Linear retitles the issue it converted so the list it
   // still lives in says what happened to it.
+  // The promotion's event is owed by the conversion's stamp (durable-events
+  // E2, FULL): one fact, its history row and its reactors, after commit.
   const receipt = await recordConversion({
     session,
     kind: "playbook",
     createdId: playbook.id,
     createdName: playbook.name,
     userId: input.userId,
-  });
-
-  // Promote emitted NOTHING before this wave: no history row, no reactor hop,
-  // so no automation could fire on a promotion and no reader could see one. Both
-  // halves now, for the reason `close-event.ts` spells out.
-  const eventData = {
-    sessionId: session.id,
-    workspaceId: session.workspaceId,
-    userId: input.userId,
-    playbookId: playbook.id,
-    playbookName: playbook.name,
-    reused,
-    renamedFrom: receipt.renamedFrom,
-    goal: receipt.renamedTo,
-  };
-  await logEvent(input.userId, FOCUS_SESSION_PROMOTED_EVENT_TYPE, eventData, {
-    subjectId: session.id,
-    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-    source: input.agentUserId ? "intelligence" : "api",
-    ...(input.agentUserId
-      ? { metadata: { agentUserId: input.agentUserId } }
-      : {}),
-  });
-  await emitSideEffects({
-    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-    action: FOCUS_SESSION_PROMOTE_ACTION,
-    subjectId: session.id,
-    userId: input.userId,
-    workspaceId: session.workspaceId,
-    sessionId: session.id,
-    data: eventData,
+    event: {
+      agentUserId: input.agentUserId ?? null,
+      source: input.agentUserId ? "intelligence" : "api",
+      data: (r) => ({
+        sessionId: session.id,
+        workspaceId: session.workspaceId,
+        userId: input.userId,
+        playbookId: playbook.id,
+        playbookName: playbook.name,
+        reused,
+        renamedFrom: r.renamedFrom,
+        goal: r.renamedTo,
+      }),
+    },
   });
 
   return { status: "promoted", playbook, reused, receipt };

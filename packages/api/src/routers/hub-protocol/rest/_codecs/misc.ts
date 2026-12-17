@@ -17,6 +17,7 @@ import {
   workspaceDecisionRecordSchema,
 } from "../../../../lib/workspace-decision.js";
 import { uuidQueryParam } from "./_openapi.js";
+import { SOURCE_ROOT_ID_PATTERN } from "../../../../import/import-stable-identity.js";
 
 /**
  * Optional original-input descriptor carried with a proposal-first graph
@@ -730,6 +731,13 @@ export const ImportRequestSchema = z
      * CLI `--dry-run` and pure previews set this so the inbox is not spammed.
      */
     previewOnly: z.boolean().optional(),
+    /**
+     * The source root, the same on every run of it (the CLI's id for a folder
+     * or vault). Each file then keeps one identity across runs: a re-run skips
+     * unchanged files, updates changed ones and reports the missing ones
+     * (`reimport` in the answer). Send it only with the whole root.
+     */
+    sourceRootId: z.string().regex(SOURCE_ROOT_ID_PATTERN).optional(),
   })
   .openapi("ImportRequest");
 

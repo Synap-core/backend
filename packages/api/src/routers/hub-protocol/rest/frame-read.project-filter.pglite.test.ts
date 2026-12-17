@@ -479,3 +479,27 @@ describe("projectFilter: where it cannot be used", () => {
     });
   });
 });
+
+describe("activity is not filed by project (frame contract 33)", () => {
+  it.each([
+    ["a project filter", { workspaceId: WA, projectFilter: P }],
+    ["a project lens", { workspaceId: WA, projectId: P }],
+  ] as const)(
+    "events.window on %s is refused with a reason the frame can show, never an empty list",
+    async (_on, lens) => {
+      const res = await read({
+        surface,
+        op: "events.window",
+        params: {
+          from: "2026-12-01T00:00:00.000Z",
+          to: "2026-12-08T00:00:00.000Z",
+        },
+        ...lens,
+      });
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { code: string; error: string };
+      expect(body.code).toBe("FRAME_READ_NOT_BY_PROJECT");
+      expect(body.error).toMatch(/not filed by project/);
+    }
+  );
+});

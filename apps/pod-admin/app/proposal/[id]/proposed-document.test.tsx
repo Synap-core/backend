@@ -2,6 +2,13 @@ import { createElement } from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 
+/* The signed-in reader (`lib/viewer-id`): a request whose `reviewedBy` is
+   this id was decided by the reader, and reads "you". */
+const VIEWER_ID = "e4180000-0000-4000-8000-00000000a11e";
+vi.mock("../../../lib/viewer-id", () => ({
+  useViewerId: () => "e4180000-0000-4000-8000-00000000a11e",
+}));
+
 vi.mock("../../(admin)/components/side-nav-role", () => ({
   useConsoleRole: () => state.role,
 }));
@@ -881,6 +888,7 @@ const markdownEdit = (status: string, preview: unknown[] = [REGION]) => ({
     preview,
   }),
   approverName: "Grace Hopper",
+  reviewedBy: VIEWER_ID,
   reviewedAt: new Date(),
 });
 
@@ -1007,6 +1015,8 @@ function decidedCreate(
   return {
     ...documentCreate(status, "# Note\n\nBody as approved."),
     approverName: over.approverName ?? "Grace Hopper",
+    // The reader decided it unless someone else is named.
+    reviewedBy: over.approverName ? null : VIEWER_ID,
     revertable: over.revertable ?? true,
     reviewedAt: new Date(Date.now() - (over.agoMs ?? 5 * 60_000)),
     landed:
@@ -1167,6 +1177,7 @@ function skillText(
     agentActorName: "Claude-code",
     principal: { kind: "delegated", name: "Grace Hopper" },
     approverName: "Grace Hopper",
+    reviewedBy: VIEWER_ID,
     reviewedAt: new Date(Date.now() - 5 * 60_000),
     revertable: false,
     data: { data, changeType: action, targetType: "skill", summary: title },
@@ -1316,6 +1327,7 @@ describe("a decided request whose change landed: the object itself, live", () =>
     state.proposal = {
       ...documentUpdate("approved", { stamped: true }),
       approverName: "Grace Hopper",
+      reviewedBy: VIEWER_ID,
       reviewedAt: new Date(),
       landed: landedDoc,
     };
@@ -1400,6 +1412,7 @@ describe("a decided request whose change landed: the object itself, live", () =>
     state.proposal = {
       ...documentUpdate("approved", { stamped: true }),
       approverName: "Grace Hopper",
+      reviewedBy: VIEWER_ID,
       reviewedAt: new Date(),
       landed: landedDoc,
     };

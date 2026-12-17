@@ -131,8 +131,11 @@ const CAPABILITY = "packages/api/src/services/capabilities/builtin-verbs.ts";
  * regex this file's rules warn against. Surveyed 11 Dec 2026: 18 non-test api
  * files read `input|args|params.properties`. One is NOT covered:
  * `file-upload.ts` merges a caller's `properties` onto an uploaded file's
- * entity (`uploadEntityProperties`), unchecked for a `content` key. A new
- * door that wrote `properties.content` directly would NOT be seen here.
+ * entity (`uploadEntityProperties`); its Kratos doors serve a person only
+ * (no agent id ever reaches them), and the two agent doors that take
+ * `properties` (the Hub `/files` buffer door and its presigned finalize)
+ * refuse an agent's `content` question before storing (the test below). A
+ * new door that wrote `properties.content` directly would NOT be seen here.
  */
 const ENTITY_DOORS = [
   ["packages/api/src/routers/entities/create.ts", "  create: podProcedure"],
@@ -275,13 +278,47 @@ describe("an agent's question definition is filed or refused at every write door
       const guard = handler.search(/\bassertNoUnfiledAskDefinition\s*\(/);
       expect(guard, file).toBeGreaterThan(-1);
       // It reads the inline body, not only the `content` argument.
-      expect(handler.slice(0, guard), file).toMatch(
-        /properties as \{ content\?: unknown \}/
+      // The inline body is read ahead of the guard (mutate) or inside its call (create).
+      expect(handler.slice(0, guard + 250), file).toMatch(
+        /properties as \{ content\?: unknown \}|inlineBodyText\(/
       );
       const gate = handler.indexOf("checkPermissionOrPropose(");
       expect(gate, file).toBeGreaterThan(-1);
       expect(guard, file).toBeLessThan(gate);
     }
+  });
+
+  it("the agent upload doors refuse `properties.content` before they store anything", () => {
+    // One row per door, not derived: which doors store a caller's
+    // `properties` is not readable from text (the entity doors above are a
+    // hand list for the same reason). The governed buffer door is also
+    // driven behaviourally (`create-governed-file-entity.unfiled-ask.test.ts`);
+    // the Hub presigned finalize is pinned only here.
+    const guard = /\bassertUploadPropertiesAskFree\s*\(/;
+    const governed = bodyOf(
+      readFileSync(
+        join(
+          BACKEND,
+          "packages/api/src/routers/create-governed-file-entity.ts"
+        ),
+        "utf8"
+      ),
+      "export async function createGovernedFileEntityFromBuffer(",
+      "\n}\n"
+    );
+    expect(governed.search(guard)).toBeGreaterThan(-1);
+    expect(governed.search(guard)).toBeLessThan(
+      governed.indexOf("storeDocumentFromBuffer(")
+    );
+    // The Hub finalize: the guard stands right before its first store.
+    const src = readFileSync(
+      join(BACKEND, "packages/api/src/routers/hub-protocol/rest/entities.ts"),
+      "utf8"
+    );
+    const store = src.indexOf("await storeDocumentFromPresignedUpload({");
+    expect(store).toBeGreaterThan(-1);
+    const before = src.slice(Math.max(0, store - 300), store);
+    expect(before).toMatch(guard);
   });
 
   it("the shared writers hold the last guard, before anything is stored", () => {

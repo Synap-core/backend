@@ -27,29 +27,39 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
+  const { automations } = await import("@synap/database/schema");
   return {
     ...actual,
-    getDb: async () => ({
-      query: { automations: { findFirst: async () => h.automation } },
-      update: () => ({
-        set: (v: Record<string, unknown>) => ({
-          // Awaited directly, or with `.returning()` (the status door).
-          where: () => {
-            h.updates.push(v);
-            const rows = Promise.resolve([{ id: "row" }]) as Promise<
-              unknown[]
-            > & { returning: () => Promise<unknown[]> };
-            rows.returning = async () => [{ id: "row" }];
-            return rows;
+    getDb: async () => {
+      const handle: Record<string, unknown> = {
+        query: { automations: { findFirst: async () => h.automation } },
+        update: () => ({
+          set: (v: Record<string, unknown>) => ({
+            // Awaited directly, or with `.returning()` (the status door).
+            where: () => {
+              h.updates.push(v);
+              const rows = Promise.resolve([{ id: "row" }]) as Promise<
+                unknown[]
+              > & { returning: () => Promise<unknown[]> };
+              rows.returning = async () => [{ id: "row" }];
+              return rows;
+            },
+          }),
+        }),
+        // Counts the automation's own delete; the `starter` sync's delete on
+        // `playbook_automations` always runs and is not what this test counts.
+        delete: (table: unknown) => ({
+          where: async () => {
+            if (table === automations) h.deletes++;
           },
         }),
-      }),
-      delete: () => ({
-        where: async () => {
-          h.deletes++;
-        },
-      }),
-    }),
+      };
+      // The delete and flow-update doors run their write and the `starter`
+      // sync in one transaction (`syncPlaybookRunStarters`).
+      handle.transaction = async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn(handle);
+      return handle;
+    },
   };
 });
 

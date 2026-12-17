@@ -251,6 +251,18 @@ describe("workspace MCP server keeps its workspace gate", () => {
     expect((await row(id)).approved).toBe(true);
   });
 
+  // A managed pod's operator is a pod admin, seated in spaces as `admin` (here
+  // not seated at all): they approve a space's server like its owner does.
+  it("a pod admin approves a workspace server; a plain workspace admin still cannot", async () => {
+    const id = await seedServer(WS);
+    await expect(
+      caller(WS_ADMIN).setApproved({ id, approved: true })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await row(id)).approved).toBe(false);
+    await caller(POD_ADMIN).setApproved({ id, approved: true });
+    expect((await row(id)).approved).toBe(true);
+  });
+
   it("a non-member cannot delete; a workspace admin can", async () => {
     const id = await seedServer(WS);
     await expect(caller(NOBODY).delete({ id })).rejects.toMatchObject({

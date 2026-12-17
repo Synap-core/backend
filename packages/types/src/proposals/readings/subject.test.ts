@@ -14,6 +14,25 @@ describe("proposalSubjectKind — the kind a proposal is about", () => {
       proposalSubjectKind({ targetType: "entity" }, { type: "note" })
     ).toBe("note");
   });
+  // Review 0d30741a: an update's payload names no kind, so rows said "Entity".
+  it("an update's entity is named by the kind the pod read for it", () => {
+    expect(
+      proposalSubjectKind(
+        { targetType: "entity", targetProfileSlug: "decision" },
+        { entityId: "x", properties: { session: "y" } }
+      )
+    ).toBe("decision");
+    // The payload's own kind still leads (a create, a kind change).
+    expect(
+      proposalSubjectKind(
+        { targetType: "entity", targetProfileSlug: "decision" },
+        { profileSlug: "finding" }
+      )
+    ).toBe("finding");
+    expect(
+      proposalSubjectKind({ targetType: "entity", targetProfileSlug: " " }, {})
+    ).toBe("entity");
+  });
   it("keeps the targetType when the payload names no kind, or the target is not an entity", () => {
     expect(proposalSubjectKind({ targetType: "entity" }, {})).toBe("entity");
     expect(proposalSubjectKind({ targetType: "entity" }, null)).toBe("entity");

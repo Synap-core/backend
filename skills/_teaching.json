@@ -1238,7 +1238,9 @@
       "synap_list_agents",
       "synap_start_session",
       "synap_update_session",
-      "synap_get_thread_context"
+      "synap_get_thread_context",
+      "list_agents",
+      "hand_off"
     ],
     "skillGroup": "core",
     "alwaysOn": false,

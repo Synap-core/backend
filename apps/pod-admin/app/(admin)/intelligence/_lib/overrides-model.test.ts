@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   modelWords,
   overrideRows,
+  personModelWords,
   podDefaultWords,
   targetOptions,
   type OverridesLike,
@@ -114,5 +115,57 @@ describe("targetOptions", () => {
     expect(
       targetOptions("person", [{ id: "u1", label: "Ann" }], DATA)[0]!.label
     ).toMatch(/has a model/);
+  });
+});
+
+describe("personModelWords — the model one person's AI runs on, in words", () => {
+  const MODELS = [
+    {
+      id: "m-son",
+      label: "Claude Sonnet 5.5",
+      providerName: "Anthropic",
+      isDefault: false,
+    },
+    {
+      id: "m-hai",
+      label: "Claude Haiku 5.5",
+      providerName: "Anthropic",
+      isDefault: true,
+    },
+  ];
+  const data = {
+    people: [
+      { userId: "u1", personName: "Ada", email: null, modelId: "m-son" },
+    ],
+  };
+
+  it("their own choice, as words", () => {
+    expect(personModelWords("u1", data, MODELS)).toEqual({
+      text: "Claude Sonnet 5.5 · Anthropic",
+      own: true,
+    });
+  });
+
+  it("no choice: the pod default, said so", () => {
+    expect(personModelWords("u2", data, MODELS)).toEqual({
+      text: "Claude Haiku 5.5 · Anthropic",
+      own: false,
+    });
+    expect(personModelWords(null, null, MODELS)?.own).toBe(false);
+  });
+
+  it("a choice no longer offered falls to the default, never shows its id", () => {
+    const gone = {
+      people: [
+        { userId: "u1", personName: "Ada", email: null, modelId: "m-old" },
+      ],
+    };
+    const w = personModelWords("u1", gone, MODELS);
+    expect(w).toEqual({ text: "Claude Haiku 5.5 · Anthropic", own: false });
+    expect(w?.text).not.toContain("m-old");
+  });
+
+  it("nothing on: null", () => {
+    expect(personModelWords("u1", data, [])).toBeNull();
   });
 });

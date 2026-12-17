@@ -141,7 +141,10 @@ const readSrc = (rel: string) =>
 describe("the doors that batch-join stamp fate and waits (source scan)", () => {
   it("enrichProposalsForDisplay spreads fate, waits and supersededBy into its row", () => {
     const src = readSrc("../routers/proposals/display.ts");
-    expect(src).toMatch(/\.\.\.proposalFateFields\(row\)/);
+    // The row itself, with what waits on it (a request a job waits on never ends).
+    expect(src).toMatch(
+      /\.\.\.proposalFateFields\(\{\s*\.\.\.row,\s*waits:\s*waitsByProposal\.get\(/
+    );
     expect(src).toMatch(
       /\.\.\.proposalWaitsFields\(row\.id,\s*waitsByProposal\)/
     );

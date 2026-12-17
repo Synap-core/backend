@@ -1262,6 +1262,7 @@ describe("a reverted uses link takes its pillar edges with it", () => {
       const out = await safeRevert({
         targets: [{ kind: "link", id: uses.id }],
         mode: "all_or_nothing",
+        actor: { userId: ME },
         database: holder.db as never,
       });
       expect(JSON.stringify(out)).not.toMatch(/"skipped":\[\{/);

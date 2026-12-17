@@ -458,7 +458,7 @@ export interface NodeNeighbourItem {
    * {@link hiddenNeighbourTitle}, and status / state are withheld (a hidden
    * blocker never reveals whether it is done). It still counts where it sits —
    * a hidden blocker still blocks — and the owner of the waiting end may
-   * remove the edge (the pod floors that delete on the waiting end only).
+   * release the edge (the pod floors that release on the waiting end only).
    */
   hidden?: true;
 }

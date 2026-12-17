@@ -15,10 +15,12 @@
  */
 
 import type { ReactNode } from "react";
-import { formatRelative } from "../../../../lib/format";
+import { formatRelative } from "@synap-core/types/value-format";
+import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
 import { proposalPageT } from "../../../proposal/[id]/copy";
 
-function Dot() {
+/** The quiet dot between a line's parts: this line's and the decided line's. */
+export function Dot() {
   return (
     <span aria-hidden className="text-foreground/40">
       ·
@@ -42,11 +44,13 @@ export function ChangeLine({
   note: string | null;
 }) {
   const t = proposalPageT();
-  const when = at ? formatRelative(at) : "";
+  const locale = useConsoleLocale();
+  // In the reader's language, as the decided line says its age.
+  const when = at ? formatRelative(at, Date.now(), { locale }) : "";
   return (
     <div
       data-change-line=""
-      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-foreground/70"
+      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[length:var(--synap-text-xs)] text-foreground/70"
     >
       {who && (
         <span data-change-who="" className="font-medium text-foreground">
@@ -61,7 +65,8 @@ export function ChangeLine({
           <summary className="cursor-pointer underline decoration-foreground/20 underline-offset-2 hover:text-foreground">
             {t("review.note")}
           </summary>
-          <p className="mt-1 whitespace-pre-line border-l-2 border-foreground/10 pl-3 leading-relaxed text-foreground/80">
+          {/* An indented quote, never a side stripe. */}
+          <p className="mt-1 whitespace-pre-line pl-3 leading-relaxed text-foreground/80">
             {note}
           </p>
         </details>

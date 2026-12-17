@@ -162,6 +162,17 @@ describe("cellsListState: a failed read is never shown as an empty list", () => 
     ).toEqual({ listError: false, customLine: false, usageLine: false });
   });
 
+  it("a project whose spaces could not be read is the list's error, never an empty list", () => {
+    expect(
+      cellsListState({
+        customFailed: false,
+        usageFailed: true,
+        origin: null,
+        whereFailed: true,
+      })
+    ).toEqual({ listError: true, customLine: false, usageLine: false });
+  });
+
   it("is what the page draws", () => {
     const page = readFileSync(
       fileURLToPath(new URL("../page.tsx", import.meta.url)),
@@ -170,6 +181,7 @@ describe("cellsListState: a failed read is never shown as an empty list", () => 
     expect(page).toMatch(/isError=\{failures\.listError\}/);
     expect(page).toMatch(/failures\.customLine &&/);
     expect(page).toMatch(/failures\.usageLine &&/);
+    expect(page).toMatch(/whereFailed: cells\.whereState === "failed"/);
   });
 });
 

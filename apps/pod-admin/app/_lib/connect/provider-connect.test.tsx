@@ -146,7 +146,7 @@ describe("the account section, per state", () => {
     expect(text(html)).not.toContain("Set it up in the app");
   });
 
-  it("a broker that does not offer it: not offered, no Connect", () => {
+  it("a broker that does not offer it: not offered, no Connect; a member is told who adds it", () => {
     h.state.providers = answer([
       {
         id: "github",
@@ -158,9 +158,28 @@ describe("the account section, per state", () => {
     const html = render();
     expect(html).toContain('data-provider-connect="not_offered"');
     expect(text(html)).toContain(
-      "This pod’s connection broker doesn’t offer Google."
+      "Google isn’t set up on this pod’s connection service yet."
     );
+    expect(text(html)).toContain("Ask a pod admin to add it.");
+    expect(text(html)).not.toContain("(Nango)");
     expect(text(html)).not.toContain("Connect Google");
+  });
+
+  it("not offered, read by a pod admin: what to add, and where", () => {
+    h.state.providers = answer([
+      {
+        id: "github",
+        provider: "github",
+        displayName: "GitHub",
+        connected: false,
+      },
+    ]);
+    const html = render({ admin: true });
+    expect(html).toContain('data-provider-connect="not_offered"');
+    expect(text(html)).toContain(
+      "Add the Google integration to this pod’s connection service (Nango), then come back."
+    );
+    expect(text(html)).not.toContain("Ask a pod admin");
   });
 
   it("not connected: its mark, and Connect Google as the one move", () => {

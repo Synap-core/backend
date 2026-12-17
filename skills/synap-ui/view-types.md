@@ -155,14 +155,14 @@ Best for: mixed content types, inspiration boards, library browsing.
 
 Date-indexed. Requires a date property.
 
+Its config is `CalendarViewConfigSchema` (`packages/types/src/views/config-schemas.ts`):
+
 ```ts
 config: {
-  dateProperty: string,           // e.g., "dueDate", "startDate"
-  endDateProperty?: string,       // for events with duration
-  view?: "month" | "week" | "day" | "agenda",
-  titleProperty?: string,
-  colorBy?: { property: string },
-  filters?: Filter[]
+  dateField?: string,             // e.g., "dueDate", "startDate"
+  endDateField?: string,          // for events with duration
+  colorField?: string,            // colour each event by this property's value
+  layout?: "month" | "week" | "day" | "agenda"  // how it opens; the agenda is a list by day
 }
 ```
 
@@ -228,12 +228,17 @@ Best for: brainstorming, sketches, visual thinking. Make a whiteboard when the i
 
 ## `map`
 
-Geographic map of entity locations, with optional route lines between them (`mapView` in `packages/types/src/renderables/views.ts`; its config shape is `map: { locationField?: string; showRoutes?: boolean }` in `renderables/types.ts`).
+Geographic map of entity locations, with optional route lines between them. Its config is `MapViewConfigSchema` (`packages/types/src/views/config-schemas.ts`):
 
 ```ts
 config: {
-  locationField?: string,   // the property that holds each entity's location
-  showRoutes?: boolean      // draw a route between the locations
+  latitudeField?: string,   // a number property: the latitude…
+  longitudeField?: string,  // …and the longitude (both, or locationField)
+  locationField?: string,   // one property holding a place (an address, or "lat, lng")
+  colorField?: string,      // colour each marker by this property's value
+  sizeField?: string,       // size each marker by this number property
+  showRoutes?: boolean,     // draw the links between placed records
+  basemap?: "blank" | "outline" | "none"  // what it is drawn on (default: blank)
 }
 ```
 

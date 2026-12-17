@@ -11,7 +11,13 @@
  * rare call that acts in one space names it per call (see the split link).
  */
 
+import { ViewerIdProvider } from "../lib/viewer-id";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  DEFAULT_LOCALE,
+  setAmbientCatalogLocale,
+  type Locale,
+} from "@synap-core/types/i18n";
 import { HeroUIProvider, ToastProvider } from "@heroui/react";
 import { ThemeProvider as NextThemesProvider } from "next-themes";
 import {
@@ -22,7 +28,8 @@ import {
 import { httpLink, splitLink } from "@trpc/client";
 import { podBatchLinks } from "@synap-core/sdk/links";
 import SuperJSON from "superjson";
-import { trpc, POD_URL } from "../lib/trpc";
+import { trpc } from "../lib/trpc";
+import { fetchPodAddress, podUrl, setPodAddress } from "../lib/pod-address";
 import { podFetch } from "../lib/pod-fetch";
 import { PodUrlMissing } from "./_lib/pod-url-missing";
 import {
@@ -31,6 +38,7 @@ import {
   QUERY_CACHE_BUSTER,
 } from "../lib/query-persist";
 import { ConsoleLocaleProvider } from "../lib/i18n/locale-provider";
+import { DeviceTimeZoneSync } from "../lib/time-zone/device-zone-sync";
 import { markFrameReadsStale } from "./_lib/object/content/frame-read-cache";
 import { followRendererSet } from "../lib/renderer-set-follow";
 import { PresenceProvider } from "./_lib/presence/presence-provider";
@@ -39,11 +47,7 @@ import { LocalPackProvider } from "./_lib/object/content/local-pack/local-pack-p
 import { LocalPackBanner } from "./_lib/object/content/local-pack/local-pack-banner";
 import type { ConsoleRole } from "../lib/route-policy";
 
-export function Providers({
-  children,
-  identityId,
-  consoleRole,
-}: {
+type ProvidersProps = {
   children: ReactNode;
   /**
    * The viewer's role as the proxy found it (`x-pod-console-role`; `member`
@@ -56,7 +60,93 @@ export function Providers({
    * cache kept in this browser; with none, nothing is kept.
    */
   identityId: string | null;
+};
+
+/**
+ * Mounts nothing of the console until it knows where its pod is. The address
+ * comes from the root layout's `podUrl` prop (props travel in the RSC payload,
+ * which a browser that renders alone after a failed server render still has);
+ * with none, from the console's own `/api/runtime-config`. If neither gives a
+ * usable address, the one notice is drawn and nothing is sent
+ * (`lib/pod-fetch.ts` would refuse a relative target anyway).
+ */
+export function Providers({
+  podUrl: seed,
+  publicPage = false,
+  publicLocale = DEFAULT_LOCALE,
+  ...rest
+}: ProvidersProps & {
+  /** The address the server read from POD_PUBLIC_URL for this request ("" when unusable). */
+  podUrl: string;
+  /**
+   * A published copy page (`/d/<token>`, marked by the proxy): only the
+   * theme, HeroUI and the reader's language. No tRPC client, no session or
+   * presence read, no command bar: nothing on it asks the pod but the copy's
+   * own public read (`app/_lib/public-copy`).
+   */
+  publicPage?: boolean;
+  /**
+   * The public page's language, read by the server from the reader's
+   * `Accept-Language` (`publicCopyLocale`): the page draws once, in it.
+   */
+  publicLocale?: Locale;
 }) {
+  const [state, setState] = useState<"ready" | "loading" | "missing">(() =>
+    setPodAddress(seed) ? "ready" : "loading"
+  );
+  useEffect(() => {
+    if (state !== "loading") return;
+    let live = true;
+    void fetchPodAddress().then((address) => {
+      if (live) setState(setPodAddress(address) ? "ready" : "missing");
+    });
+    return () => {
+      live = false;
+    };
+  }, [state]);
+  if (state === "missing") return <PodUrlMissing />;
+  if (state === "loading") return null;
+  if (publicPage)
+    return (
+      <PublicProvidersReady locale={publicLocale}>
+        {rest.children}
+      </PublicProvidersReady>
+    );
+  return <ProvidersReady {...rest} />;
+}
+
+/**
+ * The public copy page's providers. Its language is the reader's (a stranger
+ * has no account), read by the server from the request's `Accept-Language`
+ * and passed in: the page draws ONCE, in it. Never re-resolved after mount:
+ * a later change of language would remount the page and send its one public
+ * read twice.
+ */
+function PublicProvidersReady({
+  locale,
+  children,
+}: {
+  locale: Locale;
+  children: ReactNode;
+}) {
+  // Before the page renders: it reads the ambient locale as it draws.
+  setAmbientCatalogLocale(locale);
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
+  return (
+    <NextThemesProvider
+      attribute="class"
+      defaultTheme="dark"
+      enableSystem
+      disableTransitionOnChange
+    >
+      <HeroUIProvider reducedMotion="user">{children}</HeroUIProvider>
+    </NextThemesProvider>
+  );
+}
+
+function ProvidersReady({ children, identityId, consoleRole }: ProvidersProps) {
   // QueryClient + tRPC client created once per mount — `useState` keeps
   // them stable across re-renders without using a ref.
   const [queryClient] = useState(() => {
@@ -84,7 +174,7 @@ export function Providers({
 
   const [trpcClient] = useState(() => {
     const transport = {
-      url: `${POD_URL}/trpc`,
+      url: `${podUrl()}/trpc`,
       transformer: SuperJSON,
       fetch: podFetch,
     };
@@ -139,10 +229,6 @@ export function Providers({
     });
   }, [queryClient, identityId]);
 
-  // No pod address (a deployment error, or a browser that rendered alone after
-  // a failed server render): say so once, send nothing (`lib/pod-fetch.ts`).
-  if (POD_URL === "") return <PodUrlMissing />;
-
   return (
     <NextThemesProvider
       attribute="class"
@@ -171,6 +257,9 @@ export function Providers({
                   radius: "md",
                 }}
               />
+              {/* The person's zone filled in from the device, once, while it
+                  is still the default (lib/time-zone). */}
+              <DeviceTimeZoneSync />
               {/* The person's language, once (rule i18n §4). */}
               <ConsoleLocaleProvider>
                 {/* The ONE command bar (⌘K) for every signed-in page, the
@@ -186,7 +275,9 @@ export function Providers({
                     isAdmin={consoleRole === "admin"}
                   >
                     <LocalPackBanner />
-                    {children}
+                    <ViewerIdProvider value={identityId}>
+                      {children}
+                    </ViewerIdProvider>
                   </LocalPackProvider>
                 </CommandBarProvider>
               </ConsoleLocaleProvider>

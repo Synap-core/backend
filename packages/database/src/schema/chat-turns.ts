@@ -106,9 +106,5 @@ export const chatTurnEvents = pgTable(
     eventIdUnique: uniqueIndex("chat_turn_events_event_id_unique").on(
       table.eventId
     ),
-    turnSeqIdx: index("chat_turn_events_turn_seq_idx").on(
-      table.turnId,
-      table.seq
-    ),
   })
 );

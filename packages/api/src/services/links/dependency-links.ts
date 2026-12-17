@@ -16,12 +16,13 @@
  *
  * THREE layers, each the only one of its kind:
  *
- *   1. {@link insertDependencyEdge} / {@link deleteDependencyEdge} — THE store
+ *   1. {@link insertDependencyEdge} / {@link dropDependencyEdge} — THE store
  *      write (the one `blocked_by` / `replaces` producer; the
- *      `blocked-by-one-producer` tripwire pins it). Every write emits
- *      `link.create.completed` / `link.delete.completed` through
- *      `recordDomainMutation`, so automations can trigger on a dependency
- *      being declared or dropped. Session↔session callers
+ *      `blocked-by-one-producer` tripwire pins it), through THE link write
+ *      door (`links-service.ts`): every write owes
+ *      `link.create.completed` / `link.release.completed` (a `blocked_by` or
+ *      `replaces` edge is released, never deleted: L5) in its transaction,
+ *      so automations can trigger on a dependency being declared or dropped. Session↔session callers
  *      (`session-blocked-by.ts`) floor ownership THEN call this.
  *   2. {@link validateDependencyEdge} — the endpoint floor: both kinds allowed,
  *      no self edge, BOTH endpoints visible to the caller through the canonical
@@ -53,7 +54,6 @@
  * read. Telling never moves anything: no status change, no wake.
  */
 
-import { createLogger } from "@synap-core/core";
 import {
   db,
   and,
@@ -61,7 +61,7 @@ import {
   or,
   inArray,
   links,
-  LINK_UNIQUE_EDGE_CONFLICT,
+  liveLinkWhere,
   entities,
   focusSessions,
   projectTracks,
@@ -106,7 +106,14 @@ import {
   checkPermissionOrPropose,
   type IssuerTrust,
 } from "../../utils/permission-check.js";
-import { recordDomainMutation } from "../../utils/domain-mutation.js";
+import {
+  commitLinkWrite,
+  deleteLinks,
+  insertLinks,
+  releaseLinks,
+  type LinkActor,
+} from "./links-service.js";
+import { bindBlockedByWait, endBlockedByWaits } from "./blocked-by-waits.js";
 import { stampAutoApprovedCreate } from "../proposals/stamp-materialized.js";
 import { linkProposalTitle } from "./link-proposal-title.js";
 import { ARM_NOT_A_DECISION, armOptionProblem } from "./arm-option.js";
@@ -114,11 +121,6 @@ import {
   closedNotDoneRecordedSql,
   notTakenRecordedSql,
 } from "../focus-sessions/session-closed-as.js";
-
-const logger = createLogger({ module: "dependency-links" });
-
-/** The event subject for a `links` row (`@synap-core/types/events` SUBJECT_TYPES). */
-export const LINK_EVENT_SUBJECT = "link" as const;
 
 export interface DependencyEdgeInput {
   fromType: string;
@@ -128,54 +130,8 @@ export interface DependencyEdgeInput {
   linkType: WorkLinkType;
 }
 
-/** Who/what the write is attributed to, for the event spine. */
-export interface LinkAttribution {
-  agentUserId?: string | null;
-  /** The proposal that authorized it (auto-approved receipt or approval). */
-  proposalId?: string | null;
-  sessionId?: string | null;
-}
-
-/**
- * `link.<action>.completed` — the log row + the automation fan-out, in one
- * door. Payload `{ linkType, fromType, fromId, toType, toId }`. Never throws:
- * the edge is already written, and a failed log must not undo it (the log
- * helper reports its own failures).
- */
-export function recordLinkMutation(
-  action: "create" | "delete",
-  row: {
-    id: string;
-    workspaceId: string | null;
-    fromType: string;
-    fromId: string;
-    toType: string;
-    toId: string;
-    linkType: string;
-  },
-  userId: string,
-  attribution: LinkAttribution = {}
-): void {
-  void recordDomainMutation({
-    subjectType: LINK_EVENT_SUBJECT,
-    action,
-    subjectId: row.id,
-    userId,
-    workspaceId: row.workspaceId,
-    agentUserId: attribution.agentUserId ?? undefined,
-    proposalId: attribution.proposalId ?? undefined,
-    sessionId: attribution.sessionId ?? undefined,
-    data: {
-      linkType: row.linkType,
-      fromType: row.fromType,
-      fromId: row.fromId,
-      toType: row.toType,
-      toId: row.toId,
-    },
-  }).catch((err) => {
-    logger.error({ err, linkId: row.id, action }, "link event emit failed");
-  });
-}
+/** Who/what the write is attributed to, for the event spine (the door's actor, less the person). */
+export type LinkAttribution = Omit<LinkActor, "userId">;
 
 /**
  * THE store write for a dependency / replacement edge. Callers have ALREADY
@@ -191,33 +147,37 @@ export async function insertDependencyEdge(input: {
   attribution?: LinkAttribution;
 }): Promise<{ inserted: number; linkId?: string }> {
   const { edge } = input;
-  const inserted = await db
-    .insert(links)
-    .values({
-      workspaceId: input.workspaceId,
-      fromType: edge.fromType as never,
-      fromId: edge.fromId,
-      toType: edge.toType as never,
-      toId: edge.toId,
-      linkType: edge.linkType,
-      createdBy: input.createdBy,
-      metadata: input.metadata ?? {},
-    })
-    .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)
-    .returning({ id: links.id });
-  const linkId = inserted[0]?.id;
-  if (linkId) {
-    recordLinkMutation(
-      "create",
-      { id: linkId, workspaceId: input.workspaceId, ...edge },
-      input.createdBy,
-      input.attribution
+  // THE door: the row and its `link.create.completed` commit together, and
+  // a `blocked_by` row's Wait with them (R3b: it releases itself when its
+  // blocker delivers).
+  const written = await commitLinkWrite(async (tx) => {
+    const write = await insertLinks(
+      tx,
+      [
+        {
+          workspaceId: input.workspaceId,
+          fromType: edge.fromType as never,
+          fromId: edge.fromId,
+          toType: edge.toType as never,
+          toId: edge.toId,
+          linkType: edge.linkType,
+          metadata: input.metadata ?? {},
+          createdBy: input.createdBy,
+        },
+      ],
+      { ...input.attribution, userId: input.createdBy }
     );
-  } else {
+    for (const row of write.rows) {
+      await bindBlockedByWait(tx, row, input.createdBy);
+    }
+    return write;
+  });
+  const linkId = written.rows[0]?.id;
+  if (!linkId) {
     await restampPrimaryMark(edge, input.metadata);
     await restampArmOption(edge, input.metadata);
   }
-  return { inserted: inserted.length, ...(linkId ? { linkId } : {}) };
+  return { inserted: written.rows.length, ...(linkId ? { linkId } : {}) };
 }
 
 /** The edges whose `metadata.primary` names a goal's primary parent or pillar. */
@@ -254,7 +214,8 @@ async function restampPrimaryMark(
         eq(links.fromId, edge.fromId),
         eq(links.toType, edge.toType as never),
         eq(links.toId, edge.toId),
-        eq(links.linkType, edge.linkType)
+        eq(links.linkType, edge.linkType),
+        liveLinkWhere()
       )
     );
 }
@@ -282,7 +243,8 @@ async function restampArmOption(
         eq(links.fromId, edge.fromId),
         eq(links.toType, edge.toType as never),
         eq(links.toId, edge.toId),
-        eq(links.linkType, edge.linkType)
+        eq(links.linkType, edge.linkType),
+        liveLinkWhere()
       )
     );
 }
@@ -319,7 +281,7 @@ async function validateArmEdge(
  * (`readGoalPrimary`, `readGoalPlacements`).
  */
 export const pillarStillUsedSql = () =>
-  drizzleSql`EXISTS (SELECT 1 FROM links u JOIN ${projectTracks} t ON t.project_id::text = u.from_id WHERE t.id::text = ${links.fromId} AND u.link_type = 'uses' AND u.from_type = 'project' AND u.to_type = 'workspace' AND u.to_id = ${links.toId})`;
+  drizzleSql`EXISTS (SELECT 1 FROM links u JOIN ${projectTracks} t ON t.project_id::text = u.from_id WHERE t.id::text = ${links.fromId} AND u.link_type = 'uses' AND u.from_type = 'project' AND u.to_type = 'workspace' AND u.to_id = ${links.toId} AND u.state = 'active' AND u.replaced_by_link_id IS NULL)`;
 
 /**
  * THE primary reader: the end of goal `goalId`'s PRIMARY `linkType` edge
@@ -339,6 +301,7 @@ export async function readGoalPrimary(
     .from(links)
     .where(
       and(
+        liveLinkWhere(),
         eq(links.linkType, linkType),
         eq(links.fromType, "track"),
         eq(links.fromId, goalId),
@@ -366,35 +329,65 @@ async function hasOtherPrimary(
   );
 }
 
-/** THE delete. Emits `link.delete.completed` per row actually removed. */
-export async function deleteDependencyEdge(input: {
+/**
+ * The link types that END by a RELEASE, never a delete (links plan L5,
+ * decision 0180ee35): a dependency or a replacement that stops holding keeps
+ * its row, with who, when and why (`releaseLinks`), and the pair can be
+ * linked again. The other dependency types (`serves`, `advances`) still end
+ * by a delete until their own PR (L7b).
+ */
+export const RELEASED_LINK_TYPES: ReadonlySet<string> = new Set([
+  DEPENDENCY_LINK_TYPE,
+  REPLACES_LINK_TYPE,
+]);
+
+/**
+ * THE drop: a dependency edge stops holding. A `blocked_by` or `replaces`
+ * edge is RELEASED (the row stays, `link.release.completed` owed in its
+ * transaction, with `reason`); any other type is deleted (reason
+ * `expresses_change`, owed `link.delete.completed`) until it converts.
+ * `removed` counts the rows that stopped holding.
+ */
+export async function dropDependencyEdge(input: {
   edge: DependencyEdgeInput;
   userId: string;
+  /** Why it stopped holding, in words (kept on a released row). */
+  reason: string;
   attribution?: LinkAttribution;
 }): Promise<{ removed: number }> {
-  const { edge } = input;
-  const deleted = await db
-    .delete(links)
-    .where(
-      and(
-        eq(links.fromType, edge.fromType as never),
-        eq(links.fromId, edge.fromId),
-        eq(links.toType, edge.toType as never),
-        eq(links.toId, edge.toId),
-        eq(links.linkType, edge.linkType)
-      )
-    )
-    .returning({ id: links.id, workspaceId: links.workspaceId });
-  for (const row of deleted) {
-    recordLinkMutation(
-      "delete",
-      { id: row.id, workspaceId: row.workspaceId, ...edge },
-      input.userId,
-      input.attribution
+  const actor = { ...input.attribution, userId: input.userId };
+  const written = await commitLinkWrite(async (tx) => {
+    const write = RELEASED_LINK_TYPES.has(input.edge.linkType)
+      ? await releaseLinks(
+          tx,
+          { edge: input.edge },
+          { actor, reason: input.reason.trim() || DROPPED_WITHOUT_REASON }
+        )
+      : await deleteLinks(
+          tx,
+          { edge: input.edge },
+          { actor, reason: "expresses_change" }
+        );
+    // The dependent let it go first: its own release Wait (R3b) stops.
+    await endBlockedByWaits(
+      tx,
+      write.rows.map((r) => r.id)
     );
-  }
-  return { removed: deleted.length };
+    return write;
+  });
+  return { removed: written.rows.length };
 }
+
+/**
+ * The reason a release records when its caller gave none: the older remove
+ * argument (`removeBlockedBy*`, D6), accepted as a release with a warning
+ * ({@link DROPPED_WITHOUT_REASON_WARNING}, on the governed door's `removed`
+ * answer and on each per-id report built from it).
+ */
+export const DROPPED_WITHOUT_REASON = "Removed (no reason given)";
+
+/** The warning a release with no reason answers with (see above). */
+export const DROPPED_WITHOUT_REASON_WARNING = `Released with no reason given: the link keeps "${DROPPED_WITHOUT_REASON}" as its reason.`;
 
 /** The existing row's id, for an idempotent re-link. */
 async function existingLinkId(
@@ -405,6 +398,7 @@ async function existingLinkId(
     .from(links)
     .where(
       and(
+        liveLinkWhere(),
         eq(links.fromType, edge.fromType as never),
         eq(links.fromId, edge.fromId),
         eq(links.toType, edge.toType as never),
@@ -496,6 +490,7 @@ export async function closesDependencyCycle(
       .from(links)
       .where(
         and(
+          liveLinkWhere(),
           eq(links.linkType, walk),
           or(
             ...frontier.map((r) =>
@@ -649,6 +644,7 @@ async function validateAdvancesEdge(
     )
     .where(
       and(
+        liveLinkWhere(),
         eq(projectTracks.id, edge.fromId),
         eq(links.linkType, "uses"),
         eq(links.fromType, "project"),
@@ -852,7 +848,7 @@ export type GovernedLinkResult =
       linkId: string | null;
       inserted: number;
     }
-  | { status: "removed" | "absent"; removed: number }
+  | { status: "removed" | "absent"; removed: number; warning?: string }
   | {
       status: "proposed";
       proposalId: string;
@@ -877,6 +873,11 @@ interface GovernedInput {
   reasoning?: string;
   sessionId?: string | null;
   metadata?: Record<string, unknown>;
+  /**
+   * A removal: why the edge stops holding, kept on the released row (and on
+   * the proposal, so its approval releases with the same words).
+   */
+  reason?: string;
   /** The door, for the undo receipt's log line. */
   door: string;
   /**
@@ -911,6 +912,9 @@ async function gate(
       toId: input.edge.toId,
       linkType: input.edge.linkType,
       ...(input.metadata ? { metadata: input.metadata } : {}),
+      ...(action === "delete" && input.reason?.trim()
+        ? { reason: input.reason.trim() }
+        : {}),
     },
   });
   if ("denied" in perm && perm.denied) {
@@ -981,7 +985,11 @@ export async function governedDependencyLink(
       };
 }
 
-/** THE governed delete (`link/delete`). Same floor; reports absence honestly. */
+/**
+ * THE governed removal (`link/delete`): a `blocked_by` / `replaces` edge is
+ * RELEASED with `reason` (L5), another type deleted. Same floor; reports
+ * absence honestly.
+ */
 export async function governedRemoveDependencyLink(
   input: GovernedInput
 ): Promise<GovernedLinkResult> {
@@ -997,17 +1005,24 @@ export async function governedRemoveDependencyLink(
   }
   const g = await gate(input, "delete", valid.workspaceId);
   if (!g.go) return g.result;
-  const { removed } = await deleteDependencyEdge({
+  const { removed } = await dropDependencyEdge({
     edge: input.edge,
     userId: input.userId,
+    reason: input.reason ?? DROPPED_WITHOUT_REASON,
     attribution: {
       agentUserId: input.agentUserId,
       proposalId: input.approvedProposalId ?? g.receiptId,
       sessionId: input.sessionId,
     },
   });
+  // A release without words is accepted, and said so (D6).
+  const noReason = !input.reason?.trim();
   return removed > 0
-    ? { status: "removed", removed }
+    ? {
+        status: "removed",
+        removed,
+        ...(noReason ? { warning: DROPPED_WITHOUT_REASON_WARNING } : {}),
+      }
     : { status: "absent", removed: 0 };
 }
 
@@ -1068,9 +1083,14 @@ export async function applyApprovedDependencyLink(input: {
   }
   const attribution = { proposalId: input.proposalId };
   if (input.action === "delete") {
-    const { removed } = await deleteDependencyEdge({
+    const { removed } = await dropDependencyEdge({
       edge,
       userId: input.ownerUserId,
+      // The words the removal was proposed with, else the approval itself.
+      reason:
+        typeof d.reason === "string" && d.reason.trim()
+          ? d.reason
+          : "Removal approved",
       attribution,
     });
     return { ok: true, rows: removed };
@@ -1120,12 +1140,13 @@ function withArmOption<T extends { metadata: unknown }>(
  */
 export async function followReplacements(
   start: readonly DependencyNodeRef[],
-  seen: Set<string>
+  seen: Set<string>,
+  reader: DependencyReader = db
 ): Promise<DependencyEdge[]> {
   const walked: DependencyEdge[] = [];
   let frontier: DependencyNodeRef[] = [...start];
   for (let hop = 0; hop < MAX_REPLACEMENT_HOPS && frontier.length; hop++) {
-    const rows = await db
+    const rows = await reader
       .select({
         fromType: links.fromType,
         fromId: links.fromId,
@@ -1136,6 +1157,7 @@ export async function followReplacements(
       .from(links)
       .where(
         and(
+          liveLinkWhere(),
           eq(links.linkType, REPLACES_LINK_TYPE),
           or(
             ...frontier.map((r) =>
@@ -1164,13 +1186,23 @@ export async function followReplacements(
  */
 export interface DependencyReadOptions {
   roster?: boolean;
+  /**
+   * Where the reads run: a caller inside a transaction (the `release_link`
+   * effect, in its Wait's) passes its executor, so the read sees that
+   * transaction and never waits on it. Default: the pod's `db`.
+   */
+  executor?: DependencyReader;
 }
+
+/** The one thing a dependency read needs of its executor. */
+export type DependencyReader = Pick<typeof db, "select">;
 
 async function readStates(
   refs: readonly DependencyNodeRef[],
   userId: string,
   opts: DependencyReadOptions = {}
 ): Promise<Map<string, DependencyNodeState>> {
+  const reader = opts.executor ?? db;
   const out = new Map<string, DependencyNodeState>();
   const idsOf = (kind: string) => [
     ...new Set(refs.filter((r) => r.kind === kind).map((r) => r.id)),
@@ -1181,7 +1213,7 @@ async function readStates(
   if (sessionIds.length) {
     const visible = new Set(
       (
-        await db
+        await reader
           .select({ id: focusSessions.id })
           .from(focusSessions)
           .where(
@@ -1192,7 +1224,7 @@ async function readStates(
           )
       ).map((r) => r.id)
     );
-    const rows = await db
+    const rows = await reader
       .select({
         id: focusSessions.id,
         status: focusSessions.status,
@@ -1227,7 +1259,7 @@ async function readStates(
   if (entityIds.length) {
     const visible = new Set(
       (
-        await db
+        await reader
           .select({ id: entities.id })
           .from(entities)
           .where(
@@ -1235,7 +1267,7 @@ async function readStates(
           )
       ).map((r) => r.id)
     );
-    const rows = await db
+    const rows = await reader
       .select({
         id: entities.id,
         title: entities.title,
@@ -1278,7 +1310,7 @@ async function readStates(
   if (trackIds.length) {
     const visible = new Set(
       (
-        await db
+        await reader
           .select({ id: projectTracks.id })
           .from(projectTracks)
           .where(
@@ -1289,7 +1321,7 @@ async function readStates(
           )
       ).map((r) => r.id)
     );
-    const rows = await db
+    const rows = await reader
       .select({
         id: projectTracks.id,
         status: projectTracks.status,
@@ -1328,8 +1360,9 @@ export async function readDependencyState(
   userId: string,
   opts: DependencyReadOptions = {}
 ): Promise<DependencyState> {
+  const reader = opts.executor ?? db;
   const declaredRows = (
-    await db
+    await reader
       .select({
         fromType: links.fromType,
         fromId: links.fromId,
@@ -1341,6 +1374,7 @@ export async function readDependencyState(
       .from(links)
       .where(
         and(
+          liveLinkWhere(),
           eq(links.fromType, node.kind as never),
           eq(links.fromId, node.id),
           eq(links.linkType, DEPENDENCY_LINK_TYPE)
@@ -1355,7 +1389,7 @@ export async function readDependencyState(
 
   // Follow `replaces` INTO the frontier: `X --replaces--> blocker`.
   const seen = new Set(declared.map(refKey));
-  edges.push(...(await followReplacements(declared, seen)));
+  edges.push(...(await followReplacements(declared, seen, opts.executor)));
 
   const refs = [...seen].map((k) => {
     const i = k.indexOf(":");
@@ -1430,12 +1464,24 @@ export async function readDependencyFacts(
     db
       .select({ ...cols, metadata: links.metadata })
       .from(links)
-      .where(and(byEnd("from"), eq(links.linkType, DEPENDENCY_LINK_TYPE)))
+      .where(
+        and(
+          liveLinkWhere(),
+          byEnd("from"),
+          eq(links.linkType, DEPENDENCY_LINK_TYPE)
+        )
+      )
       .then((rows) => rows.map(withArmOption)),
     db
       .select(cols)
       .from(links)
-      .where(and(byEnd("to"), eq(links.linkType, DEPENDENCY_LINK_TYPE))),
+      .where(
+        and(
+          liveLinkWhere(),
+          byEnd("to"),
+          eq(links.linkType, DEPENDENCY_LINK_TYPE)
+        )
+      ),
   ]);
   const edges: DependencyEdge[] = [...declaredRows];
 
@@ -1566,6 +1612,7 @@ export async function findDependencyEdgeByRelationReadId(
     .from(links)
     .where(
       and(
+        liveLinkWhere(),
         eq(links.linkType, DEPENDENCY_LINK_TYPE),
         or(
           eq(links.id, id),

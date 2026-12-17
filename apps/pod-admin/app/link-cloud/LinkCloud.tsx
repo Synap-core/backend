@@ -17,7 +17,7 @@ import { AlertCircle, CheckCircle2, Cloud } from "lucide-react";
 import { resolveSignInWayLabel } from "@synap-core/types/vocabulary";
 import { ReceiverShell } from "../_lib/receiver-shell";
 import { ErrorNote } from "../_lib/copy-button";
-import { publicPodUrl } from "../../lib/public-pod-url";
+import { podUrlOrNull } from "../../lib/pod-address";
 import type { CloudSignInDiscovery } from "../../lib/cloud-sign-in";
 import {
   claimAccessFinishUrl,
@@ -79,7 +79,7 @@ export function LinkCloud({
       setView({ kind: "broken" });
       return;
     }
-    const podUrl = publicPodUrl();
+    const podUrl = podUrlOrNull() ?? "";
     const issuer = cloud?.available ? cloud.issuerUrl : null;
     if (!issuer || !podUrl) {
       setView({ kind: "off" });
@@ -109,7 +109,7 @@ export function LinkCloud({
 
   let podHost: string | undefined;
   try {
-    podHost = new URL(publicPodUrl() ?? "").host;
+    podHost = new URL(podUrlOrNull() ?? "").host;
   } catch {
     podHost = undefined;
   }

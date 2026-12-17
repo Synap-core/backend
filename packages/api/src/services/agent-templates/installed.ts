@@ -7,7 +7,7 @@
 
 import { db, drizzleSql, eq, getTableColumns, or } from "@synap/database";
 import { agentTemplates } from "@synap/database/schema";
-import { readMarketSource } from "../capabilities/market-source.js";
+import { deepEqual, readMarketSource } from "../capabilities/market-source.js";
 import {
   SURFACE_HARNESS_SLUGS,
   type HarnessDoor,
@@ -19,6 +19,7 @@ import {
   readAgentAccepts,
   templateRunHash,
   type AgentAccept,
+  type AgentTemplateHome,
   type AgentTemplateLaunch,
   type AgentTemplateReopen,
   type AgentTemplateRun,
@@ -51,6 +52,36 @@ export interface InstalledAgentTemplate extends HarnessTemplate {
   doors: HarnessDoor[] | null;
   /** The catalog version it was installed (or last converged) at. */
   version: string | null;
+  /** Synap's own and still running the catalog's wake ({@link servedOfficial}). */
+  official: boolean;
+}
+
+/**
+ * THE served `official` (0526, review of #1956): one of Synap's own
+ * templates (`agent_templates.official`: the official source AND vendor at
+ * install) whose wake is still the catalog's, i.e. equal to the update
+ * baseline's (`metadata.marketSource.baseline.wake`, what the catalog last
+ * wrote; the reconcile's comparator). A person's local edit of the wake, or
+ * "Keep mine" over a catalog update (the baseline advances, the wake stays),
+ * serves false until the wake equals the baseline again; so does an Undo of
+ * an applied wake update (the wake goes back, the baseline stays), until the
+ * catalog's wake is applied again: a computer re-pins without a terminal
+ * only a wake Synap's catalog wrote. NULL `official` (installed before 0526,
+ * not yet settled by the catalog pass) and a template with no wake serve
+ * false.
+ */
+export function servedOfficial(r: {
+  official: boolean | null;
+  wake: unknown;
+  catalogWake: unknown;
+}): boolean {
+  return (
+    r.official === true &&
+    r.wake != null &&
+    // `deepEqual` reads a key set to null and a missing key alike: for a
+    // wake that is the same launch (an unset optional), so acceptable here.
+    deepEqual(r.wake, r.catalogWake ?? null)
+  );
 }
 
 export async function loadInstalledAgentTemplates(
@@ -69,6 +100,9 @@ export async function loadInstalledAgentTemplates(
       launch: agentTemplates.launch,
       reopen: agentTemplates.reopen,
       doors: agentTemplates.doors,
+      official: agentTemplates.official,
+      // The catalog's wake as last converged: what `official` speaks of.
+      catalogWake: drizzleSql<unknown>`${agentTemplates.metadata} #> '{marketSource,baseline,wake}'`,
       // Of the metadata bag, only what `readMarketSource` reads for the
       // version: its baseline (a whole catalog definition) is reduced to
       // whether there is one.
@@ -96,6 +130,7 @@ export async function loadInstalledAgentTemplates(
     version:
       readMarketSource({ marketSource: r.marketSource })?.packageVersion ??
       null,
+    official: servedOfficial(r),
   }));
 }
 
@@ -168,9 +203,10 @@ export async function loadTemplateToolSurface(
  * An installed template as `GET /api/hub/agent-templates/:slug` serves it to
  * a computer: what it needs to detect, connect and run the program, so it
  * keeps no copy of its own. `tried` is the EFFECTIVE one: a run that proved
- * THIS wake and run on this pod (`tried_hash` = their `templateRunHash`,
- * decision 99fec634), or the official catalog's word while the template's
- * wake and run still equal the catalog's (a person's edit of either ends it).
+ * THIS wake, run and home on this pod (`tried_hash` = their
+ * `templateRunHash`, decision 99fec634), or the official catalog's word while
+ * the template's wake, run and home still equal the catalog's (a person's
+ * edit of any ends it).
  * A failed read throws.
  */
 export async function loadServedAgentTemplates(slug?: string) {
@@ -192,6 +228,7 @@ export async function loadServedAgentTemplates(slug?: string) {
       // what the catalog's `tried` speaks of.
       catalogWake: drizzleSql<AgentTemplateWake | null>`${agentTemplates.metadata} #> '{marketSource,baseline,wake}'`,
       catalogRun: drizzleSql<AgentTemplateRun | null>`${agentTemplates.metadata} #> '{marketSource,baseline,run}'`,
+      catalogHome: drizzleSql<AgentTemplateHome | null>`${agentTemplates.metadata} #> '{marketSource,baseline,home}'`,
     })
     .from(agentTemplates);
   const rows = slug
@@ -199,7 +236,11 @@ export async function loadServedAgentTemplates(slug?: string) {
     : await q.orderBy(agentTemplates.slug);
   return Promise.all(
     rows.map(async (r) => {
-      const runHash = await templateRunHash({ wake: r.wake, run: r.run });
+      const runHash = await templateRunHash({
+        wake: r.wake,
+        run: r.run,
+        home: r.home,
+      });
       const triedHere = r.triedHash != null && r.triedHash === runHash;
       // `tried` holds only the official catalog's word (any other template
       // installs and updates false): it speaks of the catalog's wake and
@@ -207,7 +248,11 @@ export async function loadServedAgentTemplates(slug?: string) {
       const triedByCatalog =
         r.tried &&
         runHash ===
-          (await templateRunHash({ wake: r.catalogWake, run: r.catalogRun }));
+          (await templateRunHash({
+            wake: r.catalogWake,
+            run: r.catalogRun,
+            home: r.catalogHome,
+          }));
       return {
         slug: r.slug,
         name: r.name,
@@ -217,6 +262,7 @@ export async function loadServedAgentTemplates(slug?: string) {
         tried: triedHere || triedByCatalog,
         detect: r.detect ?? null,
         mcp: r.mcp ?? null,
+        home: r.home ?? null,
         accepts: readAgentAccepts(r.accepts) ?? null,
         requires: r.requires ?? null,
         run: r.run ?? null,
@@ -228,6 +274,16 @@ export async function loadServedAgentTemplates(slug?: string) {
         launch: r.launch ?? null,
         reopen: r.reopen ?? null,
         doors: r.doors ?? null,
+        /**
+         * Synap's own and still running the catalog's wake (0526,
+         * {@link servedOfficial}): a computer re-pins a changed wake of one
+         * without a terminal; any other change asks.
+         */
+        official: servedOfficial({
+          official: r.official,
+          wake: r.wake,
+          catalogWake: r.catalogWake,
+        }),
         /** When this pod proved the current wake and run; null = it has not. */
         triedAt: triedHere && r.triedAt ? r.triedAt.toISOString() : null,
         version: r.version ?? null,
@@ -249,11 +305,13 @@ export const LEAN_AGENT_TEMPLATE_FIELDS = [
   "tried",
   "detect",
   "mcp",
+  "home",
   "accepts",
   "requires",
   "run",
   "wake",
   "timeoutSeconds",
+  "official",
 ] as const satisfies ReadonlyArray<keyof ServedAgentTemplate>;
 
 export function leanAgentTemplate(

@@ -21,7 +21,6 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../lib/trpc", () => ({
-  POD_URL: "",
   trpc: {
     documents: {
       get: {

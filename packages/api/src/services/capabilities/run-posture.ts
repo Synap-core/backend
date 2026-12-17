@@ -32,7 +32,7 @@
  *     (rung 7) force-proposes. Both are per-turn facts no listing can know.
  */
 import { READ_ONLY_BUILTIN_VERBS } from "./builtin-verbs.js";
-import { declaredReadOnly } from "./capability-drift.js";
+import { declaredReadRunsUnasked } from "./capability-drift.js";
 
 export type RunPosture = "auto" | "propose";
 
@@ -47,7 +47,9 @@ export function runPosture(input: {
   /** The verb's effective exec mode: `auto` only under an auto approval row. */
   execMode?: string | null;
   /**
-   * The verb's AUTHORED read-only declaration (`skills.metadata.readOnly`).
+   * The verb's AUTHORED read-only declaration (`skills.metadata.readOnly`), as
+   * the gate honours it (`declaredReadRunsUnasked`): a declared read that
+   * POSTs a body it wrote is outward and passes `false` (H1).
    *
    * WHY IT IS HERE: this module is "transcribed from `gateCapabilityExecution`",
    * and the gate now short-circuits to `run` for ANY verb declaring it — not
@@ -91,6 +93,8 @@ export function capabilityRowPosture(row: {
    * whether a verb declares itself read-only.
    */
   skillMetadata?: Record<string, unknown> | null;
+  /** The registry row's `skillCallSendsBody` (H1): a body-sending read asks. */
+  skillCallSendsBody?: boolean;
   verbs?: Array<{
     id: string;
     granted?: boolean;
@@ -104,7 +108,11 @@ export function capabilityRowPosture(row: {
     return runPosture({
       verbId: row.name,
       skillKind: row.skillKind,
-      declaredReadOnly: declaredReadOnly(row.skillMetadata),
+      declaredReadOnly: declaredReadRunsUnasked({
+        kind: row.skillKind,
+        sendsBody: row.skillCallSendsBody,
+        metadata: row.skillMetadata,
+      }),
     });
   }
   if (row.kind === "command") return "propose";

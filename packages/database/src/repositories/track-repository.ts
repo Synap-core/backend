@@ -49,7 +49,7 @@ import type {
   ProjectTrackVerdict,
   ProjectTrackWorkKind,
 } from "../schema/project-tracks.js";
-import { BaseRepository } from "./base-repository.js";
+import { BaseRepository, type EchoReceipt } from "./base-repository.js";
 import type { EventRepository } from "./event-repository.js";
 
 export interface CreateTrackInput {
@@ -159,7 +159,8 @@ export class TrackRepository extends BaseRepository<
    */
   async createOrGet(
     data: CreateTrackInput,
-    userId: string
+    userId: string,
+    echo?: EchoReceipt
   ): Promise<CreateTrackResult> {
     const [inserted] = await this.db
       .insert(projectTracks)
@@ -195,7 +196,7 @@ export class TrackRepository extends BaseRepository<
       .returning();
 
     if (inserted) {
-      await this.emitCompleted("create", inserted, userId);
+      await this.emitCompleted("create", inserted, userId, echo);
       return { track: inserted as ProjectTrack, created: true };
     }
 
@@ -306,7 +307,8 @@ export class TrackRepository extends BaseRepository<
       /** The move that caused this one (a reaction). */
       cause?: TransitionCause | null;
     },
-    userId: string
+    userId: string,
+    echo?: EchoReceipt
   ): Promise<ProjectTrack | null> {
     const { metadataPatch, dropMetadataKey, close } = params;
     let metadata = sql`COALESCE(${projectTracks.metadata}, '{}'::jsonb)`;
@@ -392,7 +394,7 @@ export class TrackRepository extends BaseRepository<
       return flipped as ProjectTrack;
     });
     if (!track) return null;
-    await this.emitCompleted("update", track, userId);
+    await this.emitCompleted("update", track, userId, echo);
     return track;
   }
 
@@ -514,7 +516,8 @@ export class TrackRepository extends BaseRepository<
   async patchDirection(
     id: string,
     patch: TrackDirectionPatch,
-    userId: string
+    userId: string,
+    echo?: EchoReceipt
   ): Promise<ProjectTrack | null> {
     const kpi =
       patch.kpi === undefined
@@ -545,7 +548,7 @@ export class TrackRepository extends BaseRepository<
       )
       .returning();
     if (!track) return null;
-    await this.emitCompleted("update", track, userId);
+    await this.emitCompleted("update", track, userId, echo);
     return track as ProjectTrack;
   }
 

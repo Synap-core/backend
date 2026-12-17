@@ -41,7 +41,12 @@ import {
   readControlPlaneEntitlement,
   readControlPlaneLink,
 } from "@synap/database";
-import { secrets, tools, workspaces } from "@synap/database/schema";
+import {
+  capabilities,
+  secrets,
+  tools,
+  workspaces,
+} from "@synap/database/schema";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {
   describeMessagingService,
@@ -82,6 +87,12 @@ import {
   providerConnectionMap,
 } from "../services/capabilities/capability-catalog.js";
 import { getConnectionSyncStatus } from "../services/event-sync/connection-sync.js";
+import {
+  INTAKE_DRY_RUN_MAX,
+  dryRunConnectionIntake,
+  readConnectionIntake,
+  setConnectionIntakeRules,
+} from "../services/capabilities/connection-intake.js";
 import { loadProviderSyncKinds } from "../connectors/sync-kinds.js";
 import type { SyncConnectorConnection } from "../connectors/SyncConnector.js";
 import { findUserDefaultWorkspaceId } from "../utils/user-default-workspace.js";
@@ -1410,6 +1421,89 @@ export const connectorsRouter = router({
     }),
 
   /**
+   * Intake rules of one of the caller's connections (Sources design S3): per
+   * kind it brings, the person's rules (what it does NOT take, applied before
+   * anything is written) and the rules the tool's author suggests (off until
+   * accepted). `connectionId` is the registry row id; another user's or a
+   * deleted row is NOT_FOUND.
+   */
+  intakeRules: protectedProcedure
+    .input(z.object({ connectionId: z.string().min(1) }))
+    .query(async ({ ctx, input }) => {
+      const outcome = await readConnectionIntake({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+      });
+      if (!outcome.ok) {
+        throw new TRPCError({ code: "NOT_FOUND", message: outcome.error });
+      }
+      return { provider: outcome.provider, kinds: outcome.kinds };
+    }),
+
+  /**
+   * Replace the caller's intake rules for one kind of one connection (accepting
+   * a suggested rule = sending it in `exclude`). The next run applies them;
+   * nothing already in the pod changes. Invalid rules are BAD_REQUEST, a kind
+   * this connection does not map is BAD_REQUEST, another user's row NOT_FOUND.
+   */
+  setIntakeRules: protectedProcedure
+    .input(
+      z.object({
+        connectionId: z.string().min(1),
+        kind: z.string().min(1),
+        exclude: z.array(z.unknown()).max(50),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const outcome = await setConnectionIntakeRules({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+        kind: input.kind,
+        exclude: input.exclude,
+      });
+      if (!outcome.ok) {
+        throw new TRPCError({
+          code: outcome.reason === "not_found" ? "NOT_FOUND" : "BAD_REQUEST",
+          message: outcome.error,
+        });
+      }
+      return { kind: outcome.kind, exclude: outcome.exclude };
+    }),
+
+  /**
+   * "Try before saving": one page (at most 50) of the kind read the way its
+   * first import reads it, through the given rules (else the stored ones):
+   * what would come in and what each rule would skip. Writes nothing. A
+   * mutation because it calls the provider, never refetched on its own.
+   */
+  intakeDryRun: protectedProcedure
+    .input(
+      z.object({
+        connectionId: z.string().min(1),
+        kind: z.string().min(1),
+        exclude: z.array(z.unknown()).max(50).optional(),
+        limit: z.number().int().min(1).max(INTAKE_DRY_RUN_MAX).optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const outcome = await dryRunConnectionIntake({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+        kind: input.kind,
+        ...(input.exclude !== undefined ? { exclude: input.exclude } : {}),
+        ...(input.limit !== undefined ? { limit: input.limit } : {}),
+      });
+      if (!outcome.ok) {
+        throw new TRPCError({
+          code: outcome.reason === "not_found" ? "NOT_FOUND" : "BAD_REQUEST",
+          message: outcome.error,
+        });
+      }
+      const { ok: _ok, ...trial } = outcome;
+      return trial;
+    }),
+
+  /**
    * Get external source links for an entity.
    * This is a local DB query — no CP involved.
    */
@@ -1437,6 +1531,8 @@ export const connectorsRouter = router({
    * same meaning it has in `connectors.connections` / `providers` (and the meaning this
    * procedure has always had). `registryConnectionId` is the registry row id, the
    * identity the sync door and connection governance rules key on.
+   * `capabilityName` names the row (the tool it connects); `providerId` is the
+   * broker key, null for a connection no broker holds (token, vault key).
    * `accountEmail` is not stored on the pod — returned `null`.
    *
    * What each connection may reach: `scopes` = the OAuth scopes its provider
@@ -1467,10 +1563,25 @@ export const connectorsRouter = router({
     // sync-status: pod-admin view — every member's rows, behind podAdminProcedure.
     const statuses = await getConnectionSyncStatus({});
 
+    const capabilityIds = [
+      ...new Set(
+        registry.map((r) => r.capabilityId).filter((c): c is string => !!c)
+      ),
+    ];
+    // A row is named by the tool it connects (its capability), never by a
+    // broker key: a token or vault-key connection has no broker provider.
+    const capabilityNames = new Map(
+      capabilityIds.length === 0
+        ? []
+        : (
+            await db
+              .select({ id: capabilities.id, name: capabilities.name })
+              .from(capabilities)
+              .where(inArray(capabilities.id, capabilityIds))
+          ).map((c) => [c.id, c.name] as const)
+    );
     const providerByCapability = new Map<string, string | null>();
-    for (const capabilityId of new Set(
-      registry.map((r) => r.capabilityId).filter((c): c is string => !!c)
-    )) {
+    for (const capabilityId of capabilityIds) {
       const keys = await resolveCapabilityNangoProviderKeys(capabilityId);
       providerByCapability.set(capabilityId, keys[0] ?? null);
     }
@@ -1505,6 +1616,11 @@ export const connectorsRouter = router({
       return {
         connectionId: r.accountHint!,
         registryConnectionId: r.id,
+        capabilityId: r.capabilityId,
+        /** The tool's name; null only when its capability row is gone. */
+        capabilityName: r.capabilityId
+          ? (capabilityNames.get(r.capabilityId) ?? null)
+          : null,
         providerId:
           runs[0]?.provider ??
           (r.capabilityId ? providerByCapability.get(r.capabilityId) : null) ??

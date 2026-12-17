@@ -327,6 +327,19 @@ describe("who uses a personality", () => {
     });
   });
 
+  it("names a person's own Synap AI, so it is drawn as the AI tile", async () => {
+    const QAI = randomUUID();
+    await q(
+      `INSERT INTO users (id, email, name, user_type, agent_type, created_by_user_id, email_verified, timezone, locale, is_personal_agent, agent_role) VALUES
+        ($1, 'qai@x', 'Q AI', 'agent', 'synap', $2, true, 'UTC', 'en', true, 'reviewer')`,
+      [QAI, Q]
+    );
+    expect((await as(Q).usedBy({ slug: "reviewer" })).agents).toEqual([
+      { agentUserId: QAI, name: "Q AI", synapAi: true, isDefault: true },
+    ]);
+    await q(`DELETE FROM users WHERE id = $1`, [QAI]);
+  });
+
   it("its default may be its person's own, and can be set back to none", async () => {
     const own = await as(P).setAgentDefault({
       agentUserId: AGENT,

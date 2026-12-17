@@ -21,6 +21,14 @@
  * reads too. The decision itself is pure (`rollupProgress`,
  * `@synap-core/types/relations`).
  *
+ * ALONG `spawned_for` (R5b, `builtin:lane-delivers-to-parent`): a session
+ * closed done → the ONE output of its parent it was spawned for → met by the
+ * lane's own delivery of that key, through the done door of a child's
+ * delivery (`satisfyStageSlotsFromChild`, with the rule's `cause`). The plan
+ * and the write are the lane's own (`focus-sessions/lane-rollup.ts`); a miss
+ * is said in its log, as the reactor it replaced did. The rule applies it
+ * (`terminal: "apply"`): a lane's delivery is never proposed.
+ *
  * Its door lives here, in @synap/api, so apps/api fills the effect's slot in
  * @synap/jobs at boot (`registerReactionEffect`).
  */
@@ -48,6 +56,12 @@ import type {
 } from "@synap/jobs/utils/reactions.js";
 import { moveStatus, type MoveStatusResult } from "../lifecycle/move-status.js";
 import { readPartsRollups } from "../status/status-rollup.js";
+import {
+  applyLaneRollup,
+  logRollupMiss,
+  planLaneRollup,
+  type LaneRollupWrite,
+} from "../focus-sessions/lane-rollup.js";
 
 /** The pod's mark on a proposal a reaction filed (`proposals.created_by`). */
 export const REACTION_PROPOSAL_AUTHOR = "system:reactions" as const;
@@ -113,12 +127,58 @@ function outcomeOf(
   }
 }
 
+/** A lane's write, as its plan put it on the write (`detail.lane`). */
+function laneOf(write: PlannedWrite): LaneRollupWrite | null {
+  const lane = (write.detail as { lane?: LaneRollupWrite }).lane;
+  return lane ?? null;
+}
+
+/** A closed lane → the parent output it was spawned for (R5b). */
+async function planLane(sessionId: string): Promise<PlannedWrite[]> {
+  const plan = await planLaneRollup(sessionId);
+  if (plan.status !== "planned") {
+    logRollupMiss(sessionId, plan);
+    return [];
+  }
+  const lane: LaneRollupWrite = {
+    childSessionId: plan.childSessionId,
+    parentSessionId: plan.parentSessionId,
+    ownerUserId: plan.ownerUserId,
+    key: plan.key,
+    parentLabel: plan.parentLabel,
+    childLabel: plan.childLabel,
+    expectedFrom: plan.expectedFrom,
+    crossSpace: plan.crossSpace,
+  };
+  const name = lane.parentLabel?.trim() || lane.key;
+  return [
+    {
+      target: {
+        subjectType: "slot",
+        subjectId: `${lane.parentSessionId}/${lane.key}`,
+      },
+      to: "done",
+      toCategory: "done",
+      expectedFrom: lane.expectedFrom,
+      ownerUserId: lane.ownerUserId,
+      detail: { lane },
+      say: {
+        name,
+        applied: `Met \u201c${name}\u201d: the session started for it delivered it.`,
+      },
+    },
+  ];
+}
+
 export const rollUpReactionEffect: ReactionEffect = {
   key: "roll_up",
   async plan(t, reaction) {
+    if (reaction.do.effect !== "roll_up") return [];
+    if (reaction.via.link === "spawned_for") {
+      return t.subjectType === "focus_session" ? planLane(t.subjectId) : [];
+    }
     const via = relationOf(reaction);
     if (t.subjectType !== "entity" || !via) return [];
-    if (reaction.do.effect !== "roll_up") return [];
     const declaredTo = reaction.do.to;
     const parents = await parentsOf(t.subjectId, via);
     if (parents.length === 0) return [];
@@ -170,6 +230,21 @@ export const rollUpReactionEffect: ReactionEffect = {
     return writes;
   },
   async apply(write, ctx) {
+    const lane = laneOf(write);
+    if (lane) {
+      switch (await applyLaneRollup(lane, ctx.cause)) {
+        case "met":
+          return { status: "applied", transitionIds: [] };
+        case "already":
+          return { status: "unchanged" };
+        case "left":
+          return {
+            status: "moved_meanwhile",
+            detail:
+              "the parent's output no longer takes the lane's delivery (met another way, retired, or the person's)",
+          };
+      }
+    }
     const d = write.detail as { entityId: string; workspaceId: string | null };
     const r = await moveStatus({
       entityId: d.entityId,
@@ -183,6 +258,14 @@ export const rollUpReactionEffect: ReactionEffect = {
     return outcomeOf(r, write);
   },
   async propose(write, ctx) {
+    // A lane's rule applies (`terminal: "apply"`): its delivery is evidence
+    // the parent asked for, never a closing move to ask about.
+    if (laneOf(write)) {
+      return {
+        status: "refused",
+        detail: "a lane's delivery is met, never proposed",
+      };
+    }
     const d = write.detail as { entityId: string; workspaceId: string | null };
     const r = await moveStatus({
       entityId: d.entityId,

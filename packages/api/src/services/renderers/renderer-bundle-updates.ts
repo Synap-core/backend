@@ -13,10 +13,16 @@
  *   1. Synap's is not installed while another pack is → nothing to do for
  *      it (Synap's is installed on its own only on a pod with no pack);
  *   2. read the control plane's METADATA of the bundle (`?meta=1`: no
- *      definition, no delivery row). A refusal (no plan, not enrolled…) is
- *      recorded with the pod's machine reason, and the pass stops;
- *   3. no bundle installed → install it now: the read in 2 proved a plan
- *      covers the pod, and there is nothing on the pod to protect;
+ *      definition, no delivery row). For a pack that has a PUBLIC PART
+ *      (Synap's, design 543b45b7), no plan or no control plane reads that
+ *      part instead, from Synap's catalog (`fetchOfficialRendererBundleMeta`),
+ *      unless the pod runs the full bundle (its plan ended: it keeps it). A
+ *      refusal (no plan on a full bundle, not live…) is recorded with the
+ *      pod's machine reason, and the pass stops;
+ *   3. no bundle installed → install it now (the full bundle when a plan
+ *      covers the pod, else the public part): there is nothing on the pod to
+ *      protect. A pod running the public part that gains a plan gets the
+ *      full bundle as an ordinary update (a superset);
  *   4. the installed version is the newest → nothing waits;
  *   5. otherwise the update waits, and the row says why (`waitReason`): the
  *      owner paused it, a hold on this version, automatic updates off (the
@@ -42,7 +48,7 @@
 
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
-import { getDb, and, eq } from "@synap/database";
+import { getDb, and, eq, drizzleSql } from "@synap/database";
 import {
   rendererBundles,
   rendererBundleUpdates,
@@ -50,7 +56,13 @@ import {
   type RendererBundleUpdatesRow,
 } from "@synap/database/schema";
 import { OFFICIAL_SOURCE_ID } from "@synap-core/types/marketplace-source";
-import { RENDERER_BUNDLE_KIND } from "@synap-core/types/renderables";
+import {
+  RENDERER_BUNDLE_KIND,
+  effectiveDefaultPack,
+  readRendererBundleChanges,
+  rendererBundleChangesSince,
+  type RendererBundleChange,
+} from "@synap-core/types/renderables";
 import {
   PACKAGE_UPDATES_PAUSED_EVENT_TYPE,
   PACKAGE_UPDATES_RESUMED_EVENT_TYPE,
@@ -83,7 +95,6 @@ import {
   SYNAP_RENDERERS_SLUG,
 } from "./official-renderer-bundle.js";
 import {
-  effectiveDefaultPack,
   readRendererPackChoices,
   readRendererPacks,
 } from "./renderer-pack-choices.js";
@@ -206,7 +217,7 @@ async function recordHold(
   });
 }
 
-/** The pod's default pack (the chosen default, else the only pack), if any. */
+/** The pod's default pack (`effectiveDefaultPack`: the chosen one, else the oldest install), if any. */
 async function defaultPackSlug(): Promise<string | null> {
   const [packs, choices] = await Promise.all([
     readRendererPacks(),
@@ -291,9 +302,11 @@ export async function syncRendererBundleUpdates(input: {
   const synapInstalled = packs.some((p) => p.slug === SYNAP_RENDERERS_SLUG);
   let synap: RendererBundleSyncOutcome;
   if (!synapInstalled && packs.length > 0) {
-    const holder =
-      effectiveDefaultPack(packs, await readRendererPackChoices())?.slug ??
-      packs[0]!.slug;
+    // `packs` is not empty here, so the one rule names a pack.
+    const holder = effectiveDefaultPack(
+      packs,
+      await readRendererPackChoices()
+    )!.slug;
     synap = { kind: "other-bundle", holder };
   } else {
     synap = await syncOneRendererBundle(SYNAP_RENDERERS_SLUG, input);
@@ -338,6 +351,8 @@ async function syncOneRendererBundle(
   await patchState(slug, {
     latestVersion: meta.version,
     latestPublishedAt: meta.publishedAt,
+    // The newest version's notes, for "What's new" before it applies.
+    latestChanges: meta.changes,
     checkedAt: now,
     ...NO_REFUSAL,
     // A newer version releases a hold on an older one.
@@ -444,7 +459,10 @@ export async function readRendererBundleUpdateState(
   bundleSlug?: string
 ): Promise<RendererBundleUpdateState | null> {
   const slug = bundleSlug ?? (await defaultPackSlug()) ?? SYNAP_RENDERERS_SLUG;
-  const row = await readRow(slug);
+  const [row, installedChanges] = await Promise.all([
+    readRow(slug),
+    readInstalledRendererBundleChanges(slug),
+  ]);
   if (!row) return null;
   const holdReason = RENDERER_BUNDLE_HOLD_REASONS.find(
     (r) => r === row.holdReason
@@ -477,7 +495,55 @@ export async function readRendererBundleUpdateState(
     pausedAt: iso(row.pausedAt),
     waitReason,
     applyAfter: iso(row.applyAfter),
+    installedChanges,
+    latestChanges:
+      row.latestChanges === null || row.latestChanges === undefined
+        ? null
+        : readRendererBundleChanges(row.latestChanges),
   };
+}
+
+/**
+ * What updating `slug` to its newest version brings, in the notes' words
+ * (`notes` on its update plan): the newest version's notes the installed one
+ * does not carry, newest first. `[]` when the control plane sent no notes.
+ */
+export async function readRendererBundleUpdateNotes(
+  slug: string
+): Promise<string[]> {
+  const [row, installed] = await Promise.all([
+    readRow(slug),
+    readInstalledRendererBundleChanges(slug),
+  ]);
+  const latest = readRendererBundleChanges(row?.latestChanges);
+  return rendererBundleChangesSince(latest, installed).map((c) => c.summary);
+}
+
+/**
+ * The installed version's release notes: its definition's `changes`, from
+ * the copy the install kept (`renderer_bundle_versions`), projected so the
+ * multi-megabyte definition is never read whole. `[]` with no install or no
+ * notes.
+ */
+export async function readInstalledRendererBundleChanges(
+  slug: string
+): Promise<RendererBundleChange[]> {
+  const db = await getDb();
+  const [row] = await db
+    .select({
+      changes: drizzleSql<unknown>`${rendererBundleVersions.definition} -> 'changes'`,
+    })
+    .from(rendererBundles)
+    .innerJoin(
+      rendererBundleVersions,
+      and(
+        eq(rendererBundleVersions.slug, rendererBundles.slug),
+        eq(rendererBundleVersions.version, rendererBundles.version)
+      )
+    )
+    .where(eq(rendererBundles.slug, slug))
+    .limit(1);
+  return readRendererBundleChanges(row?.changes);
 }
 
 /** The latest version the pass read for each bundle, with why when none. */

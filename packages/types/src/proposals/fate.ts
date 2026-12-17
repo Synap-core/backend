@@ -67,21 +67,50 @@ export const GATE_PROPOSAL_TYPES = [
  * (`objectWork`: a record, a document, a message to send outside, a run on a
  * durable object), never a gate: a job that cannot go on without the answer
  * waits for it (`playbook.stage_gate`, `dev.plan_approval`,
- * `dev.deploy_approval`, as the needs-you rule never ages a gate). Every other
- * class keeps its own rule: `ephemeral` has its own lifetime, and an access,
- * governance or merge question waits until decided (an access request that
- * silently ends is worse than one that waits, `proposal-class.ts`).
+ * `dev.deploy_approval`, as the needs-you rule never ages a gate), and never
+ * a request something waits on (`waits`: it fills a slot a job owes, or a
+ * paused run waits on it; founder default, 14 Dec 2026, decision proposal
+ * 95ba16f9). Every other class keeps its own rule: `ephemeral` has its own
+ * lifetime, and an access, governance or merge question waits until decided
+ * (an access request that silently ends is worse than one that waits,
+ * `proposal-class.ts`).
  */
 export function agesOutUnanswered(input: {
   proposalClass: string | null | undefined;
   proposalType: string | null | undefined;
+  /** Something waits on it (`ProposalWaits.waits`); unknown = false. */
+  waits?: boolean | null;
 }): boolean {
   return (
     input.proposalClass === "objectWork" &&
+    input.waits !== true &&
     !(GATE_PROPOSAL_TYPES as readonly string[]).includes(
       input.proposalType ?? ""
     )
   );
+}
+
+/**
+ * When an ageing request ends if nobody decides it: its last touch (filing,
+ * or the newest revision) plus {@link UNANSWERED_REQUEST_ENDS_AFTER_DAYS}, the
+ * clock the pod's sweep applies (`selectUnansweredIds`). A Later moves it
+ * further for that reader. null = it does not age, or its filing time is
+ * unreadable (fails toward keeping).
+ */
+export function unansweredEndsAt(input: {
+  proposalClass: string | null | undefined;
+  proposalType: string | null | undefined;
+  waits?: boolean | null;
+  createdAt: string | Date | null | undefined;
+  lastTouchedAt?: string | Date | null;
+}): string | null {
+  if (!agesOutUnanswered(input) || input.createdAt == null) return null;
+  const filed = time(input.createdAt);
+  if (!Number.isFinite(filed)) return null;
+  const touched =
+    input.lastTouchedAt != null ? time(input.lastTouchedAt) : Number.NaN;
+  const from = Number.isFinite(touched) ? Math.max(filed, touched) : filed;
+  return new Date(from + UNANSWERED_REQUEST_ENDS_AFTER_MS).toISOString();
 }
 
 /**
@@ -127,15 +156,18 @@ export const isSessionBoundDraft = isDocumentEditProposal;
  *   `dies_with_session` — a session-bound draft: retired when its session ends.
  *   `review_later`     — objectWork untouched for 7 days: out of the headline
  *                        count, kept in the Review later pile `since` then,
- *                        until it ends unanswered
+ *                        until it ends unanswered at `endsAt`
  *                        ({@link UNANSWERED_REQUEST_ENDS_AFTER_DAYS}).
- *   `until_decided`    — waits for a decision, with no deadline.
+ *   `until_decided`    — waits for a decision; `endsAt` when it ends
+ *                        unanswered then ({@link unansweredEndsAt}), absent
+ *                        when it waits with no deadline (a gate, a request
+ *                        something waits on, an access question).
  */
 export type ProposalFate =
   | { kind: "expires"; expiresAt: string; orSessionEnd: boolean }
   | { kind: "dies_with_session" }
-  | { kind: "until_decided" }
-  | { kind: "review_later"; since: string };
+  | { kind: "until_decided"; endsAt?: string }
+  | { kind: "review_later"; since: string; endsAt?: string };
 
 export type ProposalFateKind = ProposalFate["kind"];
 
@@ -151,6 +183,10 @@ export interface ProposalFateInput {
   /** The session it was filed in; null when filed outside one. */
   sessionId: string | null | undefined;
   now: Date | number;
+  /** Its newest revision, when the reader has it: the end clock restarts there. */
+  lastTouchedAt?: string | Date | null;
+  /** Something waits on it (`ProposalWaits.waits`): it never ends unanswered. */
+  waits?: boolean | null;
 }
 
 function time(at: string | Date): number {
@@ -165,6 +201,8 @@ function time(at: string | Date): number {
  *  3. `objectWork` older than {@link REVIEW_LATER_AFTER_DAYS} → `review_later`,
  *     except a message to send outside the pod ({@link isOutboundSendProposal}).
  *  4. Everything else → `until_decided`.
+ * Arms 3 and 4 carry `endsAt` when the request ends unanswered
+ * ({@link unansweredEndsAt}): the ONE end time every surface reads.
  * An unreadable `createdAt` fails toward KEEPING: no clock is started from it.
  */
 export function proposalFate(input: ProposalFateInput): ProposalFate {
@@ -182,6 +220,8 @@ export function proposalFate(input: ProposalFateInput): ProposalFate {
   if (hasSession && isSessionBoundDraft(input)) {
     return { kind: "dies_with_session" };
   }
+  const endsAt = unansweredEndsAt(input);
+  const ends = endsAt ? { endsAt } : {};
   if (
     input.proposalClass === "objectWork" &&
     readable &&
@@ -190,10 +230,24 @@ export function proposalFate(input: ProposalFateInput): ProposalFate {
     const since = created + REVIEW_LATER_AFTER_MS;
     const now = input.now instanceof Date ? input.now.getTime() : input.now;
     if (now > since) {
-      return { kind: "review_later", since: new Date(since).toISOString() };
+      return {
+        kind: "review_later",
+        since: new Date(since).toISOString(),
+        ...ends,
+      };
     }
   }
-  return { kind: "until_decided" };
+  return { kind: "until_decided", ...ends };
+}
+
+/** When this fate ends unanswered (ISO), or null when it does not. */
+export function fateEndsAt(
+  fate: ProposalFate | null | undefined
+): string | null {
+  if (!fate) return null;
+  return fate.kind === "until_decided" || fate.kind === "review_later"
+    ? (fate.endsAt ?? null)
+    : null;
 }
 
 /**
@@ -233,6 +287,8 @@ export function isReviewLater(input: ProposalFateInput): boolean {
  */
 export const FATE_COPY = {
   untilDecided: "Stays until you decide",
+  /** A request that ends unanswered; `date` is already formatted ("28 Dec"). */
+  endsOn: (date: string): string => `Ends ${date} if nobody decides`,
   /**
    * A session-bound draft, or an agent's own confirm / choose. The session is
    * the person's "job" (vocabulary door): the card face never says "session".

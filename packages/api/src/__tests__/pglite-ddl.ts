@@ -14,8 +14,18 @@
  * timestamps, `'{}'` for jsonb). Enums and other non-basic types map to `text`.
  * NOT emitted: NOT NULL, foreign keys, indexes, checks — a test that needs a
  * constraint asserts it on purpose, by adding it itself.
+ *
+ * ONE EXCEPTION, `waits`: its one-waiting-row unique index
+ * (`uq_waits_waiting`) is emitted with it, read from the migration that made
+ * it (never a hand copy), because the Waits write door's dedup IS that index
+ * (`INSERT … ON CONFLICT DO NOTHING`): without it a second bind silently makes
+ * a second waiting Wait, and a uniqueness bug never shows in a test (finding
+ * 38fe083b).
  */
 
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import * as schema from "@synap/database/schema";
 import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
@@ -79,6 +89,62 @@ const OWING_TABLES: readonly PgTable[] = [
 ];
 
 /**
+ * The tables whose insert door OWES its fact in the same transaction, in the
+ * event outbox (W-b): a channel message (`oweMessageEvent`,
+ * `message.sent` / `message.received`). A fixture that stands `messages` up
+ * gets `event_outbox` with it, so a message insert does not fail on a missing
+ * outbox (and roll back).
+ */
+const EVENT_OWING_TABLES: readonly PgTable[] = [schema.messages];
+
+/**
+ * What a question's slot write also writes (plan b4e8769a A6/A7): every
+ * question the person owes binds its Wait in the slot door's transaction
+ * (`bindAskWaits`, from `oweSlotTransitions`), and each Wait change appends a
+ * `wait.*` row to `events`. A fixture with `focus_sessions` gets both, so the
+ * next door that files a question does not break it again (24 suites went red
+ * that way on #1889).
+ */
+const WAIT_TABLES: readonly PgTable[] = [schema.waits, schema.events];
+
+/**
+ * What a door that files a question READS before it writes (F5, the stakes
+ * rule: `readPodStakesFacts`): the pending `proposals` that make a question a
+ * commitment (the session's awaited gate, a human-only move on its entity).
+ * Read only, so no outbox. Created by {@link pgliteWaitsDdl} ("if not
+ * exists", after the suite's own tables) and not by `pgliteSchemaDdl`, whose
+ * suites name every table they stand up.
+ */
+const ASK_READ_TABLES: readonly PgTable[] = [schema.proposals];
+
+const WAITS_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0499_waits.sql"
+);
+
+/**
+ * The migration's `uq_waits_waiting` statement, as written there. Throws when
+ * the migration no longer has it (the fixture would silently lose the dedup).
+ */
+export function waitsUniqueIndexDdl(): string {
+  const sql = readFileSync(WAITS_MIGRATION, "utf8");
+  const m = sql.match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "uq_waits_waiting"[\s\S]*?;/
+  );
+  if (!m) {
+    throw new Error(
+      `pglite-ddl: ${WAITS_MIGRATION} has no uq_waits_waiting index statement.`
+    );
+  }
+  return m[0];
+}
+
+/** A table's DDL, plus its index when the fixture must carry one (`waits`). */
+function tableWithIndexDdl(table: PgTable, ddl: string): string {
+  return table === schema.waits ? `${ddl}\n${waitsUniqueIndexDdl()}` : ddl;
+}
+
+/**
  * The tables whose reads also read `space_access` (a playbook or skill is
  * usable and readable where it is shared: `usableInSpaceWhere`,
  * `sharedReadableWhere`).
@@ -97,9 +163,34 @@ export function pgliteSchemaDdl(tables: readonly PgTable[]): string {
     ...(needs(OWING_TABLES, schema.lifecycleTransitionOutbox)
       ? [schema.lifecycleTransitionOutbox]
       : []),
+    ...(needs(EVENT_OWING_TABLES, schema.eventOutbox)
+      ? [schema.eventOutbox]
+      : []),
     ...(needs(SHARED_TABLES, schema.spaceAccess) ? [schema.spaceAccess] : []),
+    ...WAIT_TABLES.filter((t) => needs([schema.focusSessions], t)),
   ]
-    .map(pgliteTableDdl)
+    .map((t) => tableWithIndexDdl(t, pgliteTableDdl(t)))
+    .join("\n");
+}
+
+/**
+ * The `waits` and `events` tables, and the `proposals` a question's door
+ * reads, each only if it is not there yet, for a suite that builds its own
+ * tables and writes a question's slot (see {@link WAIT_TABLES},
+ * {@link ASK_READ_TABLES}). Run it AFTER the suite's own tables: a suite that
+ * creates `events` or `proposals` itself keeps its own.
+ */
+export function pgliteWaitsDdl(): string {
+  return [...WAIT_TABLES, ...ASK_READ_TABLES]
+    .map((t) =>
+      tableWithIndexDdl(
+        t,
+        pgliteTableDdl(t).replace(
+          /^create table /,
+          "create table if not exists "
+        )
+      )
+    )
     .join("\n");
 }
 

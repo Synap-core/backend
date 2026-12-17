@@ -19,13 +19,29 @@ const json = (body: unknown, status = 200) =>
     headers: { "content-type": "application/json" },
   });
 
-/** The pod: whoami and the role probe, each answering what the test says. */
+/** `preferences.consoleView`'s tRPC envelope. */
+const consoleView = (
+  podRole: "owner" | "admin" | null,
+  showOperations: boolean,
+  view: "admin" | "member"
+) => json({ result: { data: { json: { podRole, showOperations, view } } } });
+
+/**
+ * The pod: whoami, the role probe and "which console?", each answering what
+ * the test says.
+ */
 function pod(
   whoami: () => Response | Promise<Response>,
-  role: () => Response | Promise<Response> = () => json({ ok: true })
+  role: () => Response | Promise<Response> = () => json({ ok: true }),
+  view: () => Response | Promise<Response> = () =>
+    consoleView("admin", false, "admin")
 ) {
   const fetchMock = vi.fn(async (url: string) =>
-    String(url).includes("/sessions/whoami") ? whoami() : role()
+    String(url).includes("/sessions/whoami")
+      ? whoami()
+      : String(url).includes("preferences.consoleView")
+        ? view()
+        : role()
   );
   vi.stubGlobal("fetch", fetchMock);
   return {
@@ -35,6 +51,10 @@ function pod(
     roleCalls: () =>
       fetchMock.mock.calls.filter(([u]) => String(u).includes("sync.getStatus"))
         .length,
+    viewCalls: () =>
+      fetchMock.mock.calls.filter(([u]) =>
+        String(u).includes("preferences.consoleView")
+      ).length,
   };
 }
 
@@ -68,9 +88,10 @@ describe("a positive answer is reused within 30 s", () => {
         identity: { id: "u1", email: "a@b.c", name: "Ada" },
       },
       role: "admin",
+      shown: { role: "admin", operations: null, settled: true },
     });
     expect(second).toEqual(first);
-    expect(p.fetchMock).toHaveBeenCalledTimes(2); // the first request's two
+    expect(p.fetchMock).toHaveBeenCalledTimes(3); // the first request's three
   });
 
   it("keys on the Kratos cookie only: other cookies changing share the entry", async () => {
@@ -218,7 +239,9 @@ describe("whoami and the role probe start together", () => {
     const p = pod(() => json(ACTIVE));
     const answers = await gate.gateAnswers(caller(SESSION_A), false);
     expect(answers.role).toBeNull();
+    expect(answers.shown).toBeUndefined();
     expect(p.roleCalls()).toBe(0);
+    expect(p.viewCalls()).toBe(0);
   });
 });
 
@@ -235,5 +258,83 @@ describe("the memory is bounded", () => {
     expect(p.whoamiCalls()).toBe(asked); // the newest is still held
     await gate.gateAnswers(session(0), false);
     expect(p.whoamiCalls()).toBe(asked + 1); // the oldest was dropped
+  });
+});
+
+describe("which console the person is shown (founder, 15 Dec 2026)", () => {
+  it("keeps the owner's admin gate but shows them the member console with operations off", async () => {
+    const p = pod(
+      () => json(ACTIVE),
+      () => json({ ok: true }),
+      () => consoleView("owner", false, "member")
+    );
+    const answers = await gate.gateAnswers(caller(SESSION_A), true);
+    expect(answers.role).toBe("admin");
+    expect(answers.shown).toEqual({
+      role: "member",
+      operations: "off",
+      settled: true,
+    });
+    await gate.gateAnswers(caller(SESSION_A), true);
+    expect(p.viewCalls()).toBe(1);
+  });
+
+  it("shows the owner the admin console once operations are on", async () => {
+    pod(
+      () => json(ACTIVE),
+      () => json({ ok: true }),
+      () => consoleView("owner", true, "admin")
+    );
+    const answers = await gate.gateAnswers(caller(SESSION_A), true);
+    expect(answers.shown).toEqual({
+      role: "admin",
+      operations: "on",
+      settled: true,
+    });
+  });
+
+  it("never shows a member more than the probe allows", async () => {
+    pod(
+      () => json(ACTIVE),
+      () => json({ error: "FORBIDDEN" }, 403),
+      () => consoleView("owner", true, "admin")
+    );
+    const answers = await gate.gateAnswers(caller(SESSION_A), true);
+    expect(answers.role).toBe("member");
+    expect(answers.shown?.role).toBe("member");
+    expect(answers.shown?.operations).toBeNull();
+  });
+
+  it("an unread view shows what the probe said, and is asked again", async () => {
+    const p = pod(
+      () => json(ACTIVE),
+      () => json({ ok: true }),
+      () => json({ error: "not found" }, 404)
+    );
+    const first = await gate.gateAnswers(caller(SESSION_A), true);
+    expect(first.shown).toEqual({
+      role: "admin",
+      operations: null,
+      settled: false,
+    });
+    await gate.gateAnswers(caller(SESSION_A), true);
+    expect(p.viewCalls()).toBe(2);
+    // The role was a yes, and is reused.
+    expect(p.roleCalls()).toBe(1);
+  });
+
+  it("asks again at once when the console-view cookie changes", async () => {
+    const p = pod(() => json(ACTIVE));
+    await gate.gateAnswers(caller(SESSION_A), true);
+    await gate.gateAnswers(caller(`${SESSION_A}; pod_console_view=n1`), true);
+    await gate.gateAnswers(caller(`${SESSION_A}; pod_console_view=n1`), true);
+    expect(p.viewCalls()).toBe(2);
+    expect(
+      gate.sessionCacheKey(caller(`${SESSION_A}; pod_console_view=n2`))
+    ).not.toBe(
+      gate.sessionCacheKey(caller(`${SESSION_A}; pod_console_view=n1`))
+    );
+    // Alone, the view cookie is no session.
+    expect(gate.sessionCacheKey(caller("pod_console_view=n1"))).toBeNull();
   });
 });

@@ -49,6 +49,7 @@ type EntityRead = {
 type GoalRead = { name?: string | null };
 type ProcessRead = { playbook?: { name?: string | null } };
 type ProjectRead = { project?: { name?: string | null } };
+type DocumentRead = { document?: { title?: string | null } };
 
 interface AnchorIdentity {
   /** True while the object's own read is in flight. */
@@ -91,15 +92,27 @@ function useAnchorIdentity(anchor: HostedAnchor): AnchorIdentity {
     { id },
     { enabled: kind === "project", retry: false }
   );
-  const read = { entity, session, track: goal, playbook: process, project }[
-    kind
-  ];
+  // A document carries its own look (Look picker slice 3): its attached
+  // cell opens the document's page on it.
+  const document = trpc.documents.get.useQuery(
+    { documentId: id },
+    { enabled: kind === "document", retry: false }
+  );
+  const read = {
+    entity,
+    session,
+    track: goal,
+    playbook: process,
+    project,
+    document,
+  }[kind];
   const named: Record<SurfaceAnchorHostType, string | null | undefined> = {
     entity: (entity.data as EntityRead | undefined)?.entity?.title,
     session: session.data ? resolveSessionTitle(session.data as never) : null,
     track: (goal.data as GoalRead | undefined)?.name,
     playbook: (process.data as ProcessRead | undefined)?.playbook?.name,
     project: (project.data as ProjectRead | undefined)?.project?.name,
+    document: (document.data as DocumentRead | undefined)?.document?.title,
   };
   const title = named[kind]?.trim() || null;
   if (kind !== "entity") {

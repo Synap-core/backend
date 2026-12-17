@@ -15,6 +15,11 @@
  *     it names, not every session of the reader: with 2,000 sessions owned by
  *     the reader, EXPLAIN ANALYZE counts the focus_sessions rows read. The IN
  *     form reads all 2,000 (the negative control).
+ *  3. ONE SESSION ASKED, ONE CHECK (finding 0e616b68). A read narrowed to one
+ *     session (`{ sessionId }`) admits exactly what the floor AND
+ *     `session_id = S` admits, for every reader and session, and reads that
+ *     session ONCE for 500 of its events: the per-row form probes or hashes
+ *     every session (the negative control).
  */
 
 import { describe, it, expect, vi, beforeAll } from "vitest";
@@ -241,6 +246,39 @@ describe("eventSessionFloor: the same rule as the IN form", () => {
   }
 });
 
+describe("eventSessionFloor narrowed to one session: the same rule", () => {
+  const SESSIONS = {
+    S_PRIVATE,
+    S_ROSTER,
+    S_ALICE,
+    MISSING: "00000000-0000-4000-8000-000000000000",
+  };
+  for (const [label, reader] of Object.entries(READERS)) {
+    for (const [name, sessionId] of Object.entries(SESSIONS)) {
+      it(`${label}, ${name}: the floor AND session_id = it`, async () => {
+        const narrowed = await visible(
+          eventSessionFloor(reader, { sessionId })
+        );
+        const reference = await visible(
+          and(eventSessionFloor(reader), eq(events.sessionId, sessionId))!
+        );
+        expect(narrowed).toEqual(reference);
+      });
+    }
+  }
+
+  it("non-vacuity: the owner reads his private session's events, an outsider none", async () => {
+    const bob = { userId: BOB, roster: false };
+    expect(
+      await visible(eventSessionFloor(bob, { sessionId: S_PRIVATE }))
+    ).toEqual(["IN_PRIVATE", "SUBJECT_ROSTER_IN_PRIVATE"]);
+    const carol = { userId: CAROL, roster: true };
+    expect(
+      await visible(eventSessionFloor(carol, { sessionId: S_ROSTER }))
+    ).toEqual([]);
+  });
+});
+
 /** Rows read from `focus_sessions` by every plan node, loops included. */
 function sessionRowsRead(node: Record<string, unknown>): number {
   const here =
@@ -293,6 +331,49 @@ describe("eventSessionFloor: a probe by primary key, not a hash of every session
       E.IN_PRIVATE
     );
     expect(before).toBeGreaterThan(BULK);
+  });
+
+  it("500 events of one session asked: the narrowed floor reads that session once", async () => {
+    await q(
+      `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id, workspace_id, session_id)
+       select gen_random_uuid(), now(), 'thing.done', gen_random_uuid()::text, 'entity', '{}'::jsonb, $1, $2, $3
+       from generate_series(1, 500)`,
+      [BOB, WS, S_PRIVATE]
+    );
+    await h.client!.exec(`analyze events;`);
+    const reader = { userId: BOB, roster: false };
+    const rowsRead = async (floor: SQL) => {
+      const query = db
+        .select({ id: events.id })
+        .from(events)
+        // The session arm alone: S_PRIVATE also holds an event ABOUT another
+        // session (SUBJECT_ROSTER_IN_PRIVATE), and the subject arm (kept
+        // as-is) checks that one per row, so it is left out of this count.
+        .where(
+          and(
+            eq(events.sessionId, S_PRIVATE),
+            eq(events.subjectType, "entity"),
+            floor
+          )
+        )
+        .toSQL();
+      const { rows } = await q(
+        `explain (analyze, format json) ${query.sql}`,
+        query.params as unknown[]
+      );
+      const plan = (rows[0] as Record<string, unknown>)["QUERY PLAN"];
+      const root = (
+        (typeof plan === "string" ? JSON.parse(plan) : plan) as Array<{
+          Plan: Record<string, unknown>;
+        }>
+      )[0]!.Plan;
+      return sessionRowsRead(root);
+    };
+    expect(
+      await rowsRead(eventSessionFloor(reader, { sessionId: S_PRIVATE }))
+    ).toBeLessThanOrEqual(2);
+    // The per-row form: a probe per event, or a hash of every session.
+    expect(await rowsRead(eventSessionFloor(reader))).toBeGreaterThan(100);
   });
 
   it("an event about one session reads that session only", async () => {

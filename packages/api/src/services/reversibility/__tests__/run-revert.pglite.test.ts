@@ -39,9 +39,22 @@ vi.mock("@synap/database", async (importOriginal) => ({
   registerIdentitySignals: vi.fn(async () => undefined),
 }));
 
+// THE link door owes each removed link's fact in the undo's transaction
+// (`event_outbox`, built below); the after-commit dispatch is captured.
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  dispatchOwed: vi.fn(async () => 0),
+}));
+
 import { PGlite } from "@electric-sql/pglite";
+import type { PgTable } from "drizzle-orm/pg-core";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import { drizzle } from "drizzle-orm/pglite";
-import { proposals, type db as DatabaseHandle } from "@synap/database";
+import {
+  eventOutbox,
+  proposals,
+  type db as DatabaseHandle,
+} from "@synap/database";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import { materializeCompositeGraph } from "../../../utils/materialize-composite.js";
 import { computeEntityPropertyDiff } from "../../../utils/entity-property-diff.js";
@@ -83,7 +96,12 @@ const DDL = `
   create table links (
     id uuid primary key default gen_random_uuid(), workspace_id uuid,
     from_type text not null, from_id text not null,
-    to_type text not null, to_id text not null, link_type text not null
+    to_type text not null, to_id text not null, link_type text not null,
+    metadata jsonb not null default '{}', created_by text,
+    created_at timestamptz not null default now(),
+    state text not null default 'active', updated_at timestamptz default now(),
+    released_at timestamptz, released_by text, release_reason text,
+    settled jsonb, replaced_by_link_id uuid, valid_from timestamptz
   );
   create table proposals (
     id uuid primary key, workspace_id text, session_id uuid,
@@ -112,6 +130,7 @@ type Database = typeof DatabaseHandle;
 async function freshDb() {
   const client = new PGlite();
   await client.exec(DDL);
+  await client.exec(pgliteTableDdl(eventOutbox as unknown as PgTable));
   const database = drizzle(client, {
     schema: { proposals },
   }) as unknown as Database;

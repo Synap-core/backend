@@ -38,6 +38,22 @@ export interface ProposalRequesterFacts {
   /** `proposals.governance_reason`: `AGENT_SET_OFF_AUTOMATION` names the
    *  automation as the one asking, and the AI only as its cause. */
   governanceReason?: string | null;
+  /**
+   * `proposals.subject_user_id`, read here only to leave out "for <you>"
+   * when the person an agent acts for is the reader (`opts.viewerUserId`).
+   * A label, never an authority check (`principal-is-a-label-not-a-filter`).
+   */
+  subjectUserId?: string | null;
+}
+
+/** How a requester is said: the reader's language, and who the reader is. */
+export interface ProposalRequesterOptions {
+  locale?: Locale;
+  /**
+   * The reader's user id: an agent acting for the reader is named alone,
+   * never "for <the reader's own name>" (review 0d30741a).
+   */
+  viewerUserId?: string | null;
 }
 
 /** Who filed it, by role. */
@@ -99,7 +115,7 @@ function principalFor(
 
 export function proposalRequesterParts(
   p: ProposalRequesterFacts,
-  opts: { locale?: Locale } = {}
+  opts: ProposalRequesterOptions = {}
 ): ProposalRequesterParts {
   const t = proposalsT(opts.locale);
   // A person's automation an AI set off: the automation writes for its
@@ -130,9 +146,13 @@ export function proposalRequesterParts(
         forWhom: null,
       };
     }
+    const forReader =
+      p.principal?.kind === "delegated" &&
+      !!opts.viewerUserId &&
+      p.subjectUserId === opts.viewerUserId;
     return {
       actor: { role: "agent", name: p.agentActorName },
-      forWhom: principalFor(p.principal, opts.locale),
+      forWhom: forReader ? null : principalFor(p.principal, opts.locale),
     };
   }
   return {
@@ -148,7 +168,7 @@ export function proposalRequesterParts(
  */
 export function proposalRequester(
   p: ProposalRequesterFacts,
-  opts: { locale?: Locale } = {}
+  opts: ProposalRequesterOptions = {}
 ): string | null {
   const { actor, forWhom, setOffBy } = proposalRequesterParts(p, opts);
   if (!actor) return null;

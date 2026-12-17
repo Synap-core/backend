@@ -70,7 +70,7 @@ import {
   stageRunAgentLiveWhere,
   setRunStatus,
   setSessionStatus,
-  sessionLastAgentWorkSql,
+  sessionAgentWorkedSinceSql,
   sessionHeldOnAiWhere,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
@@ -205,8 +205,9 @@ const STALE_RUN_ERROR_MESSAGE =
  * reapable. Interval arithmetic in SQL (no bound Date param — postgres.js 3.4.8
  * crashes on Date binds on the pod image, same as automation-run-reaper).
  *
- * "Its agent worked" is the needs-you rule's Working clock,
- * `sessionLastAgentWorkSql` (@synap/database `needs-you-predicate.ts`): an
+ * "Its agent worked" is the needs-you rule's Working clock, asked as a yes/no
+ * bounded by the window (`sessionAgentWorkedSinceSql`, @synap/database
+ * `needs-you-predicate.ts`, never the clock's newest row of all time): an
  * agent post in its room (not another session's coordination post), a chat
  * turn, a proposal or an event an agent filed under it. The session reaper
  * and the runs feed's `lastActivityAt` read the same clock. A person's post
@@ -220,10 +221,10 @@ function sessionQuietFor(hours: number) {
     AND fs.status IN ('active', 'paused')
     AND (
       fs.updated_at > now() - (${hours}::int * interval '1 hour')
-      OR coalesce(
-        ${sessionLastAgentWorkSql("fs")} > now() - (${hours}::int * interval '1 hour'),
-        false
-      )
+      OR ${sessionAgentWorkedSinceSql(
+        "fs",
+        drizzleSql`now() - (${hours}::int * interval '1 hour')`
+      )}
     )
 )`;
 }

@@ -105,6 +105,8 @@ case "$*" in
   "compose ps -a -q postgres") echo pgcid ;;
   "compose ps -q --status running postgres") [ -n "${FAKE_TSDB:-}" ] && echo pgcid ;;
   "exec pgcid psql"*"where datallowconn and not datistemplate"*) printf '%s\n' postgres synap ;;
+  "exec pgcid psql -U synap -d synap "*"timescaledb_information.job_stats"*)
+    [ "${FAKE_TSDB_JOBS:-}" = unreadable ] && exit 2; [ -n "${FAKE_TSDB_JOBS:-}" ] && printf '%s\n' "$FAKE_TSDB_JOBS" ;;
   "exec pgcid psql -U synap -d synap "*"extname = 'timescaledb'"*) [ "$FAKE_TSDB" = unreadable ] && exit 2; echo 2.26.4 ;;
   "exec pgcid psql"*"from pg_config where name = 'PKGLIBDIR'"*) echo /usr/lib/postgresql/15/lib ;;
   "exec pgcid psql"*"current_setting('shared_buffers')"*) [ "${FAKE_PG_SB_MB:-}" = unreadable ] && exit 2; echo "${FAKE_PG_SB_MB:-2048}" ;;
@@ -282,6 +284,20 @@ FAKE_TSDB=current FAKE_TSDB_LIBS="2.25.0 2.26.4" doctor healthy --json; rc=$?
 FAKE_TSDB=unreadable FAKE_TSDB_LIBS="2.26.4" doctor healthy --json; rc=$?
 [ "$rc" != 0 ] && finding timescaledb "could not read" && ok "timescaledb: an unreadable extension version is a finding (never 'ok')" || bad "timescaledb unreadable (rc=$rc): $(jq -c '[.checks[] | select(.check == "timescaledb")]' "$TMP/out")"
 
+# ── 12b. TimescaleDB background jobs: a job whose last run failed is a FINDING
+# (the founder's pod: compression failed every run for three weeks, unseen);
+# none failing is ok; an unreadable job state is a finding too, never "ok".
+FAKE_TSDB=current FAKE_TSDB_LIBS="2.26.4" FAKE_TSDB_JOBS="1000|policy_compression|2026-11-20 15:23 UTC|cannot drop portal \"\" while it is being set up" doctor healthy --json; rc=$?
+[ "$rc" != 0 ] && finding timescaledb-jobs "job 1000 \\(policy_compression\\) failed its last run; last success: 2026-11-20 15:23 UTC; last error: cannot drop portal" \
+  && finding timescaledb-jobs "timescaledb-update.md" \
+  && ok "timescaledb-jobs: a failing background job is a finding naming the job, its last success, its error and the runbook" || bad "timescaledb-jobs failing (rc=$rc): $(jq -c '[.checks[] | select(.check == "timescaledb-jobs")]' "$TMP/out")"
+FAKE_TSDB=current FAKE_TSDB_LIBS="2.26.4" doctor healthy --json; rc=$?
+[ "$rc" = 0 ] && jq -e '[.checks[] | select(.check == "timescaledb-jobs" and .severity == "ok")] | length == 1' "$TMP/out" >/dev/null \
+  && ok "timescaledb-jobs: no failing job → ok" || bad "timescaledb-jobs none (rc=$rc): $(jq -c '[.checks[] | select(.check == "timescaledb-jobs")]' "$TMP/out")"
+FAKE_TSDB=current FAKE_TSDB_LIBS="2.26.4" FAKE_TSDB_JOBS=unreadable doctor healthy --json; rc=$?
+[ "$rc" != 0 ] && finding timescaledb-jobs "could not read" \
+  && ok "timescaledb-jobs: an unreadable job state is a finding (never 'ok')" || bad "timescaledb-jobs unreadable (rc=$rc): $(jq -c '[.checks[] | select(.check == "timescaledb-jobs")]' "$TMP/out")"
+
 # ── 13. Postgres sized for this pod (synap _pg_oversized): shared_buffers over
 # half of POSTGRES_TUNE_MEMORY is a finding naming `synap tune-postgres`; an
 # unreadable size is a finding too, never "ok".
@@ -310,15 +326,40 @@ chmod +x "$TMP/bin/systemctl"; export FAKE_SYSD="$TMP/sysd"
 units_line() { jq -r '[.checks[] | select(.check == "units" and .severity == "ok")][0].message // ""' "$TMP/out"; }
 echo disabled > "$TMP/sysd/unit-synap-update.timer"; rm -f "$DEPLOY/state/update-policy.json" "$DEPLOY/state/update-setting/updates.json"
 SYSD_RUN="$TMP/run-systemd" doctor healthy --json
-units_line | grep -q "automatic updates off (timer disabled)" && units_line | grep -q "nobody chose" \
+units_line | grep -q "automatic updates off (timer disabled)" && units_line | grep -q "the pod's update setting is not applied here yet" \
   && ! finding units "automatic updates are on" \
-  && ok "units: an untouched pod (no setting chosen), timer off: says nobody chose, no finding" || bad "units untouched: $(units_line) $(jq -c .findings "$TMP/out")"
+  && ok "units: no pod setting file, timer off: says the pod's setting is not applied here yet (never 'nobody chose'), no finding" || bad "units untouched: $(units_line) $(jq -c .findings "$TMP/out")"
 mkdir -p "$DEPLOY/state/update-setting"
+echo '{"version":1,"auto":true,"channel":"stable","explicit":false,"updatedAt":"2026-12-11T10:00:00Z"}' > "$DEPLOY/state/update-setting/updates.json"
+SYSD_RUN="$TMP/run-systemd" doctor healthy --json
+units_line | grep -q "the pod's owner never chose" && ! finding units "automatic updates are on" \
+  && ok "units: a pod file that says explicit:false: the owner never chose, no finding" || bad "units never chosen: $(units_line) $(jq -c .findings "$TMP/out")"
 echo '{"version":1,"auto":true,"channel":"fast","explicit":true,"updatedAt":"2026-12-11T10:00:00Z"}' > "$DEPLOY/state/update-setting/updates.json"
 SYSD_RUN="$TMP/run-systemd" doctor healthy --json; rc=$?
-[ "$rc" != 0 ] && finding units "automatic updates are on .*pod's update setting.* but synap-update.timer is disabled" \
-  && units_line | grep -q "channel fast (from: pod)" \
-  && ok "units: the owner chose auto on but the timer is off: a finding naming the pod setting; the line names the channel's source" || bad "units pod on/timer off: rc=$rc $(units_line) $(jq -c .findings "$TMP/out")"
+[ "$rc" != 0 ] && finding units "automatic updates are on .*pod's update setting.* but synap-update.timer is disabled: heal turns it on within 2 min \\(the pod's setting keeps deciding\\)" \
+  && ! finding units "enable-auto-update" && units_line | grep -q "channel fast (from: pod)" \
+  && ok "units: the owner chose auto on but the timer is off: a finding naming the pod setting and heal as the remedy; the line names the channel's source" || bad "units pod on/timer off: rc=$rc $(units_line) $(jq -c .findings "$TMP/out")"
+# The remedy follows why the timer is off, never --enable-auto-update (it
+# would write the operator's auto:true, a second truth that then decides).
+echo masked > "$TMP/sysd/unit-synap-update.timer"
+SYSD_RUN="$TMP/run-systemd" doctor healthy --json; rc=$?
+[ "$rc" != 0 ] && finding units "but synap-update.timer is masked: .*sudo systemctl unmask synap-update.timer .*the pod's setting keeps deciding" \
+  && ! finding units "enable-auto-update" \
+  && ok "units: owner chose on, timer masked: the remedy is unmask (heal then follows the pod), not --enable-auto-update" || bad "units masked: rc=$rc $(jq -c .findings "$TMP/out")"
+echo not-found > "$TMP/sysd/unit-synap-update.timer"; mv "$TMP/units/synap-update.timer" "$TMP/units-update-timer.bak"
+SYSD_RUN="$TMP/run-systemd" doctor healthy --json; rc=$?
+[ "$rc" != 0 ] && finding units "but synap-update.timer is not-installed: run: sudo synap units install — heal then turns it on .*the pod's setting keeps deciding" \
+  && ! finding units "enable-auto-update" \
+  && ok "units: owner chose on, timer not installed: the remedy is a plain units install, not --enable-auto-update" || bad "units not-installed: rc=$rc $(jq -c .findings "$TMP/out")"
+mv "$TMP/units-update-timer.bak" "$TMP/units/synap-update.timer"
+# The operator's auto:true never turns the timer on (heal), so a timer it
+# finds off is no finding: the line says so.
+echo disabled > "$TMP/sysd/unit-synap-update.timer"; echo '{"auto": true}' > "$DEPLOY/state/update-policy.json"
+SYSD_RUN="$TMP/run-systemd" doctor healthy --json
+units_line | grep -q "automatic updates off (timer disabled)" && units_line | grep -q "auto true from the operator's state/update-policy.json (the operator's file never turns the timer on, only off)" \
+  && ! finding units "automatic updates are on" \
+  && ok "units: the operator's auto:true with the timer off: no finding (heal never turns it on from that file), the line says so" || bad "units operator on/timer off: $(units_line) $(jq -c .findings "$TMP/out")"
+rm -f "$DEPLOY/state/update-policy.json"
 echo enabled > "$TMP/sysd/unit-synap-update.timer"
 SYSD_RUN="$TMP/run-systemd" doctor healthy --json
 units_line | grep -q "automatic updates on, channel fast (from: pod); auto true from the pod's update setting" && ! finding units "automatic updates are on" \

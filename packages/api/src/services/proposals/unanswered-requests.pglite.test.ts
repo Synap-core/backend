@@ -34,6 +34,8 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   roomLines: [] as Array<{ sessionId: string; content: string; key: string }>,
+  /** A row revised by someone between the sweep's read and its write. */
+  raceId: null as string | null,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -58,6 +60,25 @@ vi.mock("../../utils/store-entity-source-blob.js", () => ({
 vi.mock("../../notifications/mark-proposal-notifications-actioned.js", () => ({
   markProposalNotificationsActioned: vi.fn(),
 }));
+// The sweep's one call between its read and its write: a revision lands there.
+vi.mock("./proposal-waits.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./proposal-waits.js")>();
+  return {
+    ...actual,
+    resolveProposalWaits: async (
+      ...args: Parameters<typeof actual.resolveProposalWaits>
+    ) => {
+      if (h.raceId)
+        await h.client!.query(
+          `update proposals set updated_at = updated_at + interval '1 second',
+             revision_history = '[{"at":"2026-12-07T11:00:00.000Z"}]'::jsonb
+           where id = $1`,
+          [h.raceId]
+        );
+      return actual.resolveProposalWaits(...args);
+    },
+  };
+});
 vi.mock("../playbooks/stage-child.js", () => ({
   roomLine: vi.fn(
     async (session: { id: string }, content: string, key: string) => {
@@ -71,6 +92,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import {
   expireLapsedProposals,
+  UNANSWERED_PAGE,
   unansweredRoomLine,
 } from "./expire-lapsed-proposals.js";
 
@@ -105,6 +127,8 @@ const AGENT = randomUUID();
 const SESSION = randomUUID();
 const CHANNEL = randomUUID();
 const FORM_ACTOR = randomUUID();
+/** A job whose run is paused, waiting on the person. */
+const PARKED_SESSION = randomUUID();
 
 async function request(opts: {
   filedDaysAgo: number;
@@ -175,6 +199,14 @@ beforeAll(async () => {
   await q(
     `insert into focus_sessions (id, user_id, goal, status, channel_id) values ($1, $2, 'Draft the follow-ups', 'active', $3)`,
     [SESSION, OWNER, CHANNEL]
+  );
+  await q(
+    `insert into focus_sessions (id, user_id, goal, status, channel_id) values ($1, $2, 'Wait for the answer', 'active', $3)`,
+    [PARKED_SESSION, OWNER, randomUUID()]
+  );
+  await q(
+    `insert into playbook_runs (id, session_id, status) values ($1, $2, 'waiting_on_you')`,
+    [randomUUID(), PARKED_SESSION]
   );
 }, 120_000);
 
@@ -249,5 +281,41 @@ describe("unanswered requests end after 14 days (plan W5)", () => {
     expect(unansweredRoomLine(1)).toBe(
       "1 request filed here ended: nobody decided it in 14 days. File again if you still need it."
     );
+  });
+
+  it("never ends a request a job waits on, nor one revised between the read and the write (founder default, 14 Dec 2026)", async () => {
+    const plain = await request({ filedDaysAgo: 21 });
+    const waited = await request({
+      filedDaysAgo: 21,
+      sessionId: PARKED_SESSION,
+    });
+    const raced = await request({ filedDaysAgo: 21 });
+    h.raceId = raced;
+    try {
+      await expireLapsedProposals(NOW);
+    } finally {
+      h.raceId = null;
+    }
+    expect((await rowOf(plain)).status).toBe("expired");
+    expect((await rowOf(waited)).status).toBe("pending");
+    expect((await rowOf(raced)).status).toBe("pending");
+  });
+
+  it("reads in pages: every ended request past one page still ends", async () => {
+    await q(
+      `insert into proposals (id, status, proposal_type, target_type, target_id, data,
+         created_by, agent_user_id, subject_user_id, session_id, revision_history, created_at)
+       select gen_random_uuid(), 'pending', 'update', 'entity', 'target-1', '{}'::jsonb,
+         $1, $1, $2, null, '[]'::jsonb, $3
+       from generate_series(1, $4::int)`,
+      [AGENT, OWNER, daysAgo(30), UNANSWERED_PAGE + 1]
+    );
+    await expireLapsedProposals(NOW);
+    const left = await q<{ n: number }>(
+      `select count(*)::int as n from proposals
+       where status = 'pending' and created_at = $1`,
+      [daysAgo(30)]
+    );
+    expect(left.rows[0]!.n).toBe(0);
   });
 });

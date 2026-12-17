@@ -68,6 +68,7 @@ describe("agent wake refusal words", () => {
     ["no_computer", "No computer"],
     ["no_waker", "Nothing can start it yet"],
     ["computer_offline", "Computer offline"],
+    ["cli_outdated", "Synap out of date"],
     ["wakes_off", "Starting agents is off"],
   ])("%s → %s", (why, words) => {
     expect(resolveAgentWakeRefusalLabel(why)).toBe(words);
@@ -92,6 +93,7 @@ describe("agent wake refusal fixes", () => {
     ["no_computer", /Move it onto the computer/],
     ["no_waker", /Set that computer up to start its agents/],
     ["computer_offline", /Turn it on/],
+    ["cli_outdated", /Update Synap on that computer/],
     ["paused", /Resume it/],
   ])("%s says what to do", (why, words) => {
     expect(resolveAgentWakeRefusalFix(why)).toMatch(words);

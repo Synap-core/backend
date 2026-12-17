@@ -12,7 +12,8 @@
  *   How your AIs act   the pod's two defaults for every agent and the
  *                      floors that always ask (`pod-defaults.tsx`; pod
  *                      admins switch them, everyone reads them)
- *   Hand-offs          the agents the person always lets take hand-offs:
+ *   Hand-offs          (admin console only) the agents the person always
+ *                      lets take hand-offs:
  *                      one `governance_rules` row each, created and revoked
  *                      through `governanceRules`' own doors (`create` is the
  *                      human credential door — an agent can never set it).
@@ -59,6 +60,9 @@ import { en, fr } from "./copy";
 import { RequestRules } from "./request-rules";
 import { useCreateGovernanceRule } from "../../../../_lib/presence/use-sensitive-actions";
 import { PodDefaults } from "./pod-defaults";
+import { PodModeCard } from "./pod-mode";
+import { AppearanceSetting } from "./appearance";
+import { useConsoleRole } from "../../../components/side-nav-role";
 
 const CATALOGS = { en, fr };
 
@@ -73,11 +77,15 @@ const GROUP_BY_HINT = {
 export function ReviewSettings() {
   const t = useT(CATALOGS);
   const prefs = useReviewPreferences();
+  // Hand-off rules are a power-user choice: only whoever is shown the admin
+  // console sets them (founder, 15 Dec 2026, managed pods U5).
+  const isAdmin = useConsoleRole() === "admin";
   return (
     <PageShell>
       <PageHeader title={t("title")} description={t("description")} />
       <div className="flex flex-col gap-4">
         <LanguageSetting />
+        <AppearanceSetting />
 
         <SectionCard
           title={t("groupBy.title")}
@@ -132,8 +140,9 @@ export function ReviewSettings() {
           </ul>
         </SectionCard>
 
+        <PodModeCard />
         <PodDefaults />
-        <HandOffRules />
+        {isAdmin && <HandOffRules />}
         <RequestRules />
       </div>
     </PageShell>

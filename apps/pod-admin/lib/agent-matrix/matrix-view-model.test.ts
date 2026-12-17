@@ -162,7 +162,7 @@ describe("marks", () => {
     ).toEqual({
       glyph: "✓",
       tone: "success",
-      label: "Acts",
+      label: "Goes ahead",
       splitWords: null,
     });
     expect(
@@ -176,14 +176,14 @@ describe("marks", () => {
     expect(deals.mark).toBe("mixed");
     const view = markView(deals);
     expect(view.glyph).toBe("◐");
-    expect(view.splitWords).toBe("3 acts, 1 asks first");
+    expect(view.splitWords).toBe("3 goes ahead, 1 asks first");
   });
 
   it("a floors cell says it is locked to a screen reader", () => {
     const label = cellAriaLabel("cc-1", FLOORS, ALLOWED.cells["floors"]!);
     expect(label).toBe("cc-1, Floors: Asks first, locked platform limit");
     expect(cellAriaLabel("cc-1", DEALS, ALLOWED.cells["process:pb"]!)).toBe(
-      "cc-1, Work a deal (Sales): Acts"
+      "cc-1, Work a deal (Sales): Goes ahead"
     );
   });
 });

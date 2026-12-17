@@ -82,6 +82,7 @@ import {
   useProcessStepPanel,
   useStepSelection,
 } from "../step-panel/step-panel";
+import { mayEditProcess } from "../step-panel/step-panel-model";
 import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
@@ -133,7 +134,16 @@ export function ProcessObject({
     id,
     query.data,
     stepPanel ? steps.selection : null,
-    steps.close
+    steps.close,
+    // "Edit step" only for a reader the door would let write (a writing role
+    // in the process's space, read from the reader's own spaces).
+    mayEditProcess(
+      workspaceId,
+      (
+        mySpaces.data?.find((s) => s.id === workspaceId) as
+          { role?: string } | undefined
+      )?.role
+    )
   );
   const shown = stepPanel ? stepPanelFrame(frame, steps.door, panel) : frame;
 

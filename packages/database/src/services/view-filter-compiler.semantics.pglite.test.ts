@@ -316,3 +316,54 @@ describe('ViewFilterCompiler semantics — is_empty / is_not_empty treat "" and 
     }
   );
 });
+
+// `starts_with` (an import's folder list, decision 99b638b1): a LITERAL
+// prefix. `_` and `%` in a folder name are not wildcards, the case is kept,
+// and a row with no value never matches.
+describe("ViewFilterCompiler semantics — starts_with is a literal prefix", () => {
+  let folders: PGlite;
+  beforeAll(async () => {
+    folders = new PGlite();
+    await folders.exec(`
+      CREATE TABLE entities (id text PRIMARY KEY, title text, properties jsonb);
+      INSERT INTO entities VALUES
+        ('root', 'Z_Ressources', '{"folder":"Z_Ressources"}'),
+        ('sub', 'Z_Ressources sub', '{"folder":"Z_Ressources/Books"}'),
+        ('wild', 'ZxRessources', '{"folder":"ZxRessources/Books"}'),
+        ('pct', '100% Done', '{"folder":"100% Done/x"}'),
+        ('pct2', '100 Done', '{"folder":"1000 Done/x"}'),
+        ('lower', 'z_ressources', '{"folder":"z_ressources"}'),
+        ('none', 'no folder', '{}');
+    `);
+  });
+  afterAll(async () => {
+    await folders?.close();
+  });
+
+  async function ids(field: string, value: string): Promise<string[]> {
+    const compiled = await new ViewFilterCompiler({} as never).compileFilter({
+      field,
+      operator: "starts_with",
+      value,
+    });
+    if (!compiled) throw new Error("compileFilter returned null");
+    const query = dialect.sqlToQuery(
+      sql`select "id" from "entities" where ${compiled.sql} order by "id"`
+    );
+    const res = await folders.query<{ id: string }>(query.sql, query.params);
+    return res.rows.map((r) => r.id);
+  }
+
+  it("on a property (JSONB path): `_` and `%` match only themselves", async () => {
+    expect(await ids("properties.folder", "Z_Ressources")).toEqual([
+      "root",
+      "sub",
+    ]);
+    expect(await ids("properties.folder", "100% Done")).toEqual(["pct"]);
+    expect(await ids("properties.folder", "Z_Ressources/")).toEqual(["sub"]);
+  });
+
+  it("on a core text column", async () => {
+    expect(await ids("title", "Z_Ressources")).toEqual(["root", "sub"]);
+  });
+});

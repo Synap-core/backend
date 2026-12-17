@@ -418,8 +418,11 @@ export function proposalFateLine(
     }
     case "dies_with_session":
       return FATE_COPY.endsWithSession;
-    case "until_decided":
-      return FATE_COPY.untilDecided;
+    case "until_decided": {
+      // An ageing request is never "until you decide": it ends on a date.
+      const ends = fate.endsAt ? shortDate(fate.endsAt) : null;
+      return ends ? FATE_COPY.endsOn(ends) : FATE_COPY.untilDecided;
+    }
     case "review_later": {
       const since = shortDate(fate.since);
       return since ? FATE_COPY.reviewLaterSince(since) : FATE_COPY.reviewLater;
@@ -443,16 +446,20 @@ export function proposalFateConsequence(
     proposalClass?: string | null;
     /** The display row's type: a message to send outside, or a gate. */
     proposalType?: string | null;
+    /** Something waits on it: it never ends unanswered. */
+    waits?: boolean | null;
     now?: number;
   } = {}
 ): string {
   if (fate.kind === "review_later") return FATE_COPY.reviewLaterIfIgnored;
   if (
     fate.kind === "until_decided" &&
-    agesOutUnanswered({
-      proposalClass: opts.proposalClass,
-      proposalType: opts.proposalType,
-    })
+    (fate.endsAt != null ||
+      agesOutUnanswered({
+        proposalClass: opts.proposalClass,
+        proposalType: opts.proposalType,
+        waits: opts.waits,
+      }))
   ) {
     return isOutboundSendProposal(opts.proposalType)
       ? FATE_COPY.endsIfIgnored

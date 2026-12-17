@@ -88,6 +88,7 @@ import {
   renderPlaybookMethod,
 } from "../playbook-method.js";
 import { paramOwedSlots } from "../../focus-sessions/param-slots.js";
+import { fileAskList } from "../../focus-sessions/file-ask-list.js";
 import { normalizeExpectedLabel } from "../../focus-sessions/expected-label.js";
 import { updateExpectedOutputsLocked } from "../../focus-sessions/delegate-output.js";
 import { notifySessionNeedsYou } from "../../focus-sessions/notify-needs-you.js";
@@ -225,14 +226,18 @@ async function oweChooseAgentSlot(p: {
     );
     if (owed) return null;
     before = current;
-    after = [
-      ...current.filter(
-        (o) =>
-          normalizeExpectedLabel(o?.label) !==
-          normalizeExpectedLabel(CHOOSE_AGENT_SLOT_LABEL)
-      ),
-      chooseSlot,
-    ];
+    after = fileAskList(
+      current,
+      [
+        ...current.filter(
+          (o) =>
+            normalizeExpectedLabel(o?.label) !==
+            normalizeExpectedLabel(CHOOSE_AGENT_SLOT_LABEL)
+        ),
+        chooseSlot,
+      ],
+      { door: "external_agent_param" }
+    );
     return after;
   });
   if (after.length > 0) {

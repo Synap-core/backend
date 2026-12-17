@@ -114,7 +114,7 @@ describe("useRenderersAttention", () => {
         key: "renderers.held",
         tab: "renderers",
         tone: "stale",
-        text: en["attention.held"].replace("{version}", "h-222222222222"),
+        text: en["attention.held"],
         mark: en["attention.held.mark"],
       },
     ]);

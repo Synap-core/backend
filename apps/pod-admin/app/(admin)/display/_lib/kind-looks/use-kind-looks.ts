@@ -11,15 +11,17 @@
  *   • `widgetDefinitions.listMeta` — the cells' names (and the parts they
  *     are made for, which the change picker reads).
  *
- * Filters, all from the address: the search (the frame's box), `?space=`
- * (the kind's own space, or pod-wide) and `?chosen=` (who chose its look).
+ * Filters, all from the address: the search (the frame's box), where the
+ * kind lives (the scope Display was opened in and the Space chip,
+ * `useDisplayWhere`) and `?chosen=` (who chose its look).
  * Shaping in `kind-looks-model.ts`. The rows themselves, with no filter
  * (`useKindLookRows`), are also what the Display sidebar counts.
  */
 import { useMemo } from "react";
 import { trpc } from "../../../../../lib/trpc";
-import { spaceMatches } from "../console/console-filters";
+import { whereMatches, whereState } from "../console/display-where";
 import { useConsoleQuery } from "../console/use-console-query";
+import { useDisplayWhere } from "../console/use-display-where";
 import { useDisplaySearch } from "../display-shell";
 import { kindLooksT } from "./copy";
 import {
@@ -104,7 +106,8 @@ export function useKindLookRows({
 
 export function useKindLooks({ enabled = true }: { enabled?: boolean } = {}) {
   const search = useDisplaySearch();
-  const { space, param } = useConsoleQuery();
+  const { param } = useConsoleQuery();
+  const { where, retry: retryWhere } = useDisplayWhere();
   const chosenBy = chosenOf(param(CHOSEN_PARAM));
   const { rows, profiles, cells, anyPageFailed, retryPages } = useKindLookRows({
     enabled,
@@ -117,10 +120,10 @@ export function useKindLooks({ enabled = true }: { enabled?: boolean } = {}) {
           (!needle ||
             r.name.toLowerCase().includes(needle) ||
             r.slug.includes(needle)) &&
-          spaceMatches(r.workspaceId, space) &&
+          whereMatches(where, r.workspaceId) &&
           (chosenBy === null || r.chosenBy === chosenBy)
       ),
-    [rows, needle, space, chosenBy]
+    [rows, needle, where, chosenBy]
   );
   // The items (a chosen look, or one that could not be read) and the kinds
   // Synap's default draws, folded into one line (founder, 7 Dec 2026).
@@ -131,6 +134,9 @@ export function useKindLooks({ enabled = true }: { enabled?: boolean } = {}) {
   return {
     rows,
     shown,
+    /** A project's spaces still read (`loading`) or not read (`failed`). */
+    whereState: whereState(where),
+    retryWhere,
     listed: split.listed,
     defaults: split.defaults,
     pending: split.pending,

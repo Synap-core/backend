@@ -36,6 +36,7 @@ import { navHref } from "../../../../lib/console-nav";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { ReceiverShell } from "../../../_lib/receiver-shell";
 import { StatusPill } from "../../../(admin)/components/status-pill";
+import { AccessLevelMark } from "../../../_lib/access/level-mark";
 import { useAllowAccessRequest } from "../../../_lib/presence/use-sensitive-actions";
 import {
   typedDetail,
@@ -56,6 +57,8 @@ import { useHolderAccess } from "../../../_lib/access/access-summary";
 import { AccessRequestVerbs } from "../../../_lib/access/request-verbs";
 import type { AccessReadingLike } from "../../../_lib/access/access-view";
 import {
+  allowAnswerOf,
+  allowPendingProposalId,
   requestView,
   type AccessRequestLike,
   type DoorSentence,
@@ -135,9 +138,11 @@ export function AccessRequestReview({
     title: string;
     detail?: string;
   } | null>(null);
-  // Allow answered `proposed`: nothing has changed yet.
+  // Allow answered `proposed`: nothing has changed yet, or (keyChanged) the
+  // key has it and its agent's limit waits.
   const [proposed, setProposed] = useState<{
     proposalId: string | null;
+    keyChanged: boolean;
   } | null>(null);
   const [editing, setEditing] = useState(false);
   // "Show all N": the rest of the change, opened in place.
@@ -179,11 +184,14 @@ export function AccessRequestReview({
       ...(args.raiseComputer ? { raiseComputer: true } : {}),
     });
     if (out.status === "proposed")
-      setProposed({ proposalId: out.change?.proposalId ?? null });
+      setProposed({
+        proposalId: allowPendingProposalId(out),
+        keyChanged: allowAnswerOf(out) === "partly",
+      });
     refresh();
     return {
       status: out.status === "proposed" ? "proposed" : "applied",
-      proposalId: out.change?.proposalId ?? null,
+      proposalId: allowPendingProposalId(out),
       rewiden: out.change?.rewiden ?? null,
     };
   }
@@ -315,29 +323,22 @@ export function AccessRequestReview({
             {(allLines ? view.lines : view.lines.slice(0, view.shown)).map(
               (line) => (
                 <li
-                  key={line.permission}
+                  key={line.key}
                   data-level={line.level}
                   className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px]"
                 >
                   <span aria-hidden className="text-foreground/55">
                     +
                   </span>
-                  <span
-                    className={`inline-flex min-w-24 items-center gap-1 ${
-                      line.mark.tone === "danger"
-                        ? "text-danger"
-                        : "text-foreground/85"
-                    }`}
-                  >
-                    <span aria-hidden>{line.mark.glyph}</span>
-                    {line.levelWord}
+                  <span className="inline-flex min-w-24 items-center">
+                    <AccessLevelMark level={line.level} locale={locale} />
                   </span>
                   <span className="font-medium text-foreground">
                     {line.noun}
                   </span>
-                  <code className="text-[11px] text-foreground/55">
-                    {line.permission}
-                  </code>
+                  {line.detail ? (
+                    <span className="text-foreground/60">{line.detail}</span>
+                  ) : null}
                 </li>
               )
             )}
@@ -404,7 +405,9 @@ export function AccessRequestReview({
                 className="flex flex-wrap items-center gap-x-3 gap-y-2"
               >
                 <p className="text-[12.5px] text-foreground">
-                  {t("access.request.proposed")}
+                  {proposed.keyChanged && data
+                    ? t("access.request.partly", { key: data.key.name })
+                    : t("access.request.proposed")}
                 </p>
                 {proposed.proposalId ? (
                   <Button

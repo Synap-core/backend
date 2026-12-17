@@ -23,6 +23,7 @@
  * hold re-check (their own tables).
  */
 
+import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import {
   describe,
   it,
@@ -66,8 +67,14 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
+  // The session facts are OWED and delivered by the outbox (durable-events
+  // E2, FULL): captured at the real door, in the shape their fan-out has.
+  const { captureOwedFacts } = await import("../../../__tests__/owed-facts.js");
   return {
     ...actual,
+    ...captureOwedFacts(actual, (f) => {
+      h.emitted.push(f);
+    }),
     emitSideEffects: async (p: Record<string, unknown>) => {
       h.emitted.push(p);
     },
@@ -193,6 +200,8 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // A question's slot write binds its Wait (A6): `waits` and `events`.
+  await h.client!.exec(pgliteWaitsDdl());
 }, 120_000);
 afterAll(async () => h.client?.close());
 beforeEach(() => {

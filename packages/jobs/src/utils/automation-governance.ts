@@ -294,6 +294,8 @@ export async function checkAutomationWriteOrPropose(
         subjectType,
         action,
         subjectProfileSlug,
+        // The done/lost and person-only floors, should the force be lifted.
+        lifecycleMove: opts.lifecycleMove,
         // Never auto-execute a write an agent produced into a human-owned
         // automation — the founder's non-negotiable. forcePropose keeps the
         // producer's own deny-floors intact (a floor still denies) while making
@@ -303,6 +305,11 @@ export async function checkAutomationWriteOrPropose(
         // by this AI's change (`AGENT_SET_OFF_AUTOMATION`, a floor), never the
         // scope/identity fallback "Changes its kind" (finding 1ea9774b).
         setOffAutomation: true,
+        // …except a write that stays inside the pod on an optimistic pod
+        // (founder, 17 Dec 2026: only a reaction that reaches OUTSIDE is
+        // gated): the resolver lifts the force there (`setOffFollowsPod`),
+        // and the producer's own ladder decides.
+        setOffFollowsPod: true,
         preferAgentMetadataAutoApproveFor: false,
       });
 
@@ -340,7 +347,23 @@ export async function checkAutomationWriteOrPropose(
           nodeId,
         });
       }
-      // `producerGov.decision === "execute"` is impossible under forcePropose;
+      if (producerGov.decision === "execute") {
+        // Reachable only with the force lifted (an internal write on an
+        // optimistic pod, `setOffFollowsPod`):
+        // the producer's ladder applied it, so its receipt is the producer's,
+        // with Undo like any write that agent made directly.
+        await recordAutomationAutoApproveReceipt({
+          agentUserId: producerAgentUserId as string,
+          workspaceId,
+          subjectType,
+          action,
+          automationRunId,
+          correlationId,
+          sessionId,
+          stepRunId,
+          nodeId,
+        });
+      }
       // `"not-agent"` means the producer is not an agent → fall through to grant.
     }
 
@@ -648,7 +671,9 @@ export async function guardProducerEffect(opts: {
 
   // Human principal + agent producer in the chain → govern against the PRODUCER
   // with forcePropose. A floor still denies; everything else becomes a block
-  // (the callers fail closed).
+  // (the callers fail closed). The optimistic pod does NOT lift this force:
+  // these steps are named by a verb id (`entity_facet.attach`, a capability's
+  // own name), not a typed gate door, so no reach can be read for them.
   const producerGov = await resolveAgentGovernanceDecision({
     db,
     agentUserId: producerAgentUserId as string,
@@ -670,6 +695,62 @@ export async function guardProducerEffect(opts: {
   // `not-agent` (producer is not an agent) or the `execute` case that
   // forcePropose makes unreachable → nothing to govern against; proceed.
   return { proceed: true };
+}
+
+/**
+ * OUTWARD STEPS OF AN AGENT'S AUTOMATION (H2 of the Simple/Careful research).
+ *
+ * `guardProducerEffect` covers a PERSON's automation set off by an agent. It
+ * says nothing about a run judged under its AGENT's rules
+ * (`resolveAutomationPrincipal`: an agent's automation the owner never
+ * approved in this exact definition, edited since, asked for by an agent, or
+ * fired by its own agent's event). Such a run executes as its owner (the
+ * webhook resolves the owner's vault references, the channel post is under the
+ * owner's name), so before this guard its outward steps sent with no rung of
+ * the agent's ladder consulted at all: the entity writes of the same run were
+ * judged, the webhook beside them was not.
+ *
+ * Governed here as outward, the way a capability run is: the keys are on the
+ * engine's outward floor (`NAMED_RULE_ONLY_EVENT_KEYS`), so only a rule that
+ * NAMES the send (`webhook.send`, `channel_message.send` for this agent)
+ * lets it go without a person; a broad "Everything, always" never does. A
+ * `propose` or `deny` blocks the step and the caller fails closed, exactly as
+ * a capability step of the same run does on a propose verdict (automations
+ * have no interactive review surface).
+ *
+ * `governedAgentUserId` null (a person's own automation, or an agent's one the
+ * owner approved in this exact definition) → `{ proceed }`, unchanged.
+ */
+export async function guardAgentOutwardEffect(opts: {
+  /** The run's governed agent: `RunChainContext.actorAgentUserId`. */
+  governedAgentUserId?: string | null;
+  workspaceId: string;
+  /** An outward key only: each is on the engine's outward floor. */
+  subjectType: "webhook" | "channel_message";
+  action: "send";
+}): Promise<ProducerEffectGuardResult> {
+  const { governedAgentUserId, workspaceId, subjectType, action } = opts;
+  if (!governedAgentUserId) return { proceed: true };
+  const gov = await resolveAgentGovernanceDecision({
+    db,
+    agentUserId: governedAgentUserId,
+    workspaceId,
+    subjectType,
+    action,
+    preferAgentMetadataAutoApproveFor: false,
+  });
+  if (gov.decision === "execute") return { proceed: true };
+  if (gov.decision === "deny") {
+    return { block: true, kind: "deny", reason: gov.reason };
+  }
+  // `propose`, or a governed id that no longer resolves as an agent: fail
+  // closed. The principal resolver named this agent; an unreadable one is not
+  // "the owner".
+  return {
+    block: true,
+    kind: "review",
+    reason: gov.decision === "propose" ? gov.reason : undefined,
+  };
 }
 
 /**

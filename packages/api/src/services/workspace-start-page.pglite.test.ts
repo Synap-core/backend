@@ -838,3 +838,168 @@ describe("a Home write is authorized on the scope it changes, not the caller's o
     expect(await homeOf("workspace", W_VIEW)).toEqual([{ to_id: V_VIEW }]);
   });
 });
+
+describe("a document is a Home too: a space's through setPrimarySurface, a project's through setProjectHome", () => {
+  const PAGE = randomUUID(); // an HTML page in W, Alice's
+  const NOTES = randomUUID(); // a markdown document in W
+  const FOREIGN = randomUUID(); // Bob's page in a space Alice is not in
+  const spaceDocHomes = async () =>
+    (
+      await q<{ to_type: string; to_id: string }>(
+        `select to_type, to_id from links where from_type='workspace' and from_id=$1 and link_type='attaches' and metadata->>'slot'='detail'`,
+        [W]
+      )
+    ).rows;
+  const projectHomes = async () =>
+    (
+      await q<{ to_type: string; to_id: string }>(
+        `select to_type, to_id from links where from_type='project' and from_id=$1 and link_type='attaches' and metadata->>'slot'='detail'`,
+        [P]
+      )
+    ).rows;
+  const actor = {
+    userId: ALICE,
+    agentUserId: null,
+    sessionId: null,
+    door: "test",
+  };
+
+  beforeAll(async () => {
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type) values ($1,$2,$3,'Welcome','html'), ($4,$2,$3,'Notes','markdown'), ($5,$6,$7,'Bob page','html')`,
+      [PAGE, ALICE, W, NOTES, FOREIGN, BOB, W_OTHER]
+    );
+  });
+
+  it("setPrimarySurface with a document attaches it as the space's Home, and the one read says a document", async () => {
+    const res = await workspacesRouter
+      .createCaller(ctx(ALICE))
+      .setPrimarySurface({
+        workspaceId: W,
+        primarySurface: {
+          kind: "document",
+          documentId: PAGE,
+          title: "Welcome",
+        },
+      });
+    expect(res).toMatchObject({ status: "updated" });
+    expect(await spaceDocHomes()).toEqual([
+      { to_type: "document", to_id: PAGE },
+    ]);
+    const { resolution } = await drawn(home, "workspace", W);
+    expect(resolution).toMatchObject({
+      kind: "surface",
+      surface: { type: "document", id: PAGE },
+      via: "attached-surface",
+    });
+    expect(await homeBindings()).toBe(0);
+  });
+
+  it("a second document REPLACES the first: one Home", async () => {
+    await workspacesRouter.createCaller(ctx(ALICE)).setPrimarySurface({
+      workspaceId: W,
+      primarySurface: { kind: "document", documentId: NOTES },
+    });
+    expect(await spaceDocHomes()).toEqual([
+      { to_type: "document", to_id: NOTES },
+    ]);
+  });
+
+  it("a document Alice cannot read, one that is not there, and a malformed id get the SAME refusal and write nothing", async () => {
+    const before = await spaceDocHomes();
+    const messages: string[] = [];
+    for (const documentId of [FOREIGN, randomUUID(), "not-a-uuid"]) {
+      const run = workspacesRouter.createCaller(ctx(ALICE)).setPrimarySurface({
+        workspaceId: W,
+        primarySurface: { kind: "document", documentId },
+      });
+      await expect(run).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await run.catch((e: Error) =>
+        messages.push(e.message.replace(documentId, "<id>"))
+      );
+    }
+    expect(new Set(messages).size).toBe(1);
+    expect(await spaceDocHomes()).toEqual(before);
+  });
+
+  it("a template cannot declare a document (its id means nothing on another pod); a runtime start page can", async () => {
+    const {
+      workspacePrimarySurfaceSchema,
+      workspaceRuntimePrimarySurfaceSchema,
+    } = await import("../schemas/workspace-primary-surface.js");
+    const doc = { kind: "document", documentId: PAGE };
+    expect(workspacePrimarySurfaceSchema.safeParse(doc).success).toBe(false);
+    expect(workspaceRuntimePrimarySurfaceSchema.safeParse(doc).success).toBe(
+      true
+    );
+  });
+
+  it("a template EXPORT drops a document Home with its stated reason (no start-page form)", async () => {
+    const { startPageDefinitionOfHome } =
+      await import("./workspace-start-page.js");
+    expect(
+      startPageDefinitionOfHome(
+        { body: "document", id: PAGE, type: "document" } as never,
+        {},
+        {}
+      )
+    ).toBeUndefined();
+  });
+
+  it("setProjectHome attaches a document as the project's Home in its detail slot, replacing what it had", async () => {
+    const { setProjectHome } = await import("./surfaces/project-home.js");
+    const res = await setProjectHome(actor, {
+      projectId: P,
+      choice: { kind: "document", documentId: PAGE, title: "Welcome" },
+    });
+    expect(res).toMatchObject({ status: "attached" });
+    expect(await projectHomes()).toEqual([
+      { to_type: "document", to_id: PAGE },
+    ]);
+    const second = await setProjectHome(actor, {
+      projectId: P,
+      choice: { kind: "view", viewId: BOARD },
+    });
+    expect(second).toMatchObject({ status: "attached" });
+    expect(await projectHomes()).toEqual([{ to_type: "view", to_id: BOARD }]);
+  });
+
+  it("setProjectHome refuses a document the caller cannot read, and keeps the Home it has", async () => {
+    const { setProjectHome } = await import("./surfaces/project-home.js");
+    const res = await setProjectHome(actor, {
+      projectId: P,
+      choice: { kind: "document", documentId: FOREIGN },
+    });
+    expect(res).toMatchObject({ status: "refused" });
+    expect(await projectHomes()).toEqual([{ to_type: "view", to_id: BOARD }]);
+  });
+
+  it("setProjectHome judges the calling key: a key bound to another space attaches and clears nothing", async () => {
+    const { setProjectHome } = await import("./surfaces/project-home.js");
+    const before = await projectHomes();
+    const attach = await setProjectHome(actor, {
+      projectId: P,
+      keyWorkspaceId: W_OTHER,
+      choice: { kind: "document", documentId: PAGE },
+    });
+    expect(attach).toMatchObject({ status: "refused" });
+    const clear = await setProjectHome(actor, {
+      projectId: P,
+      keyWorkspaceId: W_OTHER,
+      choice: null,
+    });
+    expect(clear).toMatchObject({ status: "refused" });
+    expect(await projectHomes()).toEqual(before);
+  });
+
+  it("setProjectHome with none takes the Home off, and says absent when there is none", async () => {
+    const { setProjectHome } = await import("./surfaces/project-home.js");
+    expect(
+      await setProjectHome(actor, { projectId: P, choice: null })
+    ).toMatchObject({ status: "cleared" });
+    expect(await projectHomes()).toEqual([]);
+    expect(
+      await setProjectHome(actor, { projectId: P, choice: null })
+    ).toMatchObject({ status: "absent" });
+  });
+});

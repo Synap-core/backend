@@ -81,6 +81,7 @@ const PLAYBOOK: LessonsScanPlaybook = {
   id: PLAYBOOK_ID,
   name: "Verified Wave",
   workspaceId: "ws1",
+  version: 4,
   stages: STAGES,
   metadata: {},
   userId: USER_ID,
@@ -288,6 +289,9 @@ describe("one proposal per playbook", () => {
       "ship",
     ]);
     expect(filed[0].data.data.id).toBe(PLAYBOOK_ID);
+    // The version it was built from rides the proposal: the approval replays
+    // it as the update's compare-and-set (report 64ffd4e5).
+    expect(filed[0].data.data.expectedVersion).toBe(PLAYBOOK.version);
     expect(filed[0].data.rationale).toContain("Verified Wave");
     expect(filed[0].data.sourceSessionIds).toEqual(["s1", "s2", "s3"]);
   });
@@ -365,6 +369,7 @@ describe("what worked: the tools and skills of the successful runs", () => {
     };
     expect(data.data).toEqual({
       id: PLAYBOOK_ID,
+      expectedVersion: PLAYBOOK.version,
       metadata: { whatWorked: worked },
     });
     expect(data.evidence.whatWorked).toEqual({ before: null, after: worked });
@@ -623,6 +628,7 @@ describe("IS call budget", () => {
         id,
         name: `Playbook ${i}`,
         workspaceId: "ws1",
+        version: 1,
         stages: [
           {
             key: "ship",

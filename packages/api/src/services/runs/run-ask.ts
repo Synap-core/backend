@@ -22,7 +22,7 @@ import { createLogger } from "@synap-core/core";
 import { postChannelMessage } from "../messaging/post-message.js";
 import { normalizeExpectedLabel } from "../focus-sessions/expected-label.js";
 import { updateExpectedOutputsLocked } from "../focus-sessions/delegate-output.js";
-import { blockExpectedOutput } from "../focus-sessions/block-output.js";
+import { fileAsk } from "../focus-sessions/file-ask.js";
 
 const logger = createLogger({ module: "run-ask" });
 
@@ -84,7 +84,7 @@ export async function raiseRunAsk(p: RunAskInput): Promise<boolean> {
         "run-ask: the question did not file on the slot; handing it over directly"
       );
     }
-    const blocked = await blockExpectedOutput({
+    const blocked = await fileAsk({
       sessionId: p.session.id,
       userId: p.session.userId,
       expectedLabel: p.slot.label,

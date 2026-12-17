@@ -13,6 +13,12 @@
  *     door to its review.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { setPodAddress } from "../../../../lib/pod-address";
+
+// The console knows its pod before any child mounts (`app/providers.tsx`); in the
+// browser from the store, in a node test from the environment.
+setPodAddress("https://pod.example.test");
+process.env.POD_PUBLIC_URL = "https://pod.example.test";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ASK_COPY, askFingerprint, type Ask } from "@synap-core/types/ask";
@@ -235,7 +241,6 @@ vi.mock("../../../../lib/trpc", () => {
     }),
   });
   return {
-    POD_URL: "https://pod.example.test",
     trpc: {
       useUtils: () => ({}),
       signals: {
@@ -302,7 +307,10 @@ vi.mock("../../../../lib/trpc", () => {
         list: {
           useQuery: (input: { sessionId?: string; proposalIds?: string[] }) => {
             calls.push(["proposals.list", input]);
-            const all = seen.proposals as Array<{ id: string }>;
+            const all = seen.proposals as Array<{
+              id: string;
+              sessionId?: string;
+            }>;
             const failed = seen.failed.proposals;
             return {
               data:
@@ -310,7 +318,11 @@ vi.mock("../../../../lib/trpc", () => {
                   ? undefined
                   : {
                       items: input.sessionId
-                        ? all.filter((p) => p.id === proposalHere.id)
+                        ? all.filter(
+                            (p) =>
+                              p.id === proposalHere.id ||
+                              p.sessionId === input.sessionId
+                          )
                         : input.proposalIds
                           ? all.filter((p) => input.proposalIds!.includes(p.id))
                           : all,
@@ -360,7 +372,7 @@ import {
   en as REQUEST_EN,
   jobNoun,
 } from "../../request/copy";
-import { createT } from "@synap-core/types/i18n";
+import { createT, setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
 /** Visible text only — attributes and tags stripped. */
 const text = (html: string) =>
@@ -594,7 +606,7 @@ describe("Proposed changes — this session's pending proposals", () => {
       expect.objectContaining({ sessionId: SESSION_ID, status: "pending" }),
     ]);
     const seenText = text(html);
-    expect(seenText).toContain("Proposed changes");
+    expect(seenText).toContain("Changes asked during this work");
     expect(seenText).toContain("Draft the launch post");
     expect(seenText).toContain("Claude-code");
     expect(html).toContain(`href="/proposal/${proposalHere.id}"`);
@@ -605,6 +617,48 @@ describe("Proposed changes — this session's pending proposals", () => {
     // 2026), which asks to confirm before it sends.
     expect(seenText.match(/\bApprove\b/g)).toHaveLength(1);
     expect(seenText).toContain("Approve all 1");
+  });
+
+  // Review 0d30741a: the header's chip counts the changes to the work
+  // itself; this section every change asked during it. Never both called
+  // "proposed changes" with two different numbers.
+  it("is named for what it counts, never 'Proposed changes'", () => {
+    seen.proposals = [proposalHere];
+    const seenText = text(
+      render(<ProposedChangesSection sessionId={SESSION_ID} />)
+    );
+    expect(seenText).not.toContain("Proposed changes");
+    expect(seenText).toContain("1 waiting for review");
+  });
+
+  it("what needs your input is capped, under a sub-heading of the same card, its hint only beside an Approve all", () => {
+    const pageOnly = Array.from({ length: 7 }, (_, i) => ({
+      ...proposalHere,
+      id: `7a000000-0000-4000-8000-00000000010${i}`,
+      sessionId: SESSION_ID,
+      targetName: `Skill number ${i}`,
+      data: twinData,
+    }));
+    seen.proposals = pageOnly;
+    const html = render(<ProposedChangesSection sessionId={SESSION_ID} />);
+    const seenText = text(html);
+    // One surface: never a card inside the card.
+    expect(html.match(/<section\b/g)).toHaveLength(1);
+    expect(html).toContain("data-sweep-apart");
+    expect(seenText).toContain("Needs your input 7");
+    expect(seenText).toContain("Skill number 4");
+    expect(seenText).not.toContain("Skill number 5");
+    expect(seenText).toContain("Show all 7");
+    // No Approve all here, so nothing says what it leaves out.
+    expect(seenText).not.toContain("Approve all");
+    expect(seenText).not.toContain("Not part of Approve all");
+
+    seen.proposals = [proposalHere, ...pageOnly];
+    const both = text(
+      render(<ProposedChangesSection sessionId={SESSION_ID} />)
+    );
+    expect(both).toContain("Approve all 1");
+    expect(both).toContain("Not part of Approve all");
   });
 
   it('names an entity proposal by its kind, not the generic "Entity"', () => {
@@ -658,25 +712,59 @@ describe("Proposed changes over a review set (`/review?ids=`)", () => {
     targetName: "Post to LinkedIn",
   };
   const gone = "7a000000-0000-4000-8000-000000000009";
+  const twin = {
+    ...proposalHere,
+    id: "7a000000-0000-4000-8000-000000000004",
+    targetName: "Ada Lovelace",
+    data: twinData,
+  };
 
-  it("reads exactly the set, sweeps only what the shared rule takes, and lists the rest apart, each a door", () => {
-    seen.proposals = [proposalHere, proposalElsewhere, skill];
-    const ids = [proposalHere.id, skill.id, gone];
+  it("reads exactly the set, sweeps everything but what needs input, and lists that apart, each a door", () => {
+    seen.proposals = [proposalHere, proposalElsewhere, skill, twin];
+    const ids = [proposalHere.id, skill.id, twin.id, gone];
     const html = render(<ProposedChangesSection proposalIds={ids} />);
     expect(calls).toContainEqual([
       "proposals.list",
       expect.objectContaining({ proposalIds: ids, status: "pending" }),
     ]);
     const seenText = text(html);
-    // The page-only skill is not in the one press: Approve all takes 1.
-    expect(seenText).toContain("Approve all 1");
+    // Approve all takes everything (decision d3bf0b7b): the skill that acts
+    // on its own too. Only the twin, which needs the person's choice, is apart.
+    expect(seenText).toContain("Approve all 2");
     expect(seenText).toMatch(
-      /Needs its own review.*Post to LinkedIn.*Decided on its own page/
+      /Needs your input.*Ada Lovelace.*Asks you to choose/
     );
+    expect(seenText).not.toMatch(/Needs your input.*Post to LinkedIn/);
     expect(html).toContain(`href="/proposal/${skill.id}"`);
+    expect(html).toContain(`href="/proposal/${twin.id}"`);
     expect(seenText).not.toContain("Another session's task");
     // Named in the set, not listed: said, never folded into the count.
     expect(seenText).toContain("1 of this set no longer waits for you");
+  });
+
+  it("takes an irreversible item and an update pack, each marked for the reader only", () => {
+    const send = {
+      ...proposalHere,
+      id: "7a000000-0000-4000-8000-000000000005",
+      targetName: "Send the newsletter",
+      revertable: false,
+    };
+    const pack = {
+      ...proposalHere,
+      id: "7a000000-0000-4000-8000-000000000006",
+      proposalType: "update_pack",
+      targetType: "entity",
+      revertable: false,
+      data: { data: { schema: 1, batchId: "b-1", items: [] } },
+    };
+    seen.proposals = [send, pack];
+    const html = render(
+      <ProposedChangesSection proposalIds={[send.id, pack.id]} />
+    );
+    const seenText = text(html);
+    expect(seenText).toContain("Approve all 2");
+    expect(seenText).toMatch(/Send the newsletter.*Can’t be undone/);
+    expect(html).not.toContain("data-sweep-apart");
   });
 
   it("a set with nothing left says so; a failed read says it failed", () => {
@@ -784,6 +872,21 @@ describe("A criterion's grade — once, in the rail", () => {
       "signals.list",
       expect.objectContaining({ lens: "needs-you", sessionId: SESSION_ID }),
     ]);
+  });
+
+  // Review 0d30741a: this grade's words were hand-written English beside a
+  // twin that read the catalog. One look, its words from the catalog.
+  it("its words come from the catalog: in French, French", () => {
+    seen.signals = [owedHere, criterionSlot];
+    setAmbientCatalogLocale("fr");
+    try {
+      render(
+        <CriterionGrade sessionId={SESSION_ID} criterionKey="relay-approve" />
+      );
+      expect(buttons.map((b) => b.children)).toContain("Ajouter une note");
+    } finally {
+      setAmbientCatalogLocale("en");
+    }
   });
 
   it("one click grades: Pass and Fail each send the answer door with the ask the reader saw", () => {
@@ -1475,14 +1578,14 @@ describe("A choose drawn as one recommendation (`presentation: recommendation`)"
     });
   });
 
-  it("the keyboard meets the lead, Not now, Other options, then More, in that order", () => {
+  it("the keyboard meets the lead, Not now, Other options, then the conversation, in that order", () => {
     const html = draw(RECOMMENDATION);
     const at = (needle: string) => html.indexOf(needle);
     const order = [
       at(">Apply the safe change<"),
       at(`>${ASK_COPY.notNow}…<`),
       at("<summary"),
-      at("data-story-depth"),
+      at("data-ask-conversation"),
     ];
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
@@ -1492,12 +1595,12 @@ describe("A choose drawn as one recommendation (`presentation: recommendation`)"
     expect(lead?.autoFocus).toBeFalsy();
   });
 
-  it("no 'Message the AI': the conversation is a door under More about this request", () => {
+  it("no 'Message the AI': the conversation is one plain door, no fold around it alone", () => {
     const html = draw(RECOMMENDATION);
     expect(text(html)).not.toContain("Message the AI");
-    const depth = html.slice(html.indexOf("data-story-depth"));
-    expect(text(depth)).toContain(rt("story.depth"));
-    expect(text(depth)).toContain(rt("ask.openConversation"));
+    expect(text(html)).not.toContain(rt("story.depth"));
+    const door = html.slice(html.indexOf("data-ask-conversation"));
+    expect(text(door)).toContain(rt("ask.openConversation"));
     expect(count(html, new RegExp(rt("ask.openConversation")))).toBe(1);
     // The why carries no label.
     expect(text(html)).not.toContain(ASK_COPY.whyHeading);
@@ -1541,3 +1644,166 @@ describe("A choose drawn as one recommendation (`presentation: recommendation`)"
     expect(text(html)).toContain("Needs a sign-in");
   });
 });
+
+describe('"More about this request" — only for what the ask carries, and it opens (founder, 13 Dec 2026)', () => {
+  const rt = createT("en", REQUEST_CATALOGS);
+  const STORY = { story: null, read: { status: "off" } } as const;
+  const slotFor = (ask: Ask) => ({
+    sessionId: SESSION_ID,
+    label: "Ship it on Friday?",
+    sessionTitle: "Launch plan",
+    ask,
+    why: null,
+    claimedDone: false,
+    blockedReason: "decision",
+    owedSince: null,
+    askerName: null,
+    askCause: null,
+  });
+  const CONFIRM = { mode: "confirm", prompt: "Ship it on Friday?" } as Ask;
+  const LOOKED_AT = {
+    ...CONFIRM,
+    lookedAt: [
+      {
+        kind: "document",
+        id: "d0000000-0000-4000-8000-000000000001",
+        title: "Launch brief",
+      },
+    ],
+  } as unknown as Ask;
+  const SECRET = {
+    mode: "provide",
+    provide: { kind: "secret", name: "KEY" },
+  } as unknown as Ask;
+  const draw = (ask: Ask, layout: "story" | "alone", showTalk = false) => {
+    const slot = slotFor(ask);
+    return render(
+      <AskAnswer
+        slot={slot as never}
+        live={slot as never}
+        onSettled={() => {}}
+        onClose={() => {}}
+        // Off by default: what is left is what the ask itself carries.
+        showTalk={showTalk}
+        {...(layout === "story" ? { story: STORY } : {})}
+      />
+    );
+  };
+  const drawSecret = (purpose: Record<string, unknown> | undefined) => {
+    seen.provide = {
+      kind: "secret",
+      sessionId: SESSION_ID,
+      expectedLabel: "Ship it on Friday?",
+      askFingerprint: "fp",
+      secret: {
+        name: "KEY",
+        rows: [{ ref: "vault://k", name: "KEY", type: "api_key" }],
+        grant: {
+          status: "will_grant",
+          agentUserId: "a1",
+          agentName: "Claude-code",
+          minutes: 60,
+          uses: "session",
+        },
+        ...(purpose ? { purpose } : {}),
+      },
+    };
+    try {
+      return draw(SECRET, "story");
+    } finally {
+      seen.provide = null;
+    }
+  };
+  const hasFold = (html: string) =>
+    html.includes("data-story-depth") || text(html).includes(rt("story.depth"));
+  /** The panel the fold opens: its `hidden` attribute and its classes. */
+  const panel = (html: string) => {
+    const depth = html.slice(html.indexOf("data-story-depth"));
+    const m = depth.match(/<div id="[^"]+"( hidden="")?[^>]*class="([^"]*)"/);
+    if (!m) throw new Error("no fold panel drawn");
+    return { hidden: !!m[1], classes: m[2]!.split(/\s+/) };
+  };
+
+  it.each(["story", "alone"] as const)(
+    "%s: nothing behind it, no fold",
+    (layout) => {
+      expect(hasFold(draw(CONFIRM, layout))).toBe(false);
+    }
+  );
+
+  it.each(["story", "alone"] as const)(
+    "%s: one looked-at item, the fold holds it, closed until pressed",
+    (layout) => {
+      const html = draw(LOOKED_AT, layout);
+      expect(hasFold(html)).toBe(true);
+      const depth = html.slice(html.indexOf("data-story-depth"));
+      expect(text(depth)).toContain(rt("story.depth"));
+      expect(text(depth)).toContain("Launch brief");
+      // Closed: hidden for real. A `flex` class would beat the attribute and
+      // show the panel while closed, so pressing the fold would open nothing.
+      const closed = panel(html);
+      expect(closed.hidden).toBe(true);
+      expect(closed.classes).toContain("hidden");
+      expect(closed.classes).not.toContain("flex");
+    }
+  );
+
+  it.each(["story", "alone"] as const)(
+    "%s: only the conversation door, no fold: the door is a plain link in its place",
+    (layout) => {
+      const html = draw(CONFIRM, layout, true);
+      expect(hasFold(html)).toBe(false);
+      const door = html.slice(html.indexOf("data-ask-conversation"));
+      expect(html).toContain("data-ask-conversation");
+      expect(door).toMatch(
+        new RegExp(
+          `<a href="/open/session/${SESSION_ID}"[^>]*>${rt("ask.openConversation")}`
+        )
+      );
+      expect(count(html, new RegExp(rt("ask.openConversation")))).toBe(1);
+    }
+  );
+
+  it.each(["story", "alone"] as const)(
+    "%s: looked-at items and the door, the fold holds both",
+    (layout) => {
+      const html = draw(LOOKED_AT, layout, true);
+      expect(hasFold(html)).toBe(true);
+      const depth = html.slice(html.indexOf("data-story-depth"));
+      expect(text(depth)).toContain("Launch brief");
+      expect(depth).toContain("data-ask-conversation");
+      expect(count(html, new RegExp(rt("ask.openConversation")))).toBe(1);
+    }
+  );
+
+  it("story: a secret that declared no purpose, and nothing else, draws no fold", () => {
+    const html = drawSecret(undefined);
+    // The secret's own card is drawn (the test is not of an empty page).
+    expect(html).toContain("data-secret-give");
+    expect(hasFold(html)).toBe(false);
+  });
+
+  it("story: a secret with a declared purpose keeps the fold, holding what was declared", () => {
+    const html = drawSecret({ for: "Merging", tool: "GitHub tool" });
+    expect(hasFold(html)).toBe(true);
+    const depth = html.slice(html.indexOf("data-story-depth"));
+    expect(depth).toContain("data-secret-facts");
+    expect(text(depth)).toContain("Merging");
+  });
+});
+/** A create whose twin is a record: only the person's choice applies it. */
+const twinData = {
+  duplicateCheck: {
+    status: "possible",
+    subject: "entity",
+    candidates: [
+      {
+        ref: "record",
+        id: "ent-ada",
+        kind: "person",
+        title: "Ada Lovelace",
+        why: "same_name",
+      },
+    ],
+  },
+};

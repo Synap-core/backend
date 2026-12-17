@@ -44,6 +44,17 @@ export interface ProposalFateRow {
   data?: unknown;
   createdAt: Date | string;
   sessionId?: string | null;
+  /** Its revisions, when the reader has them: the end clock restarts at the newest. */
+  revisionHistory?: unknown;
+  /** Something waits on it (`ProposalWaits.waits`), when the reader resolved it. */
+  waits?: boolean | null;
+}
+
+/** The newest revision's time (`revision_history[-1].at`), the sweep's own touch. */
+function lastRevisedAt(history: unknown): string | null {
+  if (!Array.isArray(history) || history.length === 0) return null;
+  const at = (history[history.length - 1] as { at?: unknown } | null)?.at;
+  return typeof at === "string" ? at : null;
 }
 
 function proposalFateInput(
@@ -63,6 +74,8 @@ function proposalFateInput(
     proposalType: row.proposalType,
     sessionId: row.sessionId ?? null,
     now,
+    lastTouchedAt: lastRevisedAt(row.revisionHistory),
+    waits: row.waits ?? null,
   };
 }
 
@@ -119,10 +132,13 @@ function sqlList(values: Iterable<string>): SQL {
  * is objectWork only for a durable-object verb; anything else is objectWork
  * unless it is governance, an access pair or a merge.
  */
-export function reviewLaterProposalWhere(now: Date = new Date()): SQL {
-  if (CLASS_LIFETIME_HOURS.objectWork !== null) return drizzleSql`false`;
+/**
+ * SQL: the proposal row's class is `objectWork` (`classifyProposal` read
+ * backwards). The one twin both Review later and the unanswered sweep read.
+ */
+export function objectWorkProposalSql(): SQL {
   const p = proposals;
-  const objectWork = drizzleSql`(CASE
+  return drizzleSql`(CASE
     WHEN ${p.proposalType} = ${CAPABILITY_RUN_PROPOSAL_TYPE} AND ${p.targetType} = 'capability'
       THEN coalesce(${p.data} ->> 'verbId', '') IN (${sqlList(DURABLE_OBJECT_VERBS)})
     ELSE NOT (
@@ -131,6 +147,12 @@ export function reviewLaterProposalWhere(now: Date = new Date()): SQL {
       OR ${p.proposalType} = 'merge'
     )
   END)`;
+}
+
+export function reviewLaterProposalWhere(now: Date = new Date()): SQL {
+  if (CLASS_LIFETIME_HOURS.objectWork !== null) return drizzleSql`false`;
+  const p = proposals;
+  const objectWork = objectWorkProposalSql();
   const sessionBoundDraft = drizzleSql`(${p.sessionId} IS NOT NULL AND ${p.targetType} = 'document' AND ${p.proposalType} IN (${sqlList(DOCUMENT_EDIT_PROPOSAL_TYPES)}))`;
   const cutoff = new Date(now.getTime() - REVIEW_LATER_AFTER_MS);
   const outboundSend = drizzleSql`(${p.proposalType} IN (${sqlList(OUTBOUND_SEND_PROPOSAL_TYPES)}))`;

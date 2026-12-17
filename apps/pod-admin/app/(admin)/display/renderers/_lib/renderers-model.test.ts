@@ -97,7 +97,11 @@ const view = (over: Partial<RenderersCardInput>) =>
     receipt: null,
     last: null,
     now: NOW,
-    when: { until: (iso) => `until ${iso}`, since: (iso) => `since ${iso}` },
+    when: {
+      until: (iso) => `until ${iso}`,
+      since: (iso) => `since ${iso}`,
+      date: (iso) => `date ${iso}`,
+    },
     ...over,
   });
 
@@ -119,22 +123,31 @@ describe("renderersCardView: the states", () => {
     expect(v.proposalId).toBe("p-1");
   });
 
-  it("another set: named shortly, why in a note, no act", () => {
-    const v = view({
-      status: status({
-        slug: "acme-renderers",
-        version: "1.2.0",
-        setSha256: "b".repeat(64),
-        reactVersion: "19",
-      }),
+  // Catches: the card saying Synap's can't be added beside another pack
+  // (false since several packs per pod, #1843) and offering no Install.
+  it("another pack, Synap's missing: named shortly, Install beside it", () => {
+    const acme = status({
+      slug: "acme-renderers",
+      version: "1.2.0",
+      setSha256: "b".repeat(64),
+      reactVersion: "19",
     });
+    const v = view({ status: acme });
     expect(v.secondary).toEqual({
       key: "renderers.other",
       params: { slug: "acme-renderers", version: "1.2.0" },
     });
     expect(v.notes).toEqual([{ key: "renderers.other.why" }]);
-    expect(v.primary).toBeNull();
+    expect(en["renderers.other.why"]).not.toMatch(/one set|can.t be added/);
+    expect(v.primary).toEqual({ kind: "install" });
     expect(v.overflow).toEqual([]);
+    // A request already filed: its door, never a second Install.
+    const asked = view({
+      status: acme,
+      last: { kind: "proposed", proposalId: "p-2" },
+    });
+    expect(asked.primary).toEqual({ kind: "open-request", proposalId: "p-2" });
+    expect(asked.proposalId).toBe("p-2");
   });
 
   it("current: no mark (healthy), no primary, Reinstall and Pause in ⋯", () => {
@@ -142,6 +155,47 @@ describe("renderersCardView: the states", () => {
     expect(v.mark).toBeNull();
     expect(v.primary).toBeNull();
     expect(v.overflow).toEqual(["reinstall", "pause"]);
+  });
+
+  // Catches: the line a person reads being the machine version (`h-<hash>`).
+  it("current: the version reads as the day it was installed; the hash is the on-demand detail", () => {
+    const packed = readRenderersStatus({
+      bundle: null,
+      defaults: {},
+      installed: [],
+      packs: [
+        {
+          slug: SYNAP_RENDERERS_SLUG,
+          version: V2,
+          versionInstalledAt: "2026-11-20T09:00:00.000Z",
+          setSha256: "a".repeat(64),
+          source: "synap",
+          defaults: {},
+          cells: [],
+        },
+      ],
+      choices: { default: null, types: {} },
+    })!;
+    const v = view({ status: packed, updates: updates() });
+    expect(v.secondary).toEqual({
+      key: "renderers.version",
+      params: { date: "date 2026-11-20T09:00:00.000Z" },
+    });
+    expect(v.version).toBe(V2);
+    // A pod that did not say when: "Installed", never a made-up day.
+    expect(view({ status: ours(V2), updates: updates() }).secondary).toEqual({
+      key: "renderers.version.undated",
+    });
+    expect(
+      view({ status: packed, last: { kind: "installed" } }).secondary
+    ).toEqual({ key: "renderers.version.justInstalled" });
+    // No line of the card prints the hash itself.
+    for (const key of Object.keys(en) as Array<keyof typeof en>) {
+      if (key.startsWith("renderers.") && key !== "renderers.version.detail") {
+        if (key === "renderers.other") continue; // another set, named by its own slug
+        expect(en[key]).not.toContain("{version}");
+      }
+    }
   });
 
   // Catches: Reinstall beside Update (it skips the receipt, the soak and Undo).
@@ -157,10 +211,16 @@ describe("renderersCardView: the states", () => {
       kind: "stale",
       label: { key: "renderers.state.available" },
     });
+    // When the update was published, never its hash (that is on demand).
     expect(v.secondary).toEqual({
       key: "renderers.update.available",
-      params: { version: V2 },
+      params: { date: "date 2026-11-23T10:00:00.000Z" },
     });
+    expect(v.version).toBe(V2);
+    expect(
+      view({ status: ours(V1), updates: updates({ latestPublishedAt: null }) })
+        .secondary
+    ).toEqual({ key: "renderers.update.available.undated" });
     expect(v.notes).toEqual([
       {
         key: "renderers.update.soak",
@@ -263,7 +323,7 @@ describe("renderersCardView: the states", () => {
     expect(v.notes).toEqual([
       {
         key: "renderers.updated.auto",
-        params: { version: V2, when: "since 2026-11-23T11:00:00.000Z" },
+        params: { when: "since 2026-11-23T11:00:00.000Z" },
       },
     ]);
     const closed = (over: Record<string, unknown>, installed = V2) =>
@@ -301,6 +361,75 @@ describe("renderersCardView: the states", () => {
       updates: updates({ latestVersion: V2 }),
     });
     expect(v.mark).toBeNull();
+  });
+});
+
+describe("renderersCardView: What's new (release notes)", () => {
+  const OLD = {
+    date: "2026-11-20",
+    summary: "Boards drag cards between columns.",
+  };
+  const NEW = { date: "2026-12-08", summary: "Tables are rebuilt." };
+
+  // Catches: the wire's notes never reaching the card (the seam is the reader).
+  it("an available update shows what it brings: the newest notes the installed version lacks", () => {
+    expect(
+      view({
+        status: ours(V1),
+        updates: updates({
+          waitReason: "soak",
+          applyAfter: "2026-11-24T10:00:00.000Z",
+          installedChanges: [OLD],
+          latestChanges: [NEW, OLD],
+        }),
+      }).whatsNew
+    ).toEqual({
+      title: { key: "renderers.whatsNew.available" },
+      changes: [NEW],
+    });
+  });
+
+  it("current: the installed version's own notes", () => {
+    expect(
+      view({
+        status: ours(V2),
+        updates: updates({
+          installedChanges: [NEW, OLD],
+          latestChanges: [NEW, OLD],
+        }),
+      }).whatsNew
+    ).toEqual({
+      title: { key: "renderers.whatsNew.installed" },
+      changes: [NEW, OLD],
+    });
+  });
+
+  it("nothing to say: no disclosure (no notes sent, an update with nothing new, no bundle)", () => {
+    // A control plane that sends no notes: nothing guessed for the update.
+    expect(
+      view({
+        status: ours(V1),
+        updates: updates({ installedChanges: [OLD], latestChanges: null }),
+      }).whatsNew
+    ).toBeNull();
+    expect(
+      view({
+        status: ours(V1),
+        updates: updates({ installedChanges: [OLD], latestChanges: [OLD] }),
+      }).whatsNew
+    ).toBeNull();
+    expect(view({ status: ours(V2), updates: updates() }).whatsNew).toBeNull();
+    expect(view({}).whatsNew).toBeNull();
+  });
+
+  it("a malformed note is dropped by the one reader, never drawn", () => {
+    const state = readRenderersUpdates({
+      slug: SYNAP_RENDERERS_SLUG,
+      installedChanges: [OLD, { date: "today", summary: "x" }, "y"],
+      latestChanges: "not a list",
+    });
+    expect(state?.installedChanges).toEqual([OLD]);
+    expect(state?.latestChanges).toBeNull();
   });
 });
 

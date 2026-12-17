@@ -7,7 +7,16 @@
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
+  "group.open": "Open",
   "group.startWork": "Start work",
+  "group.keep": "Keep",
+  "find.none": "Nothing found for “{words}”.",
+  "find.searching": "Searching…",
+  "keys.move": "move",
+  "keys.open": "open",
+  "keys.start": "start",
+  "keys.clear": "clear",
+  "keys.close": "close",
   "process.run": "Run {name}",
   "process.open": "Open {name}",
   "process.asks": "{reason} · Asks for: {inputs}",
@@ -21,6 +30,13 @@ export const en = {
   working: "Working…",
   "route.run.proposed":
     "Running {name} waits for approval. Nothing runs until it is approved.",
+  "route.run.generated": "{name} drafted something for your review.",
+  "route.run.alreadyRunning": "{name} is already running.",
+  "route.run.draft":
+    "{name} is created as a draft. It starts once it is accepted in its session.",
+  "route.run.skipped": "{name} did not start: no record was ready for it.",
+  "route.run.blocked": "{name} can’t run yet.",
+  "route.run.notStarted": "{name} did not start.",
   "route.run.failed": "Couldn’t run the process.",
   "route.session.failed": "Couldn’t start the session.",
   "route.keep.done": "Kept as a note in your pod.",
@@ -85,7 +101,16 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
+  "group.open": "Ouvrir",
   "group.startWork": "Démarrer un travail",
+  "group.keep": "Garder",
+  "find.none": "Rien trouvé pour « {words} ».",
+  "find.searching": "Recherche…",
+  "keys.move": "se déplacer",
+  "keys.open": "ouvrir",
+  "keys.start": "démarrer",
+  "keys.clear": "effacer",
+  "keys.close": "fermer",
   "process.run": "Lancer {name}",
   "process.open": "Ouvrir {name}",
   "process.asks": "{reason} · Demande : {inputs}",
@@ -99,6 +124,14 @@ export const fr: Catalog<typeof en> = {
   working: "En cours…",
   "route.run.proposed":
     "Le lancement de {name} attend une approbation. Rien ne démarre avant.",
+  "route.run.generated": "{name} a rédigé un brouillon à relire.",
+  "route.run.alreadyRunning": "{name} est déjà en cours.",
+  "route.run.draft":
+    "{name} est créé en brouillon. Il démarre une fois accepté dans sa session.",
+  "route.run.skipped":
+    "{name} n’a pas démarré : aucun enregistrement n’était prêt.",
+  "route.run.blocked": "{name} ne peut pas encore être lancé.",
+  "route.run.notStarted": "{name} n’a pas démarré.",
   "route.run.failed": "Impossible de lancer le processus.",
   "route.session.failed": "Impossible de démarrer la session.",
   "route.keep.done": "Gardée comme note dans votre pod.",

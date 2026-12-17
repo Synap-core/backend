@@ -35,6 +35,8 @@ beforeAll(async () => {
     schema.focusSessions,
     schema.proposals,
     schema.lifecycleTransitionOutbox,
+    // A session's end fences its worker runs (0510, `fenceSessionRuns`).
+    schema.sessionRunners,
   ]) {
     await pg.exec(ddlFor(t as unknown as PgTable));
   }

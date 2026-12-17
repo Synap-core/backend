@@ -47,20 +47,12 @@ export const en = {
   "band.change": "Change what Synap runs first",
   "band.failed": "Couldn't load your setup progress.",
   offline: "You’re offline. This shows again when you’re back online.",
-  "access.title": "My access",
-  "access.hint": "The spaces you are in, your devices and your keys",
+  "access.title": "My spaces",
+  "access.hint": "The spaces you work in",
   "access.spaces.empty":
     "You’re not in any space yet. An admin adds you to one.",
   "access.spaces.failed": "Couldn’t load your spaces.",
   "access.spaces.showAll": "Show all {n} spaces",
-  "access.computers": "Devices",
-  "access.computers.count":
-    "{n, plural, =0 {None connected yet} one {# connected} other {# connected}}",
-  "access.computers.failed": "Couldn’t load your devices.",
-  "access.keys": "Keys",
-  "access.keys.count":
-    "{n, plural, =0 {No key in use} one {# key in use} other {# keys in use}}",
-  "access.keys.failed": "Couldn’t load your keys.",
   "artifacts.title": "Made for you",
   "artifacts.hint": "What your AIs made for you, newest first",
   "artifacts.empty":
@@ -112,20 +104,12 @@ export const fr: Catalog<typeof en> = {
   "band.failed": "Impossible de charger l’avancement de votre configuration.",
   offline:
     "Vous êtes hors ligne. Ceci réapparaîtra une fois la connexion revenue.",
-  "access.title": "Mes accès",
-  "access.hint": "Vos espaces, vos appareils et vos clés",
+  "access.title": "Mes espaces",
+  "access.hint": "Les espaces où vous travaillez",
   "access.spaces.empty":
     "Vous n’êtes encore dans aucun espace. Un administrateur vous y ajoute.",
   "access.spaces.failed": "Impossible de charger vos espaces.",
   "access.spaces.showAll": "Voir les {n} espaces",
-  "access.computers": "Appareils",
-  "access.computers.count":
-    "{n, plural, =0 {Aucun connecté pour l’instant} one {# connecté} other {# connectés}}",
-  "access.computers.failed": "Impossible de charger vos appareils.",
-  "access.keys": "Clés",
-  "access.keys.count":
-    "{n, plural, =0 {Aucune clé en service} one {# clé en service} other {# clés en service}}",
-  "access.keys.failed": "Impossible de charger vos clés.",
   "artifacts.title": "Fait pour vous",
   "artifacts.hint": "Ce que vos IA ont fait pour vous, le plus récent d’abord",
   "artifacts.empty":

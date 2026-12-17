@@ -18,7 +18,8 @@ import {
   type KeyDraft,
 } from "@synap-core/types/grants";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
-import { POD_URL, trpc } from "../../../../../lib/trpc";
+import { trpc } from "../../../../../lib/trpc";
+import { usePodAddress } from "../../../../../lib/pod-address";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import { PageHeader, PageShell } from "../../../components/page-header";
 import { RevealKeyModal } from "../../_lib/key-modals";
@@ -45,6 +46,7 @@ import {
 } from "../../_lib/key-form-model";
 
 export function KeyCreateForm() {
+  const pod = usePodAddress();
   const router = useRouter();
   const search = useSearchParams();
   const params = useMemo(() => keyPageParams((k) => search.get(k)), [search]);
@@ -271,7 +273,7 @@ export function KeyCreateForm() {
                   className="overflow-hidden font-mono"
                   classNames={{ base: "bg-foreground/[0.05]" }}
                 >
-                  {`${POD_URL}/api/hub`}
+                  {`${pod}/api/hub`}
                 </Snippet>
               </div>
             ) : null

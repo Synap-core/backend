@@ -259,6 +259,7 @@ export const askPersonHandlers = {
         : {}),
       ...(args.why !== undefined ? { why: args.why } : {}),
       ...(args.unblocks !== undefined ? { unblocks: args.unblocks } : {}),
+      ...(args.subjectKey !== undefined ? { subjectKey: args.subjectKey } : {}),
       ...(args.ref !== undefined ? { ref: args.ref } : {}),
       ask: rawAsk,
     });
@@ -279,6 +280,31 @@ export const askPersonHandlers = {
       ...parsed.data,
       blockedReason: parsed.data.blockedReason ?? blockedReasonForAsk(ask),
     };
+
+    // ── What answers it without the person (A7), checked before anything is
+    // opened or filed: given, or implied by the ONE proposal its `ref` names
+    // (a routine confirm only; never a PR, never `lookedAt`).
+    const { vetAskResolvesWhen, derivedResolvesWhenNote } =
+      await import("../../../services/focus-sessions/ask-resolves-when.js");
+    const life = await vetAskResolvesWhen({
+      ownerId: userId,
+      slot,
+      resolvesWhen: args.resolvesWhen,
+      derive: true,
+    });
+    if (life.status === "refused") return ok({ error: life.reason });
+    const askLife =
+      life.status === "ok" || life.status === "already"
+        ? [
+            {
+              label: question,
+              resolvesWhen: life.resolvesWhen,
+              ...(life.status === "already"
+                ? { resolvedBy: life.resolvedBy }
+                : {}),
+            },
+          ]
+        : undefined;
 
     // ── Where it files ───────────────────────────────────────────────────────
     const named = text(args.sessionId);
@@ -386,6 +412,7 @@ export const askPersonHandlers = {
       // Upserted by key (a dedupe hit) or label: asking the same thing again
       // on the same session updates it, never a second card.
       expectedOutputs: [slotKey ? { ...slot, key: slotKey } : slot],
+      ...(askLife ? { askLife } : {}),
     });
     if (result.status === "not_found") {
       return ok({
@@ -399,6 +426,74 @@ export const askPersonHandlers = {
       return ok({ ...result, sessionId, filedOn });
     }
     if (result.status !== "updated") return ok({ ...result, sessionId });
+    // A9: every result says what asking cost (the soft caps), when read.
+    const cost = result.askCost ? { askCost: result.askCost } : {};
+
+    // NOT ASKED (the birth policy): stored closed with its receipt, never in
+    // front of the person, no push. Nothing to wait for.
+    if (life.status === "already") {
+      return ok({
+        status: "not_asked",
+        sessionId,
+        filedOn,
+        question,
+        resolvesWhen: life.resolvesWhen,
+        message: life.line,
+      });
+    }
+
+    // THE CHECKS BEFORE FILING (A4) may have answered it from the pod, or
+    // filed it parked: said as its own status, with its own next step, never
+    // "asked … wait for the answer" (review of #1941, item 5).
+    const stored = (
+      Array.isArray(result.session?.expectedOutputs)
+        ? (result.session.expectedOutputs as ExpectedOutput[])
+        : []
+    ).find(
+      (o) => o?.label?.trim().toLowerCase() === question.trim().toLowerCase()
+    );
+    if (stored?.retiredReason === "answered_elsewhere") {
+      const from = stored.resolvedBy?.ref ?? null;
+      return ok({
+        status: "not_asked",
+        sessionId,
+        filedOn,
+        question,
+        answeredFrom: from,
+        ...cost,
+        ...(result.warnings?.length ? { warnings: result.warnings } : {}),
+        next: `Do not wait: the pod already knew (${from ?? "on file"}). Read it there and go on; ask again only if what you need differs.`,
+      });
+    }
+    if (stored?.foldedInto && !stored.retiredAt) {
+      const head = (
+        Array.isArray(result.session?.expectedOutputs)
+          ? (result.session.expectedOutputs as ExpectedOutput[])
+          : []
+      ).find((o) => o?.key === stored.foldedInto!.key);
+      return ok({
+        status: "folded",
+        sessionId,
+        filedOn,
+        question,
+        under: head?.label ?? stored.foldedInto.key,
+        ...cost,
+        ...(result.warnings?.length ? { warnings: result.warnings } : {}),
+        next: `Folded under "${head?.label ?? stored.foldedInto.key}": you are past a soft cap of questions. The person sees it once that one is answered or closed; it keeps its own lapse. Go on with other work; synap_wait_for_answer({sessionId: "${sessionId}"}) returns its answer when it lands.`,
+      });
+    }
+    if (stored?.parkedAt && !stored.retiredAt) {
+      return ok({
+        status: "parked",
+        sessionId,
+        filedOn,
+        question,
+        ...(stored.resolvesWhen ? { resolvesWhen: stored.resolvesWhen } : {}),
+        ...cost,
+        ...(result.warnings?.length ? { warnings: result.warnings } : {}),
+        next: `Filed parked: the person gets no card or push. It closes by itself when ${stored.resolvesWhen?.moves ?? "its fact"} happens, or comes back to you at its lapse. Go on with other work; synap_wait_for_answer({sessionId: "${sessionId}"}) still returns an answer if one lands.`,
+      });
+    }
 
     // What the needs-you read will derive once the asker is not working (it
     // just stopped on this ask): said here so the caller knows, never stored.
@@ -407,12 +502,18 @@ export const askPersonHandlers = {
       urgency: ask.urgency,
       answerBy: ask.answerBy,
     });
+    // A derived proposal already decided: filed anyway, the asker warned.
+    const warnings = [
+      ...(result.warnings ?? []),
+      ...(life.status === "none" && life.warning ? [life.warning] : []),
+    ];
     return ok({
       status: deduped ? "updated" : "asked",
       sessionId,
       filedOn,
       question,
       expectedPriority,
+      ...cost,
       // An ask filed with the PERSON's own key (no agent principal) lands in
       // Needs you but never rings their phone (`notifySessionNeedsYou` tells
       // the person only what an agent handed them).
@@ -422,7 +523,15 @@ export const askPersonHandlers = {
             pushes: false,
             note: "Filed with the person's own key: it is in their Needs you, but no notification is sent for it. Use an agent key for the person to be told.",
           }),
-      ...(result.warnings?.length ? { warnings: result.warnings } : {}),
+      ...(warnings.length ? { warnings } : {}),
+      ...(life.status === "ok"
+        ? {
+            resolvesWhen: life.resolvesWhen,
+            ...(life.derived
+              ? { derived: derivedResolvesWhenNote(life.resolvesWhen) }
+              : {}),
+          }
+        : {}),
       next: `Wait for the answer with synap_wait_for_answer({sessionId: "${sessionId}"}); if the person answers you in this chat instead, relay their words with synap_relay_answer({sessionId: "${sessionId}", slotLabel: ${JSON.stringify(question)}, disposition: "answered", quote}).`,
     });
   },

@@ -46,9 +46,11 @@ import {
   type CellBridgeEventLike,
   type CellBridgeMutateResult,
   type CellBridgeTarget,
+  type CellFrameHostInset,
   type CellFrameHostModules,
   type CellFrameInitContext,
   type CellFrameLens,
+  type CellFramePlacement,
   type CellFrameProposed,
   type CellFrameReview,
   type CellFrameStatus,
@@ -81,6 +83,7 @@ import { typedDetail, type Receipt } from "../../receipt/decision-receipt";
 import {
   REFUSED_WRITE_ANSWER,
   UNREAD_WRITE_ANSWER,
+  proposalDecidedBy,
   writeForFrame,
 } from "./bridge-writes";
 import type { BridgeClient } from "./html-bridge-reads";
@@ -115,7 +118,20 @@ import {
   type FrameAnchor,
 } from "./use-frame-context";
 import { useFrameRoom, type FrameRoomTarget } from "./use-frame-room";
+import { useFrameTurn, type FrameTurnTarget } from "./use-frame-turn";
+import { usePresence } from "../../presence/presence-provider";
+import type { ProvePresence } from "../../presence/presence-model";
 import type { FrameRoomRelayEnd } from "./frame-room-relay";
+
+/**
+ * What a page cell's init carries beyond every cell's (frame contract 37), as
+ * the host builds it with `pageCellInitFields`: only for a cell that declared
+ * `presentation: page`.
+ */
+export interface CellFramePageInit {
+  placement?: CellFramePlacement;
+  hostInset?: CellFrameHostInset;
+}
 
 /** What the frame IS: the pod resolves a write's trust from it. */
 export interface ModuleFrameIdentity {
@@ -153,6 +169,36 @@ export interface ModuleFrameIdentity {
 }
 
 /**
+ * The host's filters as `synap:init` carries them for a frame that has no
+ * context (no anchor: the room names its channel only as `filters.channelId`).
+ * None: nothing. PURE.
+ */
+export function hostFiltersOf(identity: Pick<ModuleFrameIdentity, "filters">): {
+  filters?: Record<string, unknown>;
+} {
+  const filters = identity.filters;
+  return filters && Object.keys(filters).length > 0 ? { filters } : {};
+}
+
+/**
+ * What the running frame's host is told of its identity: what it draws and
+ * the host's filters, by value (a new but equal filter object is the same
+ * frame). PURE.
+ */
+export function moduleFrameHostIdentity(
+  identity: ModuleFrameIdentity
+): ModuleFrameIdentity {
+  const { typeKey, viewId, entityId, profileSlug } = identity;
+  return {
+    ...(typeKey ? { typeKey } : {}),
+    ...(viewId ? { viewId } : {}),
+    ...(entityId ? { entityId } : {}),
+    ...(profileSlug ? { profileSlug } : {}),
+    ...hostFiltersOf(identity),
+  };
+}
+
+/**
  * The message handler of one running module frame, wired to pod admin's
  * doors. Pure of React: the component below runs it, tests drive it with a
  * fake window and a recording client.
@@ -160,6 +206,12 @@ export interface ModuleFrameIdentity {
 export function createModuleFrameHost(options: {
   frameWindow: () => CellBridgeTarget | null;
   client: BridgeClient;
+  /**
+   * The console's proof of presence (`usePresence().prove`): a proposal
+   * card's Approve asks the person when the pod refuses it for a proof
+   * (`FrameWriteDoors`). Absent: the approval goes without one.
+   */
+  prove?: ProvePresence;
   /**
    * The console's query cache: a map's read is kept between visits
    * (`frame-read-cache.ts`), and a write from the frame marks every kept
@@ -207,6 +259,12 @@ export function createModuleFrameHost(options: {
    */
   readSurface?: FrameSurface | null;
   /**
+   * What a PAGE cell is told (frame contract 37, `pageCellInitFields`):
+   * where the host placed it and how much of its top row the host's window
+   * controls take. Rides `synap:init`; absent for every other cell.
+   */
+  pageInit?: CellFramePageInit | null;
+  /**
    * What the frame is about (frame contract v3): its fields ride `synap:init`
    * and answer `SynapWidget.context()`. A failed read answers its error;
    * absent: the frame has no context.
@@ -253,10 +311,14 @@ export function createModuleFrameHost(options: {
       ...(identity.profileSlug ? { profileSlug: identity.profileSlug } : {}),
       theme: options.theme(),
       ...(options.locale ? { locale: options.locale() } : {}),
+      // The context carries the host's filters (`withHostFilters`). A frame
+      // with no anchor has no context: its filters ride alone, or a cell
+      // that reads only them (the room's `channelId`) opens on nothing.
       ...(options.context?.value
         ? surfaceContextInitFields(options.context.value)
-        : {}),
+        : hostFiltersOf(identity)),
       ...(options.proposed ? { proposed: options.proposed } : {}),
+      ...(options.pageInit ?? {}),
     }),
     ...(options.context?.answer ? { context: options.context.answer } : {}),
     // THE frame read door, as this cell's type in the host's lens (or the
@@ -288,7 +350,11 @@ export function createModuleFrameHost(options: {
           write: async (request: CellFrameWriteRequest) => {
             let result: CellBridgeMutateResult;
             try {
-              result = await writeForFrame(client, request);
+              result = await writeForFrame(
+                client,
+                request,
+                options.prove ? { prove: options.prove } : {}
+              );
             } catch (err) {
               options.onWriteError?.(err, request);
               throw err;
@@ -799,8 +865,11 @@ export function RendererSkeleton({
   fill = false,
   subject = "cell",
   announce = true,
+  height,
 }: {
   fill?: boolean;
+  /** Its own height instead of `FRAME_INITIAL_HEIGHT` (a frame that starts small). */
+  height?: number;
   subject?: RendererWordSubject;
   announce?: boolean;
 }) {
@@ -821,10 +890,31 @@ export function RendererSkeleton({
       {...(speaks
         ? { role: "status", "aria-busy": true, "aria-label": label }
         : { "aria-hidden": true })}
-      style={{ height: fillHeight ?? FRAME_INITIAL_HEIGHT }}
+      style={{ height: fillHeight ?? height ?? FRAME_INITIAL_HEIGHT }}
       className="w-full rounded-lg bg-foreground/[0.05] shimmer-pulse"
     />
   );
+}
+
+/**
+ * What a frame wears around its cell, decided ONCE (pure, so a test reads it):
+ * the ring on the iframe, the Full size row above it, and whether its
+ * skeleton starts at the frame's own first height. `chrome: "none"` is a
+ * placed control cell shown directly; every other combination is what each
+ * caller already got (ring unless `bare` or `fill`, Full size unless `fill`).
+ */
+export function moduleFrameChrome(o: {
+  fill: boolean;
+  bare: boolean;
+  chrome: "card" | "none";
+  starting: boolean;
+}): { sandboxBare: boolean; sizeRow: boolean; ownSkeletonHeight: boolean } {
+  const none = o.chrome === "none";
+  return {
+    sandboxBare: o.fill || o.bare || none,
+    sizeRow: !o.fill && !none && !o.starting,
+    ownSkeletonHeight: none,
+  };
 }
 
 /** The sandboxed element itself. Presentational: no bridge, no data. */
@@ -895,12 +985,14 @@ export function ModuleFrame({
   title,
   fill = false,
   bare = false,
+  chrome = "card",
   refusedAction,
   subject = "cell",
   cover,
   notDrawn,
   failedContent,
   room,
+  turn,
   acts = false,
   proposed,
   review,
@@ -908,6 +1000,7 @@ export function ModuleFrame({
   initialHeight,
   readOnly = false,
   bundleSlug,
+  pageInit,
 }: {
   code: string;
   deps?: Record<string, string>;
@@ -929,6 +1022,13 @@ export function ModuleFrame({
    * box (Storage's forecast, whose cards are boxes already).
    */
   bare?: boolean;
+  /**
+   * `"none"`: a placed CONTROL cell (the icon picker) shown directly: no ring,
+   * no Full size row, and the skeleton in the frame's own first height. Pod
+   * admin places it; the cell is the whole UI. Default `"card"` is every
+   * other cell's look (ring unless `bare`, Full size row).
+   */
+  chrome?: "card" | "none";
   refusedAction?: ReactNode;
   /** What it draws, for its words. */
   subject?: RendererWordSubject;
@@ -949,6 +1049,13 @@ export function ModuleFrame({
    * the frame. Absent: the frame's room messages go unanswered.
    */
   room?: FrameRoomTarget | null;
+  /**
+   * The channel this frame may send in (its cell declares `chat.send` and
+   * the page shows a channel, `turnTargetFor`): the host sends as the person
+   * and relays the turn, never the frame. Absent: the frame's turn messages
+   * go unanswered.
+   */
+  turn?: FrameTurnTarget | null;
   /**
    * The frame may send a block's action (`act`): its installed cell declares
    * it (`cellMayAct`). Default false: every `act` is denied.
@@ -971,9 +1078,16 @@ export function ModuleFrame({
   initialHeight?: number;
   /** Every write answered denied (a local pack's cell with writes off). */
   readOnly?: boolean;
+  /** A page cell's place, for its init (`createModuleFrameHost`). */
+  pageInit?: CellFramePageInit | null;
 }) {
   const utils = trpc.useUtils();
   const client = utils.client;
+  // The proof of presence a proposal card's Approve may need, read per call
+  // so the host is not rebuilt when the dialog's state changes.
+  const { prove } = usePresence();
+  const proveRef = useRef(prove);
+  proveRef.current = prove;
   // The console's query cache (none when a test renders the frame bare):
   // a map's read is kept between visits (`frame-read-cache.ts`).
   const queryClient = useContext(QueryClientContext) ?? null;
@@ -1034,6 +1148,11 @@ export function ModuleFrame({
   const reviewRef = useRef(review);
   reviewRef.current = review;
   const readSurfaceKey = readSurface ? frameSurfaceKey(readSurface) : "";
+  // A page cell's place rides init, by value (its caller keys the cell on it).
+  const pageInitKey =
+    pageInit && Object.keys(pageInit).length > 0
+      ? JSON.stringify(pageInit)
+      : "";
   const hostsKey = (externalHosts ?? []).join(" ");
   // ⌘K inside the cell opens the console's command bar (`frame-hotkey-door`).
   const hotkeys = useFrameHotkeys();
@@ -1087,7 +1206,8 @@ export function ModuleFrame({
   const lensKey = lens.workspaceId ?? "";
   const projectKey = lens.projectId ?? "";
   const filterKey = lens.projectFilter ?? "";
-  const { typeKey, viewId, entityId, profileSlug } = identity;
+  // What the host is told the frame draws, its filters included, by value.
+  const hostIdentityKey = JSON.stringify(moduleFrameHostIdentity(identity));
   const live = near && !left && !refusal && !contextWaits && !contextFailed;
   // The page's live room, relayed to this frame run (`use-frame-room`).
   const liveRoom = useFrameRoom({
@@ -1101,12 +1221,23 @@ export function ModuleFrame({
   filterRefusedRef.current = identity.onProjectFilterRefused;
   const roomGateRef = useRef(liveRoom.gate);
   roomGateRef.current = liveRoom.gate;
+  // The page's channel, where the frame's messages are sent as the person
+  // (`use-frame-turn`).
+  const liveTurn = useFrameTurn({
+    target: readOnly || review ? null : (turn ?? null),
+    frame: () => frameRef.current?.contentWindow ?? null,
+    active: live,
+    run,
+  });
+  const turnGateRef = useRef(liveTurn.gate);
+  turnGateRef.current = liveTurn.gate;
   useEffect(() => {
     if (!live) return;
-    const frameIdentity = { typeKey, viewId, entityId, profileSlug };
+    const frameIdentity = JSON.parse(hostIdentityKey) as ModuleFrameIdentity;
     const host = createModuleFrameHost({
       frameWindow: () => frameRef.current?.contentWindow ?? null,
       client,
+      prove: (...args) => proveRef.current(...args),
       readCache: queryClient,
       lens: { workspaceId: lensKey || null, projectId: projectKey || null },
       ...(filterKey ? { projectFilter: filterKey } : {}),
@@ -1121,6 +1252,9 @@ export function ModuleFrame({
         ? { readSurface: frameSurfaceOfKey(readSurfaceKey) }
         : {}),
       ...(readOnly ? { readOnly: true } : {}),
+      ...(pageInitKey
+        ? { pageInit: JSON.parse(pageInitKey) as CellFramePageInit }
+        : {}),
       theme: () => themeRef.current,
       locale: () => localeRef.current,
       context: {
@@ -1154,6 +1288,11 @@ export function ModuleFrame({
           void utils.projects.get.invalidate({ id: icon.id });
           void utils.projects.list.invalidate();
         }
+        // A request a card decided: the Review list and needs-you read again.
+        if (proposalDecidedBy(request, result)) {
+          void utils.proposals.invalidate();
+          void utils.signals.invalidate();
+        }
       },
       onWriteError: (err) => showReceipt(writeErrorReceipt(err)),
     });
@@ -1163,14 +1302,12 @@ export function ModuleFrame({
       // room, to the bridge (which answers no room message).
       const frame = frameRef.current?.contentWindow ?? null;
       const gate = roomGateRef.current;
-      if (
-        gate &&
-        frame &&
-        event.source === frame &&
-        event.origin === "null" &&
-        gate.receive(event.data)
-      )
-        return;
+      const fromFrame =
+        !!frame && event.source === frame && event.origin === "null";
+      if (gate && fromFrame && gate.receive(event.data)) return;
+      // A turn message from this frame goes to its turn relay, the same way.
+      const turnGate = turnGateRef.current;
+      if (turnGate && fromFrame && turnGate.receive(event.data)) return;
       void host(event);
     };
     window.addEventListener("message", onMessage);
@@ -1182,10 +1319,7 @@ export function ModuleFrame({
     lensKey,
     projectKey,
     filterKey,
-    typeKey,
-    viewId,
-    entityId,
-    profileSlug,
+    hostIdentityKey,
     live,
     run,
     frameContext,
@@ -1194,6 +1328,7 @@ export function ModuleFrame({
     reviewKey,
     readSurfaceKey,
     readOnly,
+    pageInitKey,
   ]);
 
   // A fresh start of the same cell: a new run of the frame.
@@ -1271,6 +1406,19 @@ export function ModuleFrame({
       />
     );
   }
+  if (liveTurn.end) {
+    // The frame broke the turn contract: said, with Retry (a new run).
+    return (
+      <ModuleFrameEnd
+        end="failed"
+        failure={{ step: "stopped", message: liveTurn.end.violation }}
+        subject={subject}
+        failedContent={failedContent}
+        door={refusedAction}
+        onRetry={again}
+      />
+    );
+  }
   if (liveRoom.end) {
     // The live document could not open (or broke its rules): the saved text,
     // read-only, under the failure and its Retry. Never an empty editor.
@@ -1312,7 +1460,14 @@ export function ModuleFrame({
     );
   }
   const starting = status !== "ready";
-  const coverNode = cover ?? <RendererSkeleton fill={fill} subject={subject} />;
+  const look = moduleFrameChrome({ fill, bare, chrome, starting });
+  const coverNode = cover ?? (
+    <RendererSkeleton
+      fill={fill}
+      subject={subject}
+      height={look.ownSkeletonHeight ? initialHeight : undefined}
+    />
+  );
   return (
     <div
       ref={area.ref}
@@ -1322,7 +1477,7 @@ export function ModuleFrame({
       className="flex flex-col gap-2 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       data-reads-wide={fill ? "" : undefined}
     >
-      {!fill && !starting && (
+      {look.sizeRow && (
         <div className="flex justify-end">
           <Button
             size="sm"
@@ -1355,7 +1510,7 @@ export function ModuleFrame({
               srcDoc={srcDoc}
               height={fill ? fillHeight : (height ?? initialHeight)}
               full={fullSize.isFull}
-              bare={fill || bare}
+              bare={look.sandboxBare}
               hidden={starting}
               review={reviewKey ? reviewRef.current : null}
               onLoad={() => {

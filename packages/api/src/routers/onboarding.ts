@@ -58,6 +58,7 @@ import {
   readCloudAnswers,
 } from "../services/onboarding-start.js";
 import { isPodAdmin } from "../utils/workspace-role.js";
+import { readConsoleView } from "../services/preferences/console-view.js";
 import { accessScopeWhere, projectLensWhere } from "../utils/project-scope.js";
 import {
   ownerPrivateVisibleWhere,
@@ -1318,7 +1319,11 @@ export const onboardingRouter = router({
    * pod admin.
    */
   startState: podProcedure.query(async ({ ctx }) => {
-    const admin = await isPodAdmin(ctx.userId);
+    // Setup is for whoever is shown the admin console (managed pods M4,
+    // founder 15 Dec 2026): a pod admin, or the owner once they turn
+    // operations on. An owner who keeps them off is a member here, and a
+    // member is never onboarded.
+    const admin = (await readConsoleView(ctx.userId)).view === "admin";
     const journey = await findJourney(
       ctx.userId,
       POD_LENS,

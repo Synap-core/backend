@@ -78,6 +78,7 @@ import {
   credentialProcedure,
 } from "../trpc.js";
 import { queryCatalogCache } from "../services/capabilities/catalog-cache-query.js";
+import { installEnableMode } from "../services/capabilities/enable-on-install.js";
 import {
   lookupCatalogEntry,
   resolveCatalogDefinition,
@@ -93,6 +94,12 @@ import {
   summarizeMarketInstall,
   type MarketInstallSummary,
 } from "../services/capabilities/market-preflight.js";
+import type { ConnState } from "../services/capabilities/capability-catalog.js";
+import {
+  marketConnectOf,
+  type MarketConnect,
+  type MarketSetupNeed,
+} from "../services/capabilities/market-connect.js";
 import {
   assessMarketRisks,
   connectionsAsTheyStand,
@@ -347,6 +354,14 @@ export interface MarketplacePreflight extends MarketInstallSummary {
   risks: MarketRisks;
   /** The extra confirms the install will ask for (a trusted source only). */
   requires: { code: boolean; network: boolean; connectors: boolean };
+  /**
+   * A capability that needs an account: its ways to connect (the recommended
+   * first) and whether one is connected, so the page connects BEFORE it
+   * installs. Null for a package that needs none.
+   */
+  connect: MarketConnect | null;
+  /** What only a pod admin can set up before the recommended way connects. */
+  setup: MarketSetupNeed[];
 }
 
 /** Fetch, verify and describe a source's index for a person to confirm. */
@@ -1034,18 +1049,32 @@ export const marketplaceRouter = router({
       // "Connect GitHub after install" (founder dogfood of B1, 10 Dec 2026).
       // An unread list changes nothing (`connected: null`).
       let shownConnections = risks.connections;
+      let connected: ReadonlySet<string> | null = null;
+      let conn: ConnState | null = null;
       if (risks.connections.length > 0) {
         const { loadConnState } =
           await import("../services/capabilities/capability-catalog.js");
-        const conn = await loadConnState(ctx.userId, []);
-        const stand = connectionsAsTheyStand(
-          definition,
-          risks,
-          conn.providerConnFault ? null : new Set(conn.providerConn.keys())
-        );
+        conn = await loadConnState(ctx.userId, []);
+        connected = conn.providerConnFault
+          ? null
+          : new Set(conn.providerConn.keys());
+        const stand = connectionsAsTheyStand(definition, risks, connected);
         shownConnections = stand.connections;
-        if (stand.notice) summary.notices.push(stand.notice);
+        // A capability connects in its own step (`connect`), before the
+        // install: "connect after install" is said only of other kinds.
+        if (stand.notice && input.kind !== "capability")
+          summary.notices.push(stand.notice);
       }
+      // Connect first, install last (founder, 10 Dec 2026): the ways to
+      // connect and what must be set up, read before anything is written.
+      const { connect, setup } =
+        input.kind === "capability"
+          ? marketConnectOf(definition, {
+              broker: conn?.broker ?? null,
+              connected,
+              available: conn?.providerAvailable ?? null,
+            })
+          : { connect: null, setup: [] };
       const blockers: string[] = [];
       if (decision.allow === "refuse") blockers.push(decision.reason);
       if (view.source.official) {
@@ -1105,6 +1134,8 @@ export const marketplaceRouter = router({
         requires: view.source.official
           ? { code: false, network: false, connectors: false }
           : requiredAcknowledgements(risks),
+        connect,
+        setup,
       };
     }),
 
@@ -1115,6 +1146,12 @@ export const marketplaceRouter = router({
    * the `capability.install` proposal where its source allows (`status: "proposed"`). Any other key — an app or
    * service key — is refused: installing is a person's decision or a
    * reviewable proposal, never a silent key action.
+   *
+   * A person's install turns its actions ON (founder 13 Dec 2026, card
+   * tools-on-by-default on session 97983dfa): their Install click is the
+   * presence, derived here from the server context (`installEnableMode`),
+   * never from the input. Code verbs still wait for their review; an agent's
+   * call turns nothing on.
    */
   install: credentialProcedure
     .input(
@@ -1156,6 +1193,7 @@ export const marketplaceRouter = router({
         userId: ctx.userId,
         workspaceId: input.workspaceId ?? null,
         agentUserId,
+        enableOnInstall: installEnableMode(ctx),
       });
     }),
 

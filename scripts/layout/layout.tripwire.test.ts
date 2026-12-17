@@ -552,18 +552,29 @@ describe("one layout, one resolver", () => {
     // The layout it promises the tripwires is the one layout.json declares.
     expect(layout.layouts["backend-ci"].siblings.sort()).toEqual([
       "synap-app",
+      "synap-cli",
       "synap-control-plane-api",
     ]);
   });
 
-  it("the hold runs the default branch's code, never the PR's", () => {
+  it("the hold never runs the PR's code, and its sweeps give every PR its check", () => {
     const wf = read(".github/workflows/depends-on.yml");
     const on = wf.slice(wf.indexOf("\non:"), wf.indexOf("\npermissions:"));
-    expect(on).toContain("pull_request_target:");
     expect(
       on,
       "a pull_request trigger would run the PR's own copy of the check"
     ).not.toMatch(/^\s+pull_request:/m);
+    // Founder, 2026-12-14: GitHub restricts pull_request_target on public
+    // repos by default (every PR-event run a startup_failure from 2 Dec).
+    // Allow it by an Actions policy first, then restore the trigger.
+    expect(
+      on,
+      "pull_request_target only starts startup_failure runs on this public repo"
+    ).not.toMatch(/^\s+pull_request_target:/m);
+    // With no PR trigger, the sweeps are what reach a PR.
+    expect(on).toMatch(/^ {2}push:\n\s+branches: \["main"\]$/m);
+    expect(on).toMatch(/^ {2}workflow_dispatch:/m);
+    expect(on).toMatch(/^ {2}merge_group:/m);
     expect(wf, "the hold must never check out the PR's code").not.toMatch(
       /pull_request\.head|head_ref|refs\/pull/
     );

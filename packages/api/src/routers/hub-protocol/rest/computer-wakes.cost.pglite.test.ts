@@ -17,6 +17,7 @@
  * from this test on both trees.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
+import { CLI_MIN_VERSION } from "@synap-core/types/agents";
 import { randomUUID } from "node:crypto";
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -132,7 +133,7 @@ function poll() {
   });
   registerComputerWakesRoutes(app as unknown as HubHono);
   return app.request("/computers/me/wakes", {
-    headers: { "x-synap-runner": "synap-waker/0.9.9" },
+    headers: { "x-synap-runner": `synap-waker/${CLI_MIN_VERSION}` },
   });
 }
 
@@ -165,7 +166,10 @@ describe("GET /computers/me/wakes — what one poll reads", () => {
     expect(body.agents).toEqual([
       expect.objectContaining({
         agentUserId: CODEX,
-        sessions: [{ id: HANDED, running: false }],
+        // `handedAt` is the session's start (now() in the fixture).
+        sessions: [
+          { id: HANDED, running: false, handedAt: expect.any(String) },
+        ],
       }),
     ]);
     expect(templateReads).toHaveLength(1);

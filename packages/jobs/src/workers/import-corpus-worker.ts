@@ -85,6 +85,12 @@ export interface ImportCorpusPayload {
    * caller and for jobs queued before the field existed: unattributed, as before.
    */
   agentUserId?: string | null;
+  /**
+   * The source root the corpus comes from, the same on every run of it: the
+   * analyze keys each file by it (`import-stable-identity.ts` in the api).
+   * Absent on jobs queued before the field existed: no key, as before.
+   */
+  sourceRootId?: string;
 }
 
 /**
@@ -127,6 +133,12 @@ export interface ImportCorpusResult {
   qualityScore?: number;
   /** warn/blocker findings only, capped — they name the cause. */
   findings?: ImportCorpusFinding[];
+  /**
+   * A re-run of a source root: what it updates, leaves unchanged, could not
+   * apply, moved, and the files gone since the last run (the api's
+   * `ReimportSummary`). Absent when the run named no source root.
+   */
+  reimport?: Record<string, unknown>;
 }
 
 /** What the worker knows about the delivery besides its payload. */

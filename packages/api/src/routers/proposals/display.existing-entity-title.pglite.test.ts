@@ -173,3 +173,55 @@ describe("a graph op linking an existing record shows its real title", () => {
     expect(JSON.stringify(graph)).not.toContain(HIDDEN_TITLE);
   });
 });
+
+/* Review 0d30741a: an entity update's payload names no kind, so rows said
+   "Entity". The row carries the kind of the entity it changes, read through
+   the same floored entity join as its title. */
+describe("an entity update names the kind of the entity it changes", () => {
+  function updateRow(targetId: string) {
+    const now = new Date();
+    return {
+      id: randomUUID(),
+      status: "pending",
+      proposalType: "update",
+      targetType: "entity",
+      targetId,
+      data: {
+        data: { entityId: targetId, properties: { session: randomUUID() } },
+        changeType: "update",
+        targetType: "entity",
+      },
+      workspaceId: WS_SEEN,
+      projectId: null,
+      threadId: null,
+      sessionId: null,
+      correlationId: null,
+      agentUserId: null,
+      subjectUserId: VIEWER,
+      createdBy: VIEWER,
+      reviewedBy: null,
+      createdAt: now,
+      updatedAt: now,
+    } as never;
+  }
+
+  it("a record the viewer reads: its kind", async () => {
+    const [out] = await enrichProposalsForDisplay(
+      [updateRow(AUDIENCE)],
+      VIEWER
+    );
+    expect(
+      (out as unknown as { targetProfileSlug?: string }).targetProfileSlug
+    ).toBe("audience");
+  });
+
+  it("a record the viewer cannot read: no kind", async () => {
+    const [out] = await enrichProposalsForDisplay(
+      [updateRow(HIDDEN_ENTITY)],
+      VIEWER
+    );
+    expect(
+      (out as unknown as { targetProfileSlug?: string }).targetProfileSlug
+    ).toBeUndefined();
+  });
+});

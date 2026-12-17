@@ -1491,6 +1491,28 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     needsYou: "informational",
   },
   {
+    // A durable event (event_outbox, durable-events plan E2) failed its 12th
+    // delivery try and is PARKED: kept, no longer retried. Its one producer
+    // (`services/event-outbox/parked-events-signal.ts`, from the per-minute
+    // sweeper) raises ONE card per parked fact type per UTC day for the pod's
+    // owner and admins, and BUMPS that card's count on each further park of
+    // the type that day (`bumpOpenByDedupeKey`), never a card per row. The
+    // dedupe window only arms the open-row key (0281): the key carries the
+    // day. In-app only (no push rule needed): an operator notice, not an ask
+    // (`informational`, as `system.intelligence_degraded`).
+    type: "system.events_parked",
+    category: "system",
+    label: "Updates not delivered",
+    icon: "alert-triangle",
+    priority: "high",
+    titleTemplate: "Updates not delivered: {{eventLabel}}",
+    bodyTemplate: "{{summary}}",
+    defaultChannels: ["in_app"],
+    ttl: 0,
+    dedupeWindowMs: 24 * 60 * 60 * 1000,
+    needsYou: "informational",
+  },
+  {
     // AI AVAILABILITY (W3 C5): the pod's pull saw its credits cross a low
     // mark (`services/ai-availability/notify.ts`). To the pod's payers (owner
     // + admins), once per (kind, mark, reset) while unread; dismissed when
@@ -1680,6 +1702,22 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     bodyTemplate:
       "A pod admin changed which approvals and actions ask for a passkey. See them in pod admin, Security.",
     defaultChannels: ["in_app", "os"],
+    ttl: 0,
+    needsYou: "informational",
+  },
+  {
+    // "Change the owner" (founder, 15 Dec 2026): the person the owner invited
+    // accepted and now owns the pod; the old owner stays as an admin. Token
+    // from `notifyPodOwnershipHandedOver`: `ownerName` (a person's name).
+    type: "pod.ownership_transferred",
+    category: "system",
+    label: "Pod owner changed",
+    icon: "shield-check",
+    priority: "high",
+    titleTemplate: "{{ownerName}} now owns this pod",
+    bodyTemplate:
+      "They accepted your invitation. You stay as an admin. See People in pod admin.",
+    defaultChannels: ["in_app"],
     ttl: 0,
     needsYou: "informational",
   },
@@ -2133,9 +2171,9 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
   {
     /**
      * A session closed with required criteria still unmet. Producer: the
-     * `session-criteria-unmet-notify` reactor
-     * (`session-criteria-unmet-reactor.ts`), off the close door's
-     * `focus_session.closed` emit.
+     * built-in rule `builtin:ended-with-criteria-unmet-told` (its `notify`
+     * effect), on the session's move into closed or failed; its words are
+     * `session-criteria-unmet-notice.ts`.
      *
      * PRIOR ART SAYS THIS SHOULD NOT PUSH, and the founder overrode it
      * knowingly. A finished-but-flagged result is not, by the usual rule, an

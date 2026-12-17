@@ -17,10 +17,13 @@ import {
   and,
   automations,
   db,
+  drizzleSql,
   entities,
   inArray,
   playbooks,
+  type SQL,
 } from "@synap/database";
+import type { SQLWrapper } from "drizzle-orm";
 import { createLogger } from "@synap-core/core";
 import {
   proposalLanded,
@@ -49,6 +52,33 @@ export interface ProposalLandedObject extends ProposalObjectRef {
   profileSlug?: string;
   /** Its next step; null = it needs nothing; absent = not read. */
   next?: ObjectNext | null;
+}
+
+/**
+ * The part of `proposals.data` that `proposalLanded` reads
+ * (`@synap-core/types/proposals/landed`), as SQL: a list that resolves landed
+ * objects selects this, never the whole payload (rule read-performance; the
+ * landed needs read pulled ~3 KB of payload per row for 101 rows a call,
+ * finding d6a044f9). The keys: `materialized` (created lists, `byOp`,
+ * `rowPatches`, `propertyDiffs`, `merge`), `runResult` (started runs),
+ * `landed` (the approval's stamp), `winnerId` (a merge), `entityId` and
+ * `data.entityId` (a facet's entity), `changeType` (the verb,
+ * `resolveProposalAction`), and whether `operations` is an array (a graph:
+ * its contents are never read). A new key `proposalLanded` reads goes here
+ * too: `landed-data.pglite.test.ts` compares the projected and the whole
+ * payload through the real reader.
+ */
+export function landedDataSql(data: SQLWrapper): SQL<unknown> {
+  return drizzleSql<unknown>`jsonb_strip_nulls(jsonb_build_object(
+    'materialized', ${data} -> 'materialized',
+    'runResult', ${data} -> 'runResult',
+    'landed', ${data} -> 'landed',
+    'winnerId', ${data} -> 'winnerId',
+    'entityId', ${data} -> 'entityId',
+    'changeType', ${data} -> 'changeType',
+    'data', jsonb_build_object('entityId', ${data} -> 'data' -> 'entityId'),
+    'operations', CASE WHEN jsonb_typeof(${data} -> 'operations') = 'array' THEN '[]'::jsonb END
+  ))`;
 }
 
 /** `landed` for each row (undefined when it landed nothing the viewer may read). */

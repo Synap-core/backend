@@ -219,12 +219,26 @@ export const DEVICE_MAX_AGENTS = 8;
 export const AGENT_SEATS_FEATURE = "agent-seats";
 
 /**
+ * The pod's feature mark for ONE AGENT PER PROGRAM PER COMPUTER (0530): a
+ * role is worn by the engine's agent on this computer and OS user, never a
+ * second agent. A CLI reads it before `synap agents add --as`:
+ * - present: ask `POST /setup/agent` for the ENGINE with `role` and
+ *   `idempotent`, on the engine's own instance: when this OS user's key for
+ *   it already works, the pod mints nothing and the agent wears the role;
+ * - absent: the pod makes a second agent for the role (0395), with its own
+ *   key and instance.
+ * The string is a wire contract: never rename it, add a new mark instead.
+ */
+export const ONE_AGENT_PER_PROGRAM_FEATURE = "one-agent-per-program";
+
+/**
  * Every feature mark `GET /health` serves (`features`): agents inside a
- * computer, and the console pages a released pod may not serve yet
+ * computer, one agent per program, and the console pages a released pod may not serve yet
  * (`CONSOLE_PAGE_FEATURES`, read by a client through `consolePageServed`).
  */
 export const POD_FEATURES: readonly string[] = [
   AGENT_SEATS_FEATURE,
+  ONE_AGENT_PER_PROGRAM_FEATURE,
   ...CONSOLE_FEATURE_MARKS,
 ];
 
@@ -418,13 +432,14 @@ export function agentInUse(a: EvidenceAgent, now: number): boolean {
 
 /**
  * THE default for one row on a known computer (D5: by evidence, never by
- * hostname). In order:
- *   1. this OS user's own agent (same seat, engine, job) → reconnect it;
+ * hostname). The row's job never picks the agent (0530: one agent per
+ * program per computer; the agent found wears the job). In order:
+ *   1. this OS user's own agent (same seat, engine) → reconnect it;
  *   2. an agent made before seats (or by an older CLI) whose NEWEST key this
  *      seat holds → reconnect (and claim) it;
  *   3. such an agent whose key has not been used for 24 h → reconnect it;
- *   4. otherwise, when the person has an agent of this engine and job that
- *      runs on NO computer (`movable`) and nothing on this computer holds its
+ *   4. otherwise, when the person has an agent of this engine that runs on
+ *      NO computer (`movable`) and nothing on this computer holds its
  *      place → MOVE it here: the same agent, never a second one (founder,
  *      29 Nov 2026: no more duplicate agents);
  *   5. otherwise → add a new agent: an agent in use, or another OS user's,
@@ -465,10 +480,7 @@ function recommendOnComputer(input: {
   agents: readonly EvidenceAgent[];
   now: number;
 }): Omit<DeviceRowRecommendation, "rowKey"> {
-  const role = input.row.role ?? null;
-  const same = input.agents.filter(
-    (a) => a.agentType === input.row.agentType && (a.role ?? null) === role
-  );
+  const same = input.agents.filter((a) => a.agentType === input.row.agentType);
   if (input.seat) {
     const own = same.find((a) => a.seat === input.seat);
     if (own)

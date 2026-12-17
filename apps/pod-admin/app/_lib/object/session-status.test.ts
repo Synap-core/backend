@@ -14,6 +14,7 @@ import {
   outputLanes,
   moveNotice,
   sessionMoves,
+  primaryMoveFilled,
   sessionChildren,
   sessionParent,
   sessionRoom,
@@ -623,5 +624,20 @@ describe("madeSection — what it made: nothing and a failed read are two facts"
       state: "ok",
       items: [1, 2],
     });
+  });
+});
+
+describe("primaryMoveFilled: one filled button on the session page", () => {
+  it("the status move is filled only when nothing else is the next move", () => {
+    expect(
+      primaryMoveFilled({ runIsTheNextMove: false, changeOpen: false })
+    ).toBe(true);
+    // Review 0d30741a: with a change open, Close and Approve were both filled.
+    expect(
+      primaryMoveFilled({ runIsTheNextMove: false, changeOpen: true })
+    ).toBe(false);
+    expect(
+      primaryMoveFilled({ runIsTheNextMove: true, changeOpen: false })
+    ).toBe(false);
   });
 });

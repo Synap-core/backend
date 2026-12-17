@@ -21,8 +21,10 @@
  *   failed         the failure (`DrawFailed`): its headline, the STEP that
  *                  failed and its cause behind Details (`draw-failure.ts`),
  *                  Try again, and the page's own content under it so its
- *                  door stays. A record whose renderer could not even be
- *                  chosen: its own content with one quiet line
+ *                  door stays; a page that asks `failureAlone` (a view's)
+ *                  gets the failure, Try again and the basic look only. A
+ *                  record whose renderer could not even be chosen: its own
+ *                  content with one quiet line
  *   partly read    the bindings read failed (`readFailed`): one quiet line,
  *                  "Showing the default", never an error above a drawn cell
  *   not installed  the page's own content; `fallback` is told, so a view's
@@ -55,9 +57,12 @@ import {
   MAP_HOST_SELECTS,
   cellDeclaresInput,
   cellMayAct,
+  cellPresentation,
+  pageCellInitFields,
   type CellFrameProposed,
   type CellFrameReview,
 } from "@synap-core/types/cell-bridge";
+import type { PageCellPlace } from "../views/page-window";
 import type { FrameSurface } from "./frame-read-door";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { frameT, type RendererWordSubject } from "./frame-copy";
@@ -77,6 +82,7 @@ import {
   ModuleFrame,
   RendererSkeleton,
   useFocusAfterRetry,
+  type CellFramePageInit,
   type ModuleFrameIdentity,
 } from "./module-frame";
 import { useHostModules, type HostModuleSource } from "./use-host-modules";
@@ -91,6 +97,7 @@ import {
 import { rendererSwitchT } from "./renderer-switch-copy";
 import { framePackOf } from "./use-object-renderer";
 import { roomTargetFor, type FrameRoomTarget } from "./use-frame-room";
+import { turnTargetFor, type FrameTurnTarget } from "./use-frame-turn";
 import type { FrameAnchor } from "./use-frame-context";
 
 export { RendererSkeleton };
@@ -177,6 +184,21 @@ export function FailedWithDoor({
   );
 }
 
+/**
+ * What a placed cell's init is told of its place (frame contract 37): the
+ * place a page gave it (`ObjectFrame.page`), only when the cell's installed
+ * definition declares `presentation: page` (`pageCellInitFields`, the one
+ * rule); null for any other cell, or a cell no page placed. Pure.
+ */
+export function cellPageInit(
+  definition: unknown,
+  place: PageCellPlace | null | undefined
+): CellFramePageInit | null {
+  if (!place) return null;
+  const fields = pageCellInitFields(cellPresentation(definition), place);
+  return Object.keys(fields).length > 0 ? fields : null;
+}
+
 /** A module cell's source + the bundle's host modules → the running frame. */
 export function ModuleCell({
   source,
@@ -185,12 +207,14 @@ export function ModuleCell({
   title,
   fill = false,
   bare = false,
+  chrome,
   door,
   subject = "cell",
   cover,
   notDrawn,
   failedContent,
   room,
+  turn,
   acts,
   proposed,
   review,
@@ -198,6 +222,7 @@ export function ModuleCell({
   initialHeight,
   local,
   bundleSlug,
+  pageInit,
 }: {
   source: ModuleCellSource;
   identity: ModuleFrameIdentity;
@@ -210,6 +235,13 @@ export function ModuleCell({
    * box (Storage's forecast, whose cards are boxes already).
    */
   bare?: boolean;
+  /**
+   * `"none"`: a placed CONTROL cell (the icon picker) shown directly: no ring,
+   * no Full size row, and the skeleton in the frame's own first height. Pod
+   * admin places it; the cell is the whole UI. Default `"card"` is every
+   * other cell's look (ring unless `bare`, Full size row).
+   */
+  chrome?: "card" | "none";
   /** The host's door beside a cell that does not run (its page, the app). */
   door?: ReactNode;
   subject?: RendererWordSubject;
@@ -221,6 +253,8 @@ export function ModuleCell({
   failedContent?: ReactNode;
   /** The page's live room, when the cell declares one (`roomTargetFor`). */
   room?: FrameRoomTarget | null;
+  /** The page's channel, when the cell may send in it (`turnTargetFor`). */
+  turn?: FrameTurnTarget | null;
   /** The frame may send a block's action: its installed cell declares `act` (`cellMayAct`). */
   acts?: boolean;
   /** A proposed state, for a cell that declared it (`CellByKey` checks). */
@@ -246,6 +280,8 @@ export function ModuleCell({
    * that pack's host modules. Absent: the default pack's set.
    */
   bundleSlug?: string;
+  /** A page cell's place, for its init (`ModuleFrame`). */
+  pageInit?: CellFramePageInit | null;
 }) {
   // The kit layers the cell reaches (`@synap/kit/editor`, and the ones its
   // kit and layers import: frame contract 10), read on demand; a local
@@ -258,7 +294,17 @@ export function ModuleCell({
   );
   switch (modules.state) {
     case "loading":
-      return <>{cover ?? <RendererSkeleton fill={fill} subject={subject} />}</>;
+      return (
+        <>
+          {cover ?? (
+            <RendererSkeleton
+              fill={fill}
+              subject={subject}
+              height={chrome === "none" ? initialHeight : undefined}
+            />
+          )}
+        </>
+      );
     case "failed":
       return (
         <FailedWithDoor
@@ -285,12 +331,14 @@ export function ModuleCell({
           title={title}
           fill={fill}
           bare={bare}
+          chrome={chrome}
           refusedAction={door}
           subject={subject}
           cover={cover}
           notDrawn={notDrawn}
           failedContent={failedContent}
           room={room}
+          turn={turn}
           acts={acts}
           proposed={proposed}
           review={review}
@@ -301,6 +349,7 @@ export function ModuleCell({
           initialHeight={initialHeight}
           readOnly={local?.readOnly ?? false}
           {...(!local && bundleSlug ? { bundleSlug } : {})}
+          {...(pageInit ? { pageInit } : {})}
         />
       );
   }
@@ -330,12 +379,16 @@ export function CellByKey({
   subject = "cell",
   cover,
   roomDocumentId,
+  roomChannelId,
   proposed,
   basicDoor,
   fit = false,
   initialHeight,
   sayTooLarge = false,
   bundleSlug,
+  failedContent = fallback,
+  review,
+  page,
 }: {
   cellKey: string;
   /** The installed pack that owns the cell (`packOfCell`); absent: the default pack. */
@@ -361,6 +414,12 @@ export function CellByKey({
    */
   roomDocumentId?: string | null;
   /**
+   * The channel the PAGE shows (its route): where the cell's messages are
+   * sent, as the person, when it declares `chat.send` (`turnTargetFor`).
+   * Never taken from the frame.
+   */
+  roomChannelId?: string | null;
+  /**
    * The object as a pending request would leave it: the cell runs with it
    * only when it declared the `proposed` input; otherwise `fallback` is drawn
    * and the cell never runs (it would draw the request as the real object).
@@ -381,16 +440,47 @@ export function CellByKey({
    * Real data). Elsewhere the fallback stands alone.
    */
   sayTooLarge?: boolean;
+  /** Under a failed draw (default: `fallback`); null: the failure alone. */
+  failedContent?: ReactNode;
+  /**
+   * Draw it in REVIEW MODE (`review-mode.ts`): the review sandbox, no write,
+   * no link, and NO live room, channel or action, whatever the cell declares
+   * (a look previewed in a picker: the page's own editor stays the one that
+   * edits). Absent: the cell runs as installed.
+   */
+  review?: CellFrameReview | null;
+  /**
+   * Where a page placed it (`ObjectFrame.page`): a cell that declared
+   * `presentation: page` is told `placement` and `hostInset` in its init
+   * (`pageCellInitFields`, the one rule); any other cell, nothing.
+   */
+  page?: PageCellPlace | null;
 }) {
   // The pod's cell, or a local pack's (`local:<slug>:<key>`): the seam.
   const query = useCellDefinition(cellKey);
+  // How the cell is presented is the CELL's declaration (`presentation`,
+  // `cellPresentation`), read once here: a control is shown directly (no
+  // ring, no Full size row, the skeleton in the frame's own first height);
+  // a content cell wears the card. A call site only places (fill, fit,
+  // initialHeight), never picks the chrome.
+  const chrome = cellPresentation(query.data) === "control" ? "none" : "card";
+  // A page cell's place rides its init: only a page cell gets it.
+  const pageInit = cellPageInit(query.data, page);
   const source = useMemo(() => moduleCellSource(query.data), [query.data]);
   // A local cell with writes on joins the room under its OWN key, never the
   // installed cell's (`roomCellKey`); with writes off it declares none.
   const roomKey = roomCellKey(cellKey);
+  // In review the cell joins no room and sends nothing.
   const room = useMemo(
-    () => roomTargetFor(query.data, roomKey, roomDocumentId),
-    [query.data, roomKey, roomDocumentId]
+    () => (review ? null : roomTargetFor(query.data, roomKey, roomDocumentId)),
+    [query.data, roomKey, roomDocumentId, review]
+  );
+  const turn = useMemo(
+    () =>
+      review
+        ? null
+        : turnTargetFor(query.data, roomKey, roomChannelId, !!query.local),
+    [query.data, roomKey, roomChannelId, query.local, review]
   );
   if (query.error) {
     const code = query.error.data?.code;
@@ -408,18 +498,29 @@ export function CellByKey({
             </div>
           ) : undefined
         }
-        content={fallback}
+        content={failedContent}
       />
     );
   }
   if (query.isLoading) {
-    return <>{cover ?? <RendererSkeleton fill={fill} subject={subject} />}</>;
+    return (
+      <>
+        {cover ?? (
+          <RendererSkeleton
+            fill={fill}
+            subject={subject}
+            height={chrome === "none" ? initialHeight : undefined}
+          />
+        )}
+      </>
+    );
   }
   // Not a module: an HTML page small enough to run, or nothing pod admin runs.
   const read = source
     ? null
     : cellEmbedRead({ isLoading: false, error: null, data: query.data });
-  const page = read?.state === "page" && !read.tooLarge ? read : null;
+  // (`htmlPage`, not `page`: `page` is the place a page gave the cell.)
+  const htmlPage = read?.state === "page" && !read.tooLarge ? read : null;
   // A proposed state goes ONLY to a cell that declared it can draw one.
   if (proposed && !cellDeclaresInput(query.data, "proposed"))
     return <>{fallback}</>;
@@ -438,19 +539,20 @@ export function CellByKey({
       </div>
     );
   }
-  if (page) {
+  if (htmlPage) {
     return (
       <div className="flex flex-col gap-2">
         <HtmlFrame
-          html={page.html}
+          html={htmlPage.html}
           // The host's lens (the record's space); else the cell's own.
-          workspaceId={workspaceId ?? page.workspaceId}
+          workspaceId={workspaceId ?? htmlPage.workspaceId}
           title={title}
           fill={fill}
           surface={{ kind: "cell", typeKey: cellKey }}
           anchor={moduleFrameAnchor(identity)}
           refusedAction={basicDoor}
           fit={fit}
+          {...(review ? { review } : {})}
         />
         {footer && <div className="flex justify-end">{footer}</div>}
       </div>
@@ -466,22 +568,29 @@ export function CellByKey({
         title={title}
         fill={fill}
         bare={bare}
+        chrome={chrome}
         subject={subject}
         cover={cover}
         notDrawn={fallback}
-        failedContent={fallback}
+        failedContent={failedContent}
         door={basicDoor}
-        // A proposed state joins no live room: it is read-only.
-        room={proposed ? null : room}
+        // A proposed state never writes the live room: it joins the room
+        // the PAGE names read-only (a board draws its pending change over
+        // the board as it is), and none when the page names none.
+        room={proposed ? (room ? { ...room, readOnly: true } : null) : room}
+        // A proposed state sends nothing.
+        turn={proposed ? null : turn}
         // A block's action only from a cell whose installed row declares it
         // (only a bundle from Synap may); a proposed state never acts.
         // A local pack's cell never acts: its code is not the pod's verified
         // bundle (`cellMayAct` trusts the INSTALLED row).
-        acts={!proposed && !query.local && cellMayAct(query.data)}
+        acts={!review && !proposed && !query.local && cellMayAct(query.data)}
         proposed={proposed ?? null}
+        review={review ?? null}
         initialHeight={initialHeight}
         local={query.local}
         {...(bundleSlug ? { bundleSlug } : {})}
+        {...(pageInit ? { pageInit } : {})}
       />
       {/* The door stays under the cell in every state it draws. */}
       {footer && <div className="flex justify-end">{footer}</div>}
@@ -527,9 +636,13 @@ export interface AttachedLookToDraw {
   title: string | null;
 }
 
-/** What the page's own content is told: whether no bundle is on this pod. */
+/**
+ * What the page's own content is told: whether no bundle is on this pod, and
+ * whether the person picked the basic look for this object.
+ */
 export interface FallbackContext {
   notInstalled: boolean;
+  basic: boolean;
 }
 
 /**
@@ -574,6 +687,7 @@ export function RenderedObject({
   anchor,
   sayTooLarge = false,
   hostSelects = false,
+  failureAlone = false,
 }: {
   subject: RendererSubject;
   workspaceId: string | null;
@@ -613,6 +727,13 @@ export function RenderedObject({
    * (its `FrameSelectionProvider`): the frame is asked to say which one.
    */
   hostSelects?: boolean;
+  /**
+   * A failed draw shows only its failure, Try again and the basic look,
+   * never the page's own content under it. A view's page asks it: pod admin
+   * is where its views are drawn (decisions 544dfb81, c91d26dc), so the card
+   * that sent the reader elsewhere does not belong under a failure.
+   */
+  failureAlone?: boolean;
 }) {
   const { state, drawn } = useDrawnRenderer(subject, { workspaceId });
   const words: RendererWordSubject =
@@ -621,15 +742,17 @@ export function RenderedObject({
       : subject.kind === "entity"
         ? "entity"
         : "cell";
-  const own = (notInstalled: boolean): ReactNode =>
-    typeof fallback === "function" ? fallback({ notInstalled }) : fallback;
+  const own = (notInstalled: boolean, basic = false): ReactNode =>
+    typeof fallback === "function"
+      ? fallback({ notInstalled, basic })
+      : fallback;
   // A record's own content is complete without a renderer: it is drawn
   // while the reads load, and stays when they fail. So is an engine object's
   // hand-drawn page (its playbook, automation, run or capability body).
   const record = subject.kind === "entity" || subject.kind === "engine";
   // The person picked the basic look (the switch, or a failed draw's door):
   // the page's own content, whatever the renderers' reads say.
-  if (drawn.applied?.kind === "basic") return <>{own(false)}</>;
+  if (drawn.applied?.kind === "basic") return <>{own(false, true)}</>;
   const basicDoor = <BasicLookDoor subject={subject} />;
   if (state.state === "loading") {
     return record ? (
@@ -653,7 +776,7 @@ export function RenderedObject({
         failure={state.failure}
         retry={state.retry}
         door={basicDoor}
-        content={own(false)}
+        content={failureAlone ? null : own(false)}
       />
     );
   }
@@ -703,6 +826,7 @@ export function RenderedObject({
           roomDocumentId={roomDocumentId}
           proposed={proposed ?? null}
           basicDoor={basicDoor}
+          failedContent={failureAlone ? null : fallbackNode}
           // A record's card is drawn at its own height, not a page's.
           fit={subject.kind === "entity" && subject.slot === "entity-card"}
           // An engine object's canvas (a flow) gets room before it says

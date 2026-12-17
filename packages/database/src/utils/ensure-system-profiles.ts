@@ -275,6 +275,10 @@ export const SYSTEM_PROFILE_PROPERTY_LINKS: ReadonlyArray<{
       { slug: "description", required: false, displayOrder: 7 },
       { slug: "provenance", required: false, displayOrder: 8 },
       { slug: "provider", required: false, displayOrder: 9 },
+      // Recurring items (time plan slice 11): the rule, read by
+      // `@synap-core/types/repeat`; the next item is made when one is closed
+      // or past due.
+      { slug: "repeat", required: false, displayOrder: 10 },
     ],
   },
   // "project" profile removed — projects are now first-class table rows
@@ -1017,6 +1021,16 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
         valueType: PropertyValueType.DATE,
         constraints: {},
         uiHints: { label: "Due Date", inputType: "date" },
+      },
+      {
+        // Recurring items: an RFC 5545 RRULE subset (`@synap-core/types/
+        // repeat` parseRepeat), e.g. FREQ=WEEKLY;BYDAY=MO.
+        slug: "repeat",
+        valueType: PropertyValueType.STRING,
+        // `format: "repeat"`: the property door refuses a rule the parser
+        // cannot read (property-validation-service.ts).
+        constraints: { maxLength: 200, format: "repeat" },
+        uiHints: { label: "Repeat", inputType: "text" },
       },
       {
         slug: "startTime",

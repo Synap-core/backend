@@ -129,8 +129,13 @@ export interface DecidedLine {
 export function decidedLine(input: {
   status: string;
   who: ProposalWho | null;
-  /** Who the reader is signed in as: their own decision reads "you". */
-  identity?: string | null;
+  /**
+   * The reader's user id and the decider's (`reviewedBy`): the reader's own
+   * decision reads "you". Ids, never names: a name is not unique, and a
+   * display name never equals the email a page holds (review 0d30741a).
+   */
+  viewerUserId?: string | null;
+  deciderUserId?: string | null;
   revertable: boolean | null | undefined;
   viewerCanReview?: boolean | null;
   /** The rule that let it run, already named (`alwaysRuleName`). */
@@ -141,8 +146,8 @@ export function decidedLine(input: {
   const who = input.who;
   const you =
     who?.kind === "decided" &&
-    !!input.identity &&
-    who.name === input.identity.trim();
+    !!input.viewerUserId &&
+    input.deciderUserId === input.viewerUserId;
   const rule =
     applied && who?.kind === "rule" && input.rule?.name
       ? { id: input.rule.id, name: input.rule.name }
@@ -576,9 +581,10 @@ export function leftOutRefs(data: unknown): ReadonlySet<string> {
 }
 
 /**
- * The items of a capture a person may leave out: a new record of a pending
- * graph of several items, whose disposition the pod applies (`rejectItem`
- * drops a `create_entity` op, `applyGraphDispositions`). Never a connected
+ * The items of a capture a person may leave out: a new record, or an update
+ * of an existing record, of a pending graph of several items, whose
+ * disposition the pod applies (`rejectItem` drops a `create_entity` or an
+ * `update_entity` op, `applyGraphDispositions`). Never a connected
  * plan: it applies whole (decision D3), so its parts have no Leave out.
  */
 export function leaveOutRefs(input: {
@@ -595,10 +601,22 @@ export function leaveOutRefs(input: {
   );
   if (isPlanBatch(ops)) return out;
   if (input.items.length < 2) return out;
+  // An update of an existing record (`update_entity`): `rejectItem` drops it
+  // too, so the record stays as it is (an import's name-matched text update
+  // is filed left out, the person puts it back: finding 58fee15d).
+  const entityUpdates = new Set(
+    ops.flatMap((op) => (op.op === "update_entity" ? [op.ref] : []))
+  );
   for (const item of input.items) {
     if (
       item.op === "create" &&
       (item.source === undefined || item.source === "entities")
+    ) {
+      out.add(item.ref);
+    } else if (
+      item.op === "update" &&
+      (item.source === undefined || item.source === "updates") &&
+      entityUpdates.has(item.ref)
     ) {
       out.add(item.ref);
     }

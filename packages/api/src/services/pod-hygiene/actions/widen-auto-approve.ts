@@ -52,6 +52,7 @@ import {
   type StreakDecision,
 } from "@synap-core/types/trust-ladder";
 import {
+  CLEANUP_ACTION_HUMAN_APPROVAL_ONLY,
   widenRuleQualifier,
   type CleanupWidenRule,
 } from "@synap-core/types/pod-hygiene";
@@ -101,7 +102,7 @@ registerCleanupAction({
   // Only a PERSON's approval applies it: a request that leads to a rule letting
   // an agent act without asking is never filed by an automatic approval or an
   // agent principal (the executor refuses it with NEEDS_A_PERSON).
-  humanApprovalOnly: true,
+  humanApprovalOnly: CLEANUP_ACTION_HUMAN_APPROVAL_ONLY.widen_auto_approve,
 
   async inspect({ ownerUserId, subjectId, params }) {
     const rule = params?.rule;

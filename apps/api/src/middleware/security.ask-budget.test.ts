@@ -24,6 +24,8 @@ const AI_BUDGET = 2;
 const WRITE_BUDGET = 3;
 const READ_BUDGET = 6;
 let rateLimitMiddleware: MiddlewareHandler;
+/** The hook that imports ./security.js cold: see the note on it below. */
+const IMPORT_TIMEOUT_MS = 60_000;
 
 let n = 0;
 /** A fresh key per test: the limiter's store is module-level. */
@@ -77,7 +79,12 @@ describe("synap_ask budget", () => {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
     }
-  });
+    // The COLD import of ./security.js is the cost here, not the test: 26 s
+    // on an idle devbox at main 6906d674, over 30 s under load (backend#1889's
+    // CI and devbox, twice each), and backend#1888's run timed out at 30 s on
+    // the first try, then passed on retry in 17-20 s. 60 s until the import
+    // is slimmed (pod finding: "security.js cold import is 26 s").
+  }, IMPORT_TIMEOUT_MS);
 
   it("an answer from synap_ask stops at the AI budget, with a hint", async () => {
     const app = makeApp();

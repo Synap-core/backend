@@ -12,9 +12,10 @@
  *     cell (`createModuleFrameHost`): reads go through THE frame read door as
  *     the cell's type, stamped with the page's lens (never the cell's), and
  *     writes through the governed doors (`synap:mutate`).
- *   - Shown or hidden, it is told so with the page's context
- *     (`synap:command-bar`); it asks to close with `synap:command-bar:dismiss`,
- *     and ⌘K inside it closes it too. An object it opens (`synap:navigate`,
+ *   - Shown or hidden, it is told so with the page's context and, on a show,
+ *     the words the opening was handed (`synap:command-bar`, its `query`); it
+ *     asks to close with `synap:command-bar:dismiss`, and ⌘K inside it
+ *     closes it too. An object it opens (`synap:navigate`,
  *     `synap:surface:open`, through the frame link door) closes it.
  *   - Escape on the overlay, or a click outside the bar, closes it.
  *   - It reports `ready` once the cell says so, and `failed` when the cell
@@ -80,6 +81,7 @@ export function closesCommandBar(
 export function CommandBarFrame({
   cellKey,
   open,
+  query: handedQuery = "",
   context,
   onClose,
   onState,
@@ -87,6 +89,12 @@ export function CommandBarFrame({
   cellKey: string;
   /** Shown now. */
   open: boolean;
+  /**
+   * The words this opening was handed (Home's pill), told to the cell with
+   * the show (`synap:command-bar` `query`, frame contract 38): it opens with
+   * them typed. Empty: it opens empty.
+   */
+  query?: string;
   /** The page the person is on: told to the cell, and the lens of its reads. */
   context: CommandBarContext;
   onClose: () => void;
@@ -151,6 +159,7 @@ export function CommandBarFrame({
   );
   const live = srcDoc !== "" && status !== "failed";
   const lensKey = context.workspaceId ?? "";
+  const projectKey = context.projectId ?? "";
 
   useEffect(() => {
     if (unusable) setStatus("failed");
@@ -160,13 +169,14 @@ export function CommandBarFrame({
   }, [status, onState]);
 
   // The bridge: the same frame host as every module cell, as the cell's
-  // type, in the page's lens. A new page rebuilds the host, never the frame.
+  // type, in the page's lens (a project page: the project, in its own space,
+  // as every project frame). A new page rebuilds the host, never the frame.
   useEffect(() => {
     if (!live) return;
     const host = createModuleFrameHost({
       frameWindow: () => frameRef.current?.contentWindow ?? null,
       client,
-      lens: { workspaceId: lensKey || null, projectId: null },
+      lens: { workspaceId: lensKey || null, projectId: projectKey || null },
       identity: { typeKey: cellKey },
       theme: () => themeRef.current,
       locale: () => localeRef.current,
@@ -192,7 +202,7 @@ export function CommandBarFrame({
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [live, client, cellKey, lensKey]);
+  }, [live, client, cellKey, lensKey, projectKey]);
 
   // A cell that never says it is ready failed: the host's own bar opens.
   useEffect(() => {
@@ -209,15 +219,19 @@ export function CommandBarFrame({
   const linkDoor = useFrameLinkDoor(frameRef, live, 0);
   useFrameModuleDoor(frameRef, live, 0);
 
-  // Shown or hidden: the cell is told, with the page it is on.
+  // Shown or hidden: the cell is told, with the page it is on and, on a
+  // show, the words it was handed.
   const contextKey = JSON.stringify(context);
   useEffect(() => {
     if (status !== "ready") return;
     const frame = frameRef.current?.contentWindow;
     if (!frame) return;
-    postToFrame(frame, commandBarMessage(open, JSON.parse(contextKey)));
+    postToFrame(
+      frame,
+      commandBarMessage(open, JSON.parse(contextKey), handedQuery)
+    );
     if (open) frameRef.current?.focus({ preventScroll: true });
-  }, [open, status, contextKey]);
+  }, [open, status, contextKey, handedQuery]);
 
   useEffect(() => {
     const frame = frameRef.current?.contentWindow;
@@ -238,6 +252,20 @@ export function CommandBarFrame({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
+
+  // The dialog is modal: Tab that leaves the frame (its last control, or
+  // Shift+Tab from its first) lands on a guard around it and goes back into
+  // the frame, never to the page behind.
+  const backIntoFrame = () => frameRef.current?.focus({ preventScroll: true });
+  const guard = (edge: "start" | "end") =>
+    open && srcDoc ? (
+      <span
+        tabIndex={0}
+        data-focus-guard={edge}
+        className="absolute h-px w-px overflow-hidden opacity-0 outline-none"
+        onFocus={backIntoFrame}
+      />
+    ) : null;
 
   const label = frameT()("commandBar.label");
   return (
@@ -263,6 +291,7 @@ export function CommandBarFrame({
           // (founder, 11 Dec 2026). Width for a one-list palette.
           className="relative w-[min(760px,92vw)]"
         >
+          {guard("start")}
           {srcDoc && (
             <ModuleSandbox
               frameRef={frameRef}
@@ -273,6 +302,7 @@ export function CommandBarFrame({
               hidden={!open}
             />
           )}
+          {guard("end")}
         </div>
       </div>
       {linkDoor}

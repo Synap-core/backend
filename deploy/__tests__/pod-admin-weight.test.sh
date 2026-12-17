@@ -9,8 +9,9 @@
 # its heap from the host's RAM, so a leak would grow into the backend's share.
 #
 # Asserts on the REAL compose file and the REAL console sources:
-#   1. the health probe reads /api/health and only a 200 passes;
-#   2. /api/health is static and outside the proxy's matcher, so the probe
+#   1. the health probe reads /api/health?probe=liveness (always 200, so a
+#      render-error 503 never marks the container unhealthy) and only a 200 passes;
+#   2. /api/health answers from the process (no pod call) and is outside the proxy's matcher, so the probe
 #      never reaches the gate (and so never the backend);
 #   3. the console has a memory cap (POD_ADMIN_MEM_LIMIT, default 512m) and a
 #      Node heap cap below it.
@@ -25,7 +26,7 @@ import sys, yaml
 s = yaml.safe_load(open(sys.argv[1]))["services"]["pod-admin"]
 test = s["healthcheck"]["test"]
 probe = test[-1]
-assert "http://localhost:3000/api/health'" in probe, probe
+assert "http://localhost:3000/api/health?probe=liveness'" in probe, probe
 assert "statusCode === 200" in probe, probe
 PY
 
@@ -39,8 +40,9 @@ assert 128 <= int(m.group(1)) < 512, m.group(1)
 PY
 
 ROUTE="$HERE/apps/pod-admin/app/api/health/route.ts"
-grep -q '^export const dynamic = "force-static";' "$ROUTE" && grep -q 'export function GET()' "$ROUTE" \
-  && ok "pod-admin: /api/health is a static GET" || bad "pod-admin: /api/health is not a static GET ($ROUTE)"
+grep -q '^export const dynamic = "force-dynamic";' "$ROUTE" && grep -q 'export function GET(' "$ROUTE" \
+  && grep -q 'probe") === "liveness"' "$ROUTE" && ! grep -qE 'fetch\(|podFetch|trpc' "$ROUTE" \
+  && ok "pod-admin: /api/health is a GET that answers from the process (no pod call) and has the liveness door" || bad "pod-admin: /api/health calls the pod, or lost the liveness door ($ROUTE)"
 
 # The proxy's matcher excludes /api, so the probe never reaches the gate.
 grep -q '"/((?!api|' "$HERE/apps/pod-admin/proxy.ts" \

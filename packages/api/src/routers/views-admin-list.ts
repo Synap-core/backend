@@ -15,8 +15,10 @@
  * Paged (offset, at most 100 rows). The page, its total and the pod-wide
  * count per layout are three independent reads, run together.
  *
- * `layoutCounts` is the WHOLE pod (no filter applies to it), grouped by
- * layout AND bound renderer, the two inputs of the one renderer resolution:
+ * `layoutCounts` is the views of the PLACE asked (`workspaceId` or
+ * `projectId`; the whole pod when neither is set: no other filter applies to
+ * it), grouped by layout AND bound renderer, the two inputs of the one
+ * renderer resolution:
  * the page derives from it which views the installed renderers cannot draw,
  * and how many, without downloading a single view; and it sends the pairs
  * back as `layouts` to list only the drawn (or undrawn) ones, so the row
@@ -41,6 +43,7 @@ import {
 } from "@synap/database";
 import { podAdminProcedure } from "../trpc.js";
 import { escapeLikePattern } from "../utils/like-pattern.js";
+import { projectLensSpaceIds } from "../utils/project-lens-spaces.js";
 import { NOT_AN_EMPTY_AUTO_BOARD } from "../utils/view-visibility.js";
 
 export const VIEWS_ADMIN_LIST_MAX_LIMIT = 100;
@@ -63,6 +66,12 @@ export const viewsAdminListInput = z.object({
   /** One space; `null` = the pod-wide views (no space). Omitted = all. */
   workspaceId: z.string().uuid().nullable().optional(),
   /**
+   * One project: the views of its spaces, read as Data and Engine read a
+   * project (`projectLensSpaceIds`); the answer names those spaces
+   * (`projectSpaceIds`). Ignored when `workspaceId` is given.
+   */
+  projectId: z.string().uuid().optional(),
+  /**
    * Leave out the empty boards the desktop app made by itself and nobody
    * edited (`NOT_AN_EMPTY_AUTO_BOARD`): a list that offers views to CHOOSE
    * (the Home picker) sets it; the admin's tidy-up list keeps every row.
@@ -77,8 +86,23 @@ const boundRenderer = drizzleSql`coalesce(${views.config} -> 'render', 'null'::j
 
 export const viewsAdminList = podAdminProcedure
   .input(viewsAdminListInput)
-  .query(async ({ input }) => {
-    const where: SQL[] = [];
+  .query(async ({ ctx, input }) => {
+    // Where the views live: one space, the pod-wide ones, or a project's
+    // spaces. It narrows the page AND the layout counts.
+    let place: SQL | undefined;
+    let projectSpaceIds: string[] | null = null;
+    if (input.workspaceId === null) place = isNull(views.workspaceId);
+    else if (input.workspaceId)
+      place = eq(views.workspaceId, input.workspaceId);
+    else if (input.projectId) {
+      const spaces = await projectLensSpaceIds(ctx, input.projectId);
+      projectSpaceIds = spaces;
+      place =
+        spaces.length === 0
+          ? drizzleSql`false`
+          : inArray(views.workspaceId, spaces);
+    }
+    const where: SQL[] = place ? [place] : [];
     const term = input.search?.trim();
     if (term) where.push(ilike(views.name, `%${escapeLikePattern(term)}%`));
     if (input.types) where.push(inArray(views.type, input.types));
@@ -93,9 +117,6 @@ export const viewsAdminList = podAdminProcedure
               )
             )!
       );
-    if (input.workspaceId === null) where.push(isNull(views.workspaceId));
-    else if (input.workspaceId)
-      where.push(eq(views.workspaceId, input.workspaceId));
     if (input.hideEmptyAutoBoards) where.push(NOT_AN_EMPTY_AUTO_BOARD);
     const filter = where.length > 0 ? and(...where) : undefined;
 
@@ -127,6 +148,7 @@ export const viewsAdminList = podAdminProcedure
           count: drizzleSql<number>`count(*)::int`,
         })
         .from(views)
+        .where(place)
         .groupBy(views.type, boundRenderer),
     ]);
 
@@ -137,6 +159,9 @@ export const viewsAdminList = podAdminProcedure
     return {
       items: items.map((row) => ({ ...row, render: row.render ?? null })),
       total: Number(totalRow?.count ?? 0),
+      // The spaces a `projectId` was read in (null when none was asked):
+      // the lists the page filters itself (Looks, Cells) keep the same ones.
+      projectSpaceIds,
       typeCounts: [...typeCounts].map(([type, count]) => ({ type, count })),
       layoutCounts: layoutCounts.map((c) => ({
         type: c.type,

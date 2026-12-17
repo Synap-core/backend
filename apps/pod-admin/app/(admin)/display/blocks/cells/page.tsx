@@ -28,6 +28,7 @@ import {
   useConsoleQuery,
   useOpenRedirect,
 } from "../../_lib/console/use-console-query";
+import { CATALOGS as DISPLAY_CATALOGS } from "../../_lib/copy";
 import { DisplayFilters, NoMatch } from "../../_lib/display-shell";
 import { consoleItemHref } from "../../_lib/display-tabs";
 import { CATALOGS } from "./_lib/copy";
@@ -50,6 +51,7 @@ const CELL_MARK = objectMark("cell");
 function CellsInner() {
   useOpenRedirect("cells");
   const t = useT(CATALOGS);
+  const shell = useT(DISPLAY_CATALOGS);
   const { query } = useConsoleQuery();
   const cells = useCells();
   const filters = filtersOf(query);
@@ -76,6 +78,7 @@ function CellsInner() {
     customFailed: cells.custom.isError,
     usageFailed: cells.usage.read === "failed",
     origin: cells.origin,
+    whereFailed: cells.whereState === "failed",
   });
 
   const chips = (
@@ -103,10 +106,17 @@ function CellsInner() {
         title={t("cells.title")}
         hint={t("cells.hint")}
         count={shown.length}
-        loading={cells.custom.isLoading}
+        loading={cells.custom.isLoading || cells.whereState === "loading"}
         isError={failures.listError}
-        onRetry={() => void cells.custom.refetch()}
-        errorMessage={t("cells.custom.failed.only")}
+        onRetry={() => {
+          if (cells.whereState === "failed") cells.retryWhere();
+          if (cells.custom.isError) void cells.custom.refetch();
+        }}
+        errorMessage={
+          cells.whereState === "failed"
+            ? shell("scope.failed")
+            : t("cells.custom.failed.only")
+        }
         rowCount={page.length}
         emptyMessage={
           cells.rows.length === 0 ? (

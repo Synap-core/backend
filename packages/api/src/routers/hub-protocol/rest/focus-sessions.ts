@@ -48,9 +48,28 @@ import {
   drizzleSql,
   liveRunStatusWhere,
   getRequestGrant,
+  getRequestApiKeyId,
+  getRequestClientKey,
+  getRequestRunReport,
+  parseProcessIdentity,
+  RUNNER_PROGRAM_HEADER,
+  users,
   workUnitActorOf,
   writeSessionPatch,
+  type RosterReplaced,
 } from "@synap/database";
+import {
+  claimRun,
+  readRequestRunFence,
+  runnerMachineSql,
+  runSupersededBody,
+} from "../../../services/focus-sessions/run-fence.js";
+import {
+  computerWakeView,
+  type ComputerWakeView,
+} from "../../../services/machine-roster.js";
+import { cliOutdatedRefusal } from "../../../services/cli-minimum.js";
+import { parseRunnerClientKey } from "../../../services/focus-sessions/session-runners.js";
 import { sessionReadableWhere } from "../../../access/session-visibility.js";
 import {
   sessionHolderReadable,
@@ -77,6 +96,7 @@ import { TRACK_STAGE_POSITIONS } from "@synap-core/types/units";
 import {
   ASK_LIMITS,
   AskAnswerValueSchema,
+  AskResolvesWhenSchema,
   AskSchema,
   PROVIDE_SECRET_USES,
 } from "@synap-core/types/ask";
@@ -111,6 +131,19 @@ import {
 import { listNeedsYouOwed } from "../../../services/signals/needs-you-owed.js";
 import { sessionStarterNames } from "../../../services/focus-sessions/draft-asks.js";
 import { withoutServerOwnedSessionMetadata } from "../../../services/focus-sessions/session-metadata.js";
+import {
+  agentWholesaleRoster,
+  REMOVE_AS,
+  REMOVE_AS_WITHOUT_REMOVAL_SENTENCE,
+  reassignReplaces,
+  tellRoomOfRosterReplace,
+  WHOLESALE_DROP_SENTENCE,
+} from "../../../services/focus-sessions/child-run-acts.js";
+import {
+  resolveHandRole,
+  ROLE_WITHOUT_HAND_SENTENCE,
+  type HandedRole,
+} from "../../../services/focus-sessions/hand-role.js";
 import {
   resolveSessionSubject,
   type SessionSubject,
@@ -177,10 +210,10 @@ import {
   type ExpectedOutput,
 } from "@synap/playbooks";
 import {
-  blockExpectedOutput,
   unblockExpectedOutput,
   type BlockExpectedOutputResult,
 } from "../../../services/focus-sessions/block-output.js";
+import { fileAsk } from "../../../services/focus-sessions/file-ask.js";
 import {
   expectedOutputWireSchema,
   outputRefWireSchema,
@@ -193,7 +226,7 @@ import {
   isOwnSessionCriteriaChange,
   postOwnCriteriaChangeNotice,
 } from "../../../services/focus-sessions/update-session.js";
-import { stampAskProvenance } from "../../../services/focus-sessions/slot-asked-event.js";
+import { fileAskList } from "../../../services/focus-sessions/file-ask-list.js";
 import {
   readSessionUndoSnapshot,
   stampSessionUpdate,
@@ -205,6 +238,7 @@ import {
 import { restatedAskHints } from "../../../services/focus-sessions/ask-text.js";
 import { ErrorSchema, uuidParam, uuidQueryParam } from "./_codecs/_openapi.js";
 import { registerOpenApi } from "./_codecs/_register.js";
+import { CliOutdatedSchema } from "./_codecs/computer.js";
 import {
   confineWorkspaceOrForbidden,
   errCode,
@@ -230,7 +264,7 @@ import {
   sessionHandOffRefusal,
   type AgentHandOffDecision,
 } from "../../../services/focus-sessions/agent-hand-off.js";
-import { actingAgentUserId, createHubProtocolCallerContext } from "../utils.js";
+import { createHubProtocolCallerContext, hubActingAgent } from "../utils.js";
 import { revertSession } from "../../../services/focus-sessions/revert-session.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
 import { canUserSeeChannel } from "../../../utils/channel-visibility.js";
@@ -247,6 +281,30 @@ import {
   readSessionDeploys,
   SESSION_READ_DETAIL_ERROR,
 } from "../../../services/focus-sessions/session-lean.js";
+
+/**
+ * The computer an agent runs on (its host, or itself for a `machine` agent),
+ * as the waker's poll names it: THE builder (`computerWakeView`), read from
+ * the computer's user row. What a CLI the run claim refused as outdated reads
+ * to update itself. `null` = the agent has no computer. Here, not in the run
+ * fence: the fence sits on the governance gate's path, and the roster reads
+ * machine-connect, which reads the gate (a module cycle).
+ */
+async function computerOfAgent(
+  agentUserId: string | null
+): Promise<ComputerWakeView | null> {
+  if (!agentUserId) return null;
+  const [machine] = await db
+    .select({
+      id: users.id,
+      name: users.name,
+      agentMetadata: users.agentMetadata,
+    })
+    .from(users)
+    .where(drizzleSql`${users.id} = ${runnerMachineSql(agentUserId)}`)
+    .limit(1);
+  return machine ? computerWakeView(machine) : null;
+}
 
 // ── Wire schemas ───────────────────────────────────────────────────────────
 
@@ -528,6 +586,13 @@ const CreateBodySchema = z
     channelId: z.string().uuid().optional(),
     agentIds: z.array(z.string()).optional(),
     /**
+     * With `agentIds`: the ROLE the agents it is handed to wear for its work
+     * (a personality slug the person can wear, `hand-role.ts`). Checked by
+     * `createFocusSession`: unknown → 400 `UNKNOWN_ROLE`; with no agent
+     * handed → 400. Never dropped.
+     */
+    role: z.string().min(1).max(200).optional(),
+    /**
      * The entity this session is ABOUT — the subject-spine anchor. Floored
      * server-side through the same `isOutputRefVisible` predicate an output's
      * ref goes through; an entity the caller cannot see is a 404.
@@ -575,6 +640,16 @@ const CreateBodySchema = z
      * `deduped: true` (near-goal sessions ride `dedupCandidates`).
      */
     forceCreate: z.boolean().optional(),
+    /**
+     * The agent this start is governed as, for a key that is not itself an
+     * agent: the first-party IS naming the persona it runs (PATCH's rule,
+     * `hubActingAgent`). Only an agent of the key's person, and on a
+     * pod-signed IS turn only the agent the pod signed for it (403
+     * otherwise); an agent key's own identity always wins. With it, `agentIds` on the
+     * create is that agent's hand-off, decided by `gateAgentHandOff`, never
+     * the person's ungoverned add.
+     */
+    agentUserId: z.string().uuid().optional(),
   })
   .refine((b) => !!b.workspaceId || !!b.projectId || !!b.trackId, {
     message: "Provide a workspaceId, a projectId or a trackId",
@@ -664,11 +739,19 @@ const UpdateBodySchema = z.object({
   // cannot lose a concurrent attach; the two may be sent together, in which
   // case the wholesale assignment lands first and the append is applied on top.
   addAgentId: z.string().min(1).optional(),
+  // With `addAgentId`: the ROLE it wears for this work (a personality slug
+  // the person can wear, `hand-role.ts`); unknown → 400 `UNKNOWN_ROLE`.
+  role: z.string().min(1).max(200).optional(),
   // Take ONE agent off the roster, through the ONE detach door
   // (`detachSessionAgent`), never the wholesale `agentIds`. A person, and an
   // agent removing ITSELF, apply at once; an agent removing ANOTHER agent
   // asks its own door (`focus_session/remove_agent`, `gateAgentRemoval`).
   removeAgentId: z.string().min(1).optional(),
+  // With `removeAgentId`: what the removal IS (plan 50e1ee8e W2, child acts):
+  // `stop` (the agent's run ends now) or `take_over` (the person takes the
+  // session over); its run is fenced with that cause and the room says who.
+  // Without it, a removal sent with an `addAgentId` is a reassign.
+  removeAs: z.enum(REMOVE_AS).optional(),
   // What the session must yield: UPSERTED by key onto the stored lists,
   // then written through `expectedOutputs` / `criteria` below (one merge).
   outcomes: outcomeDeclarationsSchema.optional(),
@@ -781,6 +864,15 @@ const BlockOutputBodySchema = z.object({
    * (`focus-sessions.ask-wire.test.ts`).
    */
   ask: AskSchema.nullable().optional(),
+  /**
+   * The event that answers the question without the person (A7): checked by
+   * the ONE rule (`vetAskResolvesWhen`); already happened = NOT ASKED
+   * (`status: 'not_asked'`, nothing handed over). Omitted keeps a stored one;
+   * an agent's routine confirm whose `ref` is ONE of the person's proposals
+   * takes that one (never a PR, never from `lookedAt`). `null` = none, nothing
+   * derived.
+   */
+  resolvesWhen: AskResolvesWhenSchema.nullable().optional(),
 });
 
 const UnblockOutputBodySchema = z.object({
@@ -829,6 +921,9 @@ const AnswerOutputBodySchema = z
 const RelayAnswerBodySchema = RelaySessionAnswerInputSchema;
 
 /** The long-poll's query: the poll cursor, plus a bounded wait (V1 G4). */
+/** `POST /focus-sessions/:id/run-claim` (0510): the run's process, as its X-Synap-Process. */
+const RunClaimBodySchema = z.object({ process: z.string().min(1).max(300) });
+
 const SessionAnswersWaitQuerySchema = z.object({
   since: z
     .string()
@@ -1597,7 +1692,10 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       "reading agent's next turn (an answer, the owner's words, a decided " +
       "proposal, a merged or closed PR, finished checks, an ended blocker, a " +
       "signal, a pause the pod resumed); never for what the reading agent " +
-      "caused itself (an answer it relayed, a proposal it decided).",
+      "caused itself (an answer it relayed, a proposal it decided). A worker " +
+      "run that was replaced (it names its run with `X-Synap-Session` + " +
+      "`X-Synap-Process`; the run fence, 0510) is answered at once " +
+      "`{superseded: true, code: 'RUN_SUPERSEDED', by, epoch, message}`.",
     request: {
       params: z.object({ id: z.string().uuid() }),
       query: SessionAnswersWaitQuerySchema,
@@ -1625,6 +1723,66 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       400: { description: "Bad request", schema: ErrorSchema },
       403: { description: "Forbidden", schema: ErrorSchema },
       404: { description: "Not found", schema: ErrorSchema },
+      500: { description: "Internal error", schema: ErrorSchema },
+    },
+  });
+
+  registerOpenApi(app, {
+    method: "post",
+    path: "/focus-sessions/:id/run-claim",
+    tags: ["FocusSessions"],
+    summary: "Claim the session for a worker run about to launch",
+    description:
+      "The run fence (0510): a worker calls it with its key BEFORE it launches " +
+      "a run, naming the run's process (its `X-Synap-Process`). Answers the " +
+      "run's `epoch` (the same one again for the same process) and replaces " +
+      "every other worker run of the session: their writes are then refused " +
+      "`409 RUN_SUPERSEDED`. 409 `RUN_HELD` when another worker run of the " +
+      "session is live: do not launch. 409 `RUN_SUPERSEDED` when this process " +
+      "was already replaced. 426 `cli_outdated` when the CLI is below the minimum. " +
+      "403 `SESSION_NOT_YOURS` when the session is not the key's person's, has " +
+      "ended, or does not have the calling agent on its roster. A 404 " +
+      "comes only from an older pod: launch without a claim.",
+    request: {
+      params: z.object({ id: z.string().uuid() }),
+      body: RunClaimBodySchema,
+    },
+    responses: {
+      200: {
+        description: "Claimed",
+        schema: z.object({
+          epoch: z.number().int(),
+          claimedAt: z.string(),
+        }),
+      },
+      400: { description: "Bad request", schema: ErrorSchema },
+      403: {
+        description:
+          "SESSION_NOT_YOURS (not the key's person's session, ended, or the agent is not on it), or not a key",
+        schema: ErrorSchema,
+      },
+      409: {
+        description:
+          "RUN_HELD (another run is live: `heldBy {process, computer, since}`) or RUN_SUPERSEDED (`by`, `epoch`, `message`)",
+        schema: z.object({
+          code: z.enum(["RUN_HELD", "RUN_SUPERSEDED"]),
+          heldBy: z
+            .object({
+              process: z.string(),
+              computer: z.string().nullable(),
+              since: z.string(),
+            })
+            .optional(),
+          by: z.string().optional(),
+          epoch: z.number().int().nullable().optional(),
+          message: z.string().optional(),
+        }),
+      },
+      426: {
+        description:
+          "cli_outdated: the CLI is below the minimum this pod takes",
+        schema: CliOutdatedSchema,
+      },
       500: { description: "Internal error", schema: ErrorSchema },
     },
   });
@@ -2299,7 +2457,21 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // Capture agent so focus_session.create auto-approves; otherwise keep the
       // caller's own agent identity (normal governance).
       const ctxAgentUserId = c.get("agentUserId") as string | undefined;
-      const agentUserId = await resolveCaptureActorUserId(c, ctxAgentUserId);
+      // The acting agent, PATCH's resolution (`hubActingAgent`): the IS (an
+      // `is_internal` key) names its persona in the body; any other key's own
+      // agent wins; a body agent that is not the key's person's, or not the
+      // agent the pod signed this IS turn for, is refused (FORBIDDEN → 403
+      // through the catch below). The session-first flags below stay keyed
+      // on the KEY's agent (`ctxAgentUserId`).
+      const resolvedAgentUserId = await hubActingAgent(
+        c,
+        userId,
+        body.agentUserId
+      );
+      const agentUserId =
+        body.agentUserId !== undefined
+          ? resolvedAgentUserId
+          : await resolveCaptureActorUserId(c, resolvedAgentUserId);
       const result = await createFocusSession({
         userId,
         workspaceId,
@@ -2312,6 +2484,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         correlationId: body.correlationId,
         channelId: body.channelId ?? null,
         agentIds: body.agentIds,
+        ...(body.role !== undefined ? { role: body.role } : {}),
         templateId: body.templateId,
         params: body.params,
         // Session-first defaults are for AI starts only — keyed on the KEY's
@@ -2392,6 +2565,16 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         ...(result.offers ? { offers: result.offers } : {}),
         ...(result.adopted ? { adopted: true } : {}),
         ...(result.targets ? { targets: result.targets } : {}),
+        // The agents this start handed the session to, one decision each, as
+        // PATCH says them: `proposed` (NOT on the roster until a person
+        // approves; its proposalId and reviewUrl), `denied` (its reason),
+        // `granted`. Dropping them hid a held or refused hand-off.
+        ...(result.handOffs ? { handOffs: result.handOffs } : {}),
+        // What the start did not keep as sent: said back, never silent.
+        ...(result.warnings ? { warnings: result.warnings } : {}),
+        // Bind on facts (an agent's start): the one line saying which
+        // playbook the pod bound and why, or why none.
+        ...(result.binding ? { binding: result.binding } : {}),
         // Born into a stage that moves the subject: what the move did.
         ...(result.subjectMove ? { subjectMove: result.subjectMove } : {}),
       });
@@ -2636,19 +2819,17 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         : undefined;
 
       // Step 3: governance membrane. The write is governed as the KEY's agent —
-      // `actingAgentUserId`, the ONE resolution the hub tRPC routers use (with
-      // the same `is_internal` carve-out as `getCaller`: the IS names the
-      // persona it runs in the body). A body `agentUserId` is honoured only for
+      // `hubActingAgent` (`actingAgentUserId`, the ONE resolution the hub tRPC
+      // routers use, with the same `is_internal` carve-out as `getCaller`: the
+      // IS names the persona it runs in the body, and a pod-signed IS turn
+      // only the agent the pod signed for it). A body `agentUserId` is honoured only for
       // a key that is not itself an agent, and only for an agent of the key's
       // person; anyone else's agent is refused (FORBIDDEN → 403). With no body
       // agent, the capture path (X-Capture: 1) attributes the write to the
       // seeded Capture agent so focus_session.update auto-approves.
-      const keyAgentUserId =
-        c.get("keyType") === "is_internal"
-          ? undefined
-          : (c.get("agentUserId") as string | undefined);
-      const resolvedAgentUserId = await actingAgentUserId(
-        { agentUserId: keyAgentUserId, userId },
+      const resolvedAgentUserId = await hubActingAgent(
+        c,
+        userId,
         patch.agentUserId
       );
       const agentUserId =
@@ -2670,7 +2851,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // the reply names the card they have. Before the membrane, so a
       // proposal never carries the twin either. A pod-run agent's turn calls
       // with the AI service's internal key, which names no acting agent here
-      // (`keyAgentUserId` above): it is an agent's write all the same — the
+      // (`hubActingAgent` above): it is an agent's write all the same — the
       // live twin (session cf60123c) was filed exactly that way (`update_run`).
       let deduped: DedupedQuestion[] = [];
       if (
@@ -2722,6 +2903,51 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // A held (proposed) agent is dropped from this patch — approval attaches
       // it; when nothing else was asked for, the proposal IS the answer.
       const handOffs: AgentHandOffDecision[] = [];
+      // THE ROLE the added agent wears (`hand-role.ts`), checked first.
+      let handRole: HandedRole | null = null;
+      if (patch.role !== undefined) {
+        if (patch.addAgentId === undefined) {
+          return c.json({ error: ROLE_WITHOUT_HAND_SENTENCE }, 400);
+        }
+        const r = await resolveHandRole(userId, patch.role);
+        if (!r.ok) return c.json({ error: r.message, code: r.code }, 400);
+        handRole = r.role;
+      }
+      if (patch.removeAs !== undefined && patch.removeAgentId === undefined) {
+        return c.json({ error: REMOVE_AS_WITHOUT_REMOVAL_SENTENCE }, 400);
+      }
+      // An AGENT's wholesale roster never takes ANOTHER agent off ungated
+      // (the #1761 rule): one plain swap becomes the reassign below (ONE
+      // hand-off proposal carrying the removal, never auto-granted); any
+      // other list that leaves an agent out is refused, nothing written.
+      if (agentUserId && patch.agentIds !== undefined) {
+        const wholesale = agentWholesaleRoster(
+          agentUserId,
+          Array.isArray(existing.agentIds) ? existing.agentIds : [],
+          patch.agentIds
+        );
+        if (wholesale.kind === "refuse") {
+          return c.json({ error: WHOLESALE_DROP_SENTENCE }, 400);
+        }
+        if (wholesale.kind === "swap") {
+          if (
+            patch.addAgentId !== undefined ||
+            patch.removeAgentId !== undefined
+          ) {
+            return c.json({ error: WHOLESALE_DROP_SENTENCE }, 400);
+          }
+          delete patch.agentIds;
+          patch.addAgentId = wholesale.addAgentId;
+          patch.removeAgentId = wholesale.removeAgentId;
+        }
+      }
+      // An agent's REASSIGN (hands the session to one agent, takes ANOTHER
+      // off in the same act): ONE hand-off proposal carrying both halves,
+      // never auto-granted (`replacesAgentId`).
+      const replaces =
+        agentUserId && patch.addAgentId !== undefined
+          ? reassignReplaces(agentUserId, patch.addAgentId, patch)
+          : undefined;
       if (!agentUserId && patch.addAgentId !== undefined) {
         // A PERSON's own add: no governance, but THE route's refusal for the
         // session (`sessionHandOffRefusal`, the MCP and tRPC doors' rule).
@@ -2750,6 +2976,12 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
             title: existing.title,
             agentId,
             reasoning: patch.reasoning,
+            ...(handRole && agentId === patch.addAgentId?.trim()
+              ? { handedRole: handRole }
+              : {}),
+            ...(replaces && agentId === patch.addAgentId?.trim()
+              ? { replacesAgentId: replaces }
+              : {}),
           });
           if (decision.status === "denied") {
             return c.json({ error: decision.reason }, 403);
@@ -2772,6 +3004,12 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
             held.includes(patch.addAgentId.trim())
           ) {
             delete patch.addAgentId;
+            delete patch.role;
+            // The removal rides the hand-off's proposal: never a second one.
+            if (replaces) {
+              delete patch.removeAgentId;
+              delete patch.removeAs;
+            }
           }
           if (!patchAsksForMore(patch, roster)) {
             const first = proposed[0]!;
@@ -2798,7 +3036,17 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // refusing the session), at once; an agent removing ANOTHER agent asks
       // its own door. Nothing else asked ⇒ its outcome answers.
       let removal: AgentHandOffDecision | undefined;
-      if (patch.removeAgentId !== undefined) {
+      // A PERSON's REASSIGN (an add and a removal of another agent in one
+      // patch) is not applied here: both halves land together, in the
+      // transaction that writes the rest of the patch (`reassignSessionAgent`
+      // below), so a refused or conflicting rest leaves the roster as it was
+      // and the room silent. The MCP door's rule.
+      const personReassign =
+        !agentUserId &&
+        patch.addAgentId !== undefined &&
+        patch.removeAgentId !== undefined &&
+        patch.removeAgentId.trim() !== patch.addAgentId.trim();
+      if (patch.removeAgentId !== undefined && !personReassign) {
         // The one removal path (`removeSessionAgent`), the MCP door's own.
         const removed = await removeSessionAgent({
           userId,
@@ -2806,8 +3054,15 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           session: existing,
           agentId: patch.removeAgentId,
           reasoning: patch.reasoning,
+          ...(patch.removeAs ? { removeAs: patch.removeAs } : {}),
+          // An agent this same act puts on the session (still in the patch:
+          // a person's, or a granted hand-off): the removal is a reassign.
+          ...(patch.addAgentId !== undefined
+            ? { handedToAgentId: patch.addAgentId }
+            : {}),
         });
         delete patch.removeAgentId;
+        delete patch.removeAs;
         removal = removed.removal;
         const roster = removed.agentIds;
         if (removal?.status === "denied") {
@@ -2954,6 +3209,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           ...(patch.addAgentId !== undefined
             ? { addAgentId: patch.addAgentId }
             : {}),
+          ...(patch.addAgentId !== undefined && handRole
+            ? { handedRole: handRole }
+            : {}),
           // The caller's list AS SENT. An agent's list is add-or-update (C6):
           // the executor re-applies that upsert against the row as it is at
           // approval, and the review shows the list as it would land then
@@ -3075,12 +3333,12 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       if (patch.expectedOutputs !== undefined) {
         const stored =
           (existing.expectedOutputs as typeof patch.expectedOutputs) ?? [];
-        set.expectedOutputs = stampAskProvenance(
+        set.expectedOutputs = fileAskList(
           stored,
           mergeExpectedOutputs(stored, patch.expectedOutputs, {
             keepUnlisted: !!agentUserId,
           }),
-          { askedBy: agentUserId ?? null }
+          { door: "hub_patch", provenance: { askedBy: agentUserId ?? null } }
         );
       }
       // Shallow-merge, exactly like the `metadata` bag below — `verificationReport`
@@ -3138,20 +3396,64 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         : null;
 
       let updated: typeof focusSessions.$inferSelect | undefined;
-      try {
-        [updated] = await writeSessionPatch(db, {
+      // A wholesale roster replace that took an agent off: said in the room
+      // after the write, as every door that takes an agent off says it.
+      const rosterChange: { replaced?: RosterReplaced } = {};
+      // A person's reassign, in the same transaction as the row write; said
+      // in the room only after it committed.
+      const reassigned: {
+        agentIds?: string[];
+        afterCommit?: () => Promise<void>;
+      } = {};
+      const writeRow = (database: Parameters<typeof writeSessionPatch>[0]) =>
+        writeSessionPatch(database, {
           sessionId: id,
           set,
           actor: workUnitActorOf(userId, agentUserId),
           hold: patch.hold,
           occurredAt: patch.occurredAt ? new Date(patch.occurredAt) : null,
           expectedStatus: patch.expectedStatus ?? null,
+          onRosterReplaced: (change) => {
+            rosterChange.replaced = change;
+          },
         });
+      try {
+        [updated] = !personReassign
+          ? await writeRow(db)
+          : await db.transaction(async (tx) => {
+              const rows = await writeRow(tx);
+              // AFTER the row update, as the append below: a wholesale
+              // replace sent with it never discards the reassign.
+              const { reassignSessionAgent } =
+                await import("../../../services/focus-sessions/attach-session-agent.js");
+              const r = await reassignSessionAgent({
+                sessionId: id,
+                agentId: patch.addAgentId!,
+                removeAgentId: patch.removeAgentId!,
+                userId,
+                role: handRole?.slug ?? null,
+                actor: { userId, agentUserId: null },
+                ...(patch.removeAs ? { removeAs: patch.removeAs } : {}),
+                tx,
+              });
+              reassigned.afterCommit = r.afterCommit;
+              if (r.detached.status === "detached") {
+                reassigned.agentIds = r.detached.agentIds;
+              }
+              return rows;
+            });
       } catch (err) {
         // Moved between the read above and the write: the same conflict.
         const stale = lifecycleConflictOf(err);
         if (stale) return c.json(stale, 409);
         throw err;
+      }
+      if (rosterChange.replaced) {
+        await tellRoomOfRosterReplace(id, rosterChange.replaced);
+      }
+      await reassigned.afterCommit?.();
+      if (updated && reassigned.agentIds) {
+        updated = { ...updated, agentIds: reassigned.agentIds };
       }
 
       if (updated && ownCriteriaReceiptId) {
@@ -3207,13 +3509,14 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // where neither silently discards the other. Folding the append into `set`
       // instead would be a second append implementation with no lock — the exact
       // read-modify-write race the door exists to own.
-      if (updated && patch.addAgentId !== undefined) {
+      if (updated && patch.addAgentId !== undefined && !personReassign) {
         const { attachSessionAgent } =
           await import("../../../services/focus-sessions/attach-session-agent.js");
         const attached = await attachSessionAgent({
           sessionId: id,
           agentId: patch.addAgentId,
           userId,
+          role: handRole?.slug ?? null,
         });
         if (attached.status === "attached") {
           updated = { ...updated, agentIds: attached.agentIds };
@@ -3431,6 +3734,119 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         );
       }
       logger.error({ err, id }, "focus-sessions.update failed");
+      return c.json(
+        { error: err instanceof Error ? err.message : "Unknown error" },
+        httpStatusForTrpcError(err) as never
+      );
+    }
+  });
+
+  registerOpenApi(app, {
+    method: "get",
+    path: "/focus-sessions/:id/review",
+    tags: ["FocusSessions"],
+    summary: "The review bundle of one output of a session",
+    description:
+      "What a person reads before approving ONE result of a session, in one " +
+      "read (the same bundle as tRPC `focusSessions.reviewBundle`). " +
+      "`output`: the declared output (`outputKey`), `reviewKind` `code` (a " +
+      "code change the session recorded) or `pod_data`, and its " +
+      "outcome. `changed`: its work unit with the change state the pod recorded, " +
+      "the records produced for it, and every proposal that claims it " +
+      "(`data.expectedKey`, else `data.expectedLabel`). `checks`: the " +
+      "criteria that check it, with their verdicts, and the session's check " +
+      "jobs. `run`: the newest run (verdict, exit, model, provider), the " +
+      "completion summary and the room's last lines. `decision`: the pending " +
+      "proposals that claim it (each title says what approving it does) and " +
+      "the grades owed on it. A section that failed is `{status: " +
+      "'unavailable', reason}`, never empty. 404 when the session is not " +
+      "readable or declares no output with that key (an input slot, a " +
+      "playbook param or a criterion's grade, is not one); 400 without " +
+      "`outputKey`.",
+    request: {
+      params: z.object({ id: z.string().uuid() }),
+      query: z.object({ outputKey: z.string().min(1).max(200) }),
+    },
+    responses: {
+      200: {
+        description: "The review bundle",
+        schema: z.object({
+          version: z.literal(1),
+          sessionId: z.string(),
+          output: z.object({
+            key: z.string(),
+            label: z.string(),
+            kind: z.string(),
+            reviewKind: z.enum(["code", "pod_data"]),
+            outcome: z.unknown(),
+          }),
+          changed: z.object({
+            workUnits: z.unknown(),
+            records: z.unknown(),
+            proposals: z.unknown(),
+          }),
+          checks: z.object({ criteria: z.unknown(), gates: z.unknown() }),
+          run: z.object({
+            latest: z.unknown(),
+            completion: z.unknown(),
+            room: z.unknown(),
+          }),
+          decision: z.object({ pending: z.unknown(), owed: z.unknown() }),
+        }),
+      },
+      400: { description: "Bad request", schema: ErrorSchema },
+      403: { description: "Forbidden", schema: ErrorSchema },
+      404: { description: "Not found", schema: ErrorSchema },
+      500: { description: "Internal error", schema: ErrorSchema },
+    },
+  });
+
+  /**
+   * GET /focus-sessions/:id/review?outputKey= — the review bundle of ONE
+   * output (`review-bundle.ts`), under the session read floor of GET
+   * /focus-sessions/:id. Fenced to keys that read the whole packet.
+   */
+  app.get("/focus-sessions/:id/review", async (c) => {
+    if (!hasScope(c.get("scopes") as string[], "hub-protocol.read")) {
+      return c.json({ error: "Missing scope: hub-protocol.read" }, 403);
+    }
+    const id = c.req.param("id");
+    if (!isUuid(id)) {
+      return c.json({ error: `Focus session ${id} not found` }, 404);
+    }
+    const outputKey = c.req.query("outputKey")?.trim() ?? "";
+    if (!outputKey || outputKey.length > 200) {
+      return c.json(
+        { error: "outputKey is required: the key of the output to review." },
+        400
+      );
+    }
+    const acting = await resolveActingContext(c, {});
+    if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+    try {
+      const row = await db.query.focusSessions.findFirst({
+        where: and(
+          eq(focusSessions.id, id),
+          sessionReadableWhere({ userId: acting.userId })
+        ),
+      });
+      if (!row) return c.json({ error: `Focus session ${id} not found` }, 404);
+      const { readSessionReviewBundle } =
+        await import("../../../services/focus-sessions/review-bundle.js");
+      const bundle = await readSessionReviewBundle(row, outputKey, {
+        userId: acting.userId,
+      });
+      if (!bundle) {
+        return c.json(
+          {
+            error: `This session declares no output with key "${outputKey}"`,
+          },
+          404
+        );
+      }
+      return c.json(bundle);
+    } catch (err) {
+      logger.error({ err, id }, "focus-sessions.review failed");
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
         httpStatusForTrpcError(err) as never
@@ -4565,6 +4981,16 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
             // Named, never defaulted: the `default` below is the SUCCESS arm,
             // so an unhandled refusal would answer 200 with no label at all.
             return c.json({ error: result.reason }, 400);
+          case "not_asked":
+            // Not a refusal: the question was moot before it was asked.
+            // Nothing was handed over; the line says why.
+            return c.json({
+              ok: true as const,
+              status: "not_asked" as const,
+              expectedLabel: parsed.data.expectedLabel,
+              message: result.reason,
+              resolvesWhen: result.resolvesWhen,
+            });
           default:
             return c.json({
               ok: true as const,
@@ -4581,6 +5007,12 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
               ...("deduped" in result && result.deduped
                 ? { deduped: result.deduped }
                 : {}),
+              ...("resolvesWhen" in result && result.resolvesWhen
+                ? { resolvesWhen: result.resolvesWhen }
+                : {}),
+              ...("derived" in result && result.derived
+                ? { derived: result.derived }
+                : {}),
             });
         }
       } catch (err) {
@@ -4596,7 +5028,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
   slotOwnershipRoute(
     "block",
     ({ sessionId, userId, agentUserId, body }) =>
-      blockExpectedOutput({
+      fileAsk({
         sessionId,
         userId,
         ...(body as z.infer<typeof BlockOutputBodySchema>),
@@ -4976,6 +5408,11 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
     try {
       const acting = await resolveActingContext(c, {});
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      // A replaced run (0510, the run fence) waits for nothing: told at once.
+      const fence = await readRequestRunFence();
+      if (fence) {
+        return c.json({ superseded: true, ...runSupersededBody(fence) });
+      }
       const agentUserId = (c.get("agentUserId") as string | undefined) ?? null;
       const common = {
         sessionId: id,
@@ -5004,6 +5441,128 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       return c.json(result);
     } catch (err) {
       logger.error({ err, id }, "focus-sessions.answers.wait failed");
+      return c.json(
+        { error: err instanceof Error ? err.message : "Unknown error" },
+        httpStatusForTrpcError(err) as never
+      );
+    }
+  });
+
+  /**
+   * POST /focus-sessions/:id/run-claim  `{process: "<host>:<pid>:<launchedAtMs>"}`
+   *
+   * THE run claim (0510, plan d8d386c6 item 1, `run-fence.ts` `claimRun`):
+   * the worker's key claims the session for the run it is about to launch,
+   * BEFORE launching it. 200 `{epoch, claimedAt}` (the same again for the
+   * same process; a resume is a new process, so a new claim); 409
+   * `{code: "RUN_HELD", heldBy: {process, computer, since}}` when another
+   * worker run of the session is live and not replaced (do not launch); 409
+   * `{code: "RUN_SUPERSEDED", by, epoch, message}` when this process was
+   * already replaced; 426 `{code: "cli_outdated", minimum, current,
+   * computer}` when its `X-Synap-Runner` is below the minimum CLI (the one
+   * check, `cli-minimum.ts`); 403 `{code: "SESSION_NOT_YOURS"}` when the
+   * session is not the key's person's, has ended, or does not have the
+   * calling agent on its roster (never 404: the CLI reads a 404 as an older
+   * pod and launches). Every other worker run is fenced by a claim.
+   */
+  app.post("/focus-sessions/:id/run-claim", async (c) => {
+    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+    }
+    const id = c.req.param("id");
+    if (!isUuid(id)) {
+      return c.json({ error: `Focus session ${id} is not a session id.` }, 400);
+    }
+    const apiKeyId = getRequestApiKeyId();
+    if (!apiKeyId) {
+      return c.json({ error: "A run is claimed with a key." }, 403);
+    }
+    const agentUserId = (c.get("agentUserId") as string | undefined) ?? null;
+    // A CLI below the minimum starts no run (plan d8d386c6 §2, the one check).
+    const outdated = cliOutdatedRefusal(c.req.header(RUNNER_PROGRAM_HEADER));
+    if (outdated) {
+      return c.json(
+        { ...outdated, computer: await computerOfAgent(agentUserId) },
+        426
+      );
+    }
+    const body = RunClaimBodySchema.safeParse(
+      await c.req.json().catch(() => null)
+    );
+    const proc = body.success ? parseProcessIdentity(body.data.process) : null;
+    if (!proc) {
+      return c.json(
+        {
+          error:
+            'process must be the run\'s "<host>:<pid>:<launchedAtMs>" (its X-Synap-Process).',
+        },
+        400
+      );
+    }
+    try {
+      const acting = await resolveActingContext(c, {});
+      if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      // The claim is a write on the session: the key's grant must allow a
+      // session update where the session counts (the PATCH door's check,
+      // `sessionGrantWorkspaceId`). A session that is not the person's is
+      // `claimRun`'s refusal (SESSION_NOT_YOURS below, never 404).
+      const [place] = await db
+        .select({
+          workspaceId: focusSessions.workspaceId,
+          projectId: focusSessions.projectId,
+          metadata: focusSessions.metadata,
+        })
+        .from(focusSessions)
+        .where(
+          and(eq(focusSessions.id, id), eq(focusSessions.userId, acting.userId))
+        )
+        .limit(1);
+      if (place) {
+        const write = {
+          subjectType: "focus_session",
+          action: "update",
+          projectId: place.projectId,
+          data: { id },
+        } as const;
+        const denial = await grantWriteDenial({
+          ...write,
+          workspaceId: await sessionGrantWorkspaceId(place, write),
+        });
+        if (denial) return c.json({ error: denial }, 403);
+      }
+      // The row's client: the request's named conversation, else the key's.
+      const requestKey = getRequestClientKey();
+      const named = parseRunnerClientKey(requestKey);
+      const result = await claimRun({
+        sessionId: id,
+        ownerId: acting.userId,
+        agentUserId,
+        apiKeyId,
+        processKey: proc.key,
+        clientKey:
+          named && requestKey ? requestKey : `key:${apiKeyId.toLowerCase()}`,
+        harness: named?.harness ?? "",
+        conversationId: named?.conversationId ?? "",
+        launchedBy: getRequestRunReport()?.launchedBy,
+      });
+      switch (result.status) {
+        case "claimed":
+          return c.json({ epoch: result.epoch, claimedAt: result.claimedAt });
+        case "held":
+          return c.json({ code: "RUN_HELD", heldBy: result.heldBy }, 409);
+        case "superseded":
+          return c.json(runSupersededBody(result.fence), 409);
+        case "not_yours":
+          return c.json(
+            {
+              code: "SESSION_NOT_YOURS",
+              error: `Focus session ${id} is not this key's person's, has ended, or does not have this agent on it (or does not exist): no run is claimed on it.`,
+            },
+            403
+          );
+      }
+    } catch (err) {
+      logger.error({ err, id }, "focus-sessions.run-claim failed");
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
         httpStatusForTrpcError(err) as never

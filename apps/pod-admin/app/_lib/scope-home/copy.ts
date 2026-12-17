@@ -16,15 +16,27 @@ export const en = {
   "home.invite.title":
     "{kind, select, project {Give this project a Home} other {Give this space a Home}}",
   "home.invite.body":
-    "{kind, select, project {Start with a whiteboard to think the project through, or pick a view it already has. You will see it before you set it.} other {Choose what this space opens on: a bento, a board, a whiteboard or the space map. You will see it before you set it.}}",
+    "{kind, select, project {Start with a whiteboard to think the project through, or pick a view or a page it already has. You will see it before you set it.} other {Choose what this space opens on: a bento, a board, a page, a whiteboard or the space map. You will see it before you set it.}}",
   "home.invite.choose": "Choose a Home",
   "home.pick.title": "Choose the Home of {name}",
   "home.pick.list.label": "Choices for the Home",
   "home.pick.search": "Search the views of {name}",
   "home.pick.group.views":
     "{kind, select, project {In this project’s space} other {In this space}}",
+  "home.pick.group.pages":
+    "{kind, select, project {Pages and documents in this project’s space} other {Pages and documents in this space}}",
   "home.pick.group.new": "Something new",
   "home.pick.current": "Current Home: {name}",
+  "home.pick.pages.failed": "The pages couldn’t be loaded.",
+  "home.pick.pages.more":
+    "{n, plural, one {Show the # page} other {Show all # pages}}",
+  "home.pick.page.html": "Page",
+  "home.pick.page.document": "Document",
+  // A project's views, under the name of the space they are in.
+  "home.pick.group.viewsIn": "In {space}",
+  // The tag on the row that is the Home now.
+  "home.pick.currentTag": "Current",
+
   "home.pick.current.map": "the map",
   "home.pick.current.cell": "a custom screen",
   "home.pick.current.undrawable": "a screen this pod can’t show",
@@ -46,6 +58,10 @@ export const en = {
   "home.pick.cancel": "Cancel",
   "home.pick.set": "Set as Home",
   "home.pick.why.set": "Anyone who opens {name} sees this first.",
+  // What a new choice replaces; a view stays where views are kept.
+  "home.pick.why.replace":
+    "{kept, select, display {Replaces {current} for everyone who opens {name}; {current} stays in Display.} other {Replaces {current} for everyone who opens {name}.}}",
+  "home.pick.why.isCurrent": "{name} already opens on this.",
   "home.pick.why.ai": "Nothing changes until you approve what the AI makes.",
   "home.pick.whiteboard.name": "New whiteboard",
   "home.pick.whiteboard.meta": "A blank canvas made for {name}",
@@ -108,15 +124,25 @@ export const fr: Catalog<typeof en> = {
   "home.invite.title":
     "{kind, select, project {Donnez un accueil à ce projet} other {Donnez un accueil à cet espace}}",
   "home.invite.body":
-    "{kind, select, project {Commencez par un tableau blanc pour réfléchir au projet, ou choisissez une vue qu’il a déjà. Vous la verrez avant de la définir.} other {Choisissez sur quoi cet espace s’ouvre : un tableau de bord, un tableau, un tableau blanc ou la carte de l’espace. Vous le verrez avant de le définir.}}",
+    "{kind, select, project {Commencez par un tableau blanc pour réfléchir au projet, ou choisissez une vue ou une page qu’il a déjà. Vous la verrez avant de la définir.} other {Choisissez sur quoi cet espace s’ouvre : un tableau de bord, un tableau, une page, un tableau blanc ou la carte de l’espace. Vous le verrez avant de le définir.}}",
   "home.invite.choose": "Choisir un accueil",
   "home.pick.title": "Choisir l’accueil de {name}",
   "home.pick.list.label": "Choix pour l’accueil",
   "home.pick.search": "Rechercher dans les vues de {name}",
   "home.pick.group.views":
     "{kind, select, project {Dans l’espace de ce projet} other {Dans cet espace}}",
+  "home.pick.group.pages":
+    "{kind, select, project {Pages et documents de l’espace de ce projet} other {Pages et documents de cet espace}}",
   "home.pick.group.new": "Quelque chose de nouveau",
   "home.pick.current": "Accueil actuel : {name}",
+  "home.pick.pages.failed": "Les pages n’ont pas pu être chargées.",
+  "home.pick.pages.more":
+    "{n, plural, one {Voir la # page} other {Voir les # pages}}",
+  "home.pick.page.html": "Page",
+  "home.pick.page.document": "Document",
+  "home.pick.group.viewsIn": "Dans {space}",
+  "home.pick.currentTag": "Actuel",
+
   "home.pick.current.map": "la carte",
   "home.pick.current.cell": "un écran personnalisé",
   "home.pick.current.undrawable": "un écran que ce pod ne peut pas afficher",
@@ -138,6 +164,9 @@ export const fr: Catalog<typeof en> = {
   "home.pick.cancel": "Annuler",
   "home.pick.set": "Définir comme accueil",
   "home.pick.why.set": "Toute personne qui ouvre {name} le voit en premier.",
+  "home.pick.why.replace":
+    "{kept, select, display {Remplace {current} pour toute personne qui ouvre {name} ; {current} reste dans Affichage.} other {Remplace {current} pour toute personne qui ouvre {name}.}}",
+  "home.pick.why.isCurrent": "{name} s’ouvre déjà sur ce choix.",
   "home.pick.why.ai":
     "Rien ne change tant que vous n’avez pas approuvé ce que l’IA crée.",
   "home.pick.whiteboard.name": "Nouveau tableau blanc",

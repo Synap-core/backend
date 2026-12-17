@@ -93,6 +93,12 @@ export const CELL_BRIDGE_READ_OPS = {
   // label, as a `:::synap-ask` directive names it. A session or a slot the
   // viewer cannot read is an error, never an empty answer.
   "sessions.ask": ["id", "slot"],
+  // One REQUEST (frame contract 36, `proposals/card.ts`): the read a
+  // proposal card draws from, the viewer's own `proposals.get` (its
+  // visibility floor and review verdict) projected lean by the pod to a
+  // `ProposalCardAnswer`, never the request's payload. A request the viewer
+  // may not see is NOT_FOUND, whether it exists or not.
+  "proposals.get": ["id"],
   "playbook.process": ["playbookId", "playbookIds"],
   "playbook.scorecard": ["playbookId"],
   // `id`, not `projectId`: naming one project is not a lens; the pod floors it.
@@ -247,7 +253,69 @@ export const CELL_BRIDGE_READ_OPS = {
   // person asks, never per keystroke. No stream: one answer, the frame draws
   // its pending state while it waits.
   "ask.answer": ["query", "limit"],
+  // The links LEAVING some things (frame contract 32): a graph view's frame
+  // asks the relations among its rows, one bounded read per list of up to
+  // `CELL_BRIDGE_BATCH_MAX` things (`sourceIds`, a list param answered as ONE
+  // page of edges, not per key), never one read per row. The relations floor
+  // of `relations.list` narrowed by `sourceIds`, folded by
+  // `relationsFromAnswer`: id, both ends and the relation type, nothing else.
+  // At most `RELATIONS_FROM_PAGE_MAX` edges a page (`limit`, `offset`); the
+  // answer's `hasMore` says when a page was full. The host's space lens.
+  "relations.from": ["sourceIds", "type", "limit", "offset"],
+  // TIME (frame contract 33, `time-reads.ts`): both windows are `[from, to)`,
+  // required, at most their scope's cap wide (`TIME_READ_CAPS`, the founder's
+  // ladder), so a read of time is always bounded. `events.window`: what happened, newest first, through the events
+  // door's floor (`events.window`, the `events.search` floor: the events
+  // visibility rule, a session's events only to who reads the session, the
+  // subject named when the viewer reads it), lean (`eventsWindowAnswer`:
+  // never a payload), one keyset page at a time (`cursor`, `limit` up to
+  // `EVENTS_WINDOW_MAX_LIMIT`). Narrowed by `subjectIds` (an object's events,
+  // a list param, one page), `sessionId`, `types` (exact) and `subjectTypes`;
+  // intent phases (`*.requested`, `*.validated`) are left out unless `types`
+  // names them. The host's space (its rows and the pod-wide ones); refused
+  // under a project (events carry no project). `entities.window`: what is
+  // dated in the window across kinds (`entities.window`, `readTimeWindow`),
+  // lean (`entitiesWindowAnswer`), narrowed by `statusCategories`; in the
+  // host's space, under a project filter the project inside it, on a
+  // project read once (`CELL_BRIDGE_PROJECT_MERGED_OPS`).
+  "events.window": [
+    "from",
+    "to",
+    "subjectIds",
+    "sessionId",
+    "types",
+    "subjectTypes",
+    "cursor",
+    "limit",
+  ],
+  "entities.window": ["from", "to", "statusCategories", "timeZone", "limit"],
+  // A CHANNEL (frame contract 34, `chat-turn.ts`): the room a page shows,
+  // read as its own page reads it, so the app's room (`RoomView`) runs in a
+  // frame on its own tRPC hooks. `chat.channel` is `chat.getChannel` (the
+  // channel, its linked object and its type, which say whether the person may
+  // write; its context items when `includeContext` is true); `chat.messages` is `chat.getMessages`, one
+  // keyset page, newest first (`cursor`: the last id of the previous page),
+  // at most `CHAT_MESSAGES_FRAME_MAX_LIMIT` a page; `chat.members` is
+  // `chat.listRoomMembers` (who is in the room: the authors' names and kinds).
+  // All on the viewer's floor (the channel visibility rule), one object by
+  // its id: no lens.
+  // Frame contract 37 (`chat-room.ts`, the channel wave): `chat.channel`
+  // answers the room's `place` when `includePlace` is true (its space and
+  // project, named on the viewer's floor); `chat.mentionables` is
+  // `chat.listMentionables` (the composer's `@` and `#`: `query` ranks,
+  // `kinds` narrows to some of `CHAT_MENTIONABLE_KINDS`, `limit` at most
+  // `CHAT_MENTIONABLES_MAX_LIMIT` a list); `chat.search` is
+  // `chat.searchMessages` in that one channel (`query` required, `limit` at
+  // most `CHAT_SEARCH_FRAME_MAX_LIMIT`).
+  "chat.channel": ["channelId", "includeContext", "includePlace"],
+  "chat.messages": ["channelId", "cursor", "limit"],
+  "chat.members": ["channelId"],
+  "chat.mentionables": ["channelId", "query", "kinds", "limit"],
+  "chat.search": ["channelId", "query", "limit"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
+
+/** The most messages one `chat.messages` page carries. */
+export const CHAT_MESSAGES_FRAME_MAX_LIMIT = 50;
 
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
 
@@ -262,6 +330,38 @@ export function isCellBridgeReadOp(op: unknown): op is CellBridgeReadOp {
     typeof op === "string" &&
     Object.prototype.hasOwnProperty.call(CELL_BRIDGE_READ_OPS, op)
   );
+}
+
+/**
+ * Reads only a renderer bundle from Synap may make (`FRAME_ROOM_SOURCE`), the
+ * same fence as `chat.send` (founder default of the renderers wave review,
+ * 15 Dec 2026, open to override): a conversation is the person's, so a
+ * third-party pack, an HTML page or a generated cell never reads every
+ * channel the viewer sees. Refused when a bundle from any other source
+ * declares one (the install door) and when any surface but a Synap bundle's
+ * installed cell, or the person's own draft (a local pack on their own
+ * computer), asks (the frame read door). `proposals.get` (frame contract
+ * 35) is fenced the same way (default of the proposal-card lane, open to
+ * override): what an AI asks to change is review material, read only by
+ * Synap's own card, whose Approve and Reject (`act`) are Synap-only too.
+ * The room's `chat.mentionables` and `chat.search` (frame contract 37, the
+ * channel wave) too: who and what the viewer may name, and what was said,
+ * are the person's.
+ */
+export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
+  new Set<CellBridgeReadOp>([
+    "chat.channel",
+    "chat.messages",
+    "chat.members",
+    // Frame contract 37: the room's `@` / `#` and its search.
+    "chat.mentionables",
+    "chat.search",
+    "proposals.get",
+  ]);
+
+/** True only for a read a Synap bundle alone may make. */
+export function isCellBridgeSynapOnlyReadOp(op: unknown): boolean {
+  return (CELL_BRIDGE_SYNAP_ONLY_READ_OPS as ReadonlySet<unknown>).has(op);
 }
 
 /**
@@ -328,7 +428,22 @@ export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
     "engine.map",
     "graph.skeleton",
     "work.graph",
+    // What is dated in the project, read once over the caller's floor
+    // (frame contract 33).
+    "entities.window",
   ]);
+
+/**
+ * Ops a host on a PROJECT (its lens, or a project filter) cannot answer: the
+ * records they read carry no project, so the pod cannot narrow them, and an
+ * answer for the whole floor under a project's heading would be wrong. The
+ * door refuses them (400), never answers the unnarrowed set. `events.window`
+ * (frame contract 33): events carry a space and a session, not a project; a
+ * project's dated things are `entities.window`, an object's events
+ * `subjectIds`.
+ */
+export const CELL_BRIDGE_PROJECT_REFUSED_OPS: ReadonlySet<CellBridgeReadOp> =
+  new Set<CellBridgeReadOp>(["events.window"]);
 
 /** The most spaces one project read runs in; the rest are counted in `omitted`. */
 export const CELL_BRIDGE_PROJECT_MAX_SPACES = 20;
@@ -369,6 +484,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "sessions.get": "unaffected",
   // One question of one session by its id (frame contract 23).
   "sessions.ask": "unaffected",
+  // One request by its id (frame contract 36).
+  "proposals.get": "unaffected",
   "playbook.process": "unaffected",
   "playbook.scorecard": "unaffected",
   "project.pillars": "unaffected",
@@ -430,6 +547,22 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "search.records": "refused",
   // One answer over the whole space's recall (frame contract 24).
   "ask.answer": "refused",
+  // The links leaving things the frame names by id (frame contract 32): not
+  // a set of the space's records, like `graph.of`.
+  "relations.from": "unaffected",
+  // Frame contract 33: events carry no project (`CELL_BRIDGE_PROJECT_REFUSED_OPS`);
+  // what is dated narrows to the project inside the space, as the list does.
+  "events.window": "refused",
+  "entities.window": "filters",
+  // One channel by its id, and its messages (frame contract 34).
+  "chat.channel": "unaffected",
+  "chat.messages": "unaffected",
+  "chat.members": "unaffected",
+  // The room's `@` / `#` and its search (frame contract 37): scoped by the
+  // ONE channel they name (its space, pod-wide when it has none), never by
+  // the frame's lens.
+  "chat.mentionables": "unaffected",
+  "chat.search": "unaffected",
 };
 
 /**
@@ -600,11 +733,15 @@ export interface AutomationFrameRow {
  * The `automations.list` answer: the space's automations, lean. Inside a
  * space, the automations it USES (`reactionUsedIn`, `../automations`) and
  * `hiddenPodLevel`: how many pod-level automations it read and does not use
- * (the pod view lists them). Absent = no space, or a pod older than it.
+ * (the pod view lists them). Absent = no space, a pod older than it, or the
+ * count cannot be told (the key withholds the space's playbooks).
+ * `truncated`: more candidates existed than the read's cap, so the list and
+ * the count cover the most recently updated ones; present only when true.
  */
 export function automationsListAnswer(answer: unknown): {
   automations: AutomationFrameRow[];
   hiddenPodLevel?: number;
+  truncated?: boolean;
 } {
   const rows = listOf(answer, "automations", "The space's automations");
   const hidden = recordOf(answer).hiddenPodLevel;
@@ -612,6 +749,7 @@ export function automationsListAnswer(answer: unknown): {
     ...(typeof hidden === "number" && Number.isFinite(hidden)
       ? { hiddenPodLevel: hidden }
       : {}),
+    ...(recordOf(answer).truncated === true ? { truncated: true } : {}),
     automations: rows.map(recordOf).map((a) => {
       const nodes = recordOf(a.flowDefinition).nodes;
       return {
@@ -995,8 +1133,9 @@ export function commandsListAnswer(
  * or an artifact such as `document`, `pull_request`), unmapped: the reader
  * decides which of them are kinds of its space. At most 30. THE rule: the
  * Home's "made" read (`lifecycle.home`) reads a space's playbooks through it,
- * and so does the space health check `produced-vs-declared`
- * (`services/space-contract/space-health-sources.ts`).
+ * and so do the space health check `produced-vs-declared`
+ * (`services/space-contract/space-health-sources.ts`) and the space-relevance
+ * facts (`services/automations/space-relevance.ts`).
  */
 export function playbookOutputKinds(p: Record<string, unknown>): string[] {
   const slots = [
@@ -2201,6 +2340,18 @@ export const CELL_BRIDGE_LIST_PARAMS: ReadonlySet<string> = new Set([
   // `entities.count` counts.
   "statuses",
   "statusCategories",
+  // `relations.from` (frame contract 32): the things whose links are read,
+  // answered as one page of edges (`RelationsFromAnswer`), not per key.
+  "sourceIds",
+  // `events.window` (frame contract 33): narrowing lists, one page of events
+  // (`EventsWindowAnswer`), not per key: the things whose events are read,
+  // the exact event types, the subject types.
+  "subjectIds",
+  "types",
+  "subjectTypes",
+  // `chat.mentionables` (frame contract 37): a narrowing list, the kinds
+  // the composer's menu names (`CHAT_MENTIONABLE_KINDS`), one answer.
+  "kinds",
 ]);
 
 /** The most keys one batch read answers; the rest are refused, never cut. */

@@ -56,6 +56,7 @@ import {
   automationRuns,
   skills,
   links,
+  liveLinkWhere,
   projectTracks,
   focusSessions,
   countWorkerPendingApprovalsBulk,
@@ -1313,7 +1314,8 @@ export async function automationGoalsAndHealth(input: {
         eq(links.fromType, "skill"),
         eq(links.toType, "automation"),
         eq(links.linkType, "activates"),
-        inArray(links.toId, ids)
+        inArray(links.toId, ids),
+        liveLinkWhere()
       )
     );
   const ruleIds = [...new Set(edges.map((e) => e.ruleId))];

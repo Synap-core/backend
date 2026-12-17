@@ -4,9 +4,12 @@
  * Owns only what is calendar-specific; the runner (`connection-sync.ts`) owns
  * leases, bounds, cursors, first-run proposal vs steady upsert and progress.
  *
- * READ: `calendar_list` (one page per call, per configured calendar), bounded to
- * `[now − windowDays, now + windowDays]`; a steady run adds `updatedMin` = the
- * last completed run so only changed events come back.
+ * READ and WRITE are declared, not coded: the `event/record` mapping in
+ * `google-sync-mappings.ts` (or the one the tool row declares,
+ * `metadata.sync.kinds.event.mapping`): `calendar_list`, one page per call per
+ * configured calendar, bounded to `[now − windowDays, now + windowDays]`; a
+ * steady run adds `updatedMin` = the last completed run so only changed events
+ * come back. What stays code is the dedup policy below.
  *
  * DEDUP POLICY (in this order, never via the weak title-only identity path, which
  * would collapse recurring same-title events):
@@ -21,29 +24,14 @@
 
 import { db, entities, eq, and, isNull, drizzleSql } from "@synap/database";
 import {
-  mapGcalToGraph,
   normalizeEventTitle,
   startBucketWindow,
   GOOGLE_PROVIDER,
-  type GCalItem,
 } from "./map-gcal-to-graph.js";
-import {
-  emptySyncGraph,
-  mergeSyncGraph,
-  type SyncGraphEntity,
-} from "./sync-graph.js";
-import {
-  registerSyncKind,
-  readVerbPage,
-  readCollection,
-  readNextPageToken,
-  type SyncFetchPage,
-  type SyncFetchRequest,
-  type SyncKindContext,
-} from "./sync-kind-registry.js";
-
-/** `calendar_list` clampMax (nango-google template). */
-const CALENDAR_PAGE_MAX = 250;
+import type { SyncGraphEntity } from "./sync-graph.js";
+import type { SyncKindContext } from "./sync-kind-registry.js";
+import { registerDeclaredSyncKind } from "./declared-sync-kind.js";
+import { GOOGLE_EVENT_MAPPING } from "./google-sync-mappings.js";
 
 /** Event properties a later sync may legitimately change. */
 const VOLATILE_EVENT_PROPERTIES = [
@@ -109,74 +97,13 @@ async function findExistingEvent(
   return null;
 }
 
-// ── Paging across configured calendars ──────────────────────────────────────────
-
-interface CalendarCursor {
-  calendar: number;
-  token: string | null;
-}
-
-function decodeCursor(raw: string | null): CalendarCursor {
-  if (!raw) return { calendar: 0, token: null };
-  const parsed = JSON.parse(raw) as Partial<CalendarCursor>;
-  return {
-    calendar: typeof parsed.calendar === "number" ? parsed.calendar : 0,
-    token: typeof parsed.token === "string" ? parsed.token : null,
-  };
-}
-
-async function fetchCalendarPage(
-  ctx: SyncKindContext,
-  req: SyncFetchRequest
-): Promise<SyncFetchPage> {
-  // Unconfigured = one pass with NO calendarId (the verb defaults to primary).
-  const calendars: (string | null)[] =
-    ctx.kindConfig.sources.length > 0 ? ctx.kindConfig.sources : [null];
-  const cursor = decodeCursor(req.pageToken);
-  const calendarId = calendars[cursor.calendar] ?? null;
-
-  const result = await readVerbPage(ctx, "calendar_list", {
-    ...(calendarId ? { calendarId } : {}),
-    timeMin: req.windowStart,
-    timeMax: req.windowEnd,
-    ...(req.mode === "steady" && req.since ? { updatedMin: req.since } : {}),
-    maxResults: Math.max(1, Math.min(req.pageSize, CALENDAR_PAGE_MAX)),
-    ...(cursor.token ? { pageToken: cursor.token } : {}),
-  });
-  const items = readCollection(result, "events", "calendar_list");
-  const next = readNextPageToken(result);
-
-  let nextPageToken: string | null = null;
-  if (next) {
-    nextPageToken = JSON.stringify({ calendar: cursor.calendar, token: next });
-  } else if (cursor.calendar + 1 < calendars.length) {
-    nextPageToken = JSON.stringify({
-      calendar: cursor.calendar + 1,
-      token: null,
-    });
-  }
-  return { items, nextPageToken };
-}
-
 // ── Handler ─────────────────────────────────────────────────────────────────────
 
-registerSyncKind({
+registerDeclaredSyncKind({
   provider: GOOGLE_PROVIDER,
   kind: "event",
   defaults: { enabled: true, windowDays: 90, itemLimit: 200, sources: [] },
-  profileSlugs: ["event", "person", "company"],
-  openableProfileSlugs: ["event"],
-  fetchPage: fetchCalendarPage,
-  mapItems(items) {
-    const graph = emptySyncGraph();
-    let skipped = 0;
-    for (const item of items) {
-      const mapped = mapGcalToGraph(item as GCalItem);
-      if (!mapped) skipped += 1;
-      else mergeSyncGraph(graph, mapped.graph);
-    }
-    return { graph, skipped };
-  },
+  builtIn: GOOGLE_EVENT_MAPPING,
   async findExisting(entity: SyncGraphEntity, ctx: SyncKindContext) {
     if (entity.profileSlug !== "event") return null;
     const startDate = entity.properties.startDate;

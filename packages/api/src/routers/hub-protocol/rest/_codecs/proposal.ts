@@ -107,7 +107,8 @@ const proposalClassShape = {
     .nullable()
     .describe(
       "Hours this proposal stays answerable once its context is gone. " +
-        "`null` for every class that never expires; only `ephemeral` has one."
+        "`null` for every class with no class lifetime; only `ephemeral` has one. " +
+        "A pending `objectWork` request still ends unanswered 14 days after its last touch (its `fate.endsAt`)."
     ),
 } as const;
 
@@ -127,8 +128,15 @@ export const ProposalFateSchema = z
       orSessionEnd: z.boolean(),
     }),
     z.object({ kind: z.literal("dies_with_session") }),
-    z.object({ kind: z.literal("until_decided") }),
-    z.object({ kind: z.literal("review_later"), since: z.string() }),
+    z.object({
+      kind: z.literal("until_decided"),
+      endsAt: z.string().optional(),
+    }),
+    z.object({
+      kind: z.literal("review_later"),
+      since: z.string(),
+      endsAt: z.string().optional(),
+    }),
   ])
   .openapi("ProposalFate");
 
@@ -304,6 +312,7 @@ function fateOf(row: Record<string, unknown>) {
     createdAt,
     sessionId: (row.sessionId ?? null) as string | null,
     status: (row.status ?? null) as string | null,
+    revisionHistory: row.revisionHistory,
   });
 }
 

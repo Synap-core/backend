@@ -19,8 +19,12 @@
  * The second query is BOUNDED IN TIME (`FOLLOW_UP_LEAD_MS` before the asked
  * PRs' earliest fact), so the `events` hypertable plans and scans only the
  * chunks that can hold those runs and deploys, never every week since the
- * pod began. A read that knows when the asking sessions began (`since`,
- * {@link prFactsSinceFor}) bounds the FIRST query too. Both read only the
+ * pod began. The FIRST query is bounded too, always: `since` is required
+ * (finding bd8582d0: the reads that left it unset were 109,185 calls and
+ * 3,564 s over 7-14 Dec 2026, 1.2% of database time, each also planning
+ * every chunk). A reader derives it from when the asking sessions began
+ * ({@link prFactsSinceFor}), or, asking about PRs no session names, from
+ * {@link prFactsSinceUnanchored}. Both read only the
  * JSON keys the fold uses ({@link FACT_DATA}), never the whole payload. A read
  * in flight answers any later read of the same floor that asks a SUBSET of its
  * PRs with a bound no earlier than its own (one read per request, however
@@ -47,7 +51,14 @@ import {
   type PullRequestStateFacts,
 } from "@synap-core/types";
 import { createLogger } from "@synap-core/core";
-import { db, events } from "@synap/database";
+import {
+  db,
+  DEV_SHA_KEY_LENGTH,
+  devPrKeyOf,
+  devRunPrKeyOf,
+  devSha7Of,
+  events,
+} from "@synap/database";
 import type { LiveBuildMeasure, RunningBuild } from "@synap-core/types";
 import { and, desc, eq, gte, inArray, or, sql, type SQL } from "drizzle-orm";
 
@@ -86,10 +97,11 @@ export interface StatesReadOptions {
   now?: Date;
   /**
    * The earliest moment a fact of the asked PRs can be recorded
-   * ({@link prFactsSinceFor} over the sessions that recorded them). Absent:
-   * the PR facts are read from the pod's first event.
+   * ({@link prFactsSinceFor} over the sessions that recorded them, or
+   * {@link prFactsSinceUnanchored}). Required: a constant lower bound, so the
+   * hypertable plans and scans only the chunks from it on.
    */
-  since?: Date;
+  since: Date;
 }
 
 const PR_TYPES = [
@@ -127,26 +139,49 @@ export const FOLLOW_UP_LEAD_MS = 7 * 24 * 60 * 60 * 1000;
 export const PR_FACT_LEAD_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
- * The `since` of a PR-state read asked for these sessions' PRs: the earliest
- * session's start less {@link PR_FACT_LEAD_MS}. `undefined` (no bound) when a
- * session's start is unknown, so a read is never cut by a missing date.
+ * How far back the facts of a PR that no session anchors are read: the open
+ * and merged PRs of a repo snapshot (`work-release`), or a session whose start
+ * is unknown. Measured on the founder's pod (14 Dec 2026, the newest snapshot
+ * of each repo): the oldest open PR's first fact was 35 days old (37 open
+ * PRs, 7 merged today). A PR whose first fact is older than this reads as
+ * unrecorded (absent), never as another state.
  */
-export function prFactsSinceFor(
-  createdAts: ReadonlyArray<Date | string | null | undefined>
-): Date | undefined {
-  let earliest = Infinity;
-  for (const c of createdAts) {
-    const t = c ? new Date(c).getTime() : NaN;
-    if (!Number.isFinite(t)) return undefined;
-    earliest = Math.min(earliest, t);
-  }
-  return Number.isFinite(earliest)
-    ? new Date(earliest - PR_FACT_LEAD_MS)
-    : undefined;
+export const PR_FACT_UNANCHORED_LOOKBACK_MS = 90 * 24 * 60 * 60 * 1000;
+
+/** The `since` of a read of PRs no session start anchors. */
+export function prFactsSinceUnanchored(now: Date = new Date()): Date {
+  return new Date(now.getTime() - PR_FACT_UNANCHORED_LOOKBACK_MS);
 }
 
-/** Shas are matched on their first 7 characters in SQL, exactly in the fold. */
-const SHORT = 7;
+/**
+ * The `since` of a PR-state read asked for these sessions' PRs: the earliest
+ * session's start less {@link PR_FACT_LEAD_MS}. A start that is unknown (none
+ * on a stored session: `created_at` is NOT NULL) counts as
+ * {@link prFactsSinceUnanchored}, so the read is still bounded and a missing
+ * date never cuts a recent PR's facts.
+ */
+export function prFactsSinceFor(
+  createdAts: ReadonlyArray<Date | string | null | undefined>,
+  now: Date = new Date()
+): Date {
+  let earliest = Infinity;
+  for (const c of createdAts) {
+    const t = c ? new Date(c).getTime() - PR_FACT_LEAD_MS : NaN;
+    earliest = Math.min(
+      earliest,
+      Number.isFinite(t) ? t : prFactsSinceUnanchored(now).getTime()
+    );
+  }
+  return Number.isFinite(earliest)
+    ? new Date(earliest)
+    : prFactsSinceUnanchored(now);
+}
+
+/**
+ * Shas are matched on their first 7 characters in SQL, exactly in the fold:
+ * the length the sha index (0522, `devSha7Of`) is built on.
+ */
+const SHORT = DEV_SHA_KEY_LENGTH;
 
 function shortSha(sha: unknown): string | null {
   return typeof sha === "string" && sha.length >= SHORT
@@ -187,36 +222,35 @@ const FACT_SELECT = {
 
 /** The PR facts (`dev.pr_*`, `dev.merge_queued`) of these PRs, under `visible`. */
 async function readPullRequestFactRows(
-  refs: readonly PullRequestRef[],
+  /** The asked PRs' keys (`pullRequestKey`): the index key, verbatim. */
+  keys: readonly string[],
   visible: SQL,
   database: typeof db,
-  since?: Date
+  since: Date
 ): Promise<DevLoopEventRowLike[]> {
   return database
     .select(FACT_SELECT)
     .from(events)
     .where(
       and(
-        since ? gte(events.timestamp, since) : undefined,
+        gte(events.timestamp, since),
         inArray(events.type, PR_TYPES),
         // ONE key per row matched against the asked keys, not one OR arm per
         // PR: with N PRs the arms re-read the row's JSON 2N times (work-release
         // asks ~60). Same match: lowercased repo and number, NULL matches none
-        // (a repo name cannot hold `#`).
-        inArray(
-          sql`${repoOf} || '#' || (${events.data}->>'number')`,
-          refs.map((r) => `${r.repo.toLowerCase()}#${r.number}`)
-        ),
+        // (a repo name cannot hold `#`). The key is `idx_events_dev_pr_key`'s
+        // expression (0522): the read probes the asked PRs' rows, never every
+        // fact of these types (finding 274f6225).
+        inArray(devPrKeyOf(events.data), [...keys]),
         visible
       )
     );
 }
-const shaOf = sql<string>`lower(left(${events.data}->>'sha', ${SHORT}))`;
 
 /** One read running now: the PRs it asks, its bound, and its answer. */
 interface RunningRead {
   prs: ReadonlySet<string>;
-  /** Its `since` in ms; `-Infinity` = unbounded. */
+  /** Its `since` in ms. */
   since: number;
   answer: Promise<Map<string, PullRequestStateFacts>>;
 }
@@ -239,13 +273,13 @@ export async function readPullRequestStates(
   refs: readonly PullRequestRef[],
   reader: EventReader,
   database: typeof db = db,
-  options: StatesReadOptions = {}
+  options: StatesReadOptions
 ): Promise<Map<string, PullRequestStateFacts>> {
   const unique = new Map(refs.map((r) => [pullRequestKey(r), r]));
   if (unique.size === 0) return new Map();
   const build = options.runningBuild ?? runningBuild();
   const now = options.now ?? new Date();
-  const since = options.since?.getTime() ?? -Infinity;
+  const since = options.since.getTime();
   const floor = JSON.stringify({
     build,
     userId: reader.userId,
@@ -296,13 +330,13 @@ async function readStates(
   database: typeof db,
   build: RunningBuild,
   now: Date,
-  since: Date | undefined
+  since: Date
 ): Promise<Map<string, PullRequestStateFacts>> {
   const out = new Map<string, PullRequestStateFacts>();
   const visible = eventVisibleWhere(reader);
 
   const prRows = await readPullRequestFactRows(
-    [...unique.values()],
+    [...unique.keys()],
     visible,
     database,
     since
@@ -311,9 +345,6 @@ async function readStates(
 
   const repos = [
     ...new Set([...unique.values()].map((r) => r.repo.toLowerCase())),
-  ];
-  const numbers = [
-    ...new Set([...unique.values()].map((r) => String(r.number))),
   ];
   const headShas = new Set<string>();
   const mergeShas = new Set<string>();
@@ -333,20 +364,31 @@ async function readStates(
   }
   const merged = mergedRepos.size > 0;
 
-  const ciMatch: SQL[] = [inArray(sql<string>`${events.data}->>'pr'`, numbers)];
-  if (headShas.size > 0) ciMatch.push(inArray(shaOf, [...headShas]));
+  // A run of an asked PR: it names the PR (repo and number, the key of
+  // `idx_events_dev_run_pr_key`), or it ran on the PR's head sha in its repo
+  // (`idx_events_dev_sha7`). Each arm probes its index (0522); the fold
+  // keeps the same runs (same repo, and the PR's number or a head sha).
+  const ciMatch: SQL[] = [
+    inArray(devRunPrKeyOf(events.data), [...unique.keys()]),
+  ];
+  if (headShas.size > 0) {
+    ciMatch.push(
+      and(
+        inArray(repoOf, repos),
+        inArray(devSha7Of(events.data), [...headShas])
+      )!
+    );
+  }
   const followUps: SQL[] = [
-    and(
-      inArray(events.type, CI_TYPES),
-      inArray(repoOf, repos),
-      or(...ciMatch)
-    )!,
+    and(inArray(events.type, CI_TYPES), or(...ciMatch))!,
   ];
   if (merged) {
     const deployMatch: SQL[] = [
       and(inArray(repoOf, repos), sql`${events.data}->>'builtAt' is not null`)!,
     ];
-    if (mergeShas.size > 0) deployMatch.push(inArray(shaOf, [...mergeShas]));
+    if (mergeShas.size > 0) {
+      deployMatch.push(inArray(devSha7Of(events.data), [...mergeShas]));
+    }
     followUps.push(
       and(
         sql`${events.type} = ${DEV_LOOP_EVENT_TYPES.deployed}`,
@@ -509,10 +551,13 @@ export async function pullRequestsInDeploy(
   if (unique.size === 0 || deploy.type !== DEV_LOOP_EVENT_TYPES.deployed) {
     return [];
   }
+  // A deploy carries merges made before it: the PRs' facts are read over the
+  // unanchored lookback before the deploy (no session start anchors them).
   const prRows = await readPullRequestFactRows(
-    [...unique.values()],
+    [...unique.keys()],
     eventVisibleWhere(reader),
-    database
+    database,
+    prFactsSinceUnanchored(new Date(deploy.timestamp))
   );
   if (prRows.length === 0) return [];
   const rows = [...prRows, deploy];

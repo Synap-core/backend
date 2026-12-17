@@ -88,8 +88,16 @@ vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => {
   return { ...actual, emitHubRealtimeEvent: () => undefined };
 });
 
+// THE link door owes each edge's fact in its transaction (`event_outbox`,
+// built below); the after-commit dispatch is captured, not run.
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  dispatchOwed: async () => 0,
+}));
+
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
+  eventOutbox,
   focusSessions,
   proposals,
   links,
@@ -140,6 +148,7 @@ describe("createFocusSession — title, parent and blockers at birth", () => {
     // `users` backs the agent-focus read an unpinned agent start makes
     // (`getAgentFocusProjectId`); no row means no focus, as for a fresh agent.
     for (const t of [
+      eventOutbox,
       lifecycleTransitionOutbox,
       focusSessions,
       proposals,

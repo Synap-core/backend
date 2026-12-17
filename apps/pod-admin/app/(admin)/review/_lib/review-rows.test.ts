@@ -3,6 +3,7 @@ import {
   accessRequestPageOf,
   agentGroups,
   batchOf,
+  expectedRevisionsOf,
   bookkeepingSuggestion,
   exitOf,
   itemCount,
@@ -18,6 +19,7 @@ import {
   reviewFilterOf,
   reviewGroupOf,
   reviewRows,
+  rowOpenHref,
   reviewRowMembers,
   reviewSessionOf,
   reviewSetOf,
@@ -227,6 +229,32 @@ describe("reviewRows", () => {
     });
   });
 
+  it("a change that ends unanswered says when: the pod's end time, the first member's", () => {
+    const two = cluster("c8", { proposalIds: ["c8-p1", "c8-p2"], count: 2 });
+    const [row] = reviewRows(
+      [two],
+      new Map([
+        facts("c8-p1", {
+          fate: { kind: "until_decided", endsAt: "2026-10-26T10:00:00.000Z" },
+        }),
+        facts("c8-p2", {
+          fate: { kind: "until_decided", endsAt: "2026-10-24T10:00:00.000Z" },
+        }),
+      ]),
+      Date.parse("2026-10-13T10:00:00.000Z")
+    );
+    expect(row).toMatchObject({
+      expiresAt: "2026-10-24T10:00:00.000Z",
+      expired: false,
+    });
+    // A gate (no end time) still waits with none.
+    const [gate] = reviewRows(
+      [cluster("c7")],
+      new Map([facts("c7-p1", { fate: { kind: "until_decided" } })])
+    );
+    expect(gate!.expiresAt).toBeNull();
+  });
+
   it("a change the viewer may approve: names who and where, approves inline, batches", () => {
     const [row] = reviewRows([cluster("c1")], new Map([facts("c1-p1")]));
     expect(row).toMatchObject({
@@ -268,6 +296,24 @@ describe("reviewRows", () => {
     expect(row!.who).toBe("Claude Code on devbox, for Antoine");
   });
 
+  // Review 0d30741a: rows said "for Antoine Servant" to Antoine himself.
+  it("an agent acting for the reader is named alone", () => {
+    const ME = "e418d146-e495-4b8a-8e8b-985f9f885431";
+    const theFacts = new Map([
+      facts("c1-p1", {
+        agentActorName: "Claude Code",
+        principal: { kind: "delegated", name: "Antoine" },
+        subjectUserId: ME,
+      }),
+    ]);
+    expect(reviewRows([cluster("c1")], theFacts, Date.now(), ME)[0]!.who).toBe(
+      "Claude Code"
+    );
+    expect(reviewRows([cluster("c1")], theFacts)[0]!.who).toBe(
+      "Claude Code, for Antoine"
+    );
+  });
+
   it("a removal is never approved inline — but may still join a batch", () => {
     const [row] = reviewRows(
       [cluster("c1")],
@@ -304,9 +350,9 @@ describe("reviewRows", () => {
     expect(plain).toMatchObject({ inlineApprove: true, batchIds: ["c2-p1"] });
   });
 
-  it("a skill, an automation or a rule is decided on its page, never inline or batched", () => {
-    // Approving a skill turns it on (the one-approval rule): only its page
-    // shows its code or its instructions whole.
+  it("a skill, an automation or a rule is never approved inline, but Approve all takes it (decision d3bf0b7b)", () => {
+    // Approving a skill turns it on (the one-approval rule): a row's inline
+    // Approve never does it; a batch bound to the revision read does.
     const request = (data: Record<string, unknown>) => ({
       targetType: "skill",
       changeType: "create",
@@ -375,15 +421,25 @@ describe("reviewRows", () => {
     );
     const plain = rows.pop()!;
     for (const row of rows) {
-      expect(row).toMatchObject({ inlineApprove: false, batchIds: null });
+      expect(row).toMatchObject({ inlineApprove: false });
+      expect(row!.batchIds).not.toBeNull();
       expect(row!.detail).toMatchObject({ kind: "proposal" });
     }
     expect(plain).toMatchObject({ inlineApprove: true, batchIds: ["c7-p1"] });
-    // The batch door takes nothing from the page-only rows.
+    // "I can approve really all in one click": the batch takes every row.
     expect(
       batchOf([...rows, plain], new Set([...rows, plain].map((r) => r.key)))
         .proposalIds
-    ).toEqual(["c7-p1"]);
+    ).toEqual([
+      "c1-p1",
+      "c2-p1",
+      "c3-p1",
+      "c4-p1",
+      "c4-p2",
+      "c5-p1",
+      "c6-p1",
+      "c7-p1",
+    ]);
   });
 
   it("a member the viewer may not approve keeps the whole row out of inline and batch", () => {
@@ -982,5 +1038,50 @@ describe("reviewRows — a session nobody runs names its agent", () => {
     );
     expect(nobody?.notRunningAgent).toEqual(AGENT);
     expect(terminal?.notRunningAgent).toBeNull();
+  });
+});
+
+// Review 0d30741a: Home's rows went to Review while the same request in
+// Review opened on its object.
+describe("rowOpenHref: where a row opens outside Review", () => {
+  it("one request about an object: that object, the change drawn there", () => {
+    const [row] = reviewRows(
+      [cluster("c1")],
+      new Map([
+        facts("c1-p1", {
+          proposalType: "update",
+          targetType: "entity",
+          targetId: "dbc75f15-c54a-41b5-9777-7df2dd45ee0b",
+        }),
+      ])
+    );
+    expect(rowOpenHref(row!)).toBe(row!.objectHref);
+    expect(rowOpenHref(row!)).toContain("dbc75f15-c54a-41b5-9777-7df2dd45ee0b");
+  });
+
+  it("a request whose object is not known here: its own page, never Review", () => {
+    const [row] = reviewRows([cluster("c1")], new Map());
+    expect(rowOpenHref(row!)).toBe("/proposal/c1-p1");
+  });
+
+  it("anything else: the row in Review", () => {
+    expect(rowOpenHref({ objectHref: null, detail: null, key: "sig-1" })).toBe(
+      "/review?focus=sig-1"
+    );
+  });
+});
+
+describe("expectedRevisionsOf — a batch is bound to the revision the list read", () => {
+  it("names each read revision, never a made-up 0", () => {
+    expect(
+      expectedRevisionsOf(
+        ["a", "b", "c"],
+        new Map([
+          ["a", { revision: 0 }],
+          ["b", { revision: 2 }],
+          ["c", {}],
+        ])
+      )
+    ).toEqual({ a: 0, b: 2 });
   });
 });

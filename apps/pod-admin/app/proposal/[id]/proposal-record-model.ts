@@ -79,6 +79,11 @@ export type RecordValue =
   | { kind: "status"; label: string; raw: string }
   | { kind: "link"; href: string; text: string }
   | { kind: "ref"; objectKind: string; id: string; name: string }
+  /**
+   * Another object, named by a bare id the pod did not resolve: still a row,
+   * so a change that only sets such a field is never drawn as nothing.
+   */
+  | { kind: "unnamed" }
   | { kind: "tags"; items: string[] }
   /** Source code, whole: never clipped (the card may fold it, never cut it). */
   | { kind: "code"; text: string; lines: number }
@@ -401,6 +406,17 @@ export function codeValue(value: unknown): RecordValue | null {
   return { kind: "code", text: value, lines: value.split("\n").length };
 }
 
+/**
+ * A field that points at another object by a bare id the pod did not name
+ * (`properties.session = <uuid>`): drawn as "another item", never dropped.
+ * Dropped, a request that only sets such a field drew an empty change under
+ * Approve and Reject (review 0d30741a, must-fix 1). A machine key never gets
+ * here (`isMachineKey` skipped it above).
+ */
+function unnamedRef(value: unknown): RecordValue | null {
+  return describeValue(value).kind === "id" ? { kind: "unnamed" } : null;
+}
+
 /** The value of one side of a change, through its type. */
 function sideValue(
   key: string,
@@ -639,13 +655,15 @@ export function proposedRecord(input: RecordInput): ProposedRecord | null {
       ? rewrite
       : fieldOp === "remove"
         ? undefined
-        : sideValue(key, change.after, def, resolved, isProperty);
+        : (sideValue(key, change.after, def, resolved, isProperty) ??
+          unnamedRef(change.after));
     const before =
       rewrite || fieldOp === "add"
         ? undefined
         : change.before === undefined && fieldOp === "change"
           ? undefined
-          : sideValue(key, change.before, def, resolved, isProperty);
+          : (sideValue(key, change.before, def, resolved, isProperty) ??
+            unnamedRef(change.before));
 
     // An empty value is not a fact: an add needs a value; a change needs one
     // real side; a removal needs the thing it removes.

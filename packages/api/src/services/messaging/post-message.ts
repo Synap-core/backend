@@ -37,6 +37,8 @@ import {
 } from "@synap-core/types/agents";
 import { randomUUID } from "crypto";
 import type { SlotAsk } from "@synap/playbooks";
+import type { AskResolvesWhen } from "@synap-core/types/ask";
+import type { AskCost } from "@synap-core/types/ask/envelope";
 import { TRPCError } from "@trpc/server";
 import { isLikelyUUID } from "@synap-core/types/proposals";
 import {
@@ -48,7 +50,8 @@ import {
   MessageCategory,
   RoutedSource,
   computeMessageHash,
-  emitMessageEvent,
+  dispatchMessageEvent,
+  oweMessageEvent,
   and,
   eq,
   isNull,
@@ -123,6 +126,12 @@ export interface PostChannelMessageParams {
    */
   ask?: SlotAsk;
   /**
+   * With a `question` + `slotLabel`: what answers it without the person (A7),
+   * vetted by the post door BEFORE posting (`vetRoomQuestionResolvesWhen`);
+   * filed with the question on its slot (the block door checks it again).
+   */
+  resolvesWhen?: AskResolvesWhen;
+  /**
    * With a `question` + `slotLabel`: the provider tool call this card asks the
    * person to approve (`RoomPostMeta.confirmationId`). SERVER-INTERNAL — set
    * only by the external-agent status poll, never passed from a wire.
@@ -190,6 +199,8 @@ export interface PostChannelMessageResult {
     warnings?: string[];
     /** ONE CARD PER QUESTION: the open card this question was filed on instead. */
     deduped?: { key: string | null; label: string; asked: string };
+    /** What asking cost (A9): open questions and asks today, against the soft caps. */
+    askCost?: AskCost;
   };
 }
 
@@ -317,6 +328,7 @@ async function fileSlotQuestion(
       slotLabel: params.slotLabel,
       question: content,
       ...(params.ask ? { ask: params.ask } : {}),
+      ...(params.resolvesWhen ? { resolvesWhen: params.resolvesWhen } : {}),
       agentUserId,
       userId,
       messageId,
@@ -329,6 +341,9 @@ async function fileSlotQuestion(
       ...("hint" in filed && filed.hint ? { hint: filed.hint } : {}),
       ...("warnings" in filed && filed.warnings?.length
         ? { warnings: filed.warnings }
+        : {}),
+      ...("askCost" in filed && filed.askCost
+        ? { askCost: filed.askCost }
         : {}),
     };
   } catch (err) {
@@ -386,7 +401,9 @@ export async function postChannelMessage(
   // An agent's question ABOUT A SLOT must name a slot that exists, or nothing
   // is posted: posting it anyway left the ask attached to nothing
   // (`slot: unknown_label`, live 2026-10-22). See `room-question-slot.ts`.
-  if (agentUserId && params.kind === "question" && params.slotLabel?.trim()) {
+  // EVERY agent question, with a slot or without, meets the escalation stop
+  // (P11) here: dropping `slotLabel` is no way around it.
+  if (agentUserId && params.kind === "question") {
     const { checkRoomQuestionSlot } =
       await import("../focus-sessions/room-question-slot.js");
     const { roomQuestionSlotRefusal } =
@@ -396,6 +413,8 @@ export async function postChannelMessage(
         channelId,
         slotLabel: params.slotLabel,
         userId,
+        agentUserId,
+        ...(params.ask ? { ask: params.ask } : {}),
       }),
       params.slotLabel
     );
@@ -478,66 +497,84 @@ export async function postChannelMessage(
 
   // Insert. For the explicit-key path, ON CONFLICT DO NOTHING makes the retry a
   // no-op; an empty `returning` means the row already existed → duplicate-ignored.
-  const inserted = await db
-    .insert(messages)
-    .values({
-      id: msgId,
-      channelId,
-      role: roleEnum,
-      content,
+  // Keystone fact, owed with the insert (W-b): `message.sent`, in the
+  // insert's own transaction, ONLY when a NEW row landed (the conflict/no-op
+  // owes nothing). This is the MCP/programmatic post door
+  // (`synap_post_message`), so agent/API posts become facts too. No entityId
+  // lookup here (honest absence over a per-post query); the channel is the
+  // subject.
+  const { inserted, owed } = await db.transaction(async (tx) => {
+    const inserted = await tx
+      .insert(messages)
+      .values({
+        id: msgId,
+        channelId,
+        role: roleEnum,
+        content,
+        userId,
+        // See `agentUserId` on the params type: without this an agent post is
+        // indistinguishable from its owner's. Hash-safe — `computeMessageHash`
+        // covers (id, content, previousHash) only.
+        authorType: authorTypeForPost({ role, agentUserId }),
+        // `routedSource` must accompany `routedTeammateId` — the UI resolver
+        // (`@synap-core/channels` room-adapters/message.ts:92) requires BOTH or it
+        // renders no attribution at all. DIRECT = this agent posted on its own
+        // behalf (not orchestrator-routed, not mention-summoned).
+        ...(agentUserId
+          ? {
+              routedTeammateId: agentUserId,
+              routedSource: RoutedSource.DIRECT,
+            }
+          : {}),
+        hash,
+        previousHash: "",
+        // The kind is PERSISTED, not only routed: the answer loop has to find
+        // "the agent's open question in this room" later. Agent posts only —
+        // `kind` is ignored on a human's post.
+        ...(agentUserId || params.comment?.anchor || params.routeChoice
+          ? {
+              metadata: {
+                ...(params.routeChoice
+                  ? { [ROUTE_CHOICE_META_KEY]: params.routeChoice }
+                  : {}),
+                ...(agentUserId && params.sessionPost
+                  ? { [SESSION_POST_META_KEY]: params.sessionPost }
+                  : {}),
+                ...(agentUserId
+                  ? {
+                      [ROOM_POST_META_KEY]: roomPostMeta(
+                        params.kind,
+                        params.slotLabel,
+                        params.providerConfirmationId
+                      ),
+                    }
+                  : {}),
+                ...(params.comment?.anchor
+                  ? { anchor: params.comment.anchor }
+                  : {}),
+              } as (typeof messages.$inferInsert)["metadata"],
+            }
+          : {}),
+        ...(params.comment
+          ? {
+              messageCategory: MessageCategory.COMMENT,
+              parentId: params.comment.parentId ?? null,
+            }
+          : {}),
+      })
+      .onConflictDoNothing({ target: messages.id })
+      .returning({ id: messages.id });
+    if (inserted.length === 0) return { inserted, owed: null };
+    const owed = await oweMessageEvent(tx, {
+      type: "message.sent",
       userId,
-      // See `agentUserId` on the params type: without this an agent post is
-      // indistinguishable from its owner's. Hash-safe — `computeMessageHash`
-      // covers (id, content, previousHash) only.
-      authorType: authorTypeForPost({ role, agentUserId }),
-      // `routedSource` must accompany `routedTeammateId` — the UI resolver
-      // (`@synap-core/channels` room-adapters/message.ts:92) requires BOTH or it
-      // renders no attribution at all. DIRECT = this agent posted on its own
-      // behalf (not orchestrator-routed, not mention-summoned).
-      ...(agentUserId
-        ? {
-            routedTeammateId: agentUserId,
-            routedSource: RoutedSource.DIRECT,
-          }
-        : {}),
-      hash,
-      previousHash: "",
-      // The kind is PERSISTED, not only routed: the answer loop has to find
-      // "the agent's open question in this room" later. Agent posts only —
-      // `kind` is ignored on a human's post.
-      ...(agentUserId || params.comment?.anchor || params.routeChoice
-        ? {
-            metadata: {
-              ...(params.routeChoice
-                ? { [ROUTE_CHOICE_META_KEY]: params.routeChoice }
-                : {}),
-              ...(agentUserId && params.sessionPost
-                ? { [SESSION_POST_META_KEY]: params.sessionPost }
-                : {}),
-              ...(agentUserId
-                ? {
-                    [ROOM_POST_META_KEY]: roomPostMeta(
-                      params.kind,
-                      params.slotLabel,
-                      params.providerConfirmationId
-                    ),
-                  }
-                : {}),
-              ...(params.comment?.anchor
-                ? { anchor: params.comment.anchor }
-                : {}),
-            } as (typeof messages.$inferInsert)["metadata"],
-          }
-        : {}),
-      ...(params.comment
-        ? {
-            messageCategory: MessageCategory.COMMENT,
-            parentId: params.comment.parentId ?? null,
-          }
-        : {}),
-    })
-    .onConflictDoNothing({ target: messages.id })
-    .returning({ id: messages.id });
+      channelId,
+      messageId: msgId,
+      data: { role },
+    });
+    return { inserted, owed };
+  });
+  await dispatchMessageEvent(owed);
 
   if (inserted.length === 0) {
     // Explicit-key retry (or a concurrent double-insert of the same derived id):
@@ -547,19 +584,6 @@ export async function postChannelMessage(
     const slot = await fileSlotQuestion(params, msgId);
     return { ...duplicateReceipt(msgId, channelId), ...(slot ? { slot } : {}) };
   }
-
-  // Keystone fact write: append `message.sent` to the `events` log — reached
-  // ONLY when a NEW row landed (the conflict/no-op path returned above). This is
-  // the MCP/programmatic post door (`synap_post_message`), so agent/API posts
-  // become facts too. No entityId lookup here (honest absence over a per-post
-  // query); the channel is the subject.
-  await emitMessageEvent({
-    type: "message.sent",
-    userId,
-    channelId,
-    messageId: msgId,
-    data: { role },
-  });
 
   if (agentUserId) await claimRoomRun(channelId, agentUserId);
 

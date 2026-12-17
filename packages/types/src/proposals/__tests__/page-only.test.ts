@@ -22,6 +22,7 @@ import { describe, expect, it } from "vitest";
 import {
   isExecutableSkillCreate,
   pageOnlyReasonActs,
+  proposalNeedsInput,
   proposalNeedsItsPage,
   proposalPageOnlyReason,
 } from "../page-only.js";
@@ -264,5 +265,19 @@ describe("acts_on_its_own", () => {
     expect(pageOnlyReasonActs("acts_on_its_own")).toBe(true);
     expect(pageOnlyReasonActs("identity_choice")).toBe(false);
     expect(pageOnlyReasonActs(null)).toBe(false);
+  });
+});
+
+describe("proposalNeedsInput — the one item Approve all leaves out", () => {
+  it("a create whose twin is a record needs the person's choice", () => {
+    expect(proposalNeedsInput(entityCreate([twin("record")]))).toBe(true);
+  });
+
+  it("an acting or plain item needs no input: approving applies it", () => {
+    expect(
+      proposalNeedsInput(skillCreate({ name: "s", kind: "code", code: "1" }))
+    ).toBe(false);
+    expect(proposalNeedsInput(entityCreate([twin("proposal")]))).toBe(false);
+    expect(proposalNeedsInput(entityCreate([]))).toBe(false);
   });
 });

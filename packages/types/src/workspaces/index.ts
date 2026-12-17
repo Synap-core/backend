@@ -19,6 +19,7 @@ export type {
   WorkspaceSidebarItem,
   WorkspaceSidebarSection,
   WorkspaceLayoutConfig,
+  WorkspaceStartPage,
   McpServerConfig,
 } from "./settings.js";
 // Workspace definition (used by createFromDefinition — apps, presets, packages)

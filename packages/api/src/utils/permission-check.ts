@@ -21,6 +21,7 @@ import {
 import { decodeHtmlEntities } from "@synap-core/types/text";
 import {
   skillObjectKind,
+  type SkillObjectKind,
   skillTitleName,
   type RuleSkillLike,
 } from "@synap-core/types/skill-rule";
@@ -49,6 +50,7 @@ import {
   getNamedSessionId,
   callingKeyAttribution,
   computeProposalDedupHash,
+  podGovernanceModeOf,
   type InsertPendingProposalResult,
   type ResolveOrCreateAgentProposalSessionInput,
 } from "@synap/database";
@@ -64,6 +66,7 @@ import {
   resolveOriginTrust,
   resolvePendingProposalCap,
   isOwnSessionBookkeeping,
+  type OrchestratorProof,
   type RuleSubject,
 } from "@synap/database/agent-governance";
 import {
@@ -90,6 +93,7 @@ import {
 import { randomUUID } from "crypto";
 import { resolveProposalTargetId } from "./proposal-target-id.js";
 import { createLogger } from "@synap-core/core";
+import { shadowD4Verdict, verdictOf } from "./d4-shadow-verdict.js";
 import {
   readDeferredWrites,
   replayableDeferredPair,
@@ -154,6 +158,7 @@ import {
 import { reviveSessionForWrite } from "../services/focus-sessions/revive-stale-session.js";
 import { isDoNotContactSetWrite } from "../services/channels/do-not-contact-fields.js";
 import { stampWritingRunner } from "../services/focus-sessions/session-runners.js";
+import { assertRunNotFenced } from "../services/focus-sessions/run-fence.js";
 import { normalizeExpectedLabel } from "../services/focus-sessions/expected-label.js";
 import { logEvent } from "../lib/event-helpers.js";
 import { AGENT_WRITE_EVENT_KIND } from "../lib/run-event-kinds.js";
@@ -180,9 +185,9 @@ import {
   GATE_WRITE_DOORS,
   requiredPermissionFor,
   isBlockedFilesystemPath,
-  getWorkspaceGovernanceMode,
   DEFAULT_AUTO_APPROVE,
   DESTRUCTIVE_ACTIONS,
+  POD_CLASS_PATTERNS,
   classifySettingSensitivity,
   writesHtmlPage,
   type AgentPolicyInput,
@@ -776,7 +781,15 @@ type EntityPreviousData = {
  */
 export async function getEffectiveGovernance(
   workspaceId: string,
-  opts: { agentUserId?: string | null } = {}
+  opts: {
+    agentUserId?: string | null;
+    /**
+     * The person reading: when `agentUserId` is their current orchestrator,
+     * their "my orchestrator may hand work without asking" row for this
+     * space counts for its hand-off, as at the gate (`orchestratorProof`).
+     */
+    userId?: string | null;
+  } = {}
 ): Promise<{
   workspaceId: string;
   effective: {
@@ -801,9 +814,20 @@ export async function getEffectiveGovernance(
       agentUserId: string | null;
       excludes: readonly string[];
     };
-    governanceMode: "default" | "agent-owned";
+    /**
+     * The POD's mode, read from its class rows (`readPodGovernanceMode`):
+     * `optimistic` (every write that stays inside applies with Undo; outward
+     * sends, purges, hard deletes, members and keys ask), `careful` (only
+     * reversible writes apply), or `custom` (the switches under Advanced say
+     * otherwise).
+     */
+    podMode: "optimistic" | "careful" | "custom";
     proposalApprovalPolicy: "owner_and_admins" | "any_editor" | "admins_only";
-    /** Always true: rung 2.5 proposes every destructive action, in every mode. */
+    /**
+     * Whether rung 2.5 proposes EVERY destructive action: true unless the
+     * pod's `@internal` row is on, which applies a soft delete or an archive
+     * (a purge, a merge and a hard delete still ask).
+     */
     destructiveAlwaysPropose: boolean;
     destructiveActions: readonly string[];
     navigationPermissions: {
@@ -824,11 +848,18 @@ export async function getEffectiveGovernance(
   const probeOf = (glob: string) => `${glob.slice(0, -2)}.__any_action__`;
   const globProbes = new Map<string, string>();
 
+  const orchestratorOf =
+    opts.userId && opts.agentUserId
+      ? await (
+          await import("../services/agent-dispatch/orchestrator.js")
+        ).orchestratorProof(opts.userId, opts.agentUserId)
+      : null;
   const [effective, agentOverrides] = await Promise.all([
     resolveEffectiveAgentVerdicts({
       db,
       workspaceId,
       agentUserId: opts.agentUserId ?? null,
+      orchestratorOf,
       eventKeys: (rules) => {
         const ruleTargets = rules
           .filter((r) => r.targetKind === "action" && !r.targetSubjectId)
@@ -861,12 +892,22 @@ export async function getEffectiveGovernance(
     // `governance-rule-reads` module (the Rules editor's predicate and lens).
     listAgentGovernanceOverrides(workspaceId),
   ]);
+  // The pod's mode from the rows the lens already read (its class rows are
+  // `any` / pod / action, so every lens holds them): the same derivation as
+  // `readPodGovernanceMode`, with no second read.
+  const podMode = podGovernanceModeOf((pattern) =>
+    effective.rules.some(
+      (r) =>
+        r.principalKind === "any" &&
+        r.scopeKind === "pod" &&
+        r.targetKind === "action" &&
+        r.targetPattern === pattern &&
+        !r.targetSubjectId &&
+        r.verdict === "auto"
+    )
+  );
 
   const settings = effective.settings;
-  const governanceMode =
-    getWorkspaceGovernanceMode(settings) === "agent-owned"
-      ? "agent-owned"
-      : "default";
   const proposalApprovalPolicy =
     settings?.aiGovernance?.proposalApprovalPolicy ?? "owner_and_admins";
 
@@ -878,9 +919,15 @@ export async function getEffectiveGovernance(
       r.targetKind === "action" &&
       !r.targetSubjectId
   );
+  // A pod class row is a switch position, never a rule: an off switch
+  // (`propose`) is not an "always asks" pattern.
   const proposeRulePatterns = new Set(
     everyAgentRows
-      .filter((r) => r.verdict === "propose")
+      .filter(
+        (r) =>
+          r.verdict === "propose" &&
+          !(POD_CLASS_PATTERNS as readonly string[]).includes(r.targetPattern)
+      )
       .map((r) => r.targetPattern)
   );
 
@@ -906,12 +953,11 @@ export async function getEffectiveGovernance(
           "a write the door forces to review (scope, criteria, a possible duplicate, a lifecycle move)",
         ],
       },
-      governanceMode,
+      podMode: podMode.mode,
       proposalApprovalPolicy,
-      // Rung 2.5 proposes every destructive action in every mode; its only
-      // opt-out (`allowDestructiveAutoApprove`) is set by no caller
-      // (`allow-destructive-never-set.tripwire.test.ts`).
-      destructiveAlwaysPropose: true,
+      // Rung 2.5 proposes every destructive action unless the pod's
+      // `@internal` row yields it for a soft delete or an archive.
+      destructiveAlwaysPropose: !podMode.switches["@internal"],
       destructiveActions: DESTRUCTIVE_ACTIONS,
       navigationPermissions: settings?.aiGovernance?.navigationPermissions ?? {
         autoApprove: false,
@@ -1234,6 +1280,13 @@ export interface PermissionCheckBaseOpts {
    */
   ruleSubject?: RuleSubject;
   /**
+   * The hand-off gate (`gateAgentHandOff`) PROVED the acting agent is the
+   * person's current orchestrator: only then may their "my orchestrator may
+   * hand work without asking" row for the space match (rung 2.8). Set ONLY
+   * by that gate, for `focus_session/assign_agent`.
+   */
+  orchestratorOf?: OrchestratorProof | null;
+  /**
    * The duplicate door (`findDuplicateCandidates`) found a possible twin of
    * this create (same kind, same name or strong identity, as a record or a
    * pending proposal). An AI write is then proposed with the
@@ -1374,6 +1427,10 @@ export type PermissionCheckOpts = PermissionCheckBaseOpts & GovernedWritePair;
 export async function checkPermissionOrPropose(
   callerOpts: PermissionCheckOpts
 ): Promise<PermissionResult> {
+  // THE run fence (0510): a worker's run that was replaced (a newer run, a
+  // hand-off, the session closed) writes nothing, executed or proposed. Only
+  // a request naming its run is read; it throws `RUN_SUPERSEDED` (409).
+  await assertRunNotFenced();
   const opts = withNamedSession(callerOpts);
   const result = await evaluatePermission(opts, false);
   if ("__dryRunPropose" in result) {
@@ -1385,6 +1442,10 @@ export async function checkPermissionOrPropose(
     );
     return { denied: true, reason: "Permission check error" };
   }
+  // D4 shadow (finding 960ff25a): inside an AI-service turn with no agent on
+  // this write, log what the gate would decide with the turn's `act.sub` as
+  // the agent. Measures only: not awaited, never changes `result`.
+  shadowD4Verdict(opts, verdictOf(result), previewPermissionDecision);
   // D6: a write (executed OR proposed) attributed to a STALE session is the
   // agent coming back — revive the session and its stale run. Here because
   // this is the one door every governed write passes; never on a denial,
@@ -1612,7 +1673,6 @@ function anonymousPolicyInput(facts: AnonymousPolicyFacts): AgentPolicyInput {
     capabilityGovernance: undefined, // rung 2.7
     capabilityExecMode: undefined, // rung 2.7
     ceilingVerdict: undefined, // rung 2.56 — DEFERRED (see table above)
-    allowDestructiveAutoApprove: undefined, // never: no "Crazy" mode here
     // B3: the own-organise class needs an ATTRIBUTED agent and its key's own
     // records — an unattributed write is never "its own".
     ownWorkOrganise: undefined,
@@ -2357,6 +2417,7 @@ async function evaluatePermission(
         heldAsDraft: opts.heldAsDraft,
         heldBeforeAnyEffect: opts.heldBeforeAnyEffect,
         ...(opts.ruleSubject ? { ruleSubject: opts.ruleSubject } : {}),
+        ...(opts.orchestratorOf ? { orchestratorOf: opts.orchestratorOf } : {}),
         podAdminSchemaChange,
         agentHtmlPage,
         // #4 instruction-provenance (rung 2.55): the acting channel + the human
@@ -2373,13 +2434,15 @@ async function evaluatePermission(
         // Refused by the agent's own LIMIT (rung 1): recorded like a key's
         // grant refusal, so it files the key's ONE request and its owner sees
         // it, and its Allow widens the limit too (ticket 3b7d2b, runs that
-        // could not run 21c5b6 / 2d35c3). Best-effort, never awaited.
-        if (gov.missingPermission) {
+        // could not run 21c5b6 / 2d35c3). Awaited (it never rejects): a run's
+        // turn end reads this record to fail the run, so it must land before
+        // the refused call answers. A dry run records nothing.
+        if (gov.missingPermission && !dryRun) {
           const missingPermission = gov.missingPermission;
           // An app's key: recorded, no request (an app's access is changed
           // on its page), as at the grant rung.
           const app = !!getRequestGrant()?.clientId;
-          void import("../services/access-requests/refusals.js")
+          await import("../services/access-requests/refusals.js")
             .then(({ noteAccessRefusal }) =>
               noteAccessRefusal({
                 // The calling key, read inside (`getRequestApiKeyId`).
@@ -3557,6 +3620,23 @@ function sessionFilingSummary(data: Record<string, unknown>): string {
 }
 
 /**
+ * " as <label>" for a proposal whose hand names a role (`handedRole`, the
+ * hand-role door's `{slug, label}`); "" when it names none.
+ */
+function handedRoleClause(data: Record<string, unknown>): string {
+  const role = data.handedRole;
+  if (!role || typeof role !== "object") return "";
+  const { label, slug } = role as Record<string, unknown>;
+  const name =
+    typeof label === "string" && label.trim()
+      ? label.trim()
+      : typeof slug === "string" && slug.trim()
+        ? slug.trim()
+        : null;
+  return name ? ` as ${name}` : "";
+}
+
+/**
  * Build a short human-readable summary of what's being proposed.
  * Example: `Create task "Design new onboarding flow"`
  *          `Delete entity ent_abc`
@@ -3669,14 +3749,35 @@ export function buildProposalSummary(
         ? data.agentName
         : "another agent";
     const noun = resolveObjectNoun("session").toLowerCase();
-    if (action === "remove_agent" || typeof data.removeAgentId === "string") {
+    // A REASSIGN (plan 50e1ee8e W2): one hand-off carrying both halves.
+    const reassign =
+      action === "assign_agent" &&
+      typeof data.removeAgentId === "string" &&
+      typeof data.addAgentId === "string";
+    if (
+      !reassign &&
+      (action === "remove_agent" || typeof data.removeAgentId === "string")
+    ) {
       return name
         ? `Take ${agent} off ${noun} "${name}"`
         : `Take ${agent} off a ${noun}`;
     }
+    if (reassign) {
+      const replaced =
+        typeof data.removedAgentName === "string" &&
+        data.removedAgentName.trim()
+          ? data.removedAgentName
+          : "another agent";
+      const asRole = handedRoleClause(data);
+      return name
+        ? `Hand ${noun} "${name}" to ${agent}${asRole} in place of ${replaced}`
+        : `Hand a ${noun} to ${agent}${asRole} in place of ${replaced}`;
+    }
+    // The role it wears for this work travels with the hand (`handedRole`).
+    const as = handedRoleClause(data);
     return name
-      ? `Hand ${noun} "${name}" to ${agent}`
-      : `Hand a ${noun} to ${agent}`;
+      ? `Hand ${noun} "${name}" to ${agent}${as}`
+      : `Hand a ${noun} to ${agent}${as}`;
   }
   // WHO IS ON A GOAL (W3) — the goal hand-off (`track/assign_agent`) and an
   // agent's participant change under `track/update`: names the goal, who, and
@@ -3709,7 +3810,11 @@ export function buildProposalSummary(
         ? data.targetName
         : undefined);
     if (goal) {
-      return `Start ${resolveObjectNoun("session").toLowerCase()} "${goal}"`;
+      // A start that hands its agents a role says it (`handedRole`).
+      const as = handedRoleClause(data);
+      return `Start ${resolveObjectNoun("session").toLowerCase()} "${goal}"${
+        as ? `, its agents handed${as}` : ""
+      }`;
     }
   }
 
@@ -5565,6 +5670,7 @@ async function readSkillTitleRow(
       slug: skills.slug,
       category: skills.category,
       metadata: skills.metadata,
+      kind: skills.kind,
     })
     .from(skills)
     .where(eq(skills.id, targetId))
@@ -5573,15 +5679,17 @@ async function readSkillTitleRow(
 }
 
 /**
- * The object kind a skill proposal names (`skillObjectKind`: "rule" or
- * "skill"), read from the row as the reviewer knows it now; a create (no row
- * yet) is judged on the payload it will write. Title only: a failed read
- * names it a skill, it never blocks the proposal.
+ * The object kind a skill proposal names (`skillObjectKind`: "rule",
+ * "instruction_skill" (a Skill) or "skill" (a Tool)), read from the row as
+ * the reviewer knows it now; a create (no row yet) is judged on the payload
+ * it will write, its kind derived as `skills.create` derives it (code present
+ * makes it code). Title only: a failed read names it a skill, it never blocks
+ * the proposal.
  */
 export async function resolveSkillObjectKind(
   targetId: string,
   data: Record<string, unknown>
-): Promise<"rule" | "skill"> {
+): Promise<SkillObjectKind> {
   if (isLikelyUUID(targetId)) {
     try {
       const skill = await readSkillTitleRow(targetId);
@@ -5597,6 +5705,12 @@ export async function resolveSkillObjectKind(
     category: typeof data.category === "string" ? data.category : null,
     metadata: data.metadata,
     slug: typeof data.slug === "string" ? data.slug : null,
+    kind:
+      typeof data.kind === "string"
+        ? data.kind
+        : typeof data.code === "string" && data.code.trim()
+          ? "code"
+          : "instruction",
   });
 }
 

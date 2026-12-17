@@ -667,3 +667,65 @@ describe("notifications: once per metric and level, cleared when resolved", () =
     expect(planNotifications(p.state).clear).toEqual([]);
   });
 });
+
+describe("the console reading (pod admin's /api/health)", () => {
+  const withConsole = (c: PodOwnReadings["console"]) =>
+    run([{ min: 0, file: hostFile(0) }], { pod: { ...POD, console: c } });
+
+  it("ok: a row marked ok, the count kept", () => {
+    const ev = withConsole({
+      state: "ok",
+      renderLast60s: 1,
+      lastDigest: "abc",
+      lastAt: null,
+    });
+    expect(reading(ev, "console")).toMatchObject({
+      kind: "console",
+      mark: "ok",
+      value: 1,
+      alerting: false,
+      detail: { state: "ok", renderLast60s: 1, lastDigest: "abc" },
+    });
+  });
+
+  it("degraded: a warning with the count and the digest, and no alert, level or bell", () => {
+    const ev = withConsole({
+      state: "degraded",
+      renderLast60s: 4,
+      lastDigest: "9876",
+      lastAt: "2026-11-04T10:00:00.000Z",
+    });
+    expect(reading(ev, "console")).toMatchObject({
+      mark: "warning",
+      value: 4,
+      alerting: false,
+      detail: { state: "degraded", renderLast60s: 4, lastDigest: "9876" },
+    });
+    expect(ev.level).toBe("ok");
+    expect(planNotifications(ev.state).raise).toEqual([]);
+  });
+
+  it("cannot_tell is unavailable with its reason, never ok", () => {
+    const ev = withConsole({
+      state: "cannot_tell",
+      reason: "http_status",
+      status: 502,
+    });
+    expect(reading(ev, "console")).toMatchObject({
+      mark: "unavailable",
+      value: null,
+      detail: { state: "cannot_tell", reason: "http_status", status: 502 },
+    });
+  });
+
+  it("a read that threw (null) is unavailable, never ok", () => {
+    expect(reading(withConsole(null), "console")?.mark).toBe("unavailable");
+  });
+
+  it("a pod with no console, or a caller that did not read it, draws no row", () => {
+    expect(reading(withConsole({ state: "not_applicable" }), "console")).toBe(
+      undefined
+    );
+    expect(reading(withConsole(undefined), "console")).toBe(undefined);
+  });
+});

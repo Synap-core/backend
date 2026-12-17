@@ -236,17 +236,16 @@ const approveSession = (ids: string[]) =>
   });
 
 describe("approveSession — the session page approves what it showed", () => {
-  it("an item that acts on its own passes here, bound to its revision; the batch door refuses it", async () => {
+  it("an item that acts on its own passes here, bound to its revision; unbound, the batch door refuses it", async () => {
     const res = results(await approveSession([CODE_SKILL, ACTING_GRAPH]));
     expect(res.every((r) => r.success)).toBe(true);
     expect(applied().sort()).toEqual([ACTING_GRAPH, CODE_SKILL].sort());
 
+    // "Approve all" takes it too when bound (decision d3bf0b7b,
+    // batch-approve-page-only.test.ts); with no revision named, it is refused.
     h.apply.mockClear();
     const batch = results(
-      await caller.batchApprove({
-        proposalIds: [CODE_SKILL],
-        expectedRevisions: { [CODE_SKILL]: 0 },
-      })
+      await caller.batchApprove({ proposalIds: [CODE_SKILL] })
     );
     expect(batch[0]!.reasonCode).toBe(PAGE_ONLY_REASON_CODE);
     expect(applied()).toEqual([]);

@@ -266,6 +266,19 @@ const oneOf = <T extends string>(list: readonly T[], v: unknown): v is T =>
 
 const EFFECTIVE_CHANNELS = ["stable", "fast", "source", "invalid"] as const;
 
+/**
+ * The enums of state/auto-update.json. Each must equal what the shell writer
+ * (`synap` `_ue_update_timer_state`, `_ue_policy_effective`,
+ * `_ue_pod_setting_read`, `_ue_auto_update_status_write`) can write: pinned by
+ * pod-updates.test.ts, which reads both sides.
+ */
+export const HOST_AUTO_UPDATE_ENUMS = {
+  timer: TIMER_STATES,
+  decidedBy: DECIDED_BY,
+  fileRead: FILE_READS,
+  effectiveChannel: EFFECTIVE_CHANNELS,
+} as const;
+
 const record = (v: unknown): Record<string, unknown> | null =>
   v && typeof v === "object" ? (v as Record<string, unknown>) : null;
 

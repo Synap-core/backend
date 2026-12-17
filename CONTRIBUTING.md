@@ -187,7 +187,9 @@ named after the area touched, for example `fix(proposals): ...` or
    [`docs/ARCHITECTURE-OVERVIEW.md`](docs/ARCHITECTURE-OVERVIEW.md) in the same
    pull request.
 
-By contributing, you license your contribution to Synap on terms that let Synap
-distribute it under the project license ([Apache License 2.0](LICENSE),
-or the MIT License for the SDK and contract packages) and relicense it in the
+By contributing, you license your contribution to Architech SAS, the company
+behind Synap, on terms that let it distribute your contribution under the license
+of the code you changed (the [Functional Source License, FSL-1.1-ALv2](LICENSE),
+with its Apache-2.0 future license, or the MIT License for the client SDK and
+contract packages that carry their own `LICENSE` file) and relicense it in the
 future. You keep your copyright. (Pending legal review.)

@@ -4,7 +4,8 @@
  * and `choices`). The card draws it; the one write is `renderers.setChoices`
  * (a patch) and the one removal `renderers.removePack`, both a person's act.
  *
- *   packs   each installed pack, oldest install first: its name, version,
+ *   packs   each installed pack, oldest install first: its name, when its
+ *           version was installed (the version itself on demand),
  *           whether it is the default pack, and what its ⋯ menu offers
  *           (Make default when it is not; Remove when another pack stays)
  *   rows    each content type a pack OTHER than the default declares
@@ -13,11 +14,16 @@
  *           that cover it; a type only the default pack draws offers no
  *           choice and is left out (OMIT, rule ui-composition)
  *
- * The section shows only with two packs or more: with one pack there is
- * nothing to choose and Synap's card above already names the pack.
+ * The Packs card shows only with two packs or more: with one pack there is
+ * nothing to manage and Synap's card above already names the pack. Who
+ * draws what is the page's own tab (`RENDERERS_TAB_PARAM` = `WHO_DRAWS_TAB`,
+ * deep-linkable): with one pack it invites to add a second.
  */
 
-import { packContentTypes } from "@synap-core/types/renderables";
+import {
+  effectiveDefaultPack,
+  packContentTypes,
+} from "@synap-core/types/renderables";
 import type {
   RenderersPack,
   RenderersStatus,
@@ -28,12 +34,24 @@ import {
 } from "../../../../_lib/object/content/local-pack/local-pack-model";
 import { SYNAP_RENDERERS_SLUG } from "./renderers-model";
 
+/**
+ * Display › Renderers' tabs live in the address (`UrlTabs`), so a link lands
+ * on one: `?tab=who-draws`. The first tab (the renderers themselves) is the
+ * address with no `tab`.
+ */
+export const RENDERERS_TAB_PARAM = "tab";
+export const RENDERERS_TAB = "renderers";
+export const WHO_DRAWS_TAB = "who-draws";
+
 /** One installed pack, as the Packs list draws it. */
 export interface PackRowView {
   slug: string;
   /** Synap's own pack has a name; any other is named by its slug. */
   synap: boolean;
+  /** The machine version: shown only on demand (a tooltip), never as the line. */
   version: string;
+  /** When its current version was installed (ISO): the line a person reads. */
+  versionInstalledAt: string | null;
   isDefault: boolean;
   /** ⋯ menu: what it offers, in order. */
   menu: Array<"make-default" | "remove">;
@@ -62,17 +80,6 @@ function typesOf(pack: RenderersPack): string[] {
   return packContentTypes(pack.defaults);
 }
 
-/** The default pack, as `renderers.status` describes it. */
-function defaultPackOf(status: RenderersStatus): RenderersPack | null {
-  return (
-    (status.choices.default
-      ? status.packs.find((p) => p.slug === status.choices.default)
-      : undefined) ??
-    status.packs[0] ??
-    null
-  );
-}
-
 /**
  * (status, the draft of type choices) → the section. `draft` is what the
  * person picked and has not saved yet, by content type (null = the default
@@ -82,12 +89,15 @@ export function packsView(
   status: RenderersStatus,
   draft: Readonly<Record<string, string | null>> = {}
 ): PacksView {
-  const def = defaultPackOf(status);
+  // The one rule (`@synap-core/types/renderables`): what is marked Default
+  // here is what the walk draws with.
+  const def = effectiveDefaultPack(status.packs, status.choices);
   const defaultSlug = def?.slug ?? null;
   const packs = status.packs.map((p): PackRowView => ({
     slug: p.slug,
     synap: p.slug === SYNAP_RENDERERS_SLUG,
     version: p.version,
+    versionInstalledAt: p.versionInstalledAt ?? null,
     isDefault: p.slug === defaultSlug,
     menu: [
       ...(p.slug !== defaultSlug ? (["make-default"] as const) : []),

@@ -46,6 +46,8 @@ import {
   presenceRequestSubject,
   presenceActionDigest,
   presenceActionSubject,
+  presenceApprovalSetDigest,
+  presenceApprovalSetSubject,
   presenceProofSchema,
   SENSITIVE_ACTIONS,
   type SensitiveActionPath,
@@ -61,6 +63,7 @@ import {
   presenceSensitivitySchema,
   presenceWaysIn,
 } from "@synap-core/types/presence";
+import { PROPOSAL_BATCH_MAX } from "@synap-core/types/proposals";
 import {
   and,
   db,
@@ -246,6 +249,18 @@ export const presenceRouter = router({
     .input(
       z.union([
         z.object({ proposalId: z.string().uuid() }),
+        z.object({
+          // ONE proof for a bulk approve (decision d3bf0b7b): every
+          // sensitive item of the batch, each at the revision the person saw.
+          approvalSet: z
+            .record(z.string().uuid(), z.number().int().nonnegative())
+            .refine(
+              (m) =>
+                Object.keys(m).length > 0 &&
+                Object.keys(m).length <= PROPOSAL_BATCH_MAX,
+              { message: `1 to ${PROPOSAL_BATCH_MAX} proposals` }
+            ),
+        }),
         z.object({ pendingKeyId: z.string().uuid() }),
         z.object({
           request: z.object({
@@ -286,6 +301,14 @@ export const presenceRouter = router({
       if ("proposalId" in input) {
         await assertProposalVisibleTo(input.proposalId, ctx.userId, { db });
         subject = input.proposalId;
+      } else if ("approvalSet" in input) {
+        // Each one must be the person's to see, as for one proposal.
+        for (const id of Object.keys(input.approvalSet)) {
+          await assertProposalVisibleTo(id, ctx.userId, { db });
+        }
+        subject = presenceApprovalSetSubject(
+          await presenceApprovalSetDigest(input.approvalSet)
+        );
       } else if ("pendingKeyId" in input) {
         const proposal = await openAgentConnectProposal(input.pendingKeyId);
         subject = proposal?.id ?? input.pendingKeyId;

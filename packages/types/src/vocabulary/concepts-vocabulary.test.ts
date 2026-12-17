@@ -109,6 +109,22 @@ describe("concept vocabulary — Process, Rule, Tools (W5, D1)", () => {
     );
   });
 
+  it("an instruction skill is a Skill, a rule a Rule, a personality a Personality: Know-how's objects (founder, 10–11 Dec 2026)", () => {
+    expect(resolveObjectNoun("instruction_skill")).toBe("Skill");
+    expect(resolveObjectNounPlural("instruction_skill")).toBe("Skills");
+    expect(resolveObjectNoun("instruction_skill", "fr")).toBe("Compétence");
+    expect(resolveObjectNoun("personality")).toBe("Personality");
+    expect(resolveObjectNounPlural("personality")).toBe("Personalities");
+    expect(resolveObjectNoun("personality", "fr")).toBe("Personnalité");
+    // Registered kinds: each draws its own mark, never the fallback cube.
+    for (const kind of ["instruction_skill", "rule", "personality"]) {
+      expect(OBJECT_KINDS[kind]?.icon, kind).toBeDefined();
+      expect(OBJECT_KINDS[kind]?.icon, kind).not.toBe("Box");
+    }
+    // The umbrella word still names a skill row whose kind runs.
+    expect(resolveObjectNoun("skill")).toBe("Tool");
+  });
+
   it("skill, capability and tool are ONE user word, Tool", () => {
     for (const kind of ["skill", "capability", "tool"]) {
       expect(resolveObjectNoun(kind), kind).toBe("Tool");

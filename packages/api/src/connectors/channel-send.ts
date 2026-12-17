@@ -55,7 +55,7 @@ import {
   entities,
   messagingAccounts,
 } from "@synap/database/schema";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import type { FailureErrorClass } from "@synap-core/types/failures";
 import type { MessagingConnector } from "./MessagingConnector.js";
@@ -670,31 +670,31 @@ export async function recordChannelSend(args: {
     // Already delivered by the connector: never mirrored out again.
     alreadyDelivered: true,
     mergeMetadataOnConflict: true,
+    // For automations ("message sent → cadence"), OWED with the row it is
+    // about (W-b): only when this send landed a new row. The provider's echo,
+    // when it landed first, already announced it (lane C, source 'provider').
+    alsoOwe: (tx, messageId) =>
+      oweEvent(tx, {
+        subjectType: "external_message",
+        action: "sent",
+        subjectId: personId ?? channelId,
+        userId: args.userId,
+        workspaceId: args.workspaceId,
+        data: {
+          entityId: personId ?? undefined,
+          channelId,
+          provider,
+          messageId,
+          externalMessageId,
+          proposalId: args.proposalId ?? null,
+          first: !!args.started,
+          source: "pod",
+        },
+        delivery: "full",
+      }),
   });
-
-  if (written.inserted) {
-    // For automations ("message sent → cadence"). The provider's echo, when it
-    // landed first, already announced it (lane C, source 'provider').
-    await emitSideEffects({
-      subjectType: "external_message",
-      action: "sent",
-      subjectId: personId ?? channelId,
-      userId: args.userId,
-      workspaceId: args.workspaceId,
-      data: {
-        entityId: personId ?? undefined,
-        channelId,
-        provider,
-        messageId: written.messageId,
-        externalMessageId,
-        proposalId: args.proposalId ?? null,
-        first: !!args.started,
-        source: "pod",
-      },
-    }).catch((err: unknown) =>
-      logger.warn({ err, channelId }, "channel send: event not emitted")
-    );
-  }
+  // After commit; never throws (a failed delivery stays owed for the sweeper).
+  if (written.alsoOwed) await dispatchOwed(written.alsoOwed);
   if (written.messageId && personId) {
     await noteInteractionsFrom(db as never, {
       messageIds: [written.messageId],

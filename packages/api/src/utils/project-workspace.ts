@@ -72,11 +72,17 @@ export async function hydrateUsedWorkspaces(
   }
   return out;
 }
-import { createLink } from "../services/links/links-service.js";
 import {
-  recordLinkMutation,
-  type LinkAttribution,
-} from "../services/links/dependency-links.js";
+  commitLinkWrite,
+  createLink,
+  deleteLinks,
+  mergeLinkWrites,
+  type LinkActor,
+  type LinkDeleteReason,
+  type LinkExecutor,
+  type LinkWrite,
+} from "../services/links/links-service.js";
+import type { LinkAttribution } from "../services/links/dependency-links.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { requestIsAnAppGrant } from "../access/session-counted-spaces.js";
 
@@ -251,33 +257,40 @@ export async function unlinkProjectFromWorkspace(
     return { unlinked: false, reason: "project_not_found" };
   }
 
-  const removed = await db
-    .delete(links)
-    .where(
-      and(
-        eq(links.fromType, "project"),
-        eq(links.fromId, args.projectId),
-        eq(links.toType, "workspace"),
-        eq(links.toId, args.workspaceId),
-        eq(links.linkType, "uses")
-      )
-    )
-    .returning({ id: links.id });
-  // A space the project no longer uses is no longer one of its pillars: its
-  // goals' `advances` edges to it go with the `uses` edge (same door, same
-  // gate: removing a `uses` edge is a DESTRUCTIVE link delete, an agent's
-  // always a proposal). Otherwise a stale primary pillar would block a goal
-  // from naming a new one. Each removed edge emits `link.delete.completed`.
-  if (removed.length > 0) {
-    const advances = await removeProjectPillarEdges(db, {
-      projectId: args.projectId,
-      workspaceId: args.workspaceId,
-    });
-    for (const row of advances) {
-      recordLinkMutation("delete", row, args.userId, args.attribution ?? {});
-    }
-  }
-  return { unlinked: true, rows: removed.length };
+  // THE link door, one transaction: the `uses` edge and its cascade, each
+  // removed row owing `link.delete.completed`. Still a delete that says
+  // "the project stopped using this space" (reason `expresses_change`):
+  // L7b turns pillars into releases.
+  const actor: LinkActor = { ...args.attribution, userId: args.userId };
+  const removed = await commitLinkWrite(async (tx) => {
+    const uses = await deleteLinks(
+      tx,
+      {
+        edge: {
+          fromType: "project",
+          fromId: args.projectId,
+          toType: "workspace",
+          toId: args.workspaceId,
+          linkType: "uses",
+        },
+      },
+      { actor, reason: "expresses_change" }
+    );
+    // A space the project no longer uses is no longer one of its pillars:
+    // its goals' `advances` edges to it go with the `uses` edge (same door,
+    // same gate: removing a `uses` edge is a DESTRUCTIVE link delete, an
+    // agent's always a proposal). Otherwise a stale primary pillar would
+    // block a goal from naming a new one.
+    if (uses.rows.length === 0) return uses;
+    const advances = await removeProjectPillarEdges(
+      tx,
+      { projectId: args.projectId, workspaceId: args.workspaceId },
+      { actor, reason: "expresses_change" }
+    );
+    return mergeLinkWrites(uses, advances);
+  }, db);
+  const usesRemoved = removed.rows.filter((r) => r.linkType === "uses");
+  return { unlinked: true, rows: usesRemoved.length };
 }
 
 /**
@@ -505,24 +518,26 @@ export async function countProjectPillarGoals(
  * goals' `advances` edges to that space go too (a space the project no longer
  * uses is no pillar). Run by every door that removes a `uses` edge
  * (`unlinkProjectFromWorkspace`, the safe revert of a recorded `uses` link),
- * on the executor it is given (a transaction included). Returns the removed
- * rows; emitting their `link.delete.completed` is the caller's (after its
- * transaction).
+ * on the transaction it is given, through THE link door: each removed row
+ * owes `link.delete.completed` there; the caller runs the returned
+ * `afterCommit` once its transaction commits.
  */
 export async function removeProjectPillarEdges(
-  executor: Pick<Awaited<ReturnType<typeof getDb>>, "delete">,
-  args: { projectId: string; workspaceId: string }
-) {
-  return executor
-    .delete(links)
-    .where(
-      and(
+  tx: LinkExecutor,
+  args: { projectId: string; workspaceId: string },
+  opts: { actor: LinkActor; reason: LinkDeleteReason }
+): Promise<LinkWrite> {
+  return deleteLinks(
+    tx,
+    {
+      where: and(
         eq(links.linkType, "advances"),
         eq(links.fromType, "track"),
         eq(links.toType, "workspace"),
         eq(links.toId, args.workspaceId),
         drizzleSql`${links.fromId} IN (SELECT ${projectTracks.id}::text FROM ${projectTracks} WHERE ${eq(projectTracks.projectId, args.projectId)})`
-      )
-    )
-    .returning();
+      )!,
+    },
+    opts
+  );
 }

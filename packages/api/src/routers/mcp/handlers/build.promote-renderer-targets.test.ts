@@ -165,6 +165,41 @@ describe("synap_promote_cell_to_renderer — one door, four targets", () => {
     });
   });
 
+  it("a document target is ALIASED onto the surface door too: its look is the cell attached in its detail slot, never a binding", async () => {
+    const DOC = "55555555-5555-4555-8555-555555555555";
+    const out = await call({
+      target: { kind: "document", id: DOC },
+      slot: "detail",
+      cellKey: "generated:report",
+    });
+    expect(calls.createSurface).toHaveBeenCalledTimes(1);
+    const [, input, options] = calls.createSurface.mock.calls[0]!;
+    expect(input).toMatchObject({
+      anchor: { kind: "document", id: DOC },
+      body: "cell",
+      slot: "detail",
+      spec: { cellKey: "generated:report" },
+    });
+    // No workspaceId named: the cell is made in the document's own space.
+    expect(input.spec).not.toHaveProperty("workspaceId");
+    expect(options).toEqual({ replaceSlot: true });
+    expect(calls.setRenderer).not.toHaveBeenCalled();
+    expect(JSON.parse(out.text)).toMatchObject({
+      status: "proposed",
+      target: { kind: "document", id: DOC },
+      via: "attached",
+    });
+    // A slot a document does not have is refused before any door.
+    calls.createSurface.mockClear();
+    const card = await call({
+      target: { kind: "document", id: DOC },
+      slot: "card",
+      cellKey: "generated:report",
+    });
+    expect(card.isError).toBe(true);
+    expect(calls.createSurface).not.toHaveBeenCalled();
+  });
+
   it("a view target still binds THAT view's detail in renderer_bindings (a view is not an anchor kind)", async () => {
     await call({
       target: { kind: "view", id: PLAYBOOK },

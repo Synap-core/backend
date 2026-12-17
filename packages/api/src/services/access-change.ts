@@ -31,7 +31,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { db, eq, GrantRepository } from "@synap/database";
+import { db, drizzleSql, eq, GrantRepository } from "@synap/database";
 import { apiKeys, users } from "@synap/database/schema";
 import {
   agentCapabilitiesToDraft,
@@ -49,9 +49,15 @@ import {
   type KeyAccessGrant,
 } from "@synap-core/types/grants";
 import type { Locale } from "@synap-core/types/i18n";
-import { checkPermissionOrPropose } from "../utils/permission-check.js";
+import {
+  checkPermissionOrPropose,
+  previewPermissionDecision,
+} from "../utils/permission-check.js";
 import { assertAgentCapabilities } from "./agent-capabilities-check.js";
-import { applyAgentCapabilities } from "./agent-identity-service.js";
+import {
+  applyAgentCapabilities,
+  reapplyAgentKeyGrants,
+} from "./agent-identity-service.js";
 import { replaceKeyGrants } from "./key-grant-change.js";
 import type { GrantInput } from "./key-grant.js";
 import {
@@ -238,6 +244,57 @@ async function agentLimitGate(
   return perm.granted ? null : { proposalId: perm.proposalId ?? null };
 }
 
+/** The capability list an agent's limit reads after widening it by these. */
+function widenedCapabilities(
+  agentMetadata: unknown,
+  permissions: readonly string[]
+): { caps: string[] | null; next: string[] } | null {
+  const caps =
+    ((agentMetadata ?? {}) as { capabilities?: string[] }).capabilities ?? null;
+  const draft = agentCapabilitiesToDraft(caps);
+  if (draft.permissions.includes("*")) return null;
+  const next = draftToAgentCapabilities({
+    permissions: [...draft.permissions, ...permissions],
+  });
+  const same =
+    JSON.stringify([...(caps ?? [])].sort()) ===
+    JSON.stringify([...next].sort());
+  return same ? null : { caps, next };
+}
+
+/**
+ * What widening an agent's limit by these permissions WOULD do, decided
+ * without doing it (`previewPermissionDecision`, the same rungs): "unchanged"
+ * (it already allows them), "execute" or "propose". Refused: FORBIDDEN. An
+ * Allow asks this BEFORE it writes the key's grant, so a limit change the
+ * actor may not make never leaves the grant half-written.
+ */
+export async function agentLimitVerdict(args: {
+  agentUserId: string;
+  permissions: readonly string[];
+  actorId: string;
+}): Promise<"unchanged" | "execute" | "propose"> {
+  const [agent] = await db
+    .select({ agentMetadata: users.agentMetadata, userType: users.userType })
+    .from(users)
+    .where(eq(users.id, args.agentUserId))
+    .limit(1);
+  if (!agent || agent.userType !== "agent") return "unchanged";
+  const widened = widenedCapabilities(agent.agentMetadata, args.permissions);
+  if (!widened) return "unchanged";
+  assertAgentCapabilities(widened.next);
+  const verdict = await previewPermissionDecision({
+    userId: args.actorId,
+    workspaceId: null,
+    subjectType: "agent",
+    action: "updateCapabilities",
+    data: { agentUserId: args.agentUserId, capabilities: widened.next },
+  });
+  if (verdict.decision === "deny")
+    throw new TRPCError({ code: "FORBIDDEN", message: verdict.reason });
+  return verdict.decision;
+}
+
 /**
  * Widen an agent's limit (`users.agent_metadata.capabilities`, the governance
  * gate's rung 1) by these permissions, never narrowing it: an approved access
@@ -263,31 +320,45 @@ export async function widenAgentLimit(args: {
     .limit(1);
   if (!agent || agent.userType !== "agent")
     return { status: "unchanged", proposalId: null };
-  const caps =
-    ((agent.agentMetadata ?? {}) as { capabilities?: string[] }).capabilities ??
-    null;
-  const draft = agentCapabilitiesToDraft(caps);
-  if (draft.permissions.includes("*"))
-    return { status: "unchanged", proposalId: null };
-  const nextCaps = draftToAgentCapabilities({
-    permissions: [...draft.permissions, ...args.permissions],
-  });
-  const same =
-    JSON.stringify([...(caps ?? [])].sort()) ===
-    JSON.stringify([...nextCaps].sort());
-  if (same) return { status: "unchanged", proposalId: null };
+  const widened = widenedCapabilities(agent.agentMetadata, args.permissions);
+  if (!widened) return { status: "unchanged", proposalId: null };
   const proposed = await agentLimitGate(
     args.actorId,
     args.agentUserId,
-    nextCaps
+    widened.next
   );
   if (proposed) return { status: "proposed", proposalId: proposed.proposalId };
-  await applyAgentCapabilities({
-    agentUserId: args.agentUserId,
-    capabilities: nextCaps,
-    actorId: args.actorId,
-    regrantKeys: args.regrantKeys,
+  // Atomic: the limit is re-read under a row lock and widened from what it
+  // holds NOW, so two Allows at once both land (an unlocked read-modify-write
+  // lost one and still reported it applied).
+  const applied = await db.transaction(async (tx) => {
+    const [locked] = await tx
+      .select({ agentMetadata: users.agentMetadata })
+      .from(users)
+      .where(eq(users.id, args.agentUserId))
+      .limit(1)
+      .for("update");
+    const now = locked
+      ? widenedCapabilities(locked.agentMetadata, args.permissions)
+      : null;
+    if (!now) return false;
+    await tx
+      .update(users)
+      .set({
+        agentMetadata: drizzleSql`jsonb_set(coalesce(${users.agentMetadata}, '{}'::jsonb), '{capabilities}', ${JSON.stringify(now.next)}::jsonb)`,
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, args.agentUserId));
+    return true;
   });
+  if (!applied) return { status: "unchanged", proposalId: null };
+  // The stored limit is written above; this re-grants the agent's keys to it
+  // (`regrantKeys: false` = a computer's limit, stored only).
+  if (args.regrantKeys !== false)
+    await reapplyAgentKeyGrants({
+      agentUserId: args.agentUserId,
+      createdBy: args.actorId,
+    });
   return { status: "applied", proposalId: null };
 }
 

@@ -336,7 +336,7 @@ export const mcpServersRouter = router({
 
   /**
    * Approve or revoke approval for an MCP server's tools to be injected into LLM requests.
-   * Requires owner only (security-critical action).
+   * Requires the space owner or a pod admin (security-critical action).
    */
   setApproved: protectedProcedure
     .input(

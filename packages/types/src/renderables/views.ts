@@ -489,12 +489,29 @@ const mapView: ViewCapabilityDef = {
   category: "structured",
   family: "spatial",
   implemented: true,
+  // The keys of `MapViewConfigSchema` (views/config-schemas), pinned equal by
+  // its test.
   configSchema: [
+    { key: "latitudeField", label: "Latitude property", type: "string" },
+    { key: "longitudeField", label: "Longitude property", type: "string" },
     { key: "locationField", label: "Location property", type: "string" },
+    { key: "colorField", label: "Color property", type: "string" },
+    { key: "sizeField", label: "Size property", type: "string" },
     {
       key: "showRoutes",
       label: "Draw route between locations",
       type: "boolean",
+    },
+    {
+      key: "basemap",
+      label: "Background",
+      type: "select",
+      defaultValue: "blank",
+      options: [
+        { value: "blank", label: "Blank" },
+        { value: "outline", label: "Outline of the land" },
+        { value: "none", label: "None" },
+      ],
     },
   ],
 };
@@ -620,6 +637,8 @@ export const COMPOSITE_VIEW_TYPES = [
   "table",
   "kanban",
   "gallery",
+  // An import's daily notes by their day (`config.dateField`).
+  "calendar",
   "pipeline",
   "bento",
 ] as const;

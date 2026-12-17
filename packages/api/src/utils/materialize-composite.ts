@@ -52,6 +52,9 @@ import {
   type IdentityResolutionInput,
 } from "../routers/proposals/executors/identity-resolution.js";
 import { readWeakDedupWire, rethrowIfWeakDedup } from "./weak-dedup-wire.js";
+import { isImportSourceProvider } from "../import/import-stable-identity.js";
+import type { DocumentEditRecord } from "../services/document-patch/document-edit-undo.js";
+import type { EntityFilter } from "@synap-core/types/views";
 import {
   advanceExistingFacet,
   type AdvanceableFacet,
@@ -467,6 +470,8 @@ export interface MaterializeUpdateResult {
   targetId: string;
   before: Record<string, unknown>;
   after: Record<string, unknown>;
+  /** An `update_entity` that rewrote the body (`patch.body`): its undo record. */
+  documentEdit?: DocumentEditRecord;
 }
 
 /** Per-op result for a `create_project` op (connected plan). */
@@ -810,7 +815,13 @@ export type ViewCreateCaller = {
     /** The group container (real entity id), recorded on the view config. */
     containerEntityId?: string;
     config?: Record<string, unknown>;
-  }) => Promise<{ id: string }>;
+    /** A saved filter (`query.filters`) instead of a fixed set. */
+    filters?: EntityFilter[];
+    /** Pin to a project (`views.projectId`). */
+    projectId?: string;
+    /** Reuse the view held under this key in the same space, else stamp it. */
+    stableKey?: string;
+  }) => Promise<{ id: string; linked?: boolean }>;
 };
 
 /**
@@ -861,6 +872,8 @@ export type CompositeUpdateCaller = {
   apply: (op: CompositeUpdateOperation) => Promise<{
     before: Record<string, unknown>;
     after: Record<string, unknown>;
+    /** An `update_entity` that rewrote the body: what it changed, for undo. */
+    documentEdit?: DocumentEditRecord;
   }>;
 };
 
@@ -1037,13 +1050,6 @@ export interface MaterializeOptions {
    */
   source?: string;
   /**
-   * Pre-existing ref→realId mappings from EARLIER chunks of a chunked import.
-   * Seeded into pass 1's map so pass 2 relations whose endpoints were created in
-   * a previous chunk still resolve. Used by `applyLarge`; omitted for a single
-   * call. Entities created in THIS call append to (and override) the seed.
-   */
-  seedRefToRealId?: Record<string, string>;
-  /**
    * Operation-keyed idempotency (U1). When present, each created entity is keyed
    * in an external-link store by `${namespace}:${op.ref}` where `namespace` is a
    * CLIENT-STABLE id (import proposalId / capture idempotencyKey). Before
@@ -1079,16 +1085,6 @@ export interface MaterializeOptions {
       type: string
     ) => Promise<string | null>;
   };
-  /**
-   * Cross-CHUNK within-proposal dedup guard. `applyLarge` calls this materializer
-   * once per chunk; the in-call "duplicate op.ref → create separate, don't merge"
-   * guard is otherwise reset every chunk, so a producer that emits the same
-   * `op.ref` in two different chunks would have the second chunk treat the first's
-   * registered key as a prior-run retry hit and MERGE two distinct entities.
-   * Passing one shared Set across every chunk of a single apply makes the guard
-   * span the whole proposal. Omitted for a single call (the local Set suffices).
-   */
-  idemSeen?: Set<string>;
   /**
    * Facet attacher (Kind + Facets) — when provided, each create_entity op's
    * declared `facets` are attached right after that entity resolves (created
@@ -1392,11 +1388,8 @@ export async function materializeCompositeGraph(
 
   // Pass 1 — entities → ref→realId map. An op may LINK an existing entity
   // (existingEntityId) instead of creating one; in that case we register its
-  // refs and skip creation. Seeded with earlier-chunk refs (chunked imports) so
-  // pass-2 relations across chunk boundaries resolve.
-  const refToRealId: Record<string, string> = {
-    ...(options?.seedRefToRealId ?? {}),
-  };
+  // refs and skip creation.
+  const refToRealId: Record<string, string> = {};
   const entities: MaterializeEntityResult[] = [];
   let primaryId = "";
   let created = 0;
@@ -1404,9 +1397,15 @@ export async function materializeCompositeGraph(
   // duplicate `op.ref` within ONE proposal silently merging two distinct
   // entities (a producer bug): a second op with the same key creates a separate
   // entity instead of linking to the first. Cross-CALL retries (key registered
-  // in a prior call, absent here) still link correctly. `applyLarge` passes a
-  // shared Set so the guard spans every chunk of one apply (see `idemSeen`).
-  const idemSeenThisCall = options?.idemSeen ?? new Set<string>();
+  // in a prior call, absent here) still link correctly.
+  const idemSeenThisCall = new Set<string>();
+  // Records THIS approval made: created in this call, or created by an earlier
+  // attempt it resumes (a lineage-checked retry hit). They are sibling items of
+  // the graph the reviewer approved, never a same-name twin to ask about: an
+  // import of two files that share a title (Writings/IA.md and Info/IA.md)
+  // stopped on the second one, and "use existing" then merged the two notes
+  // (finding 27dd4762, proposal 59631338).
+  const madeByThisApproval = new Set<string>();
   // Progress (background approval). One counter set for the whole call.
   const progress: MaterializeProgress = {
     phase: "entities",
@@ -1548,7 +1547,8 @@ export async function materializeCompositeGraph(
     }
     const targetId = updateOperationTargetId(op);
     try {
-      const { before, after } = await options.updateCaller.apply(op);
+      const { before, after, documentEdit } =
+        await options.updateCaller.apply(op);
       registerEntityRef(refToRealId, i, op.ref, targetId, false);
       updateResults.push({
         ref: op.ref,
@@ -1557,6 +1557,7 @@ export async function materializeCompositeGraph(
         targetId,
         before,
         after,
+        ...(documentEdit ? { documentEdit } : {}),
       });
     } catch (err) {
       logger.warn(
@@ -1837,11 +1838,24 @@ export async function materializeCompositeGraph(
     // filed into a project this same plan creates. The subject binding waits
     // for the entities (pass P0b below) — a subject may be an entity the plan
     // creates.
-    if (planCallers) {
-      for (let i = 0; i < operations.length; i++) {
-        const op = operations[i];
-        if (op.op !== "create_project") continue;
-        currentOpIndex = i;
+    //
+    // An import's proposed project (`resilient`) is per-op: one that does not
+    // apply (or a call site with no project door) is named and skipped, and
+    // its members are filed into no project (below), never a refused batch.
+    for (let i = 0; i < operations.length; i++) {
+      const op = operations[i];
+      if (op.op !== "create_project") continue;
+      currentOpIndex = i;
+      if (!planCallers) {
+        // Unreachable for a plan (refused at the preflight); a resilient
+        // project with no project door is skipped, named.
+        logger.warn(
+          { ref: op.ref, name: op.name },
+          "Skipping create_project op: this call site wired no project door (batch continues)"
+        );
+        continue;
+      }
+      try {
         const project = await planCallers.projectCaller.create({
           name: op.name,
           ...(op.description ? { description: op.description } : {}),
@@ -1853,8 +1867,22 @@ export async function materializeCompositeGraph(
           projectId: project.id,
           linked: project.linked,
         });
+      } catch (err) {
+        if (op.resilient !== true) throw err;
+        logger.warn(
+          { err, ref: op.ref, name: op.name },
+          "Skipping create_project op (batch continues, its members file into no project)"
+        );
       }
     }
+    // The refs of resilient projects that did not apply: what is filed into
+    // one is filed into none, and a view pinned to one is not made.
+    const projectNotMade = (ref: string | undefined): boolean =>
+      !!ref &&
+      refToRealId[ref] === undefined &&
+      operations.some(
+        (o) => o.op === "create_project" && o.ref === ref && o.resilient
+      );
 
     for (let i = 0; i < operations.length; i++) {
       const op = operations[i];
@@ -1891,7 +1919,7 @@ export async function materializeCompositeGraph(
         // A plan entity filed into a project the SAME plan creates.
         const opProjectId =
           op.projectId ??
-          (op.projectRef
+          (op.projectRef && !projectNotMade(op.projectRef)
             ? resolveCompositeRef(refToRealId, op.projectRef)
             : undefined);
 
@@ -1913,21 +1941,41 @@ export async function materializeCompositeGraph(
         // the caller's stable namespace (a retry), link the prior entity instead of
         // re-creating. Keyed by `${namespace}:${op.ref}` — distinct ops have
         // distinct refs, so two same-named entities never collide.
-        const idemExternalId =
-          options?.idempotency && op.ref
+        //
+        // An imported file's STABLE key (an `import:` link the op declares,
+        // `import-stable-identity.ts`) is its key instead: the same file applied
+        // again — this proposal retried, or a second run's proposal filed before
+        // the first was approved — links the entity it already made, never a
+        // second one. Its link is registered by the `externalLinks` pass below.
+        const stableLink = options?.idempotency
+          ? op.externalLinks?.find((l) => isImportSourceProvider(l.provider))
+          : undefined;
+        const idemProvider =
+          stableLink?.provider ?? options?.idempotency?.provider;
+        const idemExternalId = stableLink
+          ? stableLink.externalId
+          : options?.idempotency && op.ref
             ? `${options.idempotency.namespace}:${op.ref}`
+            : undefined;
+        const idemSeenKey =
+          idemExternalId !== undefined
+            ? stableLink
+              ? `${stableLink.provider}\0${idemExternalId}`
+              : idemExternalId
             : undefined;
         let idemHitId: string | null = null;
         if (
           options?.idempotency &&
+          idemProvider &&
           idemExternalId &&
+          idemSeenKey &&
           !op.existingEntityId &&
           // Only honor a hit from a PRIOR call (a real retry). A hit on a key already
           // created in THIS call is a within-proposal duplicate ref → do NOT merge.
-          !idemSeenThisCall.has(idemExternalId)
+          !idemSeenThisCall.has(idemSeenKey)
         ) {
           idemHitId = await options.idempotency.lookup(
-            options.idempotency.provider,
+            idemProvider,
             idemExternalId
           );
         }
@@ -1953,10 +2001,9 @@ export async function materializeCompositeGraph(
         }
 
         if (op.existingEntityId) {
-          // `existingEntityId` is normally a real entity UUID, but a chunked import
-          // may link to an entity CREATED in an earlier chunk — in that case it is a
-          // synthetic ref present in the seeded map. Resolve through the seed (no-op
-          // for a real UUID, which is absent from the map).
+          // `existingEntityId` is normally a real entity UUID; a ref created
+          // earlier in this call resolves through the map (no-op for a real
+          // UUID, which is absent from it).
           realId = refToRealId[op.existingEntityId] ?? op.existingEntityId;
           linkedExisting = true;
         } else if (idemHitId) {
@@ -1966,8 +2013,9 @@ export async function materializeCompositeGraph(
           linkedExisting = true;
           if (await options?.idempotency?.ownsRetry?.(idemHitId)) {
             linkedByRetry = true;
+            madeByThisApproval.add(idemHitId);
           }
-          if (idemExternalId) idemSeenThisCall.add(idemExternalId);
+          if (idemSeenKey) idemSeenThisCall.add(idemSeenKey);
         } else if (resolutionDecision && !resolutionDecision.keepBoth) {
           realId = resolutionDecision.receipt.entityId;
           linkedExisting = true;
@@ -2023,10 +2071,10 @@ export async function materializeCompositeGraph(
           try {
             result = await entityCaller.create(createInput);
           } catch (err) {
-            // The same-name gate refused, and the reviewer already answered for
-            // every twin no per-ref choice covers (`identityResolutionForTwins`).
-            const twinIds =
-              options?.identityResolutionForTwins &&
+            // The same-name gate refused. Its candidates, less the records this
+            // approval made itself (siblings, `madeByThisApproval`): those are
+            // never twins, so a refusal naming only siblings keeps both.
+            const conflictIds =
               !resolution &&
               !planMode &&
               err instanceof TRPCError &&
@@ -2034,11 +2082,26 @@ export async function materializeCompositeGraph(
                 ? (readWeakDedupWire(err.cause)?.candidates.map((c) => c.id) ??
                   null)
                 : null;
-            if (!twinIds || twinIds.length === 0) {
+            const outsideIds =
+              conflictIds?.filter((id) => !madeByThisApproval.has(id)) ?? [];
+            // The reviewer already answered for every twin no per-ref choice
+            // covers (`identityResolutionForTwins`): only twins outside it.
+            const twinIds = options?.identityResolutionForTwins
+              ? outsideIds
+              : null;
+            if (
+              conflictIds &&
+              conflictIds.length > 0 &&
+              outsideIds.length === 0
+            ) {
+              result = await entityCaller.create({
+                ...createInput,
+                approvalDuplicate: "keep_both" as const,
+              });
+            } else if (!twinIds || twinIds.length === 0) {
               rethrowIfWeakDedup(err, resolvedRef);
               throw err;
-            }
-            if (options?.identityResolutionForTwins === "separate") {
+            } else if (options?.identityResolutionForTwins === "separate") {
               result = await entityCaller.create({
                 ...createInput,
                 approvalDuplicate: "keep_both" as const,
@@ -2143,6 +2206,7 @@ export async function materializeCompositeGraph(
             }
           } else {
             created++;
+            madeByThisApproval.add(realId);
             // The body document minted with the entity. Direct-write callers
             // report it top-level; the entities.create door carries it on the
             // returned entity row.
@@ -2155,15 +2219,16 @@ export async function materializeCompositeGraph(
             }
           }
           // Register the op's stable key so a retry under the same namespace links
-          // this entity instead of re-creating it.
-          if (options?.idempotency && idemExternalId) {
+          // this entity instead of re-creating it. A stable import key is
+          // registered with the op's other `externalLinks` below.
+          if (options?.idempotency && idemExternalId && !stableLink) {
             await options.idempotency.register(
               realId,
               options.idempotency.provider,
               idemExternalId
             );
-            idemSeenThisCall.add(idemExternalId);
           }
+          if (idemSeenKey) idemSeenThisCall.add(idemSeenKey);
         }
 
         // External records this entity mirrors (a connection sync's Google event,
@@ -2369,17 +2434,28 @@ export async function materializeCompositeGraph(
         // somebody's live project: rebinding its subject from this plan would
         // silently retitle it — the same reason `projects.create` skips the
         // bind on a dedup. The step fails instead of doing half of itself.
+        // An import's project reused by name keeps its subject: its members
+        // are filed into it, nothing else is touched.
         if (project.linked) {
           failPlanStep(
             project.opIndex,
             `an active project named "${op.name}" already exists (${project.projectId}); the plan would rebind its subject — rename the project step or drop its subject`
           );
+          continue;
         }
-        await planCallers.projectCaller.setSubject({
-          projectId: project.projectId,
-          subjectEntityId,
-        });
-        project.subjectEntityId = subjectEntityId;
+        try {
+          await planCallers.projectCaller.setSubject({
+            projectId: project.projectId,
+            subjectEntityId,
+          });
+          project.subjectEntityId = subjectEntityId;
+        } catch (err) {
+          if (op.resilient !== true) throw err;
+          logger.warn(
+            { err, ref: op.ref, projectId: project.projectId },
+            "create_project: subject not bound (the project stays, with no subject)"
+          );
+        }
       }
     }
 
@@ -2811,6 +2887,19 @@ export async function materializeCompositeGraph(
         const containerEntityId = op.containerRef
           ? resolveCompositeRef(refToRealId, op.containerRef)
           : undefined;
+        // Pinned to an import's project that was not made: not made either.
+        if (projectNotMade(op.projectRef)) {
+          logger.warn(
+            { ref: op.ref, projectRef: op.projectRef },
+            "Skipping create_view op: its project was not made (batch continues)"
+          );
+          continue;
+        }
+        const pinnedProjectId =
+          op.projectId ??
+          (op.projectRef
+            ? resolveCompositeRef(refToRealId, op.projectRef)
+            : undefined);
         const viewWorkspaceId = spaceOf(op);
         const created = await options.viewCaller.create({
           name: op.name,
@@ -2822,6 +2911,9 @@ export async function materializeCompositeGraph(
           entityIds,
           ...(containerEntityId ? { containerEntityId } : {}),
           ...(op.config ? { config: op.config } : {}),
+          ...(op.filters?.length ? { filters: op.filters } : {}),
+          ...(pinnedProjectId ? { projectId: pinnedProjectId } : {}),
+          ...(op.stableKey ? { stableKey: op.stableKey } : {}),
         });
         registerEntityRef(refToRealId, i, op.ref, created.id, false);
         viewResults.push({

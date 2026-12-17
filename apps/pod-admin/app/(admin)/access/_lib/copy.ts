@@ -45,10 +45,7 @@ export const en = {
   "grid.cell.unread": "{holder}, {area}: couldn’t read",
   "grid.ended": "Ended",
   "grid.hosted": "on {computer}",
-  "legend.partial": "only some",
-  "legend.held": "held by its computer",
-  "legend.unread": "couldn’t read",
-  "legend.aria": "What the marks mean",
+  "grid.capped": "Capped by {name}",
 
   // States.
   "state.loading": "Reading who can do what",
@@ -112,10 +109,7 @@ export const fr: Catalog<typeof en> = {
   "grid.cell.unread": "{holder}, {area} : lecture impossible",
   "grid.ended": "Terminé",
   "grid.hosted": "sur {computer}",
-  "legend.partial": "en partie",
-  "legend.held": "retenu par son ordinateur",
-  "legend.unread": "lecture impossible",
-  "legend.aria": "Ce que signifient les marques",
+  "grid.capped": "Limité par {name}",
 
   "state.loading": "Lecture de qui peut faire quoi",
   "state.failed": "Impossible de lire qui peut faire quoi.",

@@ -11,12 +11,20 @@
  *            row's own header: open it, or expand a group) · Space = expand /
  *            collapse a group (model: `gridKeyAction`)
  *
- * Header row and first column are sticky. One cell holds the tab stop
- * (roving tabindex). Every decision is a caller's view-model; this file only
- * draws the frame and moves the focus.
+ * Header row and first column are sticky; once the grid scrolls sideways
+ * the first column casts a fade over the cells passing under it, so it reads
+ * as the edge that stays (`firstColumnFades`). A group's row sits on a
+ * surface tone. One cell holds the tab stop (roving tabindex). Every decision
+ * is a caller's view-model; this file only draws the frame and moves the
+ * focus.
  */
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+
+/** Does the sticky first column cast its fade? Only once cells pass under it. */
+export function firstColumnFades(scrollLeft: number): boolean {
+  return scrollLeft > 1;
+}
 import {
   gridKeyAction,
   type GridPos,
@@ -80,6 +88,7 @@ export function GridFrame<R extends GridFrameRow, C extends GridFrameColumn>({
   onOpenRow,
 }: GridFrameProps<R, C>) {
   const tableRef = useRef<HTMLTableElement>(null);
+  const [scrolled, setScrolled] = useState(false);
   const [focus, setFocus] = useState<GridPos>({ row: 0, col: 0 });
   const [pendingFocus, setPendingFocus] = useState(false);
   const size = { rows: rows.length, cols: columns.length + 1 };
@@ -148,7 +157,12 @@ export function GridFrame<R extends GridFrameRow, C extends GridFrameColumn>({
   });
 
   return (
-    <div className="max-h-[70vh] overflow-auto rounded-lg ring-1 ring-inset ring-foreground/10">
+    <div
+      className="max-h-[70vh] overflow-auto rounded-lg ring-1 ring-inset ring-foreground/10"
+      onScroll={(e) =>
+        setScrolled(firstColumnFades(e.currentTarget.scrollLeft))
+      }
+    >
       <table
         ref={tableRef}
         role="grid"
@@ -164,7 +178,12 @@ export function GridFrame<R extends GridFrameRow, C extends GridFrameColumn>({
               role="columnheader"
               rowSpan={grouped ? 2 : 1}
               scope="col"
-              className="sticky left-0 top-0 z-30 min-w-[220px] border-b border-r border-foreground/[0.08] bg-background px-3 text-left align-bottom font-medium text-foreground/65"
+              className={[
+                "sticky left-0 top-0 z-30 min-w-[220px] border-b border-r border-foreground/[0.08] bg-background px-3 text-left align-bottom font-medium text-foreground/65",
+                scrolled
+                  ? "after:pointer-events-none after:absolute after:inset-y-0 after:-right-3 after:w-3 after:bg-gradient-to-r after:from-foreground/[0.08] after:to-transparent"
+                  : "",
+              ].join(" ")}
             >
               <span className="block pb-2">{corner}</span>
             </th>
@@ -206,9 +225,12 @@ export function GridFrame<R extends GridFrameRow, C extends GridFrameColumn>({
                 {...cellProps(r, 0)}
                 onClick={() => row.isGroup && onToggle(row.key)}
                 className={[
-                  "sticky left-0 z-10 h-10 border-b border-r border-foreground/[0.06] bg-background px-3 text-left font-normal",
+                  "sticky left-0 z-10 h-10 border-b border-r border-foreground/[0.06] px-3 text-left font-normal",
                   "outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
-                  row.isGroup ? "cursor-pointer" : "",
+                  row.isGroup ? "cursor-pointer bg-content2" : "bg-background",
+                  scrolled
+                    ? "after:pointer-events-none after:absolute after:inset-y-0 after:-right-3 after:w-3 after:bg-gradient-to-r after:from-foreground/[0.08] after:to-transparent"
+                    : "",
                 ].join(" ")}
               >
                 {rowHeader(row)}
@@ -221,6 +243,10 @@ export function GridFrame<R extends GridFrameRow, C extends GridFrameColumn>({
                       key={column.id}
                       role="gridcell"
                       {...cellProps(r, i + 1)}
+                      className={[
+                        "border-b border-foreground/[0.06]",
+                        row.isGroup ? "bg-content2" : "",
+                      ].join(" ")}
                     />
                   );
                 return (
@@ -237,6 +263,7 @@ export function GridFrame<R extends GridFrameRow, C extends GridFrameColumn>({
                       "h-10 cursor-pointer border-b border-l border-foreground/[0.06] px-3 text-left",
                       "outline-none transition-colors hover:bg-foreground/[0.04]",
                       "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
+                      row.isGroup ? "bg-content2" : "",
                       c.className ?? "",
                     ].join(" ")}
                   >

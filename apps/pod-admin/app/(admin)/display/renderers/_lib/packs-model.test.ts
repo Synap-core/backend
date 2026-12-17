@@ -9,13 +9,17 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../../../lib/trpc", () => ({ trpc: {} }));
 
-import { readRenderersStatus } from "../../../../_lib/object/content/use-object-renderer";
+import {
+  bundleFallback,
+  readRenderersStatus,
+} from "../../../../_lib/object/content/use-object-renderer";
 import { choicesPatch, packsView } from "./packs-model";
 import { synapPackOf } from "./renderers-model";
 
 const SYNAP = {
   slug: "synap-renderers",
   version: "h-1",
+  versionInstalledAt: "2026-12-11T09:30:00.000Z",
   setSha256: "s1",
   source: "synap",
   defaults: {
@@ -63,6 +67,7 @@ describe("packsView", () => {
         slug: "synap-renderers",
         synap: true,
         version: "h-1",
+        versionInstalledAt: "2026-12-11T09:30:00.000Z",
         isDefault: true,
         menu: ["remove"],
       },
@@ -70,6 +75,8 @@ describe("packsView", () => {
         slug: "acme-pack",
         synap: false,
         version: "2.0.0",
+        // ACME's pod row did not say: no date, never a made-up one.
+        versionInstalledAt: null,
         isDefault: false,
         menu: ["make-default", "remove"],
       },
@@ -80,6 +87,42 @@ describe("packsView", () => {
     expect(packsView(status({ default: null, types: {} })).defaultSlug).toBe(
       "synap-renderers"
     );
+  });
+
+  // Review of the renderers wave (code-quality #2): the Packs card marked the
+  // oldest pack "Default" while the walk drew nothing. One rule now.
+  it("two packs, no saved default: the pack marked Default is the pack that draws", () => {
+    for (const packs of [
+      [SYNAP, ACME],
+      [ACME, SYNAP],
+    ]) {
+      const s = readRenderersStatus({
+        bundle: null,
+        defaults: null,
+        installed: packs.map((p) => ({
+          key: `cell:${p.slug}:card`,
+          runtime: "frame",
+          contentKind: "entity-card",
+          viewTypes: [],
+        })),
+        packs,
+        choices: { default: null, types: {} },
+      })!;
+      const marked = packsView(s).packs.find((p) => p.isDefault)?.slug;
+      expect(marked).toBe(packs[0]!.slug);
+      expect(
+        bundleFallback(s, {
+          kind: "entity",
+          slot: "entity-card",
+          entityId: "11111111-1111-4111-8111-111111111111",
+          profileSlug: "deal",
+        })
+      ).toEqual({
+        kind: "cell",
+        cellKey: `cell:${marked}:card`,
+        props: {},
+      });
+    }
   });
 
   it("offers a choice only for what another pack declares, by group, the default's order first", () => {
@@ -146,6 +189,7 @@ describe("Synap's card describes Synap's own pack", () => {
     expect(synapPackOf(status({ default: "acme-pack", types: {} }))).toEqual({
       slug: "synap-renderers",
       version: "h-1",
+      versionInstalledAt: "2026-12-11T09:30:00.000Z",
     });
     expect(
       synapPackOf(status({ default: null, types: {} }, [ACME]))

@@ -15,7 +15,7 @@
  *     or `harness` is a person's: an agent's write of one always proposes.
  *  4. One UPDATE of the changed columns; `metadata` is shallow-merged onto
  *     the row's bag, as the other kinds' update doors do. A change of what a
- *     computer runs (`templateRunHash` of wake + run) clears the run mark
+ *     computer runs (`templateRunHash` of wake + run + home) clears the run mark
  *     (`tried_hash`, `tried_at`): the template is not tried here until it
  *     runs again (decision 99fec634), even if a later update brings the old
  *     wake back.
@@ -151,7 +151,7 @@ export async function updateAgentTemplate(
   }
 
   const runChanged =
-    ("wake" in patch || "run" in patch) &&
+    ("wake" in patch || "run" in patch || "home" in patch) &&
     (await templateRunHash({ ...live, ...patch } as typeof row)) !==
       (await templateRunHash(row));
   await db

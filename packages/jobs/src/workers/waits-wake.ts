@@ -36,6 +36,12 @@ export const WAIT_FACT_DEDUP_SECONDS = 3600;
 export interface WaitFactKeys {
   refs?: string[];
   answerSessionId?: string;
+  /**
+   * Things whose OWN Waits are judged now (`subject_type`, `subject_id`): a
+   * question that became the person's is checked at once against the facts
+   * already recorded (its birth check).
+   */
+  subjects?: Array<{ subjectType: string; subjectId: string }>;
 }
 
 /** The job data of the Waits queue. `{}` (the cron) = the minute tick. */
@@ -67,7 +73,8 @@ export async function wakeWaits(
   /** One wake per fact: the fact's own id, when it has one. */
   singletonKey?: string
 ): Promise<void> {
-  if (!keys.refs?.length && !keys.answerSessionId) return;
+  if (!keys.refs?.length && !keys.answerSessionId && !keys.subjects?.length)
+    return;
   try {
     await getBoss().send(
       WAITS_QUEUE,

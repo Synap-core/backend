@@ -9,10 +9,16 @@ import { describe, expect, it } from "vitest";
 import { BLOCK_ACTION_SLUGS } from "../actions/index.js";
 import {
   CELL_BRIDGE_CONTRACT_VERSION,
+  CELL_BRIDGE_ERROR_CODES,
   CELL_BRIDGE_LIST_PARAMS,
   COMMAND_BAR_CONTEXT_FIELDS,
+  COMMAND_BAR_MESSAGE_FIELDS,
   FRAME_COMMAND_BAR_MESSAGE_TYPES,
   CELL_FRAME_INPUTS,
+  CELL_FRAME_PAGE_INIT_FIELDS,
+  CHAT_MENTIONABLE_KINDS,
+  FRAME_CHAT_MESSAGE_TYPES,
+  FRAME_CHAT_PROTOCOL_VERSION,
   CELL_FRAME_PROPOSED_CONTENT_FORMATS,
   CELL_FRAME_PROPOSED_OPS,
   CELL_BRIDGE_LIVE_OPS,
@@ -27,6 +33,8 @@ import {
   FRAME_MODULE_MESSAGE_TYPES,
   FRAME_ROOM_MESSAGE_TYPES,
   FRAME_ROOM_PROTOCOL_VERSION,
+  FRAME_TURN_MESSAGE_TYPES,
+  FRAME_TURN_PROTOCOL_VERSION,
   SURFACE_CONTEXT_FIELDS,
 } from "./index.js";
 import {
@@ -34,6 +42,8 @@ import {
   HOST_SLOT_DEFAULT_SLOTS,
   RENDERER_BUNDLE_KIT_LAYER,
   RENDERER_BUNDLE_MAX_KIT_LAYERS,
+  RENDERER_BUNDLE_MAX_PACK_BYTES,
+  RENDERER_BUNDLE_MAX_VIEW_BYTES,
 } from "../renderables/renderer-bundle.js";
 
 /**
@@ -65,6 +75,24 @@ import {
  * 31 adds the block actions the host knows (`blockActions`: `answer-ask`,
  * `set-project-icon`, `set-space-icon`) to the shape: a bundle that sends
  * `set-space-icon` needs a pod that has it.
+ * 32 adds `relations.from` and its list param `sourceIds`.
+ * 33 adds the time reads `events.window` and `entities.window` and the list
+ * params `subjectIds`, `types` and `subjectTypes`.
+ * 34 adds the channel reads `chat.channel`, `chat.messages` and
+ * `chat.members`, the live op
+ * `chat.send` and its turn messages (`turn`), and the two size limits
+ * (`maxViewBytes`, `maxPackBytes`).
+ * 35 was never released (backend#2016 landed as 38).
+ * 36 adds `proposals.get`, the block actions `approve-proposal` and
+ * `reject-proposal`, and from 36 also the bridge's error codes
+ * (`CELL_BRIDGE_ERROR_CODES`).
+ * 37 adds `chat.channel`'s `includePlace`, the reads `chat.mentionables`
+ * and `chat.search`, the list param `kinds`, the live op `chat.markRead`,
+ * and from 37 also the page cell's init fields (`pageInit`), the read-mark
+ * messages (`chat`) and the kinds the composer's menus name
+ * (`mentionableKinds`).
+ * 38 adds the command bar's show message fields (`commandBarMessage`:
+ * `open`, `context` and the handed words `query`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -97,6 +125,12 @@ const RECORDED_SHAPES: Record<number, string> = {
   29: "63868b6d12d47a6016944362183eb0a6a18781d6cb5486ebef203d397c90c8cf",
   30: "642bd0a1bd45e97d9dd1c36f9ec00867bfb9b1062a9411e9b94ae139784758d9",
   31: "2c0bb570a5f9af28d7b6fad43ad348bd85343c38371fb1f9d831ad09f2963741",
+  32: "eb7601d559a471eb92097e8d0c0c8410f6b90b66bb10d5300c2834034c3af314",
+  33: "f55b3459365dfe51b6f77c036d7c107b15474fbaa5581b0b38e94e56400626bd",
+  34: "fb860971cad9b05a4d2b0ab0df77d6642a1d7158da6e2aa973e29075c7ca0123",
+  36: "0934c1b004b9bdc0f7022aecfa57c19bd30b06eb48f670febeab27b9dc42f550",
+  37: "cf400c7129077f1515881bb7f2b29282e54c0a295bbb6e0f91107cfd53276b7b",
+  38: "d555884fd82f93ef9af8ce8fadf9a5f3ca79a2d68df5f3346daee18653115c29",
 };
 
 describe("the frame contract's version", () => {
@@ -110,6 +144,7 @@ describe("the frame contract's version", () => {
           messages: [FRAME_CONTEXT_TYPE, FRAME_CONTEXT_RESULT_TYPE],
           live: CELL_BRIDGE_LIVE_OPS,
           room: [FRAME_ROOM_PROTOCOL_VERSION, ...FRAME_ROOM_MESSAGE_TYPES],
+          turn: [FRAME_TURN_PROTOCOL_VERSION, ...FRAME_TURN_MESSAGE_TYPES],
           kitLayer: RENDERER_BUNDLE_KIT_LAYER.source,
           projectSpaceOps: [...CELL_BRIDGE_PROJECT_SPACE_OPS].sort(),
           listParams: [...CELL_BRIDGE_LIST_PARAMS].sort(),
@@ -120,6 +155,8 @@ describe("the frame contract's version", () => {
           proposedContent: CELL_FRAME_PROPOSED_CONTENT_FORMATS,
           modules: FRAME_MODULE_MESSAGE_TYPES,
           maxKitLayers: RENDERER_BUNDLE_MAX_KIT_LAYERS,
+          maxViewBytes: RENDERER_BUNDLE_MAX_VIEW_BYTES,
+          maxPackBytes: RENDERER_BUNDLE_MAX_PACK_BYTES,
           projectFilterOps: CELL_BRIDGE_PROJECT_FILTER_OPS,
           enginePages: ENGINE_PAGE_DEFAULT_SLOTS,
           hostSlots: HOST_SLOT_DEFAULT_SLOTS,
@@ -128,6 +165,11 @@ describe("the frame contract's version", () => {
             ...COMMAND_BAR_CONTEXT_FIELDS,
           ],
           blockActions: BLOCK_ACTION_SLUGS,
+          errorCodes: CELL_BRIDGE_ERROR_CODES,
+          pageInit: CELL_FRAME_PAGE_INIT_FIELDS,
+          chat: [FRAME_CHAT_PROTOCOL_VERSION, ...FRAME_CHAT_MESSAGE_TYPES],
+          mentionableKinds: CHAT_MENTIONABLE_KINDS,
+          commandBarMessage: COMMAND_BAR_MESSAGE_FIELDS,
         })
       )
       .digest("hex");
@@ -195,6 +237,47 @@ describe("the frame contract's version", () => {
     expect(CELL_BRIDGE_READ_OPS["sessions.ask"]).toEqual(["id", "slot"]);
   });
 
+  it("is at least 36 from the proposal card on (proposals.get, approve and reject in place, the bridge's error codes)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(36);
+    expect(CELL_BRIDGE_READ_OPS["proposals.get"]).toEqual(["id"]);
+    expect(BLOCK_ACTION_SLUGS).toEqual(
+      expect.arrayContaining(["approve-proposal", "reject-proposal"])
+    );
+    expect(CELL_BRIDGE_ERROR_CODES).toEqual([
+      "NOT_FOUND",
+      "FORBIDDEN",
+      "BAD_REQUEST",
+      "FRAME_READ_UNDECLARED",
+    ]);
+  });
+
+  it("is at least 37 from a channel's page on (page cell init, the room's place, @ and #, search, read mark)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(37);
+    expect(CELL_FRAME_PAGE_INIT_FIELDS).toEqual(["placement", "hostInset"]);
+    expect(CELL_BRIDGE_READ_OPS["chat.channel"]).toEqual([
+      "channelId",
+      "includeContext",
+      "includePlace",
+    ]);
+    expect(CELL_BRIDGE_READ_OPS["chat.mentionables"]).toEqual([
+      "channelId",
+      "query",
+      "kinds",
+      "limit",
+    ]);
+    expect(CELL_BRIDGE_READ_OPS["chat.search"]).toEqual([
+      "channelId",
+      "query",
+      "limit",
+    ]);
+    expect(CELL_BRIDGE_LIST_PARAMS.has("kinds")).toBe(true);
+    expect(Object.keys(CELL_BRIDGE_LIVE_OPS)).toContain("chat.markRead");
+    expect(FRAME_CHAT_MESSAGE_TYPES).toEqual([
+      "synap:chat:read",
+      "synap:chat:read:done",
+    ]);
+  });
+
   it("is at least 18 from the project filter on (each op classified: narrowed, unaffected or refused)", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(18);
     // One entry per read op, no more, no fewer.
@@ -210,10 +293,14 @@ describe("the frame contract's version", () => {
     // `entities.recent` (frame contract 22) is `entities.list` called the
     // same way (`projectWithinWorkspace` on), ordered by its last change.
     // `entities.count` (frame contract 29) is the list's own WHERE, counted.
+    // `entities.window` (frame contract 33): space x project is their
+    // intersection (entities/window.pglite.test.ts, "a space scope is that
+    // space; space × project is their intersection").
     expect(narrowed.sort()).toEqual([
       "entities.count",
       "entities.list",
       "entities.recent",
+      "entities.window",
       "graph.skeleton",
       "lifecycle.board",
     ]);

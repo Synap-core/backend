@@ -17,6 +17,32 @@ describe("proposalRequester — who is asking, in one line", () => {
     ).toBe("Claude Code on devbox, for Antoine");
   });
 
+  // Review 0d30741a: rows said "for Antoine Servant" to Antoine himself.
+  it("an agent acting for the reader is named alone; for someone else, the person too", () => {
+    const facts = {
+      agentActorName: "Claude Code",
+      principal: { kind: "delegated" as const, name: "Antoine" },
+      subjectUserId: "e418d146-e495-4b8a-8e8b-985f9f885431",
+    };
+    expect(
+      proposalRequester(facts, {
+        viewerUserId: "e418d146-e495-4b8a-8e8b-985f9f885431",
+      })
+    ).toBe("Claude Code");
+    expect(
+      proposalRequesterParts(facts, {
+        viewerUserId: "e418d146-e495-4b8a-8e8b-985f9f885431",
+      }).forWhom
+    ).toBeNull();
+    expect(
+      proposalRequester(facts, {
+        viewerUserId: "0e0403a8-7fc4-43da-8d59-b9d2d13b4dd1",
+      })
+    ).toBe("Claude Code, for Antoine");
+    // The reader unknown: the person is still named, never guessed away.
+    expect(proposalRequester(facts)).toBe("Claude Code, for Antoine");
+  });
+
   it("never the legacy coalesce when an agent acted", () => {
     expect(
       proposalRequester({

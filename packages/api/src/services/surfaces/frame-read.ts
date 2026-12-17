@@ -113,6 +113,19 @@
  *      (`sanitizeFrameReadLoad`: else null, never an error), and never uses
  *      them for access or the budget. The surface inspect and the
  *      `surface-over-budget` space health check read them per load.
+ *  14. SYNAP-ONLY READS (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`: `chat.channel`,
+ *      `chat.messages`, `chat.members`, and from frame contract 37 the
+ *      room's `chat.mentionables` and `chat.search`; `proposals.get`;
+ *      founder default of the renderers
+ *      wave review, 15 Dec 2026, open to override): the same fence as
+ *      `chat.send`. Only an installed cell of a renderer bundle from Synap
+ *      (`FRAME_ROOM_SOURCE`: its pod-wide `installed` row under
+ *      `cell:<slug>:<key>`, the bundle's source `synap`) or the person's own
+ *      draft (a local pack on their own computer) reads a conversation; any
+ *      other surface (a third-party pack, an HTML page, a generated cell, a
+ *      review) is refused 403 `FRAME_READ_SYNAP_ONLY`, logged refused, even
+ *      when it declares the read. The install door refuses such a bundle
+ *      first (`RENDERER_BUNDLE_ROOM_NOT_SYNAP`).
  *
  * PREVIEWS. A person's OWN unsaved draft (the desktop's Cell Studio) is
  * `{kind: "draft", draftId}`: nothing of it is stored, so it declares nothing
@@ -144,6 +157,7 @@ import {
   projects,
   proposals,
   ProposalStatus,
+  rendererBundles,
   views,
   widgetDefinitions,
   widgetDefinitionVersions,
@@ -153,9 +167,12 @@ import {
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
   CELL_BRIDGE_PROJECT_MERGED_OPS,
+  CELL_BRIDGE_PROJECT_REFUSED_OPS,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   FRAME_READ_UNDECLARED,
+  FRAME_ROOM_SOURCE,
   isCellBridgeReadOp,
+  isCellBridgeSynapOnlyReadOp,
   isReadDeclared,
   pickBridgeParams,
   sanitizeFrameReadLoad,
@@ -181,6 +198,7 @@ import {
   readProjectGraphSkeleton,
   readProjectWorkGraph,
   readProjectEntitiesCount,
+  readProjectEntitiesWindow,
   runEngineAcrossProjectSpaces,
   runFrameReadOp,
 } from "./frame-read-ops.js";
@@ -213,6 +231,12 @@ export const FRAME_SURFACE_KINDS = [
 export const FRAME_DRAFT_NOT_YOURS = "FRAME_DRAFT_NOT_YOURS" as const;
 
 /**
+ * A Synap-only read (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`) from a surface that is
+ * neither a Synap bundle's installed cell nor the person's own draft (14).
+ */
+export const FRAME_READ_SYNAP_ONLY = "FRAME_READ_SYNAP_ONLY" as const;
+
+/**
  * `withMyData: true` on a review surface from a caller that is not a person
  * (an agent, or a key handed to another app): refused (12).
  */
@@ -242,6 +266,12 @@ export const FRAME_PROJECT_FILTER_UNSUPPORTED =
  * instead, the same answer as a project that does not exist.
  */
 export const FRAME_PROJECT_NOT_IN_SPACE = "FRAME_PROJECT_NOT_IN_SPACE" as const;
+/**
+ * An op whose records are not filed by project (`CELL_BRIDGE_PROJECT_REFUSED_OPS`:
+ * activity), read on a project, lens or filter (400): the frame says the
+ * reason, never shows an empty list as the project's.
+ */
+export const FRAME_READ_NOT_BY_PROJECT = "FRAME_READ_NOT_BY_PROJECT" as const;
 
 /** Too many reads by one caller for one surface: 429, try again shortly. */
 export const FRAME_READ_RATE_LIMITED = "FRAME_READ_RATE_LIMITED" as const;
@@ -296,9 +326,11 @@ export class FrameReadError extends Error {
       | typeof FRAME_READ_RATE_LIMITED
       | typeof FRAME_READ_REVIEW_SAMPLE_ONLY
       | typeof FRAME_READ_PERSON_ONLY
+      | typeof FRAME_READ_SYNAP_ONLY
       | "FRAME_READ_UNKNOWN_OP"
       | typeof FRAME_PROJECT_FILTER_UNSUPPORTED
       | typeof FRAME_PROJECT_NOT_IN_SPACE
+      | typeof FRAME_READ_NOT_BY_PROJECT
       | "FRAME_SURFACE_NOT_FOUND"
       | "FRAME_SPACE_FORBIDDEN",
     message: string
@@ -327,6 +359,8 @@ interface LoadedSurface {
    * person opted in (`withMyData`).
    */
   reviewNoun?: ReviewCandidate["noun"];
+  /** A cell's resolved row: where it lives and its trust (14). */
+  cellRow?: { workspaceId: string | null; trustLevel: string };
 }
 
 /** A cell type as the catalog stores it (what the door and inspect read). */
@@ -337,6 +371,7 @@ export interface ResolvedCellType {
   rendererSource: string | null;
   source: string | null;
   reads: unknown;
+  trustLevel: string;
 }
 
 /**
@@ -357,6 +392,7 @@ export async function resolveCellType(
       rendererSource: widgetDefinitions.rendererSource,
       source: widgetDefinitions.source,
       reads: widgetDefinitions.reads,
+      trustLevel: widgetDefinitions.trustLevel,
     })
     .from(widgetDefinitions)
     .where(
@@ -384,7 +420,32 @@ async function loadCellSurface(
     key: typeKey,
     workspaceId,
     declared: storedDeclaredReads(chosen.reads),
+    cellRow: { workspaceId: chosen.workspaceId, trustLevel: chosen.trustLevel },
   };
+}
+
+/**
+ * Whether a cell is an installed cell of a renderer bundle from Synap (14):
+ * its resolved row is pod-wide and `installed` (a later define demotes it to
+ * `generated`), its key is `cell:<slug>:<key>`, and that bundle's source is
+ * `synap` (`FRAME_ROOM_SOURCE`). One small read of the bundles table, made
+ * only for a Synap-only op.
+ */
+export async function isSynapBundleCell(
+  typeKey: string,
+  row: LoadedSurface["cellRow"]
+): Promise<boolean> {
+  if (!row || row.workspaceId !== null || row.trustLevel !== "installed") {
+    return false;
+  }
+  const match = /^cell:([^:]+):.+$/.exec(typeKey);
+  if (!match) return false;
+  const [bundle] = await db
+    .select({ source: rendererBundles.source })
+    .from(rendererBundles)
+    .where(eq(rendererBundles.slug, match[1]!))
+    .limit(1);
+  return bundle?.source === FRAME_ROOM_SOURCE;
 }
 
 /**
@@ -889,6 +950,19 @@ export async function frameRead(
       );
     }
   }
+  // An op whose records carry no project (frame contract 33): on a project,
+  // lens or filter, the pod cannot narrow it, and the whole floor under a
+  // project's heading would be wrong. Refused, never answered unnarrowed.
+  if (
+    (input.projectId || projectFilter) &&
+    CELL_BRIDGE_PROJECT_REFUSED_OPS.has(op)
+  ) {
+    throw new FrameReadError(
+      400,
+      FRAME_READ_NOT_BY_PROJECT,
+      `Activity is not filed by project, so "${op}" cannot be read on one. Read what is dated in the project (entities.window), or name its things (subjectIds).`
+    );
+  }
 
   let surface: LoadedSurface | null;
   let notYours = false;
@@ -1015,7 +1089,21 @@ export async function frameRead(
   const optedIn = reviewNoun !== undefined && input.withMyData === true;
   const notAPerson = optedIn && !personMayOptIn(ctx);
   const sampleOnly = reviewNoun !== undefined && !optedIn;
-  const allowed = !notYours && inDeclaration && !sampleOnly && !notAPerson;
+  // A conversation is read only by Synap's own bundle or the person's own
+  // draft (14), whatever the surface declares.
+  const synapOnlyRefused =
+    isCellBridgeSynapOnlyReadOp(op) &&
+    input.surface.kind !== "draft" &&
+    !(
+      input.surface.kind === "cell" &&
+      (await isSynapBundleCell(input.surface.typeKey, surface.cellRow))
+    );
+  const allowed =
+    !notYours &&
+    inDeclaration &&
+    !sampleOnly &&
+    !notAPerson &&
+    !synapOnlyRefused;
 
   // Logged before anything is answered: a refused read is a fact too.
   // A read across a project names the project and how many spaces it reads.
@@ -1059,6 +1147,13 @@ export async function frameRead(
       `Only a person, signed in or with their own key, may run this ${reviewNoun} with their data: an agent or an app's key reads sample data only ("${op}" refused).`
     );
   }
+  if (synapOnlyRefused) {
+    throw new FrameReadError(
+      403,
+      FRAME_READ_SYNAP_ONLY,
+      `Only Synap's own renderers read a conversation ("${op}" refused): this ${reviewNoun ?? (input.surface.kind === "document" ? "page" : input.surface.kind)} is not a cell of a renderer bundle from Synap.`
+    );
+  }
   if (inDeclaration && sampleOnly) {
     throw new FrameReadError(
       403,
@@ -1083,16 +1178,19 @@ export async function frameRead(
     input.projectId &&
     CELL_BRIDGE_PROJECT_MERGED_OPS.has(op)
   ) {
-    if (op === "data.kinds") return readProjectDataKinds(ctx, input.projectId);
+    // A key bound to a space or granted some reads the project's spaces it
+    // reads, never the person's whole floor narrowed to the project.
+    const limited = Boolean(principal.key) || principal.grant != null;
+    const inSpaces = limited ? projectSpaces.ids : undefined;
+    if (op === "data.kinds") {
+      return readProjectDataKinds(ctx, input.projectId, inSpaces);
+    }
     if (op === "graph.skeleton") {
-      // A key bound to a space or granted some reads the project's spaces it
-      // reads, never the person's whole floor narrowed to the project.
-      const limited = Boolean(principal.key) || principal.grant != null;
       return readProjectGraphSkeleton(
         ctx,
         input.projectId,
         params,
-        limited ? projectSpaces.ids : undefined,
+        inSpaces,
         await placedWholeGraphFor(op, input.surface)
       );
     }
@@ -1101,6 +1199,9 @@ export async function frameRead(
     }
     if (op === "entities.count") {
       return readProjectEntitiesCount(ctx, input.projectId, params);
+    }
+    if (op === "entities.window") {
+      return readProjectEntitiesWindow(ctx, input.projectId, params);
     }
     return runEngineAcrossProjectSpaces(projectSpaces.ids, (ws) =>
       runFrameReadOp(ctx, op, params, ws)

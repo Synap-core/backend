@@ -52,6 +52,7 @@ import {
   focusSessions,
   projects,
   links,
+  liveLinkWhere,
   messages,
   users,
   and,
@@ -112,9 +113,13 @@ import {
   sessionWaitingOnQuestion,
 } from "../status/status-facts.js";
 import {
-  isSessionWorkingNow,
   SESSION_WORKING_WINDOW_MS,
+  sessionLiveEnd,
+  sessionLiveState,
+  type RunEndLabelKey,
   type SessionActivityLive,
+  type SessionLiveEnd,
+  type SessionLiveState,
 } from "@synap-core/types/run-activity";
 import {
   resolveSessionTitle,
@@ -141,7 +146,8 @@ import type {
   SlotAnswerValue,
   SlotAsk,
 } from "@synap/playbooks";
-import { projectOwedSlots, type OwedSlot } from "./owed-outputs.js";
+import { isOwedSlot, projectOwedSlots, type OwedSlot } from "./owed-outputs.js";
+import { isFoldedHidden, isParked } from "@synap-core/types/needs-you";
 import { deriveSlotKeys, slotLabelForKey } from "./slot-keys.js";
 import {
   listSessionOutputs,
@@ -206,7 +212,10 @@ import {
   readSessionExternalAgent,
   type SessionExternalAgent,
 } from "../agent-dispatch/session-external-agent.js";
-import { loadSessionLiveness } from "../runs/session-liveness.js";
+import {
+  endedWithLabelKey,
+  loadSessionLiveness,
+} from "../runs/session-liveness.js";
 import { readSessionRoom, type PacketRoomSection } from "./room-messages.js";
 import { readSessionGates, type PacketGatesSection } from "./session-gates.js";
 import {
@@ -883,6 +892,13 @@ export interface ContinuationPacket {
   userMustDecide: {
     owedSlots: PacketSection<PacketSlotItem>;
     pendingProposals: PacketSection<PacketProposalItem>;
+    /**
+     * How many of `owedSlots` have no card now: filed PARKED (A4 check 3,
+     * until their machine fact or their lapse) or FOLDED under an open head
+     * (A5, until it is the head). Absent when none, so such a question is
+     * never invisible to the agent.
+     */
+    parked?: number;
   };
   aiCanDo: PacketSection<PacketSlotItem>;
   blockers: PacketSection<PacketSlotItem>;
@@ -1085,11 +1101,21 @@ export interface ContinuationPacket {
    * activity (`null` = nothing happened yet). The answer flips to idle on its
    * own `windowMs` after `lastActivityAt`; a reader that keeps the packet
    * re-judges with `isSessionWorkingNow` rather than trusting a stale `state`.
+   * `ended`: the session's newest run ended and none is live (`sessionLiveState`,
+   * finding 6a5973e9) — how, in `ended`.
    */
   live:
     | {
         status: "ok";
-        state: "working" | "idle";
+        state: SessionLiveState;
+        /**
+         * How the newest run ended, when `state` is `ended` (else null): what
+         * it left behind (`delivered` / `blocked` / `no_result`), the key
+         * of its words (`labelKey`, status `run_<result>`: the reader
+         * resolves it with `resolveStatusLabel`), its verdict and exit code
+         * as the run said them, and when.
+         */
+        ended: (SessionLiveEnd & { labelKey: RunEndLabelKey }) | null;
         turnInFlight: boolean;
         since: string | null;
         lastActivityAt: string | null;
@@ -1214,6 +1240,9 @@ function slots(row: SessionRow): ExpectedOutput[] {
       )
     : [];
 }
+
+/** The row's declared slots (`expected_outputs`), objects only: the bundle reads them too. */
+export { slots as sessionSlots };
 
 function section<T>(all: T[]): PacketSection<T> {
   return { status: "ok", total: all.length, items: all.slice(0, PACKET_TOP_N) };
@@ -1498,6 +1527,8 @@ async function readInboundSessions(
   const where = and(
     eq(links.fromType, "session"),
     eq(links.toType, "session"),
+    // What waits, runs or was spawned NOW: a released link is history (L5).
+    liveLinkWhere(),
     eq(links.linkType, linkType),
     eq(links.toId, sessionId),
     sessionReadableWhere(reader)
@@ -1582,6 +1613,8 @@ async function readOutboundSessions(
   const where = and(
     eq(links.fromType, "session"),
     eq(links.toType, "session"),
+    // What waits, runs or was spawned NOW: a released link is history (L5).
+    liveLinkWhere(),
     eq(links.linkType, linkType),
     eq(links.fromId, sessionId),
     sessionReadableWhere(reader)
@@ -1978,6 +2011,30 @@ export function workUnitsSection(
     : section(items);
 }
 
+/** The session's check jobs section (`ContinuationPacket.devboxJobs`). */
+export type PacketCheckJobsSection = PacketDevboxJobsSection;
+
+/**
+ * The session's check jobs (session-wide: a job names no output), as the
+ * packet and the review bundle read them. A failed read is `unavailable`,
+ * never "no jobs".
+ */
+export function readSessionCheckJobs(
+  database: typeof db,
+  reader: SessionReader,
+  row: SessionRow
+): Promise<PacketCheckJobsSection> {
+  return readSessionDevboxJobs(database, reader, row)
+    .then((r): PacketCheckJobsSection => ({ status: "ok", ...r }))
+    .catch(
+      unavailable(
+        row.id,
+        "devboxJobs",
+        "This session's devbox jobs could not be read."
+      )
+    );
+}
+
 /**
  * EVERY work unit the session recorded, each PR with its state: the session
  * page's "Show all" of its pull requests and branches. The packet carries the
@@ -1988,12 +2045,24 @@ export function workUnitsSection(
  */
 export async function readAllWorkUnits(
   row: SessionRow,
-  ctx: ProjectContinuationPacketCtx
+  ctx: ProjectContinuationPacketCtx,
+  /** Only the unit of this output key (the review bundle's one output). */
+  only?: { key: string }
 ): Promise<PacketSection<PacketWorkUnitItem>> {
+  const all = workUnitsSection(slots(row), { uncapped: true });
+  const onlyKey = only?.key;
+  const items =
+    onlyKey !== undefined && all.status === "ok"
+      ? all.items.filter((u) => u.key === onlyKey)
+      : null;
+  const units: PacketSection<PacketWorkUnitItem> = items
+    ? { status: "ok", total: items.length, items }
+    : all;
   return withPullRequestStates(
-    workUnitsSection(slots(row), { uncapped: true }),
+    units,
     { userId: ctx.userId, roster: ctx.roster },
-    ctx.database ?? db
+    ctx.database ?? db,
+    { sessionsCreatedAt: [row.createdAt] }
   );
 }
 
@@ -2006,25 +2075,34 @@ export async function withPullRequestStates(
   units: PacketSection<PacketWorkUnitItem>,
   reader: SessionReader,
   database: typeof db = db,
-  opts: WorkUnitStatesReadOpts = {}
+  opts: WorkUnitStatesReadOpts
 ): Promise<PacketSection<PacketWorkUnitItem>> {
   const [one] = await withPullRequestStatesFor([units], reader, database, opts);
   return one!;
 }
 
-/** How a work-unit state read is bounded (`readPullRequestStates`' `since`). */
-export interface WorkUnitStatesReadOpts {
-  /**
-   * The earliest moment a fact of these PRs can be recorded: the sessions'
-   * own `prFactsSinceFor(createdAt)`. Absent: read from the first event.
-   */
-  since?: Date;
-  /**
-   * Or the starts of the sessions that recorded these units: the bound is
-   * then derived from them (`prFactsSinceFor`). Ignored when `since` is set.
-   */
-  sessionsCreatedAt?: ReadonlyArray<Date | string | null | undefined>;
-}
+/**
+ * How a work-unit state read is bounded (`readPullRequestStates`' `since`,
+ * required: an unbounded read planned and scanned every `events` chunk,
+ * finding bd8582d0). Exactly one of the two.
+ */
+export type WorkUnitStatesReadOpts =
+  | {
+      /**
+       * The earliest moment a fact of these PRs can be recorded: the
+       * sessions' own `prFactsSinceFor(createdAt)`.
+       */
+      since: Date;
+      sessionsCreatedAt?: never;
+    }
+  | {
+      /**
+       * Or the starts of the sessions that recorded these units: the bound
+       * is then derived from them (`prFactsSinceFor`).
+       */
+      sessionsCreatedAt: ReadonlyArray<Date | string | null | undefined>;
+      since?: never;
+    };
 
 /**
  * {@link withPullRequestStates} for MANY sessions' units (a list page): ONE
@@ -2035,7 +2113,7 @@ export async function withPullRequestStatesFor(
   sections: ReadonlyArray<PacketSection<PacketWorkUnitItem>>,
   reader: SessionReader,
   database: typeof db = db,
-  opts: WorkUnitStatesReadOpts = {}
+  opts: WorkUnitStatesReadOpts
 ): Promise<Array<PacketSection<PacketWorkUnitItem>>> {
   const refsOf = sections.map((units) => {
     const refs = new Map<number, PullRequestRef>();
@@ -2048,11 +2126,7 @@ export async function withPullRequestStatesFor(
   });
   const all = refsOf.flatMap((refs) => [...refs.values()]);
   if (all.length === 0) return [...sections];
-  const since =
-    opts.since ??
-    (opts.sessionsCreatedAt
-      ? prFactsSinceFor(opts.sessionsCreatedAt)
-      : undefined);
+  const since = opts.since ?? prFactsSinceFor(opts.sessionsCreatedAt);
   let states: Map<string, PullRequestStateFacts>;
   try {
     // The session reader's own floor: roster only when it honours one
@@ -2611,7 +2685,7 @@ async function readLastDecision(
   };
 }
 
-function readLastCompletion(
+export function readLastCompletion(
   row: SessionRow
 ): ContinuationPacket["lastCompletion"] {
   const report =
@@ -2724,8 +2798,10 @@ function pullRequestMove(
  *  2. `blocker_dropped` while a blocker ENDED WITHOUT DELIVERING (a session
  *     cancelled or failed, a track archived, an entity lost) and nothing has
  *     replaced it — founder decision 2026-10-22: the work this session waited
- *     on never happened, so it must RE-PLAN (remove the dependency, or link the
- *     session that replaces it), never proceed as if it had been delivered.
+ *     on never happened, so it must RE-PLAN (let the dependency go: it is
+ *     released with its reason and kept as history, never deleted; or link
+ *     the session that replaces it), never proceed as if it had been
+ *     delivered.
  *     The AI's move: re-planning is the session's own work, and it has the
  *     doors (`synap_update_session` `removeBlockedBySessionIds` /
  *     `addBlockedBySessionIds`; a `replaces` link through the link doors).
@@ -2886,7 +2962,7 @@ export function deriveNextMove(input: {
         kind: "blocker_dropped",
         actor: "ai",
         label: `Re-plan without ${name}`,
-        reason: `This session waited on ${name}, which ended without delivering${how}${others}. Its work cannot go ahead as planned: remove that dependency if the work no longer needs it, or wait on the session that retries it instead.`,
+        reason: `This session waited on ${name}, which ended without delivering${how}${others}. Its work cannot go ahead as planned: let that dependency go if the work no longer needs it (it is released and kept as history, never deleted), or wait on the session that retries it instead.`,
         ...(gone.kind === "session" ? { sessionId: gone.id } : {}),
       };
     }
@@ -3296,6 +3372,11 @@ export async function projectContinuationPacket(
     a.owedSince < b.owedSince ? -1 : a.owedSince > b.owedSince ? 1 : 0
   );
   const owedSlots = section(owed.map(owedItem));
+  // Filed parked (A4 check 3): owed, counted, never a card.
+  const parkedCount = all.filter(
+    (o) =>
+      (isParked(o) || isFoldedHidden(o, all as never)) && isOwedSlot(o, all)
+  ).length;
   const blockers = section(
     owed.filter((s) => s.blockedReason !== undefined).map(owedItem)
   );
@@ -3330,15 +3411,7 @@ export async function projectContinuationPacket(
     )
   );
   const notifyReads = Promise.all([
-    readSessionDevboxJobs(database, reader, row)
-      .then((r): PacketDevboxJobsSection => ({ status: "ok", ...r }))
-      .catch(
-        unavailable(
-          row.id,
-          "devboxJobs",
-          "This session's devbox jobs could not be read."
-        )
-      ),
+    readSessionCheckJobs(database, reader, row),
     readSessionMuted(database, ctx.userId, row.id)
       .then((muted): PacketMuted => ({ status: "ok", muted }))
       .catch(
@@ -3647,7 +3720,8 @@ export async function projectContinuationPacket(
     withPullRequestStates(
       workUnitsSection(all, { uncapped: true }),
       reader,
-      database
+      database,
+      { sessionsCreatedAt: [row.createdAt] }
     ),
     readNextMoveHold(database, row).catch(
       unavailable(
@@ -3687,7 +3761,8 @@ export async function projectContinuationPacket(
   const live: ContinuationPacket["live"] = liveFacts
     ? {
         status: "ok",
-        state: isSessionWorkingNow(liveFacts, measuredAt) ? "working" : "idle",
+        state: sessionLiveState(liveFacts, measuredAt),
+        ended: endedWithLabelKey(sessionLiveEnd(liveFacts, measuredAt)),
         turnInFlight: liveFacts.turnInFlight,
         since: toIso(
           liveFacts.turnInFlight
@@ -3756,7 +3831,11 @@ export async function projectContinuationPacket(
       progress: row.progress ?? null,
     },
     project,
-    userMustDecide: { owedSlots, pendingProposals },
+    userMustDecide: {
+      owedSlots,
+      pendingProposals,
+      ...(parkedCount > 0 ? { parked: parkedCount } : {}),
+    },
     aiCanDo,
     blockers,
     externalAgent,

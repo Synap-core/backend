@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { createT } from "@synap-core/types/i18n";
-import type { AccessAreaId, AccessSource } from "@synap-core/types/grants";
+import {
+  ACCESS_AREAS,
+  type AccessAreaId,
+  type AccessSource,
+} from "@synap-core/types/grants";
 import { ACCESS_CATALOGS, en, fr } from "./copy";
 import {
   andList,
@@ -94,7 +98,7 @@ describe("words and doors", () => {
   });
 
   it("where: every space, named spaces with a count beyond two, projects", () => {
-    expect(whereText(t, [{ kind: "unbounded" }], {})).toBe("in every space");
+    expect(whereText(t, [{ kind: "unbounded" }], {})).toBe("Everywhere");
     expect(whereText(t, [], {})).toBeNull();
     const names = { a: "Builder", b: "Brand", c: "Ops", d: "Sales" };
     expect(whereText(t, [{ kind: "spaces", ids: ["a", "b"] }], names)).toBe(
@@ -132,15 +136,82 @@ describe("panelView — rows, the folded None line, a clipped row", () => {
       ["Records", "Change"],
       ["Content", "See"],
     ]);
-    expect(view.sharedWhere).toBe("in every space");
+    expect(view.sharedWhere).toBe("Everywhere");
     expect(view.rows[0]!.where).toBeNull();
-    expect(view.rows[0]!.source).toEqual({
-      label: "key: claude-code@Mac",
-      href: "/keys?focus=k1",
-    });
+    // Its own key is the default source: never a "key: …" chip.
+    expect(view.rows[0]!.source).toBeNull();
     expect(view.cantTouch).toBe(
       "Can’t touch: Work, Activity, Schema, Agents and tools and Secrets"
     );
+  });
+
+  // UX review r3 (13 Dec 2026): an agent's May do keeps the shared scale,
+  // every area a row, Secrets at None, nothing folded away.
+  it("everyArea: every area is a row, None included, and nothing folds", () => {
+    const view = panelView(
+      t,
+      reading({
+        areas: AREAS.map((id) =>
+          id === "records" ? area(id, "change") : area(id, "none")
+        ),
+      }),
+      undefined,
+      { everyArea: true }
+    );
+    expect(view.rows.map((r) => r.area)).toEqual([...AREAS]);
+    expect(view.rows.find((r) => r.area === "secrets")?.levelWord).toBe("None");
+    expect(view.cantTouch).toBeNull();
+    expect(view.sharedWhere).toBe("Everywhere");
+  });
+
+  // Review r3 (14 Dec 2026): May do drew Activity before Work and Agents
+  // before Schema, in the order the reading came in. The ONE order is
+  // `ACCESS_AREAS`, the order Permissions and the role page draw.
+  it("rows follow ACCESS_AREAS, whatever order the reading arrives in", () => {
+    const arrived: AccessAreaId[] = [
+      "secrets",
+      "agents",
+      "activity",
+      "records",
+      "schema",
+      "work",
+      "content",
+    ];
+    const order = ACCESS_AREAS.map((a) => a.id);
+    const every = panelView(
+      t,
+      reading({ areas: arrived.map((id) => area(id, "see")) }),
+      undefined,
+      { everyArea: true }
+    );
+    expect(every.rows.map((r) => r.area)).toEqual(order);
+    const folded = panelView(
+      t,
+      reading({
+        areas: arrived.map((id) =>
+          id === "work" || id === "records" ? area(id, "see") : area(id, "none")
+        ),
+      })
+    );
+    expect(folded.rows.map((r) => r.area)).toEqual(["records", "work"]);
+    expect(folded.cantTouch).toBe(
+      "Can’t touch: Content, Activity, Schema, Agents and tools and Secrets"
+    );
+  });
+
+  it("a source other than its own key is named, as a door", () => {
+    const view = panelView(
+      t,
+      reading({
+        areas: AREAS.map((id) =>
+          id === "records" ? area(id, "see", { source: MAC }) : area(id, "none")
+        ),
+      })
+    );
+    expect(view.rows[0]!.source).toEqual({
+      label: "Mac’s limit",
+      href: "/devices/m1",
+    });
   });
 
   it("a computer holding an area at None is a row: both numbers, the computer as a door", () => {
@@ -158,9 +229,12 @@ describe("panelView — rows, the folded None line, a clipped row", () => {
       })
     );
     expect(view.rows).toHaveLength(1);
+    // The lock's words name the computer, as the grid's drawer does; what
+    // its own sources allow is the tooltip.
     expect(view.rows[0]!.clipped).toEqual({
-      wanted: "See",
-      by: { label: "Mac’s limit", href: "/devices/m1" },
+      label: "Capped by Mac",
+      ownAllows: "Its own allows See",
+      href: "/devices/m1",
     });
     expect(view.rows[0]!.source).toBeNull();
     expect(view.cantTouch).not.toContain("Agents and tools");
@@ -181,10 +255,7 @@ describe("panelView — rows, the folded None line, a clipped row", () => {
       })
     );
     expect(view.sharedWhere).toBeNull();
-    expect(view.rows.map((r) => r.where)).toEqual([
-      "in Builder",
-      "in every space",
-    ]);
+    expect(view.rows.map((r) => r.where)).toEqual(["in Builder", "Everywhere"]);
   });
 });
 

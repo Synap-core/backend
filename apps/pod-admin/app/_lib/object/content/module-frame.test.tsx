@@ -44,6 +44,7 @@ import {
   RendererSkeleton,
   afterFrameStall,
   createModuleFrameHost,
+  moduleFrameChrome,
   moduleFrameFailure,
   moduleFrameStatusOf,
   observeNear,
@@ -51,6 +52,7 @@ import {
   readsToRefresh,
   writeErrorReceipt,
   writeReceipt,
+  type CellFramePageInit,
 } from "./module-frame";
 import type { FrameSurface } from "./frame-read-door";
 import { REFUSED_WRITE_ANSWER, UNREAD_WRITE_ANSWER } from "./bridge-writes";
@@ -196,6 +198,8 @@ function harness(
     readOnly?: boolean;
     /** The surface its reads are checked as. */
     readSurface?: FrameSurface;
+    /** A page cell's place (frame contract 37). */
+    pageInit?: CellFramePageInit;
   } = {}
 ) {
   const posted: Posted[] = [];
@@ -248,6 +252,7 @@ function harness(
     ...(opts.proposed ? { proposed: opts.proposed } : {}),
     ...(opts.readOnly ? { readOnly: true } : {}),
     ...(opts.readSurface ? { readSurface: opts.readSurface } : {}),
+    ...(opts.pageInit ? { pageInit: opts.pageInit } : {}),
     onWriteAnswer: (r) => answers.push(r),
     onStatus: (s) => statuses.push(s),
   });
@@ -320,6 +325,31 @@ describe("createModuleFrameHost — which messages count", () => {
       theme: "dark",
       sdkVersion: "2",
     });
+  });
+
+  it("a page cell's init carries where it is placed and the host's inset; any other none", async () => {
+    // Frame contract 37: the host tells a page cell (and only it,
+    // `cellPageInit`) where it sits and how much of its top row the host's
+    // window controls take.
+    const page = harness({
+      pageInit: { placement: "side", hostInset: { start: 0, end: 84 } },
+    });
+    await page.send({ type: "synap:ready" });
+    expect(
+      (page.posted[0]!.message as { context: Record<string, unknown> }).context
+    ).toMatchObject({
+      placement: "side",
+      hostInset: { start: 0, end: 84 },
+      theme: "dark",
+    });
+
+    const plain = harness();
+    await plain.send({ type: "synap:ready" });
+    const context = (
+      plain.posted[0]!.message as { context: Record<string, unknown> }
+    ).context;
+    expect(context).not.toHaveProperty("placement");
+    expect(context).not.toHaveProperty("hostInset");
   });
 
   it("init carries the console's language when the host knows it, and none otherwise", async () => {
@@ -995,5 +1025,47 @@ describe("createModuleFrameHost — a proposed state (frame contract v9)", () =>
       status: "denied",
       error: CELL_FRAME_PROPOSED_WRITE_REFUSED,
     });
+  });
+});
+
+describe("moduleFrameChrome — a placed control cell is shown directly", () => {
+  const base = {
+    fill: false,
+    bare: false,
+    chrome: "card" as const,
+    starting: false,
+  };
+
+  it("chrome none: no ring, no Full size row, the skeleton in the frame's own height", () => {
+    expect(moduleFrameChrome({ ...base, chrome: "none" })).toEqual({
+      sandboxBare: true,
+      sizeRow: false,
+      ownSkeletonHeight: true,
+    });
+  });
+
+  it("every other caller keeps what it saw: a card has its ring and its Full size row; bare drops only the ring; fill drops both", () => {
+    expect(moduleFrameChrome(base)).toEqual({
+      sandboxBare: false,
+      sizeRow: true,
+      ownSkeletonHeight: false,
+    });
+    expect(moduleFrameChrome({ ...base, bare: true })).toEqual({
+      sandboxBare: true,
+      sizeRow: true,
+      ownSkeletonHeight: false,
+    });
+    expect(moduleFrameChrome({ ...base, fill: true })).toEqual({
+      sandboxBare: true,
+      sizeRow: false,
+      ownSkeletonHeight: false,
+    });
+    expect(moduleFrameChrome({ ...base, starting: true }).sizeRow).toBe(false);
+  });
+
+  it("a skeleton takes the height it is given, else the frame's first", () => {
+    const h = (el: ReactElement) => /height:(\d+)px/.exec(html(el))?.[1];
+    expect(h(<RendererSkeleton height={240} />)).toBe("240");
+    expect(h(<RendererSkeleton />)).toBe(String(FRAME_INITIAL_HEIGHT));
   });
 });

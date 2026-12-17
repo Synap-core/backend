@@ -93,6 +93,20 @@ const TRPC_CODE = {
   429: "TOO_MANY_REQUESTS",
 } as const;
 
+/**
+ * A refusal of the frame read door as the tRPC error its client gets: the
+ * HTTP class as `code`, the machine reason as `cause.reasonCode`, which the
+ * error formatter forwards as `data.reasonCode` (a frame host reads it,
+ * `cellBridgeErrorCode`: an undeclared read stays loud, never "not yours").
+ */
+export function frameReadTrpcError(err: FrameReadError): TRPCError {
+  return new TRPCError({
+    code: TRPC_CODE[err.status],
+    message: err.message,
+    cause: { reasonCode: err.code },
+  });
+}
+
 export const surfaceFrameReadRouter = router({
   frameRead: protectedProcedure
     .input(frameReadInput)
@@ -100,13 +114,7 @@ export const surfaceFrameReadRouter = router({
       try {
         return await frameRead(ctx, input);
       } catch (err) {
-        if (err instanceof FrameReadError) {
-          throw new TRPCError({
-            code: TRPC_CODE[err.status],
-            message: err.message,
-            cause: { reasonCode: err.code },
-          });
-        }
+        if (err instanceof FrameReadError) throw frameReadTrpcError(err);
         throw err;
       }
     }),

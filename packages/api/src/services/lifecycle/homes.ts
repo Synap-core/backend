@@ -71,7 +71,6 @@ import {
   type LifecycleCategory,
 } from "@synap-core/types/lifecycle";
 import {
-  OBJECT_KINDS,
   resolveObjectNoun,
   resolveObjectNounPlural,
   resolveStatusLabel,
@@ -80,6 +79,7 @@ import {
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import { playbookOutputKinds } from "@synap-core/types/cell-bridge";
 import { playbookStageOutputSlotsSql } from "../playbooks/output-slots-sql.js";
+import { isMadeRecordKind } from "../space-contract/made-record-kind.js";
 import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
 import { projectLensWhere } from "../../utils/project-scope.js";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
@@ -677,21 +677,6 @@ async function playbookOutputKindsBySpace(
 }
 
 /**
- * Whether a declared output kind names RECORDS (entities) at all. A playbook
- * slot's kind may be an artifact word (`document`, `view`, `automation`…):
- * those objects live in their own stores, so counting entities of that slug
- * would report a false 0. THE object-identity registry (`OBJECT_KINDS`) says
- * which family each known kind belongs to; a slug it does not know (a space's
- * own kind, `soiree`) is a profile slug, i.e. records.
- */
-function isMadeRecordKind(slug: string): boolean {
-  const def = Object.hasOwn(OBJECT_KINDS, slug)
-    ? OBJECT_KINDS[slug]
-    : undefined;
-  return def === undefined || def.category === "entity";
-}
-
-/**
  * MADE (D4): for the candidate (space, slug) pairs of the page, ONE grouped
  * read — the records of each slug created IN each space since `since` (a
  * constant bound) and the newest creation, under the inference's visibility
@@ -1037,7 +1022,6 @@ async function readProducedKind(
 /** Produced-kind reads in flight at once — a pod with 17 spaces stays polite. */
 export const HOME_KIND_CONCURRENCY = 6;
 
-/** `fn` over `items`, at most `limit` at once, results in input order. */
 /** The person's own Home last-seen stamp (the `user` access rule floors it). */
 async function readHomeLastSeen(ctx: HomesCtx): Promise<string | null> {
   const row = await scopedDb(AccessContext.from(ctx)).findFirst<
@@ -1046,6 +1030,7 @@ async function readHomeLastSeen(ctx: HomesCtx): Promise<string | null> {
   return row?.homeLastSeenAt ? row.homeLastSeenAt.toISOString() : null;
 }
 
+/** `fn` over `items`, at most `limit` at once, results in input order. */
 async function mapLimit<T, R>(
   items: readonly T[],
   limit: number,

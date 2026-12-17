@@ -177,6 +177,16 @@ export async function claimOutboxRow<T extends PgTable>(
  * for an incomplete settle (a complete one may still say why nothing fired).
  * A store with `parkedAt` parks a row whose incomplete settle ends its
  * `maxAttempts`-th try; `parked: true` then says so.
+ *
+ * THE LEASE (`lease`): the settle applies only while the row is still the
+ * caller's claim, i.e. its `attempts` is the value the claim returned. Every
+ * claim adds one, so a dispatcher whose lease lapsed and was taken by a later
+ * claim matches nothing: it can neither clear the later settle's stamp nor
+ * overwrite its progress (`settled: false`, nothing written). A lapsed lease
+ * nobody took is still the caller's, and its settle lands. `attempts`, never
+ * `claimed_until`: a timestamp read back into JS loses its microseconds and
+ * would never compare equal. Without `lease` the settle is unconditional
+ * (the stores that do not pass one yet).
  */
 export async function settleOutboxRow<T extends PgTable>(
   store: OutboxStore<T>,
@@ -186,8 +196,9 @@ export async function settleOutboxRow<T extends PgTable>(
     complete: boolean;
     error?: string | null;
     progress?: Partial<T["$inferInsert"]>;
-  }
-): Promise<{ parked: boolean }> {
+  },
+  lease?: { attempts: number }
+): Promise<{ parked: boolean; settled: boolean }> {
   const parks =
     !outcome.complete && store.parkedAt && store.maxAttempts !== null
       ? sql`CASE WHEN ${col(store, store.attempts)} >= ${store.maxAttempts} THEN now() END`
@@ -200,19 +211,28 @@ export async function settleOutboxRow<T extends PgTable>(
     [store.claimedUntil]: outcome.complete ? null : outboxBackoffSql(store),
     ...(parks && store.parkedAt ? { [store.parkedAt]: parks } : {}),
   } as unknown as PgUpdateSetSource<T>;
+  const idCol = col(store, store.id);
   const query = db
     .update(store.table)
     .set(set)
-    .where(eq(col(store, store.id), id));
-  if (!parks || !store.parkedAt) {
+    .where(
+      lease
+        ? and(eq(idCol, id), eq(col(store, store.attempts), lease.attempts))
+        : eq(idCol, id)
+    );
+  if (!lease && (!parks || !store.parkedAt)) {
     await query;
-    return { parked: false };
+    return { parked: false, settled: true };
   }
-  const parkedAt = col(store, store.parkedAt);
-  const rows = (await query.returning({ parkedAt })) as Array<{
-    parkedAt: Date | null;
-  }>;
-  return { parked: rows[0]?.parkedAt != null };
+  const rows = (await query.returning({
+    id: idCol,
+    ...(store.parkedAt ? { parkedAt: col(store, store.parkedAt) } : {}),
+  })) as Array<{ id: string; parkedAt?: Date | null }>;
+  const row = rows[0];
+  return {
+    parked: Boolean(parks && row?.parkedAt != null),
+    settled: row !== undefined,
+  };
 }
 
 /**

@@ -19,6 +19,7 @@ import {
 } from "../trpc.js";
 import { TRPCError } from "@trpc/server";
 import { escapeLikePattern } from "../utils/like-pattern.js";
+import { projectLensSpaceIds } from "../utils/project-lens-spaces.js";
 import { storage } from "@synap/storage";
 import {
   db,
@@ -31,12 +32,12 @@ import {
   isNull,
   documents,
   documentReadColumns,
+  documentVersionPreReleaseColumns,
   documentVersions,
   documentSessions,
   normalizeDocumentType,
   readDocumentVersionContent,
   claimDocumentRevision,
-  EntityBodyService,
   eventRepository,
   createDocumentWithContent,
   createHtmlPage,
@@ -79,9 +80,16 @@ import {
   DOCUMENT_READ_FORMATS,
   CONTENT_OMITTED_BINARY,
   readableMarkdown,
-  readOmitsStoredBody,
   readsAsMarkdown,
 } from "../services/document-patch/read-document.js";
+import {
+  readCurrentDocumentBody,
+  readDocumentAt,
+} from "../services/document-patch/read-document-at.js";
+import {
+  DOCUMENT_AT_MAX_LENGTH,
+  servedRevision,
+} from "../services/document-patch/document-at.js";
 import { emitSideEffects, getBoss } from "@synap/events";
 import {
   podDocumentScopeFloor,
@@ -259,6 +267,11 @@ export const documentsAdminListPagesInput = z.object({
   attached: z.boolean().optional(),
   /** One space; `null` = pod-wide documents (no space). Omitted = all. */
   workspaceId: z.string().uuid().nullable().optional(),
+  /**
+   * One project: the pages of its spaces, read as Data and Engine read a
+   * project (`projectLensSpaceIds`). Ignored when `workspaceId` is given.
+   */
+  projectId: z.string().uuid().optional(),
 });
 
 export type DocumentsAdminListPagesInput = z.input<
@@ -285,7 +298,10 @@ const isAttachedDocument = () =>
   );
 
 /** One page of the pod's pages, its total, and each row's attachment count. */
-async function listAdminPages(input: DocumentsAdminListPagesOutput) {
+async function listAdminPages(
+  input: DocumentsAdminListPagesOutput,
+  caller: { userId: string; agentUserId?: string | null }
+) {
   const isHtml = eq(documents.type, "html");
   const isAttached = isAttachedDocument();
   // A page is an HTML artifact OR an attached document; the filters narrow.
@@ -299,6 +315,14 @@ async function listAdminPages(input: DocumentsAdminListPagesOutput) {
   if (input.workspaceId === null) where.push(isNull(documents.workspaceId));
   else if (input.workspaceId)
     where.push(eq(documents.workspaceId, input.workspaceId));
+  else if (input.projectId) {
+    const spaces = await projectLensSpaceIds(caller, input.projectId);
+    where.push(
+      spaces.length === 0
+        ? drizzleSql`false`
+        : inArray(documents.workspaceId, spaces)
+    );
+  }
   const filter = and(...where);
 
   const [rows, [totalRow]] = await Promise.all([
@@ -550,23 +574,10 @@ export const documentsRouter = router({
       //   - stored bytes that are not text (a video, an audio, an image) →
       //     never downloaded (`readOmitsStoredBody`): `content` is "" and
       //     `contentOmitted` says so, with the file door that signs them.
-      const omitted = readOmitsStoredBody(document);
-      const body = omitted
-        ? null
-        : await new EntityBodyService(db, eventRepository).getBytes(
-            input.documentId
-          );
-      let content = "";
-      if (body?.kind === "bytes") {
-        content =
-          document.type === "pdf" || document.type === "docx"
-            ? body.buffer.toString("base64")
-            : body.buffer.toString("utf-8");
-      } else if (body?.kind === "external") {
-        content = body.url;
-      } else if (body?.kind === "inline") {
-        content = body.content;
-      }
+      // One reader with the `at` read (`readCurrentDocumentBody`).
+      const current = await readCurrentDocumentBody(document);
+      const omitted = current.omitted;
+      let content = current.content;
 
       // Edit rights by the document's own floor — the SAME gate every write
       // uses — so the surface never offers an edit the pod would refuse.
@@ -609,9 +620,12 @@ export const documentsRouter = router({
       // loads it (`scopedDb` leaves it out; scoped-db-documents.test.ts).
       // Spread: the output type stays the row's plain shape in the generated
       // API types (the named `DocumentRow` alias would drag the whole drizzle
-      // table type into them).
+      // table type into them). The release pointer (0533) stays out of this
+      // answer: dependents `satisfies` it (synap-app's sample world); releases
+      // are read through `getAt`.
+      const { releasedVersionId: _releasedVersionId, ...readable } = document;
       return {
-        document: { ...document },
+        document: readable,
         content,
         canEdit,
         editReason,
@@ -622,6 +636,75 @@ export const documentsRouter = router({
               contentOmitted: CONTENT_OMITTED_BINARY,
               // The person door that signs the stored bytes (file-upload.ts).
               fileUrlPath: `/api/files/documents/${document.id}/url`,
+            }
+          : {}),
+      };
+    }),
+
+  /**
+   * Read a document AT a state (versions plan b24e4f1a, Track 2 slice 2):
+   * `latest` (default), `released`, a release number, a version id or a
+   * release label (`read-document-at.ts` holds the grammar). `documents.get`
+   * stays the editor's read; this one is the version read, so its answer can
+   * carry the release fields `get` keeps out of its typed answer.
+   *
+   * Only a `latest` read carries `revision` (the edit token); any other read
+   * leaves it out (`servedRevision`) and says `at.isLatest: false`, so nothing
+   * edits from a past state. `at` says which ref resolved and which version
+   * row was served. A miss is NOT_FOUND with `reasonCode` (NO_RELEASE,
+   * RELEASE_NOT_FOUND, VERSION_NOT_FOUND).
+   */
+  getAt: protectedProcedure
+    .input(
+      z.object({
+        documentId: z.string(),
+        at: z.string().trim().max(DOCUMENT_AT_MAX_LENGTH).default("latest"),
+        format: z.enum(DOCUMENT_READ_FORMATS).default("raw"),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const read = await readDocumentAt(
+        requireUserId(ctx.userId),
+        input.documentId,
+        input.at
+      );
+      const { document } = read;
+      let content = read.content;
+      if (input.format === "readable") {
+        // The same rule as `get`: only a markdown body has a readable form.
+        if (!readsAsMarkdown(document, content)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `A ${document.type} document has no readable markdown form.`,
+          });
+        }
+        content = readableMarkdown(content);
+      }
+      return {
+        // The document's identity, never its edit token (`revision` below).
+        document: {
+          id: document.id,
+          title: document.title,
+          type: document.type,
+          mimeType: document.mimeType,
+          language: document.language,
+          workspaceId: document.workspaceId,
+          currentVersion: document.currentVersion,
+          releasedVersionId: document.releasedVersionId,
+          createdAt: document.createdAt,
+          updatedAt: document.updatedAt,
+        },
+        content,
+        format: input.format,
+        ...servedRevision(read.at, document.contentRevision),
+        at: read.at,
+        ...(read.omitted
+          ? {
+              contentOmitted: CONTENT_OMITTED_BINARY,
+              // The file door signs the CURRENT bytes: it serves no past version.
+              fileUrlPath: read.at.isLatest
+                ? `/api/files/documents/${document.id}/url`
+                : null,
             }
           : {}),
       };
@@ -953,6 +1036,7 @@ export const documentsRouter = router({
     .query(async ({ input, ctx }) => {
       const version = await db.query.documentVersions.findFirst({
         where: eq(documentVersions.id, input.versionId),
+        columns: documentVersionPreReleaseColumns,
       });
 
       if (!version) {
@@ -1093,7 +1177,10 @@ export const documentsRouter = router({
       const { items, pagination } = buildPaginatedResponse(docs, input);
 
       return {
-        documents: items,
+        // The release pointer (0533) stays out, as in `get`.
+        documents: items.map(
+          ({ releasedVersionId: _releasedVersionId, ...doc }) => doc
+        ),
         total: items.length,
         pagination,
       };
@@ -1237,7 +1324,7 @@ export const documentsRouter = router({
   /** Pod admin › Display › Pages: HTML pages and attached documents. */
   adminListPages: podAdminProcedure
     .input(documentsAdminListPagesInput)
-    .query(({ input }) => listAdminPages(input)),
+    .query(({ ctx, input }) => listAdminPages(input, ctx)),
 
   /**
    * Pod-admin document listing across all workspaces.

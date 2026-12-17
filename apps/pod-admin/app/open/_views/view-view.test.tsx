@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
 let answer: unknown = null;
+/** Whether each `proposals.list` read was enabled (a non-board view reads none). */
+const proposalReads: boolean[] = [];
 /** What `flow.of` answers: the flow, a failure, or still loading. */
 let flowRead: { data?: unknown; error?: unknown; isLoading?: boolean } = {};
 /** The pod's renderer bundle: none installed unless a test installs it. */
@@ -55,6 +57,15 @@ vi.mock("../../../lib/trpc", () => ({
         }),
       },
     },
+    // The board's waiting changes (`useProposedChanges`): none here.
+    proposals: {
+      list: {
+        useQuery: (_input: unknown, opts?: { enabled?: boolean }) => {
+          proposalReads.push(opts?.enabled !== false);
+          return { data: { items: [] }, isError: false, refetch: () => {} };
+        },
+      },
+    },
     flow: {
       of: {
         useQuery: () => ({
@@ -77,6 +88,8 @@ import { ConsoleRoleProvider } from "../../(admin)/components/side-nav-role";
 import { describeView, viewKind, widgetCount } from "./view-summary";
 import { pipelineSnapshot, type FlowLike } from "./view-pipeline-model";
 import { openT } from "../copy";
+import { writePick } from "../../_lib/object/content/renderer-pick";
+import { BASIC_PICK } from "../../_lib/object/content/renderer-switch-model";
 
 const ID_A = "11111111-1111-4111-8111-111111111111";
 const ID_B = "22222222-2222-4222-8222-222222222222";
@@ -354,6 +367,28 @@ describe("describeView: only what the row carries", () => {
   });
 });
 
+describe("/open/view: the changes waiting on a board", () => {
+  beforeEach(() => {
+    setAmbientCatalogLocale("en");
+    proposalReads.length = 0;
+  });
+
+  it("a whiteboard reads the changes waiting on its board's document", () => {
+    answer = view({ type: "whiteboard", documentId: "d1" });
+    renderToStaticMarkup(<ViewView id="v1" />);
+    expect(proposalReads).toContain(true);
+  });
+
+  it("any other view, or a board with no document, reads none", () => {
+    answer = view({ type: "pipeline", documentId: "d1" });
+    renderToStaticMarkup(<ViewView id="v1" />);
+    answer = view({ type: "whiteboard", documentId: null });
+    renderToStaticMarkup(<ViewView id="v1" />);
+    expect(proposalReads.length).toBeGreaterThan(0);
+    expect(proposalReads).not.toContain(true);
+  });
+});
+
 describe("/open/view: a board the pod's renderer bundle draws", () => {
   const BOARD = "cell:synap-renderers:board";
   const INSTALLED = {
@@ -432,7 +467,9 @@ describe("/open/view: a board the pod's renderer bundle draws", () => {
     expect(out.indexOf("<iframe")).toBeGreaterThan(out.indexOf("</header>"));
   });
 
-  it("a drawing that fails names its step, and offers no door to another app", () => {
+  // Catches: the card that names the view back under a failed draw: the
+  // failure stands alone, with Try again and the basic look.
+  it("a drawing that fails names its step and stands alone: Try again and the basic look", () => {
     answer = view({ type: "board" });
     renderers.cellError = {
       data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500 },
@@ -443,10 +480,12 @@ describe("/open/view: a board the pod's renderer bundle draws", () => {
     const body = out.slice(out.indexOf("</header>"));
     expect(body).toContain("Couldn’t draw this view");
     expect(body).toContain("Couldn’t load this renderer’s code.");
+    expect(body).toContain("Show the basic look");
+    expect(body).not.toContain("This view is not drawn here yet");
     expect(body).not.toContain("Open view in the app");
   });
 
-  it("shared parts that fail to load say so, with no door to another app", () => {
+  it("shared parts that fail to load: the failure alone too", () => {
     answer = view({ type: "board" });
     renderers.modulesError = {
       data: { code: "SERVICE_UNAVAILABLE", httpStatus: 503 },
@@ -455,8 +494,26 @@ describe("/open/view: a board the pod's renderer bundle draws", () => {
     const body = out.slice(out.indexOf("</header>"));
     expect(body).toContain("Couldn’t load the renderer’s shared parts.");
     expect(body).toContain("SERVICE_UNAVAILABLE");
+    expect(body).toContain("Show the basic look");
+    expect(body).not.toContain("This view is not drawn here yet");
     expect(body).not.toContain("Open view in the app");
     expect(body.match(/<iframe\b/gi) ?? []).toHaveLength(0);
+  });
+
+  // Catches: the basic look saying nothing installed draws this layout when
+  // the person chose it over the renderer that does.
+  it("the basic look the person chose says so, never that nothing draws it", () => {
+    answer = view({ type: "board" });
+    writePick("view:v1", { pick: BASIC_PICK });
+    try {
+      const out = renderToStaticMarkup(<ViewView id="v1" />);
+      expect(out.match(/<iframe\b/gi) ?? []).toHaveLength(0);
+      expect(out).toContain("This view is not drawn here yet");
+      expect(out).toContain("You chose the basic look for this view.");
+      expect(out).not.toContain("Nothing installed here draws this layout");
+    } finally {
+      writePick("view:v1", null);
+    }
   });
 
   it("an undrawn layout never opens the reader", () => {

@@ -24,12 +24,24 @@ describe("isRuleSkill / skillObjectKind", () => {
     expect(skillObjectKind({ slug: "rules/work-units" })).toBe("rule");
   });
 
-  it("none of them: a skill (a Tool)", () => {
+  it("none of them: a skill (a Tool) whose kind is not known", () => {
     expect(isRuleSkill({ slug: "playbooks/rules-of-thumb" })).toBe(false);
     expect(isRuleSkill({ metadata: { rule: null }, category: "crm" })).toBe(
       false
     );
     expect(skillObjectKind({ slug: "house-style" })).toBe("skill");
+  });
+
+  it("an instruction is a Skill (Know-how's); code runs, so it stays a Tool (founder, 10–11 Dec 2026)", () => {
+    expect(skillObjectKind({ slug: "house-style", kind: "instruction" })).toBe(
+      "instruction_skill"
+    );
+    for (const kind of ["code", "declarative", "builtin"])
+      expect(skillObjectKind({ slug: "x", kind }), kind).toBe("skill");
+    // A rule stays a rule whatever its kind (wrong rule: kind first).
+    expect(
+      skillObjectKind({ slug: "rules/work-units", kind: "instruction" })
+    ).toBe("rule");
   });
 });
 

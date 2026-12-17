@@ -83,7 +83,7 @@ import {
   type StatusMoveActor,
 } from "@synap/database";
 import type { TransitionCause } from "@synap-core/types/lifecycle";
-import { dispatchOwed, emitSideEffects, oweEvent } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import {
   resolveStageGate,
@@ -380,8 +380,8 @@ export async function advanceSessionStage(
     userId,
   };
   // The move's `stage_changed` event is OWED in the transaction that writes
-  // the stage (durable-events plan E2, shadow): it commits iff the move
-  // does, and the sweeper delivers it if the dispatch below is lost.
+  // the stage (durable-events plan E2, FULL delivery): it commits iff the
+  // move does, and the sweeper delivers it if the dispatch below is lost.
   const owed = await db.transaction(async (tx) => {
     if (input.stageWrite === "door") {
       const written = await tx
@@ -425,7 +425,12 @@ export async function advanceSessionStage(
       sessionId: session.id,
       agentUserId: input.agentUserId ?? null,
       data: stageChangedData,
-      delivery: "shadow",
+      // The chain this move came with (a reaction's, `bySystem`): a rule
+      // that hears this fact counts one link deeper, so a fact rule that
+      // re-advances on its own fact stops at the depth cap. A person's or an
+      // agent's own advance starts a chain (none).
+      cause: input.bySystem?.cause ?? null,
+      delivery: "full",
     });
   });
   if (owed === null && input.expectedStage !== undefined) {
@@ -447,29 +452,10 @@ export async function advanceSessionStage(
     !!input.agentUserId
   );
 
-  // Fire-and-forget, as all four doors already did — a fan-out failure must not
-  // fail the advance that already landed. The `.catch` is this door's only
-  // behavioural addition over the copies it replaces: three of them left the
-  // rejection unhandled, one logged it.
-  void emitSideEffects({
-    subjectType: "focus_session",
-    action: "stage_changed",
-    subjectId: session.id,
-    userId,
-    workspaceId: session.workspaceId,
-    data: stageChangedData,
-    // The owed fact's id: the matcher fires a rule once per move, whichever
-    // of this emit and the owed delivery arrives first.
-    ...(owed ? { eventId: owed.id, durable: true } : {}),
-  }).catch((err) => {
-    logger.warn(
-      { err, sessionId: session.id, toStage },
-      "stage_changed emit failed (non-fatal)"
-    );
-  });
-  // Shadow (plan E2): the owed delivery reaches the automation matcher only.
-  // Fire-and-forget like the emit above; it never throws, and the sweeper
-  // retries what it misses.
+  // The owed fact's delivery (its `events` row, then every reactor once).
+  // Not awaited, as the fan-out never was: a slow reactor must not hold the
+  // advance that already landed. It never throws, and the sweeper delivers
+  // what it misses.
   if (owed) void dispatchOwed(owed);
 
   const gate = await applyStageGateOnAdvance({

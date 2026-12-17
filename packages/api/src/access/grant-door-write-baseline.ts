@@ -107,7 +107,6 @@ export const UNCLASSIFIED_WRITE_ROUTES: readonly string[] = [
   "POST /proactive/post",
   "POST /profiles",
   "POST /profiles/grant-access",
-  "POST /projects/:id/purge",
   "POST /projects/:id/to-suite-template",
   "POST /projects/:projectId/file",
   "POST /public/forms/:token",
@@ -141,7 +140,6 @@ export const UNCLASSIFIED_WRITE_ROUTES: readonly string[] = [
   "POST /webhooks",
   "POST /workers",
   "POST /workspaces/:workspaceId/archive",
-  "POST /workspaces/:workspaceId/purge",
   "POST /workspaces/:workspaceId/restore",
   "POST /workspaces/:workspaceId/retire-into",
   "POST /workspaces/:workspaceId/to-template",
@@ -153,4 +151,4 @@ export const UNCLASSIFIED_WRITE_ROUTES: readonly string[] = [
 ];
 
 /** Lower it when the list shrinks; never raise it. */
-export const UNCLASSIFIED_WRITE_ROUTES_CAP = 127;
+export const UNCLASSIFIED_WRITE_ROUTES_CAP = 125;

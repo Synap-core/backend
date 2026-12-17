@@ -11,12 +11,13 @@
  * `_lib/health-band.tsx`, and "Pod at a glance") and the Safety page
  * (`safety/page.tsx`: the security nudge).
  *
- * A member (D8) keeps the member Home, unchanged: the morning brief, the
- * Requests card, the health checks floored on them (`diagnose` and `signals`
- * are user-floored; rows whose page a member cannot open are dropped) and
- * their three cards (`_lib/member-cards.tsx`, plan W4). Status and Safety are not
- * theirs to open, so nothing of theirs moved there. An admin sees it through
- * "Preview member menu".
+ * A member (D8), and a pod owner who keeps operations off (founder, 15 Dec
+ * 2026, managed pods U4), gets the member Home: their own account's security
+ * nudge, the morning brief, the Requests card and their three cards
+ * (`_lib/member-cards.tsx`: Made for you, Done for you, My spaces). No pod
+ * health, no device or key counts: running the pod is the operator's, so
+ * its checks live on Status, never on a member's Home. An admin sees it
+ * through "Preview member menu".
  *
  * The "Getting started" band stays on both: the root gate opens Home when it
  * could not read the start state (`/home?start=unavailable`), and that
@@ -33,7 +34,6 @@ import { SecurityNudge } from "../components/recovery-codes-nudge";
 import { useNeedsYouCount } from "../components/side-nav-badges";
 import { useConsoleRole } from "../components/side-nav-role";
 import { en, fr } from "./_lib/copy";
-import { NeedsYouBand } from "./_lib/health-band";
 import { MemberHomeCards } from "./_lib/member-cards";
 import { MorningBriefCard } from "./_lib/morning-brief";
 import { RequestsCardView, requestsCount } from "./_lib/requests-card";
@@ -61,18 +61,18 @@ export default function HomePage() {
   );
 }
 
-/** A member's Home, as it was before the projects Home. */
+/** A member's Home: what their AIs did and what waits for them, nothing technical. */
 function MemberHome() {
   return (
     <>
+      {/* Their OWN account's security (a way to confirm it's them, recovery
+          codes): theirs to act on, unlike the pod's health. */}
       <SecurityNudge />
 
       <div className="mb-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <MorningBriefCard />
         <RequestsCard />
       </div>
-
-      <NeedsYouBand isAdmin={false} />
 
       <MemberHomeCards />
     </>

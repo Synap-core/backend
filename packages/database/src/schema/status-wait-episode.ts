@@ -20,7 +20,11 @@ export const statusWaitEpisode = pgTable(
   "status_wait_episode",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    /** `entity` | `track` | `focus_session` (`TransitionSubjectType`). */
+    /**
+     * `entity` | `track` | `focus_session`: the `TransitionSubjectType`s
+     * whose waits are recorded here (a proposal, a slot or a link never
+     * waits).
+     */
     subjectType: text("subject_type").notNull(),
     /** The entity, goal or session that waits (never its facet). */
     subjectId: text("subject_id").notNull(),

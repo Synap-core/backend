@@ -6,12 +6,13 @@
  * The external-agent executor failed the run and owed the person one
  * `CHOOSE_AGENT_SLOT_LABEL` slot; answering it writes `agentUserId` into the
  * session's params (the answer door, `answer-slot.ts`), which the executor
- * reads as the run param. This reactor listens for that answer's side effect
- * (`focus_session` / `slot_answered`) and dispatches again.
+ * reads as the run param. The answer router (R5c, `builtin:answer-reaches-
+ * its-question`) brings that answer here ({@link chooseAgentQuestion}) and
+ * the run is dispatched again.
  *
  * IDEMPOTENT: the run is taken back `failed → queued` (WHERE status =
  * 'failed' AND external_agent IS NULL) before the executor runs — a second
- * delivery of the event, or a second answer, finds nothing to take. It is
+ * delivery of the fact, or a second answer, finds nothing to take. It is
  * `running` once the chosen agent's provider starts the task.
  */
 
@@ -28,7 +29,6 @@ import {
   runHolder,
   setRunStatus,
 } from "@synap/database";
-import { registerReactor, type Reactor } from "@synap/events";
 import type { ExecutorRef, PlaybookStage, RunResult } from "@synap/playbooks";
 import type { Playbook, PlaybookRun } from "@synap/database/schema";
 import { PARAM_SLOT_KIND } from "@synap-core/types/focus-sessions";
@@ -48,6 +48,7 @@ import { CHOOSE_AGENT_SLOT_LABEL } from "../playbooks/executors/external-agent-e
 import { normalizeExpectedLabel } from "../focus-sessions/expected-label.js";
 import { updateExpectedOutputsLocked } from "../focus-sessions/delegate-output.js";
 import { asRecord } from "./binding-call.js";
+import type { QuestionKind } from "../reactions/answer-router.js";
 
 const logger = createLogger({ module: "agent-dispatch/redispatch" });
 
@@ -249,39 +250,24 @@ export async function redispatchAfterAgentBound(
   return out;
 }
 
-export const agentChoiceRedispatchReactor: Reactor = {
-  id: "agent-choice-redispatch",
-  match: (payload) =>
-    payload.subjectType === "focus_session" &&
-    payload.action === "slot_answered" &&
-    payload.data?.kind === PARAM_SLOT_KIND &&
-    // A refusal names no agent: re-dispatching would fail and ask again.
-    !isDeclinedValue(payload.data?.value) &&
-    normalizeExpectedLabel(
-      payload.data?.expectedLabel as string | undefined
-    ) === normalizeExpectedLabel(CHOOSE_AGENT_SLOT_LABEL),
-  async handler(payload) {
-    try {
-      const out = await redispatchAfterAgentChoice(payload.subjectId);
-      logger.info(
-        { sessionId: payload.subjectId, ...out },
-        "agent chosen — run re-dispatch"
-      );
-    } catch (err) {
-      logger.error(
-        { err, sessionId: payload.subjectId },
-        "agent chosen — re-dispatching the run FAILED"
-      );
-    }
+/**
+ * The question kind "Choose an agent" (R5c, the answer router's registry,
+ * `reactions/answer-router.ts`): a param slot of that label, answered with an
+ * agent. A refusal names no agent: re-dispatching would fail and ask again.
+ */
+export const chooseAgentQuestion: QuestionKind = {
+  key: "choose_agent",
+  recognizes: (answered) =>
+    answered.kind === PARAM_SLOT_KIND &&
+    !isDeclinedValue(answered.value) &&
+    normalizeExpectedLabel(answered.expectedLabel) ===
+      normalizeExpectedLabel(CHOOSE_AGENT_SLOT_LABEL),
+  async answer(answered) {
+    const out = await redispatchAfterAgentChoice(answered.sessionId);
+    logger.info(
+      { sessionId: answered.sessionId, ...out },
+      "agent chosen — run re-dispatch"
+    );
+    return out.status === "redispatched";
   },
 };
-
-let registered = false;
-
-/** Register the reactor. Called once at API boot (`apps/api/src/index.ts`). */
-export function registerAgentChoiceRedispatchReactor(): void {
-  if (registered) return;
-  registered = true;
-  registerReactor(agentChoiceRedispatchReactor);
-  logger.info("Registered agent-choice re-dispatch reactor");
-}

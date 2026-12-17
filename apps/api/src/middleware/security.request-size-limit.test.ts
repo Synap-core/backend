@@ -164,3 +164,36 @@ describe("requestSizeLimit — the store-unit budget is its exact route only", (
     }
   });
 });
+
+describe("requestSizeLimit — the source-file budget is its exact route only", () => {
+  // `POST /entities/:entityId/source-file` (32MB) at both Hub mounts. It used
+  // to also match any path ENDING in `/source-file`. Negative control: restore
+  // the suffix match — the proxy case goes RED.
+  beforeAll(async () => {
+    process.env.DATABASE_URL ??=
+      "postgresql://synap:test@localhost:5432/synap_test";
+    ({ requestSizeLimit } = await import("./security.js"));
+  }, 120_000);
+
+  it("a 20MB source file reaches the route at both Hub mounts, trailing slash too", async () => {
+    for (const path of [
+      "/api/hub/entities/e1/source-file",
+      "/api/hub-protocol/entities/e1/source-file",
+      "/api/hub/entities/e1/source-file/",
+    ]) {
+      const res = await post(makeApp(), path, 20 * MB);
+      expect(res.status, path).toBe(200);
+    }
+  });
+
+  it("a path that only ENDS with the route (an auth proxy) stays at 10MB", async () => {
+    for (const path of [
+      "/.ory/kratos/public/source-file",
+      "/self-service/entities/e1/source-file",
+      "/api/hub/entities/e1/source-file/extra",
+    ]) {
+      const res = await post(makeApp(), path, 20 * MB);
+      expect(res.status, path).toBe(413);
+    }
+  });
+});

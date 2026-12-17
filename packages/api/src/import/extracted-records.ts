@@ -1,0 +1,894 @@
+/**
+ * What the AI drew out of an imported note, checked before it becomes a
+ * record (dogfood audit 9b1fb0bb, 15 Dec 2026, on the founder's vault).
+ *
+ * The structuring model is asked for typed records; this is the contract
+ * those records must meet, applied after the AI step, whatever the prompt:
+ *
+ *   1. KIND. A `person` is named like a person ("Paul Ricœur", "Montesquieu"),
+ *      a `company` like an organisation ("WineSafe", "Smart Chain"). A concept
+ *      typed as one ("Responsible of the chemical properties of elements",
+ *      "Incubateur de startup") is retyped `note`. A record that is only a
+ *      link (a URL and no text of its own) is ONE kind, `bookmark`, whatever
+ *      the model called it (website, item, article), and one record per URL.
+ *   2. OWN CONTENT. A body that copies a section of its source note, word for
+ *      word or mostly (half its four-word runs are the note's), is not the
+ *      record's: the source note already holds it (and links
+ *      to the record), so the copy is dropped. A record keeps its place only
+ *      with something of its own: a body or description that is not a copy,
+ *      a field that is not bookkeeping, or a title that IS the content (a
+ *      task, a question, an idea), or a name (a person, an organisation, a
+ *      link). Otherwise it is not made: its links go to its source note.
+ *      Measured on S3 (239 files): 82 extracted notes copied a section; 21
+ *      had nothing at all.
+ *   3. PROVENANCE. An imported record never says `provenance: manual` (the
+ *      model's guess): when the model fills `provenance`, it is `import`.
+ *   4. KIND EVIDENCE (finding 6dfcf36d, round 14 on S3: 5 of 10 "companies"
+ *      were products or a group, 19 records typed as a launch sequence were
+ *      essays and ideas). Read from the pod's own kinds (`KindShape`), never
+ *      from a list of names:
+ *      - an organisation needs evidence of one: a legal form in its name, its
+ *        own text calling it a company, startup, school, NGO... (one: "a group
+ *        of companies" is not one), a line of the note naming it among
+ *        organisations, a homepage of its own, or a person working there.
+ *        Without it, a product or tool becomes the pod's product kind when it
+ *        has one, anything else a note (made only with something of its own);
+ *      - a kind MADE of lists (two or more of its list fields named in its
+ *        description: "a sequence with stages, gates, tasks and criteria")
+ *        needs one of those lists filled; otherwise it is a note.
+ *      A retyped record keeps only the fields its new kind declares.
+ *   5. NOISE (finding 122ebfc3, round 14: up to 68 records from one note).
+ *      A record whose body was taken out as a copy, with no field of its own
+ *      and no link to another record of the note, is not made, even when its
+ *      kind makes a title enough (a heading turned into a question). And one
+ *      note gives at most one record per WORDS_PER_DRAWN_RECORD words
+ *      (`drawnRecordCap`), keeping those with the most of their own.
+ *
+ * Pure. No I/O.
+ */
+
+/** A record as the model returned it, after its title was settled. */
+export interface ExtractedRecordInput {
+  slug: string;
+  title: string;
+  content?: string;
+  description?: string;
+  properties?: Record<string, unknown>;
+}
+
+export type ExtractedRecordDropReason =
+  | "section-copy"
+  | "no-own-content"
+  /** Past its note's cap (`drawnRecordCap`): others of the note had more of their own. */
+  | "over-note-cap";
+
+/** A field of a kind, as the pod declares it. */
+export interface KindField {
+  slug: string;
+  displayName?: string;
+  /** The property's value type: string, number, boolean, date, entity_id, array, object... */
+  valueType?: string;
+  required?: boolean;
+}
+
+/** A kind the pod can create, as it declares itself (`buildKindShapes`). */
+export interface KindShape {
+  slug: string;
+  displayName?: string;
+  description?: string;
+  fields: ReadonlyArray<KindField>;
+}
+
+/** What the import knows around one record, beyond the record itself. */
+export interface ExtractedRecordContext {
+  /** The pod's kinds by slug: what a kind declares (rule 4). Absent: rule 4 reads names only. */
+  kinds?: ReadonlyMap<string, KindShape>;
+  /**
+   * The model linked it to another record of the same note. `false` (known
+   * unlinked) lets rule 5 drop a stripped copy; absent, it is not applied.
+   */
+  linkedToRecord?: boolean;
+  /** A person of the same note is linked to it by a typed link (works at, founded...). */
+  linkedToPerson?: boolean;
+}
+
+export interface ExtractedRecordVerdict {
+  /** false: no record; its links go to the note it was drawn from. */
+  keep: boolean;
+  /** The kind to make it (may differ from the model's). */
+  slug: string;
+  /** The model's kind, when it was corrected. */
+  retypedFrom?: string;
+  /** Its body, without a copied section. */
+  content?: string;
+  /** Its description, without a copied section. */
+  description?: string;
+  properties: Record<string, unknown>;
+  /** A URL-only record: the key that makes one record per link. */
+  urlKey?: string;
+  /** Why it is not made. */
+  dropReason?: ExtractedRecordDropReason;
+  /** Its body or description copied a section of the source (dropped). */
+  copiedSection: boolean;
+}
+
+/** Kinds whose name alone is worth a record (a node others link to). */
+const NAMED_KINDS = new Set([
+  "person",
+  "company",
+  "organization",
+  "organisation",
+  "bookmark",
+  "place",
+  "book",
+]);
+
+/** Kinds whose title is their content (a sentence, not a label). */
+const TITLE_IS_CONTENT = new Set([
+  "task",
+  "question",
+  "idea",
+  "thought",
+  "decision",
+  "event",
+]);
+
+/** Kinds a link-only record may be typed as; all become `bookmark`. */
+const URL_KINDS = new Set([
+  "bookmark",
+  "website",
+  "item",
+  "article",
+  "link",
+  "resource",
+  "video",
+]);
+
+const ORGANISATION_KINDS = new Set(["company", "organization", "organisation"]);
+
+/** Bookkeeping fields: a record holding only these has nothing of its own. */
+const BOOKKEEPING_KEYS = new Set([
+  "title",
+  "provenance",
+  "tags",
+  "folder",
+  "source",
+  "status",
+  "content",
+  "description",
+]);
+const isBookkeepingKey = (k: string): boolean =>
+  BOOKKEEPING_KEYS.has(k) || /status$/i.test(k) || /confidence$/i.test(k);
+
+/** Name particles written in lower case inside a proper name. */
+const PARTICLES = new Set([
+  "de",
+  "du",
+  "des",
+  "la",
+  "le",
+  "les",
+  "van",
+  "von",
+  "der",
+  "den",
+  "da",
+  "di",
+  "dos",
+  "das",
+  "del",
+  "della",
+  "bin",
+  "ibn",
+  "al",
+  "el",
+  "y",
+  "e",
+  "ter",
+  "ten",
+  "of",
+  "the",
+  "and",
+  "et",
+  "for",
+  "&",
+]);
+
+/** A token's own word: an elided particle (d', l', d’) does not count. */
+const stripElision = (token: string): string =>
+  token.replace(/^(?:d|l|D|L)['’]/, "");
+
+const startsUpper = (token: string): boolean => /^\p{Lu}/u.test(token);
+
+/**
+ * Named like a person: one to five words, letters only (accents, hyphens,
+ * apostrophes, initials), every word but a particle capitalised. Pure.
+ */
+export function isPersonalName(title: string): boolean {
+  const t = title.normalize("NFC").trim();
+  if (!t || t.length > 60) return false;
+  if (!/^[\p{L}\p{M}'’.\- ]+$/u.test(t)) return false;
+  const tokens = t.split(/\s+/);
+  if (tokens.length > 5) return false;
+  let named = 0;
+  for (const raw of tokens) {
+    if (PARTICLES.has(raw.toLowerCase()) && raw === raw.toLowerCase()) continue;
+    const token = stripElision(raw);
+    if (!token || !startsUpper(token)) return false;
+    named++;
+  }
+  return named > 0;
+}
+
+/**
+ * Named like an organisation: one to six words, every word but a particle
+ * capitalised, a number, or carrying a capital ("eBay", "iRobot"). Pure.
+ */
+export function isOrganisationName(title: string): boolean {
+  const t = title.normalize("NFC").trim();
+  if (!t || t.length > 80) return false;
+  const tokens = t.split(/\s+/);
+  if (tokens.length > 6) return false;
+  let named = 0;
+  for (const raw of tokens) {
+    if (PARTICLES.has(raw.toLowerCase()) && raw === raw.toLowerCase()) continue;
+    const token = stripElision(raw).replace(/^[("'“«]+/, "");
+    if (!token) return false;
+    if (startsUpper(token) || /^\d/.test(token) || /\p{Lu}/u.test(token)) {
+      named++;
+      continue;
+    }
+    return false;
+  }
+  return named > 0;
+}
+
+/**
+ * One key per link: YouTube's long and short forms are one video; case of
+ * the host, a trailing slash, a fragment and a timestamp do not make another
+ * link. Undefined when `value` is not an http(s) URL. Pure.
+ */
+export function urlRecordKey(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+  const host = url.hostname.toLowerCase().replace(/^www\.|^m\./, "");
+  if (host === "youtu.be") {
+    const id = url.pathname.slice(1).split("/")[0];
+    if (id) return `youtube:${id}`;
+  }
+  if (host === "youtube.com" && url.searchParams.get("v")) {
+    return `youtube:${url.searchParams.get("v")}`;
+  }
+  url.hash = "";
+  url.searchParams.delete("t");
+  const path = url.pathname.replace(/\/+$/, "");
+  const query = url.searchParams.toString();
+  return `${host}${path}${query ? `?${query}` : ""}`;
+}
+
+/** A line as compared for copying: no list/heading marker, spaces collapsed. */
+const normLine = (line: string): string =>
+  line
+    .normalize("NFC")
+    .replace(/^\s*(?:[#>*+-]+|\d+[.)])\s*/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** The source note as compared for copying (built once per note). */
+export interface SourceText {
+  flat: string;
+  lines: Set<string>;
+  /** Its runs of NEAR_COPY_RUN words (`wordRuns`). */
+  runs: Set<string>;
+}
+
+/**
+ * Words as compared for a near-copy: letters and digits only, lower case.
+ * Markdown (`**bold**`, `[[links]]`, list markers), punctuation and line
+ * breaks the model drops or adds when it re-pastes a passage do not count.
+ */
+const wordsOf = (text: string): string[] =>
+  text
+    .normalize("NFC")
+    .toLowerCase()
+    .match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** Words per run: a run found in the note is a phrase taken from it. */
+export const NEAR_COPY_RUN = 4;
+/** A text with fewer runs than this is too short to judge as a near-copy. */
+export const NEAR_COPY_MIN_RUNS = 8;
+/** From this share of runs found in the note, the text is mostly a copy. */
+export const NEAR_COPY_SHARE = 0.5;
+
+function wordRuns(words: string[]): string[] {
+  const runs: string[] = [];
+  for (let i = 0; i + NEAR_COPY_RUN <= words.length; i++)
+    runs.push(words.slice(i, i + NEAR_COPY_RUN).join(" "));
+  return runs;
+}
+
+export function sourceText(body: string): SourceText {
+  const lines = body.split("\n").map(normLine).filter(Boolean);
+  return {
+    flat: lines.join(" "),
+    lines: new Set(lines),
+    runs: new Set(wordRuns(wordsOf(body))),
+  };
+}
+
+/**
+ * The share of `text`'s runs of four words that are also in the source note,
+ * or undefined when it has fewer than NEAR_COPY_MIN_RUNS runs (about eleven
+ * words). A text in its own words shares few runs; a passage pasted with a
+ * word changed, its emphasis dropped or its lines joined shares most. Pure.
+ */
+export function copiedShare(
+  text: string | undefined,
+  source: SourceText
+): number | undefined {
+  if (!text) return undefined;
+  const runs = wordRuns(wordsOf(text));
+  if (runs.length < NEAR_COPY_MIN_RUNS) return undefined;
+  return runs.filter((r) => source.runs.has(r)).length / runs.length;
+}
+
+/**
+ * Does `text` copy a section of the source note? Its whole text found in the
+ * note (40 characters or more); most of its lines (80%, two or more lines of
+ * 15+ characters) found as lines of the note; or MOSTLY a copy: half or more
+ * of its runs of four words found in the note (`copiedShare`), whatever its
+ * markdown, punctuation or line breaks (finding 122ebfc3: two thirds of the
+ * bodies drawn out of the founder's vault were re-pasted passages the exact
+ * match missed). Pure.
+ */
+export function copiesSource(
+  text: string | undefined,
+  source: SourceText
+): boolean {
+  if (!text) return false;
+  const lines = text.split("\n").map(normLine).filter(Boolean);
+  const flat = lines.join(" ");
+  if (flat.length >= 40 && source.flat.includes(flat)) return true;
+  const share = copiedShare(text, source);
+  if (share !== undefined && share >= NEAR_COPY_SHARE) return true;
+  const long = lines.filter((l) => l.length >= 15);
+  if (long.length < 2) return false;
+  const found = long.filter(
+    (l) => source.lines.has(l) || source.flat.includes(l)
+  ).length;
+  return found / long.length >= 0.8;
+}
+
+const hasText = (v: unknown): v is string =>
+  typeof v === "string" && v.trim().length > 0;
+
+const isEmptyValue = (v: unknown): boolean =>
+  v === undefined ||
+  v === null ||
+  (typeof v === "string" && v.trim() === "") ||
+  (Array.isArray(v) && v.length === 0) ||
+  (typeof v === "object" &&
+    !Array.isArray(v) &&
+    Object.keys(v as object).length === 0);
+
+/** Lower case, accents off: "Société" and "societe" are one word. */
+const fold = (text: string): string =>
+  text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+/** Folded words; "start-up" is one word. */
+const foldedWords = (text: string): string[] =>
+  fold(text)
+    .replace(/start-up/g, "startup")
+    .match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** A word, or its plural (one trailing s or x). */
+const singular = (word: string): string => word.replace(/[sx]$/, "");
+
+/**
+ * Nouns that say a thing IS an organisation (English and French, accents
+ * folded). Singular in the record's own text: "a group of companies" is not
+ * a company.
+ */
+const ORGANISATION_NOUNS = new Set([
+  "company",
+  "corporation",
+  "firm",
+  "startup",
+  "agency",
+  "incubator",
+  "accelerator",
+  "enterprise",
+  "nonprofit",
+  "ngo",
+  "charity",
+  "foundation",
+  "association",
+  "organisation",
+  "organization",
+  "institute",
+  "institution",
+  "university",
+  "school",
+  "college",
+  "laboratory",
+  "cooperative",
+  "publisher",
+  "employer",
+  "partner",
+  "subsidiary",
+  "entreprise",
+  "societe",
+  "agence",
+  "cabinet",
+  "incubateur",
+  "accelerateur",
+  "fondation",
+  "ong",
+  "organisme",
+  "institut",
+  "universite",
+  "ecole",
+  "laboratoire",
+  "employeur",
+  "partenaire",
+  "filiale",
+  "mutuelle",
+]);
+
+/** Legal forms in a name ("Acme SAS", "Globex Inc."). */
+const LEGAL_FORM_IN_NAME =
+  /(?:^|[\s,(])(?:Inc\.?|Ltd\.?|LLC|LLP|PLC|GmbH|AG|SA|S\.A\.|SAS|SASU|SARL|EURL|SCOP|BV|NV|SpA|Corp\.?)(?=$|[\s,).])/;
+/** Legal forms read in running text: the two-letter ones are other words there. */
+const LEGAL_FORM_IN_TEXT =
+  /(?:^|[\s,(])(?:Inc\.|Ltd\.?|LLC|LLP|PLC|GmbH|SAS|SASU|SARL|EURL|Corp\.)(?=$|[\s,).])/;
+
+/**
+ * Nouns that say a thing is a product, a tool or a model (English and French,
+ * accents folded): where an "organisation" without evidence goes.
+ */
+const PRODUCT_NOUNS = new Set([
+  "product",
+  "produit",
+  "software",
+  "logiciel",
+  "tool",
+  "outil",
+  "app",
+  "application",
+  "platform",
+  "plateforme",
+  "ide",
+  "editor",
+  "framework",
+  "library",
+  "librairie",
+  "sdk",
+  "api",
+  "plugin",
+  "extension",
+  "assistant",
+  "chatbot",
+  "model",
+  "modele",
+  "saas",
+  "protocol",
+  "protocole",
+  "blockchain",
+  "browser",
+  "navigateur",
+  "engine",
+  "cloud",
+  "service",
+]);
+
+/** The head nouns of a kind that holds products or tools. */
+const PRODUCT_KIND_NOUNS = new Set([
+  "product",
+  "produit",
+  "software",
+  "logiciel",
+  "tool",
+  "outil",
+]);
+
+/** Fields every kind may require that a title fills. */
+const TITLE_FIELDS = new Set(["title", "name"]);
+
+/** The lines of the note that name `title` (as whole words), folded. */
+function linesNaming(title: string, source: SourceText): string[] {
+  const t = fold(title.normalize("NFC")).trim();
+  if (t.length < 2) return [];
+  const escaped = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "u");
+  const out: string[] = [];
+  for (const line of source.lines) {
+    const folded = fold(line);
+    if (re.test(folded)) out.push(folded);
+  }
+  return out;
+}
+
+/** A string property that is a homepage: an http(s) URL with no path. */
+const isHomepage = (v: unknown): boolean => {
+  if (typeof v !== "string") return false;
+  try {
+    const url = new URL(v.trim());
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      (url.pathname === "" || url.pathname === "/") &&
+      !url.search
+    );
+  } catch {
+    return false;
+  }
+};
+
+/** The record's own words: title, body, description, its text fields. */
+function ownText(
+  title: string,
+  content: string | undefined,
+  description: string | undefined,
+  properties: Record<string, unknown>
+): string {
+  const parts = [title, content ?? "", description ?? ""];
+  for (const v of Object.values(properties))
+    if (typeof v === "string" && !isHomepage(v)) parts.push(v);
+  return parts.join("\n");
+}
+
+/**
+ * Evidence that a record typed as an organisation is one (rule 4): a legal
+ * form in its name or text, its own text calling it one (singular), a line of
+ * the note naming it beside the word (plural too: "NGOs such as X"), a
+ * homepage of its own, or a person of the note linked to it. Pure.
+ */
+export function hasOrganisationEvidence(
+  title: string,
+  text: string,
+  properties: Record<string, unknown>,
+  source: SourceText,
+  linkedToPerson = false
+): boolean {
+  if (linkedToPerson) return true;
+  if (LEGAL_FORM_IN_NAME.test(title) || LEGAL_FORM_IN_TEXT.test(text))
+    return true;
+  if (foldedWords(text).some((w) => ORGANISATION_NOUNS.has(w))) return true;
+  if (Object.values(properties).some(isHomepage)) return true;
+  return linesNaming(title, source).some((line) =>
+    foldedWords(line).some(
+      (w) => ORGANISATION_NOUNS.has(w) || ORGANISATION_NOUNS.has(singular(w))
+    )
+  );
+}
+
+/** The record's text, or a line of the note naming it, calls it a product or tool. Pure. */
+export function hasProductEvidence(
+  title: string,
+  text: string,
+  source: SourceText
+): boolean {
+  const isProductWord = (w: string) =>
+    PRODUCT_NOUNS.has(w) || PRODUCT_NOUNS.has(singular(w));
+  return (
+    foldedWords(text).some(isProductWord) ||
+    linesNaming(title, source).some((line) =>
+      foldedWords(line).some(isProductWord)
+    )
+  );
+}
+
+/** A kind's head noun: the last word of its slug or of its name. */
+const headNouns = (kind: KindShape): string[] => {
+  const last = (words: string[]) => words[words.length - 1];
+  const nouns = [last(foldedWords(kind.slug))];
+  if (kind.displayName) nouns.push(last(foldedWords(kind.displayName)));
+  return nouns.filter((n): n is string => Boolean(n)).map(singular);
+};
+
+/**
+ * The pod's kind for products and tools, if it has one: its head noun is
+ * product, software or tool, and it requires nothing a title does not fill.
+ * The first by slug when several. Pure.
+ */
+export function productKindOf(
+  kinds: ReadonlyMap<string, KindShape> | undefined,
+  validSlugs: ReadonlySet<string>
+): string | undefined {
+  if (!kinds) return undefined;
+  return [...kinds.values()]
+    .filter(
+      (k) =>
+        validSlugs.has(k.slug) &&
+        !ORGANISATION_KINDS.has(k.slug) &&
+        headNouns(k).some((n) => PRODUCT_KIND_NOUNS.has(n)) &&
+        k.fields.every((f) => !f.required || TITLE_FIELDS.has(f.slug))
+    )
+    .map((k) => k.slug)
+    .sort()[0];
+}
+
+/**
+ * A kind is MADE of lists when its description names this many of its list
+ * fields: "a launch sequence with stages, gates, tasks and criteria" says
+ * what a record of it is. One named list is a detail ("an evening with its
+ * genres"), not what the kind is made of.
+ */
+export const STRUCTURE_MIN_NAMED_LISTS = 2;
+
+/**
+ * The list fields a kind is made of (rule 4): its array or object fields,
+ * not required, whose slug or name is a word of its description, when there
+ * are STRUCTURE_MIN_NAMED_LISTS or more. Empty otherwise. Pure.
+ */
+export function structureFields(kind: KindShape): string[] {
+  const words = new Set(foldedWords(kind.description ?? "").map(singular));
+  if (words.size === 0) return [];
+  const named = kind.fields.filter((f) => {
+    if (f.required) return false;
+    if (f.valueType !== "array" && f.valueType !== "object") return false;
+    const names = [
+      ...foldedWords(f.slug),
+      ...(f.displayName ? foldedWords(f.displayName).slice(-1) : []),
+      fold(f.slug).replace(/[^\p{L}\p{N}]/gu, ""),
+    ];
+    return names.some((n) => words.has(singular(n)));
+  });
+  return named.length >= STRUCTURE_MIN_NAMED_LISTS
+    ? named.map((f) => f.slug)
+    : [];
+}
+
+/**
+ * The fields a record keeps when it is retyped to `kind`: those the kind
+ * declares, and bookkeeping. A `description` the kind does not declare is
+ * handed back as the record's description. Pure.
+ */
+function fieldsForKind(
+  properties: Record<string, unknown>,
+  kind: KindShape
+): { properties: Record<string, unknown>; description?: string } {
+  const declared = new Set(kind.fields.map((f) => f.slug.toLowerCase()));
+  const kept: Record<string, unknown> = {};
+  let description: string | undefined;
+  for (const [k, v] of Object.entries(properties)) {
+    if (declared.has(k.toLowerCase())) kept[k] = v;
+    else if (k === "description") {
+      if (hasText(v)) description = v;
+    } else if (isBookkeepingKey(k)) kept[k] = v;
+  }
+  return { properties: kept, ...(description ? { description } : {}) };
+}
+
+/**
+ * The verdict on one record drawn out of a note: its kind, what of its body
+ * is its own, and whether it is made at all. `validSlugs` is what the pod can
+ * create (a retype only targets a kind it has); `context` adds the pod's kinds
+ * and the record's links in its note (rules 4 and 5). Pure.
+ */
+export function reviewExtractedRecord(
+  record: ExtractedRecordInput,
+  source: SourceText,
+  validSlugs: ReadonlySet<string>,
+  context: ExtractedRecordContext = {}
+): ExtractedRecordVerdict {
+  let slug = record.slug;
+  let retypedFrom: string | undefined;
+  const retype = (to: string) => {
+    if (to === slug || !validSlugs.has(to)) return;
+    retypedFrom = retypedFrom ?? slug;
+    slug = to;
+  };
+
+  // 3. Provenance: the model's guess is never kept.
+  let properties: Record<string, unknown> = { ...(record.properties ?? {}) };
+  if ("provenance" in properties) properties.provenance = "import";
+
+  // 2. What of its body is a copy of the source. A description the model
+  // filed as a field is read like one: a copy is taken out.
+  const contentCopied = copiesSource(record.content, source);
+  const descriptionCopied = copiesSource(record.description, source);
+  const fieldDescriptionCopied =
+    hasText(properties.description) &&
+    copiesSource(properties.description, source);
+  if (fieldDescriptionCopied) delete properties.description;
+  const content =
+    hasText(record.content) && !contentCopied ? record.content : undefined;
+  let description =
+    hasText(record.description) && !descriptionCopied
+      ? record.description
+      : undefined;
+  const copiedSection =
+    contentCopied || descriptionCopied || fieldDescriptionCopied;
+
+  // 1 and 4. Kind.
+  const text = () => ownText(record.title, content, description, properties);
+  if (slug === "person" && !isPersonalName(record.title)) retype("note");
+  else if (ORGANISATION_KINDS.has(slug)) {
+    if (!isOrganisationName(record.title)) retype("note");
+    else if (
+      !hasOrganisationEvidence(
+        record.title,
+        text(),
+        properties,
+        source,
+        context.linkedToPerson
+      )
+    ) {
+      const product = hasProductEvidence(record.title, text(), source)
+        ? productKindOf(context.kinds, validSlugs)
+        : undefined;
+      retype(product ?? "note");
+    }
+  }
+  const declared = context.kinds?.get(slug);
+  if (declared) {
+    const lists = structureFields(declared);
+    if (lists.length > 0 && lists.every((f) => isEmptyValue(properties[f])))
+      retype("note");
+  }
+  // A retyped record keeps what its new kind declares.
+  const target = retypedFrom ? context.kinds?.get(slug) : undefined;
+  if (target) {
+    const fitted = fieldsForKind(properties, target);
+    properties = fitted.properties;
+    description = description ?? fitted.description;
+  }
+  let urlKey: string | undefined;
+  if (URL_KINDS.has(slug)) {
+    const key = urlRecordKey(properties.url) ?? urlRecordKey(properties.link);
+    // Link-only: nothing of its own but the link (a short description is a
+    // caption, not a body).
+    if (key && !content && (description?.length ?? 0) <= 280) {
+      urlKey = key;
+      retype("bookmark");
+    }
+  }
+
+  const ownFields = Object.entries(properties).some(
+    ([k, v]) => !isBookkeepingKey(k) && !isEmptyValue(v)
+  );
+  const ownDescription =
+    Boolean(description) || hasText(properties.description);
+  // 5. A copy taken out leaves a title: with no field and no link to another
+  // record of the note, the heading it was drawn from is all it is.
+  const strippedCopy =
+    copiedSection &&
+    !content &&
+    !ownDescription &&
+    !ownFields &&
+    !urlKey &&
+    context.linkedToRecord === false &&
+    !NAMED_KINDS.has(slug);
+  const own =
+    !strippedCopy &&
+    (Boolean(content) ||
+      ownDescription ||
+      ownFields ||
+      Boolean(urlKey) ||
+      TITLE_IS_CONTENT.has(slug) ||
+      NAMED_KINDS.has(slug));
+
+  const base = {
+    slug,
+    ...(retypedFrom ? { retypedFrom } : {}),
+    ...(content ? { content } : {}),
+    ...(description ? { description } : {}),
+    properties,
+    ...(urlKey ? { urlKey } : {}),
+    copiedSection,
+  };
+  if (!own) {
+    return {
+      ...base,
+      keep: false,
+      dropReason: copiedSection ? "section-copy" : "no-own-content",
+    };
+  }
+  return { ...base, keep: true };
+}
+
+/**
+ * Words of a note per record drawn out of it. The founder's vault (round 14,
+ * S3) drew a median of 2 records from a 212-word note but 68 from one essay
+ * of 12,873 words (one per 190 words), most of them headings: one per 400
+ * words keeps about one record per section of an essay.
+ */
+export const WORDS_PER_DRAWN_RECORD = 400;
+/**
+ * A short note still gives this many: a daily note's people and tasks. On S3
+ * a note under 2,000 words gave a median of 2 records, so the cap bounds the
+ * essays, not the short notes.
+ */
+export const MIN_DRAWN_RECORDS_PER_NOTE = 5;
+
+/** The most records one note gives (rule 5): one per WORDS_PER_DRAWN_RECORD words, at least MIN_DRAWN_RECORDS_PER_NOTE. Pure. */
+export function drawnRecordCap(body: string): number {
+  return Math.max(
+    MIN_DRAWN_RECORDS_PER_NOTE,
+    Math.ceil(wordsOf(body).length / WORDS_PER_DRAWN_RECORD)
+  );
+}
+
+/**
+ * How much of its own a kept record carries, to choose which a note keeps
+ * past its cap: each field of its own, each link to another record of the
+ * note, and its body (2) or description (1). Pure.
+ */
+export function ownContentWeight(
+  verdict: Pick<
+    ExtractedRecordVerdict,
+    "properties" | "content" | "description"
+  >,
+  linksToRecords: number
+): number {
+  const fields = Object.entries(verdict.properties).filter(
+    ([k, v]) => !isBookkeepingKey(k) && !isEmptyValue(v)
+  ).length;
+  return (
+    fields +
+    linksToRecords +
+    (verdict.content ? 2 : verdict.description ? 1 : 0)
+  );
+}
+
+/**
+ * Which of a note's kept records are past its cap: the counted ones (a link
+ * record is the note's own link, never counted) ranked by weight, the
+ * model's order breaking ties; the indices beyond `cap`. Pure.
+ */
+export function recordsOverCap(
+  records: ReadonlyArray<{ weight: number; counted: boolean }>,
+  cap: number
+): Set<number> {
+  const ranked = records
+    .map((r, index) => ({ ...r, index }))
+    .filter((r) => r.counted)
+    .sort((a, b) => b.weight - a.weight || a.index - b.index);
+  return new Set(ranked.slice(cap).map((r) => r.index));
+}
+
+/**
+ * The pod's kinds as rule 4 reads them, from the profiles the import offers
+ * the model (with their effective properties). Pure.
+ */
+export function buildKindShapes(
+  profiles: ReadonlyArray<{
+    slug: string;
+    displayName?: string | null;
+    uiHints?: Record<string, unknown> | null;
+    effectiveProperties?: ReadonlyArray<{
+      slug: string;
+      valueType?: string;
+      required?: boolean;
+      uiHints?: Record<string, unknown> | null;
+    }>;
+  }>
+): Map<string, KindShape> {
+  const text = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+  const out = new Map<string, KindShape>();
+  for (const p of profiles) {
+    const displayName = text(p.displayName);
+    const description = text(p.uiHints?.description);
+    out.set(p.slug, {
+      slug: p.slug,
+      ...(displayName ? { displayName } : {}),
+      ...(description ? { description } : {}),
+      fields: (p.effectiveProperties ?? []).map((f) => {
+        const name = text(f.uiHints?.displayName) ?? text(f.uiHints?.label);
+        return {
+          slug: f.slug,
+          ...(name ? { displayName: name } : {}),
+          ...(f.valueType ? { valueType: f.valueType } : {}),
+          ...(f.required ? { required: true } : {}),
+        };
+      }),
+    });
+  }
+  return out;
+}

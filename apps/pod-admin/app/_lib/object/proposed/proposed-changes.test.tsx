@@ -55,6 +55,8 @@ const { state, presses, calls, ids } = vi.hoisted(() => ({
     approveAnswer: {} as unknown,
     /** What `proposals.offers` answers (the "Start: …" exit). */
     offers: undefined as unknown,
+    /** What a re-read of `proposals.get` answers (after a decision). */
+    getRefetch: undefined as unknown,
   },
   presses: new Map<string, () => void>(),
   calls: {
@@ -139,8 +141,10 @@ vi.mock("../../../../lib/trpc", async () => ({
     useQueries: () => [],
     proposals: {
       get: {
-        useQuery: ({ proposalId }: { proposalId: string }) =>
-          loaded(state.proposals[proposalId]),
+        useQuery: ({ proposalId }: { proposalId: string }) => ({
+          ...loaded(state.proposals[proposalId]),
+          refetch: () => state.getRefetch,
+        }),
       },
       source: {
         useQuery: () => ({
@@ -211,6 +215,7 @@ import {
   type PendingRead,
   type ProposedChanges,
 } from "./proposed-changes";
+import { NextStepAction } from "../next-step";
 import {
   oldestFirst,
   overlapping,
@@ -448,6 +453,7 @@ beforeEach(() => {
   state.barStep = null;
   state.approveAnswer = {};
   state.offers = undefined;
+  state.getRefetch = undefined;
   state.document = {
     document: { type: "markdown", workspaceId: null },
     content: GUIDE,
@@ -779,6 +785,83 @@ function approvedCreate() {
   };
 }
 
+/* Review 0d30741a: "Next step: Review" on the object went to `/proposal/<id>`,
+   which reloaded the same page; the chip beside it opened the change in
+   place. One door, one behaviour. */
+describe("a door inside the object's body opens its waiting change in place", () => {
+  it("the next step's Review picks the change on this page, never a reload", () => {
+    const p = ownerUpdate(ids.OLD, "Ada", 2);
+    const picked: string[] = [];
+    const html = renderToStaticMarkup(
+      <ProposedChangesDoor
+        changes={changes([p], { pick: (id: string) => picked.push(id) })}
+        chip={false}
+      >
+        <NextStepAction act={{ kind: "review", proposalId: ids.OLD }} />
+      </ProposedChangesDoor>
+    );
+    expect(html).toContain(`data-next-step-review="${ids.OLD}"`);
+    expect(html).not.toContain(`href="/proposal/${ids.OLD}"`);
+    presses.get("next-step-review")!();
+    expect(picked).toEqual([ids.OLD]);
+  });
+
+  it("a request not waiting on this page keeps its own page's door", () => {
+    const html = renderToStaticMarkup(
+      <ProposedChangesDoor changes={changes([])} chip={false}>
+        <NextStepAction act={{ kind: "review", proposalId: ids.NEW }} />
+      </ProposedChangesDoor>
+    );
+    expect(html).toContain(`href="/proposal/${ids.NEW}"`);
+  });
+});
+
+/** An automation's request that sets one field (live: request d4407543). */
+function fieldSet(id: string, path: string, label: string, after: unknown) {
+  const key = path.replace(/^properties\./, "");
+  const payload = { properties: { [key]: after } };
+  return {
+    ...ownerUpdate(id, "unused", 2),
+    data: { data: payload, changeType: "update", targetType: "entity" },
+    request: {
+      targetType: "entity",
+      targetId: ids.TASK,
+      changeType: "update",
+      data: payload,
+    },
+    review: { changes: [{ path, label, operation: "update", after }] },
+  };
+}
+
+/* Review 0d30741a must-fix 1: Approve and Reject were offered over an empty
+   change view (a field set to a bare id was dropped). The bar is drawn only
+   over a change the page draws. */
+describe("never the verbs over a change nothing draws", () => {
+  it("a field set to an item the pod did not name: its row, then the bar", () => {
+    const p = fieldSet(ids.OLD, "properties.session", "Session", ids.SESSION);
+    state.proposals[ids.OLD] = p;
+    const html = render(changes([p], { open: true }));
+    expect(text(html)).toContain("Session");
+    expect(text(html)).toContain("Another item (not named here)");
+    expect(html).not.toContain(ids.SESSION);
+    expect(count(html, "data-review-decision")).toBe(1);
+    expect(html).not.toContain("data-empty-change");
+  });
+
+  it("a change the page cannot draw: no bar, its fields by name, the request's door", () => {
+    // A machine key is never drawn as a field: the view draws nothing.
+    const p = fieldSet(ids.OLD, "properties.ownerId", "Owner", ids.AGENT);
+    state.proposals[ids.OLD] = p;
+    const html = render(changes([p], { open: true }));
+    expect(html).not.toContain("data-review-decision");
+    expect(text(html)).not.toContain(APPROVE);
+    expect(text(html)).not.toContain(REJECT);
+    expect(html).toContain("data-empty-change");
+    expect(text(html)).toContain("It changes: Owner");
+    expect(html).toContain(`href="/proposal/${ids.OLD}?details=1"`);
+  });
+});
+
 /* The ONE rule, waiting: the change and one line above the bar, on every
    page a change opens on. */
 describe("waiting, opened on its object: the change, ONE line, the bar", () => {
@@ -840,6 +923,19 @@ describe("decided here: ONE line where the bar was, no toast", () => {
     presses.get(APPROVE)!();
     await vi.waitFor(() => expect(decided).toEqual([ids.OLD]));
     expect(calls.toasts).toHaveLength(0);
+  });
+
+  // Review 0d30741a: the toast is left to the page's line, so a re-read
+  // that fails would leave no word that it was approved.
+  it("a re-read that fails after Approve still says it was decided", async () => {
+    const p = ownerUpdate(ids.OLD, "OWNER-AS-ASKED", 2);
+    state.proposals[ids.OLD] = p;
+    state.approveAnswer = { success: true };
+    state.getRefetch = Promise.resolve({ isError: true });
+    render(changes([p], { open: true }));
+    presses.get(APPROVE)!();
+    await vi.waitFor(() => expect(calls.toasts).toHaveLength(1));
+    expect(JSON.stringify(calls.toasts[0])).toContain("Decided.");
   });
 
   it("an answer the line cannot say (it failed) keeps its toast", async () => {

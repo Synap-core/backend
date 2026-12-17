@@ -21,7 +21,7 @@
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { fitReply } from "./handlers/fit-reply.js";
-import { REPLY_CAP_CHARS } from "./reply-cap-budget.js";
+import { FIT_NOTICE_ROOM, REPLY_CAP_CHARS } from "./reply-cap-budget.js";
 import { toolDefinition } from "./define-tool.js";
 
 export { REPLY_CAP_CHARS };
@@ -50,9 +50,6 @@ function envelope(
     head: text.slice(0, headChars),
   });
 }
-
-/** Room the fitted reply keeps for its `fit` notice and `nextOffset`. */
-const FIT_NOTICE_ROOM = 1_200;
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v);

@@ -1,6 +1,6 @@
 /**
  * Renderer bundle UPDATES on real rows (PGlite, the real 0436 + 0449 + 0481
- * migrations, the real install, receipts, standing and Undo), with the
+ * + 0493 migrations, the real install, receipts, standing and Undo), with the
  * control plane faked at `fetch` under its `?meta=1` contract
  * (`{ package: { slug, version, contentHash, publishedAt, retired } }`):
  *
@@ -23,7 +23,10 @@
  *   - Undo re-installs the version kept on the pod after re-checking its
  *     recorded digest, and the undone version does not come back by itself;
  *   - each install attempt the pass makes is reported to the control plane
- *     (plan fcd104ef §4.E; the report's transport: its own tests).
+ *     (plan fcd104ef §4.E; the report's transport: its own tests);
+ *   - release notes: the installed version's are read from the definition
+ *     the pod kept, the newest version's from the metadata read's `changes`
+ *     when the control plane sends them (null when it does not).
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -128,6 +131,7 @@ import {
   syncRendererBundleUpdates,
 } from "./renderer-bundle-updates.js";
 import { listInstalledPackages } from "../package-updates/standing.js";
+import { getPackageUpdatePlan } from "../package-updates/plan.js";
 import {
   applyPackageUpdate,
   undoPackageUpdate,
@@ -226,10 +230,20 @@ interface CpRow {
 }
 const cp = {
   rows: [] as CpRow[],
+  /**
+   * The PUBLIC PART's rows (design 543b45b7): Synap's catalog serves them on
+   * its public package read, to anyone, never behind the plan refusal.
+   */
+  publicRows: [] as CpRow[],
   refuse: null as null | string,
   calls: [] as string[],
   /** The definition read answers 500 (a failed apply). */
   failDefinition: false,
+  /**
+   * The metadata read sends the row's release notes (`changes`, from its
+   * definition): the control plane change this pod reads when it lands.
+   */
+  sendsChanges: false,
 };
 function publish(
   definition: Record<string, unknown>,
@@ -251,9 +265,59 @@ const json = (status: number, body: unknown) =>
     status,
     headers: { "content-type": "application/json" },
   });
+const PUBLIC_SLUG = "synap-renderers-public";
+/** The public part of a bundle: its own catalog slug, `part`, `partOf`. */
+function publicPartOf(definition: ReturnType<typeof bundle>) {
+  return {
+    ...definition,
+    _meta: { ...definition._meta, slug: PUBLIC_SLUG },
+    part: "public",
+    partOf: SLUG,
+    license: { spdx: "Apache-2.0", text: "Apache License 2.0" },
+  };
+}
+function publishPublic(
+  definition: Record<string, unknown>,
+  publishedAt: Date
+): CpRow {
+  const contentHash = officialContentHash("renderer-bundle", definition);
+  const row = {
+    version: `h-${contentHash.slice(0, 12)}`,
+    contentHash,
+    definition,
+    publishedAt,
+    retired: false,
+  };
+  cp.publicRows.push(row);
+  return row;
+}
 const fakeCp = vi.fn(async (input: string | URL) => {
   const url = new URL(String(input));
   cp.calls.push(url.pathname + url.search);
+  // The catalog's public package read: no token, no plan.
+  if (url.pathname.startsWith("/api/packages/")) {
+    const [slug, version] = url.pathname
+      .replace("/api/packages/", "")
+      .split("/")
+      .map(decodeURIComponent);
+    if (slug !== PUBLIC_SLUG) return json(404, { error: "not found" });
+    const row = version
+      ? cp.publicRows.find((r) => r.version === version)
+      : [...cp.publicRows]
+          .filter((r) => !r.retired)
+          .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime())[0];
+    if (!row) return json(404, { error: "Package not found" });
+    return json(200, {
+      package: {
+        slug,
+        version: row.version,
+        category: "renderer-bundle",
+        versionPublishedAt: row.publishedAt.toISOString(),
+        retired: row.retired ? { at: NOW.toISOString() } : null,
+        definition: row.definition,
+      },
+    });
+  }
   if (cp.refuse) return json(403, { code: cp.refuse });
   const [slug, version] = url.pathname
     .replace("/internal/renderer-bundles/", "")
@@ -274,6 +338,7 @@ const fakeCp = vi.fn(async (input: string | URL) => {
         contentHash: row.contentHash,
         publishedAt: row.publishedAt.toISOString(),
         retired: row.retired,
+        ...(cp.sendsChanges ? { changes: row.definition.changes ?? [] } : {}),
       },
     });
   }
@@ -333,7 +398,9 @@ beforeAll(async () => {
   await h.client!.exec(migration("0436_renderer_bundles.sql"));
   await h.client!.exec(migration("0449_renderer_bundle_updates.sql"));
   await h.client!.exec(migration("0481_renderer_bundle_waiting_since.sql"));
+  await h.client!.exec(migration("0493_renderer_bundle_latest_changes.sql"));
   await h.client!.exec(migration("0503_renderer_packs.sql"));
+  await h.client!.exec(migration("0524_renderer_bundles_part.sql"));
 }, 120_000);
 
 beforeEach(async () => {
@@ -343,11 +410,13 @@ beforeEach(async () => {
      delete from widget_definitions; delete from events;`
   );
   cp.rows = [];
+  cp.publicRows = [];
   cp.refuse = null;
   cp.calls = [];
   h.owner = "owner-1";
   h.blocked = null;
   cp.failDefinition = false;
+  cp.sendsChanges = false;
   h.marketInstalls = [];
   h.reports = [];
   fakeCp.mockClear();
@@ -420,6 +489,63 @@ describe("the first pass", () => {
     cp.refuse = null;
     await syncRendererBundleUpdates({ settings: auto, now: NOW });
     expect((await readRendererBundleUpdateState())?.refusal).toBeNull();
+  });
+
+  // The public part (founder, 14 Dec 2026; design 543b45b7).
+  // Catches: a pod with no plan left with no renderers while Synap publishes a public part.
+  it("a pod no plan covers runs the public part, installed AS synap-renderers; a plan later brings the full bundle as an update", async () => {
+    const pub = publishPublic(
+      publicPartOf(bundle(":root{--public:1}")),
+      new Date(NOW.getTime() - 96 * HOUR)
+    );
+    cp.refuse = "OFFICIAL_BUNDLE_PLAN_REQUIRED";
+    expect(
+      await syncRendererBundleUpdates({ settings: auto, now: NOW })
+    ).toEqual({ kind: "installed", version: pub.version });
+    const part = async () =>
+      (
+        await q<{ slug: string; version: string; part: string | null }>(
+          `select slug, version, part from renderer_bundles`
+        )
+      ).rows;
+    expect(await part()).toEqual([
+      { slug: SLUG, version: pub.version, part: "public" },
+    ]);
+    expect(
+      (
+        await q<{ type_key: string }>(
+          `select type_key from widget_definitions order by type_key`
+        )
+      ).rows.map((r) => r.type_key)
+    ).toEqual(["cell:synap-renderers:entity-card"]);
+
+    // The pod gains a plan: the full bundle is an ordinary update.
+    cp.refuse = null;
+    const full = publish(
+      bundle(":root{--full:1}"),
+      new Date(NOW.getTime() - 96 * HOUR)
+    );
+    expect(
+      await syncRendererBundleUpdates({ settings: auto, now: NOW })
+    ).toEqual({ kind: "updated", from: pub.version, to: full.version });
+    expect(await part()).toEqual([
+      { slug: SLUG, version: full.version, part: null },
+    ]);
+  });
+
+  // Catches: a pod whose plan ended moved down to the public part, its paid cells left on a kit that dropped their names.
+  it("a pod whose plan ended keeps its full bundle: the refusal is recorded, the public part never applied", async () => {
+    const full = publish(bundle(":root{--full:1}"), NOW);
+    expect(
+      await syncRendererBundleUpdates({ settings: auto, now: NOW })
+    ).toEqual({ kind: "installed", version: full.version });
+    publishPublic(publicPartOf(bundle(":root{--public:1}")), NOW);
+    cp.refuse = "OFFICIAL_BUNDLE_PLAN_REQUIRED";
+    expect(
+      await syncRendererBundleUpdates({ settings: auto, now: NOW })
+    ).toEqual({ kind: "refused", reasonCode: "renderer_bundle_plan_required" });
+    expect(await installedVersion()).toBe(full.version);
+    expect(cp.calls.some((c) => c.startsWith("/api/packages/"))).toBe(false);
   });
 
   it("another pack installed, Synap's not: Synap's is not installed, the other pack's updates are read", async () => {
@@ -856,6 +982,60 @@ describe("holds that keep the pass from fetching again", () => {
       waitReason: "refused",
       refusal: { reasonCode: "renderer_bundle_pod_not_live" },
     });
+  });
+});
+
+describe("release notes (What's new)", () => {
+  const OLD = {
+    date: "2026-11-20",
+    summary: "Boards drag cards between columns.",
+  };
+  const NEW = { date: "2026-12-08", summary: "Tables are rebuilt." };
+  async function withNotes() {
+    const v1 = publish(
+      { ...bundle(":root{}"), changes: [OLD] },
+      new Date(NOW.getTime() - 96 * HOUR)
+    );
+    await syncRendererBundleUpdates({ settings: auto, now: NOW });
+    const v2 = publish(
+      { ...bundle(":root{--v:2}"), changes: [NEW, OLD] },
+      new Date(NOW.getTime() - 2 * HOUR)
+    );
+    return { v1, v2 };
+  }
+
+  // Catches: notes dropped at install (the kept definition is where they live).
+  it("the installed version's notes are read from the definition the pod kept", async () => {
+    const { v1 } = await withNotes();
+    expect(await installedVersion()).toBe(v1.version);
+    expect(await readRendererBundleUpdateState()).toMatchObject({
+      installedChanges: [OLD],
+    });
+  });
+
+  // Catches: the metadata read's notes never reaching the card or the plan.
+  it("the newest version's notes, as the metadata read sends them, reach the state and the update plan", async () => {
+    cp.sendsChanges = true;
+    const { v2 } = await withNotes();
+    await syncRendererBundleUpdates({ settings: auto, now: NOW });
+    expect(await readRendererBundleUpdateState()).toMatchObject({
+      latestVersion: v2.version,
+      waitReason: "soak",
+      installedChanges: [OLD],
+      latestChanges: [NEW, OLD],
+    });
+    // What the update brings: only the note the installed version lacks.
+    expect((await getPackageUpdatePlan(SLUG)).notes).toEqual([NEW.summary]);
+  });
+
+  it("a control plane that sends no notes: none for the newest, never a guess", async () => {
+    await withNotes();
+    await syncRendererBundleUpdates({ settings: auto, now: NOW });
+    expect(await readRendererBundleUpdateState()).toMatchObject({
+      installedChanges: [OLD],
+      latestChanges: null,
+    });
+    expect((await getPackageUpdatePlan(SLUG)).notes).toBeUndefined();
   });
 });
 

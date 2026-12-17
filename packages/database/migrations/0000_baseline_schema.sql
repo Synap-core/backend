@@ -55,11 +55,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS "users_control_plane_user_id_unique"
 ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "user_type" text DEFAULT 'human';
 ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "agent_metadata" jsonb;
 ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "created_via" text;
+ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "timezone_chosen_at" timestamp with time zone;
 -- 0320: the computer an agent runs on (MACHINE-IDENTITY-PLAN). FK + the
 -- (person, type, computer) unique index live in 0320.
 ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "host_user_id" text;
 -- 0395: the OS user an agent runs as on its computer, and its job (the
 -- (person, type, computer, seat, role) unique index lives in 0395).
+-- 0530: the role left that index: one agent per (person, type, computer,
+-- seat), its index in 0530; `agent_role` is the agent's default role.
 ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "host_seat" text;
 ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "agent_role" text;
 -- 0329: agent pause (agent routing W1b).
@@ -527,6 +530,18 @@ CREATE INDEX IF NOT EXISTS "idx_events_app_id"
 CREATE INDEX IF NOT EXISTS "idx_events_type_timestamp"
   ON "events" ("type", "timestamp");
 
+-- The dev facts by the keys the PR-state read matches (migration 0522): a
+-- PR's facts, its CI runs (by PR, by head sha) and its merge's deploys.
+CREATE INDEX IF NOT EXISTS "idx_events_dev_pr_key"
+  ON "events" ((lower("data"->>'repo') || '#' || ("data"->>'number')), "timestamp")
+  WHERE ("data"->>'number') IS NOT NULL;
+CREATE INDEX IF NOT EXISTS "idx_events_dev_run_pr_key"
+  ON "events" ((lower("data"->>'repo') || '#' || ("data"->>'pr')), "timestamp")
+  WHERE ("data"->>'pr') IS NOT NULL;
+CREATE INDEX IF NOT EXISTS "idx_events_dev_sha7"
+  ON "events" ((lower(left("data"->>'sha', 7))), "timestamp")
+  WHERE ("data"->>'sha') IS NOT NULL;
+
 -- ─── 4. profiles + profile_workspace_access ──────────────────────────────────
 
 CREATE TABLE IF NOT EXISTS "profiles" (
@@ -825,6 +840,7 @@ CREATE TABLE IF NOT EXISTS "documents" (
   "metadata"                 jsonb,
   "scope"                    jsonb,
   "refresh_automation_id"    uuid,
+  "released_version_id"      uuid,
   "created_at"               timestamp with time zone NOT NULL DEFAULT now(),
   "updated_at"               timestamp with time zone NOT NULL DEFAULT now(),
   "deleted_at"               timestamp with time zone
@@ -849,6 +865,8 @@ ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "metadata" jsonb;
 -- 0387: the living document's LensScope and its bound refresher (D4).
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "scope" jsonb;
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "refresh_automation_id" uuid;
+-- 0533: the current release, a document_versions ROW id (no FK: see 0533 §2).
+ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "released_version_id" uuid;
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time zone DEFAULT now();
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "deleted_at" timestamp with time zone;
@@ -876,6 +894,11 @@ CREATE TABLE IF NOT EXISTS "document_versions" (
   "author"      text    NOT NULL,
   "author_id"   text    NOT NULL,
   "message"     text,
+  "kind"           text,
+  "release_number" integer,
+  "label"          text,
+  "released_by"    text,
+  "released_at"    timestamp with time zone,
   "created_at"  timestamp with time zone NOT NULL DEFAULT now()
 );
 -- Ensure all columns exist on pre-existing tables (idempotent guard)
@@ -885,6 +908,12 @@ ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "content" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "author" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "author_id" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "message" text;
+-- 0533: the release fields (NULL kind = a draft; guards live in 0533).
+ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "kind" text;
+ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "release_number" integer;
+ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "label" text;
+ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "released_by" text;
+ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "released_at" timestamp with time zone;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 
 CREATE INDEX IF NOT EXISTS "document_versions_document_id_idx"
@@ -968,6 +997,16 @@ CREATE INDEX IF NOT EXISTS "entities_profile_id_idx"
 
 CREATE INDEX IF NOT EXISTS "entities_type_workspace_idx"
   ON "entities" ("type", "workspace_id");
+
+-- 0523: at most one live next item per repeating item (recurring items).
+CREATE UNIQUE INDEX IF NOT EXISTS "entities_repeat_previous_uq"
+  ON "entities" (("system_data" #>> '{repeat,previousId}'))
+  WHERE "deleted_at" IS NULL AND ("system_data" #>> '{repeat,previousId}') IS NOT NULL;
+
+-- 0527: a series' items, for the past-due count (at most 2 open per series).
+CREATE INDEX IF NOT EXISTS "entities_repeat_series_idx"
+  ON "entities" (("system_data" #>> '{repeat,seriesId}'))
+  WHERE "deleted_at" IS NULL AND ("system_data" #>> '{repeat,seriesId}') IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS "entities_document_id_idx"
   ON "entities" ("document_id")
@@ -1606,8 +1645,6 @@ ALTER TABLE "channel_connections" ADD COLUMN IF NOT EXISTS "external_username" t
 ALTER TABLE "channel_connections" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 ALTER TABLE "channel_connections" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time zone DEFAULT now();
 
-CREATE INDEX IF NOT EXISTS "channel_connections_channel_user_idx"
-  ON "channel_connections" ("channel", "channel_user_id");
 
 CREATE INDEX IF NOT EXISTS "channel_connections_user_idx"
   ON "channel_connections" ("user_id");
@@ -1633,8 +1670,6 @@ ALTER TABLE "channel_link_tokens" ADD COLUMN IF NOT EXISTS "expires_at" timestam
 ALTER TABLE "channel_link_tokens" ADD COLUMN IF NOT EXISTS "used_at" timestamp with time zone;
 ALTER TABLE "channel_link_tokens" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 
-CREATE INDEX IF NOT EXISTS "channel_link_tokens_token_idx"
-  ON "channel_link_tokens" ("token");
 
 CREATE INDEX IF NOT EXISTS "channel_link_tokens_user_idx"
   ON "channel_link_tokens" ("user_id");
@@ -1785,8 +1820,6 @@ ALTER TABLE "compacted_states" ADD COLUMN IF NOT EXISTS "compaction_model" text;
 ALTER TABLE "compacted_states" ADD COLUMN IF NOT EXISTS "metadata" jsonb;
 ALTER TABLE "compacted_states" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 
-CREATE INDEX IF NOT EXISTS "compacted_states_channel_version_idx"
-  ON "compacted_states" ("channel_id", "version");
 
 -- Add FK from sessions → compacted_states (after both tables exist)
 DO $$ BEGIN
@@ -2262,6 +2295,12 @@ CREATE INDEX IF NOT EXISTS "idx_proposals_pending_created_at"
   ON "proposals" ("created_at")
   WHERE "status" = 'pending';
 
+-- 0519: the applied rows that can land an automation or a playbook (the
+-- needs-you landed read; LANDABLE_APPLIED_PREDICATE).
+CREATE INDEX IF NOT EXISTS "idx_proposals_landable_applied"
+  ON "proposals" ("updated_at" DESC)
+  WHERE "status" IN ('approved', 'auto_approved') AND ("target_type" IN ('automation', 'playbook') OR ("data" -> 'materialized') ?| ARRAY['automationIds', 'playbookIds'] OR ("data" -> 'landed') @> '[{"kind":"automation"}]'::jsonb OR ("data" -> 'landed') @> '[{"kind":"playbook"}]'::jsonb);
+
 -- 0393: a channel's pending proposed messages (data->>'channelId').
 CREATE INDEX IF NOT EXISTS "proposals_msg_channel_idx"
   ON "proposals" (("data" ->> 'channelId'))
@@ -2483,7 +2522,7 @@ ALTER TABLE "agents" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time z
 
 CREATE INDEX IF NOT EXISTS "agents_created_by_idx" ON "agents" ("created_by");
 CREATE INDEX IF NOT EXISTS "agents_user_id_idx"    ON "agents" ("user_id");
-CREATE INDEX IF NOT EXISTS "agents_active_idx"     ON "agents" ("active");
+CREATE INDEX IF NOT EXISTS "idx_agents_active"      ON "agents" ("active");
 
 -- NOTE: no FK from channels.assigned_agent_id -> agents.id here, deliberately.
 -- This baseline declares `agents.id` as TEXT while src/schema/agents.ts declares
@@ -2553,7 +2592,7 @@ CREATE INDEX IF NOT EXISTS idx_users_agent_template
 -- ─── 33b. agent_templates (0404) ─────────────────────────────────────────────
 -- One row per AI program, installed pod-wide by the catalog kind `agent`.
 -- `tool_profile` + `tool_groups`: 0407. The run fields and `tried_hash` /
--- `tried_at`: 0496.
+-- `tried_at`: 0496. `home`: 0512. `official`: 0526.
 
 CREATE TABLE IF NOT EXISTS "agent_templates" (
   "id"           uuid    PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -2563,6 +2602,7 @@ CREATE TABLE IF NOT EXISTS "agent_templates" (
   "aliases"      jsonb   NOT NULL DEFAULT '[]',
   "worker"       boolean NOT NULL DEFAULT false,
   "tried"        boolean NOT NULL DEFAULT false,
+  "official"     boolean,
   "detect"       jsonb,
   "wake"         jsonb,
   "practices"    jsonb   NOT NULL DEFAULT '{"skills":[]}',
@@ -2576,6 +2616,7 @@ CREATE TABLE IF NOT EXISTS "agent_templates" (
   "launch"       jsonb,
   "reopen"       jsonb,
   "doors"        jsonb,
+  "home"         jsonb,
   "tried_hash"   text,
   "tried_at"     timestamp with time zone,
   "metadata"     jsonb   NOT NULL DEFAULT '{}',
@@ -3039,8 +3080,6 @@ ALTER TABLE "provisioning_tokens" ADD COLUMN IF NOT EXISTS "token_hash" text;
 ALTER TABLE "provisioning_tokens" ADD COLUMN IF NOT EXISTS "used_at" timestamp with time zone;
 ALTER TABLE "provisioning_tokens" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 
-CREATE INDEX IF NOT EXISTS "idx_provisioning_tokens_token_hash"
-  ON "provisioning_tokens" ("token_hash");
 
 -- ─── 39. secrets vault tables ────────────────────────────────────────────────
 
@@ -3357,6 +3396,7 @@ CREATE TABLE IF NOT EXISTS "user_preferences" (
   "onboarding_completed"              boolean NOT NULL DEFAULT false,
   "onboarding_step"                   text,
   "home_last_seen_at"                 timestamp with time zone,
+  "orchestrator_agent_id"             text,
   "updated_at"                        timestamp with time zone NOT NULL DEFAULT now()
 );
 -- Ensure all columns exist on pre-existing tables (idempotent guard)
@@ -3371,6 +3411,7 @@ ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "intelligence_service_pr
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "onboarding_completed" boolean DEFAULT false;
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "onboarding_step" text;
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "home_last_seen_at" timestamp with time zone;
+ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "orchestrator_agent_id" text;
 ALTER TABLE "user_preferences" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time zone DEFAULT now();
 
 -- ─── 41. user_entity_state ───────────────────────────────────────────────────
@@ -3429,8 +3470,6 @@ ALTER TABLE "admin_invitations" ADD COLUMN IF NOT EXISTS "created_at" timestamp 
 CREATE INDEX IF NOT EXISTS "idx_admin_invitations_email"
   ON "admin_invitations" ("email");
 
-CREATE INDEX IF NOT EXISTS "idx_admin_invitations_token_hash"
-  ON "admin_invitations" ("token_hash");
 
 -- ─── 43. enrichments (entity_enrichments, entity_relationships, reasoning_traces) ──
 
@@ -4665,7 +4704,8 @@ CREATE INDEX IF NOT EXISTS "idx_links_replaced_by"
 CREATE INDEX IF NOT EXISTS "idx_links_from" ON "links" ("from_type", "from_id");
 CREATE INDEX IF NOT EXISTS "idx_links_to"   ON "links" ("to_type", "to_id");
 CREATE INDEX IF NOT EXISTS "idx_links_type" ON "links" ("link_type");
--- Partial from L2; see `LINK_UNIQUE_EDGE_CONFLICT`.
+-- Made partial on active links by 0535 (it runs after this file on a fresh
+-- pod); see `LINK_UNIQUE_EDGE_CONFLICT`.
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_links_unique_edge"
   ON "links" ("from_type", "from_id", "to_type", "to_id", "link_type");
 
@@ -4995,6 +5035,7 @@ ALTER TABLE "governance_rules" ADD COLUMN IF NOT EXISTS "revoked_reason" text; -
 ALTER TABLE "governance_rules" ADD COLUMN IF NOT EXISTS "target_subject_id" uuid; -- 0420
 ALTER TABLE "governance_rules" ADD COLUMN IF NOT EXISTS "target_subject_version" integer; -- 0420
 ALTER TABLE "governance_rules" ADD COLUMN IF NOT EXISTS "principal_owner_id" text; -- 0420
+ALTER TABLE "governance_rules" ADD COLUMN IF NOT EXISTS "posture" text; -- 0536
 
 CREATE INDEX IF NOT EXISTS "governance_rules_scope_principal_idx"
   ON "governance_rules" ("scope_kind", "workspace_id", "principal_kind", "agent_user_id")
@@ -5627,6 +5668,10 @@ CREATE INDEX IF NOT EXISTS "renderer_pack_choices_bundle_idx"
 -- learned from the control plane. Mirrors 0449.
 ALTER TABLE "renderer_bundles" ADD COLUMN IF NOT EXISTS "content_hash" text;
 
+-- The part of the bundle the pod runs (0524): 'public' for the public part,
+-- NULL for the full bundle. Mirrors 0524.
+ALTER TABLE "renderer_bundles" ADD COLUMN IF NOT EXISTS "part" text;
+
 CREATE TABLE IF NOT EXISTS "renderer_bundle_versions" (
   "slug"         text        NOT NULL,
   "version"      text        NOT NULL,
@@ -5657,6 +5702,8 @@ CREATE TABLE IF NOT EXISTS "renderer_bundle_updates" (
 -- 0481: the soak counts from the oldest version the pod has waited on.
 ALTER TABLE "renderer_bundle_updates" ADD COLUMN IF NOT EXISTS "waiting_since_version" text;
 ALTER TABLE "renderer_bundle_updates" ADD COLUMN IF NOT EXISTS "waiting_since_published_at" timestamptz;
+-- 0493: the newest version's release notes, from the control plane's metadata read.
+ALTER TABLE "renderer_bundle_updates" ADD COLUMN IF NOT EXISTS "latest_changes" jsonb;
 
 -- Account recovery codes (0294). Pod-local one-time look-up secrets; only a
 -- scrypt hash is stored. One batch per user; used_at NULL = unused.
@@ -5685,7 +5732,7 @@ CREATE TABLE IF NOT EXISTS "backup_runs" (
   "drill_fingerprint" text,
   "detail"            text,
   "created_at"        timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT "backup_runs_kind_check" CHECK ("kind" IN ('backup', 'drill')),
+  CONSTRAINT "backup_runs_kind_check" CHECK ("kind" IN ('backup', 'drill', 'integrity')),
   CONSTRAINT "backup_runs_status_check" CHECK ("status" IN ('ok', 'failed', 'suspect'))
 );
 CREATE INDEX IF NOT EXISTS "idx_backup_runs_kind_finished_at"
@@ -6198,7 +6245,8 @@ END $$;
 -- session × client conversation holding its change-feed wait). Telemetry,
 -- stamped by the wait at most once a minute; never on focus_sessions (0277's
 -- trigger would wake the waiter). Mirrors 0342_session_runners.sql + 0373 (process)
--- + 0384 (state) + 0389 (model, provider) + 0497 (exit code, verdict, launcher).
+-- + 0384 (state) + 0389 (model, provider) + 0497 (exit code, verdict, launcher)
+-- + 0510 (run fence: epoch, fenced at / by) + 0538 (who fenced it).
 CREATE TABLE IF NOT EXISTS "session_runners" (
   "session_id"      uuid        NOT NULL REFERENCES "focus_sessions"("id") ON DELETE CASCADE,
   "client_key"      text        NOT NULL,
@@ -6220,6 +6268,11 @@ CREATE TABLE IF NOT EXISTS "session_runners" (
   "exit_code"          text,
   "verdict"            text,
   "launched_by"        text,
+  "run_epoch"          integer,
+  "fenced_at"          timestamptz,
+  "fenced_by"          text,
+  "fenced_by_user_id"  text,
+  "fenced_by_agent_id" text,
   "first_seen_at"   timestamptz NOT NULL DEFAULT now(),
   "last_seen_at"    timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY ("session_id", "client_key", "process_key")
@@ -6229,6 +6282,8 @@ CREATE INDEX IF NOT EXISTS "idx_session_runners_session_seen"
   ON "session_runners" ("session_id", "last_seen_at");
 CREATE INDEX IF NOT EXISTS "idx_session_runners_client"
   ON "session_runners" ("client_key", "process_key");
+CREATE INDEX IF NOT EXISTS "idx_session_runners_process"
+  ON "session_runners" ("process_key");
 
 -- 0352: proposal apply runs — one row per background attempt at applying a
 -- LARGE approved proposal (progress, counts, outcome). Read through its
@@ -6926,6 +6981,17 @@ ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_installation_required"
 CREATE UNIQUE INDEX IF NOT EXISTS "uq_host_jobs_one_open_agent_add"
   ON "host_jobs" (("spec" ->> 'agentUserId'))
   WHERE "kind" = 'agent_add' AND "status" IN ('queued', 'leased', 'running');
+-- 0511: the Synap CLI updated from pod admin (`cli_update`) is a host job
+-- with no installation; one open update per computer.
+ALTER TABLE "host_jobs" DROP CONSTRAINT IF EXISTS "host_jobs_kind_check";
+ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_kind_check"
+  CHECK ("kind" IN ('install', 'remove', 'update', 'verify', 'provider_op', 'verb', 'agent_add', 'cli_update'));
+ALTER TABLE "host_jobs" DROP CONSTRAINT IF EXISTS "host_jobs_installation_required";
+ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_installation_required"
+  CHECK ("installation_id" IS NOT NULL OR "kind" IN ('agent_add', 'cli_update'));
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_host_jobs_one_open_cli_update"
+  ON "host_jobs" ("machine_user_id")
+  WHERE "kind" = 'cli_update' AND "status" IN ('queued', 'leased', 'running');
 
 -- A person's relay files and a computer's folder checks (0486).
 CREATE INDEX IF NOT EXISTS "idx_host_jobs_relay_file"
@@ -7267,3 +7333,86 @@ CREATE INDEX IF NOT EXISTS "event_outbox_emitted_idx"
 
 CREATE INDEX IF NOT EXISTS "event_outbox_parked_idx"
   ON "event_outbox" ("parked_at") WHERE "parked_at" IS NOT NULL;
+
+-- 0528: a pod has exactly one owner. A BEFORE trigger (a partial unique index
+-- cannot see `workspaces.system_slug`; ordinary spaces may have several
+-- owners) refuses a second `owner` row in the `pod-admin` system space.
+-- Ownership moves only through the transfer (demote, then seat). Same body
+-- as migration 0528; it reads `system_slug` through to_jsonb because this
+-- file runs before 0039 adds that column on a fresh pod.
+CREATE OR REPLACE FUNCTION synap_guard_pod_admin_one_owner()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF NEW.role = 'owner' AND EXISTS (
+    SELECT 1 FROM workspaces w
+     WHERE w.id = NEW.workspace_id
+       AND to_jsonb(w) ->> 'system_slug' = 'pod-admin'
+  ) THEN
+    PERFORM pg_advisory_xact_lock(hashtext('synap:pod-admin-one-owner'));
+    IF EXISTS (
+      SELECT 1 FROM workspace_members m
+       WHERE m.workspace_id = NEW.workspace_id
+         AND m.role = 'owner'
+         AND m.id IS DISTINCT FROM NEW.id
+    ) THEN
+      RAISE EXCEPTION
+        'pod-admin: a pod has exactly one owner; move ownership with the transfer, never a second owner row (workspace %)',
+        NEW.workspace_id
+        USING ERRCODE = 'check_violation';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+-- Guarded by to_regclass: the migration tests run slices of this file on a
+-- partial schema with no workspace_members table (as the status-check block
+-- above does).
+DO $$
+BEGIN
+  IF to_regclass('workspace_members') IS NOT NULL THEN
+    DROP TRIGGER IF EXISTS trg_pod_admin_one_owner ON workspace_members;
+    CREATE TRIGGER trg_pod_admin_one_owner
+      BEFORE INSERT OR UPDATE OF role, workspace_id ON workspace_members
+      FOR EACH ROW
+      WHEN (NEW.role = 'owner')
+      EXECUTE FUNCTION synap_guard_pod_admin_one_owner();
+  END IF;
+END $$;
+
+-- 0532: scheduled_job_runs, the run ledger of the scheduled pg-boss jobs (one
+-- row per queue, written by @synap/jobs work-policy.ts). Mirrors
+-- 0532_scheduled_job_runs.sql.
+CREATE TABLE IF NOT EXISTS "scheduled_job_runs" (
+  "queue" text PRIMARY KEY,
+  "last_success_at" timestamptz,
+  "last_failure_at" timestamptz,
+  "consecutive_failures" integer NOT NULL DEFAULT 0,
+  "last_error" text,
+  "updated_at" timestamptz NOT NULL DEFAULT now()
+);
+
+-- 0531: write_receipts — a guarded write's claim and first answer, replayed
+-- to a retry (Hub Idempotency-Key, MCP write tools). Mirrors
+-- 0531_write_receipts.sql.
+CREATE TABLE IF NOT EXISTS "write_receipts" (
+  "id"              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  "principal"       text NOT NULL,
+  "door"            text NOT NULL,
+  "key"             text NOT NULL,
+  "request_hash"    text NOT NULL,
+  "status"          text NOT NULL DEFAULT 'writing',
+  "response_status" integer,
+  "response_body"   text,
+  "content_type"    text,
+  "created_at"      timestamptz NOT NULL DEFAULT now(),
+  "completed_at"    timestamptz
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "write_receipts_claim_uq"
+  ON "write_receipts" ("principal", "door", "key", "request_hash");
+
+CREATE INDEX IF NOT EXISTS "write_receipts_created_at_idx"
+  ON "write_receipts" ("created_at");

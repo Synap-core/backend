@@ -6,16 +6,18 @@
  * `widgetDefinitions.listMeta` (custom cells), the built-in manifest,
  * `surfaces.usageHealth` (where each is used) and the spaces' names.
  *
- * Filters, from the address: the search (the frame's box), `?space=` (the
- * space a custom cell lives in; a built-in and a pod-wide cell are
- * pod-wide) and `?origin=` (custom or built-in).
+ * Filters, from the address: the search (the frame's box), where the cell
+ * lives (the scope Display was opened in and the Space chip,
+ * `useDisplayWhere`: a custom cell's space; a built-in and a pod-wide cell
+ * are pod-wide) and `?origin=` (custom or built-in).
  */
 import { useMemo } from "react";
 import { trpc } from "../../../../../../lib/trpc";
 import { useT } from "../../../../../../lib/i18n/locale-provider";
 import { filterBySearch } from "../../../../components/list-search";
-import { spaceMatches } from "../../../_lib/console/console-filters";
+import { whereMatches, whereState } from "../../../_lib/console/display-where";
 import { useConsoleQuery } from "../../../_lib/console/use-console-query";
+import { useDisplayWhere } from "../../../_lib/console/use-display-where";
 import { useDisplaySearch } from "../../../_lib/display-shell";
 import { CATALOGS } from "./copy";
 import {
@@ -36,7 +38,8 @@ function originOf(raw: string | null): CellOrigin | null {
 export function useCells({ enabled = true }: { enabled?: boolean } = {}) {
   const t = useT(CATALOGS);
   const query = useDisplaySearch();
-  const { space, param } = useConsoleQuery();
+  const { param } = useConsoleQuery();
+  const { where, retry: retryWhere } = useDisplayWhere();
   const origin = originOf(param(ORIGIN_PARAM));
   const custom = trpc.widgetDefinitions.listMeta.useQuery(undefined, {
     staleTime: 60_000,
@@ -70,12 +73,12 @@ export function useCells({ enabled = true }: { enabled?: boolean } = {}) {
         rows.filter(
           (r) =>
             (origin === null || r.origin === origin) &&
-            spaceMatches(r.workspaceId, space)
+            whereMatches(where, r.workspaceId)
         ),
         query,
         (r) => [r.name, r.key, r.description ?? ""]
       ),
-    [rows, origin, space, query]
+    [rows, origin, where, query]
   );
   const spaceName = useMemo(() => {
     const byId = new Map((spaces.data ?? []).map((s) => [s.id, s.name]));
@@ -88,6 +91,9 @@ export function useCells({ enabled = true }: { enabled?: boolean } = {}) {
   return {
     rows,
     shown,
+    /** A project's spaces still read (`loading`) or not read (`failed`). */
+    whereState: whereState(where),
+    retryWhere,
     origin,
     custom,
     usage,

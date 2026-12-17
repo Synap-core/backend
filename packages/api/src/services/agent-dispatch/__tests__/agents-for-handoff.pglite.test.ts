@@ -34,7 +34,13 @@
  *     `route()` answers when a hand-off NAMES that agent for this person;
  *   - the narrow read (`readAgentWakes`) is the same floor: the rows it
  *     returns equal the full roster's, and an agent outside the floor or a
- *     computer is never returned, whatever ids it is asked for.
+ *     computer is never returned, whatever ids it is asked for;
+ *   - ROLES (orchestration round, 15 Dec 2026): each row's default role and
+ *     what it can also be (live personalities only, never the default twice),
+ *     read by ONE grouped query for the whole roster (`readAgentRoles`, shared
+ *     with the playbook runner), never one per agent;
+ *   - LEAN (`leanRoster`): the same rows projected; 50 agents fit one MCP
+ *     reply (`REPLY_CAP_CHARS`), where the full roster does not.
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
@@ -62,13 +68,17 @@ import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import {
+  leanRoster,
   readAgentWakes,
   readAgentsForHandoff,
   type HandoffAgent,
 } from "../agents-for-handoff.js";
+import { readAgentRoles } from "../agent-roles.js";
+import { REPLY_CAP_CHARS } from "../../../routers/mcp/reply-cap-budget.js";
 import { PULL_LIVE_WINDOW_MS } from "../../agent-presence.js";
 import { HAND_OFF_ACCEPT, route } from "../route.js";
 import { officialAgentTemplateOf } from "@synap-core/types/agent-template";
+import { CLI_MIN_VERSION } from "@synap-core/types/agents";
 import { officialAgentDutiesSeedSql } from "../../../__tests__/agent-duties-seed.js";
 import { AGENT_PENDING_PROPOSAL_CAP } from "../../../utils/permission-check.js";
 
@@ -145,6 +155,11 @@ beforeAll(async () => {
   for (const t of Object.values(schema)) {
     if (is(t, PgTable)) await h.client!.exec(ddlFor(t));
   }
+  // The column's default (`state = 'active'`): the fixture's DDL emits
+  // none, and every reader of these links reads live rows only (L7a).
+  await h.client!.exec(
+    `alter table links alter column state set default 'active'`
+  );
   await q(
     `insert into users (id, email, name, user_type) values ($1, 'o@x.test', 'Owner', 'human'), ($2, 't@x.test', 'Teammate', 'human')`,
     [OWNER, TEAMMATE]
@@ -277,6 +292,25 @@ beforeAll(async () => {
   await q(`update users set agent_role = 'legacy-job' where id = $1`, [
     ON_LABEL,
   ]);
+  // What some can also be (0506): the reviewer can also research and
+  // orchestrate; an archived personality it still holds is never listed.
+  await q(
+    `insert into personalities (id, slug, name, scope, origin, archived_at, skills, instructions, context_refs, tool_emphasis, worker, metadata)
+     values ($1, 'old-hat', 'Old hat', 'pod', 'person', now(), '{}', '', '[]', '{}', false, '{}')`,
+    [randomUUID()]
+  );
+  for (const [agentId, slug] of [
+    [ON_DEVBOX, "researcher"],
+    [ON_DEVBOX, "orchestrator"],
+    [ON_DEVBOX, "old-hat"],
+    [PAUSED, "editor"],
+  ] as const) {
+    await q(
+      `insert into agent_personalities (agent_user_id, personality_id, created_at)
+       select $1, id, now() from personalities where slug = $2 and scope = 'pod'`,
+      [agentId, slug]
+    );
+  }
 
   roster = await readAgentsForHandoff(OWNER, { now: NOW });
 }, 120_000);
@@ -300,6 +334,79 @@ describe("readAgentsForHandoff — each agent's duty (synap_list_agents)", () =>
 
   it("General (no duty) is null", () => {
     expect(row(PAUSED).duty).toBeNull();
+  });
+});
+
+describe("readAgentsForHandoff — each agent's roles (who to hand a piece to)", () => {
+  it("the default role and what it can also be, with the catalog's words; never an archived one", () => {
+    expect(row(ON_DEVBOX).roles).toEqual({
+      default: {
+        slug: "reviewer",
+        label: "Reviewer",
+        sentence: "Reads others’ work and says what must change; never ships.",
+      },
+      also: [
+        {
+          slug: "orchestrator",
+          label: "Orchestrator",
+          sentence:
+            "Plans the work, hands each piece to an agent with a role, and brings the results to you.",
+        },
+        {
+          slug: "researcher",
+          label: "Researcher",
+          sentence: "Finds and reads sources, and files what it learned.",
+        },
+      ],
+    });
+    // `duty` stays the default, for the readers typed against it.
+    expect(row(ON_DEVBOX).duty).toEqual(row(ON_DEVBOX).roles.default);
+  });
+
+  it("General with roles it can also be; none at all reads empty", () => {
+    expect(row(PAUSED).roles.default).toBeNull();
+    expect(row(PAUSED).roles.also.map((r) => r.slug)).toEqual(["editor"]);
+    expect(row(NEVER).roles).toEqual({ default: null, also: [] });
+    // A default the catalog no longer lists keeps its slug.
+    expect(row(ON_LABEL).roles.default).toEqual({
+      slug: "legacy-job",
+      label: "legacy-job",
+      sentence: null,
+    });
+  });
+
+  it("ONE grouped query reads every agent's roles, whatever the roster's size", async () => {
+    const seen: string[] = [];
+    const real = h.client!.query.bind(h.client!);
+    const spy = vi.spyOn(h.client!, "query").mockImplementation(((
+      sql: string,
+      params?: unknown[],
+      opts?: unknown
+    ) => {
+      seen.push(sql);
+      return (real as (...a: unknown[]) => Promise<{ rows: unknown[] }>)(
+        sql,
+        params,
+        opts
+      );
+    }) as never);
+    try {
+      const again = await readAgentsForHandoff(OWNER, { now: NOW });
+      const rolesQueries = seen.filter((s) => /agent_personalities/.test(s));
+      // Non-vacuity: the roster has many agents with roles.
+      expect(again.agents.length).toBeGreaterThan(8);
+      expect(rolesQueries).toHaveLength(1);
+
+      seen.length = 0;
+      const many = await readAgentRoles(again.agents.map((a) => a.agentUserId));
+      expect(seen.filter((s) => /agent_personalities/.test(s))).toHaveLength(1);
+      expect(many.get(ON_DEVBOX)).toEqual({
+        default: "reviewer",
+        also: ["orchestrator", "researcher"],
+      });
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 
@@ -547,6 +654,7 @@ describe("readAgentsForHandoff — its template and whether it can be woken", ()
       version: null,
       wake: officialAgentTemplateOf("claude-code")!.spec.wake,
       run: null,
+      official: true,
     });
     expect(row(ON_LABEL_DEVBOX).template).toEqual({
       slug: "codex",
@@ -554,6 +662,7 @@ describe("readAgentsForHandoff — its template and whether it can be woken", ()
       version: null,
       wake: officialAgentTemplateOf("codex")!.spec.wake,
       run: null,
+      official: true,
     });
     // A type that names no template: none, never a guess.
     for (const id of [HOUSE, BOUND, NEVER]) expect(row(id).template).toBeNull();
@@ -637,6 +746,8 @@ describe("readAgentsForHandoff — a computer's waker (plan v2 slice 4)", () => 
   const WAKES = randomUUID(); // waker polled 30 s ago, "Wakes agents" on
   const SWITCH_OFF = randomUUID(); // waker polled 30 s ago, switch off
   const LAPSED = randomUUID(); // waker last polled 5 min ago, switch on
+  const OLD_CLI = randomUUID(); // waker polled 30 s ago on a CLI below the minimum
+  const NO_VERSION = randomUUID(); // waker polled 30 s ago, said no version (not outdated)
   const AGENT_ON = (m: string) => `${m.slice(0, 8)}-agent`;
   let wr: Awaited<ReturnType<typeof readAgentsForHandoff>>;
   const wrow = (machine: string) =>
@@ -647,10 +758,12 @@ describe("readAgentsForHandoff — a computer's waker (plan v2 slice 4)", () => 
       `insert into users (id, email, name, user_type) values ($1, 'w@x.test', 'W', 'human')`,
       [OWNER_W]
     );
-    for (const [m, on, polledAgo] of [
-      [WAKES, true, 30_000],
-      [SWITCH_OFF, false, 30_000],
-      [LAPSED, true, 5 * 60_000],
+    for (const [m, on, polledAgo, version] of [
+      [WAKES, true, 30_000, CLI_MIN_VERSION],
+      [SWITCH_OFF, false, 30_000, CLI_MIN_VERSION],
+      [LAPSED, true, 5 * 60_000, CLI_MIN_VERSION],
+      [OLD_CLI, true, 30_000, "1.12.0"],
+      [NO_VERSION, true, 30_000, null],
     ] as const) {
       await q(
         `insert into users (id, email, name, user_type, agent_type, created_by_user_id, agent_metadata) values ($1, $2, $3, 'agent', 'machine', $4, $5::jsonb)`,
@@ -665,9 +778,9 @@ describe("readAgentsForHandoff — a computer's waker (plan v2 slice 4)", () => 
       // The waker's lease: the stamp on the COMPUTER's own key, a `user_pat`
       // as the device flow mints it (`machine-connect.ts`), never hub_inbound.
       await q(
-        `insert into api_keys (id, user_id, key_type, linked_user_id, is_active, last_used_at, worker_served_at, created_at)
-         values ($1, $2, 'user_pat', $3, true, $4, $4, now())`,
-        [randomUUID(), m, OWNER_W, ago(polledAgo)]
+        `insert into api_keys (id, user_id, key_type, linked_user_id, is_active, last_used_at, worker_served_at, worker_served_version, created_at)
+         values ($1, $2, 'user_pat', $3, true, $4, $4, $5, now())`,
+        [randomUUID(), m, OWNER_W, ago(polledAgo), version]
       );
       // A Claude Code on it that nothing runs now (used, never served).
       const a = randomUUID();
@@ -702,6 +815,25 @@ describe("readAgentsForHandoff — a computer's waker (plan v2 slice 4)", () => 
       state: "cant_wake",
       how: "runner",
       why: "computer_offline",
+    });
+  });
+
+  it("a waker whose CLI is below the minimum reads cli_outdated (plan d8d386c6 §2)", () => {
+    expect(wrow(OLD_CLI).wake).toEqual({
+      state: "cant_wake",
+      how: "runner",
+      why: "cli_outdated",
+    });
+  });
+
+  it("a waker that said no version reads can_wake: the poll's door lets it work, so the roster agrees (cliVersionBelow)", () => {
+    // The door is the one rule: `cliOutdatedRefusal` refuses only a version
+    // it can read below the minimum, so the wake rule never calls a computer
+    // out of date that the door lets work.
+    expect(wrow(NO_VERSION).wake).toEqual({
+      state: "can_wake",
+      how: "runner",
+      why: null,
     });
   });
 });
@@ -763,6 +895,8 @@ describe("readAgentWakes — the roster's rows for a few agents, on its floor", 
       for (const id of visible) {
         const {
           duty: _duty,
+          roles: _roles,
+          orchestrator: _orchestrator,
           open: _open,
           allowedWork: _work,
           handOff: _handOff,
@@ -805,6 +939,103 @@ describe("readAgentsForHandoff — the work each agent may be handed", () => {
         DEVBOX,
         before,
       ]);
+    }
+  });
+});
+
+// The live read of 15 Dec 2026: 50 agents came back from synap_list_agents in
+// three fitted pages. Lean is the same rows, projected, in one reply.
+describe("leanRoster — what choosing who takes work needs, in one reply", () => {
+  it("50 more agents with roles: the lean roster fits one MCP reply, the full one does not", async () => {
+    const extra = Array.from({ length: 50 }, () => randomUUID());
+    try {
+      for (const [i, id] of extra.entries()) {
+        await q(
+          `insert into users (id, email, name, user_type, agent_type, created_by_user_id, host_user_id, agent_role) values ($1, $2, $3, 'agent', 'claude-code', $4, $5, 'developer')`,
+          [id, `${id}@x.test`, `Claude Code worker ${i}`, OWNER, DEVBOX]
+        );
+        // Its own door key, never used: a pull agent acting for the owner.
+        await q(
+          `insert into api_keys (id, user_id, key_type, linked_user_id, is_active, created_at) values ($1, $2, 'hub_inbound', $3, true, now())`,
+          [randomUUID(), id, OWNER]
+        );
+        await q(
+          `insert into agent_personalities (agent_user_id, personality_id, created_at)
+           select $1, id, now() from personalities where slug = 'reviewer' and scope = 'pod'`,
+          [id]
+        );
+      }
+      // From an agent (the MCP caller): its hand-offs ask the person first.
+      const full = await readAgentsForHandoff(OWNER, {
+        now: NOW,
+        callerAgentUserId: ON_DEVBOX,
+      });
+      const lean = leanRoster(full);
+      expect(full.agents.length).toBeGreaterThanOrEqual(60);
+      // What one synap_list_agents reply carries: a page of 50 rows
+      // (LIST_PAGE_DEFAULT, routers/mcp/handlers/shared.ts) beside the
+      // computers, the roles' words and the orchestrator.
+      const PAGE = 50;
+      const leanChars = JSON.stringify({
+        ...lean,
+        agents: lean.agents.slice(0, PAGE),
+      }).length;
+      const fullChars = JSON.stringify({
+        ...full,
+        agents: full.agents.slice(0, PAGE),
+      }).length;
+      // Room for the reply's paging and fit notice (reply-cap.ts).
+      expect(leanChars).toBeLessThan(REPLY_CAP_CHARS - 1_200);
+      expect(fullChars).toBeGreaterThan(REPLY_CAP_CHARS);
+
+      // The same rows, never a second derivation.
+      expect(lean.agents.map((a) => a.agentUserId)).toEqual(
+        full.agents.map((a) => a.agentUserId)
+      );
+      const one = lean.agents.find((a) => a.agentUserId === extra[0])!;
+      expect(one).toEqual({
+        agentUserId: extra[0],
+        name: "Claude Code worker 0",
+        agentType: "claude-code",
+        computer: "devbox",
+        role: "developer",
+        also: ["reviewer"],
+        // Not live and not measured (its key never served it): left out.
+        wake: full.agents.find((a) => a.agentUserId === extra[0])!.wake.state,
+        ...(full.agents.find((a) => a.agentUserId === extra[0])!.wake.why
+          ? {
+              wakeWhy: full.agents.find((a) => a.agentUserId === extra[0])!.wake
+                .why,
+            }
+          : {}),
+        canTakeYourWork: true,
+        handOff: "asks_you",
+      });
+      // Each role's words once, beside the rows.
+      expect(lean.roles.map((r) => r.slug)).toEqual(
+        expect.arrayContaining(["developer", "reviewer", "orchestrator"])
+      );
+      expect(new Set(lean.roles.map((r) => r.slug)).size).toBe(
+        lean.roles.length
+      );
+      // A field that only says "no" is left out; a "yes" is said.
+      const paused = lean.agents.find((a) => a.agentUserId === PAUSED)!;
+      expect(paused).toMatchObject({
+        paused: true,
+        canTakeYourWork: false,
+        whyNot: "paused",
+        handOff: "blocked",
+      });
+      expect(paused.handOffReason).toEqual(expect.any(String));
+      expect(one).not.toHaveProperty("paused");
+      expect(lean.orchestrator).toEqual(full.orchestrator);
+    } finally {
+      await q(`delete from api_keys where user_id = any($1::text[])`, [extra]);
+      await q(
+        `delete from agent_personalities where agent_user_id = any($1::text[])`,
+        [extra]
+      );
+      await q(`delete from users where id = any($1::text[])`, [extra]);
     }
   });
 });

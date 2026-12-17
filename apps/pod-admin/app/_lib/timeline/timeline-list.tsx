@@ -10,9 +10,11 @@
  *
  * The page keeps its own layout, filters, states and footer; it passes what
  * is its own through slots: `actions` (Undo), `detail` (a space name) and
- * `onSelect` (the door it opens).
+ * `hrefOf` (the row's door, a real link: a new tab, the address shown) or
+ * `onSelect` (a door that is not a page, e.g. a drawer).
  */
 
+import Link from "next/link";
 import { Button } from "@heroui/react";
 import {
   Activity,
@@ -83,6 +85,7 @@ export function TimelineList({
   onExpand,
   showAllLabel,
   onSelect,
+  hrefOf,
   actions,
   detail,
   timeZone,
@@ -94,6 +97,8 @@ export function TimelineList({
   onExpand: () => void;
   showAllLabel: string;
   onSelect?: (entry: WorkEntry) => void;
+  /** The row's page, drawn as a link; a row with none falls back to `onSelect`. */
+  hrefOf?: (entry: WorkEntry) => string | null;
   /** The page's own control for a row (Undo); outside the row's door. */
   actions?: (entry: WorkEntry) => ReactNode;
   /** The page's own extra words for a row (a space name). */
@@ -121,6 +126,7 @@ export function TimelineList({
                 detail={detail?.(row.entry) ?? null}
                 actions={actions?.(row.entry)}
                 onSelect={onSelect}
+                href={hrefOf?.(row.entry) ?? null}
                 checksLabel={
                   row.folded.length
                     ? t("checks", { n: row.folded.length })
@@ -159,12 +165,14 @@ function TimelineRow({
   actions,
   checksLabel,
   onSelect,
+  href = null,
 }: {
   entry: WorkEntry;
   detail: string | null;
   actions?: ReactNode;
   checksLabel: string | null;
   onSelect?: (entry: WorkEntry) => void;
+  href?: string | null;
 }) {
   const Icon = glyphIcon(entry.mark.glyph);
   const secondary = [entry.who, detail, checksLabel]
@@ -199,7 +207,15 @@ function TimelineRow({
       data-mark={entry.mark.state}
       className="flex items-start gap-2 rounded-md px-3 py-2 hover:bg-content2/40"
     >
-      {onSelect ? (
+      {href ? (
+        <Link
+          href={href}
+          data-row-door=""
+          className="flex min-w-0 flex-1 items-start gap-2 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+        >
+          {body}
+        </Link>
+      ) : onSelect ? (
         <button
           type="button"
           onClick={() => onSelect(entry)}

@@ -2,6 +2,7 @@
  * Hub Protocol REST — a computer's WAKER (plan v2 slice 4; finding 252fef7b).
  *
  *   GET /computers/me/wakes   → { computer, wakesAgents, leaseMs, agents[], unreadable[] }
+ *                             | 426 { code: "cli_outdated", minimum, current, computer }
  *
  * WHO MAY CALL: a COMPUTER (`users.agent_type = 'machine'`, the device-flow
  * key) of its own person, like `/box-runs/*`. Any other caller is refused
@@ -12,16 +13,43 @@
  * owns), BEFORE the roster is read, so the answer already counts this waker
  * `online` (`computer-waker.ts`, {@link WAKE_LEASE_MS}).
  *
- * WHAT IT ANSWERS: the agents on THIS computer that THE wake rule reads
- * `can_wake` (the hand-off roster, `readAgentsForHandoff`, no second
- * derivation) AND that have work handed to them (orient's `handedToYou`, the
- * same read an agent's own orient makes). The waker starts each one's worker;
- * it decides nothing here. With the "Wakes agents" switch off the list is
- * empty and says so (`wakesAgents: false`): the switch is the person's.
- * Each session says whether a run of THAT agent is on it now (`running`: a
- * live `session_runners` row of the agent, 0497), so the waker skips a
- * session already being run and starts the others: dedupe per session, not
- * per agent.
+ * WHAT IT ANSWERS: the agents on THIS computer that have work handed to
+ * them (orient's `handedToYou`, the same read an agent's own orient makes)
+ * and that the waker can start: THE wake rule (the hand-off roster,
+ * `readAgentsForHandoff`, no second derivation) reads them `can_wake`, or
+ * `awake` through a runner ({@link wakerMayStart}). The waker starts each
+ * one's worker; it decides nothing here. With the "Wakes agents" switch off
+ * the list is empty and says so (`wakesAgents: false`): the switch is the
+ * person's.
+ * THE LIST DECIDES BY SESSION, never by the agent's served stamp (finding
+ * be72c0ea): a runner's stamp keeps an agent `awake` for
+ * `PULL_LIVE_WINDOW_MS` after the process that made it is gone, and work
+ * handed in that window waited for the stamp to lapse (16 Dec 2026: 13
+ * minutes). Each session says whether a run of THAT agent is on it now
+ * (`running`: a live `session_runners` row of the agent, 0497), so the waker
+ * skips a session already being run and starts the others: dedupe per
+ * session, not per agent. An agent `awake` through a runner that a run is
+ * on now, on ANY session, is left out: it is busy, not gone, and its worker
+ * (one the waker did not start, a service worker) takes the next session
+ * after; a `--once` worker started per hand would only exit
+ * (`agentsWithLiveRun`, the rule "nobody is running it" reads). Nothing
+ * starts twice from synap-cli 1.13.1 on: the waker never starts a second
+ * worker of an agent it already runs, and a `--once` worker exits when
+ * another worker of the agent runs on the computer (`planWakes`,
+ * `holdAgentWorker`). The pod's minimum CLI (`CLI_MIN_VERSION`, 1.13.0 on
+ * 16 Dec 2026) is what refuses an older waker once it is raised past 1.13.1.
+ * Each session also says when the agent was last put on it (`handedAt`) and,
+ * for a session to resume, since when it is quiet (`quietSince`), as orient
+ * gives them to the worker: the waker sees a re-hand (finding caf1e9cf).
+ * A waker whose CLI is below the pod's minimum (`X-Synap-Runner:
+ * synap-waker/<v>`, `cliOutdatedRefusal`, plan d8d386c6 §2) is answered 426
+ * `cli_outdated` AFTER its lease is stamped: its computer reads online and
+ * out of date (the wake rule's `cli_outdated`), never offline. The answer
+ * still carries `computer`, so a computer set to "Update automatically"
+ * updates itself.
+ * Every answer says how its person set the computer (`computer.autoUpdate`,
+ * `computer.trustedFolders`: the folders added to what its worker trusts
+ * beside its own folder and work root, `[]` = none; plan d8d386c6 §3).
  * It also says what the computer TAKES (`takes`, its `agentMetadata.takes`,
  * every work protocol when absent; decision a47cab7b) and leaves out each
  * session whose work protocol the agent may not be handed there (its
@@ -43,6 +71,7 @@ import {
   WORK_PROTOCOLS,
   computerTakesOf,
 } from "@synap-core/types/agents";
+import { cliOutdatedRefusal } from "../../../services/cli-minimum.js";
 import { readSessionWorkProtocols } from "../../../services/agent-dispatch/work-fit.js";
 import {
   hasScope,
@@ -53,6 +82,11 @@ import {
 import { z } from "@hono/zod-openapi";
 import { registerOpenApi } from "./_codecs/_register.js";
 import { ErrorSchema } from "./_codecs/_openapi.js";
+import {
+  CliOutdatedSchema,
+  ComputerWakeViewSchema,
+} from "./_codecs/computer.js";
+import { computerWakeView } from "../../../services/machine-roster.js";
 import { readAgentsForHandoff } from "../../../services/agent-dispatch/agents-for-handoff.js";
 import { loadInstalledAgentTemplates } from "../../../services/agent-templates/installed.js";
 import { readHandedToYou } from "../../../services/discover/start-here.js";
@@ -68,11 +102,31 @@ import {
 } from "../../../services/worker-served.js";
 import { recordDeviceReport } from "../../../services/fleet/devices.js";
 import { loadSessionRunnersFor } from "../../../services/focus-sessions/session-runners.js";
+import { agentsWithLiveRun } from "../../../services/agent-dispatch/nobody-running.js";
+
+/**
+ * Whether this computer's waker may start an agent of the roster: THE wake
+ * rule reads it `can_wake`, or `awake` through a runner (`how: "runner"`)
+ * whose template can start it. The second is a runner's stamp, not a process
+ * running now: the stamp outlives the run that made it, so it never hides
+ * handed work from the waker. The sessions decide (`running`), not the stamp;
+ * the route then leaves out such an agent while a run of it is live anywhere
+ * (`agentsWithLiveRun`).
+ */
+export function wakerMayStart(a: {
+  wake: { state: string; how: string | null };
+  template: { wake: unknown } | null;
+}): boolean {
+  if (a.wake.state === "can_wake") return true;
+  return (
+    a.wake.state === "awake" && a.wake.how === "runner" && !!a.template?.wake
+  );
+}
 
 /** What `GET /computers/me/wakes` answers (200). */
 const ComputerWakesSchema = z
   .object({
-    computer: z.object({ id: z.string(), name: z.string().nullable() }),
+    computer: ComputerWakeViewSchema,
     wakesAgents: z.boolean(),
     /** The work protocols this computer takes (every one when it sets none). */
     takes: z.array(z.enum(WORK_PROTOCOLS)),
@@ -83,12 +137,16 @@ const ComputerWakesSchema = z
         name: z.string().nullable(),
         agentType: z.string().nullable(),
         template: z.unknown().nullable(),
-        wake: z.object({ state: z.literal("can_wake") }).passthrough(),
+        wake: z.object({ state: z.enum(["can_wake", "awake"]) }).passthrough(),
         sessions: z.array(
           z.object({
             id: z.string(),
             resume: z.literal(true).optional(),
             running: z.boolean(),
+            /** When the agent was last put on the session (ISO, pod clock). */
+            handedAt: z.string().optional(),
+            /** A session to resume: its newest activity, else when it went quiet. */
+            quietSince: z.string().nullable().optional(),
           })
         ),
       })
@@ -105,13 +163,18 @@ export function registerComputerWakesRoutes(app: HubHono): void {
     tags: ["Computers"],
     summary: "Which agents this computer's waker starts now",
     description:
-      "A connected computer's own key only (the device-flow key). Each call is the waker's poll and stamps its lease. Answers the agents on this computer that can wake and have work handed to them; an empty list with `wakesAgents: false` while the person's \"Wakes agents\" switch is off.",
+      "A connected computer's own key only (the device-flow key). Each call is the waker's poll and stamps its lease. Answers the agents on this computer that it can start (can wake, or awake through a runner) and that have work handed to them, each session saying whether a run of that agent is on it now; an empty list with `wakesAgents: false` while the person's \"Wakes agents\" switch is off.",
     responses: {
       200: { description: "The agents to start", schema: ComputerWakesSchema },
       401: { description: "Unauthorized", schema: ErrorSchema },
       403: {
         description: "Not this computer's own key, or no hub-protocol.read",
         schema: ErrorSchema,
+      },
+      426: {
+        description:
+          "Its Synap CLI is older than this pod takes: run `synap update` on it",
+        schema: CliOutdatedSchema,
       },
       503: { description: "The agents could not be read", schema: ErrorSchema },
     },
@@ -179,8 +242,16 @@ export function registerComputerWakesRoutes(app: HubHono): void {
       reporter: "waker",
     });
 
+    const computer = computerWakeView({
+      id: machine.id,
+      name: machine.name,
+      agentMetadata: machine.meta,
+    });
+    // Below the minimum: refused AFTER the lease (online and out of date).
+    const outdated = cliOutdatedRefusal(header);
+    if (outdated) return c.json({ ...outdated, computer }, 426);
+
     const wakesAgents = wakesAgentsOf(machine.meta);
-    const computer = { id: machine.id, name: machine.name ?? null };
     const takes = computerTakesOf(machine.meta) ?? [...WORK_PROTOCOLS];
     if (!wakesAgents) {
       return c.json({
@@ -217,13 +288,41 @@ export function registerComputerWakesRoutes(app: HubHono): void {
       );
     }
     const mine = roster.agents.filter(
-      (a) =>
-        a.computer?.agentUserId === machine.id && a.wake.state === "can_wake"
+      (a) => a.computer?.agentUserId === machine.id && wakerMayStart(a)
     );
     const handedTo = [];
     const unreadable: string[] = [];
-    for (const a of mine) {
-      const handed = await readHandedToYou(machine.owner, a.agentUserId);
+    // Each agent's handed read is its own (orient's, one per agent of this
+    // computer), and the agents `awake` through a runner that a run is on
+    // now, anywhere, are ONE grouped read: all read together, never one after
+    // another. A busy one is left out (its worker takes the next session); a
+    // failed busy read fails the poll (503), never "nobody is busy".
+    const owner = machine.owner;
+    const awake = mine
+      .filter((a) => a.wake.state === "awake")
+      .map((a) => a.agentUserId);
+    const [handedReads, busy] = await Promise.all([
+      Promise.all(mine.map((a) => readHandedToYou(owner, a.agentUserId))),
+      agentsWithLiveRun(awake).catch((err: unknown) => {
+        logger.warn(
+          { err, machineId: machine.id },
+          "computer wakes: live runs unreadable"
+        );
+        return null;
+      }),
+    ]);
+    if (!busy) {
+      return c.json(
+        {
+          code: "ROSTER_UNAVAILABLE",
+          error: "The agents could not be read. Try again.",
+        },
+        503
+      );
+    }
+    for (const [i, a] of mine.entries()) {
+      if (busy.has(a.agentUserId)) continue;
+      const handed = handedReads[i]!;
       if (!("items" in handed)) {
         // "unavailable" is a failed read, said; "paused" / "bound" cannot be
         // can_wake (the roster already refused them), so they never land here.
@@ -284,6 +383,8 @@ export function registerComputerWakesRoutes(app: HubHono): void {
           running: (runners.get(s.id) ?? []).some(
             (r) => r.live && r.agentUserId === a.agentUserId
           ),
+          ...(s.handedAt ? { handedAt: s.handedAt } : {}),
+          ...(s.resume ? { quietSince: s.quietSince ?? null } : {}),
         })),
       }));
     return c.json({

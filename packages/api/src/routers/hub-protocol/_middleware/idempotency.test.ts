@@ -1,23 +1,59 @@
 /**
  * Hub Protocol Idempotency Middleware — Unit Tests (E1.1)
  *
- * Self-contained: spins up a tiny Hono app per test, no DB mocks. The middleware
- * uses an in-memory store, which we reset between tests via the
- * `__resetIdempotencyStoreForTests` escape hatch.
+ * A tiny Hono app per test over the REAL durable receipt store
+ * (`write_receipts`, migration 0531) on PGlite: the middleware claims a
+ * receipt before the handler runs and replays its stored answer. The table is
+ * emptied between tests. The bounded in-memory LRU is now only the body-keyed
+ * door store (`recallIdempotentResult` / `rememberIdempotentResult`), tested
+ * directly at the end.
  */
 
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const h = vi.hoisted(() => {
+  process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
+  return {
+    client: null as null | { exec: (sql: string) => Promise<unknown> },
+  };
+});
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const { readFileSync } = await import("node:fs");
+  const client = new PGlite();
+  await client.exec(
+    readFileSync(
+      new URL(
+        "../../../../../database/migrations/0531_write_receipts.sql",
+        import.meta.url
+      ),
+      "utf8"
+    )
+  );
+  h.client = client;
+  return { ...actual, db: drizzle(client) };
+});
+
 import {
   __idempotencyStoreSizeForTests,
   __resetIdempotencyStoreForTests,
   idempotencyMiddleware,
+  recallIdempotentResult,
+  rememberIdempotentResult,
 } from "./idempotency.js";
 
-beforeEach(() => {
+beforeEach(async () => {
+  // The PGlite client (and its table) is made by the `@synap/database` mock
+  // factory, which runs on the module's first import: never rely on the code
+  // under test to import it first (the old middleware never does).
+  await import("@synap/database");
   __resetIdempotencyStoreForTests();
-  // Silence the in-memory backend warning so test output stays clean.
+  await h.client!.exec(`DELETE FROM "write_receipts"`);
+  // Silence the secret-body warning so test output stays clean.
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 
@@ -243,72 +279,8 @@ describe("idempotencyMiddleware", () => {
   });
 });
 
-describe("idempotency store bound (memory)", () => {
-  // The client mints a FRESH Idempotency-Key per mutating call, so the cache
-  // hit rate is ~0 outside a within-call retry and every write allocates a
-  // 24h entry. Without a cap the Map grows with write volume for a whole day.
-  const MAX_ENTRIES = 5_000;
-
-  async function post(
-    app: ReturnType<typeof buildApp>,
-    key: string
-  ): Promise<Response> {
-    return app.request("/things", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Idempotency-Key": key,
-      },
-      body: JSON.stringify({ x: 1 }),
-    });
-  }
-
-  it("never exceeds MAX_ENTRIES under a stream of unique keys", async () => {
-    const app = buildApp();
-    app.post("/things", async (c) => c.json({ ok: true }));
-
-    // MAX_ENTRIES + 250 distinct keys — an unbounded Map would hold them all.
-    for (let i = 0; i < MAX_ENTRIES + 250; i++) {
-      await post(app, `unique-key-${i.toString().padStart(6, "0")}`);
-    }
-
-    expect(__idempotencyStoreSizeForTests()).toBe(MAX_ENTRIES);
-  }, 60_000);
-
-  it("evicts least-recently-USED, not merely oldest-written", async () => {
-    const app = buildApp();
-    let invocations = 0;
-    app.post("/things", async (c) => {
-      invocations++;
-      return c.json({ ok: true });
-    });
-
-    // Fill exactly to the cap. `oldest` is the first key written.
-    const oldest = "unique-key-000000";
-    for (let i = 0; i < MAX_ENTRIES; i++) {
-      await post(app, `unique-key-${i.toString().padStart(6, "0")}`);
-    }
-    expect(invocations).toBe(MAX_ENTRIES);
-
-    // Replay it — a cache HIT, which must also mark it as most-recently used.
-    const replay = await post(app, oldest);
-    expect(replay.headers.get("X-Idempotent-Replay")).toBe("true");
-    expect(invocations).toBe(MAX_ENTRIES); // handler did NOT run again
-
-    // Push the cap over with fresh keys. A FIFO would drop `oldest` first;
-    // an LRU drops the keys that were never touched again.
-    for (let i = 0; i < 100; i++) {
-      await post(app, `overflow-key-${i.toString().padStart(6, "0")}`);
-    }
-    expect(__idempotencyStoreSizeForTests()).toBe(MAX_ENTRIES);
-
-    // Still a hit → it survived eviction because it was recently used.
-    const stillCached = await post(app, oldest);
-    expect(stillCached.headers.get("X-Idempotent-Replay")).toBe("true");
-    expect(invocations).toBe(MAX_ENTRIES + 100);
-  }, 60_000);
-
-  it("still serves a within-call retry — the benefit the bound must not cost", async () => {
+describe("a within-call retry (durable)", () => {
+  it("still serves a within-call retry — the benefit the receipt exists for", async () => {
     const app = buildApp();
     let invocations = 0;
     app.post("/things", async (c) => {
@@ -316,12 +288,52 @@ describe("idempotency store bound (memory)", () => {
       return c.json({ id: invocations });
     });
 
-    const key = "retry-key-0001";
-    const first = await post(app, key);
-    const retry = await post(app, key);
+    const post = () =>
+      app.request("/things", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": "retry-key-0001",
+        },
+        body: JSON.stringify({ x: 1 }),
+      });
+    const first = await post();
+    const retry = await post();
 
     expect(invocations).toBe(1);
     expect(retry.headers.get("X-Idempotent-Replay")).toBe("true");
     expect(await retry.json()).toEqual(await first.json());
   });
+});
+
+describe("the body-keyed door store bound (memory)", () => {
+  // `entities.updateMany` keys its replay on a body field and keeps it in the
+  // bounded in-memory LRU. A unique key per call allocates an entry each
+  // time; without a cap the Map grows with write volume for a whole day.
+  const MAX_ENTRIES = 5_000;
+  const keyOf = (i: number) => `unique-key-${i.toString().padStart(6, "0")}`;
+
+  it("never exceeds MAX_ENTRIES under a stream of unique keys", async () => {
+    for (let i = 0; i < MAX_ENTRIES + 250; i++) {
+      await rememberIdempotentResult(keyOf(i), "{}");
+    }
+    expect(__idempotencyStoreSizeForTests()).toBe(MAX_ENTRIES);
+  }, 60_000);
+
+  it("evicts least-recently-USED, not merely oldest-written", async () => {
+    for (let i = 0; i < MAX_ENTRIES; i++) {
+      await rememberIdempotentResult(keyOf(i), `{"i":${i}}`);
+    }
+    // A hit marks the oldest as most recently used.
+    expect(await recallIdempotentResult(keyOf(0))).toBe(`{"i":0}`);
+
+    for (let i = 0; i < 100; i++) {
+      await rememberIdempotentResult(`overflow-key-${i}`, "{}");
+    }
+    expect(__idempotencyStoreSizeForTests()).toBe(MAX_ENTRIES);
+
+    // A FIFO would have dropped key 0; an LRU drops the untouched key 1.
+    expect(await recallIdempotentResult(keyOf(0))).toBe(`{"i":0}`);
+    expect(await recallIdempotentResult(keyOf(1))).toBeNull();
+  }, 60_000);
 });

@@ -43,22 +43,28 @@ import { statusAudience, type StatusSubjectRef } from "./status-floor.js";
 
 const logger = createLogger({ module: "status-realtime" });
 
-/** A transition's subject, in `statusOf`'s words. */
-const SUBJECT_OF: Record<TransitionSubjectType, StatusEventSubjectType> = {
-  entity: "entity",
-  track: "goal",
-  focus_session: "session",
-  playbook_run: "run",
-  proposal: "proposal",
-  slot: "slot",
-};
+/**
+ * A transition's subject, in `statusOf`'s words. A link (links plan L3) has
+ * none yet: no status event names a link, so its move is not pushed (the
+ * clients' half, L6, adds the word and the floor). Its transition still
+ * reaches the log, the reactions and the Waits.
+ */
+const SUBJECT_OF: Record<TransitionSubjectType, StatusEventSubjectType | null> =
+  {
+    entity: "entity",
+    track: "goal",
+    focus_session: "session",
+    playbook_run: "run",
+    proposal: "proposal",
+    slot: "slot",
+    link: null,
+  };
 
 /** `<subject>.transition.completed` → its subject type (the log row's type). */
 const TRANSITION_EVENT_SUBJECT = new Map<string, TransitionSubjectType>(
-  (Object.keys(SUBJECT_OF) as TransitionSubjectType[]).map((t) => [
-    `${t}.transition.completed`,
-    t,
-  ])
+  (Object.keys(SUBJECT_OF) as TransitionSubjectType[])
+    .filter((t) => SUBJECT_OF[t] !== null)
+    .map((t) => [`${t}.transition.completed`, t])
 );
 
 const str = (v: unknown): string | null =>
@@ -94,6 +100,7 @@ export function statusTransitionPush(
   // A role's move without its facet cannot be floored as the role: not sent.
   if (role && !facetId) return null;
   const type = SUBJECT_OF[subjectType];
+  if (!type) return null;
   return {
     event: EventNames.STATUS_TRANSITION_COMPLETED,
     subject: { type, id: row.subjectId, facetId: role ? facetId : null },

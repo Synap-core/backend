@@ -4,6 +4,7 @@
 import { resolveTemplate } from "../template-resolve.js";
 import { resolveAuthoredVaultRefs } from "../../utils/authored-vault-refs.js";
 import {
+  guardAgentOutwardEffect,
   guardProducerEffect,
   PolicyBlockedError,
 } from "../../utils/automation-governance.js";
@@ -23,6 +24,8 @@ export async function executeFetchStep(
     workspaceId: string;
     /** The causal-chain producer (see the webhook node's guard in output.ts). */
     producerAgentUserId?: string | null;
+    /** The run's governed agent (`RunChainContext.actorAgentUserId`). */
+    governedAgentUserId?: string | null;
   }
 ): Promise<Record<string, unknown>> {
   // CONFUSED-DEPUTY GUARD, the same one the `webhook` node runs: a fetch sends
@@ -44,6 +47,23 @@ export async function executeFetchStep(
       guard.kind === "deny"
         ? `fetch denied by producer-agent governance (confused-deputy guard): ${guard.reason ?? "denied"}`
         : `fetch cannot auto-execute: an agent produced this trigger, so a human-owned automation may not send a request with the owner's credentials ungoverned (confused-deputy guard).`
+    );
+  }
+  // OUTWARD STEP OF AN AGENT'S AUTOMATION (H2), the webhook node's guard:
+  // a request leaves the pod with run data in it, so a run judged under its
+  // agent's rules sends only when a rule names `webhook.send` for that agent.
+  const outward = await guardAgentOutwardEffect({
+    governedAgentUserId: opts.governedAgentUserId,
+    workspaceId: opts.workspaceId,
+    subjectType: "webhook",
+    action: "send",
+  });
+  if ("block" in outward) {
+    throw new PolicyBlockedError(
+      outward.kind,
+      outward.kind === "deny"
+        ? `fetch denied by the governance of the agent this automation runs for: ${outward.reason ?? "denied"}`
+        : `fetch not sent: this automation runs under its agent's rules, and a request reaches outside the pod. A person approves this automation, or allows "webhook.send" for its agent, before it sends.`
     );
   }
 

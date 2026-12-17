@@ -36,7 +36,10 @@
  *     terminal, or the intake is idle with nothing left to review (the receipt
  *     rule). The work reaper never stales a run (`runSessionWhere`, below).
  *     It closes as its run ended: `failed` when its last playbook run or its
- *     automation run failed, else `closed` (`endedRunCloseStatusSql`).
+ *     automation run failed, or an intake run recorded its progress `failed`,
+ *     else `closed` (`endedRunCloseStatusSql`). An import run whose every
+ *     proposal was declined is closed at once, on the decision, by
+ *     {@link closeDeclinedImportRun}; this move stays its backstop.
  *  5. A PLANNED step (`forming`) whose blockers delivered and whose date came
  *     WAKES to active (`planned-wake.ts`, founder P3): the net under the
  *     unblock reactor, and the only waker of a date.
@@ -79,10 +82,12 @@ import {
   runStatusesIn,
 } from "@synap-core/types/units";
 import { UNDERWAY_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
+import { isImportRunSession } from "@synap-core/types/imports";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { sessionKindWhere } from "./session-kind.js";
 import { attachNextMove } from "./session-path-sections.js";
 import { completeFocusSession } from "./complete-session.js";
+import type { ImportStageKey } from "../import/import-playbook.js";
 
 const logger = createLogger({ module: "session-lifecycle-sweep" });
 
@@ -369,8 +374,11 @@ export const ENDED_RUN_FAILED_SUMMARY = "Closed automatically: its run failed.";
 
 /**
  * SQL text, `'failed'` or `'closed'`: how move 4 closes a session whose run
- * ended. `failed` when its LAST playbook run (by start) ended `failed`, or
- * when its automation run did; `closed` otherwise. Before (finding fee32117)
+ * ended. `failed` when its LAST playbook run (by start) ended `failed`, when
+ * its automation run did, or when an intake run recorded its own progress as
+ * `failed` (`metadata.run.progress.state`, the manifest's one writer
+ * `recordSessionRunManifest`: an import corpus job that did not finish);
+ * `closed` otherwise. Before (finding fee32117)
  * every ended run closed `closed`: a run that failed or stopped at its budget
  * read as finished work (session 0c21c33e: run failed at its budget with 0 of
  * 6 outcomes met, swept `closed` an hour later). The run's own verdict, never
@@ -392,6 +400,7 @@ export function endedRunCloseStatusSql(): SQL<"failed" | "closed"> {
       WHERE ar.id = ${uuidFromTextSql(drizzleSql`focus_sessions.metadata ->> 'automationRunId'`)}
         AND ar.status = 'failed'
     ) THEN 'failed'
+    WHEN focus_sessions.metadata #>> '{run,progress,state}' = 'failed' THEN 'failed'
     ELSE 'closed'
   END)`;
 }
@@ -489,6 +498,86 @@ export async function closeStagelessRunSessionAtTurnEnd(
     userId: row.userId,
     terminalStatus: "closed",
     summary: ENDED_RUN_CLOSE_SUMMARY,
+    actor: { kind: "system", userId: row.userId },
+  });
+  return closed?.session.status === "closed";
+}
+
+// ── 4c. An import run whose every proposal was declined ────────────────────
+
+/**
+ * The proposal statuses that apply nothing and wait on no one: the person
+ * rejected it, its filer withdrew it, or it expired. Any other status (pending,
+ * approved, applied, failed to apply) keeps the run where it is.
+ */
+const DECLINED_PROPOSAL_STATUSES = [
+  "rejected",
+  "withdrawn",
+  "expired",
+] as const;
+
+/** What an import run says when it is closed because every proposal was declined. */
+export const IMPORT_RUN_DECLINED_SUMMARY =
+  "Closed: every proposal of this import was rejected, so nothing was imported.";
+
+/**
+ * Close ONE import run at once when the person rejected every proposal it
+ * filed (called by `import-run-declined-reactor.ts` on a proposal's move).
+ * Before, such a run read "Review" until the ended-run sweep's idle window
+ * (move 4, intake branch) closed it.
+ *
+ * It closes only a run that waits on nothing else: an import run
+ * (`isImportRunSession`, the one rule its page reads) at its `review` stage,
+ * whose corpus job is not running and whose curate phase (if any) is `done`
+ * (every bundle filed), with no proposal pending, at least one rejected and
+ * none approved or applied, owing the person nothing and with no stage gate
+ * waiting. A run with an applied proposal is the commit path's
+ * (`run-commit.ts`). `closed`, not `cancelled`: the run did its work, the
+ * person decided. Through the one close door. Returns whether it closed.
+ */
+export async function closeDeclinedImportRun(
+  sessionId: string
+): Promise<boolean> {
+  const [row] = await db
+    .select({
+      id: focusSessions.id,
+      userId: focusSessions.userId,
+      intake: drizzleSql<unknown>`${focusSessions.metadata} -> 'intake'`,
+      curation: drizzleSql<unknown>`${focusSessions.metadata} -> 'importCuration'`,
+    })
+    .from(focusSessions)
+    .where(
+      and(
+        eq(focusSessions.id, sessionId),
+        inArray(focusSessions.status, [...UNDERWAY_SESSION_STATUSES]),
+        eq(focusSessions.currentStage, "review" satisfies ImportStageKey),
+        drizzleSql`coalesce(${focusSessions.metadata} #>> '{run,progress,state}', '') <> 'running'`,
+        drizzleSql`(NOT (${focusSessions.metadata} ? 'importCuration') OR ${focusSessions.metadata} #>> '{importCuration,phase}' = 'done')`,
+        drizzleSql`EXISTS (
+          SELECT 1 FROM proposals p
+          WHERE p.session_id = ${focusSessions.id} AND p.status = 'rejected'
+        )`,
+        drizzleSql`NOT EXISTS (
+          SELECT 1 FROM proposals p
+          WHERE p.session_id = ${focusSessions.id}
+            AND p.status NOT IN (${sqlList(DECLINED_PROPOSAL_STATUSES)})
+        )`,
+        nothingOwed(),
+        drizzleSql`NOT ${stageGatePendingIn(focusSessions.id)}`
+      )
+    )
+    .limit(1);
+  if (
+    !row ||
+    !isImportRunSession({ intake: row.intake, importCuration: row.curation })
+  ) {
+    return false;
+  }
+  const closed = await completeFocusSession({
+    sessionId: row.id,
+    userId: row.userId,
+    terminalStatus: "closed",
+    summary: IMPORT_RUN_DECLINED_SUMMARY,
     actor: { kind: "system", userId: row.userId },
   });
   return closed?.session.status === "closed";

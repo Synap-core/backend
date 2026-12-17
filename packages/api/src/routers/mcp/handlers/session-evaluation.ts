@@ -15,6 +15,39 @@
 import { z } from "zod";
 import { sessionEvidenceSchema } from "../../../schemas/session-criteria.js";
 import { ok, requireScope, type McpHandlerMap } from "./shared.js";
+import { db, focusSessions, and, eq } from "@synap/database";
+import { createLogger } from "@synap-core/core";
+import type { ExpectedOutput } from "@synap/playbooks";
+import {
+  questionCountsOf,
+  type QuestionCounts,
+} from "../../../services/focus-sessions/question-counts.js";
+
+/** The session's questions, counted; null when it is not the caller's. */
+async function readQuestionCounts(
+  sessionId: string,
+  userId: string
+): Promise<QuestionCounts | null> {
+  try {
+    const [row] = await db
+      .select({ outputs: focusSessions.expectedOutputs })
+      .from(focusSessions)
+      .where(
+        and(eq(focusSessions.id, sessionId), eq(focusSessions.userId, userId))
+      )
+      .limit(1);
+    if (!row) return null;
+    return questionCountsOf(
+      Array.isArray(row.outputs) ? (row.outputs as ExpectedOutput[]) : []
+    );
+  } catch (err) {
+    // The grade stands without its count: said in the log, never failed.
+    logger.warn({ err, sessionId }, "evaluate_session: questions not counted");
+    return null;
+  }
+}
+
+const logger = createLogger({ module: "mcp-session-evaluation" });
 
 export const EvaluateSessionArgsSchema = z.object({
   sessionId: z.string().uuid(),
@@ -54,8 +87,12 @@ export const sessionEvaluationHandlers = {
     // it, on which attempt, and why. The Hub REST and tRPC doors keep the
     // whole read shape.
     const { criteria: _criteria, evaluations, ...rest } = result;
+    // ITS QUESTIONS, counted (A5 friction): what this session asked the
+    // person and where each went. Said only when it asked any.
+    const questions = await readQuestionCounts(parsed.data.sessionId, userId);
     return ok({
       ...rest,
+      ...(questions && questions.asked > 0 ? { questions } : {}),
       evaluations: evaluations.map((e) => ({
         criterionKey: e.criterionKey,
         verdict: e.verdict,

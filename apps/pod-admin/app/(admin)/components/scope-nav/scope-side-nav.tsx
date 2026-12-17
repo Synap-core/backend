@@ -67,6 +67,7 @@ import {
 } from "../../../../lib/console-nav";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { useBeside } from "../../../_lib/beside/beside-host";
+import { BesideFirstLink } from "../../../_lib/beside/beside-door";
 import { CATALOGS as BESIDE_CATALOGS } from "../../../_lib/beside/copy";
 import {
   DrawerSection,
@@ -74,11 +75,12 @@ import {
   useNavWords,
   useOpenSections,
 } from "../side-nav";
-import { useConsoleRole } from "../side-nav-role";
+import { useConsoleGate, useConsoleRole } from "../side-nav-role";
 import { NAV_ICONS } from "../nav-icons";
 import { SCOPE_NAV_CATALOGS } from "./copy";
 import {
   activeRowKey,
+  scopeBesideObject,
   scopeGoalsHref,
   scopeHref,
   scopedSectionView,
@@ -353,6 +355,7 @@ function ReadyNav({
     <NavRow
       key={r.key}
       href={scopeHref(nav.scope, r.target)}
+      beside={scopeBesideObject(r.target)}
       label={word(r)}
       Icon={iconOf(r.target)}
       active={active === r.key}
@@ -448,6 +451,7 @@ function ScopeSections({
   onNavigate?: () => void;
 }) {
   const role = useConsoleRole();
+  const opens = useConsoleGate();
   const words = useNavWords();
   const activeSection = activeSectionId(pathname);
   const activePage = activeNavId(pathname);
@@ -455,7 +459,7 @@ function ScopeSections({
   const views = sections
     .map((r) => (r.target.kind === "section" ? r.target.section : null))
     .filter((id): id is SpaceNavSection => id !== null)
-    .map((id) => sectionFor(navSection(id), role))
+    .map((id) => sectionFor(navSection(id), role, opens))
     .filter((v): v is NavSectionView => v !== null)
     .map((v) => scopedSectionView(scope, v));
   return (
@@ -557,6 +561,7 @@ function NavGroup({
 
 function NavRow({
   href,
+  beside,
   label,
   Icon,
   active,
@@ -564,27 +569,50 @@ function NavRow({
   onNavigate,
 }: {
   href: string;
+  /** The object this row opens beside the page first (a chat), else none. */
+  beside?: { kind: string; id: string } | null;
   label: string;
   Icon: LucideIcon;
   active: boolean;
   size: Size;
   onNavigate?: () => void;
 }) {
+  const className = [
+    "flex items-center rounded-lg tracking-tight transition-colors",
+    ROW[size],
+    FOCUS,
+    ROW_STATE(active),
+  ].join(" ");
+  const body = (
+    <>
+      <Icon className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
+      <span className="truncate">{label}</span>
+    </>
+  );
+  if (beside) {
+    return (
+      <BesideFirstLink
+        kind={beside.kind}
+        id={beside.id}
+        href={href}
+        onNavigate={onNavigate}
+        aria-current={active ? "page" : undefined}
+        title={label}
+        className={className}
+      >
+        {body}
+      </BesideFirstLink>
+    );
+  }
   return (
     <Link
       href={href}
       onClick={onNavigate}
       aria-current={active ? "page" : undefined}
       title={label}
-      className={[
-        "flex items-center rounded-lg tracking-tight transition-colors",
-        ROW[size],
-        FOCUS,
-        ROW_STATE(active),
-      ].join(" ")}
+      className={className}
     >
-      <Icon className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
-      <span className="truncate">{label}</span>
+      {body}
     </Link>
   );
 }

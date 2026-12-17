@@ -33,7 +33,7 @@ describe("agent × work matrix words", () => {
       "mixed",
       "off",
     ]);
-    expect(resolveMatrixMarkLabel("auto")).toBe("Acts");
+    expect(resolveMatrixMarkLabel("auto")).toBe("Goes ahead");
     expect(resolveMatrixMarkLabel("mixed")).toBe("Mixed");
   });
 });

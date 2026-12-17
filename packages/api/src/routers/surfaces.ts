@@ -23,6 +23,7 @@
 import { z } from "zod";
 import { router, protectedProcedure, podAdminProcedure } from "../trpc.js";
 import { requireUserId } from "../utils/user-scoped.js";
+import { projectLensSpaceIds } from "../utils/project-lens-spaces.js";
 import { AccessContext } from "../access/context.js";
 import { buildRendererUsage } from "../services/surfaces/renderer-usage.js";
 import { surfacesForObject } from "../services/surfaces/for-object.js";
@@ -285,16 +286,28 @@ export const surfacesRouter = router({
           limit: z.number().int().min(1).max(POD_ATTACHED_PAGE_MAX).default(50),
           cursor: z.string().max(200).nullish(),
           slot: z.string().min(1).max(40).nullish(),
+          /** One space; `null` = the pod-wide ones (no space). Omitted = all. */
           workspaceId: z.string().uuid().nullish(),
+          /**
+           * One project: the attachments of its spaces, read as Data and
+           * Engine read a project (`projectLensSpaceIds`). Ignored when
+           * `workspaceId` is given.
+           */
+          projectId: z.string().uuid().nullish(),
         })
         .optional()
     )
-    .query(({ ctx, input }) =>
+    .query(async ({ ctx, input }) =>
       listPodAttachedSurfaces(AccessContext.from(ctx), {
         limit: input?.limit ?? 50,
         cursor: input?.cursor ?? null,
         slot: input?.slot ?? null,
-        workspaceId: input?.workspaceId ?? null,
+        workspaceId: input?.workspaceId,
+        ...(input?.workspaceId === undefined && input?.projectId
+          ? {
+              workspaceIds: await projectLensSpaceIds(ctx, input.projectId),
+            }
+          : {}),
       })
     ),
 

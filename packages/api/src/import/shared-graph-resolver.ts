@@ -54,7 +54,8 @@ export class SharedGraphResolver {
    *
    * The returned id may be a synthetic ref (for an earlier-chunk creation) — the
    * deep importer treats it as `existingEntityId`, and on materialize that ref
-   * resolves to the real id via the cumulative ref→id map (applyLarge seeds it).
+   * resolves to the real id through the ref→id map of the one materialize
+   * call that applies the whole graph.
    */
   async resolveExisting(slug: string, title: string): Promise<string | null> {
     const k = SharedGraphResolver.key(slug, title);

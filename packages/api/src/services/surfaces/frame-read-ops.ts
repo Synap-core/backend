@@ -34,8 +34,19 @@ import {
   type GraphSkeletonRead,
   DATA_MAP_MAX_NODES,
   GRAPH_SKELETON_VERSION_MAX,
+  RELATIONS_FROM_PAGE_MAX,
+  relationsFromAnswer,
+  ENTITIES_WINDOW_FRAME_MAX_LIMIT,
+  EVENTS_WINDOW_MAX_LIMIT,
+  TIME_READ_CAPS,
+  entitiesWindowAnswer,
+  eventsWindowAnswer,
   CELL_BRIDGE_BATCH_MAX,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
+  CHAT_MESSAGES_FRAME_MAX_LIMIT,
+  CHAT_MENTIONABLES_MAX_LIMIT,
+  CHAT_MENTIONABLE_KINDS,
+  CHAT_SEARCH_FRAME_MAX_LIMIT,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
   cellBridgeListKeys,
   cellBridgeReadRefusal,
@@ -175,6 +186,50 @@ export async function readProjectEntitiesCount(
   return entitiesRouter
     .createCaller({ ...viewerCtx, workspaceId: null } as Context)
     .count(defined({ ...entitiesCountParams("entities.count", p), projectId }));
+}
+
+/**
+ * A time read's window (frame contract 33): `from` and `to` are required ISO
+ * instants. Their span is the procedure's to judge (`timeWindowProblem`).
+ */
+function windowParams(op: string, p: Params): { from: Date; to: Date } {
+  const from = isoInstant(op, "from", p.from);
+  const to = isoInstant(op, "to", p.to);
+  if (!from || !to) throw badRequest(`"${op}" needs from and to.`);
+  return { from, to };
+}
+
+/** `entities.window`'s input from a frame's params, without its lens. */
+function entitiesWindowParams(op: string, p: Params) {
+  return {
+    ...windowParams(op, p),
+    statusCategory: listOfKnown(p.statusCategories) as never,
+    timeZone: str(p.timeZone),
+    limit:
+      int(p.limit, 1, ENTITIES_WINDOW_FRAME_MAX_LIMIT) ??
+      ENTITIES_WINDOW_FRAME_MAX_LIMIT,
+    // A frame gets identity, status and the dates, never the properties.
+    detail: "lean" as const,
+  };
+}
+
+/**
+ * `entities.window` under a project LENS (`CELL_BRIDGE_PROJECT_MERGED_OPS`):
+ * what is dated in the project, over the caller's whole floor, read ONCE.
+ */
+export async function readProjectEntitiesWindow(
+  viewerCtx: Context,
+  projectId: string,
+  p: Params
+): Promise<unknown> {
+  const { entitiesRouter } = await import("../../routers/entities.js");
+  return entitiesWindowAnswer(
+    await entitiesRouter
+      .createCaller({ ...viewerCtx, workspaceId: null } as Context)
+      .window(
+        defined({ ...entitiesWindowParams("entities.window", p), projectId })
+      )
+  );
 }
 
 /** `work.graph`'s `trackId`: one goal's id, or none; anything else is the frame's error. */
@@ -426,7 +481,7 @@ export async function runFrameReadOp(
     }
     case "lifecycle.board": {
       const { lifecycleRouter } = await import("../../routers/lifecycle.js");
-      const days = int(p.windowDays, 1, 366);
+      const days = int(p.windowDays, 1, TIME_READ_CAPS.dated.narrowedDays);
       const boardSlug = required(op, "a profileSlug", str(p.profileSlug));
       if (narrowTo) {
         // A KIND's board reads the intersection of the explicit space and the
@@ -458,7 +513,7 @@ export async function runFrameReadOp(
     case "flow.of": {
       const { flowRouter } = await import("../../routers/flow.js");
       const caller = flowRouter.createCaller(ctx);
-      const days = int(p.windowDays, 1, 366);
+      const days = int(p.windowDays, 1, TIME_READ_CAPS.dated.narrowedDays);
       const one = (profileSlug: string) =>
         caller.of(
           defined({
@@ -609,6 +664,15 @@ export async function runFrameReadOp(
         slot: required(op, "a slot", str(p.slot)),
       });
     }
+    // One request (frame contract 36): the read a proposal card draws from,
+    // the viewer's own `proposals.get` projected lean; a request the viewer
+    // may not see is NOT_FOUND, never told apart from one that is not there.
+    case "proposals.get": {
+      const id = required(op, "an id", str(p.id));
+      if (!isUuid(id)) throw badRequest(`"${op}" id is not a request's id.`);
+      const { readProposalCard } = await import("../proposals/card-read.js");
+      return readProposalCard(ctx, id);
+    }
     case "playbook.process": {
       // By id, whatever the lens: the process reads the playbook on the
       // caller's floor and each part in the playbook's OWN space.
@@ -704,6 +768,76 @@ export async function runFrameReadOp(
       return keys
         ? runFrameBatch(keys, one)
         : one(required(op, "an id", str(p.id)));
+    }
+    case "relations.from": {
+      // The links leaving some things (frame contract 32): a graph view's
+      // frame asks the relations among its rows, a list of things at a time
+      // (`relations.list` with `sourceIds`, the same floor the desktop's graph
+      // view reads), never one read per row. The lens is the door's: an
+      // omitted `workspaceId` reads the context's space, which is the door's.
+      const sourceIds = batchKeys(op, p, "sourceIds", "id");
+      if (!sourceIds) throw badRequest(`"${op}" needs sourceIds.`);
+      const limit =
+        int(p.limit, 1, RELATIONS_FROM_PAGE_MAX) ?? RELATIONS_FROM_PAGE_MAX;
+      const { relationsRouter } = await import("../../routers/relations.js");
+      return relationsFromAnswer(
+        await relationsRouter.createCaller(ctx).list(
+          defined({
+            sourceIds,
+            type: str(p.type),
+            limit,
+            offset: int(p.offset, 0, 100_000) ?? 0,
+          })
+        ),
+        limit
+      );
+    }
+    case "events.window": {
+      // What happened in a window (frame contract 33): THE events door
+      // (`events.window`, the floored read `events.search` makes), lean and
+      // keyset-paged, in the door's space. Events carry no project: refused
+      // under one before this runs (`CELL_BRIDGE_PROJECT_REFUSED_OPS`).
+      const list = (name: string) => {
+        const raw = str(p[name]);
+        if (raw === undefined) return undefined;
+        const keys = cellBridgeListKeys(raw);
+        if (!keys) {
+          throw badRequest(
+            `"${op}" ${name} holds 1 to ${CELL_BRIDGE_BATCH_MAX} keys.`
+          );
+        }
+        return keys;
+      };
+      const { eventsRouter } = await import("../../routers/events.js");
+      return eventsWindowAnswer(
+        await eventsRouter.createCaller(ctx).window(
+          defined({
+            ...windowParams(op, p),
+            workspaceId: ws,
+            sessionId: str(p.sessionId),
+            subjectIds: list("subjectIds"),
+            types: list("types"),
+            subjectTypes: list("subjectTypes"),
+            cursor: str(p.cursor),
+            limit: int(p.limit, 1, EVENTS_WINDOW_MAX_LIMIT),
+          })
+        )
+      );
+    }
+    case "entities.window": {
+      // What is dated in a window, across kinds (frame contract 33): THE
+      // cross-kind window (`entities.window`, `readTimeWindow`), lean. In the
+      // door's space; a project filter narrows to the project inside it.
+      const { entitiesRouter } = await import("../../routers/entities.js");
+      return entitiesWindowAnswer(
+        await entitiesRouter.createCaller(ctx).window(
+          defined({
+            ...entitiesWindowParams(op, p),
+            workspaceId: ws,
+            ...(narrowTo ? { projectId: narrowTo } : {}),
+          })
+        )
+      );
     }
     // ── What a space runs (the machinery reads, decision d2389fad). Each answer
     // goes through its allowlist in `@synap-core/types/cell-bridge`, so a
@@ -1129,6 +1263,73 @@ export async function runFrameReadOp(
         trackId: goalParam(op, p),
       });
     }
+    // A CHANNEL and its messages (frame contract 34): the procedures the
+    // room's own page reads, as the viewer (the channel visibility rule
+    // floors both), unlensed: one channel by its id. The answers are the
+    // procedures' own, so the room (`RoomView`) runs in a frame on its own
+    // hooks; a page is capped at `CHAT_MESSAGES_FRAME_MAX_LIMIT`.
+    case "chat.channel": {
+      const { channelsRouter } = await import("../../routers/channels.js");
+      return channelsRouter.createCaller(ctx).getChannel({
+        channelId: required(op, "a channelId", str(p.channelId)),
+        includeContext: bool(p.includeContext) ?? false,
+        includeBranches: false,
+        // Frame contract 37: where the room lives, for its header trail.
+        includePlace: bool(p.includePlace) ?? false,
+      });
+    }
+    case "chat.messages": {
+      const { channelsRouter } = await import("../../routers/channels.js");
+      return channelsRouter.createCaller(ctx).getMessages(
+        defined({
+          threadId: required(op, "a channelId", str(p.channelId)),
+          cursor: str(p.cursor),
+          limit:
+            int(p.limit, 1, CHAT_MESSAGES_FRAME_MAX_LIMIT) ??
+            CHAT_MESSAGES_FRAME_MAX_LIMIT,
+        })
+      );
+    }
+    case "chat.members": {
+      const { channelsRouter } = await import("../../routers/channels.js");
+      return channelsRouter.createCaller(ctx).listRoomMembers({
+        channelId: required(op, "a channelId", str(p.channelId)),
+      });
+    }
+    // The room's composer `@` and `#`, and search in the room (frame
+    // contract 37): the procedures the app's own room reads, as the viewer
+    // (the channel visibility rule first, then each kind's own rule), scoped
+    // by the ONE channel they name. Unknown kinds are dropped here (the
+    // procedure's enum would refuse the whole read); a limit past the cap is
+    // held to it.
+    case "chat.mentionables": {
+      const kinds = listOfKnown(p.kinds, CHAT_MENTIONABLE_KINDS);
+      // Kinds asked and none known: the frame's error, never "every kind".
+      if (p.kinds !== undefined && !kinds)
+        throw badRequest(
+          `"${op}" knows no kind of these (${CHAT_MENTIONABLE_KINDS.join(", ")}).`
+        );
+      const { channelsRouter } = await import("../../routers/channels.js");
+      return channelsRouter.createCaller(ctx).listMentionables(
+        defined({
+          channelId: required(op, "a channelId", str(p.channelId)),
+          query: str(p.query),
+          kinds: kinds as
+            Array<(typeof CHAT_MENTIONABLE_KINDS)[number]> | undefined,
+          limit: int(p.limit, 1, CHAT_MENTIONABLES_MAX_LIMIT),
+        })
+      );
+    }
+    case "chat.search": {
+      const { channelsRouter } = await import("../../routers/channels.js");
+      return channelsRouter.createCaller(ctx).searchMessages(
+        defined({
+          channelId: required(op, "a channelId", str(p.channelId)),
+          query: required(op, "a query", str(p.query)?.trim()),
+          limit: int(p.limit, 1, CHAT_SEARCH_FRAME_MAX_LIMIT),
+        })
+      );
+    }
     default: {
       // Every op of the one table has a case: a new op fails the build here.
       const unanswered: never = op;
@@ -1211,17 +1412,30 @@ export async function runAcrossProjectSpaces(
  * project (`getSystemMapOverview`'s project narrow, the cross-cutting data
  * lens), read ONCE over the viewer's whole floor. One read, not one per
  * space: a thing homed in one space that wears a role in another is
- * counted once, and a link between two of its spaces is kept.
+ * counted once, and a link between two of its spaces is kept. A caller
+ * whose key is bound to a space or granted some reads only the project's
+ * spaces it reads (`inSpaces`), as `graph.skeleton` does: never wider than
+ * its single-space read.
  */
 export async function readProjectDataKinds(
   ctx: Context,
-  projectId: string
+  projectId: string,
+  inSpaces?: readonly string[]
 ): Promise<DataKindsAnswer> {
-  const { graphRouter } = await import("../../routers/graph.js");
+  if (!ctx.userId) {
+    throw new TRPCError({ code: "UNAUTHORIZED", message: "Sign in." });
+  }
+  const { readSystemMapOverview } = await import("../../routers/graph.js");
   return dataKindsAnswer(
-    await graphRouter
-      .createCaller(ctx)
-      .getSystemMapOverview({ allData: true, projectId })
+    await readSystemMapOverview(
+      {
+        userId: ctx.userId,
+        agentUserId: ctx.agentUserId ?? null,
+        isHubProtocol: ctx.isHubProtocol,
+      },
+      { allData: true, includePodWide: false, projectId },
+      inSpaces
+    )
   );
 }
 

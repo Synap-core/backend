@@ -22,6 +22,7 @@ import {
   and,
   db,
   documents,
+  drizzleSql,
   entities,
   eq,
   focusSessions,
@@ -58,6 +59,8 @@ import {
   type ProposalFailureMeta,
 } from "../../routers/proposals/failure-classification.js";
 import { redactForStorage, redactSecrets } from "../../utils/redact-secrets.js";
+// The entity property naming the file an import record came from.
+import { IMPORT_SOURCE_DOCUMENT_PROPERTY } from "../../import/import-stable-identity.js";
 import { recordProposalFault } from "../server-faults/record.js";
 import type { KindMissingDetail } from "../../utils/kind-missing.js";
 import {
@@ -108,6 +111,12 @@ export interface CompleteMaterializedRecord extends ProposalMaterializedRecord {
    * Undo puts each `before` back only while the document still holds `after`.
    */
   documentEdit?: DocumentEditRecord;
+  /**
+   * Entity BODIES a composite's `update_entity` rewrote (`patch.body`, a
+   * re-import of a changed file): each body's text before and after, put
+   * back the same way (`undoDocumentEdit`). Present only when some.
+   */
+  documentEdits?: DocumentEditRecord[];
   /** ISO time the record was last stamped. */
   stampedAt?: string;
   /**
@@ -282,6 +291,8 @@ export interface MaterializedOpRecord {
    * record's `propertyDiffs`; a config update carries it here.
    */
   update?: RowPatchRecord;
+  /** `update_entity` with a body rewrite: what it changed in the body. */
+  documentEdit?: DocumentEditRecord;
   /** Set when THIS op was reverted on its own (`proposals.revert` with `opKey`). */
   revertedAt?: string;
   revertedBy?: string;
@@ -426,6 +437,7 @@ export function buildMaterializedRecord(
       ...(extra?.propertyDiffs ?? []),
     ],
     ...rowPatchFields(result),
+    ...documentEditFields(result),
     ...planRecordFields(result),
     byOp: buildByOp(result),
   };
@@ -465,6 +477,16 @@ function rowPatchOf(
     before: u.before,
     after: u.after,
   };
+}
+
+/** Bodies `update_entity` ops rewrote. Present only when there are some. */
+function documentEditFields(
+  result: RecordSource
+): Partial<CompleteMaterializedRecord> {
+  const documentEdits = (result.updates ?? []).flatMap((u) =>
+    u.documentEdit ? [u.documentEdit] : []
+  );
+  return documentEdits.length > 0 ? { documentEdits } : {};
 }
 
 /** Config rows `update_*` ops changed. Present only when there are some. */
@@ -651,7 +673,11 @@ function buildByOp(result: RecordSource): Record<string, MaterializedOpRecord> {
   for (const u of result.updates ?? []) {
     byOp[u.ref] =
       u.op === "update_entity"
-        ? { op: u.op, entityId: u.targetId }
+        ? {
+            op: u.op,
+            entityId: u.targetId,
+            ...(u.documentEdit ? { documentEdit: u.documentEdit } : {}),
+          }
         : {
             op: u.op,
             update: {
@@ -864,6 +890,17 @@ export function mergeMaterializedRecords(
       );
     }
     merged.rowPatches = [...patches.values()];
+  }
+  if (older?.documentEdits || newer.documentEdits) {
+    // The same write stamped twice (a re-stamp) is one edit.
+    const edits = new Map<string, DocumentEditRecord>();
+    for (const edit of [
+      ...(older?.documentEdits ?? []),
+      ...(newer.documentEdits ?? []),
+    ]) {
+      edits.set(JSON.stringify(edit), edit);
+    }
+    merged.documentEdits = [...edits.values()];
   }
   if (older?.byOp || newer.byOp) {
     const byOp = { ...(older?.byOp ?? {}) };
@@ -1551,25 +1588,50 @@ export async function writeProducedEdges(args: {
     );
   if (ownedDocuments.length === 0) return { inserted: 0 };
   const liveEntities = await database
-    .select({ id: entities.id, workspaceId: entities.workspaceId })
+    .select({
+      id: entities.id,
+      workspaceId: entities.workspaceId,
+      sourceDocumentId: drizzleSql<
+        string | null
+      >`${entities.properties} ->> ${IMPORT_SOURCE_DOCUMENT_PROPERTY}`,
+    })
     .from(entities)
     .where(inArray(entities.id, entityIds));
   if (liveEntities.length === 0) return { inserted: 0 };
 
+  // An import names, on each record, the ONE file it was read or drawn from
+  // (`importSourceDocumentId`): that file produced it, not every file of the
+  // run (a 12-file run gave every record 12 "produced" edges). When the run's
+  // records carry it, each links to its own document only and a record that
+  // names none gets no document edge. A capture (one text, no such property)
+  // links every document to every entity, as before.
+  const owned = new Set(ownedDocuments.map((d) => d.id));
+  const perRecord = liveEntities.some(
+    (e) => e.sourceDocumentId !== null && owned.has(e.sourceDocumentId)
+  );
+  const pairs = perRecord
+    ? liveEntities.flatMap((entity) =>
+        entity.sourceDocumentId !== null && owned.has(entity.sourceDocumentId)
+          ? [{ doc: { id: entity.sourceDocumentId }, entity }]
+          : []
+      )
+    : ownedDocuments.flatMap((doc) =>
+        liveEntities.map((entity) => ({ doc, entity }))
+      );
+  if (pairs.length === 0) return { inserted: 0 };
+
   const inserted = await database
     .insert(links)
     .values(
-      ownedDocuments.flatMap((doc) =>
-        liveEntities.map((entity) => ({
-          workspaceId: entity.workspaceId,
-          fromType: "document" as const,
-          fromId: doc.id,
-          toType: "entity" as const,
-          toId: entity.id,
-          linkType: "produced" as const,
-          metadata: args.proposalId ? { proposalId: args.proposalId } : {},
-        }))
-      )
+      pairs.map(({ doc, entity }) => ({
+        workspaceId: entity.workspaceId,
+        fromType: "document" as const,
+        fromId: doc.id,
+        toType: "entity" as const,
+        toId: entity.id,
+        linkType: "produced" as const,
+        metadata: args.proposalId ? { proposalId: args.proposalId } : {},
+      }))
     )
     .onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)
     .returning({ id: links.id });

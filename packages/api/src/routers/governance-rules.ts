@@ -58,6 +58,8 @@ import {
   readOwnOrganiseDefault,
   setOwnOrganiseDefault,
   readPodClassDefault,
+  readPodGovernanceMode,
+  setPodGovernanceMode,
   nonWidenableFloorAtPod,
   setPodClassDefault,
   readPodNumberSetting,
@@ -110,6 +112,12 @@ import { readAlwaysFor } from "../services/proposals/always-for.js";
 import { authoredByUser } from "../services/agent-identity-service.js";
 import { appAgentGovernanceDenial } from "../services/app-agent-floor.js";
 import { readAgentMatrix } from "../services/governance/agent-matrix.js";
+import { orchestratorProof } from "../services/agent-dispatch/orchestrator.js";
+import {
+  readOrchestratorHandOff,
+  setOrchestratorHandOff,
+} from "../services/governance/orchestrator-hand-off.js";
+import { resolveOrchestratorHandOffPersonOnlyLine } from "@synap-core/types/vocabulary";
 import {
   ACTION_ALWAYS_ASKS,
   ACTION_MODES_BATCH_MAX,
@@ -284,6 +292,26 @@ async function revokeReplacedSubjectRules(
     db,
     replaced.map((r) => r.id)
   );
+}
+
+/**
+ * "My orchestrator may hand work without asking" is the PERSON's switch
+ * (founder decision 3, plan 50e1ee8e W0): an agent credential and a scoped
+ * key (an app's sign-in) are refused before anything is read, as for a
+ * playbook's pre-approval. Only a person's full-access sign-in.
+ */
+function assertPersonSetsOrchestratorHandOff(ctx: {
+  agentUserId?: string | null;
+  keyType?: string | null;
+}): void {
+  const grant = isAgentCaller(ctx) ? null : getRequestGrant();
+  if (isAgentCaller(ctx) || (!!grant && !isFullAccessGrant(grant))) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: resolveOrchestratorHandOffPersonOnlyLine(),
+      cause: { reasonCode: "PERSON_ONLY" },
+    });
+  }
 }
 
 /**
@@ -635,6 +663,8 @@ export const governanceRulesRouter = router({
         profileSlug: input.profileSlug,
         door: input.door ?? "chat",
         channelId: input.channelId,
+        // The preview reads the person's orchestrator switch as the gate does.
+        orchestratorOf: await orchestratorProof(ctx.userId, input.agentUserId),
       });
 
       // Enrich the rung-2.8 winner into a full chip the editor can open.
@@ -945,6 +975,45 @@ export const governanceRulesRouter = router({
     }),
 
   /**
+   * "My orchestrator may hand work without asking" in ONE space: is the
+   * person's switch on, who their orchestrator is right now, and the one
+   * sentence a surface shows (`services/governance/orchestrator-hand-off.ts`).
+   * The caller's own switch only; refused to an agent or a scoped key.
+   */
+  orchestratorHandOff: protectedProcedure
+    .input(z.object({ workspaceId: z.string().uuid() }))
+    .query(async ({ ctx, input }) => {
+      assertPersonSetsOrchestratorHandOff(ctx);
+      await assertWorkspaceUsable(ctx.userId, input.workspaceId);
+      return readOrchestratorHandOff({
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+      });
+    }),
+
+  /**
+   * Switch it for one space: on, the person's CURRENT orchestrator hands a
+   * session to one of their agents there without a proposal; a reassign, a
+   * removal, another agent and another space still ask. A person only (an
+   * agent or a scoped key is refused before anything is written), a space
+   * they may write in, with the step-up of every rule-writing door.
+   */
+  setOrchestratorHandOff: credentialProcedure
+    .input(presenceInput)
+    .input(z.object({ workspaceId: z.string().uuid(), enabled: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      assertPersonSetsOrchestratorHandOff(ctx);
+      await assertWorkspaceWrite(db, ctx.userId, {
+        workspaceId: input.workspaceId,
+      });
+      return setOrchestratorHandOff({
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+        enabled: input.enabled,
+      });
+    }),
+
+  /**
    * The floors a pod may switch (`FLOOR_CLASS_PATTERNS`): each family's class
    * row state, the writes it covers, and the pod's number settings the
    * governance reads (`POD_NUMBER_SETTINGS`): each its value, its range and
@@ -1013,6 +1082,35 @@ export const governanceRulesRouter = router({
       return setPodClassDefault(db, {
         pattern: input.pattern,
         enabled: input.enabled,
+        userId: ctx.userId,
+      });
+    }),
+
+  /**
+   * THE POD'S MODE (founder, 17 Dec 2026): Optimistic (every write that
+   * stays inside the pod applies with Undo; outward sends, purges, hard
+   * deletes, members, keys, connections and a person's Never ask) or Careful
+   * (only reversible writes apply). Read from the class rows the mode is made
+   * of (`readPodGovernanceMode`); `custom` when the switches under Advanced
+   * say otherwise. Read by Settings › Approvals and onboarding.
+   */
+  podMode: protectedProcedure.query(async ({ ctx }) => {
+    const state = await readPodGovernanceMode(db);
+    return { ...state, canManage: await isPodAdmin(ctx.userId) };
+  }),
+
+  /**
+   * Put the pod in a mode: each switch it is made of, through the one
+   * class-row writer. Pod-admin only, humans only, with the reversible
+   * default's step-up.
+   */
+  setPodMode: credentialProcedure
+    .input(presenceInput)
+    .input(z.object({ mode: z.enum(["optimistic", "careful"]) }))
+    .mutation(async ({ ctx, input }) => {
+      await assertPodAdmin(ctx.userId);
+      return setPodGovernanceMode(db, {
+        mode: input.mode,
         userId: ctx.userId,
       });
     }),

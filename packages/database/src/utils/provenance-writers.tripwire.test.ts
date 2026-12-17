@@ -61,10 +61,12 @@ describe.runIf(present)(
         (t) => scan(t.text, PROVENANCE_WRITE).length
       );
       expect(writers.map((t) => t.f)).toEqual(
+        // fal-ai left this list at app-bases 74db29765: its media moved to a
+        // declared metadata.media the pod records provenance for.
         expect.arrayContaining([
-          "fal-ai.capability.json",
           "fal-media-lab.capability.json",
           "cal-com.capability.json",
+          "unipile-linkedin.capability.json",
         ])
       );
       // The patterns can still see what they hunt.

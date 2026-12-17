@@ -56,7 +56,7 @@ import {
   UNDECIDED_PROPOSAL_STATUSES,
 } from "@synap/database";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
-import { readItemPackRefs } from "@synap-core/types/proposals/item-pack";
+import { proposalItemRefs } from "@synap-core/types/whiteboard";
 import type { PlanStepOutcome } from "@synap-core/types/proposals";
 import { ProposalStatus } from "@synap/database/schema";
 import type {
@@ -128,6 +128,11 @@ import { auditLog } from "../utils/audit-log.js";
 import { discardProposalSourceBlob } from "../utils/store-entity-source-blob.js";
 import { emitAiCorrection } from "../utils/ai-feedback-events.js";
 import { returnDelegatedSlot } from "../services/focus-sessions/return-delegated-slot.js";
+import {
+  setProofCovers,
+  verifyPresenceForApprovalSet,
+  type ApprovalSetProof,
+} from "../services/presence/gate.js";
 import { readProposalExpectedLabel } from "../services/focus-sessions/satisfy-expected-output.js";
 import { readProposalExpectedKey } from "../services/focus-sessions/slot-keys.js";
 import { AI_KIND } from "../lib/ai-events.js";
@@ -146,7 +151,7 @@ import {
 } from "./proposals/scope-conditions.js";
 import { createLogger } from "@synap-core/core";
 import { documentsRouter } from "./documents.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { paginatedInput, buildPaginatedResponse } from "../utils/pagination.js";
 import {
   collapseProposalsToClusters,
@@ -223,7 +228,9 @@ export {
   type ProposalRevertPlan,
   type RevertPlannerInput,
 } from "./proposals/revert.js";
+import { claimInPlaceApproval } from "./proposals/in-place-approval.js";
 import {
+  alreadyDecidedApprovalError,
   applyProposalApproval,
   emitProposalReviewed,
   reportProposalOutcome,
@@ -250,6 +257,7 @@ import {
   scrubGuestPayloads,
 } from "../services/forms/guest-retention.js";
 import { wakeAgentOnDevDecision } from "../services/agent-dispatch/wake-external-agent.js";
+import { undoBodyEdits } from "../services/proposals/undo-body-edits.js";
 import {
   loadApprovedStartWorkOffers,
   loadProposalStartWorkOffers,
@@ -383,12 +391,19 @@ async function returnRejectedSlot(
  * The per-item doors (`rejectItem` / `restoreItem`) act on a PENDING proposal
  * only — a disposition written after approval is a decision nobody reads. And
  * when the proposal carries an item list whose entries name a `ref` (an item
- * pack: the cleanup pack, the update pack), the ref must be one of them: a typo would otherwise
- * persist a disposition that silently matches nothing. A composite graph has no
- * `items[].ref` and keeps its existing `$opN` / op-ref keys unchecked here.
+ * pack: the cleanup pack, the update pack; a board change's shapes), the ref
+ * must be one of them (`proposalItemRefs`): a typo or a shape the change does
+ * not touch would otherwise persist a disposition that silently matches
+ * nothing. A composite graph has no `items[].ref` and keeps its existing
+ * `$opN` / op-ref keys unchecked here.
  */
 function assertItemDoorWritable(
-  proposal: { status: string; data: unknown },
+  proposal: {
+    status: string;
+    data: unknown;
+    proposalType: string | null;
+    targetType: string | null;
+  },
   itemRef: string
 ): void {
   if (proposal.status !== ProposalStatus.PENDING) {
@@ -397,7 +412,7 @@ function assertItemDoorWritable(
       message: `Items can only be reviewed on a pending proposal (this one is ${proposal.status}).`,
     });
   }
-  const refs = readItemPackRefs(proposal.data);
+  const refs = proposalItemRefs(proposal);
   if (refs.length > 0 && !refs.includes(itemRef)) {
     throw new TRPCError({
       code: "BAD_REQUEST",
@@ -729,13 +744,24 @@ async function approveOneOfMany(args: {
   expectedRevision: number | undefined;
   resolution: z.infer<typeof identityResolutionByRefInput>[string] | undefined;
   presence: z.infer<typeof presenceProofSchema> | null | undefined;
+  /**
+   * The batch's ONE set proof (`presenceSet`): verified before the loop, or
+   * the refusal it got. Applied to this item only when the item is in the
+   * signed set at the revision this call binds it to.
+   */
+  presenceSet?:
+    | { proof: ApprovalSetProof }
+    | { refusal: Error; signed: readonly string[] }
+    | null;
   comment: string | undefined;
   door: string;
   /**
-   * The session page shows each item that acts on its own whole and binds
-   * its approval to the revision it rendered: there, such an item may pass.
+   * An item that acts on its own may pass when its approval is bound to the
+   * revision the person saw (`expectedRevision`). Both many-proposal doors
+   * set it: the session page shows each such item whole, and "Approve all"
+   * takes everything (founder, 15 Dec 2026, decision d3bf0b7b).
    */
-  actingOnItsPage?: boolean;
+  actingBound?: boolean;
   /** Hand a large plan to the background job, as single approve does. */
   background?: boolean;
 }): Promise<ApproveManyItem> {
@@ -823,10 +849,11 @@ async function approveOneOfMany(args: {
     // may pass.
     const resolution = args.resolution;
     const pageOnly = proposalPageOnlyReason(proposal);
-    // On the session page an item that acts on its own is shown whole and
-    // bound to the revision the page rendered: there it may pass.
+    // An item that acts on its own may pass when bound to the revision the
+    // person saw (session page, "Approve all": decision d3bf0b7b). A twin
+    // still waits for the person's choice: that is input, not an approval.
     const shownWholeOnItsPage =
-      args.actingOnItsPage === true &&
+      args.actingBound === true &&
       pageOnlyReasonActs(pageOnly) &&
       expectedRevision !== undefined;
     if (
@@ -839,6 +866,21 @@ async function approveOneOfMany(args: {
         message: PAGE_ONLY_SENTENCE[pageOnly],
         cause: { reasonCode: PAGE_ONLY_REASON_CODE },
       });
+    }
+
+    // The batch's set proof (decision d3bf0b7b): an item of the signed set
+    // at the bound revision rides it; a refused set refuses its items (a
+    // tampered set is a different digest: never stretched to cover them).
+    let setProof: ApprovalSetProof | null = null;
+    if (args.presenceSet && "refusal" in args.presenceSet) {
+      if (args.presenceSet.signed.includes(proposalId)) {
+        throw args.presenceSet.refusal;
+      }
+    } else if (
+      args.presenceSet &&
+      setProofCovers(args.presenceSet.proof, proposalId, expectedRevision)
+    ) {
+      setProof = args.presenceSet.proof;
     }
 
     // ONE door — the SAME `applyProposalApproval` single approve runs.
@@ -863,6 +905,7 @@ async function approveOneOfMany(args: {
       ctx,
       ...(args.background ? { background: true } : {}),
       presence: args.presence ?? null,
+      ...(setProof ? { presenceSet: setProof } : {}),
       door: args.door,
     });
     if (result.success) {
@@ -2196,6 +2239,24 @@ export const proposalsRouter = router({
          */
         expectedRevision: z.number().int().nonnegative().optional(),
         /**
+         * Approve only a request still undecided (pending, or a failed
+         * approval being retried). A decided one is refused CONFLICT, never
+         * re-stamped: a proposal card's Approve (frame contract 36) sends it,
+         * so a second press, or a card drawn before someone else decided,
+         * approves nothing twice. Absent ⇒ today's behaviour (an approved
+         * row may be re-stamped).
+         */
+        requireUndecided: z.boolean().optional(),
+        /**
+         * Refuse a request only its own page may approve
+         * (`proposalPageOnlyReason`: code that runs, something that acts on
+         * its own, a twin to choose): BAD_REQUEST, `reasonCode`
+         * `REVIEW_ON_ITS_PAGE`. A proposal card's Approve sends it (frame
+         * contract 36): the page shows such a request whole, a card does not.
+         * Absent ⇒ today's behaviour.
+         */
+        refusePageOnly: z.boolean().optional(),
+        /**
          * Phase 2 — per-item accept/edit/reject on a COMPOSITE (graph) proposal.
          * Keyed by item ref: an entity's `entities[].ref` ($opN / op `ref`) or a
          * relation's `$relN` ordinal. Optional — absent ⇒ apply-all (today's
@@ -2393,95 +2454,131 @@ export const proposalsRouter = router({
           message: reviewRefusalMessage(approveReason, "approve"),
         });
       }
-
-      // Composite, document-content and registry dispatch all live in the ONE
-      // shared door below — `batchApprove` calls the SAME function, so a batch
-      // approve is exactly N single approves and the two can never drift.
-      // `background`: this interactive door takes a QUEUED answer for a large
-      // graph (applied by the `proposal-approve` job after the same gates).
-      // F3: "allow today" rides ONLY a pending held-writes pack, and is
-      // refused BEFORE anything is approved when it does not apply or the
-      // caller may not raise this agent's ceiling — never half done.
-      if (input.allowToday) {
-        if (
-          proposal.targetType !== HELD_WRITES_TARGET_TYPE ||
-          proposal.proposalType !== HELD_WRITES_PROPOSAL_TYPE ||
-          !proposal.agentUserId
-        ) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message:
-              "allowToday applies only to an agent's held-writes pack (writes held past its daily limit).",
-          });
-        }
-        if (proposal.status !== ProposalStatus.PENDING) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message:
-              "allowToday rides the approval of a pending pack; this one was already decided.",
-          });
-        }
-        await assertCanAllowAgentToday(userId, proposal.agentUserId);
+      // Only once the caller may decide it, so a status is never told to
+      // one who may not: a decided request is not approved again.
+      if (input.requireUndecided && !isProposalUndecided(proposal.status)) {
+        throw alreadyDecidedApprovalError(proposal.status);
       }
-      // "Allow without review" rides ONLY the pending proposal of a verb an
-      // AI made, and the person who may set it: checked BEFORE anything is
-      // approved, so it is never half done. It writes a run-mode rule (a
-      // credential): an app's device token needs a fresh sign-in, as
-      // `governanceRules.setActionMode` (credentialProcedure) does.
-      if (input.allowWithoutReview) assertFreshAuthentication(ctx);
-      const allowVerb = input.allowWithoutReview
-        ? await assertMayAllowVerbWithoutReview({ ...ctx, userId }, proposal)
-        : null;
-
-      const approved = await applyProposalApproval({
-        proposal,
-        userId,
-        input,
-        ctx,
-        background: true,
-        presence: input.presence ?? null,
-        door: "trpc.proposals.approve",
-        setsActionMode: allowVerb !== null,
-      });
-      // What work can start from what it landed (D6), read off the row the
-      // approval just stamped: `none` while it is queued or did not apply.
-      // Never throws: the approval stands whatever this read does.
-      const approvedWithOffers = {
-        ...approved,
-        offers: await loadApprovedStartWorkOffers({
-          ctx: ctx as unknown as Record<string, unknown>,
-          viewer: { userId, roster: rosterReadFor(ctx) },
-          proposalId: proposal.id,
-        }),
-      };
-      if (allowVerb) {
-        const allowed = await allowVerbWithoutReview({
-          userId,
-          verb: allowVerb,
-          proposalId: proposal.id,
+      // An in-place approval (a proposal card) never decides what only the
+      // request's own page shows whole.
+      if (input.refusePageOnly && pageOnly !== null) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: PAGE_ONLY_SENTENCE[pageOnly],
+          cause: { reasonCode: PAGE_ONLY_REASON_CODE },
         });
-        // A tick that did not land is said where every receipt reads what
-        // did not land (`refusals`): the approval stands, the verb still asks.
-        return "failed" in allowed
-          ? {
-              ...approvedWithOffers,
-              allowedWithoutReview: allowed,
-              refusals: [
-                ...(approvedWithOffers.refusals ?? []),
-                allowed.failed,
-              ],
-            }
-          : { ...approvedWithOffers, allowedWithoutReview: allowed };
       }
-      if (!input.allowToday || !proposal.agentUserId) return approvedWithOffers;
-      const allowedToday = await allowAgentForRestOfUtcDay({
-        userId,
-        agentUserId: proposal.agentUserId,
-        actingAgentUserId: ctx.agentUserId,
-        sourceProposalId: proposal.id,
-      });
-      if (!allowedToday) return approvedWithOffers;
-      return { ...approvedWithOffers, allowedToday };
+      // Two presses at once both read it undecided: only one approves, the
+      // other is refused (CONFLICT) until the first has settled, after which
+      // the status check above refuses it. Per API process (`inPlaceApprovals`).
+      const releaseInPlace = input.requireUndecided
+        ? claimInPlaceApproval(proposal.id)
+        : null;
+      try {
+        // Read again once claimed: a press that read it undecided before an
+        // approval that has since settled is refused, never applied twice.
+        if (releaseInPlace) {
+          const fresh = await db.query.proposals.findFirst({
+            where: eq(proposals.id, proposal.id),
+            columns: { status: true },
+          });
+          if (!fresh || !isProposalUndecided(fresh.status)) {
+            throw alreadyDecidedApprovalError(fresh?.status ?? "");
+          }
+        }
+
+        // Composite, document-content and registry dispatch all live in the ONE
+        // shared door below — `batchApprove` calls the SAME function, so a batch
+        // approve is exactly N single approves and the two can never drift.
+        // `background`: this interactive door takes a QUEUED answer for a large
+        // graph (applied by the `proposal-approve` job after the same gates).
+        // F3: "allow today" rides ONLY a pending held-writes pack, and is
+        // refused BEFORE anything is approved when it does not apply or the
+        // caller may not raise this agent's ceiling — never half done.
+        if (input.allowToday) {
+          if (
+            proposal.targetType !== HELD_WRITES_TARGET_TYPE ||
+            proposal.proposalType !== HELD_WRITES_PROPOSAL_TYPE ||
+            !proposal.agentUserId
+          ) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message:
+                "allowToday applies only to an agent's held-writes pack (writes held past its daily limit).",
+            });
+          }
+          if (proposal.status !== ProposalStatus.PENDING) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message:
+                "allowToday rides the approval of a pending pack; this one was already decided.",
+            });
+          }
+          await assertCanAllowAgentToday(userId, proposal.agentUserId);
+        }
+        // "Allow without review" rides ONLY the pending proposal of a verb an
+        // AI made, and the person who may set it: checked BEFORE anything is
+        // approved, so it is never half done. It writes a run-mode rule (a
+        // credential): an app's device token needs a fresh sign-in, as
+        // `governanceRules.setActionMode` (credentialProcedure) does.
+        if (input.allowWithoutReview) assertFreshAuthentication(ctx);
+        const allowVerb = input.allowWithoutReview
+          ? await assertMayAllowVerbWithoutReview({ ...ctx, userId }, proposal)
+          : null;
+
+        const approved = await applyProposalApproval({
+          proposal,
+          userId,
+          input,
+          ctx,
+          background: true,
+          presence: input.presence ?? null,
+          door: "trpc.proposals.approve",
+          setsActionMode: allowVerb !== null,
+        });
+        // What work can start from what it landed (D6), read off the row the
+        // approval just stamped: `none` while it is queued or did not apply.
+        // Never throws: the approval stands whatever this read does.
+        const approvedWithOffers = {
+          ...approved,
+          offers: await loadApprovedStartWorkOffers({
+            ctx: ctx as unknown as Record<string, unknown>,
+            viewer: { userId, roster: rosterReadFor(ctx) },
+            proposalId: proposal.id,
+          }),
+        };
+        if (allowVerb) {
+          const allowed = await allowVerbWithoutReview({
+            userId,
+            verb: allowVerb,
+            proposalId: proposal.id,
+          });
+          // A tick that did not land is said where every receipt reads what
+          // did not land (`refusals`): the approval stands, the verb still asks.
+          return "failed" in allowed
+            ? {
+                ...approvedWithOffers,
+                allowedWithoutReview: allowed,
+                refusals: [
+                  ...(approvedWithOffers.refusals ?? []),
+                  allowed.failed,
+                ],
+              }
+            : { ...approvedWithOffers, allowedWithoutReview: allowed };
+        }
+        if (!input.allowToday || !proposal.agentUserId)
+          return approvedWithOffers;
+        const allowedToday = await allowAgentForRestOfUtcDay({
+          userId,
+          agentUserId: proposal.agentUserId,
+          actingAgentUserId: ctx.agentUserId,
+          sourceProposalId: proposal.id,
+        });
+        if (!allowedToday) return approvedWithOffers;
+        return { ...approvedWithOffers, allowedToday };
+      } finally {
+        releaseInPlace?.();
+      }
     }),
 
   /**
@@ -2853,6 +2950,12 @@ export const proposalsRouter = router({
         reason: z.string().optional(),
         /** Structured rejection taxonomy — Phase 1 reasoned-rejection loop. */
         reasonCode: z.enum(PROPOSAL_REJECTION_REASONS).optional(),
+        /**
+         * The `revisionHistory.length` the person saw, as on `approve`: a
+         * request revised since is refused CONFLICT before anything changes.
+         * A proposal card's Reject sends it. Omit ⇒ no version assertion.
+         */
+        expectedRevision: z.number().int().nonnegative().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -2880,6 +2983,8 @@ export const proposalsRouter = router({
           // should hand the deliverable back to.
           sessionId: true,
           projectId: true,
+          // The revision a bound rejection is compared with.
+          revisionHistory: true,
         },
       });
       // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
@@ -2911,6 +3016,11 @@ export const proposalsRouter = router({
           roster: rosterReadFor(ctx),
         });
       }
+
+      // Bound to the revision the person saw (a card's Reject): a request
+      // revised since is refused before anything changes. After the ladder,
+      // so a revision count is never told to one who may not decide it.
+      assertReviewedRevision(input.expectedRevision, proposal.revisionHistory);
 
       const reviewer = rejectionReviewer(ctx, userId);
       const rejected = await transitionProposal(db, {
@@ -3757,6 +3867,16 @@ export const proposalsRouter = router({
           (s) => s.reason !== "already_reverted"
         );
         const opSkips = stillLive.map(revertSkipView);
+        // An item that rewrote an entity's body: the body goes back too, only
+        // while it still holds what the item wrote.
+        if (liveLeft !== -1) {
+          for (const skip of await undoBodyEdits(
+            opPlan.plan.documentEdits,
+            userId
+          )) {
+            opSkips.push(revertSkipView(skip));
+          }
+        }
         if (liveLeft === -1) {
           return {
             success: false,
@@ -3938,14 +4058,43 @@ export const proposalsRouter = router({
           userId;
 
         try {
-          unmerged = await unmergeEntities(db, {
-            winnerId: plan.winnerId,
-            loserId: plan.loserId,
+          const workspaceId = proposal.workspaceId ?? null;
+          const loserId = plan.loserId;
+          const winnerId = plan.winnerId;
+          const result = await unmergeEntities(db, {
+            winnerId,
+            loserId,
             userId: ownerUserId,
             previousWinnerSnapshot: existingData.previousWinnerSnapshot,
             previousLoserSnapshot: existingData.previousLoserSnapshot,
             materialized: mergeStamp as MergeMaterializedStamp,
+            // The winner's update and the loser's restore are owed in the
+            // unmerge's own transaction (durable events W-d1).
+            alsoOwe: async (tx): Promise<OwedEvent[]> => [
+              await oweEvent(tx, {
+                subjectType: "entity",
+                action: "update",
+                subjectId: winnerId,
+                userId: ownerUserId,
+                workspaceId,
+                data: { reason: "entity.unmerge", loserId },
+                delivery: "full",
+              }),
+              await oweEvent(tx, {
+                subjectType: "entity",
+                action: "restore",
+                subjectId: loserId,
+                userId,
+                workspaceId,
+                data: { reason: "entity.unmerge", winnerId },
+                delivery: "full",
+              }),
+            ],
           });
+          unmerged = { winnerId: result.winnerId, loserId: result.loserId };
+          await dispatchOwed(
+            (result.alsoOwed as OwedEvent[] | undefined) ?? []
+          );
         } catch (err) {
           throw new TRPCError({
             code: "BAD_REQUEST",
@@ -3955,16 +4104,6 @@ export const proposalsRouter = router({
         }
 
         restoredEntityId = plan.loserId;
-        // Winner update side-effect now; loser restore is emitted below via
-        // restoredEntityId (shared path with restore-delete).
-        emitSideEffects({
-          subjectType: "entity",
-          action: "update",
-          subjectId: plan.winnerId,
-          userId: ownerUserId,
-          workspaceId: proposal.workspaceId ?? undefined,
-          data: { reason: "entity.unmerge", loserId: plan.loserId },
-        });
       } else if (plan.kind === "restore-delete") {
         const [entityRow] = await db
           .select({ id: entities.id, deletedAt: entities.deletedAt })
@@ -3981,10 +4120,29 @@ export const proposalsRouter = router({
         }
 
         if (entityRow.deletedAt !== null) {
-          await db
-            .update(entities)
-            .set({ deletedAt: null, updatedAt: new Date() })
-            .where(eq(entities.id, plan.entityId));
+          // The restore and its fact commit together (durable events W-d1),
+          // and only a row this call really restored owes one.
+          const entityId = plan.entityId;
+          const owed = await db.transaction(async (tx) => {
+            const restored = await tx
+              .update(entities)
+              .set({ deletedAt: null, updatedAt: new Date() })
+              .where(
+                and(eq(entities.id, entityId), isNotNull(entities.deletedAt))
+              )
+              .returning({ id: entities.id });
+            if (restored.length === 0) return null;
+            return oweEvent(tx, {
+              subjectType: "entity",
+              action: "restore",
+              subjectId: entityId,
+              userId,
+              workspaceId: proposal.workspaceId ?? null,
+              data: {},
+              delivery: "full",
+            });
+          });
+          if (owed) await dispatchOwed(owed);
         }
         // else: already restored (e.g. a concurrent revert won) — idempotent no-op.
 
@@ -4088,6 +4246,14 @@ export const proposalsRouter = router({
         liveSkips = stillLive.map(revertSkipView);
         for (const s of stillLive) {
           failures.push(`${describeRevertTarget(s.target)} (${s.detail})`);
+        }
+        // Bodies the run rewrote (a re-import's `update_entity` with a body):
+        // each put back only while it still holds what the run wrote.
+        for (const skip of await undoBodyEdits(plan.documentEdits, userId)) {
+          liveSkips.push(revertSkipView(skip));
+          failures.push(
+            `${describeRevertTarget(skip.target)} (${skip.detail})`
+          );
         }
 
         // Documents a document-create proposal made: no soft delete, so they
@@ -4279,23 +4445,7 @@ export const proposalsRouter = router({
         source: "api",
       });
 
-      if (restoredEntityId) {
-        emitSideEffects({
-          subjectType: "entity",
-          action: "restore",
-          subjectId: restoredEntityId,
-          userId,
-          workspaceId: proposal.workspaceId ?? undefined,
-          ...(unmerged
-            ? {
-                data: {
-                  reason: "entity.unmerge",
-                  winnerId: unmerged.winnerId,
-                },
-              }
-            : {}),
-        });
-      }
+      // The restored entity's fact was owed with its restore, above.
 
       // Feedback signal — a human reverted an auto-approved capture, i.e.
       // rejected the whole AI decision behind it (not just one field). Only
@@ -4400,6 +4550,28 @@ export const proposalsRouter = router({
         presenceByProposal: z
           .record(z.string(), presenceProofSchema)
           .optional(),
+        /**
+         * ONE proof of presence for the whole batch (founder, 15 Dec 2026,
+         * decision d3bf0b7b): the person signed a challenge naming `set`
+         * (`presence.challenge {approvalSet}`: proposal id → revision). It
+         * is verified and consumed ONCE, before any item applies, and covers
+         * an item only when that item is in `set` at the revision
+         * `expectedRevisions` binds it to. A refused set refuses every item
+         * it names; an item outside it needs its own proof.
+         */
+        presenceSet: z
+          .object({
+            proof: presenceProofSchema,
+            set: z
+              .record(z.string().uuid(), z.number().int().nonnegative())
+              .refine(
+                (m) =>
+                  Object.keys(m).length > 0 &&
+                  Object.keys(m).length <= PROPOSAL_BATCH_MAX,
+                { message: `1 to ${PROPOSAL_BATCH_MAX} proposals` }
+              ),
+          })
+          .optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -4407,6 +4579,30 @@ export const proposalsRouter = router({
       // An agent caller is refused PER ITEM (first statement of the loop), so
       // the batch reports each refusal in its results.
       const userId = requireUserId(ctx.userId);
+      // The set's proof, once, before the loop: an agent caller is refused
+      // per item before any proof matters.
+      let presenceSet:
+        | { proof: ApprovalSetProof }
+        | { refusal: Error; signed: readonly string[] }
+        | null = null;
+      if (input.presenceSet) {
+        try {
+          presenceSet = {
+            proof: await verifyPresenceForApprovalSet({
+              userId,
+              set: input.presenceSet.set,
+              proof: input.presenceSet.proof,
+              door: "trpc.proposals.batchApprove",
+            }),
+          };
+        } catch (err) {
+          if (!(err instanceof Error)) throw err;
+          presenceSet = {
+            refusal: err,
+            signed: Object.keys(input.presenceSet.set),
+          };
+        }
+      }
       const results: ApproveManyItem[] = [];
       for (const proposalId of input.proposalIds) {
         results.push(
@@ -4417,8 +4613,12 @@ export const proposalsRouter = router({
             expectedRevision: input.expectedRevisions?.[proposalId],
             resolution: input.resolutions?.[proposalId],
             presence: input.presenceByProposal?.[proposalId],
+            presenceSet,
             comment: input.comment,
             door: "trpc.proposals.batchApprove",
+            // "Approve all" takes an acting item too, bound to the revision
+            // the person saw (founder, 15 Dec 2026, decision d3bf0b7b).
+            actingBound: true,
           })
         );
       }
@@ -4512,7 +4712,7 @@ export const proposalsRouter = router({
           presence: input.presenceByProposal?.[row.id],
           comment: input.comment,
           door: "trpc.proposals.approveSession",
-          actingOnItsPage: true,
+          actingBound: true,
           background: true,
         });
         const outcome = !item.success

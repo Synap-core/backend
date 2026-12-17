@@ -11,8 +11,10 @@
  */
 
 import { getBoss } from "./boss.js";
+import { deterministicUuidV5 } from "./deterministic-uuid.js";
 import { createLogger, config } from "@synap-core/core";
 import { registerReactor, getReactors } from "./reactors.js";
+import { automationTriggerMatchReactor } from "./automation-trigger-match-reactor.js";
 import { hasOutboundWebhookSubscriber } from "./outbound-webhook-subscribers.js";
 import {
   INTERACTION_RELATION_TYPES,
@@ -20,10 +22,9 @@ import {
   OUTREACH_TOUCH_KIND,
 } from "@synap/database/interaction-kinds";
 import type { Reactor } from "./reactors.js";
-import {
-  chainCauseOf,
-  type AutomationChainCause,
-  type TransitionCause,
+import type {
+  AutomationChainCause,
+  TransitionCause,
 } from "@synap-core/types/lifecycle";
 
 const logger = createLogger({ module: "side-effects" });
@@ -90,6 +91,19 @@ export interface SideEffectPayload {
    * is provenance only (one log row's id) and never feeds the fingerprint.
    */
   durable?: boolean;
+  /**
+   * Set ONLY by the event outbox's own delivery of an owed fact
+   * (`owedSideEffect`, owed-events.ts): the delivery the fact was owed with.
+   * A door's older fire-and-forget emit (`recordDomainMutation`) never sets
+   * it, though it carries `durable` and the same `eventId`. A reactor that
+   * must hear a fact only through its durable delivery (reactions, R4)
+   * requires `"full"`: a `"shadow"` fact's only path to it is the older
+   * emit, which a crash between the commit and the emit loses. A `"signal"`
+   * fact (a projection signal, merged per minute: W-b) fans out too, but is
+   * not a rule's trigger (signal triggers come with the time plan). A `"log"`
+   * fact never fans out, so it never carries this.
+   */
+  owedDelivery?: "full" | "shadow" | "signal" | "log";
   /**
    * WHERE this mutation came from, when that changes who should react to it.
    * `"sync"` = a bulk mirror of an external source (a connection sync run, or the
@@ -235,57 +249,9 @@ const crossThreadNotifyReactor: Reactor = {
   },
 };
 
-// 5. Automation trigger matching — THE trigger hop (load-bearing, byte-identical)
-const automationTriggerMatchReactor: Reactor = {
-  id: "automation-trigger-match",
-  // Fire on workspace-scoped events (unchanged), on pod-wide inbound messages
-  // (external_message with a null workspace — a pod-wide Discord turn) and on a
-  // pod-wide ROLE attach. The worker matches a null-workspace event across the
-  // user's accessible workspaces (F1) and runs each match in the automation's
-  // own space. A role is pod-wide whenever its entity was captured outside a
-  // space — the default for an agent's capture — and a role's `created`
-  // activator ("Qualify a lead", CRM) fires on exactly this event; dropped
-  // here, a lead captured by an agent never started its process (founder pod
-  // 2026-10-13).
-  match: (payload) =>
-    Boolean(payload.workspaceId) ||
-    payload.subjectType === "external_message" ||
-    (payload.subjectType === "entity_facet" && payload.action === "attach"),
-  async handler(payload, { boss }) {
-    // The chain, as THE cause record whichever form the emit carried it in:
-    // the job carries only `cause` (R2).
-    const cause = chainCauseOf(payload);
-    await boss.send("automation-trigger-match", {
-      eventType: `${payload.subjectType}.${payload.action}.completed`,
-      subjectId: payload.subjectId,
-      userId: payload.userId,
-      workspaceId: payload.workspaceId,
-      data: payload.data,
-      // Provenance: WHICH `events` row this is. Top-level, never inside `data`
-      // — see the fingerprint warning on `SideEffectPayload.eventId`. Null for
-      // an emit with no log row, which is the honest answer, not a loss.
-      eventId: payload.eventId ?? null,
-      // A durable event's id IS its fingerprint (the matcher reads it).
-      ...(payload.durable && payload.eventId ? { durable: true } : {}),
-      ...(cause ? { cause } : {}),
-      sessionId: payload.sessionId ?? null,
-      // Sync-origin payloads reach the matcher (so an opted-in automation can
-      // still fire); the matcher, not this reactor, decides who skips.
-      ...(payload.origin ? { origin: payload.origin } : {}),
-      // A pod-wide subject announced from a space (a shared role attached
-      // from the CRM): the matcher fans it out beyond that space.
-      ...(payload.podWideSubject ? { podWideSubject: true } : {}),
-      // CONFUSED-DEPUTY GUARD: carry the event's ACTOR as the causal-chain
-      // producer. Agent-authored governed writes emit with `userId = agentUserId`
-      // (the Hub write door collapses the two), so this IS the producing agent
-      // for an agent write and the human for a human write. The trigger matcher
-      // threads it to the executor, which governs the fired automation's
-      // THEN-actions against this producer — confirming agent-ness first, so a
-      // human producer is a no-op (owner path unchanged).
-      producerAgentUserId: payload.userId,
-    });
-  },
-};
+// 5. Automation trigger matching — THE trigger hop (load-bearing, byte-identical).
+// Its own file (`automation-trigger-match-reactor.ts`, reactions plan R0);
+// registered HERE, in its place in the order below.
 
 // 6. Hydration summary — proactive welcome message after import review.
 // Fired from capture.executeWithSchema once the import pipeline completes.
@@ -497,11 +463,14 @@ export async function fanOutSideEffects(
     return result;
   }
 
+  const factId = payload.durable && payload.eventId ? payload.eventId : null;
   for (const reactor of getReactors()) {
     if (reactor.match && !reactor.match(payload)) continue;
     if (skip.has(reactor.id)) continue;
     try {
-      await reactor.handler(payload, { boss });
+      await reactor.handler(payload, {
+        boss: factId ? factKeyedBoss(boss, factId, reactor.id) : boss,
+      });
       result.delivered.push(reactor.id);
     } catch (error) {
       // One reactor failing must not starve the rest — isolate and continue.
@@ -518,4 +487,77 @@ export async function fanOutSideEffects(
     }
   }
   return result;
+}
+
+type Boss = ReturnType<typeof getBoss>;
+
+/**
+ * The job id of a reactor's `n`-th send to `queue` for one durable fact:
+ * the same on every delivery of the fact.
+ */
+export function factJobId(
+  factId: string,
+  reactorId: string,
+  queue: string,
+  n: number
+): string {
+  return deterministicUuidV5(
+    `side-effect:${factId}:${reactorId}:${queue}:${n}`
+  );
+}
+
+/**
+ * A DURABLE fact's fan-out (an `event_outbox` row, `owed-events.ts`) is
+ * delivered AT LEAST ONCE: a dispatcher that dies between the fan-out and its
+ * settle, or whose lease a later claim took, leaves the fact to be fanned out
+ * again. So every job a reactor enqueues for it carries a job id derived from
+ * the fact (`factJobId`): a redelivery's send conflicts on pg-boss's primary
+ * key (`ON CONFLICT DO NOTHING`, pg-boss 10.4.2 `insertJob`) and enqueues
+ * nothing, however the reactor keys its own job. Completed jobs stay in the
+ * job table 7 days (`boss.ts` archiveCompletedAfterSeconds), far past the
+ * outbox's last retry. A send that names its own `id` keeps it; a plain
+ * emit (no durable fact) is untouched.
+ */
+function factKeyedBoss(boss: Boss, factId: string, reactorId: string): Boss {
+  const sent = new Map<string, number>();
+  const keyed = (name: string, options: unknown): Record<string, unknown> => {
+    const opts = (options ?? {}) as Record<string, unknown>;
+    // A send that names its own id keeps it.
+    if (opts.id) return opts;
+    const n = sent.get(name) ?? 0;
+    sent.set(name, n + 1);
+    return { ...opts, id: factJobId(factId, reactorId, name, n) };
+  };
+  const send = ((...args: unknown[]) => {
+    const raw = boss.send as (...a: unknown[]) => unknown;
+    const [first] = args;
+    if (typeof first === "string") {
+      // `send(name, data[, options])`: the same call, its options keyed.
+      const [, data, options] = args;
+      return raw.call(boss, first, data, keyed(first, options));
+    }
+    if (
+      args.length === 1 &&
+      first !== null &&
+      typeof first === "object" &&
+      typeof (first as { name?: unknown }).name === "string"
+    ) {
+      // `send({ name, data, options })`: pg-boss takes exactly ONE argument
+      // here (10.4.2 checkSendArgs); keyed the same way.
+      const request = first as { name: string; options?: unknown };
+      return raw.call(boss, {
+        ...request,
+        options: keyed(request.name, request.options),
+      });
+    }
+    // Anything else: forwarded unchanged, pg-boss says what is wrong.
+    return raw.apply(boss, args);
+  }) as unknown as Boss["send"];
+  return new Proxy(boss, {
+    get(target, prop) {
+      if (prop === "send") return send;
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
 }

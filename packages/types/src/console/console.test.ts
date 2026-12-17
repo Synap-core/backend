@@ -9,6 +9,7 @@ import {
   accessRequestConsoleTarget,
   consoleLink,
   consoleRoleFromWorkspaces,
+  consoleViewFor,
   desktopPlaceConsoleTarget,
   isPodAdminMembership,
   consoleHref,
@@ -18,8 +19,10 @@ import {
   consoleTargetVisibleTo,
   consoleVerbLabel,
   publishedConsoleOrigin,
+  showsOperations,
   type ConsoleTarget,
 } from "./index.js";
+import { UIPreferencesSchema } from "../preferences/schemas.js";
 
 const ORIGIN = "https://pod-admin.example.org";
 
@@ -368,6 +371,52 @@ describe("isPodAdminMembership / consoleRoleFromWorkspaces", () => {
         { systemSlug: "pod-admin", role: "admin" },
       ])
     ).toBe("admin");
+  });
+});
+
+describe("consoleViewFor (founder, 15 Dec 2026: the owner sees the member console by default)", () => {
+  it("always gives a pod admin the admin console, whatever their choice", () => {
+    expect(consoleViewFor("admin", false)).toBe("admin");
+    expect(consoleViewFor("admin", true)).toBe("admin");
+  });
+
+  it("gives the owner the member console until they turn operations on", () => {
+    expect(consoleViewFor("owner", false)).toBe("member");
+    expect(consoleViewFor("owner", true)).toBe("admin");
+  });
+
+  it("never gives anyone else the admin console", () => {
+    expect(consoleViewFor(null, false)).toBe("member");
+    expect(consoleViewFor(null, true)).toBe("member");
+  });
+});
+
+describe("showsOperations (the owner's own choice, in uiPreferences.console)", () => {
+  it("is on only when the person saved true", () => {
+    expect(showsOperations({ console: { showOperations: true } })).toBe(true);
+    expect(showsOperations({ console: { showOperations: false } })).toBe(false);
+  });
+
+  it("survives a whole uiPreferences write (the schema strips unknown keys)", () => {
+    const parsed = UIPreferencesSchema.parse({
+      console: { showOperations: true },
+      sidebarCollapsed: true,
+    });
+    expect(showsOperations(parsed)).toBe(true);
+  });
+
+  it("is off for a row with no choice or a malformed one", () => {
+    for (const prefs of [
+      null,
+      undefined,
+      {},
+      { console: null },
+      { console: "on" },
+      { console: { showOperations: "true" } },
+      { review: { groupBy: "package" } },
+    ]) {
+      expect(showsOperations(prefs), JSON.stringify(prefs)).toBe(false);
+    }
   });
 });
 

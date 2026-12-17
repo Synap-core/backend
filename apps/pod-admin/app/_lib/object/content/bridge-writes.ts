@@ -20,8 +20,17 @@
  *                     `set-project-icon` → projects.update `icon`;
  *                     `set-space-icon` → workspaces.setIdentityIcon (only
  *                     `settings.identity.icon`: `workspaces.update` replaces
- *                     the whole settings). Only a frame its host lets
- *                     act sends it (`CellFrameHostOptions.acts`).
+ *                     the whole settings);
+ *                     `approve-proposal` → proposals.approve, bound to the
+ *                     revision the card showed (`expectedRevision`, read
+ *                     off the fingerprint), with the proof of presence when
+ *                     the pod asks for one (`approveProposalFromFrame`): the
+ *                     ONE approve door, where an AI's key is refused and the
+ *                     review ladder re-checked;
+ *                     `reject-proposal` → proposals.reject (`reason`), bound
+ *                     to the same revision.
+ *                     Only a frame its host lets act sends it
+ *                     (`CellFrameHostOptions.acts`).
  *
  * Every call carries the host's stamp, never the frame's: `viewContext`
  * (the frame's type and view, from which the pod re-resolves its trust),
@@ -41,7 +50,9 @@
  *   create_relation → the relation record (`id`, both ends, `type`)
  *   act             → `{ result }` (`blockActionAnswer`): `applied`, or a
  *                     denial whose `data.result` says `denied`, `stale` or
- *                     `failed` (`blockActionErrorResult`); never thrown on
+ *                     `failed` (`blockActionErrorResult`), with the code the
+ *                     door typed it with (`cellBridgeErrorCode`, frame
+ *                     contract 36); never thrown on
  *   run_playbook    → `{ sessionId, runId }` of the run that started
  *   run_capability  → `{ result }`, what the run answered
  *
@@ -55,10 +66,14 @@ import {
   blockActionErrorResult,
   pickBlockActionInput,
 } from "@synap-core/types/actions";
-import type {
-  CellBridgeMutateResult,
-  CellFrameWriteRequest,
+import {
+  cellBridgeErrorCode,
+  type CellBridgeMutateResult,
+  type CellFrameWriteRequest,
 } from "@synap-core/types/cell-bridge";
+import { proposalRevisionOf } from "@synap-core/types/proposals/card";
+import { approveProposalFromFrame } from "../../presence/frame-approval";
+import type { ProvePresence } from "../../presence/presence-model";
 import { readableError } from "../../../../lib/format";
 import type { BridgeClient } from "./html-bridge-reads";
 
@@ -222,6 +237,35 @@ function lensContext(request: CellFrameWriteRequest) {
   return ws ? { context: { workspaceId: ws } } : undefined;
 }
 
+/** A door's thrown refusal → the person's result, its words and its code. */
+function actRefusal(err: unknown): CellBridgeMutateResult {
+  const code = cellBridgeErrorCode(err);
+  return blockActionAnswer(blockActionErrorResult(err), {
+    error: readableError((err as WriteError)?.message),
+    ...(code ? { code } : {}),
+  });
+}
+
+/** What the frame reads when an approval names no revision it was shown. */
+export const ACT_NEEDS_REVISION =
+  "This request could not be decided here: the card did not say which version it showed.";
+
+/** What the frame reads when the pod approved but the change did not apply. */
+export const APPROVAL_NOT_APPLIED =
+  "Approved, but the change could not be applied. Open the request to see why.";
+
+/**
+ * What `proposals.approve` answered, as the card reads it: `success: true`
+ * applied (a large request queued for the background job too: the decision
+ * is taken). Anything else did not apply (a failed apply handed back,
+ * `success: false`): failed, never applied.
+ */
+function approvalActAnswer(answer: unknown): CellBridgeMutateResult {
+  return (answer as { success?: unknown } | null)?.success === true
+    ? blockActionAnswer("applied")
+    : blockActionAnswer("failed", { error: APPROVAL_NOT_APPLIED });
+}
+
 /**
  * A block's action (`act`) → the one door the action table names. The input
  * is checked against that action's own rule first (nothing is sent on a
@@ -230,7 +274,8 @@ function lensContext(request: CellFrameWriteRequest) {
  */
 async function actForFrame(
   client: BridgeClient,
-  payload: Extract<CellFrameWriteRequest, { op: "act" }>["payload"]
+  payload: Extract<CellFrameWriteRequest, { op: "act" }>["payload"],
+  doors: FrameWriteDoors
 ): Promise<CellBridgeMutateResult> {
   const picked = pickBlockActionInput(payload.action, payload.input);
   if (!picked.ok) return blockActionAnswer("denied", { error: picked.error });
@@ -254,9 +299,7 @@ async function actForFrame(
           requireOpen: true,
         });
       } catch (err) {
-        return blockActionAnswer(blockActionErrorResult(err), {
-          error: readableError((err as WriteError)?.message),
-        });
+        return actRefusal(err);
       }
       return blockActionAnswer("applied");
     }
@@ -282,10 +325,45 @@ async function actForFrame(
               });
         return iconActAnswer(answer);
       } catch (err) {
-        return blockActionAnswer(blockActionErrorResult(err), {
-          error: readableError((err as WriteError)?.message),
-        });
+        return actRefusal(err);
       }
+    }
+    case "approve-proposal": {
+      // The revision the card showed: an approval never lands on a version
+      // the person did not see (the door refuses it: stale).
+      const expectedRevision = proposalRevisionOf(payload.fingerprint);
+      if (expectedRevision === null)
+        return blockActionAnswer("denied", { error: ACT_NEEDS_REVISION });
+      let answer: unknown;
+      try {
+        answer = await approveProposalFromFrame({
+          client,
+          proposalId: payload.subjectId,
+          expectedRevision,
+          ...(doors.prove ? { prove: doors.prove } : {}),
+        });
+      } catch (err) {
+        return actRefusal(err);
+      }
+      return approvalActAnswer(answer);
+    }
+    case "reject-proposal": {
+      const { reason } = picked.input;
+      // Bound like Approve: a request revised since the card drew it is
+      // refused (stale), never rejected unseen.
+      const expectedRevision = proposalRevisionOf(payload.fingerprint);
+      if (expectedRevision === null)
+        return blockActionAnswer("denied", { error: ACT_NEEDS_REVISION });
+      try {
+        await client.proposals.reject.mutate({
+          proposalId: payload.subjectId,
+          expectedRevision,
+          ...(reason !== undefined ? { reason } : {}),
+        });
+      } catch (err) {
+        return actRefusal(err);
+      }
+      return blockActionAnswer("applied");
     }
   }
 }
@@ -306,10 +384,38 @@ function iconActAnswer(answer: unknown): CellBridgeMutateResult {
   return blockActionAnswer("failed", { error: UNREAD_WRITE_ANSWER });
 }
 
+/**
+ * The request a card's act just DECIDED (approved or rejected, applied), so
+ * the console reads its proposals and what needs the person again (the Review
+ * list, the needs-you count), as a page's decision does. Null for anything
+ * else: a refusal changed nothing. Pure.
+ */
+export function proposalDecidedBy(
+  request: CellFrameWriteRequest,
+  result: CellBridgeMutateResult
+): string | null {
+  if (request.op !== "act" || result.status !== "approved") return null;
+  const { action, subjectId } = request.payload;
+  return action === "approve-proposal" || action === "reject-proposal"
+    ? subjectId
+    : null;
+}
+
+/** What the host lends a write beyond its client. */
+export interface FrameWriteDoors {
+  /**
+   * Asks the person for a proof of presence when the pod refuses an approval
+   * for one (the console's presence dialog, `usePresence().prove`). Absent:
+   * an approval goes without a proof and the pod decides.
+   */
+  prove?: ProvePresence;
+}
+
 /** One checked, stamped write → the pod's governed door → its answer. */
 export async function writeForFrame(
   client: BridgeClient,
-  request: CellFrameWriteRequest
+  request: CellFrameWriteRequest,
+  doors: FrameWriteDoors = {}
 ): Promise<CellBridgeMutateResult> {
   const { viewContext, source } = request;
   try {
@@ -413,7 +519,7 @@ export async function writeForFrame(
         );
       }
       case "act":
-        return await actForFrame(client, request.payload);
+        return await actForFrame(client, request.payload, doors);
       default: {
         // Every op of the one write table has a case: a new op fails the build here.
         const unanswered: never = request;

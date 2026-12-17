@@ -72,10 +72,6 @@ export const channelConnections = pgTable(
       t.channel,
       t.channelUserId
     ),
-    channelUserIdx: index("channel_connections_channel_user_idx").on(
-      t.channel,
-      t.channelUserId
-    ),
     userIdx: index("channel_connections_user_idx").on(t.userId),
   })
 );
@@ -128,7 +124,6 @@ export const channelLinkTokens = pgTable(
       .defaultNow(),
   },
   (t) => ({
-    tokenIdx: index("channel_link_tokens_token_idx").on(t.token),
     userIdx: index("channel_link_tokens_user_idx").on(t.userId),
   })
 );

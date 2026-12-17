@@ -121,6 +121,7 @@ import {
   channels,
   playbookRuns,
   lifecycleTransitionOutbox,
+  eventOutbox,
   playbookEnrollments,
   entities,
   links,
@@ -186,6 +187,8 @@ beforeAll(async () => {
     links,
     users,
     lifecycleTransitionOutbox,
+    // The triage acceptance OWES its event (durable-events E2, FULL).
+    eventOutbox,
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }

@@ -82,9 +82,11 @@ const ONE_SPACE = grantRow({
 
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 /** Writes still in the baseline: refused to a person's app token. */
+// The purge doors left the baseline (finding c26c9a96): they are
+// `destructive`, refused to every key but the person's own
+// (`_middleware/auth.destructive-doors.test.ts`).
 const UNCLASSIFIED: Array<[Method, string]> = [
-  ["POST", "/workspaces/ws-1/purge"],
-  ["POST", "/projects/p-1/purge"],
+  ["POST", "/workspaces/ws-1/archive"],
   ["PATCH", "/workspaces/ws-1"],
   ["DELETE", "/apps/app-1"],
   ["POST", "/import/enqueue-corpus"],

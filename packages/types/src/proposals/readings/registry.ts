@@ -34,6 +34,9 @@ export const PROPOSAL_READINGS: Readonly<Record<string, ReadingKind>> = {
   "entity/import.graph": "capture",
   // An agent's ask to add a duty: the duty itself, from the stored payload.
   "agentDuty/create": "duty",
+  // A computer's ask that an agent already working on it also wear a role
+  // (0530): what the person gives it is that role, read the same way.
+  "agent/wear_role": "duty",
   // An action on the outside world, read as a flow (`./outbound.ts`): a
   // message sent outside and a tool run from the pod's `review.outbound`, a
   // webhook connect and a deploy from the payload the pod stored.

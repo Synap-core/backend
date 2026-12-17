@@ -50,7 +50,7 @@
     "config",
     "logging"
   ],
-  "license": "Apache-2.0",
+  "license": "FSL-1.1-ALv2",
   "description": "Core utilities for Synap (config, logging, telemetry)",
   "repository": {
     "type": "git",

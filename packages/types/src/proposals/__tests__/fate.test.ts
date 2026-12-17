@@ -3,7 +3,11 @@ import {
   FATE_COPY,
   PROPOSAL_WAIT_REASONS,
   REVIEW_LATER_AFTER_DAYS,
+  UNANSWERED_REQUEST_ENDS_AFTER_DAYS,
+  agesOutUnanswered,
+  fateEndsAt,
   fateEndsWithSession,
+  unansweredEndsAt,
   isReviewLater,
   isOutboundSendProposal,
   isSessionBoundDraft,
@@ -81,7 +85,46 @@ describe("proposalFate — each row names the rule it rules out", () => {
       since: new Date(
         Date.parse(createdAt) + REVIEW_LATER_AFTER_DAYS * DAY
       ).toISOString(),
+      endsAt: new Date(
+        Date.parse(createdAt) + UNANSWERED_REQUEST_ENDS_AFTER_DAYS * DAY
+      ).toISOString(),
     });
+  });
+
+  it("an ageing request carries ONE end time: its last touch plus 14 days; a gate, a request something waits on and an access question carry none", () => {
+    const createdAt = at(2 * DAY);
+    expect(proposalFate(row({ createdAt }))).toEqual({
+      kind: "until_decided",
+      endsAt: new Date(Date.parse(createdAt) + 14 * DAY).toISOString(),
+    });
+    // A revision restarts the clock.
+    const revised = at(DAY);
+    expect(
+      fateEndsAt(proposalFate(row({ createdAt, lastTouchedAt: revised })))
+    ).toBe(new Date(Date.parse(revised) + 14 * DAY).toISOString());
+    expect(
+      proposalFate(row({ createdAt, proposalType: "playbook.stage_gate" }))
+    ).toEqual({ kind: "until_decided" });
+    expect(proposalFate(row({ createdAt, waits: true }))).toEqual({
+      kind: "until_decided",
+    });
+    expect(
+      agesOutUnanswered({
+        proposalClass: "objectWork",
+        proposalType: "update",
+        waits: true,
+      })
+    ).toBe(false);
+    expect(proposalFate(row({ createdAt, proposalClass: "access" }))).toEqual({
+      kind: "until_decided",
+    });
+    expect(
+      unansweredEndsAt({
+        proposalClass: "objectWork",
+        proposalType: "update",
+        createdAt: "nope",
+      })
+    ).toBeNull();
   });
 
   // Finding fee32117: five LinkedIn messages waited 21 days out of the count.
@@ -92,7 +135,12 @@ describe("proposalFate — each row names the rule it rules out", () => {
       createdAt: at(21 * DAY),
     });
     expect(isOutboundSendProposal(send.proposalType)).toBe(true);
-    expect(proposalFate(send)).toEqual({ kind: "until_decided" });
+    expect(proposalFate(send)).toEqual({
+      kind: "until_decided",
+      endsAt: new Date(
+        Date.parse(send.createdAt as string) + 14 * DAY
+      ).toISOString(),
+    });
     expect(isReviewLater(send)).toBe(false);
     // The discriminating row: identical but for its type.
     expect(proposalFate({ ...send, proposalType: "update" }).kind).toBe(

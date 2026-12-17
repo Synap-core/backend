@@ -11,14 +11,16 @@
  *     Synap app's device token adds its device). Bodies that differ
  *     under the same key produce different cache entries, so a buggy retry with
  *     a mutated body is NOT served a stale 200.
- *   - TTL is 24h. Only 2xx responses are cached. 4xx/5xx are intentionally
- *     never cached (so a client can recover after a server-side fix or a
- *     transient 5xx).
- *   - Replays return the cached response with `X-Idempotent-Replay: true`.
- *   - The store is BOUNDED: `MAX_ENTRIES` with LRU eviction on top of the TTL.
- *     Losing an entry early only costs a replay its cache hit — the middleware
- *     already fails open — whereas an unbounded Map is a real leak.
- *   - The middleware fails OPEN: if the cache backend errors, the request is
+ *   - The request is CLAIMED before the handler runs (the durable
+ *     `write_receipts` table, `services/write-receipts/write-receipts.ts`), so
+ *     a retry sent WHILE the first request still runs is answered 409
+ *     `IN_PROGRESS` (with `Retry-After: 5`, after waiting up to 10 s for the
+ *     first to finish) instead of running the write a second time.
+ *   - TTL is 24h. Only 2xx responses are stored. 4xx/5xx are intentionally
+ *     never stored (the claim is deleted, so a client can recover after a
+ *     server-side fix or a transient 5xx).
+ *   - Replays return the stored response with `X-Idempotent-Replay: true`.
+ *   - The middleware fails OPEN: if the receipt store errors, the request is
  *     processed normally. Idempotency is a safety net, never a hard dependency.
  *
  * Secret-leak hardening (E1.1):
@@ -32,21 +34,27 @@
  *     in the body text, the response is sent to the original caller but never
  *     stored in the cache.
  *
- * Storage backend:
- *   The Synap backend currently has no shared Redis client (rate limiters use
- *   in-memory Maps with periodic GC; see `hub-protocol-rate-limit.ts`). Until a
- *   shared Redis dep is introduced, this middleware uses the same in-memory
- *   pattern. This is per-instance only — a multi-pod deployment will fall back
- *   to local idempotency, which is fine for the single-pod case (the dominant
- *   topology) and degrades gracefully for the rest.
+ * Storage backend (findings 6e63ad4a, 71358e8e, 3cbfd0fa, d2f8e2bf, 7c00a6d3,
+ * 26aa479c): the answer used to live in an in-memory per-process LRU, stored
+ * only AFTER the first request finished. A redeploy lost every entry, and a
+ * client that timed out (its timeout shorter than a slow door, or the pod's
+ * request timeout answering 503 after the handler wrote) retried into a store
+ * that did not know the first request yet: the write ran twice. The durable
+ * receipt survives a restart and is claimed before the write.
  *
- *   When a Redis client lands, swap the `cacheGet` / `cacheSet` calls below for
- *   `redis.get` / `redis.setex` and delete the in-memory store + GC interval.
+ * The bounded in-memory LRU below remains ONLY for the body-keyed door store
+ * (`recallIdempotentResult` / `rememberIdempotentResult`, `entities.updateMany`).
  */
 
-import { createHash } from "node:crypto";
 import type { MiddlewareHandler } from "hono";
 import { isPublicDoorPath } from "../../../public-doors.js";
+import {
+  claimWriteReceipt,
+  completeWriteReceipt,
+  hashWriteRequest,
+  releaseWriteReceipt,
+  WRITE_RECEIPT_EXPLICIT_WINDOW_SECONDS,
+} from "../../../services/write-receipts/write-receipts.js";
 
 const IDEMPOTENT_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const TTL_MS = 24 * 60 * 60 * 1000; // 24h
@@ -67,6 +75,10 @@ const TTL_MS = 24 * 60 * 60 * 1000; // 24h
  * 5k entries × a few KB of response body ≈ tens of MB worst case. Eviction is
  * least-recently-USED, not merely oldest-written: the entries worth keeping
  * are the ones a retry is still likely to replay.
+ *
+ * Since the durable write receipts, the `Idempotency-Key` header no longer
+ * fills this store (it claims a `write_receipts` row); only the body-keyed door
+ * store below does.
  */
 const MAX_ENTRIES = 5_000;
 
@@ -93,6 +105,11 @@ export interface IdempotencyOptions {
    * Default: a regex covering common secret field names.
    */
   secretBodyPattern?: RegExp;
+  /**
+   * How long a retry waits for a first request that is still running before
+   * it is answered 409 IN_PROGRESS. Default 10 s (`WRITE_RECEIPT_IN_FLIGHT_WAIT_MS`).
+   */
+  inFlightWaitMs?: number;
 }
 
 interface CachedResponse {
@@ -106,7 +123,7 @@ interface CacheEntry {
   expiresAt: number;
 }
 
-// ── In-memory store (degraded mode — see file header) ─────────────────────
+// ── In-memory store (the body-keyed door store only — see file header) ────
 //
 // Insertion order IS the recency order: `cacheGet` re-inserts on a hit and
 // `cacheSet` deletes-then-sets, so the FIRST key returned by `store.keys()` is
@@ -126,18 +143,6 @@ const gcInterval = setInterval(
 );
 // Don't keep the Node event loop alive just for GC.
 if (typeof gcInterval.unref === "function") gcInterval.unref();
-
-// One-shot startup warning so operators know this is in-memory.
-let warned = false;
-function warnIfFirst() {
-  if (warned) return;
-  warned = true;
-
-  console.warn(
-    "[hub-idempotency] Using in-memory idempotency cache (per-instance). " +
-      "Replace with Redis for multi-instance deployments."
-  );
-}
 
 async function cacheGet(key: string): Promise<CachedResponse | null> {
   const entry = store.get(key);
@@ -169,7 +174,7 @@ async function cacheSet(key: string, value: CachedResponse): Promise<void> {
  * The SAME bounded store, for a door whose idempotency key rides in the
  * request BODY rather than the header — an MCP or tRPC call has no
  * `Idempotency-Key` header (`entities.updateMany`). The caller owns the key:
- * it must partition it by principal and payload, as `cacheKey` does above.
+ * it must partition it by principal and payload.
  */
 export async function recallIdempotentResult(
   key: string
@@ -200,15 +205,13 @@ export function __idempotencyStoreSizeForTests(): number {
 }
 
 /**
- * Test-only escape hatch. Resets the in-memory store + warning flag so
- * `idempotency.test.ts` can isolate cases. Not exported from the package
- * barrel — internal use only.
+ * Test-only escape hatch. Resets the in-memory body-keyed store so a test
+ * can isolate cases. Not exported from the package barrel — internal use only.
  *
  * @internal
  */
 export function __resetIdempotencyStoreForTests(): void {
   store.clear();
-  warned = false;
 }
 
 /**
@@ -280,8 +283,6 @@ export function idempotencyMiddleware(
       return c.json({ error: "Idempotency-Key must be 8-256 chars" }, 400);
     }
 
-    warnIfFirst();
-
     // Buffer the request body so we can hash it AND replay it to the handler.
     let bodyText = "";
     try {
@@ -289,67 +290,111 @@ export function idempotencyMiddleware(
     } catch {
       bodyText = "";
     }
-    const bodyHash = createHash("sha256").update(bodyText).digest("hex");
+    const bodyHash = hashWriteRequest(bodyText);
 
     // A Synap app's device token partitions by DEVICE too: another device of
     // the same person (or one whose step-up has gone stale since) never gets
     // an answer this device's request earned, e.g. a credential route's.
     const deviceId = c.get("personDeviceId" as never) as string | undefined;
     const partition = deviceId ? `${principal}#device:${deviceId}` : principal;
-    const cacheKey = `idem:${partition}:${key}:${bodyHash}`;
 
-    // Cache lookup — fail OPEN on any error.
-    let cached: CachedResponse | null = null;
-    try {
-      cached = await cacheGet(cacheKey);
-    } catch (err) {
-      console.warn("[hub-idempotency] cache get failed", err);
-    }
+    // CLAIM before the handler runs: a retry of a request still running is
+    // told so instead of running the write a second time. Fails OPEN
+    // (`unguarded`): the request is processed normally.
+    const claim = await claimWriteReceipt(
+      {
+        principal: partition,
+        door: `hub:${method} ${reqPath}`,
+        key,
+        requestHash: bodyHash,
+        windowSeconds: WRITE_RECEIPT_EXPLICIT_WINDOW_SECONDS,
+      },
+      { inFlightWaitMs: opts.inFlightWaitMs }
+    );
 
-    if (cached) {
-      return new Response(cached.bodyText, {
-        status: cached.status,
+    if (claim.kind === "replay") {
+      const { answer } = claim;
+      // A first answer too large to keep: the write is done, say so rather
+      // than run it again.
+      const body =
+        answer.body ??
+        JSON.stringify({
+          outcome: "duplicate-ignored",
+          idempotencyKey: key,
+          message:
+            "The first request with this Idempotency-Key already succeeded; its response was too large to keep.",
+        });
+      return new Response(body, {
+        status: answer.status,
         headers: {
-          "Content-Type": cached.contentType,
+          "Content-Type":
+            answer.body !== null && answer.contentType
+              ? answer.contentType
+              : "application/json",
           "X-Idempotent-Replay": "true",
         },
       });
     }
 
+    if (claim.kind === "in_progress") {
+      return new Response(
+        JSON.stringify({
+          error: "IN_PROGRESS",
+          outcome: "in_progress",
+          idempotencyKey: key,
+          message:
+            "The first request with this Idempotency-Key is still running; ask again with the same key.",
+        }),
+        {
+          status: 409,
+          headers: { "Content-Type": "application/json", "Retry-After": "5" },
+        }
+      );
+    }
+
+    const claimId = claim.kind === "won" ? claim.id : null;
+
     // Re-attach the body before invoking downstream handlers.
     reattachBody(c, bodyText);
 
-    await next();
+    try {
+      await next();
+    } catch (err) {
+      if (claimId) await releaseWriteReceipt(claimId);
+      throw err;
+    }
+    if (!claimId) return;
 
-    // Only cache 2xx. Caching 4xx prevents recovery after a fix; caching 5xx
-    // turns a transient blip into a permanent failure.
+    // Only store 2xx. Storing 4xx prevents recovery after a fix; storing 5xx
+    // turns a transient blip into a permanent failure. The claim is deleted so
+    // a retry runs again.
     const status = c.res.status;
-    if (status >= 200 && status < 300) {
-      try {
-        const clone = c.res.clone();
-        const text = await clone.text();
-        const contentType =
-          clone.headers.get("content-type") ?? "application/json";
+    if (status < 200 || status >= 300) {
+      await releaseWriteReceipt(claimId);
+      return;
+    }
+    try {
+      const clone = c.res.clone();
+      const text = await clone.text();
+      const contentType =
+        clone.headers.get("content-type") ?? "application/json";
 
-        // Belt-and-suspenders: never cache a response whose body looks like
-        // it carries a secret. Even if a path slips past skipPaths, the
-        // pattern check stops the secret from being served on replay. The
-        // response itself still flows back to the original caller.
-        if (secretPattern.test(text)) {
-          console.warn(
-            `[hub-idempotency] response body matched secretBodyPattern at ${reqPath} — skipping cache`
-          );
-          return;
-        }
-
-        await cacheSet(cacheKey, {
-          status,
-          bodyText: text,
-          contentType,
-        });
-      } catch (err) {
-        console.warn("[hub-idempotency] cache set failed", err);
+      // Belt-and-suspenders: never store a response whose body looks like it
+      // carries a secret. Even if a path slips past skipPaths, the pattern
+      // check stops the secret from being served on replay. The response
+      // itself still flows back to the original caller.
+      if (secretPattern.test(text)) {
+        console.warn(
+          `[hub-idempotency] response body matched secretBodyPattern at ${reqPath} — not stored`
+        );
+        await releaseWriteReceipt(claimId);
+        return;
       }
+
+      await completeWriteReceipt(claimId, { status, body: text, contentType });
+    } catch (err) {
+      console.warn("[hub-idempotency] storing the response failed", err);
+      await releaseWriteReceipt(claimId);
     }
   };
 }

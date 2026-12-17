@@ -241,6 +241,20 @@ export type WorkspacePrimarySurface =
       title?: string;
     };
 
+/**
+ * What a space's start page can be at RUNTIME: a persisted-layout surface, or
+ * a document (a markdown or HTML page) it opens on. A document id means
+ * nothing on another pod, so a template cannot declare one and
+ * `WorkspaceLayoutConfig.primarySurface` (the retired mirror) never holds one.
+ */
+export type WorkspaceStartPage =
+  | WorkspacePrimarySurface
+  | {
+      kind: "document";
+      documentId: string;
+      title?: string;
+    };
+
 export type WorkspacePrimarySurfaceViewReference =
   | {
       kind: "view";
@@ -1032,15 +1046,6 @@ export interface WorkspaceSettings {
    */
   linkedAgentId?: string;
 
-  /**
-   * Workspace governance mode, set only by the workspace's person (never
-   * stamped by provisioning; absent = "standard"). An agent never owns a
-   * space. "agent-owned" makes every destructive agent action propose, which
-   * the destructive floor already does unless destructive auto-approval is
-   * turned on.
-   */
-  governanceMode?: "standard" | "agent-owned";
-
   // ─── Per-workspace package enabled/disabled state ────────────────────────────
   /**
    * Package enabled overrides for this workspace.
@@ -1090,12 +1095,8 @@ export interface WorkspaceSettings {
      * at boot. Never read it to make a decision; never write it.
      */
     autoApproveFor?: string[];
-    /** @deprecated Use autoApproveFor instead. Kept for migration reference only. */
-    requireReviewFor?: string[];
     /** @deprecated Use autoApproveFor instead. */
     autoApprove?: boolean;
-    maxAgentsPerUser?: number; // Limit AI agents per user
-    allowAgentCreation?: boolean; // Allow users to create custom agents
     /** When true, any workspace member can create their own twin agent without admin approval. Default: false */
     allowSelfServiceTwin?: boolean;
     /** Who can approve AI proposals. Default: "owner_and_admins" */

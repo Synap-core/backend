@@ -17,6 +17,9 @@ export const en = {
   "map.plan.title": "The map comes with a Synap plan",
   "map.plan.body":
     "{kind, select, project {It shows what this project holds, runs, shows and connects to, across its spaces.} other {It shows what this space holds, runs, shows and connects to.}}",
+  "map.old.title": "This pod’s renderers are older than the map",
+  "map.old.body":
+    "Update them (Display > Renderers) to get the map. Until then, the page keeps its identity and its tabs.",
   "map.absent.unavailable": "The space map can’t be shown here.",
   "project.notFound": "This project couldn’t be found.",
   "project.notFoundHint": "It may have been deleted, or the link is stale.",
@@ -24,6 +27,7 @@ export const en = {
   // The space page (/workspaces/<id>). Its way back is the sidebar's
   // "Your pod" (scope nav), not a button of the page.
   "space.tabs.label": "Space sections",
+  "space.tab.history": "History",
   "space.tab.overview": "Overview",
   "space.tab.members": "Members",
   "space.tab.apiKeys": "API keys",
@@ -49,6 +53,10 @@ export const fr: Catalog<typeof en> = {
   "map.plan.title": "La carte est incluse dans un abonnement Synap",
   "map.plan.body":
     "{kind, select, project {Elle montre ce que ce projet contient, exécute, affiche et relie, dans tous ses espaces.} other {Elle montre ce que cet espace contient, exécute, affiche et relie.}}",
+  "map.old.title":
+    "Les moteurs de rendu de ce pod sont plus anciens que la carte",
+  "map.old.body":
+    "Mettez-les à jour (Affichage > Moteurs de rendu) pour l’obtenir. D’ici là, la page garde son identité et ses onglets.",
   "map.absent.unavailable":
     "La carte de l’espace ne peut pas être affichée ici.",
   "project.notFound": "Ce projet est introuvable.",
@@ -56,6 +64,7 @@ export const fr: Catalog<typeof en> = {
     "Il a peut-être été supprimé, ou le lien n’est plus valable.",
   "project.loadFailed": "Ce projet n’a pas pu être chargé.",
   "space.tabs.label": "Sections de l’espace",
+  "space.tab.history": "Historique",
   "space.tab.overview": "Vue d’ensemble",
   "space.tab.members": "Membres",
   "space.tab.apiKeys": "Clés d’API",

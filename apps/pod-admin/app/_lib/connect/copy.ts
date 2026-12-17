@@ -37,9 +37,11 @@ export const en = {
     "Connecting {service} needs one: the Synap control plane, or your own broker key (a Nango key, for example).",
   "noBroker.who": "A pod admin sets it up.",
   "notOffered.mark": "Not offered",
-  "notOffered.line": "This pod’s connection broker doesn’t offer {service}.",
-  "notOffered.why":
-    "A {service} integration has to be added to the broker first, where the broker is managed.",
+  "notOffered.line":
+    "{service} isn’t set up on this pod’s connection service yet.",
+  "notOffered.member": "Ask a pod admin to add it.",
+  "notOffered.admin":
+    "Add the {service} integration to this pod’s connection service (Nango), then come back.",
   "pending.mark": "Waiting for approval",
   "pending.line":
     "Your {service} account is connected. Its tools wait for an approval before they can be used.",
@@ -85,9 +87,10 @@ export const fr: Catalog<typeof en> = {
   "noBroker.who": "Un admin du pod le configure.",
   "notOffered.mark": "Non proposé",
   "notOffered.line":
-    "L’intermédiaire de connexion de ce pod ne propose pas {service}.",
-  "notOffered.why":
-    "Une intégration {service} doit d’abord être ajoutée à l’intermédiaire, là où il est géré.",
+    "{service} n’est pas encore configuré sur le service de connexion de ce pod.",
+  "notOffered.member": "Demandez à un admin du pod de l’ajouter.",
+  "notOffered.admin":
+    "Ajoutez l’intégration {service} au service de connexion de ce pod (Nango), puis revenez ici.",
   "pending.mark": "En attente d’approbation",
   "pending.line":
     "Votre compte {service} est connecté. Ses outils attendent une approbation avant de pouvoir servir.",

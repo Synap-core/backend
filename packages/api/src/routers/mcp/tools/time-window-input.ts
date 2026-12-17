@@ -7,6 +7,7 @@
  * refused with the shape named, never read as "no window".
  */
 import { z } from "zod";
+import { TIME_READ_CAPS } from "@synap-core/types/cell-bridge";
 
 export const TIME_WINDOW_STATUS_CATEGORIES = [
   "open",
@@ -33,8 +34,7 @@ export const TimeWindowSchema = z
 
 export type TimeWindow = z.infer<typeof TimeWindowSchema>;
 
-export const TIME_WINDOW_WIRE_DESCRIPTION =
-  "Everything DATED in [from, to) across EVERY kind: {from, to: ISO-8601, at most 93 days apart; statusCategory?: (open|active|paused|done|lost)[]}. Needs workspaceId and/or projectId, no profileSlug. Each row names the date field that matched and its role.";
+export const TIME_WINDOW_WIRE_DESCRIPTION = `Everything DATED in [from, to) across EVERY kind: {from, to: ISO-8601, at most ${TIME_READ_CAPS.dated.wideDays} days apart; statusCategory?: (open|active|paused|done|lost)[]}. Needs workspaceId and/or projectId, no profileSlug. Each row names the date field that matched and its role.`;
 
 /** The window a caller sent, parsed, or the refusal that names its shape. */
 export function parseTimeWindow(

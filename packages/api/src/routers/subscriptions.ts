@@ -26,7 +26,7 @@ import { router, protectedProcedure } from "../trpc.js";
 import { TRPCError } from "@trpc/server";
 import { requireUserId } from "../utils/user-scoped.js";
 import { resolveActorNames } from "../utils/resolve-actor-names.js";
-import { startOfUtcDay } from "../utils/permission-check.js";
+import { startOfTodayIn } from "@synap-core/types/time";
 import {
   db,
   eventRepository,
@@ -53,6 +53,7 @@ import {
   gte,
   lte,
   inArray,
+  personTimeZone,
 } from "@synap/database";
 import { entityReadVisibleWhere } from "./entities/helpers.js";
 import { channelVisibilityWhere } from "../utils/channel-visibility.js";
@@ -905,8 +906,9 @@ export const subscriptionsRouter = router({
    *
    * Population + category derivation are matched to the feed 1:1 (pending-
    * proposal events excluded; fromAgents = deriveActorAI, leftPod = external
-   * reaction kinds, needsLook = failed). "today" = start of UTC day; each window
-   * carries its `sinceIso` so the band can scope-label every number.
+   * reaction kinds, needsLook = failed). "today" starts at midnight in the
+   * person's own zone (`users.timezone`); each window carries its `sinceIso`
+   * so the band can scope-label every number.
    */
   activityStats: protectedProcedure
     .input(
@@ -923,7 +925,7 @@ export const subscriptionsRouter = router({
     .query(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
 
-      const todaySince = startOfUtcDay();
+      const todaySince = startOfTodayIn(await personTimeZone(db, userId));
       const weekSince = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
 
       const stats = await eventRepository.activityStats({

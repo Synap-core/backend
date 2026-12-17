@@ -8,7 +8,9 @@
  * captured locals → `ctx` fields) changed.
  */
 
+import { TRPCError } from "@trpc/server";
 import { ASK_SKILL_HINT } from "../tools/ask-wire-schema.js";
+import type { TimelineWindowArgs } from "./timeline-window.js";
 import { projectSessionRecall } from "@synap-core/types/focus-sessions";
 import {
   readTrackStage,
@@ -68,13 +70,20 @@ import {
   relaySessionAnswer,
   RelaySessionAnswerInputSchema,
 } from "../../../services/focus-sessions/session-answer.js";
-import { readAgentsForHandoff } from "../../../services/agent-dispatch/agents-for-handoff.js";
+import {
+  leanRoster,
+  readAgentsForHandoff,
+} from "../../../services/agent-dispatch/agents-for-handoff.js";
 import { WORK_GRAPH_MAX_WINDOW_HOURS } from "../../../services/focus-sessions/work-graph-window.js";
 import {
   fitWorkGraphReply,
   MCP_WORK_GRAPH_CEILING,
 } from "./work-graph-reply.js";
-import type { UpdateFocusSessionParams } from "../../../services/focus-sessions/update-session.js";
+import type {
+  AskLifeStamp,
+  UpdateFocusSessionParams,
+} from "../../../services/focus-sessions/update-session.js";
+import type { AskLifeNote } from "../../../services/focus-sessions/ask-resolves-when.js";
 import { attachSessionKind } from "../../../services/focus-sessions/session-kind.js";
 import {
   ok,
@@ -84,6 +93,7 @@ import {
   OPEN_SESSION_STATUSES,
   type CallToolResult,
   type McpHandlerMap,
+  type McpToolContext,
   pageLimit,
   pageOffset,
   pageSlice,
@@ -282,6 +292,61 @@ function readTemplateIdArg(raw: unknown): string | null | undefined {
 }
 
 const listAgentsLogger = createLogger({ module: "mcp/list-agents" });
+
+/**
+ * `synap_get_timeline` over a range: the person's zone, the
+ * plan (`planTimelineWindow`), then THE happened door, tRPC `events.window`,
+ * as a Hub caller (its caps, gate, floor and paging). Its own refusal (a
+ * range too wide for its scope, a bad cursor) reaches the agent in its words.
+ */
+async function readTimelineWindow(
+  ctx: McpToolContext<TimelineWindowArgs>,
+  plans: typeof import("./timeline-window.js")
+): Promise<CallToolResult> {
+  // Days and presets are cut in the person's own zone (`users.timezone`).
+  const { personTimeZone } = await import("@synap/database");
+  const timeZone = await personTimeZone(db, ctx.userId);
+  const plan = plans.planTimelineWindow(ctx.args, {
+    timeZone,
+    now: new Date(),
+    ...(ctx.confinedWorkspaceId
+      ? { confinedWorkspaceId: ctx.confinedWorkspaceId }
+      : {}),
+  });
+  if (!plan.ok) return toolError(plan.error);
+  const [{ createHubProtocolCallerContext }, { eventsRouter }] =
+    await Promise.all([
+      import("../../hub-protocol/utils.js"),
+      import("../../events.js"),
+    ]);
+  const callerCtx = await createHubProtocolCallerContext(
+    ctx.userId,
+    ctx.apiKeyScopes,
+    plan.scope.workspaceId ?? null,
+    undefined,
+    ctx.sessionId,
+    ctx.agentUserId,
+    ctx.keyType,
+    ctx.keyWorkspaceId
+  );
+  const caller = eventsRouter.createCaller(
+    callerCtx as Parameters<typeof eventsRouter.createCaller>[0]
+  );
+  try {
+    return ok(
+      await plans.runTimelineWindow(
+        plan,
+        (input) => caller.window(input),
+        timeZone
+      )
+    );
+  } catch (err) {
+    if (err instanceof TRPCError && err.code === "BAD_REQUEST") {
+      return toolError(err.message);
+    }
+    throw err;
+  }
+}
 
 export const sessionHandlers = {
   /**
@@ -592,6 +657,8 @@ export const sessionHandlers = {
         correlationId: args.correlationId,
         channelId: args.channelId,
         agentIds: args.agentIds,
+        // The role the handed agents wear (checked by the service).
+        ...(args.role?.trim() ? { role: args.role } : {}),
         // `null` is the explicit opt-out of template matching; absent = match.
         templateId: readTemplateIdArg(args.templateId),
         matchTemplate: true,
@@ -1066,8 +1133,19 @@ export const sessionHandlers = {
         })
       );
     }
+    // THE ROSTER with the role each agent was handed the work in
+    // (`hand-role.ts`, one read): a woken agent reads what it wears here,
+    // each role's words once (`roster.roles`), as the session's own person
+    // can wear them.
+    const rosterOf = () =>
+      import("../../../services/focus-sessions/hand-role.js").then((m) =>
+        m.readSessionRoster(session)
+      );
     if (detail === "lean") {
-      const lean = await readLeanSession(session, { userId });
+      const [lean, roster] = await Promise.all([
+        readLeanSession(session, { userId }),
+        rosterOf(),
+      ]);
       // The session's own header, never its whole row (stages' goals,
       // metadata.prompt and runTurns made a lean read 18,987 characters), and
       // the reply fitted under the cap: a program reads it (finding 69fdd2e6).
@@ -1077,6 +1155,7 @@ export const sessionHandlers = {
             ...projectLeanSessionHeader(await withParentSessionId(session)),
             work: await work(),
           },
+          roster,
           ...lean,
           ...(ambient?.sessionId
             ? { inferred: true, via: ambient.source }
@@ -1093,6 +1172,7 @@ export const sessionHandlers = {
       await import("../../../services/focus-sessions/continuation-packet.js");
     return ok({
       session: { ...(await withParentSessionId(session)), work: await work() },
+      roster: await rosterOf(),
       continuation: await projectContinuationPacket(session, { userId }),
       // OUTCOMES / INPUTS (A4) — the one projection every surface reads
       // (`projectSessionOutcomes` via `listSessionOutputsWithOutcomes`). A
@@ -1120,6 +1200,18 @@ export const sessionHandlers = {
     const roster = await readAgentsForHandoff(userId, {
       callerAgentUserId: agentUserId,
     });
+    // Lean: what choosing who takes work needs, the same rows projected
+    // (`leanRoster`); no devices (their own read and grant).
+    if (ctx.args.detail === "lean") {
+      const lean = leanRoster(roster);
+      const { page, paging } = pageSlice(
+        lean.agents,
+        ctx.args,
+        LIST_PAGE_DEFAULT,
+        LIST_PAGE_MAX
+      );
+      return ok({ ...lean, agents: page, ...paging });
+    }
     const { page, paging } = pageSlice(
       roster.agents,
       ctx.args,
@@ -1485,6 +1577,12 @@ export const sessionHandlers = {
   synap_get_timeline: async (ctx) => {
     const { toolName, userId, apiKeyScopes, agentUserId, keyWorkspaceId } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);
+    // A RANGE (`from`/`to`/`preset`): what happened in it, read through THE
+    // happened door, `events.window` (time plan 298c8e20 slice 10, D1).
+    const timelineWindow = await import("./timeline-window.js");
+    if (timelineWindow.asksTimelineWindow(ctx.args)) {
+      return readTimelineWindow(ctx, timelineWindow);
+    }
     const { readTimeline, timelineSubjectOf } =
       await import("../../../services/timeline/read-timeline.js");
     const str = (v: unknown) => (typeof v === "string" ? v : undefined);
@@ -1783,10 +1881,55 @@ export const sessionHandlers = {
               .limit(1)
           )[0]?.projectId
         : undefined;
+    // A QUESTION'S `resolvesWhen` (A7): vetted here, against the stored
+    // slots, before anything is filed; stamped by the service after its
+    // merge (`askLife`), because a client never writes it through the list.
+    let askLife: AskLifeStamp[] | undefined;
+    let askLifeNotes: AskLifeNote[] = [];
+    // Top-level reply lines (#1888 review g): each question NOT asked, and
+    // each filed although the proposal it implies is already decided.
+    let askLifeWarnings: string[] = [];
+    let listToFile = outcomeLists?.expectedOutputs ?? slots.expectedOutputs;
+    let addToFile = slots.addOutput;
+    if (listToFile !== undefined || addToFile !== undefined) {
+      const [stored] = await db
+        .select({ expectedOutputs: focusSessions.expectedOutputs })
+        .from(focusSessions)
+        .where(
+          and(eq(focusSessions.id, sessionId), eq(focusSessions.userId, userId))
+        )
+        .limit(1);
+      if (stored) {
+        const { vetSlotListResolvesWhen } =
+          await import("../../../services/focus-sessions/ask-resolves-when.js");
+        const vetted = await vetSlotListResolvesWhen({
+          ownerId: userId,
+          stored: Array.isArray(stored.expectedOutputs)
+            ? (stored.expectedOutputs as ExpectedOutput[])
+            : [],
+          incoming: [
+            ...(listToFile ?? []),
+            ...(addToFile ? [addToFile as ExpectedOutput] : []),
+          ],
+        });
+        if (vetted.status === "refused") return reply({ error: vetted.reason });
+        if (listToFile !== undefined) {
+          listToFile = vetted.incoming.slice(0, listToFile.length);
+        }
+        if (addToFile !== undefined) {
+          addToFile = vetted.incoming[vetted.incoming.length - 1] as
+            typeof addToFile | undefined;
+        }
+        if (vetted.askLife.length > 0) askLife = vetted.askLife;
+        askLifeNotes = vetted.notes;
+        askLifeWarnings = vetted.warnings;
+      }
+    }
     const result = await updateFocusSession({
       sessionId,
       userId,
       agentUserId,
+      ...(askLife ? { askLife } : {}),
       // `null` CLEARS, a string renames. The length bound is the service's.
       ...(args.title !== undefined ? { title: args.title } : {}),
       goal: args.goal,
@@ -1815,15 +1958,19 @@ export const sessionHandlers = {
         ? // Checked above against `stageRunnerSchema` (the input takes any).
           { stageRunner: args.stageRunner as PlaybookRunner | null }
         : {}),
-      addOutput: slots.addOutput,
+      addOutput: addToFile,
       completeOutput: args.completeOutput,
       ...(args.retireOutput !== undefined
         ? { retireOutput: args.retireOutput }
         : {}),
       addAgentId: args.addAgentId,
+      // The role the added agent wears (checked by the service).
+      ...(args.role !== undefined ? { role: args.role } : {}),
       ...(args.removeAgentId !== undefined
         ? { removeAgentId: args.removeAgentId }
         : {}),
+      // What the removal is (a child act: stop, take over), checked by the service.
+      ...(args.removeAs !== undefined ? { removeAs: args.removeAs } : {}),
       // THREE meanings on the wire: `undefined` leaves the anchor, `null` is
       // the CLEAR, a string re-points it. The visibility floor is NOT re-applied here — it lives in
       // `updateFocusSession`, which is the one door every caller of this
@@ -1862,7 +2009,7 @@ export const sessionHandlers = {
       // re-typed inline shape: an inline copy silently narrows what this door
       // believes a slot is, which is how the per-door shapes drifted in the
       // first place — and a cast narrows nothing while checking nothing.
-      expectedOutputs: outcomeLists?.expectedOutputs ?? slots.expectedOutputs,
+      expectedOutputs: listToFile,
       // THREE meanings on the wire, like `subjectEntityId`: `undefined` leaves
       // the playbook alone, `null` RELEASES it, a string FOLLOWS it. The stage
       // key, the visibility floor and the refusals all live in
@@ -1921,7 +2068,18 @@ export const sessionHandlers = {
           ...(result.criteriaChange
             ? { criteriaChange: result.criteriaChange }
             : {}),
-          ...(outcomeWarnings.length > 0 ? { warnings: outcomeWarnings } : {}),
+          ...((result.warnings?.length ?? 0) +
+            outcomeWarnings.length +
+            askLifeWarnings.length >
+          0
+            ? {
+                warnings: [
+                  ...(result.warnings ?? []),
+                  ...outcomeWarnings,
+                  ...askLifeWarnings,
+                ],
+              }
+            : {}),
           session: null,
         });
       case "updated": {
@@ -1976,6 +2134,12 @@ export const sessionHandlers = {
           ...(result.retireOutput ? { retireOutput: result.retireOutput } : {}),
           // ONE CARD PER QUESTION: the card the person already has, named.
           ...(result.deduped ? { deduped: result.deduped } : {}),
+          // What asking costs the person (A5 friction): the soft caps.
+          ...(result.askCost ? { askCost: result.askCost } : {}),
+          // What answers each question without the person: given, chosen by
+          // the door (`derived`), or already happened (`notAsked`: stored
+          // closed, never shown; also a top-level `warnings` line).
+          ...(askLifeNotes.length > 0 ? { resolvesWhen: askLifeNotes } : {}),
           ...(result.targets ? { targets: result.targets } : {}),
           ...(result.completeOutput
             ? { completeOutput: result.completeOutput }
@@ -2028,8 +2192,15 @@ export const sessionHandlers = {
           ...(result.sentBack ? { sentBack: result.sentBack } : {}),
           // Same reason as `completeOutput`: part of the patch the pod did not
           // keep as sent (an ask on a slot that is not the person's).
-          ...(result.warnings || outcomeWarnings.length > 0
-            ? { warnings: [...(result.warnings ?? []), ...outcomeWarnings] }
+          ...(result.warnings ||
+          outcomeWarnings.length + askLifeWarnings.length > 0
+            ? {
+                warnings: [
+                  ...(result.warnings ?? []),
+                  ...outcomeWarnings,
+                  ...askLifeWarnings,
+                ],
+              }
             : {}),
           // Same reason as `completeOutput`: a hand-off to another agent that
           // is WAITING on a person is not on the roster yet, and the session

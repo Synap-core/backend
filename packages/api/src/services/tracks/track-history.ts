@@ -7,8 +7,9 @@
  *   track_started, step_moved — `project_tracks.stage_history` (0274). It is
  *       AUTHORITATIVE for moves: the entry is appended in the same UPDATE as
  *       the stage, so an entry exists iff the move landed, with its mover.
- *       `track.stage_changed` is a side-effect fan-out (pg-boss), persisted
- *       nowhere — never a source.
+ *       `track.stage_changed` is an owed fact with its own `events` row
+ *       since durable-events W-a, but still never a source here: moves made
+ *       before W-a have no row, and the history covers every move.
  *   check_passed, check_held — the verdict stamped on that same entry
  *       (`TrackRepository.stampStageCheck`, U5). Moves made before the stamp
  *       carry none: a hold is then recovered from the pause's write receipt

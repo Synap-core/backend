@@ -1,0 +1,205 @@
+"use client";
+
+/**
+ * The PUBLIC COPY page (`/d/<token>`): ONE published copy, read-only, so a
+ * stranger holding the link can read it. No session, no console chrome, no
+ * pod read but the copy's own public read (`public-copy-model.ts`); the root
+ * layout mounts no tRPC client here (`lib/public-copy.ts`).
+ *
+ * The text is drawn by the console's one markdown renderer (`ContentBody` →
+ * `markdown-view`), with NO embed host: nothing in it asks the pod. The pod
+ * serves a markdown body in its readable form (every embed already replaced
+ * by its author's fallback, ids redacted), so there is nothing to look up.
+ * A web page (an HTML body) is not drawn here yet: it says so.
+ *
+ * States, one at a time: opening (a skeleton the shape of the text), the
+ * copy, a missing copy (every kind of miss: ONE state, the pod's one 404),
+ * public pages switched off, and a failed read with Try again.
+ */
+
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Button } from "@heroui/react";
+import { ambientCatalogLocale } from "@synap-core/types/i18n";
+import { formatAbsoluteDate } from "@synap-core/types/value-format";
+import { humanizeToken } from "@synap-core/types/vocabulary";
+import { podUrl } from "../../../lib/pod-address";
+import { SynapLockup } from "../brand/synap-mark";
+import { ContentBody } from "../object/content/content-block";
+import {
+  CONTENT_PARSE_LIMIT,
+  prepareContent,
+} from "../object/content/markdown-model";
+import { publicCopyT } from "./copy";
+import {
+  publishedDay,
+  readPublicCopy,
+  type PublicCopy,
+  type PublicCopyRead,
+} from "./public-copy-model";
+
+/** The page as drawn from one read: no fetch, no state. */
+export function PublicCopyView({
+  read,
+  onRetry,
+}: {
+  read: PublicCopyRead;
+  onRetry: () => void;
+}) {
+  const t = publicCopyT(ambientCatalogLocale());
+  return (
+    <div className="min-h-dvh">
+      <header className="flex h-12 items-center border-b border-foreground/[0.06] px-4">
+        <SynapLockup />
+      </header>
+      <main
+        className="mx-auto flex w-full max-w-[72ch] flex-col gap-4 px-4 py-8 sm:py-12"
+        data-public-copy={read.state}
+      >
+        {read.state === "loading" && (
+          <div
+            role="status"
+            aria-busy="true"
+            aria-label={t("page.loading")}
+            className="flex flex-col gap-3"
+          >
+            <div className="h-6 w-2/3 rounded bg-foreground/[0.07] shimmer-pulse" />
+            <div className="h-3 w-1/3 rounded bg-foreground/[0.07] shimmer-pulse" />
+            <div className="mt-4 h-3 w-full rounded bg-foreground/[0.07] shimmer-pulse" />
+            <div className="h-3 w-11/12 rounded bg-foreground/[0.07] shimmer-pulse" />
+            <div className="h-3 w-4/5 rounded bg-foreground/[0.07] shimmer-pulse" />
+          </div>
+        )}
+        {read.state === "ready" && <CopyArticle copy={read.copy} />}
+        {read.state === "missing" && (
+          <Notice
+            title={t("page.missing.title")}
+            body={t("page.missing.body")}
+          />
+        )}
+        {read.state === "closed" && (
+          <Notice title={t("page.closed.title")} body={t("page.closed.body")} />
+        )}
+        {read.state === "failed" && (
+          <Notice
+            alert
+            title={t("page.failed.title")}
+            body={t("page.failed.body")}
+          >
+            <Button
+              size="sm"
+              variant="bordered"
+              radius="md"
+              onPress={onRetry}
+              className="self-start"
+            >
+              {t("page.retry")}
+            </Button>
+          </Notice>
+        )}
+      </main>
+    </div>
+  );
+}
+
+/**
+ * One state's heading and line. Only a failure is an alert (announced at
+ * once); a missing copy or switched-off pages are the page's answer, read in
+ * order.
+ */
+function Notice({
+  title,
+  body,
+  alert = false,
+  children,
+}: {
+  title: string;
+  body: string;
+  alert?: boolean;
+  children?: ReactNode;
+}) {
+  return (
+    <section role={alert ? "alert" : undefined} className="flex flex-col gap-2">
+      <h1 className="font-heading text-[22px] font-medium tracking-tight text-foreground">
+        {title}
+      </h1>
+      <p className="text-[14px] leading-relaxed text-foreground/70">{body}</p>
+      {children}
+    </section>
+  );
+}
+
+function CopyArticle({ copy }: { copy: PublicCopy }) {
+  const locale = ambientCatalogLocale();
+  const t = publicCopyT(locale);
+  const day = formatAbsoluteDate(publishedDay(copy.publishedOn), Date.now(), {
+    locale,
+  });
+  return (
+    <article className="flex flex-col gap-4">
+      <header className="flex flex-col gap-1.5">
+        <h1 className="font-heading text-[26px] font-medium leading-tight tracking-tight text-foreground">
+          {copy.title ?? t("page.untitled")}
+        </h1>
+        <p className="text-[12.5px] text-foreground/65">
+          <time dateTime={copy.publishedOn}>
+            {t("page.publishedOn", { date: day })}
+          </time>
+        </p>
+        <p className="text-[12.5px] leading-relaxed text-foreground/65">
+          {t("page.readOnly")}
+        </p>
+      </header>
+      {copy.properties.length > 0 && (
+        <dl className="grid grid-cols-[minmax(0,10rem)_1fr] gap-x-4 gap-y-1.5 border-y border-foreground/[0.06] py-3 text-[13px]">
+          {copy.properties.map(([key, value]) => (
+            <div key={key} className="contents">
+              <dt className="text-foreground/65">{humanizeToken(key)}</dt>
+              <dd className="min-w-0 break-words text-foreground">
+                {String(value)}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {copy.body?.format === "markdown" && copy.body.content.trim() ? (
+        <ContentBody
+          prepared={prepareContent(copy.body.content, "markdown", {
+            maxChars: CONTENT_PARSE_LIMIT,
+          })}
+        />
+      ) : (
+        <p className="text-[14px] text-foreground/65" data-public-copy-empty="">
+          {t(copy.body?.format === "html" ? "page.notText" : "page.empty")}
+        </p>
+      )}
+    </article>
+  );
+}
+
+/** The page for one token: reads the copy once, again on Try again. */
+export function PublicCopyPage({ token }: { token: string }) {
+  const [read, setRead] = useState<PublicCopyRead>({ state: "loading" });
+  const load = useCallback(() => {
+    setRead({ state: "loading" });
+    let live = true;
+    let base: string;
+    try {
+      base = podUrl();
+    } catch {
+      // No pod address: the read cannot be made, which is a failure, never
+      // a missing copy.
+      setRead({ state: "failed" });
+      return () => undefined;
+    }
+    void readPublicCopy((input, init) => fetch(input, init), base, token).then(
+      (next) => {
+        if (live) setRead(next);
+      }
+    );
+    return () => {
+      live = false;
+    };
+  }, [token]);
+  useEffect(() => load(), [load]);
+  return <PublicCopyView read={read} onRetry={() => void load()} />;
+}

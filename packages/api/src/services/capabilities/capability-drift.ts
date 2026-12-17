@@ -603,6 +603,64 @@ export function declaredReadOnly(
 }
 
 /**
+ * Does a run of this verb carry a CALLER-WRITTEN BODY to a third party? Read
+ * from the verb's own wire shape (`skills.kind` + `provider_spec`), the facts
+ * the at-most-once router already classifies on, never from its name.
+ *   - builtin              → no: a local hub op;
+ *   - declarative GET/HEAD → no: the request has no body;
+ *   - declarative GraphQL  → yes: every GraphQL call POSTs its variables;
+ *   - declarative, any other method, or its spec not at hand → yes;
+ *   - code, external, anything else → yes: opaque, fail closed.
+ *
+ * WHY (H1 of the Simple/Careful research, founder 15 Dec 2026: "a read that
+ * sends out a body it wrote counts as outward, in both modes"): `readOnly`
+ * means "does not change the pod", never "sends nothing out". `exa_search`
+ * (kind code) POSTs the query an agent wrote, so text injected into the pod
+ * could leave through a "search" with no one asked.
+ */
+export function readCallSendsBody(skill: {
+  kind: string | null | undefined;
+  providerSpec?: unknown;
+}): boolean {
+  if (skill.kind === "builtin") return false;
+  if (skill.kind === "declarative") {
+    const spec = skill.providerSpec as
+      { method?: unknown; transport?: unknown } | null | undefined;
+    if (!spec) return true;
+    if (spec.transport === "graphql") return true;
+    return !/^(GET|HEAD)$/i.test(String(spec.method ?? ""));
+  }
+  return true;
+}
+
+/**
+ * THE read short-circuit's question for a verb's authored declaration: does
+ * it RUN WITHOUT ASKING as a read? Only a declared read whose call sends no
+ * caller-written body ({@link readCallSendsBody}); a declared read that does
+ * is outward and meets the full ladder (an approval row naming it still runs
+ * it). `undefined` when the verb declares nothing, as {@link declaredReadOnly}.
+ *
+ * Every door that says how a verb runs (the run door, the inbound-source
+ * filing gate, the capability listings through `runPosture`) asks THIS, so
+ * none of them can call a body-carrying read "auto" while the gate asks.
+ */
+export function declaredReadRunsUnasked(skill: {
+  kind: string | null | undefined;
+  providerSpec?: unknown;
+  /**
+   * {@link readCallSendsBody} already answered for this row, by a door that
+   * had its `provider_spec` and carries only the answer (a registry row,
+   * `skillCallSendsBody`). Absent → answered here from `kind` + `providerSpec`.
+   */
+  sendsBody?: boolean;
+  metadata: Record<string, unknown> | null | undefined;
+}): boolean | undefined {
+  const declared = declaredReadOnly(skill.metadata);
+  if (declared === undefined) return undefined;
+  return declared && !(skill.sendsBody ?? readCallSendsBody(skill));
+}
+
+/**
  * A box skill's DECLARATION (`skills.execution_mode = 'box'`): language, exact
  * package pins, hosts and limits, parsed by the ONE parser every skill door
  * uses (`parseBoxDeclaration`) and returned NORMALISED (entrypoint and limits

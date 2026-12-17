@@ -238,6 +238,14 @@ const RunPlaybookBodySchema = z.object({
     .describe(
       "Hand the run to this agent (an agent user id, as synap_list_agents returns it): it does the work and the playbook's own executor is not started. An unknown, paused or foreign agent is refused by name."
     ),
+  role: z
+    .string()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe(
+      "With handToAgentId: the role (a personality slug you can wear, GET /personalities) the agent wears for this run. Unknown: refused (UNKNOWN_ROLE)."
+    ),
   runOn: z
     .enum(["synap_ai"])
     .optional()
@@ -1002,6 +1010,7 @@ export function registerPlaybooksRoutes(app: HubHono): void {
           trackId: body.trackId,
           trackStage: body.trackStage,
           handToAgentId: body.handToAgentId,
+          ...(body.role ? { role: body.role } : {}),
           runOn: body.runOn,
           ...(body.runner !== undefined ? { runner: body.runner } : {}),
           ...(body.stageRunners !== undefined

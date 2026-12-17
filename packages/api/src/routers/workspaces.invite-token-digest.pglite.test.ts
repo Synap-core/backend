@@ -279,11 +279,36 @@ describe("a list never carries a link", () => {
        values ($1, 'pod', 'grace@example.com', 'viewer', $2, $3, $4, now() + interval '1 day', now())`,
       [randomUUID(), "c".repeat(64), inviteTokenDigest("c".repeat(64)), OWNER]
     );
-    const lists = [
-      await as(OWNER).listInvites({ type: "workspace", workspaceId: WS }),
-      await as(OWNER).listInvites({ type: "pod" }),
-      await as(OWNER).listAllInvites(),
-    ];
+    // Pod invites are listed to a POD owner or admin only (`isPodAdmin`), so
+    // OWNER owns the pod-admin space for these reads; removed after them so
+    // the other tests keep their one-space pod.
+    const podAdminWs = randomUUID();
+    await h.client!.query(
+      `insert into workspaces (id, name, owner_id, system_slug, settings, created_at, updated_at)
+       values ($1, 'Pod admin', $2, 'pod-admin', '{}'::jsonb, now(), now())`,
+      [podAdminWs, OWNER]
+    );
+    await h.client!.query(
+      `insert into workspace_members (id, workspace_id, user_id, role)
+       values ($1, $2, $3, 'owner')`,
+      [randomUUID(), podAdminWs, OWNER]
+    );
+    let lists: unknown[][];
+    try {
+      lists = [
+        await as(OWNER).listInvites({ type: "workspace", workspaceId: WS }),
+        await as(OWNER).listInvites({ type: "pod" }),
+        await as(OWNER).listAllInvites(),
+      ];
+    } finally {
+      await h.client!.query(
+        `delete from workspace_members where workspace_id = $1`,
+        [podAdminWs]
+      );
+      await h.client!.query(`delete from workspaces where id = $1`, [
+        podAdminWs,
+      ]);
+    }
     for (const list of lists) {
       expect(list.length).toBeGreaterThan(0);
       for (const row of list as Array<Record<string, unknown>>) {

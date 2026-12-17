@@ -12,12 +12,12 @@ and [LIBRARY.md](../LIBRARY.md).
 
 ## Entry points
 
-| Source                             | Entry                                                                                                                                                    |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Markdown, Obsidian, CSV, bookmarks | tRPC `import.analyze` / `applyImport`, and `analyzeLarge` / `enqueueLargeImport` / `applyLarge` for large batches (`packages/api/src/routers/import.ts`) |
-| LinkedIn archive                   | tRPC `import.linkedInContacts`, worker `linkedin-bulk-import` (`packages/jobs/src/workers/linkedin-bulk-import.ts`)                                      |
-| Connector sync (Google)            | `connection-sync.ts`; see [sync-sources.md](sync-sources.md)                                                                                             |
-| AI structuring                     | the Intelligence Service through the Hub Protocol, governed like any agent write                                                                         |
+| Source                             | Entry                                                                                                                                                                |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Markdown, Obsidian, CSV, bookmarks | tRPC `import.analyze` / `applyImport` (`packages/api/src/routers/import.ts`); large batches through Hub REST `POST /import/enqueue-corpus` (the `import-corpus` job) |
+| LinkedIn archive                   | tRPC `import.linkedInContacts`, worker `linkedin-bulk-import` (`packages/jobs/src/workers/linkedin-bulk-import.ts`)                                                  |
+| Connector sync (Google)            | `connection-sync.ts`; see [sync-sources.md](sync-sources.md)                                                                                                         |
+| AI structuring                     | the Intelligence Service through the Hub Protocol, governed like any agent write                                                                                     |
 
 Analyze is deterministic by default; content is read with a model only when the
 caller opts in (`aiStructure`).

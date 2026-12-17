@@ -70,4 +70,4 @@ This skill combines and replaces the previous `synap-memory` and `synap-os` skil
 
 ## License
 
-Apache-2.0
+FSL-1.1-ALv2

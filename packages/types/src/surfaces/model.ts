@@ -17,6 +17,9 @@
  * the links graph's endpoint types (`LinkEndpointType`), not a copy of it, so
  * it is keyed as a record: `links-endpoint-type-ssot` checks that hand-written
  * endpoint lists match the whole union, which this one must not.
+ *
+ * `document`: a document carries its own look, the cell attached in its
+ * `detail` slot (Look picker slice 3, decisions 059ffd49 and 121fed9e).
  */
 const ANCHOR_KIND_SET = {
   entity: true,
@@ -26,6 +29,7 @@ const ANCHOR_KIND_SET = {
   track: true,
   playbook: true,
   session: true,
+  document: true,
 } as const;
 export type AnchorKind = keyof typeof ANCHOR_KIND_SET;
 export const ANCHOR_KINDS = Object.keys(ANCHOR_KIND_SET) as [

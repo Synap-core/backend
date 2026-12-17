@@ -16,11 +16,19 @@ export const en = {
   "document.modes.aria": "How to show this document",
   "document.mode.read": "Read",
   "document.mode.source": "Source",
+  "document.untitled": "Untitled document",
+  "document.notCreated.mark": "Not created yet",
+  "document.notCreated.markDecided": "Not created",
+  "document.notCreated.waiting":
+    "This document does not exist yet. Approving the proposed change creates it.",
+  "document.notCreated.decided": "This document does not exist.",
   "channel.belongsTo": "Belongs to",
   "channel.belongsToLabel": "What this conversation belongs to",
   "view.handoff.title": "This view is not drawn here yet",
   "view.handoff.body":
     "Nothing installed here draws this layout, so this page says what the view is, without its live data.",
+  "view.handoff.bodyBasic":
+    "You chose the basic look for this view. Reset its look above to draw it here again.",
   "view.handoff.bodySnapshot":
     "This is a read-only summary. Moving cards and filtering are not available here yet.",
   "view.untitled": "Untitled view",
@@ -114,11 +122,19 @@ export const fr: Catalog<typeof en> = {
   "document.modes.aria": "Comment afficher ce document",
   "document.mode.read": "Lire",
   "document.mode.source": "Source",
+  "document.untitled": "Document sans titre",
+  "document.notCreated.mark": "Pas encore créé",
+  "document.notCreated.markDecided": "Non créé",
+  "document.notCreated.waiting":
+    "Ce document n’existe pas encore. Approuver la modification proposée le crée.",
+  "document.notCreated.decided": "Ce document n’existe pas.",
   "channel.belongsTo": "Rattachée à",
   "channel.belongsToLabel": "Ce à quoi cette conversation est rattachée",
   "view.handoff.title": "Cette vue n’est pas encore dessinée ici",
   "view.handoff.body":
     "Rien d’installé ici ne dessine cette mise en page : cette page dit ce qu’est la vue, sans ses données en direct.",
+  "view.handoff.bodyBasic":
+    "Vous avez choisi l’apparence de base pour cette vue. Rétablissez son apparence ci-dessus pour la dessiner de nouveau ici.",
   "view.handoff.bodySnapshot":
     "Ceci est un résumé en lecture seule. Déplacer les cartes et filtrer n’est pas encore possible ici.",
   "view.untitled": "Vue sans titre",

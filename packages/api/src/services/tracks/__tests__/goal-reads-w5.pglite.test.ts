@@ -91,7 +91,10 @@ vi.mock("../../../utils/permission-check.js", () => ({
 
 // The link writer, kept to the rows a start writes (`spawned_from` is read
 // back by "keep watching it"): inserted as is, nothing else of the door.
-vi.mock("../../links/links-service.js", () => ({
+// PARTIAL: THE link door's own writes (a reopen's `replaces` edge) run for
+// real on this PGlite; only the actor-less `createLinks` is captured.
+vi.mock("../../links/links-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   createLinks: async (
     inputs: Array<{
       workspaceId: string | null;
@@ -113,7 +116,12 @@ vi.mock("../../links/links-service.js", () => ({
   },
 }));
 
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  // The link door's owed delivery: not run (owed-events.test.ts is its suite).
+  dispatchOwed: async () => 0,
+  // The goal's facts are OWED and delivered (durable-events E2, FULL).
+  oweAndDispatch: async () => null,
   emitSideEffects: async () => {},
 }));
 
@@ -131,6 +139,7 @@ import {
   podMembers,
   projectMembers,
   projects,
+  eventOutbox,
   lifecycleTransitionOutbox,
   proposals,
   sessionEvaluations,
@@ -260,6 +269,8 @@ beforeAll(async () => {
     projects,
     // A goal's status flip owes its transition here (status-flow W1).
     lifecycleTransitionOutbox,
+    // THE link door owes each link's fact here (links plan L2).
+    eventOutbox,
     channels,
     channelMembers,
     notifications,

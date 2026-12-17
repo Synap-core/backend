@@ -72,7 +72,11 @@ import {
   type NavBadge,
   type NavBadges,
 } from "./side-nav-badges";
-import { useConsoleRole } from "./side-nav-role";
+import {
+  useConsoleGate,
+  useConsoleRole,
+  useOwnerOperations,
+} from "./side-nav-role";
 import { LG_UP, useMediaQuery } from "../../../lib/use-media-query";
 
 const BADGE_PILL: Record<BadgeTone, string> = {
@@ -124,9 +128,10 @@ function useNavState(): {
   badges: NavBadges;
 } {
   const role = useConsoleRole();
+  const opens = useConsoleGate();
   const pathname = usePathname() ?? "";
   return {
-    groups: navFor(role),
+    groups: navFor(role, opens),
     activeSection: activeSectionId(pathname),
     activePage: activeNavId(pathname),
     badges: useConsoleBadges(),
@@ -612,6 +617,7 @@ export function NavDrawer({
   operatorName,
 }: NavDrawerProps) {
   const role = useConsoleRole();
+  const operations = useOwnerOperations();
   const { groups, activeSection, activePage, badges } = useNavState();
   const words = useNavWords();
   const t = useT(CATALOGS);
@@ -717,7 +723,11 @@ export function NavDrawer({
                 {who}
               </span>
               <span className="text-[11.5px] text-foreground/65">
-                {role === "admin" ? t("role.admin") : t("role.member")}
+                {operations
+                  ? t("role.owner")
+                  : role === "admin"
+                    ? t("role.admin")
+                    : t("role.member")}
               </span>
             </div>
           </div>

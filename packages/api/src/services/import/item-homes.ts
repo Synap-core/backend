@@ -22,10 +22,12 @@
 
 import { TRPCError } from "@trpc/server";
 import {
+  and,
   eq,
   getRequestGrant,
   inArray,
   isFullAccessGrant,
+  isNull,
   membershipHolderIds,
   resolveKindWritePin,
   workspaceMembers,
@@ -92,8 +94,15 @@ export async function reachableImportWorkspaces(
       workspaceMembers,
       eq(workspaceMembers.workspaceId, workspaces.id)
     )
-    // An agent's membership is its person's (agents hold no seat).
-    .where(inArray(workspaceMembers.userId, membershipHolderIds(userId)));
+    // An agent's membership is its person's (agents hold no seat). An
+    // archived space is no home: never offered to the AI, never matched by a
+    // folder, never named by an item (decision 1bf8e858).
+    .where(
+      and(
+        inArray(workspaceMembers.userId, membershipHolderIds(userId)),
+        isNull(workspaces.archivedAt)
+      )
+    );
   // The person and their agent can both hold a row for one space: once each.
   const seen = new Set<string>();
   return rows
@@ -177,6 +186,25 @@ export function inheritUnanimousHome(
   for (const it of added) it.homeWorkspaceId ??= only;
 }
 
+/**
+ * THE placement subject of an input file: its folders and its file name
+ * without the extension. ONE rule for the corpus door's check before the job
+ * is queued (`refuseCorpusPlacementAtEnqueue`, which sees only the input
+ * paths) and the worker's placement (`itemHomesByRef`, which sees the adapted
+ * items): an item read from a file is placed by that file. Before, the worker
+ * placed by the adapted item's own path, and a CSV or bookmark row carries
+ * none (`path: []`): `Clients/contacts.csv` passed the door (folder
+ * "Clients") and its rows were then refused by the worker.
+ */
+export function placementOfInputPath(path: string): {
+  path: string[];
+  title: string;
+} {
+  const segments = path.split("/").filter(Boolean);
+  const file = segments.pop() ?? path;
+  return { path: segments, title: file.replace(/\.[^.]+$/, "") };
+}
+
 /** What the person calls an item: its file, else its folder path and title. */
 function itemLabel(item: ImportItem): string {
   return (
@@ -204,10 +232,20 @@ export function itemHomesByRef(input: {
   const homeByRef = new Map<string, string>();
   const labelByRef = new Map<string, string>();
   const homeByPath = new Map<string, string>();
+  const reachable = input.reachable ? [...input.reachable] : [];
   const homes = input.items.map(
     (item) =>
-      resolveItemHome(item, {}, input.reachable ? [...input.reachable] : [])
-        .targetWorkspaceId
+      resolveItemHome(
+        // An item read from a file is placed by its file (the door's rule).
+        item.sourceFile
+          ? {
+              ...placementOfInputPath(item.sourceFile),
+              homeWorkspaceId: item.homeWorkspaceId,
+            }
+          : item,
+        {},
+        reachable
+      ).targetWorkspaceId
   );
   input.items.forEach((item, i) => {
     const home = homes[i];
@@ -293,6 +331,15 @@ export async function placeImportItems(input: {
     refs: input.refs,
     reachable: input.runWorkspaceId ? null : input.reachable,
   });
+  // A record drawn out of a note (the note `references` it) is named by that
+  // note's file: a refusal lists the files a person can give a home to, not
+  // the records the AI made of them.
+  for (const op of input.operations) {
+    if (op.op !== "create_relation" || op.type !== "references") continue;
+    const from = labelByRef.get(op.sourceRef);
+    if (from && !labelByRef.has(op.targetRef))
+      labelByRef.set(op.targetRef, from);
+  }
   const homeOf = (op: { ref?: string }) =>
     op.ref ? homeByRef.get(op.ref) : undefined;
   await pinWorkspaceKindsToHomes(
@@ -369,8 +416,14 @@ export async function fenceImportPlacement(
 const NAME_A_WORKSPACE =
   "A key limited to spaces files its import in one of them: name a workspace, use --home-map, or give the items a workspaceId.";
 
-/** The most counted space (first seen wins a tie), or undefined. */
-function majoritySpace(count: ReadonlyMap<string, number>): string | undefined {
+/**
+ * THE majority rule of an import's homes: the most counted space, the first
+ * seen winning a tie; undefined when none is counted. Also read by
+ * `majorityWorkspaceFromHomes` (structuring.ts).
+ */
+export function majoritySpace(
+  count: Iterable<readonly [string, number]>
+): string | undefined {
   let best: string | undefined;
   let bestN = 0;
   for (const [id, n] of count) if (n > bestN) [best, bestN] = [id, n];
@@ -416,6 +469,15 @@ export async function refuseCorpusPlacementAtEnqueue(
   }
 ): Promise<string | null> {
   const named = input.workspaceId ?? null;
+  // A named workspace outside the key's grant is refused HERE, not by the
+  // worker's door after a 202 (DB-free: the grant names its spaces).
+  const writable = keyWritableSpaceIds();
+  if (named && writable !== null && !writable.has(named)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: `This import names a workspace this key cannot create records in (${named}): name one of the key's spaces, or leave it out.`,
+    });
+  }
   const homesNeeded = !named && isFencedGrant(getRequestGrant());
   // Nothing to check: no read (the common case, a run that names its space).
   if (!homesNeeded && !input.items.some((it) => it.workspaceId)) return named;
@@ -425,12 +487,9 @@ export async function refuseCorpusPlacementAtEnqueue(
   const count = new Map<string, number>();
   const unplaced: string[] = [];
   for (const it of input.items) {
-    const segments = it.path.split("/").filter(Boolean);
-    const file = segments.pop() ?? it.path;
-    const title = file.replace(/\.[^.]+$/, "");
     const home =
       it.workspaceId ??
-      matchWorkspaceFromPath({ path: segments, title }, reachable);
+      matchWorkspaceFromPath(placementOfInputPath(it.path), reachable);
     if (home) count.set(home, (count.get(home) ?? 0) + 1);
     else unplaced.push(it.path);
   }

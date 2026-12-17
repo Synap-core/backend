@@ -120,17 +120,21 @@ describe("the projects row", () => {
     );
   });
 
-  it("a project that needs the person reaches the row from beyond the newest cards", () => {
+  it("a project that needs the person comes first among the cards the row draws, and only those are counted", () => {
     const many = Array.from({ length: PROJECT_ROW_CAP + 5 }, (_, i) =>
       project(`p${i}`)
     );
-    const late = `p${PROJECT_ROW_CAP + 3}`;
+    // The count is a server fan-out: never asked beyond the cards drawn.
+    expect(PROJECT_COUNT_WINDOW).toBe(PROJECT_ROW_CAP);
+    const last = `p${PROJECT_ROW_CAP - 1}`;
+    const beyond = `p${PROJECT_ROW_CAP + 3}`;
     const row = projectRow(
       many,
-      many.map((p) => counted(p.id, p.id === late ? 2 : 0))
+      many.map((p) => counted(p.id, p.id === last || p.id === beyond ? 2 : 0))
     );
     expect(row.cards).toHaveLength(PROJECT_ROW_CAP);
-    expect(ids(row)[0]).toBe(late);
+    expect(ids(row)[0]).toBe(last);
+    expect(ids(row)).not.toContain(beyond);
     expect(ids(row).slice(1)).toEqual(
       many.slice(0, PROJECT_ROW_CAP - 1).map((p) => p.id)
     );

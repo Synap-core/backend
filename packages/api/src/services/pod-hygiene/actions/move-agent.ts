@@ -44,7 +44,6 @@ registerCleanupAction({
         name: users.name,
         email: users.email,
         agentType: users.agentType,
-        role: users.agentRole,
         createdAt: users.createdAt,
         updatedAt: users.updatedAt,
       })
@@ -55,7 +54,6 @@ registerCleanupAction({
       await computerlessAgentsOf({
         creatorId: ownerUserId,
         agentTypes: [agent.agentType],
-        role: agent.role,
       })
     ).filter((a) => a.id === subjectId);
     if (!twin) {

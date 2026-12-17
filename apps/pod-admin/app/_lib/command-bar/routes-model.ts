@@ -4,12 +4,19 @@
  * rules: Home's pill and the ⌘K bar.
  *
  * The list, in a fixed order the page decides (no door ranks the routes
- * against each other yet):
- *   1. a process the words match strongly ("Run …"), when there is one;
- *   2. what the pod found (capped by the placement);
- *   3. "Start a session on this goal";
- *   4. "Keep as a note".
- * Enter takes the first row, once the list has settled for the words typed.
+ * against each other yet), in three groups:
+ *   Open        what the pod found (capped by the placement);
+ *   Start work  a process the words match strongly, when there is one, then
+ *               "Start work on";
+ *   Keep        "Keep as a note".
+ *
+ * Enter never writes by default (reviews of 14 Dec 2026, F1 F2 C2 C13). The
+ * row Enter takes by default is the first DOOR: a found row, or a process row
+ * that opens its page or its ask form (`defaultHighlight`). A row that writes
+ * (`rowWrites`: Run a process, Start work on, Keep as a note) is taken only
+ * by an explicit act: ArrowDown to it then Enter, a click, or Cmd/Ctrl+Enter
+ * (`startRow`). With no door in the list no row is highlighted and Enter
+ * does nothing.
  *
  * An attachment has no door to a find, and none to a process run: with one
  * attached, the list offers only the routes that can carry it. "Start work
@@ -32,7 +39,7 @@ export const ROUTE_MIN_CHARS = 2;
 /** A note's title is its first line, cut here; the whole text is its body. */
 export const NOTE_TITLE_MAX = 80;
 /**
- * A process leads the list only when at least this many of the person's
+ * A process is offered only when at least this many of the person's
  * words are found in it (the match door reads its name, description and
  * triggers together; it does not say which). One shared word is how most
  * processes match most sentences.
@@ -189,6 +196,11 @@ export function intentRows<F, P extends ProcessMatchLike>(input: {
   const words = typed.length >= ROUTE_MIN_CHARS;
   const rows: IntentRow<F, P>[] = [];
   if (!attached) {
+    const find =
+      input.cap === undefined ? input.find : input.find.slice(0, input.cap);
+    for (const result of find) {
+      rows.push({ kind: "find", key: input.findKey(result), result });
+    }
     if (words && input.process) {
       rows.push({
         kind: "process",
@@ -196,11 +208,6 @@ export function intentRows<F, P extends ProcessMatchLike>(input: {
         process: input.process,
         how: processAct(input.process),
       });
-    }
-    const find =
-      input.cap === undefined ? input.find : input.find.slice(0, input.cap);
-    for (const result of find) {
-      rows.push({ kind: "find", key: input.findKey(result), result });
     }
   }
   // A session needs a goal in words, and with a file a space to hold it; a
@@ -213,13 +220,62 @@ export function intentRows<F, P extends ProcessMatchLike>(input: {
   return rows;
 }
 
-/** The highlighted row after a key: clamped to the rows drawn. */
+/** The three headed groups of the list, in the order they are drawn. */
+export const ROW_GROUPS = ["open", "start", "keep"] as const;
+export type RowGroup = (typeof ROW_GROUPS)[number];
+
+export function rowGroup(row: { kind: string }): RowGroup {
+  if (row.kind === "find") return "open";
+  return row.kind === "note" ? "keep" : "start";
+}
+
+/**
+ * Whether taking the row WRITES to the pod (runs a process, starts a session,
+ * keeps a note). A found row, and a process row that opens its page or its
+ * ask form, are doors: they write nothing.
+ */
+export function rowWrites(row: {
+  kind: string;
+  how?: { act: string };
+}): boolean {
+  if (row.kind === "find") return false;
+  if (row.kind === "process") return row.how?.act === "run";
+  return true;
+}
+
+/**
+ * The row Enter takes when the person highlighted none: the first door.
+ * `-1` = no row is highlighted (the list holds only rows that write).
+ */
+export function defaultHighlight(
+  rows: ReadonlyArray<{ kind: string; how?: { act: string } }>
+): number {
+  return rows.findIndex((row) => !rowWrites(row));
+}
+
+/**
+ * The row Cmd/Ctrl+Enter takes: the highlighted row when it is a route, else
+ * the first route of the list ("Start work" before "Keep"). `-1` = none.
+ */
+export function startRow(
+  rows: ReadonlyArray<{ kind: string }>,
+  active: number
+): number {
+  if (rows[active] && rows[active]!.kind !== "find") return active;
+  return rows.findIndex((row) => row.kind !== "find");
+}
+
+/**
+ * The highlighted row after a key: clamped to the rows drawn. From no
+ * highlight (`-1`), ArrowDown takes the first row and ArrowUp none.
+ */
 export function moveHighlight(
   active: number,
   key: "ArrowDown" | "ArrowUp",
   rows: number
 ): number {
-  if (rows <= 0) return 0;
+  if (rows <= 0) return -1;
+  if (active < 0) return key === "ArrowDown" ? 0 : -1;
   const next = key === "ArrowDown" ? active + 1 : active - 1;
   return Math.min(Math.max(next, 0), rows - 1);
 }
@@ -236,10 +292,11 @@ export function alreadyFiled(
 }
 
 /**
- * Whether Enter (and the send button) may act. Rows arrive late (the find
- * and the match are asked after a pause): until both have answered for the
- * words typed, the first row can still change under the key, and a route
- * WRITES. A find row is safe at any time: it only opens a page.
+ * Whether a row may be taken now. Rows arrive late (the lists, the find and
+ * the match are asked after a pause): until all have answered for the words
+ * typed, the rows can still change under the key, and a route WRITES. A find
+ * row is safe at any time: it only opens a page, and it is drawn only for
+ * the words typed.
  */
 export function canTake(
   row: { kind: string } | undefined,
@@ -271,10 +328,8 @@ export type RouteOutcome =
   | {
       kind: "said";
       tone: "ok" | "wait" | "fail";
-      /** A catalog key of `command-bar/copy.ts`, or the pod's own words. */
-      message:
-        | { key: CommandBarCopyKey; vars?: Record<string, string> }
-        | { text: string };
+      /** A catalog key of `command-bar/copy.ts`: never the pod's sentence. */
+      message: { key: CommandBarCopyKey; vars?: Record<string, string> };
       /** The pod's own words about a failure: a detail, never the headline. */
       detail?: string;
       /** A detail in our own words (why a file did not go). */
@@ -298,18 +353,30 @@ export interface RunAnswerLike {
   session: { id: string } | null;
 }
 
+/**
+ * The pod's run door answers each status with its own English sentence
+ * (`playbooks.run`): the headline here is the catalog's, by status. The pod's
+ * sentence stays a detail only where nothing started, as its reason.
+ */
+const RUN_SAID: Record<string, CommandBarCopyKey> = {
+  proposed: "route.run.proposed",
+  generated: "route.run.generated",
+  already_running: "route.run.alreadyRunning",
+  draft: "route.run.draft",
+  skipped: "route.run.skipped",
+  blocked: "route.run.blocked",
+};
+
 export function runOutcome(name: string, answer: RunAnswerLike): RouteOutcome {
   if (answer.status === "running" && answer.session) {
     return { kind: "go", to: { object: "session", id: answer.session.id } };
   }
+  const key = RUN_SAID[answer.status] ?? "route.run.notStarted";
   if (answer.status === "proposed" || answer.status === "generated") {
     return {
       kind: "said",
       tone: "wait",
-      message:
-        answer.status === "proposed"
-          ? { key: "route.run.proposed", vars: { name } }
-          : { text: answer.message },
+      message: { key, vars: { name } },
       ...(answer.proposalId
         ? {
             door: {
@@ -320,12 +387,13 @@ export function runOutcome(name: string, answer: RunAnswerLike): RouteOutcome {
         : {}),
     };
   }
-  // already_running, draft: a session exists, the pod says which. blocked,
-  // skipped: nothing started, the pod says why.
+  // already_running, draft: a session exists, with its door. blocked,
+  // skipped: nothing started, the pod's own words say why.
+  const why = answer.message.trim();
   return {
     kind: "said",
     tone: answer.session ? "ok" : "fail",
-    message: { text: answer.message },
+    message: { key, vars: { name } },
     ...(answer.session
       ? {
           door: {
@@ -333,7 +401,9 @@ export function runOutcome(name: string, answer: RunAnswerLike): RouteOutcome {
             to: { object: "session", id: answer.session.id },
           },
         }
-      : {}),
+      : why
+        ? { detail: why }
+        : {}),
   };
 }
 

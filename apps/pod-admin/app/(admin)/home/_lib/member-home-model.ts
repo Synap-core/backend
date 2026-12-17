@@ -112,43 +112,6 @@ export function spaceRows(spaces: readonly SpaceFacts[]): SpaceRow[] | null {
   return rows.length > 0 ? rows : null;
 }
 
-/** The `machines.list` fields the access card reads. */
-export interface ComputerFacts {
-  id: string;
-}
-
-/** The `apiKeys.list` fields the access card reads. */
-export interface KeyFacts {
-  id: string;
-  isActive: boolean;
-  revokedAt?: Date | string | null;
-}
-
-/** A count and the page that lists them, for the viewer's own things. */
-export interface CountRow {
-  count: number;
-  href: string;
-}
-
-export const MY_DEVICES_HREF = "/my-devices";
-export const MY_CONNECTIONS_HREF = "/my-connections";
-
-/**
- * The viewer's computers. Zero is an answer the card still draws (the page
- * it opens is where a computer is connected): never `null`.
- */
-export function computerRow(computers: readonly ComputerFacts[]): CountRow {
-  return { count: computers.length, href: MY_DEVICES_HREF };
-}
-
-/** The viewer's live keys (a revoked or switched-off key gives no access). */
-export function keyRow(keys: readonly KeyFacts[]): CountRow {
-  return {
-    count: keys.filter((k) => k.isActive && !k.revokedAt).length,
-    href: MY_CONNECTIONS_HREF,
-  };
-}
-
 // ─── Made for you ──────────────────────────────────────────────────────
 
 /** The `artifacts.list` fields the card reads. */

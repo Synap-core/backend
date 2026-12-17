@@ -146,3 +146,24 @@ export function targetOptions(
     label: taken.has(c.id) ? `${c.label} (has a model: change it)` : c.label,
   }));
 }
+
+/**
+ * The model one person's AI runs on, in words (an agent page's Runs on): the
+ * person's own choice when it is still offered, else the pod default (the
+ * pod's precedence, `loadAgentTurnOverrides`, outside any space). A model id
+ * is never shown: a stored choice no longer offered falls to the default,
+ * as turns do. `null` when nothing is on (no default model).
+ */
+export function personModelWords(
+  userId: string | null,
+  data: Pick<OverridesLike, "people"> | null | undefined,
+  models: readonly SelectableLike[]
+): { text: string; own: boolean } | null {
+  const chosen = userId
+    ? data?.people.find((p) => p.userId === userId)
+    : undefined;
+  const own = chosen ? models.find((m) => m.id === chosen.modelId) : undefined;
+  if (own) return { text: `${own.label} · ${own.providerName}`, own: true };
+  const d = models.find((m) => m.isDefault);
+  return d ? { text: `${d.label} · ${d.providerName}`, own: false } : null;
+}

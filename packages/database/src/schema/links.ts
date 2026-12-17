@@ -37,7 +37,7 @@
  * Design doc: team/platform/playbooks-capability-substrate.mdx
  */
 
-import { sql } from "drizzle-orm";
+import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
 import {
   pgTable,
   uuid,
@@ -321,9 +321,9 @@ export type LinkType =
  * W2 L1; decision 0180ee35: a link is never deleted to express a change of
  * state). Only these three are stored (plan D1):
  *
- *   - `active`   — the relationship holds. Once the unique edge index is
- *                  partial (plan D4, L2) it is the only state the index
- *                  covers, so a released pair is linked again as a NEW row.
+ *   - `active`   — the relationship holds. It is the only state the unique
+ *                  edge index covers (plan D4: 0535, the contract step of
+ *                  0495), so a released pair is linked again as a NEW row.
  *   - `released` — it held, and was let go (a dependency dropped, an
  *                  assignment ended). A fact about the LINK, so it is stored,
  *                  with `released_at` / `released_by` / `release_reason`.
@@ -334,8 +334,9 @@ export type LinkType =
  * its `settled` snapshot is set (the target's first verdict), and replaced
  * when its `replaced_by_link_id` names a successor.
  *
- * Until the write door lands (plan L2) every writer leaves the default, so
- * every row is `active` and nothing behaves differently.
+ * Only THE write door (`api/services/links/links-service.ts`, plan L2)
+ * writes another state: `releaseLinks` (released or voided, a
+ * compare-and-set on `active`). Tripwire `links-one-write-door`.
  */
 export const LINK_STATES = ["active", "released", "voided"] as const;
 export type LinkState = (typeof LINK_STATES)[number];
@@ -406,14 +407,16 @@ export const links = pgTable(
     fromIdx: index("idx_links_from").on(table.fromType, table.fromId),
     toIdx: index("idx_links_to").on(table.toType, table.toId),
     typeIdx: index("idx_links_type").on(table.linkType),
-    /** One edge per (from, to, type). Partial from L2; see `LINK_UNIQUE_EDGE_CONFLICT`. */
-    uniqueEdge: uniqueIndex("idx_links_unique_edge").on(
-      table.fromType,
-      table.fromId,
-      table.toType,
-      table.toId,
-      table.linkType
-    ),
+    /** One ACTIVE edge per (from, to, type) (0535); see `LINK_UNIQUE_EDGE_CONFLICT`. */
+    uniqueEdge: uniqueIndex("idx_links_unique_edge")
+      .on(
+        table.fromType,
+        table.fromId,
+        table.toType,
+        table.toId,
+        table.linkType
+      )
+      .where(sql`state = 'active'`),
     /** Finds the rows that point at a deleted successor (the FK's SET NULL). */
     replacedByIdx: index("idx_links_replaced_by")
       .on(table.replacedByLinkId)
@@ -430,18 +433,19 @@ export const links = pgTable(
  * edge: `.onConflictDoNothing(LINK_UNIQUE_EDGE_CONFLICT)`. Raw SQL spells it
  * `ON CONFLICT (from_type, from_id, to_type, to_id, link_type) WHERE state = 'active'`.
  *
- * Why the predicate: `idx_links_unique_edge` becomes partial on
- * `state = 'active'` (plan D4, lane L2), so that a released pair can be linked
+ * Why the predicate: `idx_links_unique_edge` is partial on
+ * `state = 'active'` (plan D4, migration 0535), so that a released pair can be linked
  * again as a new row while the old row stays as history. Postgres infers a
  * PARTIAL unique index as the arbiter only when the conflict clause carries a
  * predicate that implies the index's own; a bare column list then fails with
  * "there is no unique or exclusion constraint matching the ON CONFLICT
  * specification", on every call, not only on a duplicate.
  *
- * Against the FULL index of today the same clause infers it too (any unique
- * index on those columns satisfies the predicate). So the code carries the
- * predicate one release before the index changes: when an update fails and
- * the images roll back, the code that runs still finds its arbiter.
+ * Against the FULL index 0495 kept the same clause infers it too (any unique
+ * index on those columns satisfies the predicate). So the code carried the
+ * predicate one release (v1.2.10) before 0535 changed the index: when an
+ * update fails and the images roll back, the code that runs still finds its
+ * arbiter.
  *
  * The predicate is a LITERAL on purpose: a bound parameter (`state = $1`)
  * cannot be proven to imply the index predicate at plan time, and the insert
@@ -458,6 +462,23 @@ export const LINK_UNIQUE_EDGE_CONFLICT = {
   ],
   where: sql`state = 'active'`,
 };
+
+/**
+ * THE live-link predicate (plan "Links keep their history" L4): the link
+ * still holds. A released or voided link, or one a newer link replaced,
+ * never reads as live. The same rule as `isLiveEdgeRow` / `EdgeView.live`
+ * (`@synap-core/types/connections`, `edge-view.ts`), in SQL.
+ *
+ * Every reader that asks "what is linked now" filters on it; a reader that
+ * wants the history (a timeline, an audit) reads the rows unfiltered and
+ * derives each one's `EdgeView`. The tripwire `links-reads-live` counts the
+ * reads that do neither.
+ *
+ * `table`: an aliased `links` (a self-join) — default the table itself.
+ */
+export function liveLinkWhere(table: typeof links = links): SQL {
+  return and(eq(table.state, "active"), isNull(table.replacedByLinkId)) as SQL;
+}
 
 export type Link = typeof links.$inferSelect;
 export type NewLink = typeof links.$inferInsert;

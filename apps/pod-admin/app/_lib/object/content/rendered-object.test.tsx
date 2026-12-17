@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
+  CELL_FRAME_REVIEW_SANDBOX,
   CELL_FRAME_SANDBOX,
   CELL_MODULE_FRAME_SANDBOX,
   hostShowsMapSelection,
@@ -73,7 +74,9 @@ vi.mock("../../../../lib/trpc", () => ({
 }));
 
 import {
+  CellByKey,
   ModuleCell,
+  cellPageInit,
   RenderedObject,
   RendererNotice,
   frameAnchorIdentity,
@@ -769,6 +772,73 @@ describe("a proposed state (frame contract v9): only a cell that declared it dra
   });
 });
 
+describe("a cell's declared presentation: the host reads it once, call sites only place", () => {
+  const drawCell = () =>
+    html(
+      <CellByKey
+        cellKey={BOARD}
+        identity={{ anchor: { kind: "workspace", id: "ws-1" } }}
+        workspaceId="ws-1"
+        title="Picker"
+        fallback={FALLBACK}
+        initialHeight={240}
+      />
+    );
+  const RING = "ring-1 ring-inset";
+
+  it("a content cell (nothing declared) keeps the card's ring", () => {
+    const out = drawCell();
+    expect(iframes(out)).toHaveLength(1);
+    expect(out).toContain(RING);
+  });
+
+  it("a cell that declared control is shown directly: no ring, with no flag at the call site", () => {
+    reads.cell = {
+      data: { ...CELL, defaultConfig: { presentation: "control" } },
+    };
+    const out = drawCell();
+    expect(iframes(out)).toHaveLength(1);
+    expect(out).not.toContain(RING);
+  });
+
+  it("a declaration anywhere but its stored config, or an unknown one, does not count", () => {
+    for (const data of [
+      { ...CELL, presentation: "control" },
+      { ...CELL, defaultConfig: { presentation: "card" } },
+    ]) {
+      reads.cell = { data };
+      expect(drawCell()).toContain(RING);
+    }
+  });
+});
+
+describe("a page cell's place rides its init (frame contract 37)", () => {
+  const PLACE = {
+    placement: "page" as const,
+    hostInset: { start: 48, end: 84 },
+  };
+
+  it("a cell that declared page, placed by a page: told where it sits", () => {
+    expect(
+      cellPageInit({ ...CELL, defaultConfig: { presentation: "page" } }, PLACE)
+    ).toEqual(PLACE);
+  });
+
+  it("any other cell, or a page cell no page placed, is told nothing", () => {
+    for (const presentation of [undefined, "content", "control", "bogus"]) {
+      const data = {
+        ...CELL,
+        ...(presentation ? { defaultConfig: { presentation } } : {}),
+      };
+      expect(cellPageInit(data, PLACE), String(presentation)).toBeNull();
+    }
+    expect(
+      cellPageInit({ ...CELL, defaultConfig: { presentation: "page" } }, null)
+    ).toBeNull();
+    expect(cellPageInit(undefined, PLACE)).toBeNull();
+  });
+});
+
 describe("a document a request would create (frame contract 11): no id, its body handed over", () => {
   const DOC_CELL = "cell:synap-renderers:document";
   const created: RendererSubject = {
@@ -882,5 +952,37 @@ describe("several packs (decision d69849d3): a frame runs on its own pack's set"
     iframes(draw());
     expect(reads.manifestInputs.length).toBeGreaterThan(0);
     expect(reads.manifestInputs.every((i) => i === undefined)).toBe(true);
+  });
+});
+
+describe("a look previewed in review mode (the Look picker): it never acts as the live cell", () => {
+  const drawLook = (review?: boolean) =>
+    html(
+      <CellByKey
+        cellKey={BOARD}
+        identity={{ documentId: "d1" }}
+        workspaceId="ws-1"
+        title="Look"
+        fallback={FALLBACK}
+        roomDocumentId="d1"
+        {...(review
+          ? {
+              review: {
+                source: "pod" as const,
+                sample: async () => null,
+                withMyData: true,
+              },
+            }
+          : {})}
+      />
+    );
+
+  it("review: the frame runs in the review sandbox; without it, the module frame's own", () => {
+    expect(iframes(drawLook())[0]).toContain(
+      `sandbox="${CELL_MODULE_FRAME_SANDBOX}"`
+    );
+    const reviewed = iframes(drawLook(true));
+    expect(reviewed).toHaveLength(1);
+    expect(reviewed[0]).toContain(`sandbox="${CELL_FRAME_REVIEW_SANDBOX}"`);
   });
 });

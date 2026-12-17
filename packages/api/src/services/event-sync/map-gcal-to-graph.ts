@@ -14,16 +14,16 @@
  * event's `htmlLink` from the API response (never constructed).
  */
 
-import {
-  mergeSyncGraph,
-  participantsGraph,
-  emptySyncGraph,
-  RELATION_ATTENDED_BY,
-  RELATION_RELATES_TO,
-  type SyncGraph,
-} from "./sync-graph.js";
+import type { SyncGraph } from "./sync-graph.js";
+import { writeEventShape, eventShapeRef } from "./shape-writers.js";
+import { GOOGLE_EVENT_MAPPING } from "./google-sync-mappings.js";
+import { syncKindMappingSchema, type EventMapping } from "./sync-mapping.js";
 
 export const GOOGLE_PROVIDER = "google";
+
+const EVENT_MAPPING = syncKindMappingSchema.parse(
+  GOOGLE_EVENT_MAPPING
+) as EventMapping;
 
 // ── Google Calendar `events.list` item (fields we consume) ─────────────────────
 export interface GCalAttendee {
@@ -107,82 +107,22 @@ export function startBucketWindow(
 }
 
 export function eventRef(googleEventId: string): string {
-  return `event:${googleEventId}`;
+  return eventShapeRef(googleEventId);
 }
 
 /**
  * Map ONE Google Calendar item to a sync graph. Deterministic + pure.
  * Returns null when the item has no id, no parseable start, or is cancelled
- * (nothing to mirror).
+ * (nothing to mirror). The rules live in the `event` shape writer; Google's
+ * field paths in its declared mapping (`google-sync-mappings.ts`).
  */
 export function mapGcalToGraph(item: GCalItem): GcalGraph | null {
-  const googleEventId = item.id?.trim();
-  const startDate = gcalTime(item.start);
-  if (!googleEventId || !startDate) return null;
-  if (item.status === "cancelled") return null;
-
-  const endDate = gcalTime(item.end);
-  const isAllDay = isAllDayStart(item.start);
-  const title = item.summary?.trim() || "(untitled event)";
-  // Physical address only — a link goes in calendarLink, not location.
-  const location =
-    item.location && !/^https?:\/\//i.test(item.location)
-      ? item.location.trim()
-      : undefined;
-  // Prefer the Meet link; fall back to the event's Google Calendar page.
-  const htmlLink = item.htmlLink?.trim() || undefined;
-  const calendarLink = item.hangoutLink?.trim() || htmlLink;
-
-  // Attendees we can act on: has an email, isn't the pod owner (self) or a room.
-  const attendees = (item.attendees ?? []).filter(
-    (a) => a?.email?.trim() && !a.self && !a.resource
-  );
-  const attendeeSummary = attendees.map((a) => ({
-    email: a.email!.trim(),
-    ...(a.displayName?.trim() ? { name: a.displayName.trim() } : {}),
-    ...(a.responseStatus ? { responseStatus: a.responseStatus } : {}),
-  }));
-
-  const ref = eventRef(googleEventId);
-  const graph = emptySyncGraph();
-  graph.entities.push({
-    ref,
-    profileSlug: "event",
-    title,
-    properties: {
-      googleEventId,
-      source: GOOGLE_PROVIDER,
-      startDate,
-      ...(endDate ? { endDate } : {}),
-      ...(location ? { location } : {}),
-      ...(calendarLink ? { calendarLink } : {}),
-      ...(item.description?.trim()
-        ? { description: item.description.trim() }
-        : {}),
-      ...(attendeeSummary.length > 0 ? { attendees: attendeeSummary } : {}),
-      isAllDay,
-    },
-    identity: {
-      source: GOOGLE_PROVIDER,
-      externalId: googleEventId,
-      url: htmlLink ?? null,
-    },
-  });
-
-  mergeSyncGraph(
-    graph,
-    participantsGraph(
-      attendees.map((a) => ({
-        email: a.email!.trim(),
-        ...(a.displayName?.trim() ? { name: a.displayName.trim() } : {}),
-      })),
-      {
-        ref,
-        personRelation: RELATION_ATTENDED_BY,
-        companyRelation: RELATION_RELATES_TO,
-      }
-    )
-  );
-
-  return { googleEventId, eventRef: ref, graph, isAllDay };
+  const written = writeEventShape(EVENT_MAPPING, item, GOOGLE_PROVIDER);
+  if (!written) return null;
+  return {
+    googleEventId: written.externalId,
+    eventRef: written.ref,
+    graph: written.graph,
+    isAllDay: written.isAllDay,
+  };
 }

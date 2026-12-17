@@ -93,7 +93,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: h.db,
     getDb: async () => h.db,
     EventRepository: RecordingEventRepository,
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
     // The run's kickoff message (`is-agent-executor.ts`), written through the
     // postgres-js client this harness has not: the same row, on PGlite.
     insertChannelMessage: async (p: Record<string, any>) => {

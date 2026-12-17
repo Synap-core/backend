@@ -37,7 +37,7 @@ Every UI on a pod is a **Surface**: a body anchored to an object (an entity, a k
 
 1. **Find.** `synap_find_surfaces` with `kind` and `id` (the object's anchor) lists what the object already carries: its kind's renderers, the surfaces attached to it, its body document, views pinned to it, its home or start page, session outputs and Sites. A store it could not read comes back under `unavailable`: that is not "nothing there". Then `synap_list_views` and `synap_list_cells`. Reuse or extend; never make a twin.
 2. **Choose the body** with the table in "Which body", and say in one line which one and why.
-3. **Create it anchored.** For ONE object: `synap_create_surface` with `anchor`, `body`, `title` and the body's `spec`, or pass `attachTo: {kind, id}` to `synap_create_view` or `synap_create_document`. To put a surface that already exists on one more object: `synap_attach_surface` (`detach: true` takes it off). Work for a whole space (a list of every deal, the space's own dashboard) is created in that space with `synap_create_view` or `synap_create_document`.
+3. **Create it anchored.** For ONE object: `synap_create_surface` with `anchor`, `body`, `title` and the body's `spec`, or pass `attachTo: {kind, id}` to `synap_create_view` or `synap_create_document`. To put a surface that already exists on one more object: `synap_attach_surface` (`detach: true` takes it off). A document that holds a `:::synap-ask` is created without `attachTo`, then attached with `synap_attach_surface`. **A Home is any surface**: what a space or a project opens on is one view, document or cell, set with `synap_set_start_page` (`workspaceId` or `projectId`, then `viewId`, `documentId` or `cellKey`) or with `synap_attach_surface` in `slot: "detail"`; with none set it shows the invitation. Work for a whole space (a list of every deal, the space's own dashboard) is created in that space with `synap_create_view` or `synap_create_document`.
 4. **Inspect it** before you hand it over: `synap_inspect_surface` with `kind` (`cell`, `document` or `view`) and `typeKey` or `id` (a cell by `typeKey`, a document or a view by `id`) reports section by section: the reads it made, hard-coded colours instead of tokens, accessibility, and the render. A section it could not check comes back `unavailable` (the render always does on the pod: it has no headless renderer), and that is not a pass: open the surface yourself for what it could not see. Fix what it names first.
 5. **Hand over**: give the person the open link the reply carries, `/open/<kind>/<id>?surface=<id>` for an attached surface, `/open/<id>` otherwise. An agent's write is a proposal: `proposed` is success; pass the review link on, never retry.
 
@@ -179,7 +179,7 @@ A ViewFrame cell is **one self-contained ES module** (inline in `rendererSource`
 - Advice on colour (raw hex instead of `var(--synap-*)` tokens) and accessibility (an image with no `alt`, a clickable `div`) comes back as `advice` with the reply. It never blocks the cell; fix what it names.
 - No `<script src>`, no CDN stylesheet, no web font link: the frame's security policy blocks them. Inline `<style>` tags or CSS-in-JS only. Fonts and colours come from the host's tokens (`@synap/kit`).
 - An **HTML page** (a source that opens with `<`) is drawn as a page, not a module: it gets **no host modules**, so it can run inline script only and cannot `import` anything, not even `react`. To use React or `@synap/kit`, write the cell as an ES module that default-exports a component.
-- Write the cell for the web and desktop frame. The phone (Relay) runs an ES-module cell bound as a kind's `detail` renderer, on that thing's page, with the same `SynapWidget` bridge (queries and the four governed writes); an HTML page, or a cell in another slot, shows the generic page there. The phone frame allows no approved outside host: a cell that needs one renders blank there.
+- Write the cell for the web and desktop frame. The phone (Relay) runs an ES-module cell bound as a kind's `detail` renderer, on that thing's page, with the same `SynapWidget` bridge (queries and the governed writes: `create_entity`, `update_entity`, `delete_entity`, `create_relation`, `run_playbook`, `run_capability`; `act` is only for a renderer bundle from Synap); an HTML page, or a cell in another slot, shows the generic page there. The phone frame allows no approved outside host: a cell that needs one renders blank there.
 
 ### Define a cell: the one recipe
 
@@ -316,7 +316,7 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 31. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 38. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.count`: `profileSlug`, `facetSlug`, `includeDescendants`, `createdAfter`, `statuses`, `statusCategories`
@@ -335,6 +335,7 @@ Frame contract 31. Every op a frame may declare in `reads` and ask with `window.
 - `lens.page`: `since`
 - `sessions.get`: `id`
 - `sessions.ask`: `id`, `slot`
+- `proposals.get`: `id`
 - `playbook.process`: `playbookId`, `playbookIds`
 - `playbook.scorecard`: `playbookId`
 - `project.pillars`: `id`
@@ -368,6 +369,14 @@ Frame contract 31. Every op a frame may declare in `reads` and ask with `window.
 - `entities.recent`: `profileSlug`, `limit`
 - `commands.list`: `limit`
 - `ask.answer`: `query`, `limit`
+- `relations.from`: `sourceIds`, `type`, `limit`, `offset`
+- `events.window`: `from`, `to`, `subjectIds`, `sessionId`, `types`, `subjectTypes`, `cursor`, `limit`
+- `entities.window`: `from`, `to`, `statusCategories`, `timeZone`, `limit`
+- `chat.channel`: `channelId`, `includeContext`, `includePlace`
+- `chat.messages`: `channelId`, `cursor`, `limit`
+- `chat.members`: `channelId`
+- `chat.mentionables`: `channelId`, `query`, `kinds`, `limit`
+- `chat.search`: `channelId`, `query`, `limit`
 
 <!-- generated:frame-read-ops:end -->
 
@@ -440,7 +449,7 @@ A board drawn from a playbook, in an HTML page (`window.synap.query`, the same o
 </script>
 ```
 
-A failed read returns `{ error }`. Show it as a failure, never as an empty board. Moves still go through `update_entity` (the lifecycle property), so the status door and governance apply.
+A failed read returns `{ error }`. Show it as a failure, never as an empty board. From frame contract 36 a refusal the pod typed also carries its `code` (on the rejected Error as `code` and `data.code`): `NOT_FOUND`, `FORBIDDEN` or `BAD_REQUEST` mean the object is not this viewer's to see (draw the card's hidden state); `FRAME_READ_UNDECLARED` means the cell did not declare the read: a broken cell, shown as a failure, never hidden. No code: any other failure, with a retry. Moves still go through `update_entity` (the lifecycle property), so the status door and governance apply.
 
 #### Work reads (a view per type of work)
 
@@ -450,6 +459,7 @@ A view per type of work (its state and plan, the work running now, what finished
 | -------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sessions.get`       | `id` (a session, required) | `{ continuation: { session: { id, displayTitle, goal, status, statusLabel, currentStage, progress }, nextMove, userMustDecide, openRoomQuestions, blockedBy, waitingOn, workUnits, room, gates, live, stageRuns }, outcomes: { status, counts: { met, total }, outcomes: [{ key, label, kind, owner, met, retired, state }], inputs: [{ key, label, need, open, answered, blocksOutcomeKey }] }, cost }`: what the session must yield (criteria are outcomes of kind `fact`), what it waits on from the person, its next move. `outcomes.status: "unavailable"` = not read, not empty |
 | `sessions.ask`       | `id`, `slot` (required)    | `{ title, status, viewerRole, participants, expectedOutputs }`: ONE question of a session (`slot` its key or label, as `:::synap-ask` names it), its stored slot with its answer and key, the asker and the viewer's role; draw it with `askEmbedRead`. A session or slot the viewer cannot read is an error, never empty                                                                                                                                                                                                                                                             |
+| `proposals.get`      | `id` (a request, required) | `{ id, status, heading, title, askedBy, createdAt, revision, decidedBy, decidedAt, viewerCanReview, viewerCanReviewReason, needsInput }`: ONE request (frame contract 36), drawn with `proposalEmbedRead`, never its payload; `decidedBy` is a display name (never an id or email), null while undecided. Approve and Reject: block actions `approve-proposal` (bound to `revision`), `reject-proposal`. NOT_FOUND when not the viewer's to see. Synap bundles only                                                                                                                   |
 | `playbook.process`   | `playbookId` (required)    | `{ playbook, when, steps, checks: { criteria, gates }, moves, needs, skills, runs: { counts, recent }, health, unavailable }`: the playbook seen whole. A part named in `unavailable` was not read                                                                                                                                                                                                                                                                                                                                                                                    |
 | `playbook.scorecard` | `playbookId` (required)    | `{ runs: { total, closed, evaluated, reopened, instantiated, attached }, escalations, overrides, criteria: [{ key, statement, required, sessions, passed, failed, unmeasured, passRate, overrides }] }`: how this viewer's runs of it went. `passRate: null` = nothing measured, not 0                                                                                                                                                                                                                                                                                                |
 | `project.pillars`    | `id` (a project, required) | `{ mainGoal, pillars, rootHealth }`: where the project stands, pillar by pillar. A part that could not be read is `{ status: "unavailable" }`                                                                                                                                                                                                                                                                                                                                                                                                                                         |

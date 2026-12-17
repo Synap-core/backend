@@ -111,6 +111,17 @@ export async function createDecisionEntity(
   return res.id;
 }
 
+/**
+ * The door answered, but not `updated` (a proposal, a dedup hit...): a
+ * refusal that the same call will meet again, never a transient fault.
+ */
+export class DecisionUpdateNotLandedError extends Error {
+  constructor(readonly status: string) {
+    super(`decision update did not land (status: ${status})`);
+    this.name = "DecisionUpdateNotLandedError";
+  }
+}
+
 export async function updateDecisionEntity(
   scope: DecisionDoorScope,
   id: string,
@@ -129,7 +140,7 @@ export async function updateDecisionEntity(
     status?: string;
   };
   if (res && res.status && res.status !== "updated") {
-    throw new Error(`decision update did not land (status: ${res.status})`);
+    throw new DecisionUpdateNotLandedError(res.status);
   }
 }
 

@@ -20,6 +20,8 @@ const h = vi.hoisted(() => ({
   },
   db: null as unknown,
   admins: new Set<string>(),
+  owners: new Set<string>(),
+  operationsOn: new Set<string>(),
   link: null as null | { podId: string; url: string | null },
   fetch: vi.fn(),
   waysIn: 0 as number | Error,
@@ -54,6 +56,27 @@ vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodAdmin: async (userId: string) => h.admins.has(userId),
 }));
+// The console a person is shown: the real rule (`consoleViewFor`) over the
+// fake roles above; its own read is tested in
+// `preferences.console-view.pglite.test.ts`.
+vi.mock("../services/preferences/console-view.js", async () => {
+  const { consoleViewFor } = await import("@synap-core/types/console");
+  return {
+    readConsoleView: async (userId: string) => {
+      const podRole = h.owners.has(userId)
+        ? ("owner" as const)
+        : h.admins.has(userId)
+          ? ("admin" as const)
+          : null;
+      const showOperations = h.operationsOn.has(userId);
+      return {
+        podRole,
+        showOperations,
+        view: consoleViewFor(podRole, showOperations),
+      };
+    },
+  };
+});
 vi.mock("../services/presence/proof.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   // `presenceWaysIn` counts a passkey as one way: N ways = N device keys.
@@ -187,6 +210,8 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
       [ADMIN, OWNER_EMAIL, MEMBER]
     );
     h.admins = new Set([ADMIN]);
+    h.owners = new Set();
+    h.operationsOn = new Set();
     h.link = { podId: "pod-1", url: "https://cp.example" };
     h.fetch.mockReset();
     h.waysIn = 0;
@@ -214,6 +239,19 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
       expect(s.due).toBe(false);
       expect(s.cloud).toBeNull();
       expect(h.fetch).not.toHaveBeenCalled();
+    });
+
+    it("an owner who keeps operations off is never due: they see the member console (M4)", async () => {
+      h.admins = new Set();
+      h.owners = new Set([ADMIN]);
+      await addSpace({}, "pod-admin"); // an empty pod: due for whoever runs it
+      const s = await caller(ADMIN).startState();
+      expect(s.due).toBe(false);
+      expect(s.steps).toEqual([]);
+      expect(h.fetch).not.toHaveBeenCalled();
+      // Operations on: they run the pod, so setup is theirs again.
+      h.operationsOn.add(ADMIN);
+      expect((await caller(ADMIN).startState()).due).toBe(true);
     });
 
     it.each([

@@ -175,8 +175,11 @@ export async function readLeftBehind(
                  ${focusSessions.status} AS session_status,
                  COALESCE(${focusSessions.closedAt}, ${focusSessions.updatedAt}) AS ended_at
             FROM ${links}
+            -- Each target link probes its session by key. Casting the key to
+            -- text made every link scan all of the person's agent sessions:
+            -- 1.87M buffers, 4.6 s of every agent orient (11 Dec 2026).
             JOIN ${focusSessions}
-              ON ${links.fromId} = ${focusSessions.id}::text
+              ON ${focusSessions.id} = ${uuidFromTextSql(drizzleSql`${links.fromId}`)}
            WHERE ${links.fromType} = 'session'
              AND ${links.toType} = 'entity'
              AND ${links.linkType} = 'targets'
@@ -206,17 +209,13 @@ export async function readLeftBehind(
              ended.session_status, ended.ended_at
         FROM ended
         -- The ended things are few (read once: MATERIALIZED), the entities
-        -- many: fetch each by its primary key, with the thing id as a uuid.
-        -- A lateral probe (OFFSET 0 keeps it from being flattened) leaves the
-        -- planner no merge join over the whole key index, which read every
-        -- entity through the visibility floor. Casting the key to text hid
-        -- it entirely (5.4 to 6.6 s of each agent orient on the founder pod,
-        -- 10 Dec 2026).
-        JOIN LATERAL (
-          SELECT * FROM ${entities}
-           WHERE ${entities.id} = ${uuidFromTextSql(drizzleSql`ended.thing_id`)}
-           OFFSET 0
-        ) ${entities} ON TRUE
+        -- many: join on the key with the thing id as a uuid, and bound the
+        -- entities to those ids (the index condition below), so the floor
+        -- runs on the ended things only. The lateral probe this replaces
+        -- re-ran the floor per row (7.2M buffers, 29 s), and a text cast
+        -- hid the key (EXPLAIN ANALYZE, founder pod, 11 Dec 2026).
+        JOIN ${entities}
+          ON ${entities.id} = ${uuidFromTextSql(drizzleSql`ended.thing_id`)}
         LEFT JOIN LATERAL (
           SELECT profiles.slug AS slug,
                  entity_facets.workspace_id::text AS workspace_id,
@@ -234,6 +233,9 @@ export async function readLeftBehind(
            LIMIT 1
         ) f ON TRUE
        WHERE ${entities.deletedAt} IS NULL
+         AND ${entities.id} = ANY (ARRAY(
+           SELECT ${uuidFromTextSql(drizzleSql`ended.thing_id`)} FROM ended
+         ))
          AND ${and(...kindConds) ?? drizzleSql`TRUE`}
          AND NOT EXISTS (
            SELECT 1 FROM focus_sessions live
@@ -242,7 +244,8 @@ export async function readLeftBehind(
          )
          AND NOT EXISTS (
            SELECT 1 FROM links lt
-             JOIN focus_sessions live ON lt.from_id = live.id::text
+             JOIN focus_sessions live
+               ON live.id = ${uuidFromTextSql(drizzleSql`lt.from_id`)}
             WHERE lt.from_type = 'session'
               AND lt.to_type = 'entity'
               AND lt.link_type = 'targets'

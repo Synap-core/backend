@@ -12,9 +12,10 @@ import { join, relative } from "node:path";
  *
  * The filters that remain are the POD VIEW and the machinery that must see
  * every rule (the trigger matcher, routing, the owner floor, the insert door,
- * the catalog, the diagnosis) — and reads not yet moved onto the rule
- * (`engine.map` in `services/surfaces/frame-maps.ts`, the `automations.*`
- * procedures the pod admin page and the Hub doors share). They are a ratchet
+ * the catalog, the diagnosis) — and reads not yet moved onto the rule (the
+ * `automations.*` procedures the pod admin page and the Hub doors share).
+ * `engine.map` (`services/surfaces/frame-maps.ts`) is on the rule: its
+ * ceiling is 0, so it is not listed. They are a ratchet
  * per file: a new filter, or one more in a listed file, fails here. A space
  * view goes through `filterUsedInSpace` / `listAutomationsUsedInSpace`.
  *
@@ -67,7 +68,6 @@ const BASELINE: Record<string, number> = {
   "api/src/services/diagnose/schema-hygiene.ts": 1,
   "api/src/services/playbooks/process-read.ts": 1,
   "api/src/services/routing/match-rules-for-entity.ts": 1,
-  "api/src/services/surfaces/frame-maps.ts": 1,
   "database/src/utils/automation-owner-access.ts": 1,
   "database/src/utils/insert-automation.ts": 1,
 };

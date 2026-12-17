@@ -61,6 +61,41 @@ describe("named-rule-only writes (the outward floor)", () => {
     ).toEqual({ verdict: "execute", governanceRuleId: "rule-exact-grant" });
   });
 
+  it("an agent automation's outward step (webhook, external post) needs a rule naming it (H2)", () => {
+    for (const [subjectType, action] of [
+      ["webhook", "send"],
+      ["channel_message", "send"],
+    ] as const) {
+      const key = `${subjectType}.${action}`;
+      // A broad auto rule ("Everything, always") does not send it…
+      expect(
+        decideAgentPolicy({
+          subjectType,
+          action,
+          governanceRuleVerdict: "auto",
+          governanceRuleNamesWrite: false,
+        }).verdict,
+        key
+      ).toBe("propose");
+      // …nor does the agent owning the space…
+      expect(
+        decideAgentPolicy({ subjectType, action, isAgentOwnedWorkspace: true })
+          .verdict,
+        key
+      ).toBe("propose");
+      // …a rule naming it does.
+      expect(
+        decideAgentPolicy({
+          subjectType,
+          action,
+          governanceRuleVerdict: "auto",
+          governanceRuleNamesWrite: true,
+        }).verdict,
+        key
+      ).toBe("execute");
+    }
+  });
+
   it("a rule on the exact key can still be stored: no floor refuses it", () => {
     for (const key of NAMED_RULE_ONLY_EVENT_KEYS) {
       expect(nonWidenableFloorFor(key), key).toBeNull();

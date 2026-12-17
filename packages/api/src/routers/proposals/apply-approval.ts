@@ -8,6 +8,7 @@
  * before the privileged `governance_rules` insert (see the comment inline).
  */
 
+import { isImportGraphProposalType } from "../../services/import/import-graph-proposal-types.js";
 import { withProposalTargetPlace } from "../../access/proposal-target-place.js";
 import { settleGenerateRunOnDecision } from "../../services/playbooks/generate-run-decision.js";
 import { TRPCError } from "@trpc/server";
@@ -45,7 +46,10 @@ import { proposals } from "@synap/database/schema";
 import { resolveDailyWriteCeiling } from "@synap/database/agent-governance";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 import type { PropertyDecisionMap } from "@synap/database";
-import { storedSessionSource } from "@synap/database";
+import {
+  storedSessionSource,
+  proposalProjectExplicitOnly,
+} from "@synap/database";
 import type { StoredProposalData } from "@synap-core/types";
 import {
   isDocumentContentProposalData,
@@ -75,7 +79,10 @@ import {
 } from "./failure-classification.js";
 import { recordProposalFault } from "../../services/server-faults/record.js";
 import { assertFreshAuthentication } from "../../utils/device-session.js";
-import { assertPresenceForApproval } from "../../services/presence/gate.js";
+import {
+  assertPresenceForApproval,
+  type ApprovalSetProof,
+} from "../../services/presence/gate.js";
 import type { PresenceProof } from "@synap-core/types/presence";
 import {
   redactDeepForStorage,
@@ -148,7 +155,12 @@ import { entitiesRouter as regularEntitiesRouter } from "../entities.js";
 import { relationsRouter } from "../relations.js";
 import { emitChatEvent } from "../../utils/chat-realtime-broadcast.js";
 import { SERVER_CONVERSATION_EVENTS } from "../../realtime/socket-events.js";
-import { emitSideEffects, getBoss } from "@synap/events";
+import {
+  dispatchOwed,
+  emitSideEffects,
+  getBoss,
+  oweEvent,
+} from "@synap/events";
 import { messages } from "@synap/database/schema";
 import { getDefaultActiveService } from "../../utils/intelligence-routing.js";
 import {
@@ -199,6 +211,7 @@ async function stampProjectMembership(
     explicitProjectId: proposal.projectId,
     sessionId: proposal.sessionId,
     sessionSource: storedSessionSource(proposal.data),
+    explicitOnly: proposalProjectExplicitOnly(proposal.data),
   });
   if (!placement.projectId) return;
   for (const entityId of entityIds) {
@@ -627,14 +640,22 @@ export async function applyProposalApproval(args: {
    * (`services/presence/gate.ts`); ignored for an everyday one.
    */
   presence?: PresenceProof | null;
+  /**
+   * ONE proof the batch door verified for a set of approvals, when it covers
+   * THIS one (`setProofCovers`, decision d3bf0b7b). Only `batchApprove`
+   * passes it.
+   */
+  presenceSet?: ApprovalSetProof | null;
   /** Which door approves, for the presence audit. */
   door?: string;
   /**
    * The ONE door that checked the proof itself, for a request it decides in
    * the same call (the OAuth consent's `app/connect`, W3 slice 2). Nothing
    * else may pass it: the tripwire `presence-gate-every-door` pins its callers.
+   * `oauth.podApproved`: the same door, for an app a pod admin approved for
+   * the whole pod; the admin's approval was the setup act (consent.ts).
    */
-  presenceChecked?: "oauth.consent";
+  presenceChecked?: "oauth.consent" | "oauth.podApproved";
   /**
    * The approval also sets the run mode the person ticked ("allow without
    * review" on an agent-made verb, `services/governance/verb-allow.ts`): the
@@ -665,13 +686,17 @@ export async function applyProposalApproval(args: {
   // Proof of presence (W3): a sensitive approval needs the person's fresh
   // signature over a challenge naming THIS proposal — before anything applies,
   // and before a large graph is handed to the background job.
-  if (args.presenceChecked !== "oauth.consent") {
+  if (
+    args.presenceChecked !== "oauth.consent" &&
+    args.presenceChecked !== "oauth.podApproved"
+  ) {
     await assertPresenceForApproval({
       userId: args.userId,
       proposal: args.proposal,
       proof: args.presence,
       door: args.door ?? "applyProposalApproval",
       ...(args.setsActionMode ? { setsActionMode: true } : {}),
+      ...(args.presenceSet ? { setProof: args.presenceSet } : {}),
     });
   }
 
@@ -842,6 +867,27 @@ export async function completeProposalApproval(
     }
   }
 
+  // AN IMPORT RUN REACHES ITS LAST STAGE when its last graph is decided and
+  // one applied (the Import playbook's `commit`), and its `items-accounted`
+  // criterion is graded across the run's graphs. Only a run the import door
+  // minted moves (`run-stage.ts` checks the session); never throws.
+  if (
+    result.success &&
+    !result.queued &&
+    args.proposal.sessionId &&
+    isImportGraphProposalType(args.proposal.proposalType)
+  ) {
+    const { commitImportRun } =
+      await import("../../services/import/run-commit.js");
+    await commitImportRun({
+      sessionId: args.proposal.sessionId,
+      approved: {
+        proposalId: args.proposal.id,
+        dispositions: args.input.dispositions ?? null,
+      },
+    });
+  }
+
   return result;
 }
 
@@ -855,11 +901,20 @@ export function assertProposalMayBeApproved(proposal: {
 }): void {
   const status = proposal.status as ProposalStatus | null | undefined;
   if (!status || canTransitionProposal(status, ProposalStatus.APPROVED)) return;
+  throw alreadyDecidedApprovalError(status);
+}
+
+/**
+ * THE refusal of approving a request someone already decided (CONFLICT): the
+ * status door's (`assertProposalMayBeApproved`) and an in-place approval's
+ * (`proposals.approve` `requireUndecided`), one sentence.
+ */
+export function alreadyDecidedApprovalError(status: string): TRPCError {
   const reopen =
     status === ProposalStatus.REJECTED || status === ProposalStatus.REVERTED
       ? " Reopen it first."
       : "";
-  throw new TRPCError({
+  return new TRPCError({
     code: "CONFLICT",
     message: `This proposal was already decided (${resolveStatusLabel(status)}), so it cannot be approved.${reopen}`,
   });
@@ -1756,8 +1811,9 @@ async function applyProposalApprovalInner(
     // the accepting human as author erases the agent from the rail and makes
     // the checkpoint a lie about who wrote the words. The row records the
     // AUTHOR only; the accepting human lives on the proposal (`reviewedBy`).
-    const claimed = await db.transaction((tx) =>
-      claimDocumentRevision(
+    // The new text and its fact commit together (durable events W-d1).
+    const { claimed, owed } = await db.transaction(async (tx) => {
+      const revision = await claimDocumentRevision(
         tx,
         proposal.targetId,
         baseRevision,
@@ -1774,8 +1830,20 @@ async function applyProposalApprovalInner(
               : "Edit accepted",
           },
         }
-      )
-    );
+      );
+      return {
+        claimed: revision,
+        owed: await oweEvent(tx, {
+          subjectType: "document",
+          action: "update",
+          subjectId: revision.documentId,
+          userId,
+          workspaceId: revision.workspaceId,
+          data: { id: revision.documentId, title: document.title },
+          delivery: "full",
+        }),
+      };
+    });
 
     // Open editors hold the pre-approval text and would autosave it over this
     // edit; tell them (D-open: they block their autosave and offer reload).
@@ -1792,15 +1860,8 @@ async function applyProposalApprovalInner(
       );
     }
     // Re-index the new text (search reads the stored body) — the same
-    // side effect a person's save emits.
-    void emitSideEffects({
-      subjectType: "document",
-      action: "update",
-      subjectId: claimed.documentId,
-      userId,
-      workspaceId: claimed.workspaceId,
-      data: { id: claimed.documentId, title: document.title },
-    });
+    // side effect a person's save emits: the owed fact's delivery.
+    await dispatchOwed(owed);
 
     await transitionProposal(db, {
       to: ProposalStatus.APPROVED,

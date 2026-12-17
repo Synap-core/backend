@@ -27,6 +27,7 @@
  *  - `permission-label` — one permission in words (consent, editor, refusals).
  *  - `access-request` — a refusal as ONE request that widens the existing key:
  *                 its permissions, its lines per area, Allow's grants.
+ *  - `member-roles` — a person's role (Owner, Admin, Editor, Viewer) as access.
  *
  * Pure and dependency-free: browser, Electron, landing, Node and CLI.
  */
@@ -54,3 +55,4 @@ export * from "./access-areas.js";
 export * from "./access-matrix.js";
 export * from "./permission-label.js";
 export * from "./access-request.js";
+export * from "./member-roles.js";

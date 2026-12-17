@@ -16,7 +16,8 @@ import {
   Webhook,
 } from "lucide-react";
 import { useMemo, useState } from "react";
-import { trpc, POD_URL } from "../../../../../lib/trpc";
+import { trpc } from "../../../../../lib/trpc";
+import { usePodAddress } from "../../../../../lib/pod-address";
 import { SectionCard } from "../../../components/section-card";
 import {
   ResourceRowEmpty,
@@ -107,6 +108,7 @@ function buildGroups(keys: RawApiKey[], subs: RawWebhookSub[]): ServiceGroup[] {
 // ─── Main component ────────────────────────────────────────────────────────────
 
 export function ConnectionsTab({ workspaceId }: { workspaceId: string }) {
+  const pod = usePodAddress();
   const [addOpen, setAddOpen] = useState(false);
   const [defaultServiceName, setDefaultServiceName] = useState<
     string | undefined
@@ -228,7 +230,7 @@ export function ConnectionsTab({ workspaceId }: { workspaceId: string }) {
               <ServiceGroupCard
                 key={group.name}
                 group={group}
-                podUrl={POD_URL}
+                podUrl={pod}
                 onAddToService={() => openAddForService(group.name)}
                 onRevoke={(id) =>
                   void revokeMutation.mutate({
@@ -273,14 +275,14 @@ export function ConnectionsTab({ workspaceId }: { workspaceId: string }) {
               icon={<Database className="h-4 w-4 text-foreground/50" />}
               title="REST API"
               description="Your backend calls Synap's entity/document API."
-              endpoint={`${POD_URL}/trpc/{router}.{procedure}`}
+              endpoint={`${pod}/trpc/{router}.{procedure}`}
               auth="Bearer token (API key)"
             />
             <HowItWorksRow
               icon={<Bot className="h-4 w-4 text-foreground/50" />}
               title="Hub Protocol"
               description="Your AI agent uses memory, proposals, and channel ops."
-              endpoint={`${POD_URL}/api/hub/*`}
+              endpoint={`${pod}/api/hub/*`}
               auth="Bearer token (API key)"
             />
             <HowItWorksRow
@@ -294,13 +296,13 @@ export function ConnectionsTab({ workspaceId }: { workspaceId: string }) {
               icon={<ArrowDownToLine className="h-4 w-4 text-foreground/50" />}
               title="Webhook — Inbound"
               description="Your service sends events into this pod."
-              endpoint={`${POD_URL}/api/hub/*`}
+              endpoint={`${pod}/api/hub/*`}
               auth="Bearer token (API key)"
             />
             <p className="text-[11.5px] text-foreground/65">
               Machine-readable capabilities:{" "}
               <code className="font-mono text-[11px]">
-                {POD_URL}/api/integrations/capabilities
+                {pod}/api/integrations/capabilities
               </code>
             </p>
           </div>

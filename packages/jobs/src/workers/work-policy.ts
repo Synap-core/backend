@@ -26,8 +26,13 @@
  * pod's idle fetches. It polls every {@link SCHEDULED_ONLY_POLLING_SECONDS}:
  * its job starts up to that much later. A queue that any code sends to on
  * demand must never be listed (pinned by work-policy.tripwire.test.ts).
+ *
+ * RUN LEDGER. Every handler also goes through `withRunLedger` (run-ledger.ts):
+ * after its own outcome, a run of a SCHEDULED queue is written, best-effort
+ * and never awaited by the job, to the scheduled jobs' run ledger (0532).
  */
 import type PgBoss from "pg-boss";
+import { podRunLedger, withRunLedger, type RunLedger } from "./run-ledger.js";
 
 /** The hot event queues: drained, and polled every second when idle. */
 export const DRAINED_QUEUES: ReadonlySet<string> = new Set([
@@ -106,6 +111,7 @@ export const SCHEDULED_ONLY_QUEUES: ReadonlySet<string> = new Set([
   "sync-push-files",
   "sync-push-supplementary",
   "whiteboard-autosave",
+  "write-receipts-retention",
 ]);
 
 export const SCHEDULED_ONLY_POLLING_SECONDS = 10;
@@ -149,7 +155,10 @@ const APPLIED = Symbol.for("synap.pgboss.workPolicy");
  * Idempotent. pg-boss 10 exposes `work` as an own property of the instance
  * (`#promoteFunctions` in src/index.js), so it is replaced in place.
  */
-export function applyWorkPolicy(boss: PgBoss): void {
+export function applyWorkPolicy(
+  boss: PgBoss,
+  ledger: RunLedger = podRunLedger(boss)
+): void {
   const target = boss as unknown as Record<string | symbol, unknown>;
   if (target[APPLIED]) return;
   const original = (boss.work as unknown as WorkFn).bind(boss);
@@ -158,8 +167,9 @@ export function applyWorkPolicy(boss: PgBoss): void {
     name: string,
     ...args: [WorkHandler] | [PgBoss.WorkOptions, WorkHandler]
   ): Promise<string> => {
-    const [own, handler] =
+    const [own, raw] =
       args.length === 1 ? [{}, args[0]] : [args[0] ?? {}, args[1]];
+    const handler = withRunLedger(name, raw, ledger);
     const policy = workPolicyFor(name);
     const options = { ...policy.options, ...own };
     if (!policy.drain) return original(name, options, handler);

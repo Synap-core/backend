@@ -25,6 +25,7 @@ export * from "./deliverable.js";
 export * from "./session-rows.js";
 export * from "./run-status.js";
 export * from "./proposal-status.js";
+export * from "./link-status.js";
 export * from "./outcome.js";
 export * from "./status-of.js";
 export * from "./pillar-health.js";

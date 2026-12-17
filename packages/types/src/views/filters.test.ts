@@ -24,8 +24,8 @@ function sampleValue(op: FilterOperator): unknown {
 }
 
 describe("view filter grammar (@synap-core/types/views)", () => {
-  it("non-vacuity: twelve canonical operators", () => {
-    expect(VIEW_FILTER_OPERATORS).toHaveLength(12);
+  it("non-vacuity: thirteen canonical operators", () => {
+    expect(VIEW_FILTER_OPERATORS).toHaveLength(13);
   });
 
   it("every operator has a value shape", () => {

@@ -936,8 +936,13 @@ describe("the PAGE a person opens (SYNAP_SHARE_PAGE_URL)", () => {
     await human(A).setPolicy({ workspaceId: W, policy: ALLOW_ENTITY_PUBLIC });
   });
 
+  // With no `PUBLIC_URL` the pod's own console is no page either
+  // (`sharePageBase`; the console fallback is `deep-links.share-page.test.ts`
+  // and `public-copy.pglite.test.ts`): these rows are about the showcase.
   async function withPage<T>(value: string | undefined, run: () => Promise<T>) {
     const prior = process.env.SYNAP_SHARE_PAGE_URL;
+    const priorPublic = process.env.PUBLIC_URL;
+    delete process.env.PUBLIC_URL;
     if (value === undefined) delete process.env.SYNAP_SHARE_PAGE_URL;
     else process.env.SYNAP_SHARE_PAGE_URL = value;
     try {
@@ -945,6 +950,7 @@ describe("the PAGE a person opens (SYNAP_SHARE_PAGE_URL)", () => {
     } finally {
       if (prior === undefined) delete process.env.SYNAP_SHARE_PAGE_URL;
       else process.env.SYNAP_SHARE_PAGE_URL = prior;
+      if (priorPublic !== undefined) process.env.PUBLIC_URL = priorPublic;
     }
   }
 

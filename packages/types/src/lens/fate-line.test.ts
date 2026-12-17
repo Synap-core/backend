@@ -41,6 +41,14 @@ describe("proposalFateLine", () => {
     expect(proposalFateLine({ kind: "until_decided" }, NOW)).toBe(
       "Stays until you decide"
     );
+    // An ageing request names its end, never "until you decide".
+    const ends = proposalFateLine(
+      { kind: "until_decided", endsAt: "2026-11-09T12:00:00.000Z" },
+      NOW
+    );
+    expect(ends).toMatch(/^Ends \S.* if nobody decides$/);
+    expect(ends).toContain("9");
+    expect(ends).not.toContain("Stays until you decide");
     const line = proposalFateLine(
       { kind: "review_later", since: "2026-10-19T12:00:00.000Z" },
       NOW

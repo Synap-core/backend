@@ -145,7 +145,10 @@ describe("tripwire: inserts into links name the active predicate", () => {
     // Non-vacuity: the walk saw the codebase, and the shared clause is in use
     // at the conflict sites converted in 0495 (one per converted site).
     expect(scanned).toBeGreaterThan(500);
-    expect(sharedUses).toBeGreaterThanOrEqual(9);
+    // 9 → 8 (L2, 14 Dec 2026): the dependency door's and the attach door's
+    // inserts moved INTO the link write door (`insertLinks`), one site each,
+    // and the door gained one.
+    expect(sharedUses).toBeGreaterThanOrEqual(8);
     expect(
       offenders,
       "links conflict target without the active predicate"

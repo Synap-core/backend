@@ -131,7 +131,6 @@ const TASK_DEFS = [{ slug: "owner", valueType: "string" }];
 const DETAIL_CELL = "cell:acme:task-detail";
 
 vi.mock("../../../lib/trpc", async () => ({
-  POD_URL: "",
   trpc: {
     presence: (
       await import("../../_lib/presence/__tests__/trpc-double")

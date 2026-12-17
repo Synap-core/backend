@@ -280,6 +280,8 @@ export async function runPlaybookDoor(
      * by name by `playbooks.run` when nobody could take it; never a fallback.
      */
     handToAgentId?: string;
+    /** With `handToAgentId`: the role it wears (`playbooks.run` `role`, checked there). */
+    role?: string;
     /**
      * Explicit parent session (overrides the caller's bound session) and, with
      * it, the detour line that makes the parent wait on the run.
@@ -424,6 +426,7 @@ export async function runPlaybookDoor(
       ? { trackStage: input.trackStage }
       : {}),
     ...(input.handToAgentId ? { handToAgentId: input.handToAgentId } : {}),
+    ...(input.role ? { role: input.role } : {}),
     ...(input.runOn ? { runOn: input.runOn } : {}),
     ...(input.runner !== undefined
       ? {

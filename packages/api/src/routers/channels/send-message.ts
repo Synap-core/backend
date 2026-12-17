@@ -99,7 +99,6 @@ import {
 } from "../../utils/permission-check.js";
 
 import { resolveOrCreateChannel } from "../../utils/resolve-or-create-channel.js";
-import { emitMessageObservation } from "../../utils/emit-message-observation.js";
 
 import { emitChatEvent } from "../../utils/chat-realtime-broadcast.js";
 import { SERVER_CONVERSATION_EVENTS } from "../../realtime/socket-events.js";
@@ -109,11 +108,21 @@ import { makeExcerpt } from "../../utils/excerpt.js";
 import { EventNames } from "@synap-core/types/events";
 
 import { randomUUID } from "crypto";
-import { computeMessageHash } from "@synap/database";
+import {
+  computeMessageHash,
+  dispatchMessageEvent,
+  oweMessageEvent,
+  type EmitMessageEventArgs,
+} from "@synap/database";
 import type { AIStep, HubResponse } from "@synap-core/types";
 import type { McpServerEntry } from "./helpers.js";
 
-import { emitSideEffects, getBoss } from "@synap/events";
+import {
+  dispatchOwed,
+  getBoss,
+  oweEvent,
+  type OweExecutor,
+} from "@synap/events";
 
 import { AgentRepository } from "@synap/database";
 
@@ -487,6 +496,49 @@ export const sendMessageProcedure = protectedProcedure
         : {}),
     };
 
+    // Keystone fact, owed with the user message (W-b): `message.sent`, in
+    // the insert's own transaction (the durable turn's, or its own), so
+    // analyzers can read the log and replay over history. Owed ONLY when a
+    // NEW user-message row lands — the durable-turn dedup path below
+    // (`!claimed.created`) owes nothing and returns early for a
+    // reused/duplicate `clientRequestId`. Points at the real channel (+ the
+    // bound entity, when linked via `contextObjectId`) — never copies the
+    // message body.
+    const messageFact: EmitMessageEventArgs = {
+      type: "message.sent",
+      userId,
+      channelId,
+      messageId: userMessageId,
+      workspaceId: workspaceId ?? channel.workspaceId ?? undefined,
+      // Only pass through when the binding is actually entity-typed —
+      // `contextObjectId` can also point at a workspace/document/view (see
+      // channels.contextObjectType), and `entityId` must stay honest about
+      // what kind of real object it names.
+      entityId:
+        channel.contextObjectType === "entity"
+          ? (channel.contextObjectId ?? undefined)
+          : undefined,
+      data: {
+        authorType: MessageAuthorType.HUMAN,
+      },
+    };
+
+    // The message's fan-out fact (automations' `channel_message` triggers),
+    // OWED with the insert (W-b): it fires exactly when the message landed.
+    const oweUserMessageCreated = (tx: OweExecutor) =>
+      oweEvent(tx, {
+        subjectType: "channel_message",
+        action: "created",
+        subjectId: userMessageId,
+        userId,
+        workspaceId: workspaceId ?? channel.workspaceId ?? null,
+        data: {
+          channelId,
+          messageRole: MessageRole.USER,
+        },
+        delivery: "full",
+      });
+
     if (input.clientRequestId) {
       const claimed = await createOrGetChatTurnWithUserMessage({
         turn: {
@@ -497,7 +549,11 @@ export const sendMessageProcedure = protectedProcedure
           assistantMessageId,
         },
         userMessage,
+        messageFact,
+        alsoOwe: async (tx) => [await oweUserMessageCreated(tx)],
       });
+      await dispatchMessageEvent(claimed.owed);
+      if (claimed.owedFacts?.length) await dispatchOwed(claimed.owedFacts);
       durableTurn = claimed.turn;
 
       // The unique `(user, channel, request)` key is the only authority for
@@ -526,36 +582,16 @@ export const sendMessageProcedure = protectedProcedure
 
       turnAbortController = activateChatTurn(durableTurn.id);
     } else {
-      await db.insert(messages).values(userMessage);
+      const { owed, created } = await db.transaction(async (tx) => {
+        await tx.insert(messages).values(userMessage);
+        return {
+          owed: await oweMessageEvent(tx, messageFact),
+          created: await oweUserMessageCreated(tx),
+        };
+      });
+      await dispatchMessageEvent(owed);
+      await dispatchOwed(created);
     }
-
-    // Keystone fact write: append `message.sent` to the `events` log
-    // alongside the `messages` insert above, so analyzers can read the log
-    // and replay over history. Reached ONLY when a NEW user-message row just
-    // landed — the durable-turn dedup path above (`!claimed.created`) already
-    // returned early for a reused/duplicate `clientRequestId`, so there is no
-    // idempotent-conflict re-delivery case to guard here (unlike the inbound
-    // `onConflictDoNothing` path). Points at the real channel (+ the bound
-    // entity, when linked via `contextObjectId`) — never copies the message
-    // body.
-    await emitMessageObservation({
-      type: "message.sent",
-      userId,
-      channelId,
-      messageId: userMessageId,
-      workspaceId: workspaceId ?? channel.workspaceId ?? undefined,
-      // Only pass through when the binding is actually entity-typed —
-      // `contextObjectId` can also point at a workspace/document/view (see
-      // channels.contextObjectType), and `entityId` must stay honest about
-      // what kind of real object it names.
-      entityId:
-        channel.contextObjectType === "entity"
-          ? (channel.contextObjectId ?? undefined)
-          : undefined,
-      data: {
-        authorType: MessageAuthorType.HUMAN,
-      },
-    });
 
     // Additive lifecycle event. Existing Socket.IO consumers can ignore it;
     // the canonical HTTP sender stream uses it to establish turnId exactly
@@ -748,19 +784,6 @@ export const sendMessageProcedure = protectedProcedure
       }
     }
 
-    // Automation side-effects: channel.message.created.completed for channel_message triggers
-    emitSideEffects({
-      subjectType: "channel_message",
-      action: "created",
-      subjectId: userMessageId,
-      userId,
-      workspaceId: workspaceId ?? channel.workspaceId ?? undefined,
-      data: {
-        channelId,
-        messageRole: MessageRole.USER,
-      },
-    });
-
     // For multiplayer rooms, the routing engine determines AI activity (no
     // routing decision ⇒ silence). For single-responder channels, the
     // isAiChannel gate does.
@@ -845,6 +868,30 @@ export const sendMessageProcedure = protectedProcedure
           focusSessionId: activeFocusSessionId,
           agentType: captureTurn.agentType,
           turnContext: agentTurnContext,
+        });
+      }
+      // Nobody answers this message HERE: the durable turn the send reserved
+      // ends now. A turn left `running` reads as "an agent is working" on
+      // every surface (session liveness), with nothing behind it (finding
+      // 6a5973e9). A woken agent (the auto-respond door, the answer loop, a
+      // mentioned member) runs its own turn or run, never this one.
+      if (durableTurn) {
+        await finishChatTurn({ turnId: durableTurn.id, status: "completed" });
+        completeActiveChatTurn(durableTurn.id);
+        // The `start` envelope above told Socket observers a turn began; its
+        // terminal envelope tells them it ended, with no assistant message.
+        emitChatEvent({
+          event: EventNames.CHAT_STREAM,
+          data: {
+            threadId: channelId,
+            ...turnEnvelope("complete"),
+            triggerMessageId: userMessageId,
+            userMessageId,
+            assistantMessageId: null,
+          },
+          workspaceId: workspaceId ?? null,
+          userId,
+          channelId,
         });
       }
       return { messageId: userMessageId, channelId };
@@ -1721,7 +1768,23 @@ export const sendMessageProcedure = protectedProcedure
                     : RoutedSource.DIRECT,
             }
           : null,
+        // The reply's fan-out fact (automations' `channel_message` triggers),
+        // OWED with the reply (W-b), under the id the reply really got.
+        alsoOwe: (tx, replyId) =>
+          oweEvent(tx, {
+            subjectType: "channel_message",
+            action: "created",
+            subjectId: replyId,
+            userId,
+            workspaceId: workspaceId ?? channel.workspaceId ?? null,
+            data: {
+              channelId,
+              messageRole: MessageRole.ASSISTANT,
+            },
+            delivery: "full",
+          }),
       });
+      if (persisted.alsoOwed) await dispatchOwed(persisted.alsoOwed);
       persistedAssistantMessageId = persisted.assistantId;
       assistantMessageHash = persisted.hash;
     } catch (error) {
@@ -1808,19 +1871,6 @@ export const sendMessageProcedure = protectedProcedure
           logger.warn({ err, channelId }, "lazy channel_members enroll failed")
         );
     }
-
-    // Automation side-effects: channel.message.created.completed for assistant reply
-    emitSideEffects({
-      subjectType: "channel_message",
-      action: "created",
-      subjectId: assistantMessageId,
-      userId,
-      workspaceId: workspaceId ?? channel.workspaceId ?? undefined,
-      data: {
-        channelId,
-        messageRole: MessageRole.ASSISTANT,
-      },
-    });
 
     // Update session activity + token usage (fire-and-forget — non-critical)
     if (activeSessionId) {

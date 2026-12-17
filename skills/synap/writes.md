@@ -65,6 +65,12 @@ pending in the same session: one pod admin page holding all of them (this one
 included, at most 50; `reviewSetPartial` says when more are pending). With one
 pending proposal there is no set: hand over its `reviewUrl`.
 
+**A request nobody decides ends after 14 days untouched** (a revision restarts
+the clock; a gate, or a request a job waits on, never ends): its `fate.endsAt`
+says when, and your session's room says when it ended, so file it again if you
+still need it. You may reject another agent's pending request only when that
+agent has been inactive for 14 days; a person decides every other one.
+
 For several entities, creation-time roles/facets, or relations that need one
 review, send the whole graph through the capture door (`synap_capture` with
 `entities[]` + `relations[]`) instead of sequencing independent creates. It is
@@ -138,6 +144,8 @@ You CAN store content you **hold** — you send it inline. Pick by what you have
 | Only a **URL/link** (no bytes) — a Google Doc, a PDF url, an article                        | `synap_create_document` with **`url`**; `entityId` only for a thing with no body yet            | an external **reference** document (no bytes)                        |
 | A **large file** (over 10MB, up to 500MB video)                                             | `synap_request_upload` → PUT the bytes to `uploadUrl` → `synap_store_file({ uploadToken })`     | a `file` entity backed by stored bytes                               |
 | Only a file's **name**, nothing else                                                        | you **cannot** invent it — ask the human/client to provide the content or a link                | —                                                                    |
+
+A body that asks the person something (a `:::synap-ask` block) goes through `synap_create_document({entityId})` (or `synap_update_document` when the entity already has a body): the entity doors refuse a question definition.
 
 **A typed thing with a file → the KIND first, the bytes on it.** When a kind
 exists for the thing (a logo is a `brand-asset`, not a `file`; check the space

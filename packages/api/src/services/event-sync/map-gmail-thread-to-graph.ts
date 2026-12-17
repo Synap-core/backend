@@ -20,17 +20,22 @@
  *   - the user's own addresses (the `From` of their SENT messages) are never a
  *     participant;
  *   - automated senders (no-reply@, notifications@ …) are dropped.
+ *
+ * Those rules live in the `person/correspondents` shape writer; Gmail's field
+ * paths in its declared mapping (`google-sync-mappings.ts`).
  */
 
+import type { SyncGraph } from "./sync-graph.js";
+import { writeCorrespondentsShape } from "./shape-writers.js";
+import { GOOGLE_THREAD_MAPPING } from "./google-sync-mappings.js";
 import {
-  emptySyncGraph,
-  isAutomatedAddress,
-  mergeSyncGraph,
-  parseAddressList,
-  participantsGraph,
-  type Participant,
-  type SyncGraph,
-} from "./sync-graph.js";
+  syncKindMappingSchema,
+  type CorrespondentsMapping,
+} from "./sync-mapping.js";
+
+const THREAD_MAPPING = syncKindMappingSchema.parse(
+  GOOGLE_THREAD_MAPPING
+) as CorrespondentsMapping;
 
 export interface GmailHeader {
   name?: string;
@@ -59,13 +64,6 @@ export interface GmailThreadGraph {
   lastMessageMs: number | null;
 }
 
-function header(msg: GmailThreadMessage, name: string): string | undefined {
-  const h = (msg.headers ?? []).find(
-    (x) => (x?.name ?? "").toLowerCase() === name.toLowerCase()
-  );
-  return typeof h?.value === "string" ? h.value : undefined;
-}
-
 /**
  * Map ONE expanded Gmail thread to its correspondent graph. Returns null when
  * the thread has no id, its detail failed, or the user never wrote in it.
@@ -73,35 +71,11 @@ function header(msg: GmailThreadMessage, name: string): string | undefined {
 export function mapGmailThreadToGraph(
   item: GmailThreadItem
 ): GmailThreadGraph | null {
-  const threadId = item.id?.trim();
-  if (!threadId || item.error) return null;
-  const messages = item.messages ?? [];
-
-  const sent = messages.filter((m) => (m.labelIds ?? []).includes("SENT"));
-  if (sent.length === 0) return null;
-
-  const own = new Set<string>();
-  for (const m of sent) {
-    for (const p of parseAddressList(header(m, "From"))) own.add(p.email);
-  }
-
-  const byEmail = new Map<string, Participant>();
-  let lastMessageMs: number | null = null;
-  for (const m of messages) {
-    const ms = Number(m.internalDate);
-    if (Number.isFinite(ms) && (lastMessageMs === null || ms > lastMessageMs)) {
-      lastMessageMs = ms;
-    }
-    for (const name of ["From", "To", "Cc"]) {
-      for (const p of parseAddressList(header(m, name))) {
-        if (own.has(p.email) || isAutomatedAddress(p.email)) continue;
-        const prior = byEmail.get(p.email);
-        if (!prior || (!prior.name && p.name)) byEmail.set(p.email, p);
-      }
-    }
-  }
-
-  const graph = emptySyncGraph();
-  mergeSyncGraph(graph, participantsGraph([...byEmail.values()]));
-  return { threadId, graph, lastMessageMs };
+  const written = writeCorrespondentsShape(THREAD_MAPPING, item);
+  if (!written) return null;
+  return {
+    threadId: written.externalId,
+    graph: written.graph,
+    lastMessageMs: written.lastMessageMs,
+  };
 }

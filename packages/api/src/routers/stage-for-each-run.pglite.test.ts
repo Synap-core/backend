@@ -271,6 +271,11 @@ beforeAll(async () => {
   await h.client!.exec(
     `create unique index on links (from_type, from_id, to_type, to_id, link_type)`
   );
+  // The real column default (0495): the hand-built DDL emits none, and the
+  // link door's deletes keep released history by reading `state`.
+  await h.client!.exec(
+    `alter table links alter column state set default 'active'`
+  );
   await h.client!.exec(
     `create unique index on channel_members (channel_id, member_id)`
   );
@@ -563,14 +568,20 @@ describe("the children close", () => {
     expect(await settleStageChild(kids[1]!.id)).toEqual({
       status: "settled_already",
     });
+    // It stops holding: released with its reason, the row kept as history (L5).
     expect(
       (
         await q(
-          `select 1 from links where from_id = $1 and to_id = $2 and link_type = 'blocked_by'`,
+          `select state, release_reason from links where from_id = $1 and to_id = $2 and link_type = 'blocked_by'`,
           [sessionId, kids[1]!.id]
         )
       ).rows
-    ).toHaveLength(0);
+    ).toEqual([
+      {
+        state: "released",
+        release_reason: "The child ended without delivering",
+      },
+    ]);
     expect((await session(sessionId)).status).toBe("paused");
 
     await endChild(kids[0]!.id, "closed");

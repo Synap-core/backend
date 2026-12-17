@@ -10,8 +10,11 @@
  *   suspect — the newest backup run saw a data drop (0 users / entities
  *             halved): it was kept aside and NOT pushed. Most urgent: the live
  *             pod may have lost its data.
- *   failed  — the newest backup run failed, or the newest restore drill went
- *             red (a backup that does not restore is not a backup).
+ *   failed  — the newest backup run failed, the newest restore drill went
+ *             red (a backup that does not restore is not a backup), or the
+ *             newest daily read check (kind `integrity`, migration 0517)
+ *             found rows Postgres cannot read (finding b5cac3b8: the next
+ *             dump of that table will fail, and a copy of it may be wrong).
  *   stale   — no successful backup within STALE_AFTER_MS.
  *   never   — no backup run was ever recorded.
  *   ok      — otherwise. `offsite` says whether that success reached the
@@ -49,7 +52,10 @@ export interface BackupRunSummary {
   fingerprint: string | null;
   /** Restored fingerprint (drills only). */
   drillFingerprint: string | null;
-  /** Short reason for a failed / suspect run. Withheld from the public route. */
+  /**
+   * Short reason for a failed / suspect run; for a read check, the tables
+   * read or the unreadable rows. Withheld from the public route.
+   */
   detail: string | null;
 }
 
@@ -60,6 +66,8 @@ export interface BackupStatus {
   lastBackup: BackupRunSummary | null;
   lastSuccess: BackupRunSummary | null;
   lastDrill: BackupRunSummary | null;
+  /** The newest daily read check (deploy/pgdata-safety.sh backup_integrity). */
+  lastIntegrity: BackupRunSummary | null;
   /** The newest runs, backups and drills, newest first (at most RECENT_RUNS). */
   recent: BackupRunEntry[];
   /**
@@ -130,11 +138,18 @@ export function projectBackupStatus(
   const lastBackup = summarize(backups[0]);
   const lastSuccess = summarize(backups.find((r) => r.status === "ok"));
   const lastDrill = summarize(newestFirst.find((r) => r.kind === "drill"));
+  const lastIntegrity = summarize(
+    newestFirst.find((r) => r.kind === "integrity")
+  );
 
   let status: BackupHealth;
   if (!lastBackup) status = "never";
   else if (lastBackup.status === "suspect") status = "suspect";
-  else if (lastBackup.status === "failed" || lastDrill?.status === "failed")
+  else if (
+    lastBackup.status === "failed" ||
+    lastDrill?.status === "failed" ||
+    lastIntegrity?.status === "failed"
+  )
     status = "failed";
   else if (
     !lastSuccess ||
@@ -156,6 +171,7 @@ export function projectBackupStatus(
     lastBackup,
     lastSuccess,
     lastDrill,
+    lastIntegrity,
     recent,
     cadenceMinutes: backupCadenceMinutes(backups),
     staleAfterHours: BACKUP_STALE_AFTER_MS / 3_600_000,

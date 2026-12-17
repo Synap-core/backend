@@ -107,7 +107,7 @@ export function newlyBlockedSlots(
     if (key && !prior.has(key)) prior.set(key, o);
   }
   return (after ?? [])
-    .filter((o) => o.owner === "human" && !!o.blockedReason)
+    .filter((o) => o.owner === "human" && !!o.blockedReason && !o.retiredAt)
     .filter((o) => {
       const was = prior.get(normalizeExpectedLabel(o.label) ?? "");
       return !(was?.owner === "human" && was.blockedReason === o.blockedReason);

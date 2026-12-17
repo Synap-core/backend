@@ -767,6 +767,10 @@ A project sometimes clearly needs something it lacks. Tell the two apart first:
 
 Say it **once, at the end, in one line**. **Offer, don't auto-build.** One nudge per response, only when the gap is real — never a checklist of everything the project "could" have. **If the user has already declined it (this session or before), drop it — don't re-offer.**
 
+## Time: what happened, and when (`synap_get_timeline`)
+
+With a range it reads THE happened door (`events.window`): `from` + `to` (an ISO instant, or a day `YYYY-MM-DD` read in the person's time zone; a day given as `to` counts whole; `to` defaults to now) or a `preset`: `today`, `yesterday`, `last-7-days`, `this-week`, `this-month`, `last-30-days`, `on-this-day` (the same calendar day in each of the last 11 months and 5 years, a few rows per day, empty days left out). Narrow it with `workspaceId` (a space), `projectId` (a project: the records filed into it and its sessions, read when you ask, so a record filed later brings its past), `sessionId`, `types` (exact event types, e.g. `entity.update.completed`) or `subjectIds` (things; `subjectTypes` defaults to entity and document). How wide a range may be scales with how narrow it is: a space or the pod reads the shortest span, one session or named types a longer one, a few named things the longest. A range too wide is refused with the limit and what to narrow: ask consecutive ranges (the `to` of one is the `from` of the next) or name fewer things. Each item is lean: `id`, `at`, `type`, `subject` (with its name when you may read it), `actor`; `truncated: true` means more happened in the range: pass `nextCursor` back as `cursor`. A project with more records or sessions than one read names answers `truncated: "scope"`: narrow it with `types` or `subjectIds`. Without a range, name exactly one of `goalId` (its step moves, checks, sessions, decisions, status moves), `sessionId` (its start, status moves with their `hold`, its PRs' and devbox jobs' facts, decisions and asks, its chain: `stage_moved`, `child_started`, `runner_seen`, `room_post`, one line: open the room at `refs.messageId`) or `pr` (`owner/name#n` or its url: its PR facts and CI runs). Each event has `at` (when it happened), `recordedAt` only when it was recorded a second or more later, `actor` and `refs` (sessionId, proposalId, url, messageId, channelId, runnerId).
+
 ---
 
 ## Synap-first operating mode
@@ -1362,6 +1366,12 @@ pending in the same session: one pod admin page holding all of them (this one
 included, at most 50; `reviewSetPartial` says when more are pending). With one
 pending proposal there is no set: hand over its `reviewUrl`.
 
+**A request nobody decides ends after 14 days untouched** (a revision restarts
+the clock; a gate, or a request a job waits on, never ends): its `fate.endsAt`
+says when, and your session's room says when it ended, so file it again if you
+still need it. You may reject another agent's pending request only when that
+agent has been inactive for 14 days; a person decides every other one.
+
 For several entities, creation-time roles/facets, or relations that need one
 review, send the whole graph through the capture door (`synap_capture` with
 `entities[]` + `relations[]`) instead of sequencing independent creates. It is
@@ -1435,6 +1445,8 @@ You CAN store content you **hold** — you send it inline. Pick by what you have
 | Only a **URL/link** (no bytes) — a Google Doc, a PDF url, an article                        | `synap_create_document` with **`url`**; `entityId` only for a thing with no body yet            | an external **reference** document (no bytes)                        |
 | A **large file** (over 10MB, up to 500MB video)                                             | `synap_request_upload` → PUT the bytes to `uploadUrl` → `synap_store_file({ uploadToken })`     | a `file` entity backed by stored bytes                               |
 | Only a file's **name**, nothing else                                                        | you **cannot** invent it — ask the human/client to provide the content or a link                | —                                                                    |
+
+A body that asks the person something (a `:::synap-ask` block) goes through `synap_create_document({entityId})` (or `synap_update_document` when the entity already has a body): the entity doors refuse a question definition.
 
 **A typed thing with a file → the KIND first, the bytes on it.** When a kind
 exists for the thing (a logo is a `brand-asset`, not a `file`; check the space
@@ -1608,18 +1620,18 @@ title) instead of leaving it. The pod never shortens a title for you, and over
 8. **Never empty, never a placeholder** ("Untitled", "Test", a URL, the first
    words of a transcript).
 
-| Kind | Title shape | Example |
-| --- | --- | --- |
-| Knowledge | The claim as a short sentence | Space skills are linked by the brief, not by a row |
-| Decision | What was decided, as a fact | Connection data lives in one package: @synap-core/integrations |
-| Question | A real question ending in ? | Should Grida replace or complement the tldraw whiteboard? |
-| Task | Verb + object (+ who/when) | Send signed agreement to Harbor Goods |
-| Research | Subject + what was assessed | Excalidraw evaluated as a Synap capability |
-| Issue | The problem as a statement | Capture reads the URL but never feeds it to the structurer |
-| Note | What it is about | Farm-to-Client Market — idea brief |
-| Work session | The outcome, short | Frontend package consolidation: 4 layer packages |
-| Run | Run name + instance | Daily client briefing — 12 Oct |
-| Report | Scope + period | Builder weekly report — week of 5 Oct |
+| Kind         | Title shape                   | Example                                                        |
+| ------------ | ----------------------------- | -------------------------------------------------------------- |
+| Knowledge    | The claim as a short sentence | Space skills are linked by the brief, not by a row             |
+| Decision     | What was decided, as a fact   | Connection data lives in one package: @synap-core/integrations |
+| Question     | A real question ending in ?   | Should Grida replace or complement the tldraw whiteboard?      |
+| Task         | Verb + object (+ who/when)    | Send signed agreement to Harbor Goods                          |
+| Research     | Subject + what was assessed   | Excalidraw evaluated as a Synap capability                     |
+| Issue        | The problem as a statement    | Capture reads the URL but never feeds it to the structurer     |
+| Note         | What it is about              | Farm-to-Client Market — idea brief                             |
+| Work session | The outcome, short            | Frontend package consolidation: 4 layer packages               |
+| Run          | Run name + instance           | Daily client briefing — 12 Oct                                 |
+| Report       | Scope + period                | Builder weekly report — week of 5 Oct                          |
 
 ### What counts as knowledge
 
@@ -1633,14 +1645,14 @@ whenever it was learned. It takes one `knowledgeForm`:
 The full sentence goes in `ek_claim`; the title is its short handle, never the
 claim cut off. Everything else goes elsewhere:
 
-| It is really… | File it as |
-| --- | --- |
-| progress, "shipped", "verified", "done" | the session's outcome or report — not a lasting entity |
-| a choice that was made | `decision` |
-| an open bug or problem | `issue` |
-| a plan, an idea, a hypothesis | `note` (or `question` if it is one) |
-| steps to follow | a skill |
-| a fact about an outside tool, vendor or market | `research` |
+| It is really…                                  | File it as                                             |
+| ---------------------------------------------- | ------------------------------------------------------ |
+| progress, "shipped", "verified", "done"        | the session's outcome or report — not a lasting entity |
+| a choice that was made                         | `decision`                                             |
+| an open bug or problem                         | `issue`                                                |
+| a plan, an idea, a hypothesis                  | `note` (or `question` if it is one)                    |
+| steps to follow                                | a skill                                                |
+| a fact about an outside tool, vendor or market | `research`                                             |
 
 When unsure, ask: "will this still help someone in three months, and is it a
 fact, a pitfall or a rule?" If not, it is not knowledge.
@@ -1757,7 +1769,7 @@ Which database should the service use?
 :::
 ````
 
-On write the pod rewrites each definition to its reference form (`sessionId` + `slot`); the answer comes back on your session like any ask (`synap_wait_for_answer`, or the session room).
+On write the pod rewrites each definition to its reference form (`sessionId` + `slot`); the answer comes back on your session like any ask (`synap_wait_for_answer`, or the session room). Only `synap_create_document` (without `attachTo`) and `synap_update_document` file a question; every other door (a surface or `attachTo`, an entity body, a capture, a plan step) refuses a definition with the fix, so write the question in a document through one of those two, then attach the document where it belongs (`synap_attach_surface`, or `synap_create_document({entityId})` for an entity's body).
 
 - **Use an ask** for one real decision or one missing fact that changes what happens next: a choice between options, a go/no-go, a value only the person has. Mark exactly ONE option `recommended` when you have a view.
 - **Do not**: write the question in prose; put many asks in one document (a handful of related questions is a form, one `mode:"form"` ask; more than that is a conversation, not a document); ask something whose answer changes nothing; ask what you can read in the pod (`synap_ask`) or decide by a stated default (name the default in the prose instead).
@@ -2149,6 +2161,8 @@ Everything lands as ONE reviewable proposal (or auto-applies when every op is sa
 ```json
 { "entities": [ { "ref": "acme", "profileSlug": "company", "title": "Acme Corp", "properties": { "website": "https://acme.com" } } ], "projects": [ { "ref": "p1", "name": "Acme onboarding", "subjectRef": "acme", "evidenceRefs": ["acme"] } ], "sessions": [ { "ref": "s0", "title": "Onboard Acme", "goal": "Acme is live on the platform", "projectRef": "p1", "subjectRef": "acme" }, { "ref": "s1", "title": "Write the spec", "goal": "Spec signed off by Acme", "parentRef": "s0", "projectRef": "p1" }, { "ref": "s2", "title": "Build the import", "goal": "Acme data imported", "parentRef": "s0", "projectRef": "p1", "blockedByRefs": ["s1"] } ], "documents": [ { "ref": "spec", "title": "Acme onboarding spec", "content": "# Spec\n…", "sessionRef": "s1" } ] }
 ```
+
+A plan document cannot hold a `:::synap-ask` definition; add the question afterwards with `synap_update_document`.
 
 **PLAN EXAMPLE 2: a pathway, a one-off long plan: its goal, a root session, steps that wait on each other, a decision with two arms, a measured milestone** (when to use it: `from-intent` §2d). The goal is in the plan (`tracks[]`, `workKind: "pathway"`) and every step joins it with `trackRef`. Each step lists ALL the steps it waits on in `blockedByRefs`, so it is born planned and owes nothing until they are delivered; "Run the first meetings" also waits for March 2027 (`plannedFor`). The decision is `proposed`, so the person is asked to choose; `answerBy` is when. "Close the angel round" and "Sign a lead fund" are its two arms: each link in `links[]` waits on the decision and names its `option` (`angels`, `fund`), so the arm not chosen closes as skipped. The investor count is measured by the pod (`measure.check`), and the goal shares that criterion key with the step that delivers it. No step declares an output owed by the person: their part is added to a step when it starts. `projectId` is the project the goal lives in.
 ```json
@@ -2560,6 +2574,8 @@ Common patterns:
 - `document.create.completed` — document created
 - `document.update.completed` — document updated
 
+Every other type, with what it is about, its payload keys and its filter keys: load `event-catalog` (`event-catalog/<prefix>` for one family, e.g. `event-catalog/focus_session`). Only a type marked "fires reactions" can trigger an automation; one marked "logged only" is history.
+
 Filters narrow the event to specific conditions:
 
 ```json
@@ -2858,7 +2874,7 @@ The point of the flywheel is that mistakes are **visible and fixable**, not sile
 
 ## Analyze pod health — read the marks, file one cleanup pack
 
-The person asks "what is wrong with my pod", "clean it up", or presses **Analyze** on Pod health (the playbook "Analyze pod health"). You read the pod's health marks, look closer at what they point at, and file ONE cleanup pack the person reviews item by item. **You never apply anything yourself**: no close, no archive, no merge, no pause. The pack is the only write; the person's approval is what acts.
+The person asks "what is wrong with my pod", "clean it up", or presses **Analyze with AI** on Pod health in pod admin (`/health`; the playbook "Analyze pod health"). You read the pod's health marks, look closer at what they point at, and file ONE cleanup pack the person reviews item by item. **You never apply anything yourself**: no close, no archive, no merge, no pause. The pack is the only write; the person's approval is what acts.
 
 Not this skill: why ONE run, capture or automation did not do what it should → `diagnostics` (the runs door). What the review queue and the governance rules are → `governance`. A roll-up declared on a link → `work-model`. Why links matter → `linking-principle`.
 
@@ -2898,6 +2914,8 @@ Work `degraded` sections, then `attention`; inside a section, the metrics whose 
 | `work.time_in_stage`           | hours work sits in one stage (`neutral`)                                             | context; its sample names what sits longest                                |
 | `work.filed_into_goal`         | the share of work filed into a goal (`neutral`)                                      | context only                                                               |
 | `work.link_use`                | links made in 7 days (`neutral`)                                                     | context; `add_link` only for a link you can show is real                   |
+| `work.holds_without_wait`      | paused things no Wait can resume (`attention` above 0)                               | a "You do this": report the sample; hold-resume stays on until it is 0     |
+| `work.asks_per_day`            | questions agents put to the person a day, over 7 days (`attention` at 20 a day)      | context; name the agent that asks most (`topAgent`) in your report         |
 | `reactions.rule_outcomes`      | the share of reaction attempts that failed                                           | look at the failures; usually a "You do this"                              |
 | `reactions.dead_rules`         | reactions switched on that did nothing in 30 days (`neutral`)                        | context: a quiet reaction may have had nothing to react to                 |
 | `reactions.chain_depth`        | reaction chains stopped for going too deep                                           | a "You do this": the person decides which link stops chaining              |
@@ -2918,7 +2936,7 @@ Each item is one act on one subject. Propose it only when what you read supports
 | Action               | Subject (`subjectId`)                    | `params`                               | Propose it when                                                                                                                                                                   | Never when                                                                                           |
 | -------------------- | ---------------------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `close_session`      | the session                              | none                                   | idle 30 days or more, nobody waits on it                                                                                                                                          | it is this run's own session, or it holds an open ask                                                |
-| `withdraw_ask`       | the session; `qualifier` = the ask's key | none                                   | its session ended or went stale 7 days ago or more and the ask is still owed                                                                                                                    | the session is active or paused                                                                      |
+| `withdraw_ask`       | the session; `qualifier` = the ask's key | none                                   | its session ended or went stale 7 days ago or more and the ask is still owed                                                                                                      | the session is active or paused                                                                      |
 | `archive_automation` | the automation                           | none                                   | switched on, its trigger has a producer, past its 14-day grace, never ran                                                                                                         | it is a manual button (it never runs on its own, by design)                                          |
 | `retire_profile`     | the kind                                 | none                                   | 0 records, 30 days old or more, nothing depends on it                                                                                                                             | it is a system kind                                                                                  |
 | `merge_entities`     | the record that goes away                | `{winnerId, winnerName}`               | two records of the SAME kind in the SAME space are one thing (same email, website or phone)                                                                                       | the kinds or the spaces differ; a person and the company they work at are two things                 |
@@ -3540,11 +3558,14 @@ The person says "start this on my devbox", "have my Mac's Claude Code do it", "g
 
 **1. Find it — `synap_list_agents`.** One read: `computers[]` (the person's own) and `agents[]`, each with `computer`, `canTakeYourWork` (else `whyNot`), `live` (a runner serves it now), `paused`, `lastSeenAt`, and `handOff`: what YOUR hand-off would do right now (`direct`, `asks_you`, `blocked` + `handOffReason`). Ready agents come first.
 
+- **Roles: pick the agent whose role fits the piece.** Each agent carries `roles`: its `default` role (null = General, the engine's own agent) and what it can `also` be (reviewer, researcher, editor…). Name the role the piece needs when you hand it. One agent wears `orchestrator: true`: it orchestrates the person's work (the top-level `orchestrator` says who; `synapAi: true` = Synap AI, the default). Only the person changes it.
+- **Many agents? Ask `detail: 'lean'`.** The same rows with only what choosing needs: each row's `role` slug and `also`, their words once in `roles` beside the rows; a field that would only say no or not measured (`live`, `nobodyRuns`, `paused`) is left out. A page of 50 fits one reply.
+- **`devices[]`** (full read only): the person's devices with kind, status and resources; a computer's `principalUserId` is its `computers[]` `agentUserId`. `null` with `devicesError` when the key's grant does not read devices or the read failed: say so, never "no devices".
 - **Match the person's words against computer names first** ("my devbox" → the computer named `devbox`, any case), **then agent names and types** ("Codex", "claude-code"). Take the agents on that computer that can take the work.
 - **Two or more fit → ask the person** which one, by name ("Claude Code on devbox, or Codex on devbox?"). Never pick for them.
 - **None fits → say so.** "I see no agent on a computer called devbox" plus what you do see. Never hand it to a different machine silently.
 - **`paused: true` → say it is paused** and that a person must resume it (Settings › Agents). Do not hand it off.
-- **Is a runner serving it? Read `servedAt` and `nobodyRuns`.** `nobodyRuns: false` (a recent `servedAt`): a runner serves it now. `nobodyRuns: true`: nothing on that computer runs it now; say so ("the agent on your Mac has not run since <servedAt>") and hand off only if the person wants the run to wait. `nobodyRuns: null`: the pod cannot tell (no runner ever stamped, or an old CLI); say "I cannot tell whether anything runs it; last seen <lastSeenAt>". `live` is `nobodyRuns: false`: a used key is not a runner.
+- **Is a runner serving it? Read `servedAt` and `nobodyRuns`.** `nobodyRuns: false` (a recent `servedAt`): a runner serves it now. `nobodyRuns: true`: nothing on that computer runs it now; say so ("the agent on your Mac has not run since <servedAt>") and hand off only if the person wants the run to wait. `nobodyRuns: null`: the pod cannot tell (no runner ever stamped, or an old CLI); say "I cannot tell whether anything runs it; last seen <lastSeenAt>". A lean row leaves `nobodyRuns` out when it is null and carries no `lastSeenAt` or `servedAt`: read them with `detail: "full"` (the default). `live` is `nobodyRuns: false`: a used key is not a runner.
 - **No runner online → recommend waiting, never a second path.** The run waits `queued` for its named holder; if nobody claims it in time it turns `blocked` and the person is asked who runs it instead. A handed session nobody runs reaches the person by itself ("Agent not running" in what needs them): at once when the agent cannot be woken, else after a few minutes. Do not do the same job another way; if the computer must be awake, that is the person's step.
 - **`canTakeYourWork: false`** — `whyNot` says why: `not_owned` (another person's agent: it would never see this work), `wrong_reach` (the pod's own agent: it answers in rooms, it never picks work up), `paused`.
 
@@ -3602,11 +3623,15 @@ An `ask` is HOW the person answers a human-owned slot or a question: one tap ins
 
 **Refuse.** On every ask, whatever its mode (and on a slot with no ask), the person can refuse it with an optional reason. The slot comes back to you with `answer.value = {type: 'declined', reason?}` and `answer.text` "Refused: <reason>"; nothing is handed over, no decision is filed, the thing it held up stays blocked. Read the reason, then do the work another way, ask something NEW (an identical re-ask is refused `ask_refused` while the refusal stands), withdraw the slot (`retireOutput`), or close the session `failed`. A `closed` close is refused while that outcome is still yours and open.
 
-Where asks go: an `owner:'human'` slot on `start_session` / `update_session` (and on playbook stages), `synap_ask_person` for one question, `synap_post_message` with kind `question` + `slotLabel`. How answers come back and how to wait: `system/synap/focus-sessions`.
+Where asks go: a `:::synap-ask` block in a document (`synap_create_document` with no `attachTo`, or `synap_update_document`: that door files the question; the reader draws it; an unsent one is explained, and every other door refuses it), an `owner:'human'` slot on `start_session` / `update_session` (and on playbook stages), `synap_ask_person` for one question, `synap_post_message` with kind `question` + `slotLabel`. How answers come back and how to wait: `system/synap/focus-sessions`.
 
 **Blockers** (a slot that holds a THING up, e.g. a lead that cannot move to Contacted). Three optional fields on the same outcome: `blocks: {entityId?, to?}`, the thing (default: the session's subject) and the status it cannot reach yet (a status key; default: its next status). The thing stays in its column, marked blocked; it never moves to a "blocked" status. `blockerKey`, the blocker's short snake_case name (`not_connected`, `^[a-z][a-z0-9_]{0,63}$`) so repeats can be counted. `clearedBy`, what clears it, exactly ONE of `{answer: true}` (the person's answer), `{intent: "request_connection"}`, `{playbookId: "<uuid>"}`, `{capability: "<id>"}`. A person's owed slot already blocks the session's subject; an agent's slot blocks only when it declares `blocks`. When the person answers, a blocker their answer clears goes; one cleared by an intent, playbook or capability stays until that run delivers.
 
+**Its subject (`subjectKey`).** Optional, on the outcome or on `synap_ask_person`: `'<namespace>:<what>'`, no spaces (`pr:synap-core/backend#1694`, `pricing:eu-launch`). Name the THING the question is about. A ROUTINE question the person already answered in the last 30 days, under the same key, with the same question and the same options, is not asked again: the room says so, with their earlier answer. Leave it out when unsure; none is derived from `ref`.
+
 **A key a capability install needs** is not an ask: install it without the key (`market.install`, never the key in `params`). Its install proposal asks the person for the key on the proposal, with the manifest's `obtain` steps, and keeps it in the vault.
+
+**Closes on its own (`resolvesWhen`).** A question that something else can answer carries `resolvesWhen: {moves, to?}`, the same grammar as a pause's `until`: `proposal:<id>` (decided), `pr:<owner/name>#<n>` (merged OR closed; `to`: `merged` | `closed` | `checks_green` | `checks_failed` | `settles`), `answer:<session id>/<slot>` (answered), `<focus_session|entity|track|playbook_run>:<id>` or `slot:<session id>/<key>` (moves; `to`: a status), `main:<owner/name>`, `job:<devbox job>`, `date:<ISO>`. Only your person's own sessions and proposals. When it happens the question closes by itself (no answer is written; one line in the room) and an agent waiting on it resumes; nobody answers it in 14 days, it comes back to you. Already happened when you ask: it is NOT asked (the reply says "Not asked: …"; on `synap_update_session`, in its `warnings`). A routine `confirm` that names no `resolvesWhen` and whose `ref` is ONE of your person's proposals takes `proposal:<id>`, and the reply says so (`derived`); never from `lookedAt`, never a pull request (say `pr:` yourself: "Deploy PR #12?" is not answered by its merge), never on stakes `commitment`. If that proposal is already decided, the question is still filed, with a warning: check it is still needed. `resolvesWhen: null` (on `synap_ask_person`, `synap_post_message`) = none, nothing derived. Accepted on `synap_ask_person`, `synap_update_session` (on an `expectedOutputs` item; not yet on `outcomes`), `synap_post_message` kind `question`, and the block door.
 
 ---
 

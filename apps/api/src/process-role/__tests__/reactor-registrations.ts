@@ -10,13 +10,17 @@
  * `id` of the reactor object it registers and to the function that makes the
  * call (null for a call at module level).
  *
- * Read with TypeScript's parser, so a comment never counts. It does NOT see a
- * reactor registered through an alias of `registerReactor`, or one whose
- * argument is not a same-file `const` with a literal `id`: such a call is
- * returned in `unresolved`, and the tripwire refuses it rather than skipping.
+ * Read with TypeScript's parser, so a comment never counts. The argument
+ * resolves to a `const` with a literal `id` in the same file, or in the file
+ * it is imported from by a relative named import (ONE hop: the matcher's
+ * reactor lives in its own file and `side-effects.ts` registers it in its
+ * place). It does NOT see a reactor registered through an alias of
+ * `registerReactor`, a re-export, a package import, or any other argument:
+ * such a call is returned in `unresolved`, and the tripwire refuses it rather
+ * than skipping.
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
 
 // Anchored on `packages/`, never on the repo root: CI's test selection
@@ -121,6 +125,36 @@ function literalIdOf(sf: ts.SourceFile, name: string): string | null {
   return found;
 }
 
+/**
+ * `import { <exported> [as <name>] } from "./rel.js"` in this file → the
+ * exported name and the relative specifier; null for anything else.
+ */
+function relativeImportOf(
+  sf: ts.SourceFile,
+  name: string
+): { exported: string; specifier: string } | null {
+  for (const st of sf.statements) {
+    if (
+      !ts.isImportDeclaration(st) ||
+      !ts.isStringLiteral(st.moduleSpecifier) ||
+      !st.moduleSpecifier.text.startsWith(".") ||
+      st.importClause?.isTypeOnly
+    )
+      continue;
+    const bindings = st.importClause?.namedBindings;
+    if (!bindings || !ts.isNamedImports(bindings)) continue;
+    for (const el of bindings.elements) {
+      if (el.name.text === name && !el.isTypeOnly) {
+        return {
+          exported: (el.propertyName ?? el.name).text,
+          specifier: st.moduleSpecifier.text,
+        };
+      }
+    }
+  }
+  return null;
+}
+
 function enclosingFunctionName(n: ts.Node): string | null | undefined {
   for (let p = n.parent; p; p = p.parent) {
     if (ts.isFunctionDeclaration(p)) return p.name?.text;
@@ -139,9 +173,26 @@ function enclosingFunctionName(n: ts.Node): string | null | undefined {
 /** Scan `source` as if it were `file` (exported for the self-check). */
 export function scanSource(
   source: string,
-  file: string
+  file: string,
+  /** The source of a relatively imported module (`./x.js`), or null. */
+  readImported: (specifier: string) => string | null = () => null
 ): Pick<ReactorScan, "registrations" | "unresolved"> & { fanOut: boolean } {
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const idOf = (name: string): string | null => {
+    const local = literalIdOf(sf, name);
+    if (local !== null) return local;
+    const imp = relativeImportOf(sf, name);
+    if (!imp) return null;
+    const other = readImported(imp.specifier);
+    if (other === null) return null;
+    const osf = ts.createSourceFile(
+      imp.specifier,
+      other,
+      ts.ScriptTarget.Latest,
+      true
+    );
+    return literalIdOf(osf, imp.exported);
+  };
   const registrations: ReactorRegistration[] = [];
   const unresolved: ReactorScan["unresolved"] = [];
   let fanOut = false;
@@ -163,8 +214,7 @@ export function scanSource(
       if (name === "registerReactor") {
         const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
         const arg = n.arguments[0];
-        const id =
-          arg && ts.isIdentifier(arg) ? literalIdOf(sf, arg.text) : null;
+        const id = arg && ts.isIdentifier(arg) ? idOf(arg.text) : null;
         const by = enclosingFunctionName(n);
         if (id === null || by === undefined) {
           unresolved.push({ file, line, text: n.getText(sf).slice(0, 120) });
@@ -194,7 +244,14 @@ export function scanReactorRegistrations(): ReactorScan {
       if (!source.includes("registerReactor") && !source.includes("fanOut"))
         continue;
       const file = repoPath(abs);
-      const r = scanSource(source, file);
+      const r = scanSource(source, file, (specifier) => {
+        const target = resolve(dirname(abs), specifier.replace(/\.js$/, ".ts"));
+        try {
+          return readFileSync(target, "utf8");
+        } catch {
+          return null;
+        }
+      });
       scan.registrations.push(...r.registrations);
       scan.unresolved.push(...r.unresolved);
       if (r.fanOut) scan.fanOutHomes.push(file);

@@ -98,6 +98,11 @@ export const CalendarViewConfigSchema = BaseViewConfigSchema.extend({
   dateField: z.string().optional(),
   endDateField: z.string().optional(),
   colorField: z.string().optional(),
+  /**
+   * How it opens: a month, a week, a day, or the agenda (a list by day). The
+   * calendar renderer also reads the legacy `defaultView`, kept as written.
+   */
+  layout: z.enum(["month", "week", "day", "agenda"]).optional(),
 });
 
 /**
@@ -127,6 +132,30 @@ export const GraphViewConfigSchema = BaseViewConfigSchema.extend({
   showRelations: z.boolean().optional(),
   nodeColorField: z.string().optional(),
   edgeLabelField: z.string().optional(),
+});
+
+/**
+ * Map view config: where each record sits and how it reads. A record is placed
+ * by `latitudeField` + `longitudeField` (two number fields), else by
+ * `locationField` (one field holding a place: an address or a "lat, lng"
+ * text). `colorField` colours a marker by a field's value, `sizeField` sizes it
+ * by a number field, `showRoutes` draws the links between placed records, and
+ * `basemap` is what it is drawn on (`blank` when absent).
+ * Not the structured column overrides: a map has no columns. Like every
+ * schema here, an undeclared key is kept as written, not refused.
+ */
+export const MapViewConfigSchema = z.object({
+  latitudeField: z.string().optional(),
+  longitudeField: z.string().optional(),
+  locationField: z.string().optional(),
+  colorField: z.string().optional(),
+  sizeField: z.string().optional(),
+  showRoutes: z.boolean().optional(),
+  /**
+   * What the map is drawn on: a blank ground (the default), an outline of the
+   * land, or nothing. Map tiles wait for the tile relay (founder, 10 Dec 2026).
+   */
+  basemap: z.enum(["blank", "outline", "none"]).optional(),
 });
 
 /**
@@ -284,6 +313,7 @@ export const VIEW_CONFIG_SCHEMAS: Record<string, z.ZodSchema> = {
   bento: BentoViewConfigSchema,
   whiteboard: WhiteboardViewConfigSchema,
   mindmap: MindmapViewConfigSchema,
+  map: MapViewConfigSchema,
 };
 
 /**

@@ -48,7 +48,7 @@ import {
 import { computeMessageHash } from "@synap/database";
 import type { AIStep } from "@synap-core/types";
 
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { searchService } from "@synap/search";
 
 import { resolveContextItemNames } from "./helpers.js";
@@ -424,30 +424,38 @@ export const messagingProcedures = {
         });
       }
 
-      // Soft-delete all messages at or after the anchor timestamp
-      const deleted = await db
-        .update(messages)
-        .set({ deletedAt: new Date() })
-        .where(
-          and(
-            eq(messages.channelId, input.channelId),
-            gte(messages.timestamp, anchor.timestamp),
-            isNull(messages.deletedAt)
+      // Soft-delete all messages at or after the anchor timestamp. Typesense
+      // has no delete-by-filter, so ONE delete fact per soft-deleted message
+      // drops each out of the content index: owed with the soft-delete, in
+      // its transaction (durable events W-b), delivered after commit.
+      const owed = await db.transaction(async (tx) => {
+        const deleted = await tx
+          .update(messages)
+          .set({ deletedAt: new Date() })
+          .where(
+            and(
+              eq(messages.channelId, input.channelId),
+              gte(messages.timestamp, anchor.timestamp),
+              isNull(messages.deletedAt)
+            )
           )
-        )
-        .returning({ id: messages.id });
-
-      // Typesense has no delete-by-filter — emit ONE delete side-effect per
-      // soft-deleted message id so each drops out of the content index.
-      for (const row of deleted) {
-        emitSideEffects({
-          subjectType: "channel_message",
-          action: "delete",
-          subjectId: row.id,
-          userId: ctx.userId,
-          data: { channelId: input.channelId },
-        });
-      }
+          .returning({ id: messages.id });
+        const facts = [];
+        for (const row of deleted) {
+          facts.push(
+            await oweEvent(tx, {
+              subjectType: "channel_message",
+              action: "delete",
+              subjectId: row.id,
+              userId: ctx.userId,
+              data: { channelId: input.channelId },
+              delivery: "full",
+            })
+          );
+        }
+        return facts;
+      });
+      await dispatchOwed(owed);
 
       return { ok: true };
     }),
@@ -581,24 +589,29 @@ export const messagingProcedures = {
         });
       }
 
-      const [updated] = await db
-        .update(messages)
-        .set({
-          content: input.content,
-          hash: computeMessageHash(input.messageId, input.content),
-          editedAt: new Date(),
-        })
-        .where(eq(messages.id, input.messageId))
-        .returning();
-
-      // Re-index the edited content in Typesense (message-content search).
-      emitSideEffects({
-        subjectType: "channel_message",
-        action: "update",
-        subjectId: input.messageId,
-        userId: ctx.userId,
-        data: { channelId: msg.channelId },
+      // The edit and its fact (re-index the content in Typesense) commit
+      // together (durable events W-b); delivered after commit.
+      const { updated, owed } = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(messages)
+          .set({
+            content: input.content,
+            hash: computeMessageHash(input.messageId, input.content),
+            editedAt: new Date(),
+          })
+          .where(eq(messages.id, input.messageId))
+          .returning();
+        const fact = await oweEvent(tx, {
+          subjectType: "channel_message",
+          action: "update",
+          subjectId: input.messageId,
+          userId: ctx.userId,
+          data: { channelId: msg.channelId },
+          delivery: "full",
+        });
+        return { updated: row, owed: fact };
       });
+      await dispatchOwed(owed);
 
       return { message: updated };
     }),
@@ -626,21 +639,30 @@ export const messagingProcedures = {
         });
       }
 
-      await db
-        .update(messages)
-        .set({ deletedAt: new Date() })
-        .where(
-          and(eq(messages.id, input.messageId), isNull(messages.deletedAt))
-        );
-
-      // Remove from the Typesense message-content index.
-      emitSideEffects({
-        subjectType: "channel_message",
-        action: "delete",
-        subjectId: input.messageId,
-        userId: ctx.userId,
-        data: { channelId: msg.channelId },
+      // Remove from the Typesense message-content index: the fact is owed
+      // with the soft-delete, only when it deleted something (a repeat
+      // delete is a no-op, not a second fact). Delivered after commit.
+      const owed = await db.transaction(async (tx) => {
+        const deleted = await tx
+          .update(messages)
+          .set({ deletedAt: new Date() })
+          .where(
+            and(eq(messages.id, input.messageId), isNull(messages.deletedAt))
+          )
+          .returning({ id: messages.id });
+        if (deleted.length === 0) return [];
+        return [
+          await oweEvent(tx, {
+            subjectType: "channel_message",
+            action: "delete",
+            subjectId: input.messageId,
+            userId: ctx.userId,
+            data: { channelId: msg.channelId },
+            delivery: "full",
+          }),
+        ];
       });
+      await dispatchOwed(owed);
 
       return { success: true as const };
     }),

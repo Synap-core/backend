@@ -3,15 +3,17 @@
 /**
  * The Pages section's read, ONE hook for the sidebar's tree and the gallery:
  * `documents.adminListPages` (pod admin, every space), with the filters from
- * the address: the search (the frame's box), `?space=` (the page's space, or
- * pod-wide) and `?attached=` (carried by an object or not).
+ * the address: the search (the frame's box), where the pages live (the scope
+ * Display was opened in and the Space chip, `useDisplayWhere`) and
+ * `?attached=` (carried by an object or not).
  */
 import { keepPreviousData } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import { trpc } from "../../../../../lib/trpc";
-import { POD_WIDE_SPACE } from "../../_lib/console/console-filters";
+import { whereInput } from "../../_lib/console/display-where";
 import { useConsoleQuery } from "../../_lib/console/use-console-query";
+import { useDisplayWhere } from "../../_lib/console/use-display-where";
 import { useDisplaySearch } from "../../_lib/display-shell";
 import {
   pagesFilterInput,
@@ -32,17 +34,16 @@ export function usePages({
   enabled = true,
 }: { offset?: number; enabled?: boolean } = {}) {
   const search = useDisplaySearch();
-  const { space, param } = useConsoleQuery();
+  const { param } = useConsoleQuery();
+  const { where, scoped } = useDisplayWhere();
   const attached = attachedOf(param(ATTACHED_PARAM));
-  const workspaceId =
-    space === null ? undefined : space === POD_WIDE_SPACE ? null : space;
   const page = trpc.documents.adminListPages.useQuery(
     {
       limit: PAGES_LIMIT,
       offset,
       ...(search ? { search } : {}),
       ...pagesFilterInput({ type: null, attached }),
-      ...(workspaceId !== undefined ? { workspaceId } : {}),
+      ...whereInput(where),
     },
     { placeholderData: keepPreviousData, staleTime: 15_000, enabled }
   );
@@ -54,6 +55,7 @@ export function usePages({
     rows: (page.data?.items ?? []) as AdminPageRow[],
     total: page.data?.total ?? null,
     attached,
-    filtered: !!search || space !== null || attached !== null,
+    // The Space chip narrows only when it moves the place off the scope's.
+    filtered: !!search || where.kind !== scoped.kind || attached !== null,
   };
 }

@@ -112,7 +112,11 @@ vi.mock("@synap/database", async (importOriginal) => {
           pending.push(() => {
             store.linkDeleted = true;
           });
-          return Promise.resolve();
+          // THE link door reads the removed rows back (`.returning()`); none
+          // here, so it owes no fact (its own suite: links-service).
+          return Object.assign(Promise.resolve(), {
+            returning: () => Promise.resolve([]),
+          });
         },
       }),
       __commit: () => pending.forEach((apply) => apply()),
@@ -183,6 +187,14 @@ vi.mock("../../playbooks/playbook-activators.js", () => ({
 
 vi.mock("@synap/events", () => ({
   emitSideEffects: vi.fn(async () => undefined),
+  // The revert OWES its event in its transaction (durable-events E2, FULL).
+  oweEvent: vi.fn(async () => ({
+    id: "owed-1",
+    at: new Date(0),
+    type: "focus_session.conversion_reverted.completed",
+    duplicate: false,
+  })),
+  dispatchOwed: vi.fn(async () => 1),
 }));
 
 vi.mock("../../../lib/event-helpers.js", () => ({

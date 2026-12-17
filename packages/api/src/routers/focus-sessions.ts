@@ -24,6 +24,7 @@ import {
   vaultGrants,
   workUnitActorOf,
   writeSessionPatch,
+  type RosterReplaced,
 } from "@synap/database";
 import type { FocusSession } from "@synap/database/schema";
 import { withParentSessionId } from "../services/focus-sessions/parent-lineage.js";
@@ -92,10 +93,9 @@ import type { FollowOutcome } from "../services/focus-sessions/follow-playbook.j
 import type { StageSubjectStatusOutcome } from "../services/focus-sessions/stage-subject-status.js";
 import { delegateExpectedOutput } from "../services/focus-sessions/delegate-output.js";
 import { IMPORT_RUN_ITEM_STATUSES } from "../services/focus-sessions/import-run-model.js";
-import {
-  blockExpectedOutput,
-  type BlockExpectedOutputResult,
-} from "../services/focus-sessions/block-output.js";
+import { type BlockExpectedOutputResult } from "../services/focus-sessions/block-output.js";
+import { fileAsk } from "../services/focus-sessions/file-ask.js";
+import { fileAskList } from "../services/focus-sessions/file-ask-list.js";
 import { BLOCKED_REASONS } from "@synap/playbooks";
 import {
   answerDoorInputIssue,
@@ -181,7 +181,7 @@ import {
   type SessionWorkedBy,
 } from "../services/focus-sessions/session-worked-by.js";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { ScopeFilterShape, resolveScope } from "../utils/scope-filter.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import {
@@ -233,6 +233,11 @@ import {
   lifecycleConflictOf,
 } from "../services/lifecycle/conflict.js";
 import { sessionMoveRefusal } from "../services/focus-sessions/update-session.js";
+import {
+  REMOVE_AS,
+  removalCause,
+  tellRoomOfRosterReplace,
+} from "../services/focus-sessions/child-run-acts.js";
 
 // ── Shared input fragment ──────────────────────────────────────────────────
 
@@ -270,8 +275,11 @@ function slotOwnershipResult(
       });
     case "ref_unreachable":
     case "ask_refused":
+    case "not_asked":
       // Block only. The `default` below returns SUCCESS, so a refusal with no
-      // case here would report `ok: true` while the pointer was dropped.
+      // case here would report `ok: true` while the pointer was dropped. A
+      // question NOT ASKED (its fact already happened) handed nothing over:
+      // said, like a refusal, with its line.
       throw new TRPCError({ code: "BAD_REQUEST", message: result.reason });
     case "not_owed_by_you":
       // Attestation only. A slot an AGENT still owes is not the human's to
@@ -1803,6 +1811,53 @@ export const focusSessionsRouter = router({
     }),
 
   /**
+   * THE REVIEW BUNDLE of ONE output (`review-bundle.ts`): what changed, its
+   * checks, how the run went and the decision left to the person, in one
+   * read: the "Review a result" page. A composition of the readers `get`
+   * uses, under the same read floor. A session the viewer cannot read, or an
+   * output key it does not declare as an outcome (an input slot is not one),
+   * is NOT_FOUND; a section that failed is
+   * `unavailable` inside the bundle, never an error of the whole read.
+   */
+  reviewBundle: protectedProcedure
+    .input(
+      z.object({
+        sessionId: z.string().uuid(),
+        outputKey: z.string().min(1).max(200),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const roster = rosterReadFor(ctx);
+      const userId = requireUserId(ctx.userId);
+      const row = await db.query.focusSessions.findFirst({
+        where: and(
+          eq(focusSessions.id, input.sessionId),
+          sessionReadableWhere({ userId, roster })
+        ),
+      });
+      if (!row) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `Focus session ${input.sessionId} not found`,
+        });
+      }
+      const { readSessionReviewBundle } =
+        await import("../services/focus-sessions/review-bundle.js");
+      const bundle = await readSessionReviewBundle(row, input.outputKey, {
+        database: db,
+        userId,
+        roster,
+      });
+      if (!bundle) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `This session declares no output with key "${input.outputKey}"`,
+        });
+      }
+      return bundle;
+    }),
+
+  /**
    * Get a single focus session by ID.
    * Scoped to the authenticated user — cannot read another user's session.
    *
@@ -2196,6 +2251,13 @@ export const focusSessionsRouter = router({
         expectedOutputs: z.array(expectedOutputItemSchema).default([]),
         channelId: z.string().uuid().optional(),
         agentIds: z.array(z.string()).default([]),
+        /**
+         * With `agentIds`: the ROLE the agents it is handed to wear for its
+         * work (a personality slug the person can wear, `hand-role.ts`).
+         * Checked by `createFocusSession` (`UNKNOWN_ROLE`; refused with no
+         * agent handed), never dropped.
+         */
+        role: z.string().min(1).max(200).optional(),
         // Optional project association. The active work context stays
         // independent from this persisted association.
         projectId: z.string().uuid().nullish(),
@@ -2253,6 +2315,7 @@ export const focusSessionsRouter = router({
         expectedOutputs: input.expectedOutputs,
         channelId: input.channelId ?? null,
         agentIds: input.agentIds,
+        ...(input.role !== undefined ? { role: input.role } : {}),
         parentSessionId: input.parentSessionId ?? null,
         forOutput: input.forOutput ?? null,
         blockedBySessionIds: input.blockedBySessionIds ?? [],
@@ -2314,9 +2377,16 @@ export const focusSessionsRouter = router({
    * nothing is written.
    *
    * `removeAgentId` HANDS OVER: the agent it replaces (the one nobody runs)
-   * comes off the roster in the same act, through the ONE detach door
-   * (`detachSessionAgent`, as MCP `removeAgentId` and Hub PATCH do; a person
-   * applies directly there too), after the append.
+   * comes off the roster in the same act and the same transaction as the
+   * append (`reassignSessionAgent`, the door MCP and Hub PATCH use for a
+   * person's reassign).
+   *
+   * A person's act, signed in (`assertSignedInPerson`): a key, an agent's
+   * included, is refused here; an agent's hand-off asks its own door.
+   *
+   * `role` names the role the agent wears for this work (a personality slug
+   * the person can wear, `resolveHandRole`); one nobody can wear is refused
+   * (`UNKNOWN_ROLE` as `data.reasonCode`) before anything is written.
    */
   attachAgent: protectedProcedure
     .input(
@@ -2324,9 +2394,16 @@ export const focusSessionsRouter = router({
         id: z.string().uuid(),
         agentId: z.string().min(1),
         removeAgentId: z.string().min(1).optional(),
+        role: z.string().max(200).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
+      // A person's act, signed in, as its Undo (`detachAgent`): an agent
+      // hands work on through synap_update_session addAgentId, which asks.
+      assertSignedInPerson(
+        ctx,
+        "Handing a session to an agent here is a person's act, signed in. An agent asks through synap_update_session addAgentId."
+      );
       const userId = requireUserId(ctx.userId);
       const [owned] = await db
         .select({ id: focusSessions.id })
@@ -2358,39 +2435,54 @@ export const focusSessionsRouter = router({
           cause: { reasonCode: refused.reason },
         });
       }
-      const { attachSessionAgent, detachSessionAgent } =
+      const { assertHandRole } =
+        await import("../services/focus-sessions/hand-role.js");
+      const role = await assertHandRole(userId, input.role);
+      const { attachSessionAgent, reassignSessionAgent } =
         await import("../services/focus-sessions/attach-session-agent.js");
-      const result = await attachSessionAgent({
-        sessionId: input.id,
-        agentId: input.agentId,
-        userId,
-      });
-      if (result.status === "not_found") {
-        throw new TRPCError({
+      const notFound = () =>
+        new TRPCError({
           code: "NOT_FOUND",
           message: `Focus session ${input.id} not found`,
         });
-      }
       const removing = input.removeAgentId?.trim();
       if (!removing || removing === input.agentId.trim()) {
+        const result = await attachSessionAgent({
+          sessionId: input.id,
+          agentId: input.agentId,
+          userId,
+          role: role?.slug ?? null,
+        });
+        if (result.status === "not_found") throw notFound();
         return {
           agentIds: result.agentIds,
           added: result.added,
           removed: false,
         };
       }
-      const detached = await detachSessionAgent({
+      // A REASSIGN (plan 50e1ee8e W2): the new agent on and the old one off
+      // in ONE transaction (`reassignSessionAgent`), the old run fenced as
+      // such, the person named, and the room hears "Handed to <agent>".
+      const { attached, detached } = await reassignSessionAgent({
         sessionId: input.id,
-        agentId: removing,
+        agentId: input.agentId,
+        removeAgentId: removing,
         userId,
+        role: role?.slug ?? null,
+        actor: { userId },
       });
+      if (attached.status === "not_found") throw notFound();
       return detached.status === "detached"
         ? {
             agentIds: detached.agentIds,
-            added: result.added,
+            added: attached.added,
             removed: detached.removed,
           }
-        : { agentIds: result.agentIds, added: result.added, removed: false };
+        : {
+            agentIds: attached.agentIds,
+            added: attached.added,
+            removed: false,
+          };
     }),
 
   /**
@@ -2402,7 +2494,19 @@ export const focusSessionsRouter = router({
    * own door (`focus_session/remove_agent`, `gateAgentRemoval`).
    */
   detachAgent: protectedProcedure
-    .input(z.object({ id: z.string().uuid(), agentId: z.string().min(1) }))
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        agentId: z.string().min(1),
+        /**
+         * What the removal IS (plan 50e1ee8e W2, child acts): `stop` (the
+         * agent's run ends now) or `take_over` (the person takes the session
+         * over). Its run is fenced with that cause, the person named, and the
+         * room says it. Absent: a plain removal.
+         */
+        removeAs: z.enum(REMOVE_AS).optional(),
+      })
+    )
     .mutation(async ({ ctx, input }) => {
       assertSignedInPerson(
         ctx,
@@ -2415,6 +2519,10 @@ export const focusSessionsRouter = router({
         sessionId: input.id,
         agentId: input.agentId,
         userId,
+        fence: {
+          cause: removalCause({ removeAs: input.removeAs }),
+          actor: { userId },
+        },
       });
       if (detached.status === "not_found")
         throw new TRPCError({
@@ -2697,11 +2805,15 @@ export const focusSessionsRouter = router({
       // `satisfiedByProposalId` lineage) the client did not echo. ONE merge,
       // shared with the MCP + Hub REST doors (`mergeExpectedOutputs`), so the
       // three cannot disagree about what a patch destroys.
-      if (patch.expectedOutputs !== undefined)
-        set.expectedOutputs = mergeExpectedOutputs(
-          (existing.expectedOutputs as typeof patch.expectedOutputs) ?? [],
-          patch.expectedOutputs
+      if (patch.expectedOutputs !== undefined) {
+        const stored =
+          (existing.expectedOutputs as typeof patch.expectedOutputs) ?? [];
+        set.expectedOutputs = fileAskList(
+          stored,
+          mergeExpectedOutputs(stored, patch.expectedOutputs),
+          { door: "person_update" }
         );
+      }
       if (patch.currentStage !== undefined)
         set.currentStage = patch.currentStage;
       // `undefined` leaves the anchor; `null` is the CLEAR. Assigned rather
@@ -2790,11 +2902,15 @@ export const focusSessionsRouter = router({
             extra.subjectEntityId = patch.subjectEntityId;
           if (patch.projectId !== undefined) extra.projectId = patch.projectId;
           if (trackFiling) Object.assign(extra, trackFiling.set);
-          if (patch.expectedOutputs !== undefined)
-            extra.expectedOutputs = mergeExpectedOutputs(
-              (existing.expectedOutputs as typeof patch.expectedOutputs) ?? [],
-              patch.expectedOutputs
+          if (patch.expectedOutputs !== undefined) {
+            const stored =
+              (existing.expectedOutputs as typeof patch.expectedOutputs) ?? [];
+            extra.expectedOutputs = fileAskList(
+              stored,
+              mergeExpectedOutputs(stored, patch.expectedOutputs),
+              { door: "person_update_governed" }
             );
+          }
           if (Object.keys(extra).length > 1) {
             const [merged] = await db
               .update(focusSessions)
@@ -2816,6 +2932,9 @@ export const focusSessionsRouter = router({
         }
       }
 
+      // A wholesale roster replace that took an agent off: said in the room
+      // after the write, as every door that takes an agent off says it.
+      const rosterChange: { replaced?: RosterReplaced } = {};
       const [updated] = await writeSessionPatch(db, {
         sessionId: input.id,
         set,
@@ -2823,6 +2942,9 @@ export const focusSessionsRouter = router({
         hold: patch.hold,
         occurredAt: patch.occurredAt ? new Date(patch.occurredAt) : null,
         expectedStatus: expectedStatus ?? null,
+        onRosterReplaced: (change) => {
+          rosterChange.replaced = change;
+        },
       }).catch((err: unknown) => {
         // Moved between the read above and the write: the same CONFLICT.
         const stale = lifecycleConflictOf(err);
@@ -2834,6 +2956,9 @@ export const focusSessionsRouter = router({
         }
         throw err;
       });
+      if (rosterChange.replaced) {
+        await tellRoomOfRosterReplace(input.id, rosterChange.replaced);
+      }
 
       // GRADES DECLARED UP FRONT (W5): a written criteria change keeps the
       // grade slots in step, as every criteria door does. Never throws.
@@ -3152,9 +3277,14 @@ export const focusSessionsRouter = router({
         input.capabilityKind === "capability"
           ? await getCapabilityMemberParts([input.capabilityId])
           : [{ kind: input.capabilityKind, id: input.capabilityId }];
-      if (grantParts.length > 0) {
-        const workspaceId = session.workspaceId;
-        await db.transaction(async (tx) => {
+      // The grant's rows and its event (durable-events E2, FULL) commit
+      // together: the fact is OWED in the grant's transaction and delivered
+      // after commit (its history row, then every reactor). An empty
+      // container writes no grant row: its transaction owes the fact alone,
+      // after the `grants` edge above (the link door has no executor yet).
+      const workspaceId = session.workspaceId;
+      const granted = await db.transaction(async (tx) => {
+        if (grantParts.length > 0) {
           await tx.insert(vaultGrants).values(
             grantParts.map((p) => ({
               grantableType: p.kind,
@@ -3171,20 +3301,22 @@ export const focusSessionsRouter = router({
             sessionId: session.id,
             partIds: grantParts.map((p) => p.id),
           });
+        }
+        return oweEvent(tx, {
+          subjectType: "focus_session",
+          action: "grant_capability",
+          subjectId: session.id,
+          userId: ctx.userId,
+          workspaceId,
+          sessionId: session.id,
+          data: {
+            capabilityKind: input.capabilityKind,
+            capabilityId: input.capabilityId,
+          },
+          delivery: "full",
         });
-      }
-
-      emitSideEffects({
-        subjectType: "focus_session",
-        action: "grant_capability",
-        subjectId: session.id,
-        userId: ctx.userId,
-        workspaceId: session.workspaceId,
-        data: {
-          capabilityKind: input.capabilityKind,
-          capabilityId: input.capabilityId,
-        },
       });
+      await dispatchOwed(granted);
 
       return { granted: true, status: "granted" as const };
     }),
@@ -3459,10 +3591,16 @@ export const focusSessionsRouter = router({
          * definition). `null` clears a stored ask; omitted leaves it alone.
          */
         ask: expectedOutputWireSchema.shape.ask,
+        /**
+         * What answers the question without the person (A7) — the slot
+         * wire's own field, checked by the ONE rule (`vetAskResolvesWhen`).
+         * Already happened: nothing is handed over, and the call says so.
+         */
+        resolvesWhen: expectedOutputWireSchema.shape.resolvesWhen.nullable(),
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const result = await blockExpectedOutput({
+      const result = await fileAsk({
         sessionId: input.sessionId,
         userId: ctx.userId,
         // Set only when an agent drives this caller; the person's own block
@@ -3474,6 +3612,9 @@ export const focusSessionsRouter = router({
         unblocks: input.unblocks,
         ref: input.ref,
         ask: input.ask,
+        ...(input.resolvesWhen !== undefined
+          ? { resolvesWhen: input.resolvesWhen }
+          : {}),
       });
       return slotOwnershipResult(result, input);
     }),

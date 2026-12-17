@@ -104,6 +104,7 @@ export function SectionCard({
       </section>
     );
   }
+  const header = !!(title || hint || actions);
   return (
     <Card
       radius="lg"
@@ -115,20 +116,28 @@ export function SectionCard({
         className ?? "",
       ].join(" ")}
     >
-      {/* The title keeps at least 10rem: on a narrow card the actions wrap
-          under it instead of squeezing it to an ellipsis. */}
-      <CardHeader className="flex flex-wrap items-baseline justify-between gap-3 px-5 pt-4 pb-2">
-        <div className="flex min-w-0 flex-1 basis-40 flex-col gap-0.5">
-          <SectionHeading title={title} count={count} truncate />
-          {hint && (
-            <p className="text-[11.5px] text-foreground/65 truncate">{hint}</p>
+      {/* An empty title with no hint and no actions: the page already names
+          the list (Exceptions), so the card draws no header of its own. The
+          title keeps at least 10rem: on a narrow card the actions wrap under
+          it instead of squeezing it to an ellipsis. */}
+      {header ? (
+        <CardHeader className="flex flex-wrap items-baseline justify-between gap-3 px-5 pt-4 pb-2">
+          <div className="flex min-w-0 flex-1 basis-40 flex-col gap-0.5">
+            <SectionHeading title={title} count={count} truncate />
+            {hint && (
+              <p className="text-[11.5px] text-foreground/65 truncate">
+                {hint}
+              </p>
+            )}
+          </div>
+          {actions && (
+            <div className="flex max-w-full items-center gap-1">{actions}</div>
           )}
-        </div>
-        {actions && (
-          <div className="flex max-w-full items-center gap-1">{actions}</div>
-        )}
-      </CardHeader>
-      <CardBody className="px-5 pb-5 pt-0">{children}</CardBody>
+        </CardHeader>
+      ) : null}
+      <CardBody className={`px-5 pb-5 ${header ? "pt-0" : "pt-4"}`}>
+        {children}
+      </CardBody>
     </Card>
   );
 }

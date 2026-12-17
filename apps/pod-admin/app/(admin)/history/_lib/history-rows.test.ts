@@ -47,6 +47,32 @@ describe("historyRow", () => {
     );
   });
 
+  // Review 0d30741a: five rows in a row read only "Updated Job" / "Entity".
+  it("an entity update is said by its kind and its name, never 'Entity'", () => {
+    const id = "dbc75f15-c54a-41b5-9777-7df2dd45ee0b";
+    const row = historyRow(
+      proposal({
+        proposalType: "update",
+        targetType: "entity",
+        targetId: id,
+        targetName: null,
+        targetProfileSlug: "decision",
+        objectRefs: { entityId: { id, kind: "entity", name: "Ship Monday" } },
+        data: { data: { entityId: id, properties: { session: "x" } } },
+      })
+    );
+    expect(row.kindLabel).toBe("Decision");
+    expect(row.title).toBe(
+      buildObjectActionTitle({
+        action: "update",
+        objectKind: "decision",
+        objectName: "Ship Monday",
+        mood: "past",
+      })
+    );
+    expect(row.title).toContain("Ship Monday");
+  });
+
   it("a push to main says what was approved, never 'Approved deploy Session'", () => {
     const row = historyRow(
       proposal({

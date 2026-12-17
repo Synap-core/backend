@@ -2,22 +2,28 @@
 
 /**
  * A catalog package's page: who it is, then a guided install, one step at a
- * time (design b6e873ea, founder-validated 10 Dec 2026, slice S1).
+ * time (design b6e873ea, founder-validated 10 Dec 2026; S2 after the
+ * founder's dogfood of 13 Dec 2026: fewer steps, the truth about the
+ * connection).
  *
  * This screen renders ONE package being added to this pod, so the person can
- * add it knowing what it gives and what it changes. Column + rail
- * (page grammar §2): the main column shows the current step, the rail every
- * step the package needs (`installSteps`), each done step folded into its
- * answer. Steps: What you get → Where it applies (folded to its answer when
- * the package declares one) → [One thing to set up first, only when the pod
- * refused for a setup need] → Review and add → Ready. One filled button per
- * step.
+ * add it knowing what it gives, what it changes and whether it will work.
+ * Column + rail (page grammar §2): the main column shows the current step,
+ * the rail every step the package needs (`installSteps`), each done step
+ * folded into its answer. Typically two steps: Add (what it gives, the ONE
+ * review list, the connect inline when the tool signs in to a service:
+ * connect first, install last; then Install) → Ready. Inserted only when
+ * needed: Where it applies (first, when the package needs a space picked)
+ * and One thing to set up first (when the preview names one or the pod
+ * refused for one). One filled button per step.
  *
- * Review is the ONE list of what the install will do (`reviewLines`), read
- * off `marketplace.preflight`, which writes nothing; the page checks the pod
- * as it opens, so the first step already says what the package adds. On the
- * result, read what the pod reported (`describeInstall`), never the absence
- * of an error. A failed read, an empty one and a load are three states.
+ * The review list is the ONE list of what the install will do
+ * (`reviewLines`), read off `marketplace.preflight`, which writes nothing.
+ * On the result, read what the pod reported (`describeInstall`), never the
+ * absence of an error; for a tool, Ready says the truth about its connection
+ * (`installTruthOf`, from the install result's `connection` and the live
+ * connect): it never reads as working unless the account is connected or the
+ * tool needs none. A failed read, an empty one and a load are three states.
  *
  * There is no install count and no "Verified" badge: the first is bumped by
  * an unauthenticated endpoint and the second certifies a DNS record, so
@@ -36,6 +42,11 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { resolveServiceName } from "@synap-core/types/service-marks";
+import { resolveToolLabel } from "@synap-core/types/vocabulary";
+import {
+  capabilityPresentationOf,
+  type CapabilityFirstRun,
+} from "@synap-core/types/capability-manifest";
 import { trpc } from "../../../../lib/trpc";
 import { navHref } from "../../../../lib/console-nav";
 import { readableError } from "../../../../lib/format";
@@ -47,6 +58,7 @@ import {
   type PackageDefinition,
 } from "../../../../lib/marketplace";
 import { SectionCard } from "../../components/section-card";
+import { useConsoleRole } from "../../components/side-nav-role";
 import { PageFallback, PageShell } from "../../components/page-header";
 import { ResourceRowError } from "../../components/resource-row";
 import { ErrorNote, errorDetail } from "../../../_lib/copy-button";
@@ -54,6 +66,7 @@ import { ObjectPage } from "../../../_lib/object/object-page";
 import {
   ProviderConnectSection,
   useProviderConnect,
+  type ProviderConnect,
 } from "../../../_lib/connect/provider-connect";
 import {
   CAPABILITY_READ_OPTIONS,
@@ -63,24 +76,39 @@ import {
 import {
   catalogDetailHref,
   catalogKindLabel,
+  countNoun,
   describeInstall,
   installBlockedHint,
+  type InstallConnection,
   type InstallSummary,
 } from "../_lib/catalog-model";
 import { en, fr } from "../_lib/install-copy";
 import {
+  addActionOf,
+  cardStateOf,
+  connectPlanOf,
+  firstRunArgs,
   firstSessionOf,
+  firstStep,
+  installedCardOf,
   installSteps,
+  installTruthOf,
   nextStep,
-  readyNextOf,
   reviewHeadline,
   reviewLines,
+  setupNeedFromPreview,
   setupNeedOf,
+  tryAnswerOf,
+  wayLines,
+  wayName,
+  whereLine,
   type InstallT,
+  type InstallTruth,
   type InstalledCard,
   type ReviewLine,
   type SetupNeed,
   type StepKey,
+  type TryAnswer,
 } from "../_lib/install-flow-model";
 import {
   confirmItems,
@@ -232,8 +260,16 @@ function packageHeader(pkg: CatalogDetail) {
   };
 }
 
-/** A template's declared promise (`meta.start.promise`), else its description. */
+/**
+ * The package's one-line promise: a capability's (`promise`, S2), a
+ * template's (`meta.start.promise`), else its description.
+ */
 function promiseOf(pkg: CatalogDetail): string | null {
+  const own =
+    pkg.objectKind === "capability"
+      ? capabilityPresentationOf(pkg.definition).promise
+      : null;
+  if (own) return own;
   const start = (
     pkg.definition as { meta?: { start?: { promise?: unknown } } } | null
   )?.meta?.start;
@@ -278,7 +314,8 @@ function toolKeyOf(outcome: InstallOutcome): string | null {
 /**
  * The guided install. The pod's preview is read as the page opens (it writes
  * nothing) and again whenever the space changes, so every step describes the
- * install as it would run now.
+ * install as it would run now. The account's connect is held here, once, so
+ * a sign-in started on Add is still the one Ready reads.
  */
 function GuidedInstall({
   target,
@@ -291,7 +328,7 @@ function GuidedInstall({
   const locale = useConsoleLocale();
   const utils = trpc.useUtils();
   const [reinstall, setReinstall] = useState(false);
-  const [at, setAt] = useState<StepKey>("what");
+  const [at, setAt] = useState<StepKey | null>(null);
   const [space, setSpace] = useState<{ id: string; name: string } | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [accepted, setAccepted] = useState<
@@ -308,6 +345,7 @@ function GuidedInstall({
   // The row's own source, so preview and install name the exact row read.
   const exact = { kind: target.kind, slug: target.slug, source: pkg.source };
   const flowOpen = !pkg.installed || reinstall || done !== null;
+  const isTool = pkg.objectKind === "capability";
   const preflight = trpc.marketplace.preflight.useQuery(
     { ...exact, workspaceId: space?.id },
     {
@@ -319,6 +357,15 @@ function GuidedInstall({
       placeholderData: (prev) => prev,
     }
   );
+  // The tool's card (the Tools page's own read): its word on the account
+  // (only the card says a listed connection `expired`), and once added, the
+  // door to the tool.
+  const catalog = trpc.capabilities.catalog.useQuery(CATALOG_INPUT, {
+    ...CAPABILITY_READ_OPTIONS,
+    retry: false,
+    enabled: flowOpen && isTool,
+  });
+  const cards = catalog.data as readonly InstalledCard[] | undefined;
 
   const lines = preflight.data
     ? reviewLines(t, preflight.data, {
@@ -327,13 +374,39 @@ function GuidedInstall({
       })
     : [];
   const need = preflight.data?.workspace ?? null;
+  // Connect first, install last (S2): the preview's way to connect, and what
+  // only a pod admin can set up for it, are known before anything is tried.
+  const connectPlan = connectPlanOf(preflight.data?.connect ?? null);
+  const provider = connectPlan?.way.provider ?? null;
+  const cardKey = done?.toolKey ?? target.slug;
+  const installedState = done?.summary.connection?.state ?? null;
+  const cardState =
+    cardStateOf(cards, cardKey, provider) ??
+    (installedState === "expired" ? "expired" : null);
+  const connect = useProviderConnect(provider, {
+    cardState,
+    // Connected or disconnected: what depends on it is read again.
+    onChange: () => {
+      void preflight.refetch();
+      if (isTool) void catalog.refetch();
+    },
+  });
+  const shownSetup = setup ?? setupNeedFromPreview(preflight.data?.setup);
+  const ahead = { setup: shownSetup !== null };
+  const opening = at ?? firstStep(need, ahead);
+  // A setup the preview no longer names (an admin fixed it): go on.
+  const step: StepKey =
+    opening === "setup" && !shownSetup ? nextStep("setup", ahead) : opening;
   const steps = installSteps(t, {
-    at,
+    at: step,
     need,
     spaceName: space?.name ?? null,
-    setup: setup !== null,
+    setup: shownSetup !== null,
     headline: reviewHeadline(lines),
   });
+  const sent = Boolean(done?.summary.proposalId);
+  const labelOf = (key: StepKey) =>
+    key === "ready" && sent ? t("step.sent") : stepLabel(t, key);
 
   async function runInstall() {
     setFailure(null);
@@ -362,7 +435,7 @@ function GuidedInstall({
       ]);
     } catch (err) {
       // Something only a person can set up is a step with its fix, never a
-      // raw refusal; anything else stays on Review, saying nothing changed.
+      // raw refusal; anything else stays on Add, saying nothing changed.
       const refusal = setupNeedOf(err);
       if (refusal) {
         setSetup(refusal);
@@ -378,7 +451,7 @@ function GuidedInstall({
 
   const railSteps: RailStep[] = steps.map((s) => ({
     key: s.key,
-    label: stepLabel(t, s.key),
+    label: labelOf(s.key),
     state: s.state,
     answer: s.answer,
     onChange: s.canChange ? () => setAt("where") : undefined,
@@ -430,7 +503,7 @@ function GuidedInstall({
               change: t("rail.change"),
               done: t("rail.done"),
               attention: t("rail.attention"),
-              reassure: at === "ready" ? null : t("rail.reassure"),
+              reassure: step === "ready" ? null : t("rail.reassure"),
             }}
           />
         }
@@ -438,14 +511,14 @@ function GuidedInstall({
         <section
           aria-labelledby="install-step"
           className="flex flex-col gap-4"
-          data-install-step={at}
+          data-install-step={step}
         >
           {position >= 0 && (
             <StepPosition
               text={t("rail.position", {
                 n: position + 1,
                 total: steps.length,
-                label: stepLabel(t, steps[position]!.key),
+                label: labelOf(steps[position]!.key),
               })}
             />
           )}
@@ -453,45 +526,47 @@ function GuidedInstall({
             id="install-step"
             className="text-[16px] font-medium tracking-tight text-foreground"
           >
-            {stepLabel(t, at)}
+            {labelOf(step)}
           </h2>
 
-          {at === "what" && (
-            <WhatStep
-              t={t}
-              pkg={pkg}
-              preflight={preflight}
-              lines={lines}
-              onNext={() => setAt(nextStep("what", need))}
-            />
-          )}
-
-          {at === "where" && preflight.data && (
+          {step === "where" && preflight.data && (
             <WhereStep
               t={t}
               need={preflight.data.workspace}
               value={space}
               onChange={setSpace}
-              onNext={() => setAt("review")}
+              onNext={() => setAt(nextStep("where", ahead))}
             />
           )}
 
-          {at === "setup" && setup && (
+          {step === "setup" && shownSetup && (
             <SetupStep
               t={t}
-              need={setup}
-              busy={install.isPending}
-              onFields={() => setAt("review")}
-              onAgain={() => void runInstall()}
+              need={shownSetup}
+              cardState={
+                shownSetup.kind === "connection"
+                  ? cardStateOf(cards, target.slug, shownSetup.provider)
+                  : null
+              }
+              busy={install.isPending || preflight.isFetching}
+              before={setup === null}
+              onFields={() => setAt("add")}
+              onAgain={() =>
+                setup === null ? void preflight.refetch() : void runInstall()
+              }
             />
           )}
 
-          {at === "review" && (
-            <ReviewStep
+          {step === "add" && (
+            <AddStep
               t={t}
               pkg={pkg}
               preflight={preflight}
               lines={lines}
+              where={whereLine(t, need, space?.name ?? null)}
+              onChangeWhere={() => setAt("where")}
+              plan={connectPlan}
+              connect={connect}
               values={values}
               onValue={(name, v) =>
                 setValues((prev) => ({ ...prev, [name]: v }))
@@ -506,7 +581,18 @@ function GuidedInstall({
             />
           )}
 
-          {at === "ready" && done && <ReadyStep t={t} pkg={pkg} done={done} />}
+          {step === "ready" && done && (
+            <ReadyStep
+              t={t}
+              pkg={pkg}
+              done={done}
+              spaceId={space?.id ?? null}
+              plan={connectPlan}
+              connect={connect}
+              catalog={catalog}
+              cards={cards}
+            />
+          )}
         </section>
       </ObjectPage>
     </PageShell>
@@ -514,10 +600,9 @@ function GuidedInstall({
 }
 
 const STEP_LABEL = {
-  what: "step.what",
   where: "step.where",
   setup: "step.setup",
-  review: "step.review",
+  add: "step.add",
   ready: "step.ready",
 } as const satisfies Record<StepKey, keyof typeof en>;
 
@@ -536,6 +621,15 @@ interface PreflightRead {
   error: unknown;
   refetch: () => unknown;
 }
+
+/** The catalog read Ready uses: loading and failed are their own states. */
+interface CatalogRead {
+  isLoading: boolean;
+  error: unknown;
+  refetch: () => unknown;
+}
+
+type ConnectPlan = NonNullable<ReturnType<typeof connectPlanOf>>;
 
 /** The pod's preview, read: loading and failed are their own states. */
 function PreviewState({
@@ -567,38 +661,272 @@ function PreviewState({
   );
 }
 
-function WhatStep({
+/**
+ * Add: ONE screen for what the package gives, what it changes and the add
+ * itself (founder dogfood, 13 Dec 2026: "What you get" and "Review and add"
+ * said the same thing twice). The hero (its source, up to three outcomes),
+ * the ONE review list (where it applies is one line of it), the connect
+ * inline when the tool signs in to a service (connect first, install last),
+ * the details and confirms it needs, then Install. One filled button
+ * (`addActionOf`): "Connect <service>" while the account can be connected
+ * here and is not, with Install the quiet "Add without connecting"; else
+ * "Add <name> to my pod".
+ */
+function AddStep({
   t,
   pkg,
   preflight,
   lines,
-  onNext,
+  where,
+  onChangeWhere,
+  plan,
+  connect,
+  values,
+  onValue,
+  accepted,
+  onAccept,
+  failure,
+  installing,
+  onInstall,
 }: {
   t: InstallT;
   pkg: CatalogDetail;
   preflight: PreflightRead;
   lines: ReviewLine[];
-  onNext: () => void;
+  where: ReturnType<typeof whereLine>;
+  onChangeWhere: () => void;
+  plan: ConnectPlan | null;
+  connect: ProviderConnect | null;
+  values: Record<string, string>;
+  onValue: (name: string, value: string) => void;
+  accepted: Partial<Record<ConfirmKey, boolean>>;
+  onAccept: (key: ConfirmKey, value: boolean) => void;
+  failure: { message: string; detail: string } | null;
+  installing: boolean;
+  onInstall: () => void;
 }) {
-  if (!preflight.data) return <PreviewState t={t} preflight={preflight} />;
-  // What it gives: what it adds, said once (the full list is in Review).
-  const gives = lines.filter(
-    (l) => l.key.startsWith("adds:") || l.key === "report:create"
+  const data = preflight.data;
+  if (!data) return <PreviewState t={t} preflight={preflight} />;
+  const outcomes =
+    pkg.objectKind === "capability"
+      ? capabilityPresentationOf(pkg.definition).outcomes
+      : [];
+  const missing = data.params.filter(
+    (p) => p.required && !p.hasDefault && !values[p.name]?.trim()
   );
+  const confirms = confirmItems(data);
+  const unconfirmed = confirms.some((c) => accepted[c.key] !== true);
+  const blockedHint = installBlockedHint(t, {
+    ok: data.ok,
+    missing: missing.map((p) => p.label ?? p.name),
+    unconfirmed,
+  });
+  const refreshing = preflight.isFetching;
+  const action = addActionOf(plan && connect ? connect.view.kind : null);
+  const filled = action.install === "primary";
+
   return (
     <div className="flex flex-col gap-4">
       <Provenance pkg={pkg} />
-      {gives.length > 0 && <ReviewList t={t} lines={gives} />}
+      {outcomes.length > 0 && <Outcomes t={t} outcomes={outcomes} />}
+      <ReviewList
+        t={t}
+        lines={lines}
+        where={where}
+        onChangeWhere={installing ? undefined : onChangeWhere}
+      />
       <UpdatePromise />
-      <Button
-        size="sm"
-        radius="md"
-        color="primary"
-        className="w-fit"
-        onPress={onNext}
-      >
-        {t("what.continue", { name: pkg.name })}
-      </Button>
+
+      {plan && connect && <ConnectBlock t={t} plan={plan} connect={connect} />}
+
+      {data.params.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <h3 className="text-[13px] font-medium text-foreground">
+            {t("review.details")}
+          </h3>
+          {data.params.map((p) => (
+            <Input
+              key={p.name}
+              size="sm"
+              radius="md"
+              variant="bordered"
+              label={p.label ?? p.name}
+              description={p.description ?? undefined}
+              isRequired={p.required && !p.hasDefault}
+              type={p.secret ? "password" : "text"}
+              autoComplete="off"
+              value={values[p.name] ?? ""}
+              onValueChange={(v) => onValue(p.name, v)}
+              isDisabled={installing}
+              className="max-w-md"
+            />
+          ))}
+        </div>
+      )}
+
+      {confirms.length > 0 && (
+        <div className="flex flex-col gap-2 rounded-lg bg-status-stale/10 p-3">
+          <h3 className="text-[13px] font-medium text-foreground">
+            {t("review.before", { source: data.sourceName })}
+          </h3>
+          {confirms.map((c) => (
+            <Checkbox
+              key={c.key}
+              size="sm"
+              isSelected={accepted[c.key] === true}
+              isDisabled={installing}
+              onValueChange={(v) => onAccept(c.key, v)}
+            >
+              <span className="text-[12.5px] text-foreground/80">
+                {c.label}
+              </span>
+            </Checkbox>
+          ))}
+        </div>
+      )}
+
+      {failure && (
+        <ErrorNote message={failure.message} detail={failure.detail} />
+      )}
+
+      <div className="flex flex-wrap items-center gap-2 border-t border-foreground/[0.07] pt-3">
+        <Button
+          size="sm"
+          radius="md"
+          color={filled ? "primary" : "default"}
+          variant={filled ? "solid" : "flat"}
+          isDisabled={installing || refreshing || blockedHint !== null}
+          isLoading={installing}
+          onPress={onInstall}
+        >
+          {installing
+            ? t("review.adding")
+            : failure
+              ? t("review.retry")
+              : action.label === "add"
+                ? t("review.add", { name: pkg.name })
+                : t("add.without")}
+        </Button>
+        {blockedHint && !installing && (
+          <p className="w-full text-[12px] text-foreground/65 sm:w-auto">
+            {blockedHint}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * "What it gives your pod": up to three outcomes the capability declares,
+ * each a question the pod can now answer, its actions one disclosure away.
+ */
+function Outcomes({
+  t,
+  outcomes,
+}: {
+  t: InstallT;
+  outcomes: ReturnType<typeof capabilityPresentationOf>["outcomes"];
+}) {
+  const locale = useConsoleLocale();
+  return (
+    <section aria-label={t("what.outcomes")} className="flex flex-col gap-2">
+      <h3 className="text-[13px] font-medium text-foreground">
+        {t("what.outcomes")}
+      </h3>
+      <ul className="grid gap-2 sm:grid-cols-3" data-outcomes>
+        {outcomes.map((o) => (
+          <li
+            key={o.key}
+            className="flex flex-col gap-1.5 rounded-lg bg-foreground/[0.03] p-3 ring-1 ring-inset ring-foreground/10"
+          >
+            <span className="text-[13px] font-medium leading-snug text-foreground">
+              {o.question}
+            </span>
+            <details>
+              <summary
+                className={`w-fit cursor-pointer rounded-sm text-[12px] text-primary ${FOCUS_RING}`}
+              >
+                {countNoun("verb", o.verbs.length, locale)}
+              </summary>
+              <ul className="mt-1 flex flex-col gap-0.5 text-[12px] text-foreground/70">
+                {o.verbs.map((v) => (
+                  <li key={v}>{resolveToolLabel(v, "imperative")}</li>
+                ))}
+              </ul>
+            </details>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * Connect first, install last (founder, 10 Dec 2026), inline in Add: the
+ * recommended way to connect, said as what it means (who acts, what more it
+ * gives), connected here with the same section a tool's page uses (its
+ * Connect is the screen's filled move while not connected); every other way
+ * behind one disclosure. The connection stays if the person stops here.
+ */
+function ConnectBlock({
+  t,
+  plan,
+  connect,
+}: {
+  t: InstallT;
+  plan: ConnectPlan;
+  connect: ProviderConnect;
+}) {
+  const service = resolveServiceName(plan.way.provider);
+  const viewerIsPodAdmin = useConsoleRole() === "admin";
+  return (
+    <div className="flex flex-col gap-3" data-connect-block>
+      <div className="flex flex-col gap-1 rounded-lg bg-foreground/[0.03] p-3 ring-1 ring-inset ring-foreground/10">
+        <p className="flex flex-wrap items-center gap-2 text-[13px] font-medium text-foreground">
+          {wayName(t, plan.way, service)}
+          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-normal text-primary">
+            {t("connect.recommended")}
+          </span>
+        </p>
+        {wayLines(t, plan.way, service).map((line) => (
+          <p key={line} className="text-[12.5px] text-foreground/70">
+            {line}
+          </p>
+        ))}
+      </div>
+      <ProviderConnectSection
+        connect={connect}
+        withAction
+        viewerIsPodAdmin={viewerIsPodAdmin}
+      />
+      {plan.others.length > 0 && (
+        <details className="flex flex-col gap-1">
+          <summary
+            className={`w-fit cursor-pointer rounded-sm text-[12.5px] text-primary ${FOCUS_RING}`}
+          >
+            {t("connect.others", { n: plan.others.length })}
+          </summary>
+          <ul className="mt-1 flex flex-col gap-2 pl-3">
+            {plan.others.map((w) => (
+              <li key={w.key} className="flex flex-col gap-0.5">
+                <span className="text-[12.5px] text-foreground">
+                  {wayName(t, w, service)}
+                </span>
+                {wayLines(t, w, service).map((line) => (
+                  <span key={line} className="text-[12px] text-foreground/65">
+                    {line}
+                  </span>
+                ))}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 pl-3 text-[12px] text-foreground/65">
+            {t("connect.othersWhen")}
+          </p>
+        </details>
+      )}
+      <p className="text-[12px] text-foreground/65">{t("connect.kept")}</p>
     </div>
   );
 }
@@ -606,7 +934,8 @@ function WhatStep({
 /**
  * Where an install lands. `required` kinds go INTO a space the person picks;
  * `optional` ones are pod-wide unless one is picked (reached only through the
- * rail's "Change"). The preview is re-read for the space chosen.
+ * review list's "Change", and then on the rail). The preview is re-read for
+ * the space chosen.
  */
 function WhereStep({
   t,
@@ -681,9 +1010,40 @@ function WhereStep({
 }
 
 /** The ONE review list: each line, its names one disclosure away. */
-function ReviewList({ t, lines }: { t: InstallT; lines: ReviewLine[] }) {
+function ReviewList({
+  t,
+  lines,
+  where = null,
+  onChangeWhere,
+}: {
+  t: InstallT;
+  lines: ReviewLine[];
+  /** Where it applies, as the list's first line when it is not a step. */
+  where?: ReturnType<typeof whereLine>;
+  onChangeWhere?: () => void;
+}) {
   return (
     <ul className="flex flex-col gap-2" data-review-list>
+      {where && (
+        <li
+          key="where"
+          className="flex flex-wrap items-center gap-x-1.5"
+          data-review-where
+        >
+          <span className="text-[13px] text-foreground">{where.text}</span>
+          {where.canChange && onChangeWhere && (
+            <Button
+              size="sm"
+              variant="light"
+              radius="sm"
+              className="h-auto min-h-0 min-w-0 px-1 py-0 text-[12px] text-primary"
+              onPress={onChangeWhere}
+            >
+              {t("rail.change")}
+            </Button>
+          )}
+        </li>
+      )}
       {lines.map((line) => {
         const tone =
           line.tone === "down"
@@ -722,124 +1082,6 @@ function ReviewList({ t, lines }: { t: InstallT; lines: ReviewLine[] }) {
   );
 }
 
-function ReviewStep({
-  t,
-  pkg,
-  preflight,
-  lines,
-  values,
-  onValue,
-  accepted,
-  onAccept,
-  failure,
-  installing,
-  onInstall,
-}: {
-  t: InstallT;
-  pkg: CatalogDetail;
-  preflight: PreflightRead;
-  lines: ReviewLine[];
-  values: Record<string, string>;
-  onValue: (name: string, value: string) => void;
-  accepted: Partial<Record<ConfirmKey, boolean>>;
-  onAccept: (key: ConfirmKey, value: boolean) => void;
-  failure: { message: string; detail: string } | null;
-  installing: boolean;
-  onInstall: () => void;
-}) {
-  const plan = preflight.data;
-  if (!plan) return <PreviewState t={t} preflight={preflight} />;
-  const missing = plan.params.filter(
-    (p) => p.required && !p.hasDefault && !values[p.name]?.trim()
-  );
-  const confirms = confirmItems(plan);
-  const unconfirmed = confirms.some((c) => accepted[c.key] !== true);
-  const blockedHint = installBlockedHint(t, {
-    ok: plan.ok,
-    missing: missing.map((p) => p.label ?? p.name),
-    unconfirmed,
-  });
-  const refreshing = preflight.isFetching;
-
-  return (
-    <div className="flex flex-col gap-4">
-      <ReviewList t={t} lines={lines} />
-
-      {plan.params.length > 0 && (
-        <div className="flex flex-col gap-2">
-          <h3 className="text-[13px] font-medium text-foreground">
-            {t("review.details")}
-          </h3>
-          {plan.params.map((p) => (
-            <Input
-              key={p.name}
-              size="sm"
-              radius="md"
-              variant="bordered"
-              label={p.label ?? p.name}
-              description={p.description ?? undefined}
-              isRequired={p.required && !p.hasDefault}
-              type={p.secret ? "password" : "text"}
-              autoComplete="off"
-              value={values[p.name] ?? ""}
-              onValueChange={(v) => onValue(p.name, v)}
-              isDisabled={installing}
-              className="max-w-md"
-            />
-          ))}
-        </div>
-      )}
-
-      {confirms.length > 0 && (
-        <div className="flex flex-col gap-2 rounded-lg bg-status-stale/10 p-3">
-          <h3 className="text-[13px] font-medium text-foreground">
-            {t("review.before", { source: plan.sourceName })}
-          </h3>
-          {confirms.map((c) => (
-            <Checkbox
-              key={c.key}
-              size="sm"
-              isSelected={accepted[c.key] === true}
-              isDisabled={installing}
-              onValueChange={(v) => onAccept(c.key, v)}
-            >
-              <span className="text-[12.5px] text-foreground/80">
-                {c.label}
-              </span>
-            </Checkbox>
-          ))}
-        </div>
-      )}
-
-      {failure && (
-        <ErrorNote message={failure.message} detail={failure.detail} />
-      )}
-
-      <div className="flex flex-wrap items-center gap-2 border-t border-foreground/[0.07] pt-3">
-        <Button
-          size="sm"
-          radius="md"
-          color="primary"
-          isDisabled={installing || refreshing || blockedHint !== null}
-          isLoading={installing}
-          onPress={onInstall}
-        >
-          {installing
-            ? t("review.adding")
-            : failure
-              ? t("review.retry")
-              : t("review.add", { name: pkg.name })}
-        </Button>
-        {blockedHint && !installing && (
-          <p className="w-full text-[12px] text-foreground/65 sm:w-auto">
-            {blockedHint}
-          </p>
-        )}
-      </div>
-    </div>
-  );
-}
-
 /**
  * The pod refused for something only a person can set up: say what, offer
  * its fix in place, keep every choice made. A missing account is connected
@@ -848,18 +1090,25 @@ function ReviewStep({
 function SetupStep({
   t,
   need,
+  cardState,
   busy,
+  before = false,
   onFields,
   onAgain,
 }: {
   t: InstallT;
   need: SetupNeed;
+  /** The tool card's word on this account (`expired` is only the card's). */
+  cardState: ReturnType<typeof cardStateOf>;
   busy: boolean;
+  /** Named by the preview, before anything was tried (no "add it again"). */
+  before?: boolean;
   onFields: () => void;
   onAgain: () => void;
 }) {
   const provider = need.kind === "connection" ? need.provider : null;
-  const connect = useProviderConnect(provider);
+  const connect = useProviderConnect(provider, { cardState });
+  const viewerIsPodAdmin = useConsoleRole() === "admin";
   return (
     <div className="flex flex-col gap-3 rounded-lg bg-status-stale/10 p-4">
       {need.kind === "fields" ? (
@@ -879,21 +1128,30 @@ function SetupStep({
         </>
       ) : (
         <>
-          <p className="text-[13px] text-foreground">
-            {provider
-              ? t("setup.connect", { service: resolveServiceName(provider) })
-              : t("setup.connectAny")}
-          </p>
-          {connect && <ProviderConnectSection connect={connect} withAction />}
+          {!before && (
+            <p className="text-[13px] text-foreground">
+              {provider
+                ? t("setup.connect", { service: resolveServiceName(provider) })
+                : t("setup.connectAny")}
+            </p>
+          )}
+          {connect && (
+            <ProviderConnectSection
+              connect={connect}
+              withAction
+              viewerIsPodAdmin={viewerIsPodAdmin}
+            />
+          )}
           <Button
             size="sm"
             radius="md"
-            variant="flat"
+            variant={before ? "solid" : "flat"}
+            color={before ? "primary" : "default"}
             className="w-fit"
             isLoading={busy}
             onPress={onAgain}
           >
-            {t("setup.again")}
+            {before ? t("setup.check") : t("setup.again")}
           </Button>
         </>
       )}
@@ -906,41 +1164,70 @@ function ReadyStep({
   t,
   pkg,
   done,
+  spaceId,
+  plan,
+  connect,
+  catalog,
+  cards,
 }: {
   t: InstallT;
   pkg: CatalogDetail;
   done: Done;
+  /** The space the package was added to, when one was picked. */
+  spaceId: string | null;
+  plan: ConnectPlan | null;
+  connect: ProviderConnect | null;
+  catalog: CatalogRead;
+  cards: readonly InstalledCard[] | undefined;
 }) {
   const { summary } = done;
-  const pending = summary.tone === "stale";
-  const firstSession = firstSessionOf(pkg.definition);
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-start gap-2.5">
-        {summary.proposalId || pending ? (
+  if (summary.proposalId) {
+    return (
+      <div className="flex flex-col gap-3">
+        <div className="flex items-start gap-2.5">
           <Clock size={15} className="mt-0.5 shrink-0 text-status-stale" />
-        ) : (
-          <CheckCircle2
-            size={15}
-            className="mt-0.5 shrink-0 text-status-healthy"
-          />
-        )}
-        <p className="text-[13px] leading-relaxed text-foreground/80">
-          {summary.proposalId
-            ? t("ready.proposed")
-            : pending
-              ? summary.sentence
-              : t("ready.installed", { name: pkg.name })}
-        </p>
-      </div>
-      {summary.proposalId ? (
+          <p className="text-[13px] leading-relaxed text-foreground/80">
+            {t("ready.proposed")}
+          </p>
+        </div>
         <Link
           href={navHref("review", { focus: summary.proposalId })}
           className={LINK_BUTTON}
         >
           {t("ready.openReview")}
         </Link>
-      ) : summary.workspaceId ? (
+      </div>
+    );
+  }
+  // A tool: what it says is the truth about its connection, never only
+  // "installed" (founder dogfood, 13 Dec 2026).
+  if (pkg.objectKind === "capability") {
+    return (
+      <ReadyTool
+        t={t}
+        pkg={pkg}
+        toolKey={done.toolKey}
+        connection={summary.connection}
+        plan={plan}
+        connect={connect}
+        catalog={catalog}
+        cards={cards}
+        spaceId={spaceId}
+      />
+    );
+  }
+  const pending = summary.tone === "stale";
+  const firstSession = firstSessionOf(pkg.definition);
+  return (
+    <div className="flex flex-col gap-3">
+      <TruthLine
+        tone={pending ? "stale" : "healthy"}
+        headline={
+          pending ? summary.sentence : t("ready.installed", { name: pkg.name })
+        }
+        why={null}
+      />
+      {summary.workspaceId ? (
         <>
           <Link
             href={`/workspaces/${summary.workspaceId}`}
@@ -954,9 +1241,7 @@ function ReadyStep({
             </p>
           )}
         </>
-      ) : done.toolKey ? (
-        <ReadyTool t={t} toolKey={done.toolKey} />
-      ) : pkg.objectKind === "capability" || pkg.objectKind === "skill" ? (
+      ) : pkg.objectKind === "skill" ? (
         <Link href={navHref("tools")} className={LINK_BUTTON}>
           {t("ready.allTools")}
         </Link>
@@ -965,66 +1250,302 @@ function ReadyStep({
   );
 }
 
+/** Ready's one line: a mark that carries its tone, the words, their why. */
+function TruthLine({
+  tone,
+  headline,
+  why,
+}: {
+  tone: InstallTruth["tone"];
+  headline: string;
+  why: string | null;
+}) {
+  const Icon =
+    tone === "healthy" ? CheckCircle2 : tone === "stale" ? Clock : CircleAlert;
+  const color =
+    tone === "healthy"
+      ? "text-status-healthy"
+      : tone === "stale"
+        ? "text-status-stale"
+        : tone === "down"
+          ? "text-status-down"
+          : "text-foreground/60";
+  return (
+    <div
+      className="flex items-start gap-2.5"
+      role="status"
+      data-ready-tone={tone}
+    >
+      <Icon size={15} className={`mt-0.5 shrink-0 ${color}`} aria-hidden />
+      <div className="flex flex-col gap-0.5">
+        <p className="text-[13px] font-medium leading-relaxed text-foreground">
+          {headline}
+        </p>
+        {why && (
+          <p className="text-[12.5px] leading-relaxed text-foreground/70">
+            {why}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /**
- * A tool just added: connect its account when it needs one not connected
- * yet (the connect lives on the tool's page), else open it. The card is the
- * one `capabilities.catalog` read the Tools page draws.
+ * A tool just added, said truthfully (`installTruthOf`): ready, with Try it
+ * (its declared first read on the person's own data) when its connection is
+ * connected or it needs none; otherwise what stands between it and running,
+ * with the ONE move that fixes it in place: the same connect section Add
+ * used (Connect, Reconnect, the wait for the sign-in), or read the connection
+ * again when it could not be checked. Once a connect lands, it reads ready.
+ * The card is the one `capabilities.catalog` read the Tools page draws: its
+ * door is "Open <name>".
  */
-function ReadyTool({ t, toolKey }: { t: InstallT; toolKey: string }) {
-  const catalog = trpc.capabilities.catalog.useQuery(CATALOG_INPUT, {
-    ...CAPABILITY_READ_OPTIONS,
-    retry: false,
+function ReadyTool({
+  t,
+  pkg,
+  toolKey,
+  connection,
+  plan,
+  connect,
+  catalog,
+  cards,
+  spaceId,
+}: {
+  t: InstallT;
+  pkg: CatalogDetail;
+  toolKey: string | null;
+  connection: InstallConnection | null;
+  plan: ConnectPlan | null;
+  connect: ProviderConnect | null;
+  catalog: CatalogRead;
+  cards: readonly InstalledCard[] | undefined;
+  spaceId: string | null;
+}) {
+  const firstRun = capabilityPresentationOf(pkg.definition).firstRun;
+  const card = installedCardOf(cards ?? [], toolKey);
+  const name = card?.name ?? pkg.name;
+  const service = plan ? resolveServiceName(plan.way.provider) : name;
+  const viewerIsPodAdmin = useConsoleRole() === "admin";
+  const truth = installTruthOf(t, {
+    connection,
+    client: plan && connect ? connect.view.kind : null,
+    startFailed: Boolean(connect?.startError),
+    name,
+    service,
+    canTry: firstRun !== null,
+    viewerIsPodAdmin,
   });
-  if (catalog.isLoading) {
-    return (
-      <div className="h-8 w-40 rounded-medium bg-foreground/[0.06] shimmer-pulse" />
-    );
-  }
-  if (catalog.error) {
-    return (
-      <div className="flex flex-col gap-2">
+  // The connect section carries the move while there is one to make there.
+  const inSection =
+    connect !== null &&
+    (truth.status === "not_connected" ||
+      truth.status === "reconnect" ||
+      truth.status === "connect_failed" ||
+      truth.status === "waiting" ||
+      truth.status === "unavailable");
+  const openFilled = truth.primary === "open";
+  const open = card ? (
+    <Link
+      href={capabilityPageHref(card.id)}
+      className={openFilled ? LINK_BUTTON : QUIET_LINK}
+    >
+      {t("ready.open", { name: card.name })}
+    </Link>
+  ) : null;
+  // No card to open: the Tools list is the door, filled when it is the move.
+  const allTools = (
+    <Link
+      href={navHref("tools")}
+      className={openFilled && !card ? LINK_BUTTON : QUIET_LINK}
+    >
+      {t("ready.allTools")}
+    </Link>
+  );
+
+  return (
+    <div className="flex flex-col gap-3" data-ready-truth={truth.status}>
+      <TruthLine tone={truth.tone} headline={truth.headline} why={truth.why} />
+      {truth.primary === "try" && firstRun && (
+        <TryIt t={t} firstRun={firstRun} spaceId={spaceId} />
+      )}
+      {inSection && connect && (
+        <ProviderConnectSection
+          connect={connect}
+          withAction
+          viewerIsPodAdmin={viewerIsPodAdmin}
+        />
+      )}
+      {truth.primary === "retry" && (
+        <Button
+          size="sm"
+          radius="md"
+          color="primary"
+          className="w-fit"
+          onPress={() => {
+            connect?.retry();
+            void catalog.refetch();
+          }}
+        >
+          {t("truth.retry")}
+        </Button>
+      )}
+      {catalog.isLoading ? (
+        <div className="h-4 w-40 rounded bg-foreground/[0.06] shimmer-pulse" />
+      ) : catalog.error ? (
         <ResourceRowError
           message={t("ready.toolFailed")}
           onRetry={() => void catalog.refetch()}
         />
-        <Link href={navHref("tools")} className={QUIET_LINK}>
-          {t("ready.allTools")}
-        </Link>
-      </div>
-    );
-  }
-  const next = readyNextOf(
-    (catalog.data ?? []) as readonly InstalledCard[],
-    toolKey
-  );
-  if (!next) {
-    return (
-      <Link href={navHref("tools")} className={LINK_BUTTON}>
-        {t("ready.allTools")}
-      </Link>
-    );
-  }
-  const service =
-    next.kind === "connect" ? resolveServiceName(next.provider) : "";
-  return (
-    <div className="flex flex-col gap-2">
-      {next.kind === "connect" && (
-        <p className="text-[12.5px] text-foreground/70">
-          {t("ready.connectWhy", { service })}
-        </p>
-      )}
+      ) : null}
       <div className="flex flex-wrap items-center gap-3">
-        <Link href={capabilityPageHref(next.id)} className={LINK_BUTTON}>
-          {next.kind === "connect"
-            ? t("ready.connect", { service })
-            : t("ready.open", { name: next.name })}
-        </Link>
-        <Link href={navHref("tools")} className={QUIET_LINK}>
-          {t("ready.allTools")}
-        </Link>
+        {open}
+        {allTools}
       </div>
     </div>
   );
+}
+
+/**
+ * Try it: the capability's declared first read (`firstRun`, a read: the pod
+ * runs it as the person, no write) on the person's own data, its answer said
+ * inline. The arguments it asks for are typed here; a space to run in is the
+ * one picked, else the first the person has.
+ */
+function TryIt({
+  t,
+  firstRun,
+  spaceId,
+}: {
+  t: InstallT;
+  firstRun: CapabilityFirstRun;
+  spaceId: string | null;
+}) {
+  const spaces = trpc.workspaces.list.useQuery(undefined, {
+    retry: false,
+    enabled: spaceId === null,
+  });
+  const run = trpc.capabilities.execute.useMutation();
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [answer, setAnswer] = useState<TryAnswer | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const space = spaceId ?? spaces.data?.[0]?.id ?? null;
+  const { args, missing } = firstRunArgs(firstRun, values);
+
+  async function go() {
+    if (!space) return;
+    setFailed(null);
+    try {
+      const out = await run.mutateAsync({
+        verbId: firstRun.verb,
+        workspaceId: space,
+        parameters: args,
+      });
+      setAnswer(tryAnswerOf(out));
+    } catch (err) {
+      setAnswer(null);
+      setFailed(readableError(errorDetail(err)) ?? t("ready.tryRefused"));
+    }
+  }
+
+  return (
+    <section
+      aria-label={t("ready.tryTitle")}
+      className="flex flex-col gap-2 rounded-lg bg-foreground/[0.03] p-3 ring-1 ring-inset ring-foreground/10"
+      data-try-it
+    >
+      <h3 className="text-[13px] font-medium text-foreground">
+        {t("ready.tryTitle")}
+      </h3>
+      {(firstRun.ask ?? []).map((a) => (
+        <Input
+          key={a.name}
+          size="sm"
+          radius="md"
+          variant="bordered"
+          label={a.label}
+          placeholder={a.example}
+          value={values[a.name] ?? ""}
+          onValueChange={(v) => setValues((prev) => ({ ...prev, [a.name]: v }))}
+          isDisabled={run.isPending}
+          className="max-w-xs"
+        />
+      ))}
+      {spaces.error && spaceId === null ? (
+        <ResourceRowError
+          message={t("where.failed")}
+          onRetry={() => void spaces.refetch()}
+        />
+      ) : !space && !spaces.isLoading ? (
+        <p className="text-[12px] text-foreground/65">
+          {t("ready.tryNoSpace")}
+        </p>
+      ) : null}
+      <Button
+        size="sm"
+        radius="md"
+        color={answer ? "default" : "primary"}
+        variant={answer ? "flat" : "solid"}
+        className="w-fit"
+        isDisabled={missing.length > 0 || !space}
+        isLoading={run.isPending}
+        onPress={() => void go()}
+      >
+        {answer ? t("ready.tryAgain") : t("ready.try")}
+      </Button>
+      {failed && <p className="text-[12.5px] text-status-down">{failed}</p>}
+      {answer && <TryResult t={t} answer={answer} />}
+    </section>
+  );
+}
+
+function TryResult({ t, answer }: { t: InstallT; answer: TryAnswer }) {
+  switch (answer.kind) {
+    case "ran":
+      return answer.raw !== null ? (
+        <div className="flex flex-col gap-1" role="status">
+          <p className="text-[12.5px] text-foreground/80">
+            {t("ready.tryRaw")}
+          </p>
+          <pre className="max-h-48 overflow-auto rounded-md bg-foreground/[0.04] p-2 text-[11.5px] text-foreground/75">
+            {answer.raw}
+          </pre>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-1" role="status">
+          <p className="text-[12.5px] text-status-healthy">
+            {t("ready.tryFound", { n: answer.count })}
+          </p>
+          {answer.items.length > 0 && (
+            <ul className="flex flex-col gap-0.5 pl-3 text-[12.5px] text-foreground/75">
+              {answer.items.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      );
+    case "proposed":
+      return (
+        <p className="text-[12.5px] text-status-stale" role="status">
+          {t("ready.tryProposed")}{" "}
+          {answer.proposalId && (
+            <Link
+              href={navHref("review", { focus: answer.proposalId })}
+              className={QUIET_LINK}
+            >
+              {t("ready.openReview")}
+            </Link>
+          )}
+        </p>
+      );
+    case "refused":
+      return (
+        <p className="text-[12.5px] text-status-down" role="status">
+          {answer.message ?? t("ready.tryRefused")}
+        </p>
+      );
+  }
 }
 
 /**

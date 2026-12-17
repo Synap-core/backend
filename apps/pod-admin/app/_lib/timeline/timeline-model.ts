@@ -19,7 +19,19 @@ import {
   type ActivityActor,
   type ActivityOutcome,
 } from "@synap-core/types/activity";
-import { resolveActionLabel } from "@synap-core/types/vocabulary";
+import {
+  nounInSentence,
+  resolveActionLabel,
+  resolveObjectNoun,
+  resolveObjectNounPlural,
+} from "@synap-core/types/vocabulary";
+import {
+  dataLineText,
+  isHappenedDataLine,
+  type HappenedEntry,
+} from "@synap-core/types/lens";
+import { resolveServiceName } from "@synap-core/types/service-marks";
+import type { HistoryAct } from "../object/history/history-line-model";
 import {
   entryOf,
   groupEntries,
@@ -183,6 +195,91 @@ export function auditEntry(a: AuditFacts): WorkEntry {
     objectKind: a.subjectType,
     objectId: a.subjectId,
   });
+}
+
+// ── What happened (a space's Happened, its history tab) ─────────────────────
+
+/**
+ * One line of the shared Happened batching (`batchHappenedItems`) as the ONE
+ * row. A single act keeps its own row (`entryOf`, door: its object or its
+ * request); a batch says "<Verb> <N> <nouns>" and opens nothing, since no
+ * one object stands for it. A data change reads through `dataLineText`, its
+ * writer (a sync, a connector) is who did it.
+ */
+export function happenedLineEntry(line: HappenedEntry): WorkEntry {
+  if (isHappenedDataLine(line)) {
+    const lead = line.events[0]!;
+    const entry = adaptedEntry({
+      key: line.key,
+      at: line.occurredAt,
+      // Who wrote it: the service-name door's words, else the pod itself.
+      actor: {
+        kind: "system",
+        id: null,
+        name: line.origin ? resolveServiceName(line.origin) : null,
+      },
+      action: line.action,
+      title: resolveObjectNoun(line.objectKind),
+      outcome: lead.line?.failed ? "failed" : "succeeded",
+      objectKind: line.objectKind,
+      objectId: lead.door?.id ?? "",
+    });
+    return {
+      ...entry,
+      text: dataLineText(line),
+      door: line.count === 1 ? (lead.door ?? null) : null,
+    };
+  }
+  const row = line.rows[0]!;
+  const entry = entryOf({
+    key: line.key,
+    source: "activity",
+    at: line.occurredAt,
+    weight: "milestone",
+    failed: row.outcome === "failed",
+    actor: line.actor,
+    kind: `${row.source}.${row.action}`,
+    category: null,
+    row,
+  });
+  if (line.count === 1) return entry;
+  return {
+    ...entry,
+    text: `${entry.verb} ${line.count} ${nounInSentence(resolveObjectNounPlural(line.objectKind))}`,
+    door: null,
+  };
+}
+
+// ── One object's history (`/history?entity=`) ──────────────────────────────
+
+/**
+ * One act of an object's history (`historyActs`, the history line's own
+ * derivation over `activity.list({ subject })`) as the ONE row, so the page
+ * its "Show all N changes" opens lists exactly those N acts. Its mark is how
+ * it was decided; its door is the request behind it, else the act's own row.
+ */
+export function historyActEntry(act: HistoryAct): WorkEntry {
+  const outcome: ActivityOutcome =
+    act.decision?.kind === "rejected" ||
+    act.decision?.kind === "reverted" ||
+    act.decision?.kind === "failed" ||
+    act.decision?.kind === "stopped"
+      ? act.decision.kind
+      : "succeeded";
+  const entry = adaptedEntry({
+    key: act.key,
+    at: act.at,
+    actor: act.actor,
+    action: act.action,
+    title: act.object,
+    outcome,
+    objectKind: "proposal",
+    objectId: act.proposalId ?? act.key,
+    proposalId: act.proposalId,
+  });
+  // An act with no request (a direct edit) is about the page's own object:
+  // no door of its own.
+  return act.proposalId ? entry : { ...entry, door: null };
 }
 
 // ── Grouping and the cap ────────────────────────────────────────────────────

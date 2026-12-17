@@ -70,6 +70,7 @@ import {
   projects,
   proposals,
   waits,
+  sessionRunners,
 } from "@synap/database/schema";
 import { db, setSessionStatus } from "@synap/database";
 import type { Hold } from "@synap-core/types/lifecycle";
@@ -199,6 +200,8 @@ beforeAll(async () => {
     events,
     focusSessions,
     lifecycleTransitionOutbox,
+    // A session's end fences its worker runs (0510, `fenceSessionRuns`).
+    sessionRunners,
     // A pause's `until` is its Wait (Waits plan W2), bound by the pause door.
     waits,
     projects,

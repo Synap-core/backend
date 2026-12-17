@@ -50,6 +50,8 @@ const {
   const SESSION_ID = "22222222-2222-4222-8222-222222222222";
   const AGENT_ID = "33333333-3333-4333-8333-333333333333";
   const TARGET_ID = "44444444-4444-4444-8444-444444444444";
+  /** The person the agent acts for: by default, the reader. */
+  const SUBJECT_USER_ID = "55555555-5555-4555-8555-555555555555";
   const NAME = "Gap: search tools bypass the capability gate";
 
   const PROPOSAL = {
@@ -66,6 +68,7 @@ const {
     authorName: "Claude-code",
     agentActorName: "Claude-code",
     principal: { kind: "delegated", name: "Ada Lovelace" },
+    subjectUserId: SUBJECT_USER_ID,
     revertable: false,
     data: {},
     request: {
@@ -433,6 +436,7 @@ import { ProposalReview } from "../../../proposal/[id]/ProposalReview";
 import { ProposalReviewBody } from "../../../proposal/[id]/ProposalReviewCard";
 import { ConsoleRoleProvider } from "../../components/side-nav-role";
 import type { ConsoleRole } from "../../../../lib/route-policy";
+import { ViewerIdProvider } from "../../../../lib/viewer-id";
 
 /** Visible text only — attributes and tags stripped. */
 const text = (html: string) =>
@@ -458,34 +462,43 @@ afterEach(() => {
 
 /** The reader: by default the person the agent acts for. */
 const READER = "Ada Lovelace";
+/** Who "you" is is read by user id (the proxy's), never by name. */
+const READER_ID = "55555555-5555-4555-8555-555555555555";
+const OTHER_ID = "66666666-6666-4666-8666-666666666666";
+const viewerIdOf = (identity: string) =>
+  identity === READER ? READER_ID : OTHER_ID;
 /** A proposal's trigger: its verb, reject, from the vocabulary door. */
 const REFUSE = `${resolveActionLabel("reject", "imperative")}…`;
 
-const dock = (identity = READER) =>
+const dock = (identity = READER, viewerId = viewerIdOf(identity)) =>
   renderToStaticMarkup(
     <ConsoleRoleProvider role={viewer.role}>
-      <ReviewDock
-        open={{
-          detail: { kind: "proposal", proposalId: PROPOSAL_ID },
-          title: `Update "${NAME}"`,
-        }}
-        viewer={{ identity, podHost: "pod.example.test" }}
-        onClose={() => {}}
-        liveAsk={null}
-        onAskSettled={() => {}}
-      />
+      <ViewerIdProvider value={viewerId}>
+        <ReviewDock
+          open={{
+            detail: { kind: "proposal", proposalId: PROPOSAL_ID },
+            title: `Update "${NAME}"`,
+          }}
+          viewer={{ identity, podHost: "pod.example.test" }}
+          onClose={() => {}}
+          liveAsk={null}
+          onAskSettled={() => {}}
+        />
+      </ViewerIdProvider>
     </ConsoleRoleProvider>
   );
 
-const page = (identity = READER) =>
+const page = (identity = READER, viewerId = viewerIdOf(identity)) =>
   renderToStaticMarkup(
     <ConsoleRoleProvider role={viewer.role}>
-      <ProposalReview
-        proposalId={PROPOSAL_ID}
-        details
-        podHost="pod.example.test"
-        identity={identity}
-      />
+      <ViewerIdProvider value={viewerId}>
+        <ProposalReview
+          proposalId={PROPOSAL_ID}
+          details
+          podHost="pod.example.test"
+          identity={identity}
+        />
+      </ViewerIdProvider>
     </ConsoleRoleProvider>
   );
 
@@ -545,6 +558,14 @@ describe.each([
     expect(html.indexOf("data-story-head")).toBeLessThan(
       html.indexOf('data-story-node="now"')
     );
+  });
+
+  // Review 0d30741a: "you" was a name compared with an email. Who the reader
+  // is is their user id: a namesake is not the reader.
+  it("'for you' is read by user id, never by name", () => {
+    const head = text(headOf(render(READER, OTHER_ID)));
+    expect(head).not.toMatch(/\bfor you\b/);
+    expect(head).toContain(READER);
   });
 
   it("the head names the person it acts for when the reader is someone else", () => {

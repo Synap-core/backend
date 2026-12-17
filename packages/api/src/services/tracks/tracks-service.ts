@@ -62,6 +62,7 @@ import {
   projects,
   projectTracks,
   links,
+  liveLinkWhere,
   drizzleSql,
   classifyLifecycleMove,
   workUnitActorOf,
@@ -83,7 +84,7 @@ import type {
   ProjectTrackVerdict,
 } from "@synap/database/schema";
 import { LIVE_PROJECT_TRACK_STATUSES } from "@synap/database/schema";
-import { emitSideEffects } from "@synap/events";
+import { oweAndDispatch } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import {
   buildObjectActionTitle,
@@ -187,7 +188,11 @@ import {
   type TrackParticipant,
 } from "@synap-core/types/units";
 import { REPLACES_LINK_TYPE } from "@synap-core/types/connections";
-import { createLinks } from "../links/links-service.js";
+import {
+  commitLinkWrite,
+  createLinks,
+  deleteLinks,
+} from "../links/links-service.js";
 import {
   writeDependencyLink,
   type LinkAttribution,
@@ -1204,6 +1209,9 @@ export async function startTrack(
   }
 
   const snapshot = playbook ? buildTrackSnapshot(playbook) : null;
+  // The fact's id and time, shared by the repository's echo and the owed
+  // fact: the delivery adopts the echo as the ONE events row (no second).
+  const createdFact = { id: randomUUID(), at: new Date() };
   const { track, created } = await (
     await repo()
   ).createOrGet(
@@ -1225,7 +1233,8 @@ export async function startTrack(
         : null,
       ...(goalPatch ? { goal: goalPatch } : {}),
     },
-    actor.userId
+    actor.userId,
+    createdFact
   );
 
   // A concurrent start of ANOTHER method under the same name won the insert.
@@ -1256,7 +1265,11 @@ export async function startTrack(
       await undoTrackBirth(track.id, actor.userId);
       throw err;
     }
-    void emitSideEffects({
+    // Owed once the write is in (durable-events E2, FULL): its history
+    // row, then every reactor. Durable from here; never throws.
+    await oweAndDispatch({
+      id: createdFact.id,
+      at: createdFact.at,
       subjectType: "track",
       action: "create",
       subjectId: track.id,
@@ -1268,9 +1281,8 @@ export async function startTrack(
         playbookId: playbook?.id ?? null,
         methodVersion: track.methodVersion,
       },
-    }).catch((err) =>
-      logger.warn({ err, trackId: track.id }, "track.create emit failed")
-    );
+      delivery: "full",
+    });
   }
 
   return {
@@ -1410,7 +1422,8 @@ async function completeTrackBirth(p: {
 
 /**
  * UNDO A BIRTH that failed half-way (`startTrack`): the new goal's edges, on
- * either end, then its row — its participants go with it (FK cascade), and
+ * either end, deleted through THE link door (reason `undo`: the birth is taken
+ * back whole), then its row — its participants go with it (FK cascade), and
  * the repository records the delete beside the create it recorded. Never
  * throws over the original error: a failure here is logged, the start's own
  * error is what the caller sees.
@@ -1418,14 +1431,20 @@ async function completeTrackBirth(p: {
 async function undoTrackBirth(trackId: string, userId: string): Promise<void> {
   try {
     const db = await getDb();
-    await db
-      .delete(links)
-      .where(
-        or(
-          and(eq(links.fromType, "track"), eq(links.fromId, trackId)),
-          and(eq(links.toType, "track"), eq(links.toId, trackId))
-        )
-      );
+    await commitLinkWrite(
+      (tx) =>
+        deleteLinks(
+          tx,
+          {
+            where: or(
+              and(eq(links.fromType, "track"), eq(links.fromId, trackId)),
+              and(eq(links.toType, "track"), eq(links.toId, trackId))
+            )!,
+          },
+          { actor: { userId }, reason: "undo" }
+        ),
+      db
+    );
     await (await repo()).delete(trackId, userId);
   } catch (err) {
     logger.error({ err, trackId }, "a goal's failed birth could not be undone");
@@ -1453,7 +1472,10 @@ function assertNameHeldBySameMethod(
   });
 }
 
-/** The tracks that already replace `trackId` (newer versions of it). */
+/**
+ * The tracks that already replace `trackId` (newer versions of it), by LIVE
+ * `replaces` edges only: a released one no longer makes a newer version.
+ */
 async function replacingTrackIds(trackId: string): Promise<string[]> {
   const db = await getDb();
   const rows = await db
@@ -1464,7 +1486,8 @@ async function replacingTrackIds(trackId: string): Promise<string[]> {
         eq(links.fromType, "track"),
         eq(links.toType, "track"),
         eq(links.toId, trackId),
-        eq(links.linkType, REPLACES_LINK_TYPE)
+        eq(links.linkType, REPLACES_LINK_TYPE),
+        liveLinkWhere()
       )
     );
   return rows.map((r) => r.fromId);
@@ -2079,6 +2102,9 @@ export async function applyTrackStatus(
         "A verdict is required.",
     });
   }
+  // The fact's id and time, shared by the repository's echo and the owed
+  // fact: the delivery adopts the echo as the ONE events row (no second).
+  const statusFact = { id: randomUUID(), at: new Date() };
   const updated = await (
     await repo()
   ).transitionStatus(
@@ -2108,7 +2134,8 @@ export async function applyTrackStatus(
           }
         : {}),
     },
-    userId
+    userId,
+    statusFact
   );
   if (!updated) {
     throw new TRPCError({
@@ -2116,7 +2143,11 @@ export async function applyTrackStatus(
       message: `Goal "${track.name}" changed while this was being decided — reload it and try again.`,
     });
   }
-  void emitSideEffects({
+  // Owed once the write is in (durable-events E2, FULL): its history
+  // row, then every reactor. Durable from here; never throws.
+  await oweAndDispatch({
+    id: statusFact.id,
+    at: statusFact.at,
     subjectType: "track",
     action: "update",
     subjectId: track.id,
@@ -2129,9 +2160,8 @@ export async function applyTrackStatus(
       toStatus: status,
       ...(terminal ? { verdict } : {}),
     },
-  }).catch((err) =>
-    logger.warn({ err, trackId: track.id }, "track.update emit failed")
-  );
+    delivery: "full",
+  });
   // A goal no longer being worked waits on no judgement; one being worked
   // again shows its judge the claims still waiting.
   await refreshGoalJudgements(track.id);
@@ -2311,7 +2341,9 @@ export async function applyTrackStageAdvance(params: {
     });
   }
 
-  void emitSideEffects({
+  // Owed once the write is in (durable-events E2, FULL): its history
+  // row, then every reactor. Durable from here; never throws.
+  await oweAndDispatch({
     subjectType: "track",
     action: "stage_changed",
     subjectId: track.id,
@@ -2326,12 +2358,8 @@ export async function applyTrackStageAdvance(params: {
       workspaceId: project.workspaceId,
       userId,
     },
-  }).catch((err) =>
-    logger.warn(
-      { err, trackId: track.id, toStage },
-      "track.stage_changed emit failed"
-    )
-  );
+    delivery: "full",
+  });
 
   const outcome: StageGateOutcome = params.gate
     ? await applyStageGate(
@@ -3098,6 +3126,9 @@ export async function applyTrackDirection(
             resolveTrackKpi(track.kpi, patch.kpi, who.statedBy),
             patch.kpi
           );
+  // The echo's id and time, shared with the loop's owed fact when the patch
+  // switches it on: the delivery adopts the echo as the ONE events row.
+  const directionFact = { id: randomUUID(), at: new Date() };
   const updated = await (
     await repo()
   ).patchDirection(
@@ -3113,7 +3144,8 @@ export async function applyTrackDirection(
         ? { expectedCriteria: track.criteria ?? null }
         : {}),
     },
-    who.userId
+    who.userId,
+    directionFact
   );
   if (!updated) {
     const db = await getDb();
@@ -3145,16 +3177,19 @@ export async function applyTrackDirection(
   if (goal?.loop && readGoalLoop(goal.loop).on) {
     // Switched on (or on again): the loop looks now, through its one seam —
     // the `track.update` reactor (`goal-loop-reactor.ts`) — not a call here.
-    void emitSideEffects({
+    // Owed once the write is in (durable-events E2, FULL): its history
+    // row, then every reactor. Durable from here; never throws.
+    await oweAndDispatch({
+      id: directionFact.id,
+      at: directionFact.at,
       subjectType: "track",
       action: "update",
       subjectId: updated.id,
       userId: who.userId,
       workspaceId: project.workspaceId,
       data: { trackId: updated.id, projectId: project.id, loop: "on" },
-    }).catch((err) =>
-      logger.warn({ err, trackId: updated.id }, "track.update emit failed")
-    );
+      delivery: "full",
+    });
   }
   return { status: "updated", track: updated };
 }

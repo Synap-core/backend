@@ -1,7 +1,7 @@
 /**
  * `GET /computers/me/wakes` with a REAL computer key, through the REAL hub
  * auth door (its W1 grant fence), the REAL route and the REAL wake-lease read
- * (`loadWakerSeenAt`, what the hand-off roster reads), compiled and run as SQL
+ * (`loadWakerStamps`, what the hand-off roster reads), compiled and run as SQL
  * on PGlite. Stubbed: the key lookup (the row it returns is the shape
  * `machine-connect.ts` mints), the guest check.
  *
@@ -21,6 +21,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { Hono } from "hono";
 import { randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { CLI_MIN_VERSION } from "@synap-core/types/agents";
 import { aiDefaultCapabilities } from "@synap-core/types/grants";
 
 const h = vi.hoisted(() => ({
@@ -67,7 +68,7 @@ import * as schema from "@synap/database/schema";
 import "../../../access/grant-read.js";
 import { hubAuthMiddleware } from "../_middleware/auth.js";
 import { registerComputerWakesRoutes } from "./computer-wakes.js";
-import { loadWakerSeenAt } from "../../../services/computer-waker.js";
+import { loadWakerStamps } from "../../../services/computer-waker.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
 const BASIC =
@@ -168,7 +169,7 @@ const poll = (key: KeyName) =>
   app().request("/api/hub/computers/me/wakes", {
     headers: {
       authorization: `Bearer synap_${key}`,
-      "x-synap-runner": "synap-waker/0.9.9",
+      "x-synap-runner": `synap-waker/${CLI_MIN_VERSION}`,
     },
   });
 
@@ -184,10 +185,11 @@ describe("GET /computers/me/wakes — a real computer key (user_pat, AI grant)",
     expect(body.wakesAgents).toBe(false);
   });
 
-  it("its poll is the lease the hand-off roster reads (loadWakerSeenAt)", async () => {
+  it("its poll is the lease the hand-off roster reads (loadWakerStamps), with the version it said", async () => {
     expect((await poll("computer")).status).toBe(200);
-    const seen = await loadWakerSeenAt([COMPUTER]);
-    expect(seen.get(COMPUTER)).toBeInstanceOf(Date);
+    const seen = await loadWakerStamps([COMPUTER]);
+    expect(seen.get(COMPUTER)?.at).toBeInstanceOf(Date);
+    expect(seen.get(COMPUTER)?.version).toBe(CLI_MIN_VERSION);
   });
 
   it("another key holding the same grant is refused by the route", async () => {

@@ -13,8 +13,10 @@
  *      `uuid`, so an unchecked id reaches Postgres, throws, and the handler's
  *      catch-all reports a CLIENT mistake as a SERVER fault;
  *   2. the route is a THIN door — it enqueues onto the same `import-corpus`
- *      queue with the same payload as `trpc.import.enqueueLargeImport` and
- *      re-derives no chunking of its own.
+ *      queue with the payload the corpus worker reads (`ImportCorpusPayload`)
+ *      and re-derives no chunking of its own. It is the one door onto the
+ *      queue: the tRPC `import.enqueueLargeImport` door had no client and was
+ *      removed (intake waves 3+6).
  *
  * Strategy mirrors links.test.ts: an isolated Hono app mounting only
  * `registerCaptureRoutes`, with the heavy dependencies mocked.
@@ -49,8 +51,14 @@ vi.mock("@synap/jobs", () => ({
   }),
 }));
 
+// The run's progress as its session records it (owner-floored read).
+const readProgressMock = vi.fn(
+  async (_sessionId: string, _userId: string) => null as unknown
+);
 vi.mock("../../../services/import/corpus-job-read.js", () => ({
   readCorpusJob: (...args: unknown[]) => readJobMock(...args),
+  readCorpusRunProgress: (sessionId: string, userId: string) =>
+    readProgressMock(sessionId, userId),
 }));
 
 // The REAL queue name and send options: the options are under test.
@@ -101,6 +109,11 @@ vi.mock("./_shared.js", async (importOriginal) => {
 
 // Imports must come AFTER vi.mock (ESM hoisting handles this).
 import { OpenAPIHono } from "@hono/zod-openapi";
+import {
+  runWithCallingKey,
+  runWithGrant,
+  type KeyGrant,
+} from "@synap/database";
 import { registerCaptureRoutes } from "./capture.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
@@ -242,6 +255,103 @@ describe("GET /import/corpus-job/:jobId — input validation", () => {
     expect(body.output).toBeNull();
     // Additive, not replacing: the pre-existing fields must survive.
     expect(body).toMatchObject({ jobId: JOB_ID, state: "active" });
+  });
+
+  it("names the run session and returns the progress it records", async () => {
+    const progress = {
+      state: "running",
+      jobId: JOB_ID,
+      filesTotal: 3,
+      filesProcessed: 1,
+      filesFailed: 0,
+      chunk: 1,
+      chunks: 3,
+      updatedAt: "2026-12-11T10:00:00.000Z",
+    };
+    readJobMock.mockResolvedValue({
+      state: "active",
+      userId: USER_ID,
+      sessionId: RUN_SESSION_ID,
+      createdOn: null,
+      completedOn: null,
+    });
+    readProgressMock.mockResolvedValueOnce(progress);
+
+    const res = await buildTestApp().request(`/import/corpus-job/${JOB_ID}`);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      sessionId: RUN_SESSION_ID,
+      progress,
+    });
+    // Owner-floored on the caller, never on the job's say-so alone.
+    expect(readProgressMock).toHaveBeenCalledWith(RUN_SESSION_ID, USER_ID);
+  });
+
+  it("a failed job's pg-boss output (its error and stack) never reaches the poller", async () => {
+    readJobMock.mockResolvedValue({
+      state: "failed",
+      userId: USER_ID,
+      createdOn: null,
+      completedOn: null,
+      output: {
+        message: 'relation "x" does not exist',
+        stack: "Error: relation\n    at /app/node_modules/pg/lib/client.js:1",
+      },
+    });
+    const res = await buildTestApp().request(`/import/corpus-job/${JOB_ID}`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.output).toBeNull();
+    expect(JSON.stringify(body)).not.toContain("node_modules");
+  });
+
+  it("a completed job's output is projected to its declared keys", async () => {
+    readJobMock.mockResolvedValue({
+      state: "completed",
+      userId: USER_ID,
+      createdOn: null,
+      completedOn: null,
+      output: { proposalId: "prop-1", internal: { secret: true } },
+    });
+    const res = await buildTestApp().request(`/import/corpus-job/${JOB_ID}`);
+    expect(((await res.json()) as { output: unknown }).output).toEqual({
+      proposalId: "prop-1",
+    });
+  });
+
+  it("a failed progress read degrades that field, never the answer", async () => {
+    readJobMock.mockResolvedValue({
+      state: "active",
+      userId: USER_ID,
+      sessionId: RUN_SESSION_ID,
+      createdOn: null,
+      completedOn: null,
+    });
+    readProgressMock.mockRejectedValueOnce(new Error("db down"));
+    const res = await buildTestApp().request(`/import/corpus-job/${JOB_ID}`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      state: "active",
+      progress: null,
+      progressUnreadable: true,
+    });
+  });
+
+  it("a job with no session reads no progress", async () => {
+    readProgressMock.mockClear();
+    readJobMock.mockResolvedValue({
+      state: "active",
+      userId: USER_ID,
+      sessionId: null,
+      createdOn: null,
+      completedOn: null,
+    });
+
+    const res = await buildTestApp().request(`/import/corpus-job/${JOB_ID}`);
+
+    expect(await res.json()).toMatchObject({ sessionId: null, progress: null });
+    expect(readProgressMock).not.toHaveBeenCalled();
   });
 
   it("404s another user's job without revealing that it exists", async () => {
@@ -417,7 +527,7 @@ describe("POST /import/enqueue-corpus — input validation", () => {
 });
 
 describe("POST /import/enqueue-corpus — thin door onto the existing background path", () => {
-  it("enqueues the SAME payload trpc.import.enqueueLargeImport sends and returns 202 + jobId", async () => {
+  it("enqueues the corpus payload the worker reads and returns 202 + jobId", async () => {
     const app = buildTestApp();
     const res = await postEnqueue(app, validBody());
 
@@ -429,8 +539,8 @@ describe("POST /import/enqueue-corpus — thin door onto the existing background
       workspaceId: WORKSPACE_ID,
     });
 
-    // Payload parity with routers/import.ts → ImportCorpusPayload. The route
-    // must not re-derive chunking or dedup — it hands the raw corpus over.
+    // The worker's ImportCorpusPayload. The route must not re-derive chunking
+    // or dedup — it hands the raw corpus over.
     expect(sendMock).toHaveBeenCalledTimes(1);
     expect(sendMock).toHaveBeenCalledWith(
       "import-corpus",
@@ -441,10 +551,8 @@ describe("POST /import/enqueue-corpus — thin door onto the existing background
         items: validBody().items,
         // Deterministic unless asked (D4): the schema default travels with the job.
         aiStructure: false,
-        // BOTH doors stamp the resolved import session — routers/import.ts:254
-        // and rest/capture.ts:378, the same `...(session.sessionId ? … : {})`
-        // spread — so a session cancel can find a corpus that has not started
-        // yet. Parity is what this test pins, and it holds.
+        // The door stamps the resolved import session, so a session cancel
+        // can find a corpus that has not started yet.
         sessionId: RUN_SESSION_ID,
       },
       {
@@ -595,5 +703,51 @@ describe("POST /import/enqueue-corpus — thin door onto the existing background
 
     expect(res.status).toBe(403);
     expect(sendMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /import/corpus-job/:jobId — a scoped key follows the job it queued", () => {
+  // An agent's or a computer's key: limited permissions, every space.
+  const scoped: KeyGrant = {
+    scopes: [
+      {
+        permissions: ["entity.*.read", "entity.*.create"],
+        workspaceIds: null,
+        projectIds: null,
+        entityIds: null,
+      },
+    ],
+    clientId: null,
+  };
+  const poll = (key: string) =>
+    runWithGrant(scoped, () =>
+      runWithCallingKey(key, () =>
+        buildTestApp().request(`/import/corpus-job/${JOB_ID}`)
+      )
+    );
+  const job = (apiKeyId: string | null) =>
+    readJobMock.mockResolvedValue({
+      state: "completed",
+      userId: USER_ID,
+      apiKeyId,
+      createdOn: null,
+      completedOn: null,
+    });
+
+  it("reads the job its own key queued (it was refused: the CLI said 'waiting for a worker' for 10 min)", async () => {
+    job("key-a");
+    const res = await poll("key-a");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      jobId: JOB_ID,
+      state: "completed",
+    });
+  });
+
+  it("never reads a job another key queued, or one a person queued", async () => {
+    job("key-b");
+    expect((await poll("key-a")).status).toBe(404);
+    job(null);
+    expect((await poll("key-a")).status).toBe(404);
   });
 });

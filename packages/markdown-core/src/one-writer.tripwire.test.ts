@@ -128,8 +128,12 @@ function dynamicStrings(fileName: string, src: string): string[] {
 /** A directive OPENER built at runtime: a line-start colon run, then a name. */
 const DIRECTIVE_WRITE =
   /(?:^|\n)[ \t]*(?::{2,}|\$\{[^}]*(?:colon|fence|":"\.repeat)[^}]*\})(?:synap-|\$\{)/i;
-/** The legacy mention form `@label (id)`. */
-const MENTION_WRITE = /@\$\{[^}]*\}\s*\(\s*\$\{[^}]*\}\s*\)/;
+/**
+ * The legacy mention form `@label (id)`: the `@` opens a token (start of the
+ * text, a space or an opening mark), so a `ref@sha (status)` line
+ * (`${dir}@${sha} (${status})`, synap-cli's ship command) is not a mention.
+ */
+const MENTION_WRITE = /(?:^|[\s([{"'>])@\$\{[^}]*\}\s*\(\s*\$\{[^}]*\}\s*\)/;
 /** An inline-formatting opener or tone suffix built at runtime. */
 const FORMAT_WRITE = /:(?:u|color)\[\$\{|==\$\{[^}]*\}==|\{tone=\$\{/;
 const FORMAT_WRITER =
@@ -189,6 +193,11 @@ describe("tripwire scan is looking (non-vacuity)", () => {
     const found = dynamicStrings("sample.ts", sample);
     expect(found.filter((t) => DIRECTIVE_WRITE.test(t))).toHaveLength(3);
     expect(found.filter((t) => MENTION_WRITE.test(t))).toHaveLength(2);
+    // A `ref@sha (status)` line is not a mention: the `@` opens no token.
+    expect(MENTION_WRITE.test("at ${dir}@${s8} (${status}): not queued")).toBe(
+      false
+    );
+    expect(MENTION_WRITE.test("Asked ${name}: @${label} (${id})")).toBe(true);
     // key separators (`${a}::${b}`) and diagnostics ("`:::x` is never closed") are not writers
     expect(DIRECTIVE_WRITE.test("${a}::${b}")).toBe(false);
     expect(DIRECTIVE_WRITE.test("\\`:::${name}\\` is never closed")).toBe(

@@ -31,7 +31,11 @@ import {
 import type { StatusKind } from "../../components/status-pill";
 import type { WorkEntry } from "@synap-core/types/work-view";
 import { decisionEntry } from "../../../_lib/timeline/timeline-model";
-import { proposalHeading } from "@synap-core/types/proposals/readings";
+import {
+  proposalHeading,
+  proposalSubjectKind,
+  proposalSubjectName,
+} from "@synap-core/types/proposals/readings";
 import {
   proposalOpenPath,
   proposalRequesterParts,
@@ -47,6 +51,10 @@ export interface HistoryProposal extends ProposalRequesterFacts {
   targetType?: string | null;
   targetId?: string | null;
   targetName?: string | null;
+  /** The changed entity's own kind, as the pod read it. */
+  targetProfileSlug?: string | null;
+  /** The pod's resolved refs, where an id-only target finds its name. */
+  objectRefs?: unknown;
   data?: unknown;
   request?: { data?: unknown } | null;
   /** What its approval made that the viewer may open (`proposals.list`). */
@@ -139,12 +147,24 @@ function pastTitle(p: HistoryProposal): string {
     data: payload,
   });
   if (verbRun) return verbRun.recordTitle;
+  // The object by its kind and its name ("Updated Decision “Ship Monday”"),
+  // never "Updated Job" five times (review 0d30741a).
   return buildObjectActionTitle({
     action: String(p.proposalType ?? "change"),
-    objectKind: String(p.targetType ?? ""),
-    objectName: p.targetName ? String(p.targetName) : undefined,
+    objectKind: subjectKindOf(p),
+    objectName: proposalSubjectName(p, payload) ?? undefined,
     mood: "past",
   });
+}
+
+/** The kind of object a decision was about: the one reading, never "Entity". */
+function subjectKindOf(p: HistoryProposal): string {
+  return p.targetType
+    ? proposalSubjectKind(
+        { ...p, targetType: String(p.targetType) },
+        p.request?.data ?? p.data
+      )
+    : "";
 }
 
 function whoOf(p: HistoryProposal, askedBy: string | null): ProposalWho | null {
@@ -173,7 +193,7 @@ export function historyRow(p: HistoryProposal): HistoryRow {
     status: p.status,
     statusLabel: resolveStatusLabel(p.status),
     tone: STATUS_TONE[p.status] ?? "unknown",
-    kindLabel: resolveObjectNoun(p.targetType),
+    kindLabel: resolveObjectNoun(subjectKindOf(p) || null),
     targetType: p.targetType ?? null,
     askedBy,
     who,

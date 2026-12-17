@@ -35,10 +35,12 @@ import {
   sql,
   ProjectRepository,
   projectTracks,
+  holdEchoes,
 } from "@synap/database";
 import type { ProjectTrack } from "@synap/database/schema";
 import { AccessContext, scopedDb } from "../../access/index.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
+import { randomUUID } from "node:crypto";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { auditLog } from "../../utils/audit-log.js";
 import {
@@ -214,18 +216,38 @@ export async function updateProjectGoverned(
     }
   }
 
-  // 5. Write.
-  const repo = new ProjectRepository(db, new EventRepository(sql));
+  // 5. Write: the patch and its fact commit together (durable events W-d2).
+  // The fact's id and time are shared by the repository's echo and the owed
+  // fact: the delivery adopts the echo as the ONE events row of that type.
   // The repo's write is owner-floored (`projects.user_id = userId`); zero rows
   // there is a project this caller can SEE but not write — a refusal, not a
   // server fault. Typed so both doors map it (was a bare Error ⇒ 500 on tRPC).
+  const fact = { id: randomUUID(), at: new Date() };
   let row: UpdatedRow;
+  let owed: Awaited<ReturnType<typeof oweEvent>>;
   try {
-    row = await repo.update(
-      id,
-      { ...patch, workspaceId: homeWorkspaceId },
-      userId
-    );
+    const echoes = holdEchoes(new EventRepository(sql));
+    ({ row, owed } = await db.transaction(async (tx) => {
+      const updated = await new ProjectRepository(tx, echoes.repo).update(
+        id,
+        { ...patch, workspaceId: homeWorkspaceId },
+        userId,
+        fact
+      );
+      const owedFact = await oweEvent(tx, {
+        id: fact.id,
+        at: fact.at,
+        subjectType: "project",
+        action: "update",
+        subjectId: id,
+        userId,
+        workspaceId: target.workspaceId ?? null,
+        data: {},
+        delivery: "full",
+      });
+      return { row: updated, owed: owedFact };
+    }));
+    await echoes.flush();
   } catch (err) {
     if (err instanceof Error && err.message === "Project not found") {
       throw new TRPCError({
@@ -263,13 +285,7 @@ export async function updateProjectGoverned(
     workspaceId: target.workspaceId ?? undefined,
   });
 
-  emitSideEffects({
-    subjectType: "project",
-    action: "update",
-    subjectId: id,
-    userId,
-    workspaceId: target.workspaceId ?? undefined,
-  });
+  await dispatchOwed(owed);
 
   return { status: "updated", row };
 }

@@ -585,7 +585,7 @@ describe("AgentLiveRuns", () => {
     expect(renderToStaticMarkup(<AgentLiveRuns agentId={A} />)).toBe("");
     h.failing.add("focusSessions.list");
     expect(text(renderToStaticMarkup(<AgentLiveRuns agentId={A} />))).toContain(
-      "What it is doing couldn’t be read."
+      "Couldn’t load what it is doing."
     );
     h.failing.delete("focusSessions.list");
   });

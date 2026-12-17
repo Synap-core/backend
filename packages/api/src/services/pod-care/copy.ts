@@ -90,6 +90,67 @@ export const POD_CARE_COPY_EN = {
     "The host’s answer to {action} was replaced before the pod could read it, so it is not known whether it ran.",
   "podCare.failed.timeout":
     "The host did not answer {action} within {minutes} minutes.",
+
+  // Notices: a failure the pod cannot fix by itself. The card says what
+  // failed, in the server's own numbers, and the steps that fix it; it
+  // closes by itself once the condition clears.
+  "podCare.notice.labelAgain": "{label} ({n})",
+  "podCare.notice.unblocks":
+    "Your pod is covered again once this works; the card then closes by itself",
+  "podCare.notice.closes":
+    "This card closes by itself once your pod sees it working again.",
+
+  "podCare.backup.label": "Get your backups working again",
+  "podCare.backup.why.failed":
+    "The newest backup, or its restore check, failed. Last good backup: {when}.",
+  "podCare.backup.why.suspect":
+    "The newest backup saw data missing (a sudden drop), so it is not trusted. Last good backup: {when}.",
+  "podCare.backup.why.stale":
+    "No backup has succeeded since {when}; one is expected every day.",
+  "podCare.backup.when.never": "none yet",
+  "podCare.backup.step.open":
+    "Open Backups in pod admin and read what the newest run says.",
+  "podCare.backup.step.run":
+    "On the pod host, run `synap backup` and read its error.",
+
+  "podCare.job.label": "Get TimescaleDB job {job} running again",
+  "podCare.job.why.since":
+    "{what} has not succeeded since {when} (it runs every {every}). Last error: {error}",
+  "podCare.job.why.never":
+    "{what} has never succeeded in {runs} runs. Last error: {error}",
+  "podCare.job.noError": "none recorded.",
+  "podCare.job.what": "{proc}",
+  "podCare.job.whatOn": "{proc} of {table}",
+  "podCare.job.proc.policy_compression": "Compression",
+  "podCare.job.proc.policy_retention": "Retention",
+  "podCare.job.proc.policy_reorder": "Reordering",
+  "podCare.job.proc.policy_refresh_continuous_aggregate": "The refresh",
+  "podCare.job.proc.policy_job_stat_history_retention":
+    "Clearing the job history",
+  "podCare.job.step.extension":
+    "First update the TimescaleDB extension (its own card): an extension behind its image is the first suspect.",
+  "podCare.job.step.doctor":
+    "On the pod host, run `synap doctor` and read its timescaledb-jobs line.",
+  "podCare.job.step.runbook":
+    "If the database lags its image, follow deploy/runbooks/timescaledb-update.md.",
+
+  "podCare.queue.label": "Get the scheduled job {queue} running again",
+  "podCare.queue.why.since":
+    "{queue} has failed {failures} runs in a row and has not succeeded since {when} (it runs every {every}). Last error: {error}",
+  "podCare.queue.why.never":
+    "{queue} has failed all {failures} of its runs so far. Last error: {error}",
+  "podCare.queue.step.logs":
+    "On the pod host, run `synap logs` and look for {queue} to read the whole error.",
+  "podCare.queue.step.doctor":
+    "Run `synap doctor`: it checks the database and the services the job needs.",
+
+  "podCare.extension.label": "Update the TimescaleDB extension",
+  "podCare.extension.why":
+    "The database runs TimescaleDB {installed}; its postgres image ships {available}. Background jobs (compression, retention) can fail until it is updated.",
+  "podCare.extension.step.enable":
+    "On the pod host, run `synap config set SYNAP_UPDATE_TSDB_EXTENSION=update`.",
+  "podCare.extension.step.update":
+    "Then run `synap update --force`: it takes a backup, stops the services for about a minute and updates the extension.",
 } as const;
 
 export type PodCareCopyKey = keyof typeof POD_CARE_COPY_EN;

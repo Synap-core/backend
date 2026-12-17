@@ -49,6 +49,10 @@ import {
   BLOCKED_SLOT_RECURRENCE_CRON,
 } from "./workers/blocked-slot-recurrence-scanner.js";
 import {
+  REPEAT_PAST_DUE_SCAN_QUEUE,
+  REPEAT_PAST_DUE_SCAN_CRON,
+} from "./workers/repeat-next.js";
+import {
   PLAYBOOK_LESSONS_QUEUE,
   PLAYBOOK_LESSONS_CRON,
 } from "./workers/playbook-lessons-scanner.js";
@@ -128,6 +132,10 @@ import {
   FRAME_READ_LOG_RETENTION_CRON,
   FRAME_READ_LOG_RETENTION_QUEUE,
 } from "./workers/frame-read-log-retention.js";
+import {
+  WRITE_RECEIPTS_RETENTION_CRON,
+  WRITE_RECEIPTS_RETENTION_QUEUE,
+} from "./workers/write-receipts-retention.js";
 import {
   PUSH_DEVICE_SWEEP_QUEUE,
   PUSH_DEVICE_SWEEP_CRON,
@@ -368,7 +376,7 @@ export async function registerCronSchedules(): Promise<void> {
   logger.info("Registered cron: playbook-run-reaper (every 5min)");
 
   // Chat turn reaper (every ~15min — fails chat_turns stuck in "running" past
-  // CHAT_TURN_STUCK_HOURS, default 2h; process-crash mid-stream failsafe)
+  // default 30 min, CHAT_TURN_STUCK_HOURS overrides; process-crash mid-stream failsafe)
   await scheduleSafe(boss, CHAT_TURN_REAPER_QUEUE, CHAT_TURN_REAPER_CRON, {});
   logger.info("Registered cron: chat-turn-reaper (every 15min)");
 
@@ -476,6 +484,16 @@ export async function registerCronSchedules(): Promise<void> {
     "Registered cron: blocked-slot.recurrence-scan (daily at 3:50 AM UTC)"
   );
 
+  // Recurring items: the hourly past-due sweep (at :07). A bounded read of
+  // the dated index; each late item through the one next-item door.
+  await scheduleSafe(
+    boss,
+    REPEAT_PAST_DUE_SCAN_QUEUE,
+    REPEAT_PAST_DUE_SCAN_CRON,
+    {}
+  );
+  logger.info("Registered cron: repeat.past-due-scan (hourly at :07)");
+
   // Structure-guideline scanner (daily at 3:55 AM UTC — after the blocked-slot
   // scanner). Files PENDING governance.structure_guideline proposals from
   // repeated reasoned extraction rejects; a guideline is only ever written by a
@@ -556,6 +574,15 @@ export async function registerCronSchedules(): Promise<void> {
   logger.info(
     "Registered cron: frame-read-log-retention (daily at 2:35 AM UTC)"
   );
+
+  // Write receipts keep 24 hours (write_receipts, 0531): hourly, in batches.
+  await scheduleSafe(
+    boss,
+    WRITE_RECEIPTS_RETENTION_QUEUE,
+    WRITE_RECEIPTS_RETENTION_CRON,
+    {}
+  );
+  logger.info("Registered cron: write-receipts-retention (hourly at :43)");
 
   // Phones unused for 90 days stop getting pushes (daily at 2:50 AM UTC).
   await scheduleSafe(boss, PUSH_DEVICE_SWEEP_QUEUE, PUSH_DEVICE_SWEEP_CRON, {});

@@ -157,11 +157,16 @@ describe("control — an in-app PROFILE binding still mirrors as before", () => 
 
 describe("setProfileRenderer — the command bar, a host slot (frame contract 22)", () => {
   const bar = { kind: "cell" as const, cellKey: "cell:acme:bar", props: {} };
+  /** The row a pod stores for a bar cell (widget_definitions, contentKind kept). */
+  const barRow = {
+    workspaceId: null,
+    rendererType: "frame",
+    contentKind: "command-bar",
+    isActive: true,
+  };
 
   it("binds `command-bar` at the pod without a profile row, and never mirrors", async () => {
-    calls.cellRows = [
-      { workspaceId: null, rendererType: "frame", isActive: true },
-    ];
+    calls.cellRows = [barRow];
     await expect(
       setProfileRenderer({ ...podInput, profileSlug: "command-bar", ref: bar })
     ).resolves.toBeUndefined();
@@ -176,9 +181,7 @@ describe("setProfileRenderer — the command bar, a host slot (frame contract 22
   });
 
   it("a space overrides it like any look, and the pod's can be cleared", async () => {
-    calls.cellRows = [
-      { workspaceId: null, rendererType: "frame", isActive: true },
-    ];
+    calls.cellRows = [barRow];
     await setProfileRenderer({
       ...podInput,
       scope: "workspace",
@@ -204,6 +207,44 @@ describe("setProfileRenderer — the command bar, a host slot (frame contract 22
         profileSlug: "command-bar",
         slot: "card",
         ref: bar,
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(calls.setRendererBinding).not.toHaveBeenCalled();
+  });
+
+  it("refuses a binding to a cell that cannot draw the bar, plainly, and writes nothing", async () => {
+    // A frame cell made for a record's page: the one resolution never draws
+    // it as the bar, so the write that used to succeed is refused.
+    calls.cellRows = [{ ...barRow, contentKind: "entity-detail" }];
+    await expect(
+      setProfileRenderer({ ...podInput, profileSlug: "command-bar", ref: bar })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining('it is made for "entity-detail"'),
+    });
+    // The bundle's bar as a pod stored it before 16 Dec 2026 ("widget").
+    calls.cellRows = [{ ...barRow, contentKind: "widget" }];
+    await expect(
+      setProfileRenderer({ ...podInput, profileSlug: "command-bar", ref: bar })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // A bar cell that does not run in a frame.
+    calls.cellRows = [{ ...barRow, rendererType: "iframe" }];
+    await expect(
+      setProfileRenderer({ ...podInput, profileSlug: "command-bar", ref: bar })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // No such cell, and a renderer that is no cell at all.
+    calls.cellRows = [];
+    await expect(
+      setProfileRenderer({ ...podInput, profileSlug: "command-bar", ref: bar })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("not an installed, active cell"),
+    });
+    await expect(
+      setProfileRenderer({
+        ...podInput,
+        profileSlug: "command-bar",
+        ref: { kind: "view", viewId: "v-1" },
       })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(calls.setRendererBinding).not.toHaveBeenCalled();

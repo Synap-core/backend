@@ -20,6 +20,7 @@ const read = vi.hoisted(() => ({
   entity: { entity: { title: "Acme deal" } } as unknown,
   entityLoading: false,
   project: { project: { name: "Launch" } } as unknown,
+  document: { document: { title: "Board memo" } } as unknown,
   bodies: [] as Array<{ body: string; id: string; breadcrumb: unknown }>,
   answered: (data: () => unknown, loading: () => boolean = () => false) => ({
     useQuery: (_input: unknown, opts?: { enabled?: boolean }) => {
@@ -47,6 +48,7 @@ vi.mock("../../../lib/trpc", () => ({
     tracks: { get: read.answered(() => undefined) },
     playbooks: { process: read.answered(() => undefined) },
     projects: { get: read.answered(() => read.project) },
+    documents: { get: read.answered(() => read.document) },
   },
 }));
 
@@ -185,5 +187,16 @@ describe("AttachedSurfaceView: a project's surface (lane G2: a project is hosted
     );
     expect(html).toContain("Open Launch");
     expect(html).toContain(`href="/open/project/${P}"`);
+  });
+});
+
+describe("AttachedSurfaceView: a document's look (Look picker slice 3)", () => {
+  const D = "44444444-4444-4444-8444-444444444444";
+  it("names the document by its own read, never as a bare kind", () => {
+    const html = renderToStaticMarkup(
+      <AttachedSurfaceView anchor={{ kind: "document", id: D }} surfaceId={S} />
+    );
+    expect(html).toContain("Open Board memo");
+    expect(html).toContain(`href="/open/document/${D}"`);
   });
 });

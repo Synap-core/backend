@@ -62,6 +62,16 @@ export const SIBLINGS = [
     noMirror:
       "no file in this repo is generated from app-bases: its readers read ../synap-app in place",
   },
+  {
+    dir: "synap-cli",
+    repo: "Synap-core/synap-cli",
+    mirrors: [],
+    // The minimum-CLI tripwire (`CLI_MIN_VERSION` at most npm's `latest`,
+    // plan d8d386c6 §2) runs where synap-cli is laid out: a bump of this pin
+    // runs it again.
+    noMirror:
+      "Laid out, never mirrored: the minimum-CLI tripwire runs beside it and reads the released version from npm",
+  },
 ];
 
 // ── pure decisions ───────────────────────────────────────────────────────────

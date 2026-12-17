@@ -17,6 +17,7 @@ import { resolveProposalAction } from "./action.js";
 import { isPlaybookSessionStartProposal } from "./session-start.js";
 import { isLikelyUUID } from "./proposal-utils.js";
 import { normalizeObjectKind } from "../vocabulary/object-kinds.js";
+import { isUpdatePackData } from "./item-pack.js";
 
 /** The key the executor's refs live under in `proposals.data`. */
 export const PROPOSAL_LANDED_KEY = "landed" as const;
@@ -270,15 +271,37 @@ export function isProposalGraph(row: ProposalLandedRow): boolean {
 }
 
 /**
+ * An item pack (`item-pack.ts`): N records reviewed item by item in ONE
+ * request. Its `targetId` is the pack's own id (an update pack's batch id),
+ * no object: nothing opens on it, nothing is "about" it.
+ */
+export function isItemPackProposal(row: ProposalLandedRow): boolean {
+  if (
+    row.proposalType === "update_pack" ||
+    row.proposalType === "cleanup_pack"
+  ) {
+    return true;
+  }
+  const data = record(row.data);
+  return isUpdatePackData(data) || isUpdatePackData(data?.data);
+}
+
+/**
  * The object the request is ABOUT: its target, except where the target is no
- * object (a graph's correlation id, a run's playbook, a create's id before it
+ * object (an item pack's own id, a graph's correlation id, a run's playbook, a create's id before it
  * exists, a removal's once applied), a facet (its entity), a merge (its
  * survivor).
  */
 function intentObject(
   row: ProposalLandedRow
 ): { kind: ProposalLandedKind; id: string } | null {
-  if (isPlaybookSessionStartProposal(row) || isProposalGraph(row)) return null;
+  if (
+    isPlaybookSessionStartProposal(row) ||
+    isProposalGraph(row) ||
+    isItemPackProposal(row)
+  ) {
+    return null;
+  }
   const data = record(row.data);
   const verb = resolveProposalAction(row);
   const applied = isProposalApplied(row);

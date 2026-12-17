@@ -220,14 +220,14 @@ describe("a rule edit is titled as a rule (proposal 0a641510)", () => {
     expect(shown.review.targetName).toBe("work-units");
   });
 
-  it("a skill that is not a rule keeps the Tool noun", async () => {
+  it("an instruction skill that is not a rule reads Skill, never Tool (founder, 10–11 Dec 2026)", async () => {
     const [out] = await enrichProposalsForDisplay(
       [skillUpdate(SKILL_SEEN)],
       VIEWER
     );
     expect(
       (out as unknown as { review: { summary?: string } }).review.summary
-    ).toBe('Update Tool "creative-director"');
+    ).toBe('Update Skill "creative-director"');
   });
 });
 

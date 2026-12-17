@@ -13,7 +13,16 @@
  * earlier row (`seq`) of its `subject_key` is still owed and unparked. A
  * parked row stops holding its subject back.
  */
-import { and, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  sql,
+} from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../schema/index.js";
 import {
@@ -83,6 +92,29 @@ export interface OwedEventRow {
   duplicate: boolean;
 }
 
+/** The most rows one batched outbox INSERT carries (bind-parameter headroom). */
+const OUTBOX_INSERT_CHUNK = 500;
+
+/**
+ * The run of rows from `start` that can share one INSERT: each has its own id
+ * (so the result maps back), no dedupe key, and a subject no earlier row of
+ * the run has.
+ */
+function keylessDistinctRun(
+  rows: readonly EventOutboxInsert[],
+  start: number
+): EventOutboxInsert[] {
+  const run: EventOutboxInsert[] = [];
+  const subjects = new Set<string>();
+  for (let i = start; i < rows.length; i++) {
+    const row = rows[i];
+    if (row.dedupeKey != null || !row.id || subjects.has(row.subjectKey)) break;
+    subjects.add(row.subjectKey);
+    run.push(row);
+  }
+  return run;
+}
+
 /**
  * Owe the facts — call inside the caller's transaction, in the order they
  * happened (`seq` follows the insert order). A fact whose `dedupeKey` is
@@ -94,8 +126,30 @@ export async function insertEventOutbox(
 ): Promise<OwedEventRow[]> {
   const out: OwedEventRow[] = [];
   // One INSERT per row: `seq` is the owe order, and a dedupe conflict must
-  // name the row it lost to.
-  for (const row of rows) {
+  // name the row it lost to. EXCEPT a run of keyless rows on distinct
+  // subjects (a purge's de-index facts): nothing in it can conflict, and
+  // `seq` orders a subject's own rows only (the claim waits on an earlier
+  // row of the SAME subject_key), so the run is ONE insert, in chunks.
+  for (let i = 0; i < rows.length;) {
+    const run = keylessDistinctRun(rows, i);
+    if (run.length > 1) {
+      const byId = new Map<string, OwedEventRow>();
+      for (let c = 0; c < run.length; c += OUTBOX_INSERT_CHUNK) {
+        const inserted = await tx
+          .insert(eventOutbox)
+          .values(run.slice(c, c + OUTBOX_INSERT_CHUNK) as EventOutboxInsert[])
+          .returning({ id: eventOutbox.id, createdAt: eventOutbox.createdAt });
+        for (const r of inserted) byId.set(r.id, { ...r, duplicate: false });
+      }
+      for (const row of run) {
+        const got = byId.get(row.id as string);
+        if (!got) throw new Error(`event outbox: ${row.id} was not inserted`);
+        out.push(got);
+      }
+      i += run.length;
+      continue;
+    }
+    const row = rows[i++];
     const insert = tx.insert(eventOutbox).values(row);
     const returning = { id: eventOutbox.id, createdAt: eventOutbox.createdAt };
     // No key, nothing to dedupe on: a plain insert (the conflict target is
@@ -128,6 +182,57 @@ export async function insertEventOutbox(
   return out;
 }
 
+/**
+ * Fold a projection signal into its minute's ONE trailing row (plan decision
+ * E2, delivery `signal`): the first signal of the minute was owed and
+ * delivered on its own (`insertEventOutbox`, its `dedupeKey`); every later
+ * one lands here, on `row.dedupeKey` (the trailing key). The first fold
+ * inserts the row held until `dueAt` (the minute's end: no inline dispatch
+ * can claim it before, the sweeper delivers it after); each later fold
+ * replaces its payload with the latest, while it is still owed and no
+ * dispatcher has claimed it. Call inside the caller's transaction.
+ */
+export async function foldEventOutboxSignal(
+  tx: Db | Tx,
+  row: EventOutboxInsert & { dedupeKey: string },
+  dueAt: Date
+): Promise<OwedEventRow> {
+  const returning = { id: eventOutbox.id, createdAt: eventOutbox.createdAt };
+  const [folded] = await tx
+    .insert(eventOutbox)
+    .values({ ...row, claimedUntil: dueAt })
+    .onConflictDoUpdate({
+      target: eventOutbox.dedupeKey,
+      targetWhere: isNotNull(eventOutbox.dedupeKey),
+      set: {
+        payload: sql`excluded.payload`,
+        workspaceId: sql`excluded.workspace_id`,
+        cause: sql`excluded.cause`,
+      },
+      // Already delivered, or already TAKEN by a dispatcher (a fold racing
+      // the minute's end): the next minute's signal carries the state on.
+      // `attempts`, not `claimed_until`: the held row's `claimed_until` is
+      // its minute's end, so only a claim's `attempts + 1` says it was taken.
+      // A payload changed under a claim would be marked delivered unsent.
+      setWhere: and(isNull(eventOutbox.emittedAt), eq(eventOutbox.attempts, 0)),
+    })
+    .returning(returning);
+  if (folded) {
+    return { ...folded, duplicate: folded.id !== row.id };
+  }
+  const [held] = await tx
+    .select(returning)
+    .from(eventOutbox)
+    .where(eq(eventOutbox.dedupeKey, row.dedupeKey))
+    .limit(1);
+  if (!held) {
+    throw new Error(
+      `event outbox: ${row.dedupeKey} conflicted but no row holds it`
+    );
+  }
+  return { ...held, duplicate: true };
+}
+
 /** Take the row for one dispatch, or `null` (done, parked, held, or not its turn). */
 export async function claimOwedEvent(
   db: Db,
@@ -139,6 +244,11 @@ export async function claimOwedEvent(
 /**
  * Record a dispatch's outcome. Incomplete: backs off, keeping progress; the
  * 12th failed try parks the row (`parked: true`).
+ *
+ * Only while the caller still holds its claim (`claim`: the row its
+ * `claimOwedEvent` returned): a dispatcher whose lease lapsed and was taken
+ * by a later claim writes nothing (`settled: false`), so it can never null
+ * the later `emitted_at` or drop what the later attempt `delivered`.
  */
 export async function settleOwedEvent(
   db: Db,
@@ -148,13 +258,20 @@ export async function settleOwedEvent(
     delivered: string[];
     complete: boolean;
     error?: string | null;
-  }
-): Promise<{ parked: boolean }> {
-  return settleOutboxRow(EVENT_OUTBOX, db, id, {
-    complete: outcome.complete,
-    error: outcome.complete ? null : outcome.error,
-    progress: { eventId: outcome.eventId, delivered: outcome.delivered },
-  });
+  },
+  claim: Pick<EventOutboxRow, "attempts">
+): Promise<{ parked: boolean; settled: boolean }> {
+  return settleOutboxRow(
+    EVENT_OUTBOX,
+    db,
+    id,
+    {
+      complete: outcome.complete,
+      error: outcome.complete ? null : outcome.error,
+      progress: { eventId: outcome.eventId, delivered: outcome.delivered },
+    },
+    { attempts: claim.attempts }
+  );
 }
 
 /** Owed rows whose backoff lapsed and whose turn has come, least-tried first. */
@@ -232,4 +349,75 @@ export async function countParkedEvents(
     parked: Number(row?.parked ?? 0),
     oldest: row?.oldest ? new Date(row.oldest) : null,
   };
+}
+
+/** One type's parks on the UTC day of its newest park. */
+export interface ParkedEventTypeSummary {
+  type: string;
+  /** The UTC day (`YYYY-MM-DD`) of the type's newest park: the card's day. */
+  day: string;
+  /** Rows of the type parked on that UTC day. */
+  count: number;
+  /** The newest parked row's `<subjectType>:<subjectId>`. */
+  lastSubjectKey: string;
+  /** Its last delivery error (what the 12th try said), or null. */
+  lastError: string | null;
+}
+
+/**
+ * Per type in `types`, its NEWEST row parked at or after `since`, and how
+ * many rows of the type parked on that row's UTC day (the parked-events
+ * signal, plan E2). The day comes from the rows, never from the caller's
+ * clock: a row parked at 23:59:58 and signalled at 00:00:02 counts on its
+ * own day. A type with no park since `since` is left out. Bounds are bound
+ * as text: a Date bind crashes postgres.js 3.4.8 on the pod image.
+ */
+export async function summarizeParkedEventTypes(
+  db: Db,
+  types: readonly string[],
+  since: Date
+): Promise<ParkedEventTypeSummary[]> {
+  if (types.length === 0) return [];
+  const sinceIso = since.toISOString();
+  const out: ParkedEventTypeSummary[] = [];
+  for (const type of [...new Set(types)]) {
+    const [last] = await db
+      .select({
+        subjectKey: eventOutbox.subjectKey,
+        lastError: eventOutbox.lastError,
+        parkedAt: eventOutbox.parkedAt,
+      })
+      .from(eventOutbox)
+      .where(
+        and(
+          eq(eventOutbox.type, type),
+          isNotNull(eventOutbox.parkedAt),
+          sql`${eventOutbox.parkedAt} >= ${sinceIso}::timestamptz`
+        )
+      )
+      .orderBy(desc(eventOutbox.parkedAt))
+      .limit(1);
+    if (!last?.parkedAt) continue;
+    const day = new Date(last.parkedAt).toISOString().slice(0, 10);
+    const dayStart = `${day}T00:00:00.000Z`;
+    const [counted] = await db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(eventOutbox)
+      .where(
+        and(
+          eq(eventOutbox.type, type),
+          isNotNull(eventOutbox.parkedAt),
+          sql`${eventOutbox.parkedAt} >= ${dayStart}::timestamptz`,
+          sql`${eventOutbox.parkedAt} < ${dayStart}::timestamptz + interval '1 day'`
+        )
+      );
+    out.push({
+      type,
+      day,
+      count: Number(counted?.n ?? 0),
+      lastSubjectKey: last.subjectKey,
+      lastError: last.lastError ?? null,
+    });
+  }
+  return out;
 }

@@ -15,8 +15,19 @@
  * A drawing that fails (its code, the shared parts, a frame that never
  * starts or stops) stays in the reader: `drawn` is what the resolution
  * picked, so the layout does not jump when a frame fails late. The failure
- * names its step, and the card that names the view sits under it. A cell that
- * declines this view draws that card alone, never a failure.
+ * names its step and stands ALONE: Try again and "Show the basic look"
+ * (`failureAlone`), never the card that names the view under it. A cell that
+ * declines this view draws that card alone, never a failure; so does the
+ * basic look, which says the person chose it.
+ *
+ * A BOARD's waiting changes (plan b24e4f1a, Track 1 slice 1): a whiteboard
+ * request (`update_shapes`, `delete_shapes`) targets the board's document,
+ * and opens here (`proposalOpenPath`: `/open/view/<viewId>?change=<id>`).
+ * The page holds the changes waiting on its board's document
+ * (`useProposedChanges`) and draws their door (`ProposedChangesDoor`): the
+ * chip above the board, and the change opened in place of it, drawn ON the
+ * board by its renderer cell (`ProposedBoardRendered`), decided whole by the
+ * page's bar. Any other view holds none: nothing is read for it.
  */
 
 import { humanizeToken } from "@synap-core/types/vocabulary";
@@ -40,6 +51,10 @@ import { frameT } from "../../_lib/object/content/frame-copy";
 import { RendererSwitch } from "../../_lib/object/content/renderer-switch";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import { readerLayout } from "../reader-model";
+import {
+  ProposedChangesDoor,
+  useProposedChanges,
+} from "../../_lib/object/proposed/proposed-changes";
 
 /** Canvas lenses have no prose description worth showing on the web. */
 const CANVAS_VIEW_TYPES = new Set(["whiteboard", "mindmap"]);
@@ -80,6 +95,13 @@ export function ViewView({
   // Whether a renderer draws it decides what sits around the drawing.
   const drawn = useDrawsCell(subject, loaded?.workspaceId ?? null);
   const isPodAdmin = useConsoleRole() === "admin";
+  // A board's requests target its DOCUMENT: the changes waiting on it.
+  const boardDocumentId =
+    loaded?.type === "whiteboard" ? (loaded.documentId ?? "") : "";
+  const proposed = useProposedChanges(boardDocumentId, {
+    enabled: boardDocumentId.length > 0,
+    onLanded: () => void query.refetch(),
+  });
 
   if (query.isLoading) return <OpenLoading label="Loading view…" />;
   const data = query.data as ViewPayload | undefined;
@@ -106,7 +128,7 @@ export function ViewView({
   // which `flow.of` reads. Every other layout is named, never half-drawn.
   const snapshotKind = lens === "pipeline" ? viewKind(view.config) : null;
   const title = view.name?.trim() || t("view.untitled");
-  const identity = (notInstalled: boolean) => (
+  const identity = (notInstalled: boolean, basic: boolean) => (
     <div className="flex flex-col gap-4">
       {snapshotKind && (
         <ViewPipelineSnapshot
@@ -117,7 +139,11 @@ export function ViewView({
       <StopNote
         title={t("view.handoff.title")}
         body={
-          snapshotKind ? t("view.handoff.bodySnapshot") : t("view.handoff.body")
+          snapshotKind
+            ? t("view.handoff.bodySnapshot")
+            : basic
+              ? t("view.handoff.bodyBasic")
+              : t("view.handoff.body")
         }
         {...(notInstalled && isPodAdmin
           ? { note: frameT()("renderer.notInstalled") }
@@ -161,17 +187,21 @@ export function ViewView({
         ],
       }}
     >
-      <RenderedObject
-        subject={subject}
-        workspaceId={view.workspaceId ?? null}
-        title={title}
-        fill
-        fallback={({ notInstalled }) => identity(notInstalled)}
-        // A canvas's live room is its OWN document, read from the pod with
-        // the view: a cell that declares `document.room` joins it through
-        // the page, never by naming it.
-        roomDocumentId={canvas ? (view.documentId ?? null) : null}
-      />
+      <ProposedChangesDoor changes={proposed}>
+        <RenderedObject
+          subject={subject}
+          workspaceId={view.workspaceId ?? null}
+          title={title}
+          fill
+          fallback={({ notInstalled, basic }) => identity(notInstalled, basic)}
+          // A failed draw: its failure, Try again and the basic look only.
+          failureAlone
+          // A canvas's live room is its OWN document, read from the pod with
+          // the view: a cell that declares `document.room` joins it through
+          // the page, never by naming it.
+          roomDocumentId={canvas ? (view.documentId ?? null) : null}
+        />
+      </ProposedChangesDoor>
     </OpenObject>
   );
 }

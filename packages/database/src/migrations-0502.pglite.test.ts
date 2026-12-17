@@ -4,11 +4,17 @@
  *  - idempotent, mirrored in the baseline, its columns in the coherence list;
  *  - a producer's dedupe key is owed once (the first row comes back);
  *  - claim is a lease; an incomplete settle backs off and keeps progress;
+ *  - THE LEASE: a settle lands only while its caller still holds the claim
+ *    (its `attempts`): a stale dispatcher can neither null a later settle's
+ *    `emitted_at` nor drop what it `delivered`;
  *  - ORDER PER SUBJECT: a later fact of a subject is neither claimed nor
  *    listed while an earlier one is owed; another subject is not held back;
  *  - PARKING: the 12th failed try parks the row: never claimed or listed
  *    again, no longer holding its subject back, counted;
- *  - prune drops delivered rows past retention, never an owed or parked one.
+ *  - prune drops delivered rows past retention, never an owed or parked one;
+ *  - SIGNAL FOLD (W-b, plan E2): a minute's later signals fold into ONE
+ *    trailing row held to the minute's end with the latest payload; a fold
+ *    after that row was claimed or delivered changes nothing.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
@@ -20,6 +26,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import {
   claimOwedEvent,
   countParkedEvents,
+  foldEventOutboxSignal,
   EVENT_OUTBOX_MAX_ATTEMPTS,
   insertEventOutbox,
   listDueOwedEvents,
@@ -85,15 +92,33 @@ const lapse = () =>
     `UPDATE "event_outbox" SET "claimed_until" = now() - interval '1 second'`
   );
 
-const done = (id: string) =>
-  settleOwedEvent(db, id, { eventId: id, delivered: ["x"], complete: true });
-const fail = (id: string) =>
-  settleOwedEvent(db, id, {
-    eventId: null,
-    delivered: [],
-    complete: false,
-    error: "queue unavailable",
-  });
+/** The row's current claim (its `attempts`), as the last claim returned it. */
+async function claimOf(id: string): Promise<{ attempts: number }> {
+  const r = await pg.query<{ attempts: number }>(
+    `SELECT "attempts" FROM "event_outbox" WHERE "id" = $1`,
+    [id]
+  );
+  return { attempts: r.rows[0].attempts };
+}
+const done = async (id: string) =>
+  settleOwedEvent(
+    db,
+    id,
+    { eventId: id, delivered: ["x"], complete: true },
+    await claimOf(id)
+  );
+const fail = async (id: string) =>
+  settleOwedEvent(
+    db,
+    id,
+    {
+      eventId: null,
+      delivered: [],
+      complete: false,
+      error: "queue unavailable",
+    },
+    await claimOf(id)
+  );
 
 describe("migration 0502", () => {
   it("is mirrored in the baseline", () => {
@@ -147,12 +172,17 @@ describe("claim and settle", () => {
     expect(held).toMatchObject({ id: f.id, attempts: 1 });
     expect(await claimOwedEvent(db, f.id)).toBeNull(); // leased
 
-    await settleOwedEvent(db, f.id, {
-      eventId: f.id,
-      delivered: ["automation-trigger-match"],
-      complete: false,
-      error: "webhook-delivery",
-    });
+    await settleOwedEvent(
+      db,
+      f.id,
+      {
+        eventId: f.id,
+        delivered: ["automation-trigger-match"],
+        complete: false,
+        error: "webhook-delivery",
+      },
+      held!
+    );
     await ageAll();
     expect(await listDueOwedEvents(db)).not.toContain(f.id); // backing off
     await lapse();
@@ -169,6 +199,117 @@ describe("claim and settle", () => {
     expect(await claimOwedEvent(db, f.id)).toBeNull();
     await lapse();
     expect(await listDueOwedEvents(db)).toEqual([]);
+  });
+
+  it("THE LEASE: a dispatcher whose lease a later claim took settles nothing", async () => {
+    const f = fact("s1");
+    await insertEventOutbox(db, [f]);
+    const stale = await claimOwedEvent(db, f.id); // attempts 1
+    expect(stale).toMatchObject({ attempts: 1 });
+    // Its fan-out outlived the lease: the sweep claims the row again,
+    // delivers everything and settles.
+    await lapse();
+    const later = await claimOwedEvent(db, f.id); // attempts 2
+    expect(later).toMatchObject({ attempts: 2 });
+    expect(
+      await settleOwedEvent(
+        db,
+        f.id,
+        {
+          eventId: f.id,
+          delivered: ["automation-trigger-match", "webhook-delivery"],
+          complete: true,
+        },
+        later!
+      )
+    ).toEqual({ parked: false, settled: true });
+
+    // The stale dispatcher's incomplete settle lands NOWHERE: the row stays
+    // delivered, its progress whole.
+    expect(
+      await settleOwedEvent(
+        db,
+        f.id,
+        {
+          eventId: null,
+          delivered: [],
+          complete: false,
+          error: "webhook-delivery",
+        },
+        stale!
+      )
+    ).toEqual({ parked: false, settled: false });
+    const r = await pg.query<{
+      emitted: boolean;
+      delivered: string[];
+      event_id: string | null;
+      last_error: string | null;
+      claimed_until: Date | null;
+    }>(
+      `SELECT "emitted_at" IS NOT NULL AS emitted, "delivered", "event_id", "last_error", "claimed_until" FROM "event_outbox" WHERE "id" = $1`,
+      [f.id]
+    );
+    expect(r.rows[0]).toEqual({
+      emitted: true,
+      delivered: ["automation-trigger-match", "webhook-delivery"],
+      event_id: f.id,
+      last_error: null,
+      claimed_until: null,
+    });
+    await lapse();
+    await ageAll();
+    expect(await listDueOwedEvents(db)).toEqual([]);
+  });
+
+  it("THE LEASE: a stale settle cannot drop what the later attempt delivered", async () => {
+    const f = fact("s1");
+    await insertEventOutbox(db, [f]);
+    const stale = await claimOwedEvent(db, f.id);
+    await lapse();
+    const later = await claimOwedEvent(db, f.id);
+    await settleOwedEvent(
+      db,
+      f.id,
+      {
+        eventId: f.id,
+        delivered: ["automation-trigger-match"],
+        complete: false,
+        error: "webhook-delivery",
+      },
+      later!
+    );
+    // The stale one "completes" with an emptier progress: refused.
+    expect(
+      await settleOwedEvent(
+        db,
+        f.id,
+        { eventId: f.id, delivered: [], complete: true },
+        stale!
+      )
+    ).toEqual({ parked: false, settled: false });
+    const r = await pg.query<{ emitted: boolean; delivered: string[] }>(
+      `SELECT "emitted_at" IS NOT NULL AS emitted, "delivered" FROM "event_outbox" WHERE "id" = $1`,
+      [f.id]
+    );
+    expect(r.rows[0]).toEqual({
+      emitted: false,
+      delivered: ["automation-trigger-match"],
+    });
+  });
+
+  it("THE LEASE: a lapsed lease nobody took is still the caller's", async () => {
+    const f = fact("s1");
+    await insertEventOutbox(db, [f]);
+    const mine = await claimOwedEvent(db, f.id);
+    await lapse();
+    expect(
+      await settleOwedEvent(
+        db,
+        f.id,
+        { eventId: f.id, delivered: ["x"], complete: true },
+        mine!
+      )
+    ).toEqual({ parked: false, settled: true });
   });
 
   it("a fresh row is left to the inline dispatch (sweep grace)", async () => {
@@ -217,10 +358,10 @@ describe("parking", () => {
       [EVENT_OUTBOX_MAX_ATTEMPTS - 2, poison.id]
     );
     await claimOwedEvent(db, poison.id); // the 11th
-    expect(await fail(poison.id)).toEqual({ parked: false });
+    expect(await fail(poison.id)).toEqual({ parked: false, settled: true });
     await lapse();
     await claimOwedEvent(db, poison.id); // the 12th
-    expect(await fail(poison.id)).toEqual({ parked: true });
+    expect(await fail(poison.id)).toEqual({ parked: true, settled: true });
 
     await lapse();
     await ageAll();
@@ -247,7 +388,7 @@ describe("parking", () => {
     // Still listed (never left unlisted and unparked), and still first.
     expect(await listDueOwedEvents(db)).toEqual([stuck.id]);
     expect(await claimOwedEvent(db, stuck.id)).not.toBeNull();
-    expect(await fail(stuck.id)).toEqual({ parked: true });
+    expect(await fail(stuck.id)).toEqual({ parked: true, settled: true });
     // Its subject moves on.
     await lapse();
     expect(await listDueOwedEvents(db)).toEqual([next.id]);
@@ -261,7 +402,7 @@ describe("parking", () => {
       [EVENT_OUTBOX_MAX_ATTEMPTS + 3, f.id]
     );
     await claimOwedEvent(db, f.id);
-    expect(await done(f.id)).toEqual({ parked: false });
+    expect(await done(f.id)).toEqual({ parked: false, settled: true });
     expect((await countParkedEvents(db)).parked).toBe(0);
   });
 });
@@ -290,5 +431,96 @@ describe("prune", () => {
       `SELECT "id" FROM "event_outbox" ORDER BY "seq"`
     );
     expect(left.rows.map((r) => r.id)).toEqual([recent.id, owed.id, parked.id]);
+  });
+});
+
+describe("a projection signal folds into its minute's ONE trailing row (W-b)", () => {
+  const KEY =
+    "signal:connection_sync.progress.completed:conn-1:29400000:trailing";
+  const signal = (counts: number) =>
+    fact("conn-1", {
+      type: "connection_sync.progress.completed",
+      subjectKey: "signal:connection_sync:conn-1",
+      payload: {
+        subjectType: "connection_sync",
+        subjectId: "conn-1",
+        action: "progress",
+        data: { counts },
+        delivery: "signal",
+      },
+      dedupeKey: KEY,
+    });
+  const rows = async () =>
+    (
+      await pg.query<{
+        id: string;
+        payload: { data: { counts: number } };
+        held: boolean;
+      }>(
+        `SELECT "id", "payload", "claimed_until" > now() AS "held" FROM "event_outbox" WHERE "dedupe_key" = $1`,
+        [KEY]
+      )
+    ).rows;
+
+  it("the first fold makes the row, held; later folds keep ONE row with the latest payload", async () => {
+    const due = new Date(Date.now() + 60_000);
+    const first = await foldEventOutboxSignal(
+      db,
+      { ...signal(2), dedupeKey: KEY },
+      due
+    );
+    expect(first.duplicate).toBe(false);
+    const second = await foldEventOutboxSignal(
+      db,
+      { ...signal(3), dedupeKey: KEY },
+      due
+    );
+    expect(second).toMatchObject({ id: first.id, duplicate: true });
+    const left = await rows();
+    expect(left).toHaveLength(1);
+    expect(left[0]!.payload.data.counts).toBe(3);
+    expect(left[0]!.held).toBe(true);
+    // Held: no claim (inline or sweep) before the minute's end.
+    expect(await claimOwedEvent(db, first.id)).toBeNull();
+  });
+
+  it("once delivered, a late fold changes nothing", async () => {
+    const due = new Date(Date.now() + 60_000);
+    const first = await foldEventOutboxSignal(
+      db,
+      { ...signal(5), dedupeKey: KEY },
+      due
+    );
+    await pg.exec(`UPDATE "event_outbox" SET "emitted_at" = now()`);
+    const late = await foldEventOutboxSignal(
+      db,
+      { ...signal(9), dedupeKey: KEY },
+      due
+    );
+    expect(late).toMatchObject({ id: first.id, duplicate: true });
+    expect((await rows())[0]!.payload.data.counts).toBe(5);
+  });
+
+  it("once a dispatcher claimed it, a late fold cannot change what it delivers", async () => {
+    const due = new Date(Date.now() + 60_000);
+    const first = await foldEventOutboxSignal(
+      db,
+      { ...signal(5), dedupeKey: KEY },
+      due
+    );
+    // The minute ended: the sweeper takes the row, with the payload it read.
+    await lapse();
+    const claim = await claimOwedEvent(db, first.id);
+    expect(claim).not.toBeNull();
+    const late = await foldEventOutboxSignal(
+      db,
+      { ...signal(9), dedupeKey: KEY },
+      due
+    );
+    expect(late).toMatchObject({ id: first.id, duplicate: true });
+    // The row still holds what the dispatcher delivers: settling it as
+    // delivered never marks an unsent payload sent.
+    expect((await rows())[0]!.payload.data.counts).toBe(5);
+    expect(claim!.payload).toMatchObject({ data: { counts: 5 } });
   });
 });

@@ -7,8 +7,7 @@ import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
   title: "Limits",
-  description:
-    "How much an agent may do on its own before it asks you first: writes a day (none unless you add one, until midnight UTC) and read-only recipe runs at once (5 unless you change it).",
+  description: "How much an agent may do on its own before it asks you first.",
   back: "Approvals",
   add: "Add limit",
   "list.title": "Every limit",
@@ -24,7 +23,7 @@ export const en = {
   "who.any": "Every agent",
   "who.computers": "Every computer",
   "who.unnamed": "An agent",
-  "where.pod": "Whole pod",
+  "where.pod": "Everywhere",
   "where.space": "A space",
   "row.perDayUntilMidnight":
     "{count, plural, one {# write a day} other {# writes a day}} until midnight (UTC)",
@@ -33,6 +32,7 @@ export const en = {
   "row.otherInForce": "Another limit applies: {limit} a day",
   "row.usageFailed": "Today’s use couldn’t be read",
   "takeBack.label": "Take back",
+  "row.menu": "More for the limit of {who}",
   "takeBack.aria": "Take back the limit for {who}",
   "takeBack.title": "Take back this limit?",
   "takeBack.consequence":
@@ -56,7 +56,7 @@ export const en = {
   "form.agent": "Agent",
   "form.agentsFailed": "Couldn’t load the agents.",
   "form.where": "Where",
-  "form.wherePod": "Whole pod",
+  "form.wherePod": "Everywhere",
   "form.whereSpace": "One space",
   "form.space": "Space",
   "form.value": "Writes per day",
@@ -71,8 +71,7 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   title: "Limites",
-  description:
-    "Ce qu’un agent peut faire seul avant de vous demander : des écritures par jour (aucune limite sauf si vous en ajoutez une, jusqu’à minuit UTC) et des exécutions de recettes en lecture seule en même temps (5 sauf si vous changez).",
+  description: "Ce qu’un agent peut faire seul avant de vous demander.",
   back: "Approbations",
   add: "Ajouter une limite",
   "list.title": "Toutes les limites",
@@ -89,7 +88,7 @@ export const fr: Catalog<typeof en> = {
   "who.any": "Tous les agents",
   "who.computers": "Tous les ordinateurs",
   "who.unnamed": "Un agent",
-  "where.pod": "Tout le serveur",
+  "where.pod": "Partout",
   "where.space": "Un espace",
   "row.perDayUntilMidnight":
     "{count, plural, one {# écriture par jour} other {# écritures par jour}} jusqu’à minuit (UTC)",
@@ -98,6 +97,7 @@ export const fr: Catalog<typeof en> = {
   "row.otherInForce": "Une autre limite s’applique : {limit} par jour",
   "row.usageFailed": "Impossible de lire l’usage du jour",
   "takeBack.label": "Retirer",
+  "row.menu": "Plus pour la limite de {who}",
   "takeBack.aria": "Retirer la limite de {who}",
   "takeBack.title": "Retirer cette limite ?",
   "takeBack.consequence":
@@ -121,7 +121,7 @@ export const fr: Catalog<typeof en> = {
   "form.agent": "Agent",
   "form.agentsFailed": "Impossible de charger les agents.",
   "form.where": "Où",
-  "form.wherePod": "Tout le serveur",
+  "form.wherePod": "Partout",
   "form.whereSpace": "Un espace",
   "form.space": "Espace",
   "form.value": "Écritures par jour",

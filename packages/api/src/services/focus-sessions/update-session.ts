@@ -21,6 +21,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
+import { dispatchOwed, type OwedEvent } from "@synap/events";
 import {
   db,
   focusSessions,
@@ -74,9 +75,14 @@ import {
   type AskAnswerValue,
   type AskCause,
   type AskSnapshot,
+  type AskResolvedBy,
+  type AskResolvesWhen,
   type PendingRelayedAnswer,
 } from "@synap-core/types/ask";
-import { AskSlotWireFieldsSchema } from "@synap-core/types/ask/envelope";
+import {
+  AskSlotWireFieldsSchema,
+  type AskCost,
+} from "@synap-core/types/ask/envelope";
 import type {
   OutputRefKind,
   SlotAnswerProvenance,
@@ -116,6 +122,7 @@ import {
 } from "./same-question.js";
 import { loadVisibleProject } from "../projects/load-visible-project.js";
 import { sessionGoalPayload } from "./session-update-goal.js";
+import { withoutServerOwnedSessionMetadata } from "./session-metadata.js";
 import {
   FOLLOWED_AT_METADATA_KEY,
   UNFOLLOWED_AT_METADATA_KEY,
@@ -171,14 +178,47 @@ import {
   sessionHandOffRefusal,
   type AgentHandOffDecision,
 } from "./agent-hand-off.js";
-import { archivedAnswerHistory } from "./answer-history.js";
 import {
-  logSlotsAsked,
+  reassignReplaces,
+  REMOVE_AS_WITHOUT_REMOVAL_SENTENCE,
+  type RemoveAs,
+} from "./child-run-acts.js";
+import { archivedAnswerHistory } from "./answer-history.js";
+import { escalationStop } from "./ask-escalation-stop.js";
+import {
+  assertHandRole,
+  ROLE_WITHOUT_HAND_SENTENCE,
+  type HandedRole,
+} from "./hand-role.js";
+import {
+  oweSlotsAsked,
+  posedBy,
+  newlyAskedSlots,
   slotsMissingUnblocks,
-  stampAskProvenance,
   unblocksAdvisedMessage,
   withDefaultUnblocks,
 } from "./slot-asked-event.js";
+import {
+  envelopeAdvisedMessage,
+  envelopeShortfalls,
+  fileAskList,
+  parkedBeforeFiling,
+  parkedMessage,
+  foldedBeforeFiling,
+  foldedMessage,
+  fieldsOnFileMessage,
+  formFieldsOnFile,
+  notAskedBeforeFiling,
+  notAskedMessage,
+  type EnvelopeShortfall,
+  type FileAskContext,
+} from "./file-ask-list.js";
+import {
+  askCostWarning,
+  readAskCost,
+  readFileAskContext,
+  tellRoomNotAskedAgain,
+} from "./file-ask-context.js";
 import type { FollowOutcome } from "./follow-playbook.js";
 // Type only: the writer behind it (move-status, the permission gate) is
 // imported lazily where the advance reports it.
@@ -281,6 +321,14 @@ export interface UpdateFocusSessionParams {
    */
   addAgentId?: string;
   /**
+   * With `addAgentId`: the ROLE the added agent wears for this work (a
+   * personality slug the session's person can wear, `resolveHandRole`).
+   * Stored with its hand time (`handedRole`); one nobody can wear is refused
+   * (`UNKNOWN_ROLE`) before anything is written, and so is a role with no
+   * `addAgentId`.
+   */
+  role?: string;
+  /**
    * Take ONE agent off the session roster, through the ONE detach door
    * (`detachSessionAgent`) — never the wholesale `agentIds` replace. A person,
    * and an agent removing ITSELF (a worker refusing a session), apply at once;
@@ -289,7 +337,24 @@ export interface UpdateFocusSessionParams {
    * rest of the patch, as its own act.
    */
   removeAgentId?: string;
+  /**
+   * With `removeAgentId`: what the removal IS (plan 50e1ee8e W2, child
+   * acts). `stop`: the agent's run ends now; `take_over`: the person takes
+   * the session over. Its run is fenced with that cause and who did it, and
+   * the room hears it ("Stopped by …", "Taken over by …"). Absent: a plain
+   * removal; with an `addAgentId` in the same patch it is a reassign.
+   */
+  removeAs?: RemoveAs;
   expectedOutputs?: ExpectedOutput[];
+  /**
+   * A question's life the DOOR vetted (`vetAskResolvesWhen`): the
+   * `resolvesWhen` of a person-owned slot this patch files, and, when its
+   * fact already happened, the receipt it is stored retired with (never
+   * shown, no push). SERVER-INTERNAL: set by the question doors
+   * (`ask_person`, `update_session`), never read from a wire, so
+   * `resolvesWhen` stays a server-stamped field ({@link stampAskLife}).
+   */
+  askLife?: AskLifeStamp[];
   /**
    * Re-point the entity this session is ABOUT (the subject-spine anchor), or
    * CLEAR it with an explicit `null`. Omitted leaves it alone. Floored through
@@ -454,6 +519,11 @@ export type UpdateFocusSessionResult =
       subSessionsFiled?: string[];
       /** The criteria change, filed on its own beside this proposal. */
       criteriaChange?: CriteriaChangeOutcome;
+      /**
+       * Parts of the patch the pod did not keep, while the rest was proposed:
+       * today the questions the escalation stop took out (P11).
+       */
+      warnings?: string[];
     }
   | {
       status: "updated";
@@ -522,6 +592,12 @@ export type UpdateFocusSessionResult =
        * (`restatedAskHints`). Absent when there is nothing to say.
        */
       warnings?: string[];
+      /**
+       * WHAT ASKING COSTS (A5 friction): on an agent's write that posed a
+       * question, the open questions of the session and the agent's asks
+       * today against their soft caps. Absent otherwise, or unread.
+       */
+      askCost?: AskCost;
       /**
        * An agent's `addAgentId` naming ANOTHER agent is a hand-off, decided by
        * its own door (`agent-hand-off.ts`). Present only when the patch carried
@@ -943,6 +1019,12 @@ export const CLIENT_DECLARABLE_OUTPUT_FIELDS = [
   // DECLARED by the author, read only by the generate run, like
   // `relationToSubject`.
   "lands",
+  // WHICH subject the question is about, '<namespace>:<what>' (plan b4e8769a
+  // §11.4, lead decision 14 Dec): the asker's word, its format checked by
+  // the wire (`AskSubjectKeySchema`). It closes nothing and receipts
+  // nothing: the question door's checks (A4) read it, and only a ROUTINE
+  // question folds or reuses an answer on it, never a commitment.
+  "subjectKey",
 ] as const satisfies ReadonlyArray<keyof ExpectedOutput>;
 
 export const SERVER_STAMPED_OUTPUT_FIELDS = [
@@ -1008,14 +1090,13 @@ export const SERVER_STAMPED_OUTPUT_FIELDS = [
   // The output → subject edge receipt (`satisfy-expected-output.ts`). An agent
   // that could author it would claim a link nobody wrote.
   "subjectEdge",
-  // The question's own life (plan b4e8769a §11.4). STAMPED, not declarable,
-  // until the question door (`fileAsk`, A3) is their one writer: it checks an
-  // envelope first (a key's format, a wait on the asker's OWN session, a lapse
-  // at most 14 days out), which a wholesale patch would skip. An agent that
+  // The question's own life (plan b4e8769a §11.4). STAMPED, not declarable:
+  // the doors vet them first (a wait on the asker's OWN session, a lapse at
+  // most 14 days out), which a wholesale patch would skip. An agent that
   // could author them through a patch would keep its question alive past its
-  // lapse, close it on an event of another person's session, or file it under
-  // another question's subject.
-  "subjectKey",
+  // lapse or close it on an event of another person's session. (`subjectKey`
+  // is declarable: its format is the wire's, and what it may do is the
+  // question door's checks, A4.)
   "resolvesWhen",
   "lapsesAt",
   "onLapse",
@@ -1024,6 +1105,12 @@ export const SERVER_STAMPED_OUTPUT_FIELDS = [
   // "merged" with no event and no question behind it.
   "resolvedBy",
   "mergedInto",
+  // Filed parked (A4 check 3): an agent that could author it would file a
+  // question with no card the person ever sees, or bring a parked one back.
+  "parkedAt",
+  // Folded under a head (A5): an agent that could author it would hide its
+  // own question from the person, or bring a folded one back early.
+  "foldedInto",
 ] as const satisfies ReadonlyArray<keyof ExpectedOutput>;
 
 /**
@@ -1080,6 +1167,9 @@ export const SERVER_OWNED_OUTPUT_FIELDS = [
   // Same erasure reason: renaming a sibling must not drop where a one-shot
   // playbook's draft lands.
   "lands",
+  // Same erasure reason: renaming a sibling must not drop the subject a
+  // question was filed under (the checks before filing read it, A4).
+  "subjectKey",
 ] as const satisfies ReadonlyArray<keyof ExpectedOutput>;
 
 /**
@@ -1687,6 +1777,63 @@ export function fileableExpectedOutputs(
   };
 }
 
+/** One question's life, vetted at its door (`vetAskResolvesWhen`). */
+export interface AskLifeStamp {
+  /** The question's slot, by label (matched trimmed + case-insensitive). */
+  label: string;
+  /** The event that answers it without the person. */
+  resolvesWhen: AskResolvesWhen;
+  /**
+   * It already happened when filed (the birth policy): stored retired
+   * `resolved` with this receipt, so it is never put to the person.
+   */
+  resolvedBy?: AskResolvedBy;
+}
+
+/**
+ * Stamp the vetted question lives on the slots a write files. Pure. Only a
+ * slot the person owes, still open (no answer, not retired, not done) takes
+ * one: a door files a question's life with the question, never onto a slot
+ * that is no longer one. A slot already retired with a receipt stays as it
+ * is. Runs AFTER the merge (which strips a client-sent `resolvesWhen`: it is
+ * server-stamped) and BEFORE `oweSlotTransitions`, so the question's Wait is
+ * born in the same transaction (`bindAskWaits`), and a question born
+ * resolved has none.
+ */
+export function stampAskLife(
+  outputs: OutputItem[],
+  stamps: readonly AskLifeStamp[] | undefined,
+  now: Date = new Date()
+): OutputItem[] {
+  if (!stamps?.length) return outputs;
+  const byLabel = new Map<string, AskLifeStamp>();
+  for (const s of stamps) {
+    const key = normalizeExpectedLabel(s.label);
+    if (key) byLabel.set(key, s);
+  }
+  return outputs.map((o) => {
+    const stamp = byLabel.get(normalizeExpectedLabel(o?.label) ?? "");
+    if (
+      !stamp ||
+      o.owner !== "human" ||
+      o.answer !== undefined ||
+      o.retiredAt ||
+      o.status === "done"
+    ) {
+      return o;
+    }
+    const withLife: OutputItem = { ...o, resolvesWhen: stamp.resolvesWhen };
+    return stamp.resolvedBy
+      ? {
+          ...withLife,
+          retiredAt: now.toISOString(),
+          retiredReason: "resolved",
+          resolvedBy: stamp.resolvedBy,
+        }
+      : withLife;
+  });
+}
+
 /**
  * THE `owedSince` INVARIANT, in one place: the stamp is present IFF the slot is
  * owned by the human.
@@ -2006,7 +2153,12 @@ export function applyOutputMutations(
    * `askedBy`: the agent the same callers name — stamped on every slot this
    * patch newly hands to the person (`stampAskProvenance`).
    */
-  opts: { keepUnlisted?: boolean; askedBy?: string | null } = {}
+  opts: {
+    keepUnlisted?: boolean;
+    askedBy?: string | null;
+    /** What the door read for the checks before filing (A4, `file-ask-context.ts`). */
+    context?: FileAskContext;
+  } = {}
 ): OutputMutationResult {
   // Wholesale replace goes through the ONE merge, so a client that sends back
   // the four fields it knows about cannot erase a delegation, a return note or
@@ -2129,7 +2281,11 @@ export function applyOutputMutations(
   return {
     outputs: carrySlotKeys(
       current,
-      stampAskProvenance(current, next, { askedBy: opts.askedBy })
+      fileAskList(current, next, {
+        door: "output_mutations",
+        provenance: { askedBy: opts.askedBy },
+        ...(opts.context ? { context: opts.context } : {}),
+      })
     ),
     ...(completeOutput ? { completeOutput } : {}),
     ...(retireOutput ? { retireOutput } : {}),
@@ -2633,9 +2789,12 @@ export async function postOwnCriteriaChangeNotice(input: {
 /**
  * SQL: the session's `metadata` with `patch` merged in; a key set to `null`
  * is REMOVED (a cleared step date), never stored as `null`. Shared by this
- * door and the `focus_session/update` approval replay.
+ * door and the `focus_session/update` approval replay. A server-owned key
+ * (`SERVER_OWNED_SESSION_METADATA_KEYS`: the hand times among them) is never
+ * written nor removed through it: those keys keep their current value.
  */
-export function mergeSessionMetadataSql(patch: Record<string, unknown>): SQL {
+export function mergeSessionMetadataSql(input: Record<string, unknown>): SQL {
+  const patch = withoutServerOwnedSessionMetadata(input);
   const drop = Object.keys(patch).filter((k) => patch[k] === null);
   const keep = Object.fromEntries(
     Object.entries(patch).filter(([, v]) => v !== null)
@@ -2766,6 +2925,59 @@ async function updateSplittingCriteria(
   return { ...rest, criteriaChange };
 }
 
+/**
+ * The items of an agent's patch that each newly POSE a question, with the
+ * slot as that item alone would leave it (`posedBy`, the provenance stamp's
+ * own rule, through the real merge). Pure.
+ */
+function posingItems(
+  stored: OutputItem[],
+  params: Pick<UpdateFocusSessionParams, "expectedOutputs" | "addOutput">
+): Array<{ item: object; slot: ExpectedOutput }> {
+  const posedFrom = (
+    item: object,
+    patch: Parameters<typeof applyOutputMutations>[1]
+  ) => {
+    const after = applyOutputMutations(stored, patch, {
+      keepUnlisted: true,
+    }).outputs;
+    const slot = after.find(posedBy(stored, after));
+    return slot ? [{ item, slot }] : [];
+  };
+  return [
+    ...(params.expectedOutputs ?? []).flatMap((item) =>
+      posedFrom(item, { expectedOutputs: [item] })
+    ),
+    ...(params.addOutput
+      ? posedFrom(params.addOutput, { addOutput: params.addOutput })
+      : []),
+  ];
+}
+
+/** The patch without the stopped items and their ask lives. Pure. */
+function withoutStoppedItems(
+  params: UpdateFocusSessionParams,
+  items: ReadonlySet<object>,
+  labels: ReadonlySet<string | undefined>
+): UpdateFocusSessionParams {
+  const {
+    expectedOutputs: listed,
+    addOutput: added,
+    askLife: lives,
+    ...rest
+  } = params;
+  const kept = listed?.filter((o) => !items.has(o));
+  const keptLives = lives?.filter(
+    (l) => !labels.has(normalizeExpectedLabel(l.label))
+  );
+  return {
+    ...rest,
+    ...(kept?.length ? { expectedOutputs: kept } : {}),
+    ...(added && !items.has(added) ? { addOutput: added } : {}),
+    ...(keptLives?.length ? { askLife: keptLives } : {}),
+  };
+}
+
 export async function updateFocusSession(
   params: UpdateFocusSessionParams
 ): Promise<UpdateFocusSessionResult> {
@@ -2853,6 +3065,7 @@ export async function updateFocusSession(
   // receipt, no Undo). An echo of the stored list writes nothing.
   if (
     params.expectedOutputs !== undefined &&
+    !params.askLife?.length &&
     isDeepStrictEqual(params.expectedOutputs, existing.expectedOutputs)
   ) {
     params = { ...params, expectedOutputs: undefined };
@@ -3017,13 +3230,14 @@ export async function updateFocusSession(
     }
   }
 
-  // WHAT IT UNBLOCKS (decision E, needs-truth §5): an AGENT that hands the
-  // person a slot says what moves on the answer. Read on the slots this patch
-  // would newly pose (`slotsMissingUnblocks`, the provenance stamp's own
-  // rule), before the membrane. ADVISED, never refused (rv-be-needs F1): a
-  // slot that says nothing lands with `ASK_UNBLOCKS_DEFAULT` and the reply's
-  // `warnings` says so, so the agent can name the real next step next time.
-  let unblocksAdvice: string | null = null;
+  // THE ESCALATION STOP (P11): an agent whose questions in this session
+  // were declined or lapsed `ASK_ESCALATION_STOP_AFTER` times poses no new
+  // one here, unless it is a commitment (`isCommitmentSlot`). ONLY THE
+  // QUESTION is refused (review of #2027, item 3): each item that newly poses
+  // a stopped question is taken out of the patch, the rest of it lands, and
+  // the reply names what was not asked. A patch that was only those questions
+  // is refused whole, nothing changed.
+  let stoppedQuestions: string | null = null;
   if (
     params.agentUserId &&
     (params.expectedOutputs !== undefined || params.addOutput)
@@ -3031,18 +3245,77 @@ export async function updateFocusSession(
     const stored: OutputItem[] = Array.isArray(existing.expectedOutputs)
       ? (existing.expectedOutputs as OutputItem[])
       : [];
-    const missing = slotsMissingUnblocks(
+    const posing = posingItems(stored, params);
+    const stop = await escalationStop({
+      sessionId,
+      agentUserId: params.agentUserId,
+      outputs: stored,
+      posing: posing.map((p) => p.slot),
+    });
+    if (stop) {
+      const out = posing.filter((p) => stop.stopped.includes(p.slot));
+      params = withoutStoppedItems(
+        params,
+        new Set(out.map((p) => p.item)),
+        new Set(out.map((p) => normalizeExpectedLabel(p.slot.label)))
+      );
+      // What is left, beside what only guards the write (`patchAsksForMore`).
+      if (
+        !patchAsksForMore(
+          {
+            ...params,
+            expectedStatus: undefined,
+            expectedStage: undefined,
+            askLife: undefined,
+          },
+          criteriaChange
+        )
+      ) {
+        return {
+          status: "denied",
+          reason: `${stop.reason} Nothing was changed: your outputs and the session stay as they are.`,
+        };
+      }
+      const names = out.map((p) => `"${p.slot.label}"`).join(", ");
+      stoppedQuestions = `${stop.reason} Not asked: ${names}. Only that was left out: the rest of this update went on as its status says.`;
+    }
+  }
+
+  // WHAT IT UNBLOCKS (decision E, needs-truth §5): an AGENT that hands the
+  // person a slot says what moves on the answer. Read on the slots this patch
+  // would newly pose (`slotsMissingUnblocks`, the provenance stamp's own
+  // rule), before the membrane. ADVISED, never refused (rv-be-needs F1): a
+  // slot that says nothing lands with `ASK_UNBLOCKS_DEFAULT` and the reply's
+  // `warnings` says so, so the agent can name the real next step next time.
+  // THE QUESTION ENVELOPE (A3, `file-ask.ts`): on the same slots, what else
+  // a full question carries (a why, one recommended answer, what the agent
+  // looked at, its stakes). Said, never refused: refusals come in A10.
+  let unblocksAdvice: string | null = null;
+  let envelopeShort: EnvelopeShortfall[] = [];
+  if (
+    params.agentUserId &&
+    (params.expectedOutputs !== undefined || params.addOutput)
+  ) {
+    const stored: OutputItem[] = Array.isArray(existing.expectedOutputs)
+      ? (existing.expectedOutputs as OutputItem[])
+      : [];
+    const posed = applyOutputMutations(
       stored,
-      applyOutputMutations(
-        stored,
-        {
-          ...(params.expectedOutputs !== undefined
-            ? { expectedOutputs: params.expectedOutputs }
-            : {}),
-          ...(params.addOutput ? { addOutput: params.addOutput } : {}),
-        },
-        { keepUnlisted: true }
-      ).outputs
+      {
+        ...(params.expectedOutputs !== undefined
+          ? { expectedOutputs: params.expectedOutputs }
+          : {}),
+        ...(params.addOutput ? { addOutput: params.addOutput } : {}),
+      },
+      { keepUnlisted: true }
+    ).outputs;
+    const missing = slotsMissingUnblocks(stored, posed);
+    // On the slots as they will be STAMPED: a question born retired (its
+    // `resolvesWhen` already happened, "Not asked") is never posed, so it is
+    // never short of anything (`stampAskLife`, the same stamp as the write).
+    envelopeShort = envelopeShortfalls(
+      stored,
+      stampAskLife(posed, params.askLife)
     );
     if (missing.length > 0) {
       params = {
@@ -3062,6 +3335,30 @@ export async function updateFocusSession(
       unblocksAdvice = unblocksAdvisedMessage(missing);
     }
   }
+
+  // THE CHECKS BEFORE FILING (A4): what they read, ONCE, before the lock
+  // (`file-ask-context.ts`); the step under the lock only reads this.
+  const askContext =
+    params.expectedOutputs !== undefined || params.addOutput
+      ? await readFileAskContext({
+          userId,
+          sessionId,
+          // The lives this door vetted and stamps after the step (check 3).
+          lives: params.askLife,
+          // The fold's day cap reads this agent's asks today (A5).
+          agentUserId: agentUserId ?? null,
+          // Only what this write newly POSES is read for.
+          stored: Array.isArray(existing.expectedOutputs)
+            ? (existing.expectedOutputs as ExpectedOutput[])
+            : [],
+          slots: [
+            ...((params.expectedOutputs ?? []) as unknown as ExpectedOutput[]),
+            ...(params.addOutput
+              ? [params.addOutput as unknown as ExpectedOutput]
+              : []),
+          ],
+        })
+      : undefined;
 
   // A title is ONE line of at most SESSION_TITLE_MAX — refused, never clipped.
   if (
@@ -3245,6 +3542,18 @@ export async function updateFocusSession(
   // from this patch (the proposal carries it; approval attaches it) and,
   // when nothing else was asked for, the proposal IS the answer.
   let handOff: AgentHandOffDecision | undefined;
+  // THE ROLE the hand names (`hand-role.ts`): checked against what the
+  // session's person can wear, before any hand is asked or written.
+  let handRole: HandedRole | null = null;
+  if (params.role !== undefined && params.role.trim() !== "") {
+    if (params.addAgentId === undefined) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: ROLE_WITHOUT_HAND_SENTENCE,
+      });
+    }
+    handRole = await assertHandRole(userId, params.role);
+  }
   if (params.addAgentId !== undefined && !agentUserId) {
     // A PERSON's own add asks no governance, but THE route's refusal for the
     // session, as the person's tRPC door does (`sessionHandOffRefusal`): an
@@ -3257,9 +3566,19 @@ export async function updateFocusSession(
     });
     if (refused) return { status: "denied", reason: refused.line };
   }
+  if (params.removeAs !== undefined && params.removeAgentId === undefined) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: REMOVE_AS_WITHOUT_REMOVAL_SENTENCE,
+    });
+  }
   if (params.addAgentId !== undefined) {
     const [handedTo] = handedOffAgentIds(agentUserId, [params.addAgentId]);
     if (handedTo && agentUserId) {
+      // A REASSIGN by an agent (it hands the session to one agent and takes
+      // ANOTHER off in the same act): ONE proposal carrying both halves,
+      // never auto-granted (`replacesAgentId`).
+      const replaces = reassignReplaces(agentUserId, handedTo, params);
       handOff = await gateAgentHandOff({
         userId,
         agentUserId,
@@ -3268,12 +3587,22 @@ export async function updateFocusSession(
         goal: existing.goal,
         title: existing.title,
         agentId: handedTo,
+        ...(handRole ? { handedRole: handRole } : {}),
+        ...(replaces ? { replacesAgentId: replaces } : {}),
       });
       if (handOff.status === "denied") {
         return { status: "denied", reason: handOff.reason };
       }
       if (handOff.status === "proposed") {
-        params = { ...params, addAgentId: undefined };
+        params = {
+          ...params,
+          addAgentId: undefined,
+          role: undefined,
+          // The removal rides the hand-off's proposal: never a second one.
+          ...(replaces
+            ? { removeAgentId: undefined, removeAs: undefined }
+            : {}),
+        };
         if (!patchAsksForMore(params, criteriaChange)) {
           return {
             status: "proposed",
@@ -3282,6 +3611,7 @@ export async function updateFocusSession(
             summary: handOff.summary,
             reviewPath: handOff.reviewPath,
             reviewUrl: handOff.reviewUrl,
+            ...(stoppedQuestions ? { warnings: [stoppedQuestions] } : {}),
           };
         }
       }
@@ -3296,14 +3626,29 @@ export async function updateFocusSession(
   // One path with the Hub PATCH door (`removeSessionAgent`). When nothing
   // else was asked for, its outcome IS the answer.
   let removal: AgentHandOffDecision | undefined;
-  if (params.removeAgentId !== undefined) {
+  // A PERSON's REASSIGN (an add and a removal of another agent in one patch)
+  // is not applied here: both halves land together, in the transaction that
+  // writes the rest of the patch (`reassignSessionAgent` below), so a refused
+  // or conflicting rest leaves the roster as it was and the room silent.
+  const personReassign =
+    !agentUserId &&
+    params.addAgentId !== undefined &&
+    params.removeAgentId !== undefined &&
+    params.removeAgentId.trim() !== params.addAgentId.trim();
+  if (params.removeAgentId !== undefined && !personReassign) {
     const removed = await removeSessionAgent({
       userId,
       agentUserId,
       session: existing,
       agentId: params.removeAgentId,
+      ...(params.removeAs ? { removeAs: params.removeAs } : {}),
+      // An agent this same act puts on the session (still in the patch: a
+      // person's, or a granted hand-off): the removal is a reassign.
+      ...(params.addAgentId !== undefined
+        ? { handedToAgentId: params.addAgentId }
+        : {}),
     });
-    params = { ...params, removeAgentId: undefined };
+    params = { ...params, removeAgentId: undefined, removeAs: undefined };
     removal = removed.removal;
     const roster = removed.agentIds;
     if (removal?.status === "denied") {
@@ -3318,12 +3663,14 @@ export async function updateFocusSession(
           summary: removal.summary,
           reviewPath: removal.reviewPath,
           reviewUrl: removal.reviewUrl,
+          ...(stoppedQuestions ? { warnings: [stoppedQuestions] } : {}),
         };
       }
       return {
         status: "updated",
         session: { ...existing, agentIds: roster },
         ...(removal ? { removal } : {}),
+        ...(stoppedQuestions ? { warnings: [stoppedQuestions] } : {}),
       };
     }
   }
@@ -3373,6 +3720,7 @@ export async function updateFocusSession(
           summary: filing.summary,
           reviewPath: filing.reviewPath,
           reviewUrl: filing.reviewUrl,
+          ...(stoppedQuestions ? { warnings: [stoppedQuestions] } : {}),
         };
       }
     }
@@ -3592,6 +3940,9 @@ export async function updateFocusSession(
           ...(params.expectedOutputs !== undefined
             ? { expectedOutputs: params.expectedOutputs }
             : {}),
+          // The vetted question lives ride the list: the executor stamps them
+          // after its merge, as the direct path does (`stampAskLife`).
+          ...(params.askLife?.length ? { askLife: params.askLife } : {}),
           ...(params.addOutput !== undefined
             ? { addOutput: params.addOutput }
             : {}),
@@ -3606,6 +3957,10 @@ export async function updateFocusSession(
           // door on approval.
           ...(params.addAgentId !== undefined
             ? { addAgentId: params.addAgentId }
+            : {}),
+          // The role it is handed in rides with it (re-checked at approval).
+          ...(params.addAgentId !== undefined && handRole
+            ? { handedRole: handRole }
             : {}),
           // Carried for the same reason as `addAgentId`: without it on the proposal
           // the PROPOSED path is a silent no-op — the human approves "re-point the
@@ -3661,6 +4016,7 @@ export async function updateFocusSession(
       summary: perm.summary,
       reviewPath: perm.reviewPath,
       reviewUrl: perm.reviewUrl,
+      ...(stoppedQuestions ? { warnings: [stoppedQuestions] } : {}),
     };
   }
 
@@ -3703,14 +4059,17 @@ export async function updateFocusSession(
   // and its own idempotency. Deliberately NOT folded into `set` below: assigning
   // `agentIds` here would be a second wholesale writer of the column, which is
   // exactly the shape that left it unappendable in the first place.
-  if (params.addAgentId !== undefined) {
+  if (params.addAgentId !== undefined && !personReassign) {
     const { attachSessionAgent } = await import("./attach-session-agent.js");
     await attachSessionAgent({
       sessionId,
       agentId: params.addAgentId,
       userId,
+      role: handRole?.slug ?? null,
     });
   }
+  // A person's reassign: said in the room only once its transaction committed.
+  const reassignDone: { afterCommit?: () => Promise<void> } = {};
 
   // addOutput / completeOutput / a full expectedOutputs replace mutate the
   // JSONB deliverables array. Do the read-modify-write inside a transaction
@@ -3732,6 +4091,8 @@ export async function updateFocusSession(
   // The same locked base + result, for the needs-you notification below.
   let outputsBefore: OutputItem[] = [];
   let outputsAfter: OutputItem[] = [];
+  // The `slot_asked` facts this patch (and its grade slots) owed.
+  let askedOwed: OwedEvent[] = [];
 
   // UNDO RECORD for an AUTO-APPROVED write: its receipt was minted by the gate
   // above, so the before-state is only knowable here. Stamped only when every
@@ -3744,6 +4105,21 @@ export async function updateFocusSession(
 
   const written = await db
     .transaction(async (tx) => {
+      if (personReassign) {
+        const { reassignSessionAgent } =
+          await import("./attach-session-agent.js");
+        const reassigned = await reassignSessionAgent({
+          sessionId,
+          agentId: params.addAgentId!,
+          removeAgentId: params.removeAgentId!,
+          userId,
+          role: handRole?.slug ?? null,
+          actor: { userId, agentUserId: null },
+          ...(params.removeAs ? { removeAs: params.removeAs } : {}),
+          tx,
+        });
+        reassignDone.afterCommit = reassigned.afterCommit;
+      }
       if (params.workspaceId !== undefined) {
         const { applySessionWorkspaceMove } =
           await import("./move-session-workspace.js");
@@ -3783,9 +4159,17 @@ export async function updateFocusSession(
             completeOutput: params.completeOutput,
             retireOutput: changedMeanwhile ? undefined : params.retireOutput,
           },
-          // An agent's list adds and updates, never deletes (C6).
-          { keepUnlisted: !!agentUserId, askedBy: agentUserId }
+          // An agent's list adds and updates, never deletes (C6). The checks
+          // before filing read what was read once, before the lock (A4).
+          {
+            keepUnlisted: !!agentUserId,
+            askedBy: agentUserId,
+            ...(askContext ? { context: askContext } : {}),
+          }
         );
+        // The questions' lives the door vetted, before the transition step
+        // below binds their Waits (`stampAskLife`).
+        applied.outputs = stampAskLife(applied.outputs, params.askLife);
         // A declared grade this patch made due (its output made here) is
         // owed from now: this door owes before it writes, so it stamps its
         // own list (`oweSlotTransitions` restamps the doors that write first).
@@ -3814,6 +4198,15 @@ export async function updateFocusSession(
           after: applied.outputs,
           actor: workUnitActorOf(userId, agentUserId),
         });
+        // The asks this patch POSED, owed with it (`slot-asked-event.ts`):
+        // diffed on the same locked base, so only its own asks are recorded.
+        askedOwed = await oweSlotsAsked(tx, {
+          userId,
+          sessionId,
+          before: current,
+          after: applied.outputs,
+          agentUserId: agentUserId ?? null,
+        });
       }
       // The one session status write when `set` carries a status.
       return writeSessionPatch(tx, {
@@ -3837,6 +4230,7 @@ export async function updateFocusSession(
       throw err;
     });
   if (!Array.isArray(written)) return written;
+  await reassignDone.afterCommit?.();
   const [updated] = written;
   await stampSessionUpdate({
     proposalId: receiptId && undoable ? receiptId : undefined,
@@ -3855,7 +4249,10 @@ export async function updateFocusSession(
     params.expectedOutputs !== undefined
   ) {
     const { fileDeclaredGradeSlots } = await import("./evaluations/record.js");
-    const grades = await fileDeclaredGradeSlots(sessionId);
+    const grades = await fileDeclaredGradeSlots(sessionId, {
+      asked: { userId, agentUserId: agentUserId ?? null },
+    });
+    askedOwed = [...askedOwed, ...grades.askedOwed];
     if (grades.outputs) {
       if (!mutatesOutputs) {
         outputsBefore = Array.isArray(existing.expectedOutputs)
@@ -4141,23 +4538,91 @@ export async function updateFocusSession(
     ...(params.expectedOutputs ?? []),
     ...(params.addOutput ? [params.addOutput] : []),
   ].filter((o) => !dedupedLabels.has(normalizeExpectedLabel(o?.label)));
-  const warnings = mutatesOutputs
+  // The questions the checks answered before filing (A4): said, never silent.
+  const notAsked = notAskedBeforeFiling(outputsBefore, outputsAfter);
+  const notAskedLabels = new Set(
+    notAsked.map((q) => normalizeExpectedLabel(q.label))
+  );
+  // Check 2's fields already on file, said with their values and who wrote
+  // them (review of #1941, item 4): on the questions this write posed.
+  const posedLabels = new Set(
+    outputsAfter
+      .filter(posedBy(outputsBefore, outputsAfter))
+      .map((o) => normalizeExpectedLabel(o.label))
+  );
+  const onFile = askContext
+    ? [
+        ...((params.expectedOutputs ?? []) as unknown as ExpectedOutput[]),
+        ...(params.addOutput
+          ? [params.addOutput as unknown as ExpectedOutput]
+          : []),
+      ].flatMap((item) => {
+        const label = normalizeExpectedLabel(item?.label);
+        if (!label || !(posedLabels.has(label) || notAskedLabels.has(label)))
+          return [];
+        const fields = formFieldsOnFile(item, askContext);
+        return fields.length
+          ? [{ label: item.label, fields, skipped: notAskedLabels.has(label) }]
+          : [];
+      })
+    : [];
+  const onFileSkipped = new Set(
+    onFile.filter((f) => f.skipped).map((f) => normalizeExpectedLabel(f.label))
+  );
+  const warnings: string[] = mutatesOutputs
     ? [
         ...droppedAskWarnings(declaredOutputs, outputsAfter),
         ...restatedAskHints(declaredOutputs),
         ...(unblocksAdvice ? [unblocksAdvice] : []),
+        ...notAsked
+          .filter((q) => !onFileSkipped.has(normalizeExpectedLabel(q.label)))
+          .map(notAskedMessage),
+        ...onFile.map((f) => fieldsOnFileMessage(f.label, f.fields, f.skipped)),
+        ...parkedBeforeFiling(outputsBefore, outputsAfter).map(parkedMessage),
+        ...foldedBeforeFiling(outputsBefore, outputsAfter).map(foldedMessage),
+        ...envelopeAdvisedMessage(
+          envelopeShort.filter(
+            (s) =>
+              !dedupedLabels.has(normalizeExpectedLabel(s.label)) &&
+              !notAskedLabels.has(normalizeExpectedLabel(s.label))
+          )
+        ),
         ...dedupedQuestions.map(dedupedQuestionWarning),
       ]
     : [];
+  // The questions the escalation stop took out of this patch (P11): said
+  // first, whatever else the patch did.
+  if (stoppedQuestions) warnings.unshift(stoppedQuestions);
 
-  // The ask AS POSED, durably (`slot-asked-event.ts`) — diffed on the same
-  // locked base, so only asks this patch posed are recorded.
-  await logSlotsAsked({
-    userId,
-    sessionId,
-    before: outputsBefore,
-    after: outputsAfter,
-    agentUserId: agentUserId ?? null,
+  // The asks AS POSED, owed with their writes above: delivered now (never
+  // throws; the sweeper retries what fails).
+  await dispatchOwed(askedOwed);
+
+  // WHAT ASKING COSTS (A5): an agent's write that posed a question hears
+  // the soft caps, its own asks included: read AFTER the dispatch above
+  // appended their `events` rows, and counted from `askedOwed` when a
+  // delivery is still owed.
+  const askCost =
+    agentUserId && newlyAskedSlots(outputsBefore, outputsAfter).length > 0
+      ? await readAskCost({
+          agentUserId,
+          outputs: outputsAfter,
+          owedAskIds: askedOwed.map((o) => o.id),
+          // Read once per asking write (F6): the count the fold read before
+          // the lock, plus this write's own asks.
+          askedTodayBefore: askContext?.askedTodayByAgent,
+        })
+      : null;
+  const costLine = askCost ? askCostWarning(askCost) : null;
+  if (costLine && mutatesOutputs) warnings.push(costLine);
+
+  // A question NOT asked again (A4 check 1a) is said in the room, where the
+  // person sees when they answered and what, and can answer anew.
+  await tellRoomNotAskedAgain({
+    session: { id: sessionId, userId, channelId: existing.channelId ?? null },
+    notAsked,
+    context: askContext,
+    onFile: onFile.filter((f) => f.skipped),
   });
 
   // An AGENT that handed the person a slot tells them — once per session
@@ -4203,6 +4668,7 @@ export async function updateFocusSession(
     ...(stageRun ? { stageRun } : {}),
     ...(sentBack ? { sentBack } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
+    ...(askCost ? { askCost } : {}),
     ...(handOff ? { handOff } : {}),
     ...(removal ? { removal } : {}),
     ...(filing ? { filing } : {}),

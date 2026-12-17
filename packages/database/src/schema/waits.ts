@@ -43,7 +43,11 @@ export const waits = pgTable(
     /** The `until` ref in its one spelling (`waitUntilOf`). */
     untilRef: text("until_ref").notNull(),
     untilTo: text("until_to"),
-    /** When a `date:` Wait comes due (the minute tick reads it); else null. */
+    /**
+     * When the minute tick sends it: a `date:` Wait's due time; for any Wait,
+     * a claim's or a deferred re-check's time (`claimWait` / `deferWait`,
+     * W-off-a); else null.
+     */
     untilAt: timestamp("until_at", { mode: "date", withTimezone: true }),
     /** The one effect it runs when it fires. */
     then: jsonb("then").$type<WaitEffect>().notNull(),

@@ -15,6 +15,7 @@
  */
 
 import { z } from "zod";
+import type { RendererBundleChange } from "../renderables/renderer-bundle.js";
 
 /**
  * What the comparison says about one field:
@@ -318,6 +319,30 @@ export interface PackageUpdateField {
   overlap?: boolean;
 }
 
+/**
+ * Something on the pod that calls a capability action an update removes or
+ * whose arguments it changes: an automation (a capability node naming it) or
+ * a playbook (its tools, or a stage's).
+ */
+export interface CapabilityActionBreak {
+  /** The action (the verb's name). */
+  action: string;
+  change: "removed" | "arguments";
+  usedBy: Array<{ kind: "automation" | "playbook"; id: string; name: string }>;
+}
+
+/**
+ * A capability update said as actions (`comparedBy: "package"` has no field
+ * rows): the catalog's actions against the pod's live ones. `breaking` lists
+ * only the removed or re-argued actions something on the pod uses.
+ */
+export interface CapabilityActionChanges {
+  added: string[];
+  changed: string[];
+  removed: string[];
+  breaking: CapabilityActionBreak[];
+}
+
 /** `GET /package-updates/:slug` / `packageUpdates.get`. */
 export interface PackageUpdatePlan {
   slug: string;
@@ -329,6 +354,14 @@ export interface PackageUpdatePlan {
   latestVersion: string | null;
   /** The catalog's change notes since the installed version, when it has any. */
   notes?: string[];
+  /**
+   * Capability only: its actions added, changed and removed, and what on the
+   * pod uses one that may break; `{unread}` when they could not be compared
+   * (never read as "nothing changes"). Absent for every other kind.
+   */
+  actions?:
+    | ({ state: "read" } & CapabilityActionChanges)
+    | { state: "unread"; reason: string };
   rows: Array<{
     rowKind: PackageUpdateRowKind;
     rowId: string;
@@ -549,6 +582,17 @@ export interface RendererBundleUpdateState {
   waitReason: RendererBundleWaitReason | null;
   /** When it applies on its own (`waitReason: "soak"` only). */
   applyAfter: string | null;
+  /**
+   * The installed version's release notes, newest first (its definition's
+   * `changes`, kept on the pod); `[]` when it carries none.
+   */
+  installedChanges: RendererBundleChange[];
+  /**
+   * The newest version's release notes as the control plane's metadata read
+   * sent them; null when it sent none (a control plane that does not send
+   * them yet, or never read).
+   */
+  latestChanges: RendererBundleChange[] | null;
 }
 
 /** Pause or resume one renderer bundle's updates (`packageUpdates.pauseUpdates`). */

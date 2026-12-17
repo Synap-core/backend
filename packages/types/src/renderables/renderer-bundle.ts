@@ -17,6 +17,10 @@ import {
   CELL_FRAME_MAX_BYTES,
   htmlByteLength,
 } from "../cell-bridge/frame-size.js";
+import {
+  parseCellPresentation,
+  type CellPresentation,
+} from "../cell-bridge/cell-presentation.js";
 import { FRAME_ROOM_OP } from "../cell-bridge/live-room.js";
 import {
   parseCellFrameInputs,
@@ -83,13 +87,25 @@ export const RENDERER_BUNDLE_MAX_KIT_LAYERS = 12;
  */
 export const RENDERER_HOST_MODULES_READ_MAX = 16;
 /**
- * The most code one bundle carries in all (host modules and cells): 16 MB,
- * the control plane's renderer-bundle publish body (CP 45771cd3,
- * `RENDERER_BUNDLE_PUBLISH_BODY_LIMIT_BYTES`). With 12 layers of up to 4 MB
- * each, one frame could otherwise be handed far more than any host should
- * inline into one srcdoc.
+ * The most code ONE FRAME can embed: 16 MB (founder, 14 Dec 2026, option A).
+ * A frame's srcdoc carries the React modules and the tokens, the cell's code,
+ * the base kit when it embeds it, and every kit layer it embeds
+ * (`kitModulesEmbeddedBy`, transitive since frame contract 26). A layer a
+ * frame asks for ON DEMAND through the module door (`synap:module:get`,
+ * `kit:fences`) is in no srcdoc and does not count. Before frame contract 34
+ * this was the limit of the whole bundle's code (16 MB, the control plane's
+ * publish body then); the room cell's chat layer took the bundle past it
+ * while no frame came near it.
  */
-export const RENDERER_BUNDLE_MAX_TOTAL_BYTES = 16 * 1024 * 1024;
+export const RENDERER_BUNDLE_MAX_VIEW_BYTES = 16 * 1024 * 1024;
+/**
+ * The most code one PACK carries in all, every host module (kit layers,
+ * on-demand ones included) and every cell: 256 MB (founder, 14 Dec 2026). The
+ * per-frame limit is `RENDERER_BUNDLE_MAX_VIEW_BYTES`. What one publish can
+ * carry to the control plane is a separate, smaller limit, held by the build
+ * (app-bases `definitionPublishSizeRefusal`).
+ */
+export const RENDERER_BUNDLE_MAX_PACK_BYTES = 256 * 1024 * 1024;
 /**
  * A kit layer's working budget: 3 MiB of UTF-8, under the 4 MiB ceiling every
  * host module has. Like `RENDERER_BUNDLE_KIT_BUDGET_BYTES`, Synap's official
@@ -155,6 +171,35 @@ export function kitLayersImportedBy(code: string): string[] {
   const layers = new Set<string>();
   for (const m of code.matchAll(KIT_LAYER_SPECIFIER)) layers.add(m[1]!);
   return [...layers].sort();
+}
+
+/**
+ * The kit modules a frame embeds (frame contract 26): the base kit when its
+ * code imports it, the layers its code imports, and every layer or kit THOSE
+ * import, read from the sources given, to a fixed point. A source that is not
+ * given adds nothing. The one rule: the frame (`cellModuleFrameKit`) and the
+ * per-frame size check (`validateRendererBundleDefinition`) both read it.
+ */
+export function kitModulesEmbeddedBy(
+  code: string,
+  kitSource: string | undefined,
+  layerSource: (layer: string) => string | undefined
+): { kit: boolean; layers: string[] } {
+  let kit = importsBaseKit(code);
+  const layers = new Set(kitLayersImportedBy(code));
+  for (;;) {
+    const before = `${kit} ${layers.size}`;
+    const sources = [
+      ...(kit && typeof kitSource === "string" ? [kitSource] : []),
+      ...[...layers].map((layer) => layerSource(layer) ?? ""),
+    ];
+    for (const source of sources) {
+      if (importsBaseKit(source)) kit = true;
+      for (const layer of kitLayersImportedBy(source)) layers.add(layer);
+    }
+    if (`${kit} ${layers.size}` === before)
+      return { kit, layers: [...layers].sort() };
+  }
 }
 
 /** One host module's source and its declared sha256 (hex). */
@@ -225,6 +270,14 @@ export interface RendererBundleCell {
    * host passes an input ONLY to a cell that declares it. Absent: none.
    */
   inputs?: CellFrameInput[];
+  /**
+   * How a host presents it (`cell-bridge/cell-presentation.ts`): `content`
+   * (the default, the host's card chrome), `control` (placed by the host,
+   * no layout UI of its own) or `page` (the cell IS the object's page: the
+   * host draws no object page around it, only its window controls). A pod
+   * that does not know it draws `content`.
+   */
+  presentation?: CellPresentation;
 }
 
 /**
@@ -286,6 +339,66 @@ export interface RendererBundleRequires {
   bridgeOps?: string[];
 }
 
+/**
+ * One release note of a bundle: what changed for a person, in one or two
+ * plain sentences, on the day it was written (`YYYY-MM-DD`). The author
+ * writes them in the manifest (app-bases
+ * `renderer-bundles/<slug>.yaml` `spec.changes`, newest first); the build
+ * carries the newest `RENDERER_BUNDLE_MAX_CHANGES` into the definition.
+ */
+export interface RendererBundleChange {
+  date: string;
+  summary: string;
+}
+
+/** How many notes a definition carries (the newest first). */
+export const RENDERER_BUNDLE_MAX_CHANGES = 10;
+
+/** The longest note a definition carries, in characters. */
+export const RENDERER_BUNDLE_CHANGE_SUMMARY_MAX = 300;
+
+const CHANGE_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * The well-formed notes of `value` (a definition's `changes`, or the control
+ * plane's copy of them), in the order given, at most
+ * `RENDERER_BUNDLE_MAX_CHANGES`; a malformed entry is dropped, anything that
+ * is not a list is none. Tolerant on purpose: a note never stops a bundle's
+ * code from installing (`validateRendererBundleDefinition` does not read
+ * them); the catalog's manifest schema is where an author's mistake is
+ * refused.
+ */
+export function readRendererBundleChanges(
+  value: unknown
+): RendererBundleChange[] {
+  if (!Array.isArray(value)) return [];
+  const out: RendererBundleChange[] = [];
+  for (const entry of value) {
+    if (out.length >= RENDERER_BUNDLE_MAX_CHANGES) break;
+    if (!isRecord(entry)) continue;
+    const { date, summary } = entry;
+    if (typeof date !== "string" || !CHANGE_DATE.test(date)) continue;
+    if (typeof summary !== "string") continue;
+    const text = summary.trim();
+    if (text.length === 0 || text.length > RENDERER_BUNDLE_CHANGE_SUMMARY_MAX)
+      continue;
+    out.push({ date, summary: text });
+  }
+  return out;
+}
+
+/**
+ * The notes of `latest` that `installed` does not carry (same date and
+ * words), in `latest`'s order: what an update to `latest` brings.
+ */
+export function rendererBundleChangesSince(
+  latest: readonly RendererBundleChange[],
+  installed: readonly RendererBundleChange[]
+): RendererBundleChange[] {
+  const known = new Set(installed.map((c) => `${c.date}\n${c.summary}`));
+  return latest.filter((c) => !known.has(`${c.date}\n${c.summary}`));
+}
+
 /** The published definition of a renderer bundle. */
 export interface RendererBundleDefinition {
   _meta: { slug: string; version: string; kind: typeof RENDERER_BUNDLE_KIND };
@@ -303,6 +416,11 @@ export interface RendererBundleDefinition {
   defaults: RendererBundleDefaults;
   /** What it needs from the pod; absent = nothing beyond `bundleApi`. */
   requires?: RendererBundleRequires;
+  /**
+   * Its release notes, newest first (`readRendererBundleChanges` reads them).
+   * Absent = none; an older pod ignores the key.
+   */
+  changes?: RendererBundleChange[];
 }
 
 /**
@@ -334,13 +452,19 @@ export interface RendererBundleProblem {
   message: string;
 }
 
-const REQUIRED_MODULES = [
+/**
+ * The host modules every bundle carries and every frame embeds (React, its
+ * DOM, the JSX runtime and the tokens): the base of a frame's size
+ * (`RENDERER_BUNDLE_MAX_VIEW_BYTES`).
+ */
+export const RENDERER_BUNDLE_REQUIRED_MODULES = [
   "react",
   "reactDom",
   "reactDomClient",
   "jsxRuntime",
   "tokensCss",
 ] as const;
+const REQUIRED_MODULES = RENDERER_BUNDLE_REQUIRED_MODULES;
 const OPTIONAL_MODULES = ["jsxDevRuntime", "kit"] as const;
 const SHA256 = /^[0-9a-f]{64}$/;
 /** A bundle's slug (`_meta.slug`), as every door that names a pack reads it. */
@@ -606,6 +730,10 @@ export function validateRendererBundleDefinition(
         const inputs = parseCellFrameInputs(cell.inputs);
         if (!inputs.ok) add(`${path}.inputs`, inputs.error);
       }
+      if (cell.presentation !== undefined) {
+        const presentation = parseCellPresentation(cell.presentation);
+        if (!presentation.ok) add(`${path}.presentation`, presentation.error);
+      }
       if (!text(cell.code)) {
         add(`${path}.code`, "The cell has no code.");
         return;
@@ -716,20 +844,54 @@ export function validateRendererBundleDefinition(
         add(`defaults.${name}`, `"${name}" is not a default slot.`);
     }
   }
-  // The whole definition's code (every host module and cell): one frame
-  // embeds only what it reaches, but 12 layers at 4 MB each would otherwise
-  // be admitted into one srcdoc.
-  let total = 0;
+  // What one frame embeds (`RENDERER_BUNDLE_MAX_VIEW_BYTES`): the React
+  // modules and the tokens, the cell, and the kit and layers it embeds. A
+  // layer only fetched on demand counts toward the pack, never a frame.
+  const moduleBytes = new Map<string, number>();
   if (isRecord(modules))
-    for (const m of Object.values(modules))
-      if (isRecord(m) && text(m.source)) total += htmlByteLength(m.source);
+    for (const [name, m] of Object.entries(modules))
+      if (isRecord(m) && text(m.source))
+        moduleBytes.set(name, htmlByteLength(m.source));
+  const sourceOf = (name: string): string | undefined => {
+    if (
+      !isRecord(modules) ||
+      !Object.prototype.hasOwnProperty.call(modules, name)
+    )
+      return undefined;
+    const m = modules[name];
+    return isRecord(m) && text(m.source) ? m.source : undefined;
+  };
+  const frameBase = REQUIRED_MODULES.reduce(
+    (sum, name) => sum + (moduleBytes.get(name) ?? 0),
+    0
+  );
+  let total = [...moduleBytes.values()].reduce((sum, n) => sum + n, 0);
   if (Array.isArray(d.cells))
-    for (const cell of d.cells)
-      if (isRecord(cell) && text(cell.code)) total += htmlByteLength(cell.code);
-  if (total > RENDERER_BUNDLE_MAX_TOTAL_BYTES)
+    d.cells.forEach((cell: unknown, i: number) => {
+      if (!isRecord(cell) || !text(cell.code)) return;
+      const cellBytes = htmlByteLength(cell.code);
+      total += cellBytes;
+      const embeds = kitModulesEmbeddedBy(cell.code, sourceOf("kit"), (l) =>
+        sourceOf(rendererKitLayerModule(l))
+      );
+      const frame =
+        frameBase +
+        cellBytes +
+        (embeds.kit ? (moduleBytes.get("kit") ?? 0) : 0) +
+        embeds.layers.reduce(
+          (sum, l) => sum + (moduleBytes.get(rendererKitLayerModule(l)) ?? 0),
+          0
+        );
+      if (frame > RENDERER_BUNDLE_MAX_VIEW_BYTES)
+        add(
+          `cells[${i}]`,
+          `The ${text(cell.key) ? cell.key : "cell"} frame embeds ${frame} bytes of code, more than ${RENDERER_BUNDLE_MAX_VIEW_BYTES / (1024 * 1024)} MB.`
+        );
+    });
+  if (total > RENDERER_BUNDLE_MAX_PACK_BYTES)
     add(
       "hostModules",
-      `The bundle's code is larger than ${RENDERER_BUNDLE_MAX_TOTAL_BYTES / (1024 * 1024)} MB in all.`
+      `The pack's code is larger than ${RENDERER_BUNDLE_MAX_PACK_BYTES / (1024 * 1024)} MB in all.`
     );
   return problems;
 }

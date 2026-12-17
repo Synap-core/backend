@@ -60,6 +60,10 @@ const {
           };
         case "producer-agent-denied":
           return { decision: "deny" as const, reason: "capability denied" };
+        // The resolver lifted the force (an internal write on an optimistic
+        // pod, `setOffFollowsPod`) and the producer's ladder applied it.
+        case "producer-agent-optimistic":
+          return { decision: "execute" as const };
         case "agent-owner":
           return {
             decision: "execute" as const,
@@ -177,6 +181,25 @@ describe("confused-deputy guard", () => {
     const inserted = insertPendingProposalMock.mock.calls[0][0];
     expect(inserted.agentUserId).toBe("producer-agent");
     expect(inserted.createdBy).toBe("producer-agent");
+  });
+
+  // Optimistic pod (founder, 17 Dec 2026): the guard always asks the resolver
+  // to let the force follow the pod; when the resolver lifts it, the
+  // producer's own ladder applies the write and nothing is filed.
+  it("asks the resolver to let the force follow the pod; a lifted force applies the write", async () => {
+    const result = await checkAutomationWriteOrPropose({
+      ...baseOpts,
+      ownerId: "human-owner",
+      producerAgentUserId: "producer-agent-optimistic",
+    });
+    expect(result).toEqual({ granted: true });
+    expect(resolveDecisionMock.mock.calls[1][0]).toMatchObject({
+      agentUserId: "producer-agent-optimistic",
+      forcePropose: true,
+      setOffAutomation: true,
+      setOffFollowsPod: true,
+    });
+    expect(insertPendingProposalMock).not.toHaveBeenCalled();
   });
 
   // (ii) human / non-agent trigger → owner auto-executes exactly as before.

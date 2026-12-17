@@ -34,6 +34,8 @@ export interface RuleSkillLike {
   category?: string | null;
   metadata?: unknown;
   slug?: string | null;
+  /** `instruction` · `code` · `declarative` · `builtin`; absent = unknown. */
+  kind?: string | null;
 }
 
 export function isRuleSkill(skill: RuleSkillLike): boolean {
@@ -48,13 +50,20 @@ export function isRuleSkill(skill: RuleSkillLike): boolean {
   return (skill.slug ?? "").trim().startsWith(RULES_SLUG_PREFIX);
 }
 
+/** The object kinds a `skills` row is named as (registry kinds). */
+export type SkillObjectKind = "rule" | "instruction_skill" | "skill";
+
 /**
  * The object kind a skill row is named as, for the noun door
- * (`resolveObjectNoun`): `"rule"` ("Rule") for a rule, else `"skill"`
- * ("Tool", founder D2).
+ * (`resolveObjectNoun`): `"rule"` ("Rule") for a rule; `"instruction_skill"`
+ * ("Skill", Know-how's, founder 10–11 Dec 2026) for any other row of kind
+ * `instruction`; else `"skill"` ("Tool", founder D2): code, declarative and
+ * builtin skills run, and a row whose kind is not known keeps the umbrella
+ * word rather than claim it is know-how.
  */
-export function skillObjectKind(skill: RuleSkillLike): "rule" | "skill" {
-  return isRuleSkill(skill) ? "rule" : "skill";
+export function skillObjectKind(skill: RuleSkillLike): SkillObjectKind {
+  if (isRuleSkill(skill)) return "rule";
+  return skill.kind === "instruction" ? "instruction_skill" : "skill";
 }
 
 /**

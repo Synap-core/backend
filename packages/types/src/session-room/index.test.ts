@@ -4,15 +4,24 @@
  * reverted in turn, see the PR).
  */
 import { describe, expect, it } from "vitest";
-import { deliverableOwedBy } from "../units/index.js";
+import {
+  askCardSlotOf,
+  askCardView,
+  type AskCardSlotSource,
+} from "../ask/card.js";
+import type { ProposalReviewGraph } from "../proposals/index.js";
+import { projectSessionOutcomes } from "../units/outcome.js";
 import {
   agentLineOf,
   deliveryOf,
+  handedRoleOf,
   isOpenQuestion,
+  roomCards,
   roomQuestions,
   roomTimeline,
   ROOM_RUNNER_LIVE_MS,
   type AgentLine,
+  type RoomCardItem,
   type RoomMessageLike,
   type RoomSlot,
 } from "./index.js";
@@ -63,22 +72,23 @@ describe("isOpenQuestion", () => {
   });
 });
 
-describe("isOpenQuestion agrees with the pod's owed rule", () => {
-  // Rows where a hand-written rule tends to drift from `deliverableOwedBy`.
-  const rows: Array<[string, RoomSlot]> = [
-    ["owed", open()],
-    ["retired, empty stamp", open({ retiredAt: "" })],
-    ["retired", open({ retiredAt: "2026-11-18T00:00:00Z" })],
-    ["optional true", open({ optional: true })],
+describe("isOpenQuestion: the rows where an owed rule tends to drift", () => {
+  const rows: Array<[string, RoomSlot, boolean]> = [
+    ["owed", open(), true],
+    ["retired, empty stamp", open({ retiredAt: "" }), false],
+    ["retired", open({ retiredAt: "2026-11-18T00:00:00Z" }), false],
+    ["optional true", open({ optional: true }), false],
     [
       "optional 'true' string",
       open({ optional: "true" as unknown as boolean }),
+      true,
     ],
-    ["done", open({ status: "done" })],
-    ["answered, decision filed", open(DECIDED)],
+    ["done", open({ status: "done" }), false],
+    ["answered, decision filed", open(DECIDED), false],
     [
       "answered, no decision filed",
       open({ answer: { text: "x", answeredAt: "2026-11-18T11:00Z" } }),
+      true,
     ],
     [
       "answered with a refusal",
@@ -90,19 +100,19 @@ describe("isOpenQuestion agrees with the pod's owed rule", () => {
           askSnapshot: { mode: "choose" },
         },
       }),
+      true,
     ],
-    ["a criterion's grade slot", open({ ...DECIDED, kind: "criterion" })],
+    ["a criterion's grade slot", open({ ...DECIDED, kind: "criterion" }), true],
     [
       "a form answer",
       open({ ...DECIDED, answer: { askSnapshot: { mode: "form" } } }),
+      true,
     ],
-    ["the agent's", open({ owner: "agent" })],
+    ["the agent's", open({ owner: "agent" }), false],
   ];
-  for (const [name, slot] of rows) {
+  for (const [name, slot, expected] of rows) {
     it(name, () => {
-      expect(isOpenQuestion(slot)).toBe(
-        deliverableOwedBy(slot as never) === "you"
-      );
+      expect(isOpenQuestion(slot)).toBe(expected);
     });
   }
 });
@@ -445,5 +455,634 @@ describe("deliveryOf", () => {
       })
     ).toBe("sent");
     expect(deliveryOf(person, { state: "unknown" })).toBe("sent");
+  });
+});
+
+/* ── Room cards (lane L0, orchestration round 15 Dec 2026) ─────────────── */
+
+const SID = "s-orch";
+
+/** A plan proposal's review graph: s1 and s2 are children of SID, s2 waits on s1. */
+const planGraph = (over: Record<string, unknown> = {}) =>
+  ({
+    entities: [],
+    relations: [],
+    entityCount: 0,
+    relationCount: 0,
+    facetCount: 0,
+    isPlan: true,
+    sessions: [
+      {
+        ref: "s2",
+        title: null,
+        displayTitle: "Write the tests",
+        goal: "Write the tests for the door",
+      },
+      {
+        ref: "$op1",
+        title: "Build the door",
+        displayTitle: "Build the door",
+        goal: "Build the door",
+      },
+    ],
+    links: [
+      { type: "spawned_from", fromRef: "$op1", toSessionId: SID },
+      { type: "spawned_from", fromRef: "s2", toSessionId: SID },
+      { type: "blocked_by", fromRef: "s2", toRef: "$op1" },
+    ],
+    ...over,
+  }) as unknown as ProposalReviewGraph;
+
+const kinds = (cards: { items: RoomCardItem[] }) =>
+  cards.items.map((i) => i.kind);
+
+describe("roomCards: plan", () => {
+  it("a pending proposal that creates children of this session is a plan, steps in run order, titled by displayTitle", () => {
+    const cards = roomCards(
+      {
+        sessionId: SID,
+        proposals: items({
+          id: "p1",
+          title: "Start 2 sessions",
+          proposalType: "composite",
+          createdAt: "2026-11-18T10:00:00Z",
+          graph: planGraph(),
+        }),
+      },
+      NOW
+    );
+    expect(kinds(cards)).toEqual(["plan"]);
+    expect(cards.items[0]).toEqual({
+      kind: "plan",
+      at: "2026-11-18T10:00:00Z",
+      plan: {
+        proposalId: "p1",
+        title: "Start 2 sessions",
+        steps: [
+          {
+            ref: "$op1",
+            title: "Build the door",
+            goal: "Build the door",
+            after: [],
+            order: 1,
+          },
+          {
+            ref: "s2",
+            title: "Write the tests",
+            goal: "Write the tests for the door",
+            after: ["$op1"],
+            order: 2,
+          },
+        ],
+      },
+    });
+    expect(cards.unavailable).toEqual([]);
+  });
+
+  it("a step nested under another step of the plan belongs to it", () => {
+    const graph = planGraph({
+      sessions: [
+        { ref: "s1", title: null, displayTitle: "Root", goal: "Root" },
+        { ref: "s3", title: null, displayTitle: "Nested", goal: "Nested" },
+      ],
+      links: [
+        { type: "spawned_from", fromRef: "s1", toSessionId: SID },
+        { type: "spawned_from", fromRef: "s3", toRef: "s1" },
+      ],
+    });
+    const [item] = roomCards(
+      { sessionId: SID, proposals: [{ id: "p1", graph }] },
+      NOW
+    ).items;
+    if (item?.kind !== "plan") throw new Error("not a plan");
+    expect(item.plan.steps.map((s) => [s.ref, s.title, s.order])).toEqual([
+      ["s1", "Root", 1],
+      ["s3", "Nested", 1],
+    ]);
+  });
+
+  it("sessions that are not children of THIS session make no plan: a proposal card", () => {
+    const graph = planGraph({
+      links: [
+        { type: "spawned_from", fromRef: "s2", toSessionId: "someone-else" },
+      ],
+    });
+    const cards = roomCards(
+      { sessionId: SID, proposals: [{ id: "p1", title: "Start", graph }] },
+      NOW
+    );
+    expect(kinds(cards)).toEqual(["proposal"]);
+  });
+
+  it("a wait cycle between steps does not loop", () => {
+    const graph = planGraph({
+      links: [
+        { type: "spawned_from", fromRef: "$op1", toSessionId: SID },
+        { type: "spawned_from", fromRef: "s2", toSessionId: SID },
+        { type: "blocked_by", fromRef: "s2", toRef: "$op1" },
+        { type: "blocked_by", fromRef: "$op1", toRef: "s2" },
+      ],
+    });
+    const [item] = roomCards(
+      { sessionId: SID, proposals: [{ id: "p1", graph }] },
+      NOW
+    ).items;
+    if (item?.kind !== "plan") throw new Error("not a plan");
+    expect(item.plan.steps).toHaveLength(2);
+  });
+});
+
+describe("roomCards: proposal", () => {
+  it("a pending proposal with no plan is a proposal card; a decided one draws nothing", () => {
+    const cards = roomCards(
+      {
+        sessionId: SID,
+        proposals: [
+          {
+            id: "p1",
+            title: "Update the brief",
+            proposalType: "update_document",
+            createdAt: "2026-11-18T09:00:00Z",
+          },
+          { id: "p2", title: "Old", status: "approved" },
+          { id: "p3", title: "Pending", status: "pending" },
+        ],
+      },
+      NOW
+    );
+    expect(cards.items).toEqual([
+      {
+        kind: "proposal",
+        at: "2026-11-18T09:00:00Z",
+        proposal: {
+          proposalId: "p1",
+          title: "Update the brief",
+          proposalType: "update_document",
+        },
+      },
+      {
+        kind: "proposal",
+        at: "",
+        proposal: { proposalId: "p3", title: "Pending", proposalType: null },
+      },
+    ]);
+  });
+});
+
+describe("roomCards: child", () => {
+  it("a child with its holder, role, last line, open question and a second run", () => {
+    const old = runner({
+      firstSeenAt: ago(7_200_000),
+      lastSeenAt: ago(3_600_000),
+      state: "ended",
+    });
+    const now = runner({ firstSeenAt: ago(600_000), state: "busy" });
+    // A choose whose prompt differs from its label: the card's heading is
+    // askCardView's (the label, prefix stripped), never the prompt.
+    const asked = open({
+      label: "Decide: which port",
+      why: "The door needs one",
+      ask: {
+        mode: "choose",
+        prompt: "Which port should it use?",
+        options: [{ label: "4000" }, { label: "4040" }],
+      },
+    });
+    const cards = roomCards(
+      {
+        sessionId: SID,
+        children: items({
+          id: "c1",
+          title: "Build the door",
+          status: "active",
+          statusLabel: "Working",
+          createdAt: "2026-11-18T10:05:00Z",
+          holder: holder({
+            runner: {
+              ...now,
+              tookOver: {
+                epoch: 2,
+                from: { computer: "devbox", lastSeenAt: ago(3_600_000) },
+              },
+            },
+          }),
+          runners: items(old, now),
+          handedRole: { a1: "builder" },
+          lastMessage: {
+            text: "Tests pass",
+            at: ago(60_000),
+            author: "Claude Code",
+          },
+          slots: [
+            asked,
+            open({ label: "Second" }),
+            open({
+              label: "Answered",
+              owner: undefined,
+              answer: { text: "x", answeredAt: ago(1) },
+            }),
+          ],
+        }),
+      },
+      NOW
+    );
+    const askSlot = askCardSlotOf(asked as AskCardSlotSource);
+    const heading = askCardView(askSlot, { now: NOW }).heading;
+    // The label with its "Decide:" prefix stripped, never the choose's prompt.
+    expect(heading).toBe("which port");
+    expect(cards.items).toEqual([
+      {
+        kind: "child",
+        at: "2026-11-18T10:05:00Z",
+        child: {
+          sessionId: "c1",
+          title: "Build the door",
+          status: "active",
+          statusLabel: "Working",
+          agent: {
+            state: "working",
+            name: "Claude Code",
+            computer: "MacBook",
+            since: now.stateSince,
+          },
+          role: { slug: "builder", label: null },
+          computer: "MacBook",
+          lastLine: {
+            text: "Tests pass",
+            at: ago(60_000),
+            author: "Claude Code",
+          },
+          question: { slot: askSlot, heading },
+          openQuestions: 2,
+          run: { n: 2, of: 2 },
+          tookOverFrom: { computer: "devbox", lastSeenAt: ago(3_600_000) },
+        },
+      },
+    ]);
+  });
+
+  it("a bare child: unknown agent, no role, no last line, no question, no run count", () => {
+    const [item] = roomCards(
+      {
+        sessionId: SID,
+        children: [
+          {
+            id: "c2",
+            handedRole: { someoneElse: "builder" },
+            lastMessage: { text: "  " },
+            runners: items(runner()),
+            slots: { status: "unavailable", reason: "x" },
+          },
+        ],
+      },
+      NOW
+    ).items;
+    expect(item).toEqual({
+      kind: "child",
+      at: "",
+      child: {
+        sessionId: "c2",
+        title: null,
+        status: null,
+        statusLabel: null,
+        agent: { state: "unknown" },
+        role: null,
+        computer: null,
+        lastLine: null,
+        question: null,
+        openQuestions: null,
+        run: null,
+        tookOverFrom: null,
+      },
+    });
+  });
+
+  it("slots read with nothing open: 0 open questions, not unknown", () => {
+    const [item] = roomCards(
+      { sessionId: SID, children: [{ id: "c4", slots: items() }] },
+      NOW
+    ).items;
+    if (item?.kind !== "child") throw new Error("not a child");
+    expect([item.child.question, item.child.openQuestions]).toEqual([null, 0]);
+  });
+
+  it("the run n of m counts the LIVE run, not the newest", () => {
+    const first = runner({ firstSeenAt: ago(7_200_000) });
+    const second = runner({
+      firstSeenAt: ago(600_000),
+      lastSeenAt: ago(ROOM_RUNNER_LIVE_MS + 5_000),
+    });
+    const [item] = roomCards(
+      {
+        sessionId: SID,
+        children: [{ id: "c3", holder: holder(), runners: [second, first] }],
+      },
+      NOW
+    ).items;
+    if (item?.kind !== "child") throw new Error("not a child");
+    expect(item.child.run).toEqual({ n: 1, of: 2 });
+  });
+});
+
+describe("roomCards: result (from projectSessionOutcomes)", () => {
+  const outcomesOf = (
+    expectedOutputs: unknown[],
+    criteria: Parameters<typeof projectSessionOutcomes>[0]["criteria"] = [],
+    evaluations: Parameters<
+      typeof projectSessionOutcomes
+    >[0]["evaluations"] = []
+  ) =>
+    projectSessionOutcomes({
+      expectedOutputs,
+      criteria,
+      evaluations,
+      sessionTerminal: false,
+    }).outcomes;
+  const pr = {
+    key: "pull-request",
+    label: "Backend PR",
+    kind: "pull_request",
+    status: "pending",
+  };
+  const unit = {
+    key: "pull-request",
+    label: "backend#482",
+    url: "https://github.com/o/r/pull/482",
+    state: "claimed",
+    changeState: { status: "ok", label: "Checks passing", state: "open" },
+  };
+  const checked = [
+    {
+      key: "tests-pass",
+      statement: "Tests pass",
+      check: { kind: "judge" as const },
+      outputKey: "pull-request",
+    },
+  ];
+
+  it("an outcome its required check proved is a met result, timed by that verdict, with its PR and its review pointer", () => {
+    const cards = roomCards(
+      {
+        sessionId: SID,
+        outcomes: outcomesOf(
+          [{ ...pr, status: "done", satisfiedByEvidence: { kind: "pr" } }],
+          checked,
+          [
+            {
+              criterionKey: "tests-pass",
+              verdict: "pass",
+              evaluatorKind: "judge",
+              createdAt: "2026-11-18T11:00:00.000Z",
+            },
+          ]
+        ),
+        workUnits: items(unit),
+      },
+      NOW
+    );
+    expect(cards.items).toEqual([
+      {
+        kind: "result",
+        at: "2026-11-18T11:00:00.000Z",
+        result: {
+          key: "pull-request",
+          label: "Backend PR",
+          kind: "pull_request",
+          owner: "agent",
+          state: "met",
+          metBy: "verdict",
+          workUnit: {
+            url: unit.url,
+            label: "backend#482",
+            changeLabel: "Checks passing",
+          },
+          review: { sessionId: SID, outputKey: "pull-request" },
+        },
+      },
+    ]);
+  });
+
+  it("a claimed outcome is a claimed result, untimed, with no metBy", () => {
+    const cards = roomCards(
+      { sessionId: SID, outcomes: outcomesOf([{ ...pr, claimedDone: true }]) },
+      NOW
+    );
+    expect(cards.items).toEqual([
+      {
+        kind: "result",
+        at: "",
+        result: expect.objectContaining({
+          state: "claimed",
+          metBy: null,
+          workUnit: null,
+        }),
+      },
+    ]);
+  });
+
+  it("the person's own deliverable, attested, is a result too", () => {
+    const cards = roomCards(
+      {
+        sessionId: SID,
+        outcomes: outcomesOf([
+          {
+            key: "api-key",
+            label: "API key minted",
+            kind: "action",
+            owner: "human",
+            status: "done",
+            attestedBy: "u1",
+            attestedAt: "2026-11-18T09:00:00Z",
+          },
+        ]),
+      },
+      NOW
+    );
+    expect(cards.items[0]).toMatchObject({
+      kind: "result",
+      result: { owner: "human", state: "met", metBy: "attestation" },
+    });
+  });
+
+  it("not a result: still owed, retired, a failing required check, met by the person's answer, a criterion alone", () => {
+    const cards = roomCards(
+      {
+        sessionId: SID,
+        outcomes: [
+          ...outcomesOf([pr]),
+          ...outcomesOf([
+            { ...pr, status: "done", retiredAt: "2026-11-18T00:00:00Z" },
+          ]),
+          ...outcomesOf([{ ...pr, status: "done" }], checked, [
+            {
+              criterionKey: "tests-pass",
+              verdict: "fail",
+              evaluatorKind: "judge",
+              createdAt: "2026-11-18T11:00:00.000Z",
+            },
+          ]),
+          ...outcomesOf([
+            {
+              key: "pick",
+              label: "Pick a plan",
+              kind: "decision",
+              decisionId: "d-1",
+              answer: {
+                text: "B",
+                answeredAt: "2026-11-18T10:00:00Z",
+                askSnapshot: { mode: "choose" },
+              },
+            },
+          ]),
+          ...outcomesOf(
+            [],
+            [
+              {
+                key: "lint",
+                statement: "Lint passes",
+                check: { kind: "judge" as const },
+              },
+            ],
+            [
+              {
+                criterionKey: "lint",
+                verdict: "pass",
+                evaluatorKind: "judge",
+                createdAt: "2026-11-18T11:00:00.000Z",
+              },
+            ]
+          ),
+        ],
+      },
+      NOW
+    );
+    expect(cards.items).toEqual([]);
+  });
+});
+
+describe("roomCards: sections", () => {
+  const done = () =>
+    projectSessionOutcomes({
+      expectedOutputs: [
+        { key: "k", label: "Out", kind: "document", status: "done" },
+      ],
+      sessionTerminal: false,
+    }).outcomes;
+
+  it("a failed section is listed in unavailable and draws no card; an absent one is not a failure", () => {
+    const cards = roomCards(
+      {
+        sessionId: SID,
+        proposals: { status: "unavailable", reason: "proposals read failed" },
+        children: "garbage" as unknown as [],
+        outcomes: done(),
+      },
+      NOW
+    );
+    expect(cards.unavailable).toEqual([
+      { section: "proposals", reason: "proposals read failed" },
+      { section: "children", reason: "unreadable" },
+    ]);
+    expect(kinds(cards)).toEqual(["result"]);
+  });
+
+  it("card order: plans, children, results, then other proposals", () => {
+    const cards = roomCards(
+      {
+        sessionId: SID,
+        proposals: [
+          { id: "p0", title: "Other" },
+          { id: "p1", graph: planGraph() },
+        ],
+        children: [{ id: "c1" }],
+        outcomes: done(),
+      },
+      NOW
+    );
+    expect(kinds(cards)).toEqual(["plan", "child", "result", "proposal"]);
+  });
+});
+
+describe("handedRoleOf", () => {
+  it("reads a bare slug or {slug, label} for the agent; nothing for another agent or no agent", () => {
+    expect(handedRoleOf({ a1: "builder" }, "a1")).toEqual({
+      slug: "builder",
+      label: null,
+    });
+    expect(
+      handedRoleOf({ a1: { slug: "reviewer", label: "Reviewer" } }, "a1")
+    ).toEqual({ slug: "reviewer", label: "Reviewer" });
+    expect(handedRoleOf({ a1: "builder" }, "a2")).toBeNull();
+    expect(handedRoleOf({ a1: "builder" }, null)).toBeNull();
+    expect(handedRoleOf(null, "a1")).toBeNull();
+    expect(handedRoleOf({ a1: { label: "No slug" } }, "a1")).toBeNull();
+  });
+});
+
+describe("roomTimeline with cards", () => {
+  const proposalCard = (at: string): RoomCardItem => ({
+    kind: "proposal",
+    at,
+    proposal: { proposalId: "p", title: null, proposalType: null },
+  });
+
+  it("a timed card is drawn at its time, between the messages around it", () => {
+    const items = roomTimeline(
+      [msg("a", "2026-11-17T14:05:00Z"), msg("b", "2026-11-17T14:15:00Z")],
+      [],
+      [proposalCard("2026-11-17T14:10:00Z")]
+    );
+    expect(
+      items.map((i) => (i.kind === "message" ? i.message.id : i.kind))
+    ).toEqual(["a", "proposal", "b"]);
+  });
+
+  it("an untimed card is drawn after every message, at the last message's time", () => {
+    const items = roomTimeline(
+      [
+        msg("late", "2026-11-18T09:00:00Z"),
+        msg("early", "2026-11-17T09:00:00Z"),
+      ],
+      [],
+      [proposalCard("")]
+    );
+    expect(
+      items.map((i) => (i.kind === "message" ? i.message.id : i.kind))
+    ).toEqual(["early", "late", "proposal"]);
+    expect(items[2]!.at).toBe("2026-11-18T09:00:00Z");
+  });
+
+  it("equal times: a question, then a message, then a card", () => {
+    const at = "2026-11-17T14:10:00.000Z";
+    const items = roomTimeline(
+      [msg("x", at)],
+      [open({ owedSince: at })],
+      [proposalCard(at)]
+    );
+    expect(items.map((i) => i.kind)).toEqual([
+      "question",
+      "message",
+      "proposal",
+    ]);
+  });
+
+  it("the cards of roomCards interleave by their own times", () => {
+    const cards = roomCards(
+      {
+        sessionId: SID,
+        proposals: [
+          { id: "p1", createdAt: "2026-11-17T14:10:00Z", graph: planGraph() },
+        ],
+      },
+      NOW
+    );
+    const items = roomTimeline(
+      [msg("a", "2026-11-17T14:05:00Z"), msg("b", "2026-11-17T14:15:00Z")],
+      [],
+      cards.items
+    );
+    expect(
+      items.map((i) => (i.kind === "message" ? i.message.id : i.kind))
+    ).toEqual(["a", "plan", "b"]);
   });
 });

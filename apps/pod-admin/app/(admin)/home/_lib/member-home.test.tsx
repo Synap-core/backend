@@ -13,14 +13,12 @@ import { en, fr } from "./copy";
 import {
   DoneForYouCardView,
   MadeForYouCardView,
-  MyAccessCardView,
+  MySpacesCardView,
 } from "./member-cards";
 import {
   ARTIFACTS_CAP,
   artifactRows,
   cardState,
-  computerRow,
-  keyRow,
   RECEIPTS_ALL_HREF,
   RECEIPTS_CAP,
   RECEIPTS_INPUT,
@@ -143,7 +141,7 @@ describe("cardState: five facts, never folded", () => {
   });
 });
 
-describe("My access", () => {
+describe("My spaces", () => {
   it("lists each space with the viewer's role in words and its own page", () => {
     const rows = spaceRows([
       { id: uuid(1), name: "Sales", role: "editor" },
@@ -155,20 +153,6 @@ describe("My access", () => {
     ]);
     expect(rows![0]!.href).toContain(uuid(1));
     expect(spaceRows([])).toBeNull();
-  });
-
-  it("counts only the keys still in use", () => {
-    expect(
-      keyRow([
-        { id: "k1", isActive: true, revokedAt: null },
-        { id: "k2", isActive: false, revokedAt: null },
-        { id: "k3", isActive: true, revokedAt: "2026-11-01T00:00:00Z" },
-      ]).count
-    ).toBe(1);
-  });
-
-  it("draws zero computers as an answer with its door, never as empty", () => {
-    expect(computerRow([])).toEqual({ count: 0, href: "/my-devices" });
   });
 });
 
@@ -233,8 +217,6 @@ describe("every door the member cards offer opens for a member", () => {
   it("leads only to signed-in pages (never an admin page a member is 403'd on)", () => {
     const hrefs = [
       ...(spaceRows([{ id: uuid(1), name: "Sales" }]) ?? []).map((r) => r.href),
-      computerRow([]).href,
-      keyRow([]).href,
       ...(
         artifactRows(
           [
@@ -249,7 +231,7 @@ describe("every door the member cards offer opens for a member", () => {
       RECEIPTS_ALL_HREF,
     ];
     // Non-vacuity: each population produced its doors.
-    expect(hrefs).toHaveLength(8);
+    expect(hrefs).toHaveLength(6);
     const refused = hrefs.filter((h) => routeAccess(pathOf(h)) !== "signed-in");
     expect(refused).toEqual([]);
   });
@@ -260,12 +242,10 @@ describe("the cards draw every state apart", () => {
   const noop = () => {};
   const access = (state: CardState<never>, skeleton = false) =>
     renderToStaticMarkup(
-      <MyAccessCardView
+      <MySpacesCardView
         spaces={state}
-        computers={state}
-        keys={state}
         skeleton={skeleton}
-        onRetry={{ spaces: noop, computers: noop, keys: noop }}
+        onRetry={noop}
         onOpen={noop}
       />
     );
@@ -278,7 +258,6 @@ describe("the cards draw every state apart", () => {
   it("says a failed read failed, with Retry, never the empty words", () => {
     const out = access({ kind: "failed" });
     expect(out).toContain(en["access.spaces.failed"]);
-    expect(out).toContain(en["access.computers.failed"]);
     expect(out).toContain("Retry");
     expect(out).not.toContain(en["access.spaces.empty"]);
   });
@@ -301,20 +280,21 @@ describe("the cards draw every state apart", () => {
       )!
     );
     const out = renderToStaticMarkup(
-      <MyAccessCardView
+      <MySpacesCardView
         spaces={spaces}
-        computers={ready(computerRow([]))}
-        keys={ready(keyRow([]))}
         skeleton={false}
-        onRetry={{ spaces: noop, computers: noop, keys: noop }}
+        onRetry={noop}
         onOpen={noop}
       />
     );
     expect(out).toContain("S2");
     expect(out).not.toContain("S3");
     expect(out).toContain("Show all 5 spaces");
-    expect(out).toContain("None connected yet");
-    expect(out).toContain("No key in use");
+    // No device or key count on a member's Home (founder, 15 Dec 2026,
+    // managed pods U4): their own Devices and Apps are in the account menu.
+    expect(out).not.toContain("/my-devices");
+    expect(out).not.toContain("/my-connections");
+    expect(out).not.toMatch(/Devices|Keys|key in use|connected/);
   });
 
   const made = (state: CardState<ArtifactRow[]>) =>
@@ -376,37 +356,21 @@ describe("the cards draw every state apart", () => {
 });
 
 describe("the cards speak French to a French reader", () => {
-  it("says Retry and a count in French", () => {
+  it("says Retry and the card's words in French", () => {
     locale.current = "fr";
     const noop = () => {};
     const failed = renderToStaticMarkup(
-      <MyAccessCardView
+      <MySpacesCardView
         spaces={{ kind: "failed" }}
-        computers={{ kind: "failed" }}
-        keys={{ kind: "failed" }}
         skeleton={false}
-        onRetry={{ spaces: noop, computers: noop, keys: noop }}
+        onRetry={noop}
         onOpen={noop}
       />
     );
     expect(failed).toContain("Réessayer");
     expect(failed).toContain(fr["access.spaces.failed"]);
+    expect(failed).toContain(fr["access.title"]);
     expect(failed).not.toContain("Retry");
-    const counted = renderToStaticMarkup(
-      <MyAccessCardView
-        spaces={{ kind: "empty" }}
-        computers={{
-          kind: "ready",
-          value: { count: 3, href: "/my-devices" },
-        }}
-        keys={{ kind: "ready", value: { count: 1, href: "/my-connections" } }}
-        skeleton={false}
-        onRetry={{ spaces: noop, computers: noop, keys: noop }}
-        onOpen={noop}
-      />
-    );
-    expect(counted).toContain("3 connectés");
-    expect(counted).toContain("1 clé en service");
   });
 });
 

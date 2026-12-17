@@ -16,7 +16,7 @@ import { Mic, Paperclip, Plus, Square, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useT } from "../../../lib/i18n/locale-provider";
-import { POD_URL } from "../../../lib/trpc";
+import { podUrl } from "../../../lib/pod-address";
 import { attachmentProblem, type Words } from "./attach-model";
 import { COMMAND_BAR_CATALOGS } from "./copy";
 import {
@@ -136,13 +136,21 @@ type VoicePhase = "idle" | "starting" | "listening" | "writing";
  * Records in the browser, then asks the pod once for the words. `onText`
  * receives them: the input shows them, the person sends.
  *
- * `stop` ends the recording and writes it down; `cancel` (the input closed,
- * the page left) ends it and sends nothing. Each start has a number: a
- * recording or an answer that belongs to an earlier or cancelled start is
- * dropped.
+ * `stop` ends the recording and writes it down; `cancel` (Esc, the input
+ * closed, the page left) ends it and sends nothing: a recording already on
+ * its way to the pod is aborted, so it is not written down for nobody. Each
+ * start has a number: a recording or an answer that belongs to an earlier or
+ * cancelled start is dropped.
  */
-export function useDictation({ onText }: { onText: (said: string) => void }) {
-  const door = useVoiceDoor();
+export function useDictation({
+  onText,
+  active = true,
+}: {
+  onText: (said: string) => void;
+  /** The input is in view: only then is the pod asked about dictation. */
+  active?: boolean;
+}) {
+  const door = useVoiceDoor({ active });
   const [phase, setPhase] = useState<VoicePhase>("idle");
   const [problem, setProblem] = useState<Words | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
@@ -151,6 +159,8 @@ export function useDictation({ onText }: { onText: (said: string) => void }) {
   const run = useRef(0);
   /** A start is under way or live (set before the browser is asked). */
   const busy = useRef(false);
+  /** The recording on its way to the pod, so that `cancel` can abort it. */
+  const sending = useRef<AbortController | null>(null);
   const heard = useRef(onText);
   heard.current = onText;
 
@@ -164,6 +174,8 @@ export function useDictation({ onText }: { onText: (said: string) => void }) {
   function cancel() {
     run.current += 1;
     busy.current = false;
+    sending.current?.abort();
+    sending.current = null;
     const rec = recorder.current;
     if (rec && rec.state !== "inactive") {
       rec.onstop = null;
@@ -189,10 +201,17 @@ export function useDictation({ onText }: { onText: (said: string) => void }) {
     body.append("file", recording, recordingFileName(recording.type));
     let said: Words | null = null;
     let text: string | null = null;
+    const abort = new AbortController();
+    sending.current = abort;
     try {
       const res = await fetch(
-        `${POD_URL.replace(/\/$/, "")}/api/media/transcribe`,
-        { method: "POST", body, credentials: "include" }
+        `${podUrl().replace(/\/$/, "")}/api/media/transcribe`,
+        {
+          method: "POST",
+          body,
+          credentials: "include",
+          signal: abort.signal,
+        }
       );
       if (!res.ok) said = transcribeRefusal(res.status);
       else {
@@ -204,6 +223,7 @@ export function useDictation({ onText }: { onText: (said: string) => void }) {
     }
     // Cancelled (or left) while the pod was writing: the words are dropped.
     if (run.current !== mine) return;
+    sending.current = null;
     busy.current = false;
     if (text !== null) heard.current(text);
     setProblem(said);

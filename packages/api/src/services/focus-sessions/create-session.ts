@@ -24,6 +24,7 @@ import {
   workspacePlacementPatch,
   type SessionWorkspaceRung,
   startedByAgentPatch,
+  handedRolePatch,
   insertFocusSessionRow,
   sessionDefinitionColumns,
   derivedSessionTitle,
@@ -68,7 +69,7 @@ import {
   outputKeyWarnings,
   sanitizeDeclaredOutputs,
 } from "./update-session.js";
-import { stampAskProvenance } from "./slot-asked-event.js";
+import { fileAskList } from "./file-ask-list.js";
 import {
   withBirthStageSlots,
   writeSessionBirthSubjectMove,
@@ -122,6 +123,11 @@ import {
   type AgentHandOffDecision,
 } from "./agent-hand-off.js";
 import { attachSessionAgent } from "./attach-session-agent.js";
+import {
+  assertHandRole,
+  ROLE_WITHOUT_HAND_SENTENCE,
+  type HandedRole,
+} from "./hand-role.js";
 import { readStartOffers, type StartOffersRead } from "./start-offers.js";
 import { PLAYBOOK_OFFERED_AT_KEY } from "./session-nudges.js";
 import { PARENT_PLAYBOOK_DECLINED_AT_METADATA_KEY } from "./follow-markers.js";
@@ -289,6 +295,13 @@ export interface CreateFocusSessionParams {
   correlationId?: string;
   channelId?: string | null;
   agentIds?: string[];
+  /**
+   * The ROLE the agents this start hands it to wear for its work (a
+   * personality slug the person can wear, `hand-role.ts`): stored per agent
+   * with the hand (`handedRole`). Refused (`UNKNOWN_ROLE`) before anything
+   * is written when nobody can wear it, and when the start hands it to no one.
+   */
+  role?: string | null;
   templateId?: string | null;
   /**
    * Answers to the playbook's declared params, when `templateId` names a real
@@ -713,6 +726,21 @@ export async function createFocusSession(
   const directAgentIds = agentIds.filter(
     (id) => !handedOff.includes(id.trim())
   );
+  // THE ROLE this start hands its agents in (`hand-role.ts`): a person's
+  // agents are on the row from birth and wear it from there; an agent's
+  // hand-offs carry it through their gate. Checked before anything is read
+  // or written further.
+  const roleHandedAgentIds = agentUserId ? [] : directAgentIds;
+  let handRole: HandedRole | null = null;
+  if (params.role?.trim()) {
+    if (roleHandedAgentIds.length === 0 && handedOff.length === 0) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: ROLE_WITHOUT_HAND_SENTENCE,
+      });
+    }
+    handRole = await assertHandRole(userId, params.role);
+  }
 
   // A target output (W7) names one of the PARENT's outputs: with no parent,
   // or blank, it names nothing. Refused in words, never dropped (a lane that
@@ -1214,6 +1242,8 @@ export async function createFocusSession(
         ? { expectedOutputs: sanitizeDeclaredOutputs(expectedOutputs) }
         : {}),
       ...(agentIds.length > 0 ? { agentIds } : {}),
+      // The role its agents are handed in (re-checked at approval).
+      ...(handRole ? { handedRole: handRole } : {}),
       // Detour lineage must survive the PROPOSED path too, or an agent-opened
       // detour silently loses its parent on approval (the plumbed-field-with-
       // no-producer shape this whole slice exists to retire). Applied by
@@ -1298,10 +1328,10 @@ export async function createFocusSession(
   // them. The follow door merges them the same way (`playbook-slots.ts`), so
   // following the same playbook later adds none twice. Not stamped with the
   // agent's ask provenance: the playbook declared them, not the agent.
-  const declaredSlots = stampAskProvenance(
+  const declaredSlots = fileAskList(
     [],
     sanitizeDeclaredOutputs(expectedOutputs),
-    { askedBy: agentUserId }
+    { door: "session_start", provenance: { askedBy: agentUserId } }
   );
   const playbookSlots: ExpectedOutput[] = playbook
     ? sanitizeDeclaredOutputs(
@@ -1366,11 +1396,17 @@ export async function createFocusSession(
     // marks it `derived`, so the background titler may still improve it and a
     // person's or agent's own title always wins.
     const derivedTitle = title ? null : derivedSessionTitle({ goal, playbook });
-    const birthSlots = [
-      // An agent declaring a slot the person owes from birth asked it.
-      ...withBirthStageSlots(playbook, [...declaredSlots, ...playbookSlots]),
-      ...paramSlots,
-    ];
+    // The playbook's own slots and its missing parameters: filed by the
+    // playbook, never stamped with the agent's provenance.
+    const birthSlots = fileAskList(
+      declaredSlots,
+      [
+        // An agent declaring a slot the person owes from birth asked it.
+        ...withBirthStageSlots(playbook, [...declaredSlots, ...playbookSlots]),
+        ...paramSlots,
+      ],
+      { door: "session_start_playbook" }
+    );
 
     const fields = {
       workspaceId,
@@ -1447,6 +1483,8 @@ export async function createFocusSession(
               ...(params.governance ? { governance: params.governance } : {}),
               ...playbookOptOutPatch(params.templateId, params.bindOnFacts),
               ...workspacePlacementPatch(workspacePlacement),
+              // The role its agents are handed in (`handedRole`).
+              ...handedRolePatch(roleHandedAgentIds, handRole?.slug),
               // What this run was actually given — same key, same meaning as
               // the run funnel's (`RUN_PARAMS_METADATA_KEY`). Only when a
               // playbook resolved; an ad-hoc session has no params to store.
@@ -1514,6 +1552,8 @@ export async function createFocusSession(
             : {}),
           // The agent that starts it (orient's `handedToYou` leaves it out).
           ...startedByAgentPatch(agentUserId),
+          // The role the agents it starts handed to wear (`handedRole`).
+          ...handedRolePatch(roleHandedAgentIds, handRole?.slug),
           ...(params.governance ? { governance: params.governance } : {}),
           ...playbookOptOutPatch(params.templateId, params.bindOnFacts),
           ...workspacePlacementPatch(workspacePlacement),
@@ -1883,12 +1923,14 @@ export async function createFocusSession(
         goal: sessionOut.goal,
         title: sessionOut.title,
         agentId,
+        ...(handRole ? { handedRole: handRole } : {}),
       });
       if (decision.status === "granted") {
         const attached = await attachSessionAgent({
           sessionId: sessionOut.id,
           agentId,
           userId,
+          role: handRole?.slug ?? null,
         });
         if (attached.status === "attached") {
           sessionOut = { ...sessionOut, agentIds: attached.agentIds };

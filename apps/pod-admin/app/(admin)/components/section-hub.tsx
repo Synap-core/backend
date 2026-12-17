@@ -65,7 +65,7 @@ import {
 import type { NeedsYouRow } from "../home/_lib/needs-you";
 import { en, fr } from "./section-hub-copy";
 import { type StatusKind } from "./status-pill";
-import { useConsoleRole } from "./side-nav-role";
+import { useConsoleGate, useConsoleRole } from "./side-nav-role";
 
 const CATALOGS = { en, fr };
 const SHELL_CATALOGS = { en: shellEn, fr: shellFr };
@@ -164,10 +164,13 @@ function useSectionReads(want: ReadonlySet<ReadKey>): {
 /** A section's dashboard as this viewer sees it: its reads, words and model. */
 export function useSectionDashboard(id: HubSectionId) {
   const role = useConsoleRole();
+  // The pages this viewer may open, as the side nav lists them (an owner
+  // who keeps operations off opens them all).
+  const opens = useConsoleGate();
   const locale = useConsoleLocale();
   const t = useT(CATALOGS);
   const ts = useT(SHELL_CATALOGS);
-  const pages = sectionFor(navSection(id), role)?.pages ?? [];
+  const pages = sectionFor(navSection(id), role, opens)?.pages ?? [];
   const title = ts(`nav.section.${id}`);
   const { reads, retry } = useSectionReads(readsFor(pages));
   const dashboard = buildSectionDashboard({

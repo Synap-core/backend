@@ -88,7 +88,7 @@ describe("hub request guard", () => {
     expect(took).toBeLessThan(350);
     // No internals: only the fixed fields.
     expect(Object.keys(body).sort()).toEqual(
-      ["code", "error", "message", "reasonCode", "timeoutMs"].sort()
+      ["code", "error", "message", "outcome", "reasonCode", "timeoutMs"].sort()
     );
   });
 

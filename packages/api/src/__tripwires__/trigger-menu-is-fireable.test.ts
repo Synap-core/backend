@@ -118,12 +118,12 @@ describe("the trigger menu only offers fireable patterns", () => {
       // (`routers/hub-protocol/observations.ts`) and the pod's own facts
       // (`dev.deployed`); the door keeps the namespace + reserved-phase floors.
       "packages/api/src/services/observations/record-observation.ts",
-      "packages/events/src/side-effects.ts",
+      "packages/events/src/automation-trigger-match-reactor.ts",
     ]);
   });
 
   it("the first-party reactor still hardcodes `.completed`", () => {
-    const src = read("packages/events/src/side-effects.ts");
+    const src = read("packages/events/src/automation-trigger-match-reactor.ts");
     // ⚠️ Anchored on the SEND, not the first mention of the queue name — which
     // is the reactor's own `id:` field several lines earlier. The previous
     // regex reached the right `eventType` only by adjacency; a reordered

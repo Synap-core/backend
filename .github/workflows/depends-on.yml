@@ -11,19 +11,30 @@ name: Depends-On
 # It lives in its own file, beside ci.yml: it needs no install, and ci.yml's
 # change-aware skips (scripts/ci-changes.mjs) must never skip it.
 #
-# pull_request_target, never pull_request: the job runs the DEFAULT BRANCH's
-# copy of this file and of hold.mjs, and never checks out or runs the PR's
-# code, so a PR cannot rewrite the check that holds it. It reads only the PR's
-# body (data) through the API. A side effect: a change to this file or to
-# hold.mjs takes effect only once it is on main (try one with HOLD_DRY_RUN=1).
+# No PR trigger (founder, 2026-12-14). It ran on pull_request_target until
+# then, but GitHub now restricts that event on public repositories by default.
+# From 2 Dec ~23:00Z every PR-event run ended in startup_failure, which is
+# 1,826 of 2,120 PR-event runs from 30 Nov to 14 Dec. A plain `pull_request`
+# trigger is not a substitute for three reasons:
+#   - it would run the PR's own copy of this file and of hold.mjs, so a PR
+#     could rewrite the check that holds it;
+#   - Dependabot's and forks' PRs get a read-only token, so they could not post
+#     the check;
+#   - the check is not required, and the merge bot judges Depends-On with its
+#     own resolver (scripts/ci/merge-bot.mjs, layout.mjs evaluateAll), not with
+#     this check.
+# The sweeps below give a PR its check instead. hold.mjs still judges a
+# pull_request_target event: allowing the event with an Actions policy and
+# reverting this change brings back an instant check at PR open.
 #
-# The sweep (push to main, every 30 min, or the Run workflow button) releases
-# a held PR once its dependency lands, and gives an open PR that has no check
-# yet its first one: a required check that never reports would hold it forever.
+# The sweep (push to main, every 30 min, or the Run workflow button) judges
+# every open PR at its current head. It releases a held PR once its
+# dependency lands, and gives an open PR that has no check yet its first one:
+# a required check that never reports would hold it forever. A sweep runs
+# main's copy of the scripts. A change to this file or to hold.mjs therefore
+# takes effect only once it is on main (try one with HOLD_DRY_RUN=1).
 
 on:
-  pull_request_target:
-    types: [opened, edited, reopened, synchronize, ready_for_review]
   merge_group:
   push:
     branches: ["main"]
@@ -37,8 +48,8 @@ permissions:
   pull-requests: read
 
 concurrency:
-  # One judge per PR (the newest event wins), one per queue commit, one sweep.
-  group: depends-on-${{ github.event.pull_request.number || github.event.merge_group.head_sha || 'sweep' }}
+  # One judge per queue commit, one sweep (the newest wins).
+  group: depends-on-${{ github.event.merge_group.head_sha || 'sweep' }}
   cancel-in-progress: true
 
 jobs:
@@ -48,7 +59,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # The default branch's scripts only (pull_request_target's default ref).
+      # The event's default ref: main for a sweep, the queue commit for merge_group.
       - name: Checkout the resolver
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

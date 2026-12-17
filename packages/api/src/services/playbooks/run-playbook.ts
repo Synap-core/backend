@@ -40,6 +40,7 @@ import {
   countWorkerPendingApprovals,
   listWorkerTargetsInFlight,
   startedByAgentPatch,
+  handedRolePatch,
   setRunStatus,
   claimedHolderSql,
   insertPlaybookRun,
@@ -240,6 +241,13 @@ export interface RunPlaybookInput {
    * `gateAgentHandOff` — refused here rather than laundered. Absent ⇒ unchanged.
    */
   handToAgentId?: string | null;
+  /**
+   * The ROLE the agent `handToAgentId` names wears for this run (a
+   * personality slug, already checked by the run door: `resolveHandRole`).
+   * Stored on the run's session from birth with the hand (`handedRole`);
+   * ignored when the run is handed to no agent.
+   */
+  handRole?: string | null;
   /**
    * RUN CHOICE for THIS run: `"synap_ai"` = Synap AI runs it (the playbook's
    * built-in executor), whatever the person remembered. Never with
@@ -2106,6 +2114,11 @@ async function executeSingleRun(
     ...startedByAgentPatch(
       handOff?.agentUserId === input.agentUserId ? null : input.agentUserId
     ),
+    // The role the agent it is handed to wears for it (`handedRole`): only an
+    // agent the caller NAMED, in the role the caller named.
+    ...(handOff?.via === "named"
+      ? handedRolePatch([handOff.agentUserId], input.handRole)
+      : {}),
     // A trial (the rule lab): the drafts it renders, and the stamp every
     // write door refuses a write on.
     ...(input.trial ? trialSessionMetadata(input.trial) : {}),

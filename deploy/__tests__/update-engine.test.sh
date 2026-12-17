@@ -192,9 +192,14 @@ case "$*" in
   "exec pg1 psql"*"from pg_database where not datistemplate"*) echo synap; exit 0 ;;
   "exec pg1 psql"*"from pg_config where name = 'PKGLIBDIR'"*) echo /usr/lib/postgresql/15/lib; exit 0 ;;
   "exec pg1 psql"*"where datallowconn and not datistemplate"*) printf '%s\n' postgres synap; exit 0 ;;
+  # SYNAP_UPDATE_TSDB_EXTENSION=update: the runbook's ALTER, in a fresh -X
+  # session; it moves the database to FAKE_TSDB_ALTER_TO ($F/tsdb_ext).
+  "exec pg1 psql -X -U synap -d synap -v ON_ERROR_STOP=1 -c ALTER EXTENSION timescaledb UPDATE")
+    [ -n "${FAKE_TSDB_ALTER_FAIL:-}" ] && { echo "ERROR: extension timescaledb is in use" >&2; exit 1; }
+    echo "${FAKE_TSDB_ALTER_TO:-2.28.3}" > "$F/tsdb_ext"; exit 0 ;;
   "exec pg1 psql -U synap -d synap "*"extname = 'timescaledb'"*)
     [ -n "${FAKE_TSDB_READ_FAIL:-}" ] && { echo "psql: connection refused" >&2; exit 2; }
-    echo "${FAKE_TSDB_EXT:-2.26.4}"; exit 0 ;;
+    cat "$F/tsdb_ext" 2>/dev/null || echo "${FAKE_TSDB_EXT:-2.26.4}"; exit 0 ;;
   "exec pg1 psql"*"extname = 'timescaledb'"*) exit 0 ;;   # no extension in the other databases
   # A model of the cluster's database list ($F/dbs), so a restore that renames
   # the live database aside and creates a fresh one is observable.
@@ -690,6 +695,25 @@ FAKE_TSDB_EXT=2.26.4 FAKE_TSDB_LIBS_NEW="2.26.4 2.27.0 2.28.3" run_update --rele
 [ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && [[ "$(envpin SYNAP_IMAGE_POSTGRES)" == *"@sha256:$(D64 b)" ]] \
   && grep -q "database 'synap' runs 2.26.4; this postgres image ships up to 2.28.3" "$S/out" && ! grep -q "ALTER EXTENSION" "$FAKE/log" \
   && ok "tsdbnewer: a newer postgres image is taken; the extension lag is a notice, never an automatic ALTER EXTENSION" || { bad "tsdbnewer: rc=$rc"; show; }
+# … SYNAP_UPDATE_TSDB_EXTENSION=update (opt-in, the founder picks the default):
+# after the VERIFIED update, the runbook runs: the services holding a session
+# stop, ALTER EXTENSION as the first command of a fresh `psql -X` session, the
+# services start again; a database still behind ends the command 3, never
+# "Update complete", and the record says why.
+setup tsdbauto r1; PG_DIGEST=b publish "$R2" 0012_new.sql bundle
+echo "SYNAP_UPDATE_TSDB_EXTENSION=update" >> "$DEPLOY/.env"
+FAKE_TSDB_EXT=2.26.4 FAKE_TSDB_LIBS_NEW="2.26.4 2.27.0 2.28.3" FAKE_TSDB_ALTER_TO=2.28.3 run_update --release "$R2"; rc=$?
+st=$(grep -n "compose stop" "$FAKE/log" | tail -1 | cut -d: -f1); al=$(grep -n "psql -X -U synap -d synap -v ON_ERROR_STOP=1 -c ALTER EXTENSION timescaledb UPDATE" "$FAKE/log" | head -1 | cut -d: -f1)
+sa=$(grep -n "compose start" "$FAKE/log" | tail -1 | cut -d: -f1)
+[ "$rc" = 0 ] && [ "$(cur_id)" = "$R2" ] && [ -n "$al" ] && [ -n "$st" ] && [ -n "$sa" ] && [ "$st" -lt "$al" ] && [ "$al" -lt "$sa" ] \
+  && [ "$(last status)" = succeeded ] && [ -z "$(last reason)" ] && grep -q "database 'synap' 2.26.4 → 2.28.3" "$S/out" && grep -q "Update complete" "$S/out" \
+  && ok "tsdbauto: opted in, the verified update stops the services, ALTERs the extension in a fresh -X session, starts them again" || { bad "tsdbauto: rc=$rc stop=$st alter=$al start=$sa"; show; }
+setup tsdbautofail r1; PG_DIGEST=b publish "$R2" 0012_new.sql bundle
+echo "SYNAP_UPDATE_TSDB_EXTENSION=update" >> "$DEPLOY/.env"
+FAKE_TSDB_EXT=2.26.4 FAKE_TSDB_LIBS_NEW="2.26.4 2.27.0 2.28.3" FAKE_TSDB_ALTER_FAIL=1 run_update --release "$R2"; rc=$?
+[ "$rc" = 3 ] && [ "$(cur_id)" = "$R2" ] && [ "$(last status)" = succeeded ] && [ "$(last reason)" = "timescaledb extension behind its image" ] \
+  && grep -q "compose start" "$FAKE/log" && ! grep -q "Update complete" "$S/out" \
+  && ok "tsdbautofail: an ALTER that fails leaves the release live, the services started, and the command ends 3 with the reason recorded" || { bad "tsdbautofail: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
 setup tsdbolder r1; PG_DIGEST=b publish "$R2" 0012_new.sql bundle
 cp "$DEPLOY/docker-compose.yml" "$S/compose.orig"
 FAKE_TSDB_EXT=2.28.3 FAKE_TSDB_LIBS_NEW="2.25.0 2.26.4" run_update --release "$R2"; rc=$?
@@ -1363,12 +1387,33 @@ unattended; rc=$?
 [ "$rc" = 0 ] && fetched fast && ! fetched stable && [ "$(cur_id)" = "$R2" ] \
   && ok "podsetting: the pod's channel fast (chosen by its owner) is what the nightly run fetches" || { bad "podfast: rc=$rc urls=$(tr '\n' ' ' < "$FAKE/curl_urls" 2>/dev/null) current=$(cur_id)"; show; }
 
-setup podopstable r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
+# stable offers the release the pod runs (a noop), fast a newer one: the exit
+# code and the record show which channel the run really followed.
+setup podopstable r1; publish "$R1" 0011_old.sql; publish "$R2" 0012_new.sql; channel_pub stable "$R1"; channel_pub fast "$R2"
 op_policy '{"channel": "stable", "window": "00:00-00:00"}'
 pod_setting '{"version":1,"auto":true,"channel":"fast","explicit":true,"updatedAt":"2026-12-11T10:00:00Z"}'
 unattended; rc=$?
-fetched stable && ! fetched fast && [ "$(cur_id)" = "$R1" ] \
-  && ok "podsetting: the operator's channel stable wins over the pod's fast" || { bad "podopstable: rc=$rc urls=$(tr '\n' ' ' < "$FAKE/curl_urls" 2>/dev/null)"; show; }
+[ "$rc" = 0 ] && fetched stable && ! fetched fast && [ "$(cur_id)" = "$R1" ] \
+  && [ "$(last status)" = noop ] && [ "$(last to)" = "$R1" ] && [ "$(last reason)" = "already on release $R1" ] \
+  && ok "podsetting: the operator's channel stable wins over the pod's fast (exit 0, recorded noop on $R1)" || { bad "podopstable: rc=$rc urls=$(tr '\n' ' ' < "$FAKE/curl_urls" 2>/dev/null) record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+
+# The operator's `pinned`: before the resolver `jq -r .pinned` = true took the
+# boolean AND the string "true"; both still stop the nightly run (fail
+# closed). The string "false" does not pin (the control: the run goes ahead).
+for p in 'bool|true' 'str|"true"'; do
+  setup "podpin-${p%%|*}" r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
+  op_policy "{\"pinned\": ${p#*|}, \"window\": \"00:00-00:00\"}"
+  pod_setting '{"version":1,"auto":true,"channel":"fast","explicit":true,"updatedAt":"2026-12-11T10:00:00Z"}'
+  unattended; rc=$?
+  [ "$rc" = 0 ] && ! fetched_any && grep -q "this pod is pinned" "$S/out" && [ "$(cur_id)" = "$R1" ] \
+    && ok "pinned: \"pinned\": ${p#*|} stops the nightly run (nothing fetched, exit 0)" || { bad "podpin-${p%%|*}: rc=$rc urls=$(tr '\n' ' ' < "$FAKE/curl_urls" 2>/dev/null) current=$(cur_id)"; show; }
+done
+setup podpin-strfalse r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
+op_policy '{"pinned": "false", "window": "00:00-00:00"}'
+pod_setting '{"version":1,"auto":true,"channel":"fast","explicit":true,"updatedAt":"2026-12-11T10:00:00Z"}'
+unattended; rc=$?
+[ "$rc" = 0 ] && fetched fast && [ "$(cur_id)" = "$R2" ] && ! grep -q "this pod is pinned" "$S/out" \
+  && ok "pinned: \"pinned\": \"false\" does not pin (the run installs $R2)" || { bad "podpin-strfalse: rc=$rc current=$(cur_id)"; show; }
 
 setup podbadchan r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
 op_policy '{"window": "00:00-00:00"}'
@@ -1387,6 +1432,31 @@ unattended; rc=$?
 [ "$rc" != 0 ] && [ "$(last status)" = aborted ] && [ "$(last reason)" = "$POD_BAD_REASON" ] && ! fetched_any \
   && ok "podsetting: a symlinked setting file is invalid (root never follows it), recorded with the fixed reason" || { bad "podsymlink: rc=$rc record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
 [ -z "$(leaks CANARY-7731)" ] && ok "podsetting: the symlink target's content appears nowhere" || bad "podsymlink: canary leaked into: $(leaks CANARY-7731 | tr '\n' ' ')"
+
+# The race: the file is a regular, valid one when the reader tests it, and the
+# backend (which owns the folder) swaps in a symlink before the read opens it.
+# A `timeout` wrapper plays the swap: the reader's read runs through
+# _res_timeout, after its tests. The read must not follow the link
+# (O_NOFOLLOW): the run stops on the fixed reason, the target never read.
+setup podrace r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
+op_policy '{"window": "00:00-00:00"}'
+pod_setting '{"version":1,"auto":true,"channel":"stable","explicit":true,"updatedAt":"2026-12-11T10:00:00Z"}'
+printf '%s\n' '{"version":1,"auto":true,"channel":"fast","explicit":true,"updatedAt":"x","canary":"CANARY-5519-RACE"}' > "$S/race-target.json"
+mkdir -p "$S/racebin"
+cat > "$S/racebin/timeout" <<R
+#!/usr/bin/env bash
+for a in "\$@"; do
+  case "\$a" in *update-setting/updates.json) p="\${a#if=}"; rm -f "\$p"; ln -s "$S/race-target.json" "\$p"; echo swapped >> "$S/race-swaps" ;; esac
+done
+while [[ "\${1:-}" == -* ]]; do shift; done; shift; exec "\$@"
+R
+chmod +x "$S/racebin/timeout"
+: > "$FAKE/curl_urls"; PATH="$S/racebin:$TMP/cosignok:$PATH" run_update --unattended; rc=$?
+[ -s "$S/race-swaps" ] && [ -L "$DEPLOY/state/update-setting/updates.json" ] \
+  && ok "podrace: the swap happened between the reader's tests and its read (precondition)" || bad "podrace: the wrapper never saw the read (no swap): the case proves nothing"
+[ "$rc" != 0 ] && [ "$(last status)" = aborted ] && [ "$(last reason)" = "$POD_BAD_REASON" ] && ! fetched_any && [ "$(cur_id)" = "$R1" ] \
+  && ok "podrace: a symlink swapped in after the tests is not followed (O_NOFOLLOW read): fixed reason, nothing fetched" || { bad "podrace: rc=$rc urls=$(tr '\n' ' ' < "$FAKE/curl_urls" 2>/dev/null) record=$(cat "$DEPLOY/state/last-update.json" 2>/dev/null)"; show; }
+[ -z "$(leaks CANARY-5519)" ] && ok "podrace: the swapped-in target's content appears nowhere" || bad "podrace: canary leaked into: $(leaks CANARY-5519 | tr '\n' ' ')"
 
 setup podbig r1; publish "$R2" 0012_new.sql; channel_pub fast "$R2"
 op_policy '{"window": "00:00-00:00"}'

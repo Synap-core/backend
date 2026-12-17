@@ -40,9 +40,10 @@ import {
   personTouchedSubjectIds,
   setSessionStatus,
   onlyOpenPullRequestsWhere,
-  sessionLastAgentWorkSql,
+  sessionAgentWorkedSinceSql,
   sessionHeldOnAiWhere,
   sessionCurrentHoldWhere,
+  uuidFromTextSql,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
 import { createLogger } from "@synap-core/core";
@@ -140,16 +141,30 @@ export function focusSessionHoldWaitsWhere(): SQL {
       const moves = drizzleSql.raw(
         `(${a}.transition->'hold'->'until'->>'moves')`
       );
+      // The id a wait names is read out of the text and probed on the key
+      // (`uuidFromTextSql`, rules/read-performance): `'answer:' ||
+      // lower(asker.id::text)` cast every session's key, a sequential scan
+      // of focus_sessions per hold (measured on the founder's pod, 13 Dec
+      // 2026: 12 ms a probe, ~1 s of each hourly stale sweep). Same rows:
+      // only a uuid's canonical lowercase text ever matched the cast key.
+      // `answer:<36-char id>/<slot>`: the slot starts at character 45.
+      const waitedSession = uuidFromTextSql(
+        drizzleSql`substr(${moves}, 8, 36)`
+      );
+      const waitedProposal = uuidFromTextSql(drizzleSql`substr(${moves}, 10)`);
       return drizzleSql`${moves} ~ '^(answer|proposal):'
        AND (
          EXISTS (
            SELECT 1 FROM proposals wp
-            WHERE ${moves} = 'proposal:' || lower(wp.id::text)
+            WHERE starts_with(${moves}, 'proposal:')
+              AND wp.id = ${waitedProposal}
               AND wp.status = 'pending'
          )
          OR EXISTS (
            SELECT 1 FROM focus_sessions asker
-            WHERE ${moves} LIKE 'answer:' || lower(asker.id::text) || '/%'
+            WHERE starts_with(${moves}, 'answer:')
+              AND substr(${moves}, 44, 1) = '/'
+              AND asker.id = ${waitedSession}
               AND asker.status NOT IN ('closed', 'cancelled', 'failed')
               AND NOT EXISTS (
                 SELECT 1 FROM jsonb_array_elements(
@@ -157,7 +172,7 @@ export function focusSessionHoldWaitsWhere(): SQL {
                        THEN asker.expected_outputs ELSE '[]'::jsonb END
                 ) slot
                  WHERE (slot->'answer'->>'answeredAt') IS NOT NULL
-                   AND lower(trim(substr(${moves}, length('answer:' || asker.id::text || '/') + 1)))
+                   AND lower(trim(substr(${moves}, 45)))
                        IN (lower(trim(slot->>'key')), lower(trim(slot->>'label')))
               )
          )
@@ -168,10 +183,14 @@ export function focusSessionHoldWaitsWhere(): SQL {
 
 /**
  * SQL boolean: the session's agent left evidence of work in the last `hours`
- * (`sessionLastAgentWorkSql`; NULL, no evidence at all, reads false).
+ * (the Working clock, `sessionAgentWorkedSinceSql`: no evidence reads false).
+ * Bounded by the window, never the clock's newest row of all time.
  */
 function agentWorkedWithinHours(hours: number) {
-  return drizzleSql`coalesce(${sessionLastAgentWorkSql("focus_sessions")} > now() - (${hours}::int * interval '1 hour'), false)`;
+  return sessionAgentWorkedSinceSql(
+    "focus_sessions",
+    drizzleSql`now() - (${hours}::int * interval '1 hour')`
+  );
 }
 
 /**

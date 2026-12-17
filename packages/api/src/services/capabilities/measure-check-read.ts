@@ -16,7 +16,10 @@
  */
 
 import { db } from "@synap/database";
-import { pickBridgeParams } from "@synap-core/types/cell-bridge";
+import {
+  TIME_READ_CAPS,
+  pickBridgeParams,
+} from "@synap-core/types/cell-bridge";
 import type { Context } from "../../context.js";
 import type { BuiltinVerbContext } from "./builtin-verbs.js";
 import {
@@ -77,7 +80,7 @@ async function readOp(
     case "lifecycle.board": {
       const { lifecycleRouter } = await import("../../routers/lifecycle.js");
       const lifecycle = lifecycleRouter.createCaller(callerCtx);
-      const days = int(p.windowDays, 1, 366);
+      const days = int(p.windowDays, 1, TIME_READ_CAPS.dated.narrowedDays);
       return lifecycle.board(
         defined({
           profileSlug: str(p.profileSlug)!,

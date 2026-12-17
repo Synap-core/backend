@@ -33,6 +33,7 @@ import {
   PropertyValueType,
   slugifyPropertyKey,
   RENDERER_SURFACES,
+  TEMPORAL_ROLES,
 } from "@synap/database";
 import { router } from "../../trpc.js";
 import { scopedProcedure } from "../../middleware/api-key-auth.js";
@@ -819,6 +820,18 @@ export const hubProfilesRouter = router({
          * Applied through the lifecycle door (`setLifecycleInitialStatus`).
          */
         initialStatus: z.string().min(1).nullable().optional(),
+        /**
+         * Say this DATE field is when one kind's records happen (`at`,
+         * `start`, `end`, `due`; `null` clears it), so the time window counts
+         * it. Applied through the temporal-role door (`declareTemporalRole`),
+         * which re-indexes the kind's records.
+         */
+        temporalRole: z
+          .object({
+            profileId: z.string().uuid(),
+            role: z.enum(TEMPORAL_ROLES).nullable(),
+          })
+          .optional(),
         agentUserId: z.string().uuid().optional(),
         reasoning: z.string().optional(),
       })
@@ -841,12 +854,13 @@ export const hubProfilesRouter = router({
         input.valueType === undefined &&
         input.constraints === undefined &&
         input.uiHints === undefined &&
-        input.initialStatus === undefined
+        input.initialStatus === undefined &&
+        input.temporalRole === undefined
       ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
           message:
-            "Nothing to update: pass at least one of slug, valueType, constraints, uiHints, initialStatus.",
+            "Nothing to update: pass at least one of slug, valueType, constraints, uiHints, initialStatus, temporalRole.",
         });
       }
 
@@ -900,6 +914,9 @@ export const hubProfilesRouter = router({
           ...(input.initialStatus !== undefined
             ? { initialStatus: input.initialStatus }
             : {}),
+          ...(input.temporalRole !== undefined
+            ? { temporalRole: input.temporalRole }
+            : {}),
         },
       });
 
@@ -925,6 +942,9 @@ export const hubProfilesRouter = router({
         ...(input.uiHints !== undefined ? { uiHints: input.uiHints } : {}),
         ...(input.initialStatus !== undefined
           ? { initialStatus: input.initialStatus }
+          : {}),
+        ...(input.temporalRole !== undefined
+          ? { temporalRole: input.temporalRole }
           : {}),
       });
 

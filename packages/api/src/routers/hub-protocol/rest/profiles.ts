@@ -568,6 +568,11 @@ export function registerProfilesRoutes(app: HubHono): void {
       uiHints?: Record<string, unknown>;
       /** A declared lifecycle's initial status (`null` clears it). */
       initialStatus?: string | null;
+      /** This date field's temporal role on one kind (`null` role clears it). */
+      temporalRole?: {
+        profileId: string;
+        role: "at" | "start" | "end" | "due" | null;
+      };
       agentUserId?: string;
       sourceMessageId?: string;
       reasoning?: string;
@@ -606,6 +611,9 @@ export function registerProfilesRoutes(app: HubHono): void {
         uiHints: body.uiHints,
         ...(body.initialStatus !== undefined
           ? { initialStatus: body.initialStatus }
+          : {}),
+        ...(body.temporalRole !== undefined
+          ? { temporalRole: body.temporalRole }
           : {}),
         reasoning: body.reasoning,
         ...(resolvedAgentUserId ? { agentUserId: resolvedAgentUserId } : {}),

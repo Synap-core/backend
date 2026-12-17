@@ -165,6 +165,13 @@ const CLASSIFIED: Record<string, { sites: number; why: string }> = {
     sites: 1,
     why: "no settings (name column); settings go through WorkspaceRepository.create/mergeSettings",
   },
+  // "Change the owner": owner_id follows the hand-over, inside its one
+  // transaction (WorkspaceRepository.update cannot join it, and announces an
+  // update the hand-over's own audit line already records).
+  "packages/database/src/services/pod-ownership-handover.ts": {
+    sites: 2,
+    why: "no settings (owner_id column only, in the ownership hand-over's transaction)",
+  },
   // Operator bootstrap script, never reachable from a request.
   "packages/api/src/scripts/create-admin-user.ts": {
     sites: 3,

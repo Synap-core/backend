@@ -4,7 +4,10 @@
  * Display › Views and boards: every saved view of the pod (`views.adminList`,
  * pod admin, every space), its layout, its space, whether this console draws
  * it, and three acts: Open (`/open/view/:id`), Rename (`views.update`) and
- * Delete (`views.delete`).
+ * Delete (`views.delete`). Opened inside a space or a project, the list, its
+ * counts and the "not drawn here" line are that scope's (`useDisplayWhere`,
+ * the rule every Display place reads); the Space chip is the frame's, shared
+ * with the other places.
  *
  * The writes are the person's own, on the doors the apps use: both keep
  * `assertViewAccess`, so a view in a space where the admin may not write is
@@ -27,7 +30,7 @@ import {
   addToast,
 } from "@heroui/react";
 import { keepPreviousData } from "@tanstack/react-query";
-import { Building2, Globe, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -45,6 +48,8 @@ import { FilterChip, ListCard } from "../../../components/list-page";
 import { GALLERY_GRID, GalleryCard } from "../../../components/gallery-card";
 import { ResourceRow } from "../../../components/resource-row";
 import { StatusPill } from "../../../components/status-pill";
+import { viewsCensusInput, whereInput } from "../../_lib/console/display-where";
+import { useDisplayWhere } from "../../_lib/console/use-display-where";
 import { DisplayFilters, useDisplaySearch } from "../../_lib/display-shell";
 import { useDisplayLayout } from "../../_lib/use-display-layout";
 import { CATALOGS } from "./copy";
@@ -61,8 +66,6 @@ import {
 } from "./views-model";
 
 const LIMIT = 50;
-/** The Space chip's id for "no space"; a space id is a UUID, so no clash. */
-const POD_WIDE = "pod-wide";
 
 export function ViewsTab() {
   const t = useT(CATALOGS);
@@ -70,27 +73,26 @@ export function ViewsTab() {
   const params = useSearchParams();
   const drawn = readDrawnFilter(params.get(DRAWN_PARAM));
   const query = useDisplaySearch();
-  const [scope, setScope] = useState<string | null>(null);
+  const { where, scoped } = useDisplayWhere();
   const [type, setType] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
-  // A new search starts the list over (adjusted while rendering, as React
-  // documents for state that follows a value).
-  const [searched, setSearched] = useState(query);
-  if (searched !== query) {
-    setSearched(query);
+  // A new search or another place starts the list over (adjusted while
+  // rendering, as React documents for state that follows a value).
+  const listKey = `${query}\u0000${JSON.stringify(whereInput(where))}`;
+  const [searched, setSearched] = useState(listKey);
+  if (searched !== listKey) {
+    setSearched(listKey);
     setOffset(0);
   }
   const [renaming, setRenaming] = useState<AdminViewRow | null>(null);
   const [deleting, setDeleting] = useState<AdminViewRow | null>(null);
   const { layout } = useDisplayLayout();
 
-  const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
+  // The scope's census (its counts only): the same read as the sidebar's
+  // count and the "not drawn here" line, so one answer for the three.
+  const census = trpc.views.adminList.useQuery(viewsCensusInput(scoped), {
     staleTime: 60_000,
   });
-  const census = trpc.views.adminList.useQuery(
-    { limit: 1 },
-    { staleTime: 60_000 }
-  );
   const status = trpc.renderers.status.useQuery(undefined, { retry: false });
   const parsed = readRenderersStatus(status.data);
   const statusFailed = status.isError || (!!status.data && !parsed);
@@ -107,15 +109,13 @@ export function ViewsTab() {
     !census.isError &&
     (!parsed || !layoutCounts);
   const matchesNothing = narrow.layouts?.length === 0;
-  const workspaceId =
-    scope === null ? undefined : scope === POD_WIDE ? null : scope;
   const page = trpc.views.adminList.useQuery(
     {
       limit: LIMIT,
       offset,
       ...(query ? { search: query } : {}),
       ...narrow,
-      ...(workspaceId !== undefined ? { workspaceId } : {}),
+      ...whereInput(where),
     },
     {
       enabled: !waitsForDrawn && !matchesNothing,
@@ -133,7 +133,9 @@ export function ViewsTab() {
     [matchesNothing, page.data]
   );
   const total = matchesNothing ? 0 : (page.data?.total ?? null);
-  const filtered = !!query || scope !== null || type !== null || drawn !== null;
+  // The Space chip narrows only when it moves the place off the scope's.
+  const filtered =
+    !!query || where.kind !== scoped.kind || type !== null || drawn !== null;
 
   const invalidate = () => void utils.views.adminList.invalidate();
   const rename = trpc.views.update.useMutation({
@@ -192,23 +194,6 @@ export function ViewsTab() {
   return (
     <>
       <DisplayFilters>
-        <FilterChip
-          label={t("filter.space")}
-          allLabel={t("filter.space.all")}
-          value={scope}
-          onChange={(next) => {
-            setOffset(0);
-            setScope(next);
-          }}
-          options={[
-            { id: POD_WIDE, label: t("filter.space.podWide"), icon: Globe },
-            ...(spaces.data ?? []).map((s) => ({
-              id: s.id,
-              label: s.name,
-              icon: Building2,
-            })),
-          ]}
-        />
         <FilterChip
           label={t("filter.type")}
           allLabel={t("filter.type.all")}

@@ -32,8 +32,8 @@ import {
   isNull,
   playbooks,
   profiles,
-  type WorkspacePrimarySurface,
 } from "@synap/database";
+import type { WorkspaceStartPage } from "@synap-core/types/workspaces";
 import { entities } from "@synap/database/schema";
 import { createHubProtocolCallerContext } from "../routers/hub-protocol/utils.js";
 import { resolveConfinedWorkspace } from "../routers/hub-protocol/confine-workspace.js";
@@ -114,7 +114,7 @@ export async function setStartPageDoor(
   actor: WorkspaceOpsActor,
   input: {
     workspaceId: string;
-    primarySurface: WorkspacePrimarySurface | null;
+    primarySurface: WorkspaceStartPage | null;
     reasoning?: string;
   }
 ) {

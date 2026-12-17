@@ -36,6 +36,7 @@
  * what its grant does not read (flows, without `playbook.read`) is listed in
  * `withheld`, never answered as empty.
  */
+import { TIME_READ_CAPS } from "@synap-core/types/cell-bridge";
 import { z } from "zod";
 import {
   and,
@@ -83,7 +84,9 @@ export const flowOfInput = z.object({
   ...boardLensInput,
   /** done/lost states count what entered them within the last N days. */
   window: z
-    .object({ days: z.number().int().min(1).max(366) })
+    .object({
+      days: z.number().int().min(1).max(TIME_READ_CAPS.dated.narrowedDays),
+    })
     .default({ days: 30 }),
   /** Cards per state (capped list; the count is always exact). */
   firstN: z.number().int().min(0).max(50).default(10),

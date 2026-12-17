@@ -238,6 +238,9 @@ describe("deep import — schema preflight", () => {
           tempId: "t1",
           profileSlug: "knowledge",
           title: "Hollow",
+          // Its own words (a record with nothing at all is not made:
+          // extracted-records.ts); the point here is the missing validator.
+          description: "A claim the schema would find incomplete.",
           properties: {},
           confidence: 0.9,
         },

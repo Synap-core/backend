@@ -41,6 +41,7 @@ import {
 import {
   MCP_CALL_REFUSED_CODE,
   resourceReadRefusal,
+  runFenceRefusal,
   toolCallRefusal,
   type McpCallPrincipal,
 } from "./call-fence.js";
@@ -404,6 +405,9 @@ export function createMCPServer(
               })
             );
         }
+        // The run fence (0510): a replaced run's write answers "replaced, stop".
+        const fenced = await runFenceRefusal(canonicalToolName(name), toolDefs);
+        if (fenced) return fenced;
         const userId =
           sessionUserId ?? process.env.MCP_USER_ID ?? "dev-placeholder";
         // HTTP: the key's own scopes (deriveMcpScopes). stdio/dev only: env

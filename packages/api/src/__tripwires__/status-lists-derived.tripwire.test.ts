@@ -63,10 +63,6 @@ const DECLARATIONS = new Set([
 ]);
 
 const BASELINE: Record<string, { count: number; why: string }> = {
-  "api/src/notifications/session-criteria-unmet-reactor.ts": {
-    count: 1,
-    why: "mixes session (closed, failed) and run (completed) words: one set over two machines",
-  },
   "api/src/routers/hub-protocol/rest/rules.ts": {
     count: 1,
     why: "a rule's own status vocabulary (active, proposed)",

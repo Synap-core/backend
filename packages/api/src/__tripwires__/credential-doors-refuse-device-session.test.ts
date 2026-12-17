@@ -149,6 +149,8 @@ const EXEMPT_WRITERS: Record<string, string> = {
     "adds only the people who already administer the whole pod to a space they could already administer; it gives no one access they did not hold",
   ensureSynapAiKey:
     "makes the person's own Synap AI the pod-held key the Keys page edits: its secret is discarded, its scope empty and it holds no grant, so it authenticates nothing and gives no one access; only the person, on the step-up Keys page, adds grants to it",
+  grantSynapAiDefaultReach:
+    "gives a person's own Synap AI its default reach (founder, 15 Dec 2026, C5: read/create/update records and documents in the person's own spaces, no delete, no review verb) on that pod-held key, whose secret is discarded so it authenticates nothing; it bounds the AI's turns for that person only, never above their own floor, and it never changes a grant the person set (only when none is live)",
   resolveCaptureActorUserId:
     "enrolls only the pod's own built-in Capture agent (`getCaptureAgentUserId`) into the space the caller's own write targets, so its governed capture writes reach the ladder; it adds no person and no key",
 };

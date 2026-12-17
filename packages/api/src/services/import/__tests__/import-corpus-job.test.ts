@@ -13,6 +13,14 @@ const h = vi.hoisted(() => ({ postSessionNotice: vi.fn(async () => true) }));
 vi.mock("../../agent-dispatch/binding-call.js", () => ({
   postSessionNotice: h.postSessionNotice,
 }));
+// The run's progress and stage writes (their own suite:
+// import-corpus-job.run-progress.test.ts): kept off the database here.
+vi.mock("../../intake/record-session-run-manifest.js", () => ({
+  recordSessionRunManifest: async () => ({ ok: true }),
+}));
+vi.mock("../run-stage.js", () => ({
+  moveImportRunStage: async () => "moved",
+}));
 
 import { runImportCorpusJob } from "../import-corpus-job.js";
 
@@ -126,6 +134,48 @@ describe("runImportCorpusJob — the run session hears about the run", () => {
       "Import finished: this same import was already proposed, so no second proposal was filed.",
       `import-corpus:${JOB}:finished`
     );
+  });
+
+  it("a re-run deduplicated onto ANOTHER run's proposal closes, naming that run", async () => {
+    const closeRun = vi.fn(async () => {});
+    await runImportCorpusJob(
+      payload(),
+      { jobId: JOB },
+      {
+        notice: vi.fn(async () => {}),
+        closeRun,
+        proposalSession: async () => "earlier-run",
+        analyze: async () => ({
+          proposalId: "prop-1",
+          deduplicated: true,
+          sessionId: SESSION,
+        }),
+      }
+    );
+    expect(closeRun).toHaveBeenCalledWith(
+      SESSION,
+      expect.any(String),
+      expect.stringContaining("already waits for review in run earlier-run")
+    );
+  });
+
+  it("a re-run that lands on its OWN run's proposal keeps that run open", async () => {
+    const closeRun = vi.fn(async () => {});
+    await runImportCorpusJob(
+      payload(),
+      { jobId: JOB },
+      {
+        notice: vi.fn(async () => {}),
+        closeRun,
+        proposalSession: async () => SESSION,
+        analyze: async () => ({
+          proposalId: "prop-1",
+          deduplicated: true,
+          sessionId: SESSION,
+        }),
+      }
+    );
+    expect(closeRun).not.toHaveBeenCalled();
   });
 
   it("a job queued without a session posts its finish in the session analyzeLarge resolved", async () => {

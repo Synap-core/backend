@@ -115,6 +115,12 @@ export const UIPreferencesSchema = z
       .optional(),
     /** How the person reviews: grouping + per-package layouts. */
     review: ReviewPreferencesSchema.optional(),
+    /**
+     * The person's own "Show pod operations" choice (founder, 15 Dec 2026).
+     * Declared here because this object strips unknown keys: a whole
+     * `preferences.update` would otherwise drop it.
+     */
+    console: z.object({ showOperations: z.boolean().optional() }).optional(),
   })
   .optional();
 

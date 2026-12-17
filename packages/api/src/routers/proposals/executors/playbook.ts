@@ -366,6 +366,13 @@ export function registerPlaybookExecutors(): void {
         "requires",
         "work",
         "metadata",
+        // The base it was proposed on: the update writes only what still
+        // holds it, and merges stages onto the current list (4f3db0c9).
+        "__editBase",
+        // A proposal filed with no field-level base (the lessons scanner's)
+        // carries the version it read: the update refuses (CONFLICT) when the
+        // playbook moved since, never lays a stale stage list over a newer one.
+        "expectedVersion",
       ] as const;
       const patch: Record<string, unknown> = { id: playbookId };
       for (const key of REPLAYED) {
@@ -793,6 +800,16 @@ export function registerPlaybookExecutors(): void {
       // by `proposeRulePlaybookRun`) lists `subjectIds`; a single one carries
       // `subjectId`. Same door, same arguments, for each.
       const subjects = readBatchSubjectIds(inner);
+      // The role the run's agent wears (`handedRole`), THE approval rule
+      // (`roleAtApproval`): one archived since is dropped and said back, the
+      // run still handed and started.
+      const roleRefusals: string[] = [];
+      const { roleAtApproval } =
+        await import("../../../services/focus-sessions/hand-role.js");
+      const approvedRole =
+        typeof inner.handToAgentId === "string"
+          ? await roleAtApproval(userId, inner, roleRefusals)
+          : null;
       const rosterAgentIds = [
         ...new Set(
           [
@@ -865,6 +882,8 @@ export function registerPlaybookExecutors(): void {
           inner.handToAgentId.trim() !== ""
             ? { handToAgentId: inner.handToAgentId.trim() }
             : {}),
+          // ...in the role it was asked to wear, still wearable (above).
+          ...(approvedRole ? { role: approvedRole } : {}),
           // Synap AI asked for this run stays Synap AI once approved.
           ...(inner.runOn === "synap_ai" ? { runOn: "synap_ai" as const } : {}),
           // Who works each step, as asked: re-validated by the run door.
@@ -1009,6 +1028,7 @@ export function registerPlaybookExecutors(): void {
       const firstSessionId = receipt?.started[0]?.sessionId;
       return {
         success: true,
+        ...(roleRefusals.length > 0 ? { refusals: roleRefusals } : {}),
         // The approve response's "what this created" (REST/CLI callers).
         ...(firstSessionId
           ? { primaryId: firstSessionId, primaryKind: "session" }

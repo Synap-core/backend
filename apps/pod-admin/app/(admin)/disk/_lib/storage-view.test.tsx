@@ -122,18 +122,24 @@ describe("the forecast is the bundle's cell", () => {
     expect(out).not.toContain("days");
   });
 
-  it("no bundle, or a bundle without the cell: the plan note and the Health door, no Retry", () => {
-    for (const s of [
-      status([], null),
-      status([{ key: "cell:synap-renderers:board", runtime: "frame" }]),
-    ]) {
-      const out = forecast(s);
-      expect(out).toContain("The disk forecast comes with a Synap plan");
-      expect(out).toContain("All readings on Pod health");
-      expect(out).toContain('href="/health"');
-      expect(out).not.toContain("Retry");
-      expect(out).not.toContain("<iframe");
-    }
+  it("no bundle: the plan note and the Health door, no Retry", () => {
+    const out = forecast(status([], null));
+    expect(out).toContain("The disk forecast comes with a Synap plan");
+    expect(out).toContain("All readings on Pod health");
+    expect(out).toContain('href="/health"');
+    expect(out).not.toContain("Retry");
+    expect(out).not.toContain("<iframe");
+  });
+
+  it("a bundle without the cell: the renderers are older, never a plan note; the Health door stays", () => {
+    const out = forecast(
+      status([{ key: "cell:synap-renderers:board", runtime: "frame" }])
+    );
+    expect(out).toContain("renderers are older than the disk forecast");
+    expect(out).not.toContain("comes with a Synap plan");
+    expect(out).toContain('href="/health"');
+    expect(out).not.toContain("Retry");
+    expect(out).not.toContain("<iframe");
   });
 
   it("a failed renderer read: the failure with Retry, never the plan note", () => {

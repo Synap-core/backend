@@ -24,8 +24,11 @@ const h = vi.hoisted(() => ({
   toasts: [] as { title: string; color?: string }[],
 }));
 
-vi.mock("../../lib/trpc", () => ({
+vi.mock("../../lib/trpc", async () => ({
   trpc: {
+    shares: (
+      await import("../_lib/object/share/__tests__/shares-trpc-double")
+    ).sharesTrpcDouble(),
     useUtils: () => ({ documents: { get: { fetch: async () => ({}) } } }),
     documents: {
       get: {

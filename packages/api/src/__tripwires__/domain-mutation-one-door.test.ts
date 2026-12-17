@@ -126,7 +126,6 @@ describe("guard: recordDomainMutation fires BOTH pipes (real code path)", () => 
 const UN_UNIFIED_ALLOWLIST = new Set<string>([
   "entities/facets.ts", // TODO: facet trio (entity_facet attach/update/detach)
   "documents.ts", // TODO
-  "views.ts", // TODO
   "projects.ts", // TODO
   "workspaces.ts", // TODO
   // Wave 6 router-decomposition split workspaces.ts by domain; only the
@@ -134,15 +133,10 @@ const UN_UNIFIED_ALLOWLIST = new Set<string>([
   // hand-wires the raw completed-audit + emitSideEffects pair post-split.
   "workspaces/definition-engine.ts", // TODO
   "api-keys.ts", // TODO
-  "templates.ts", // TODO
-  "skills.ts", // TODO
-  "tools.ts", // TODO
-  "proposals.ts", // TODO
-  // Wave 1 router-decomposition split approve-executors.ts by domain; only
-  // project/archive's raw completed-audit + emitSideEffects pair still lands
-  // here post-split (entity.ts's merge emits have no adjacent completed-audit
-  // string, so they don't trip this guard).
-  "proposals/executors/project.ts", // TODO
+  // views.ts, templates.ts, skills.ts, tools.ts, proposals.ts and
+  // proposals/executors/project.ts left this list in durable events W-d: their
+  // doors owe their fact in the write's transaction (`oweEvent`), the audit
+  // row adopting the owed id.
 ]);
 
 function tsFiles(dir: string, acc: string[] = []): string[] {

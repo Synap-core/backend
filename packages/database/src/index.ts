@@ -43,6 +43,7 @@ export * from "./services/user-provisioning.js";
 export * from "./services/pod-user-access.js";
 export * from "./services/identity-keepers.js";
 export * from "./services/pod-invite-scope.js";
+export * from "./services/pod-ownership-handover.js";
 export * from "./services/capture-routing.js";
 export * from "./services/workspace-resolution-service.js";
 export * from "./services/project-resolution-service.js";
@@ -63,6 +64,7 @@ export * from "./utils/document-body-text.js";
 export * from "./utils/entity-project-membership.js";
 export * from "./utils/project-guardrails.js";
 export * from "./utils/reserved-profile-slugs.js";
+export * from "./utils/agent-place-index.js";
 export * from "./utils/project-twins.js";
 export * from "./utils/profile-slug-precedence.js";
 export * from "./utils/request-write-context.js";
@@ -90,6 +92,7 @@ export * from "./utils/owed-slot-predicate.js";
 export * from "./utils/open-room-question.js";
 export * from "./utils/seen-by-agent.js";
 export * from "./utils/runner-live.js";
+export * from "./utils/run-fence.js";
 export * from "./utils/stage-run-waiting.js";
 export * from "./utils/session-ai-hold.js";
 export * from "./utils/needs-you-predicate.js";
@@ -502,16 +505,24 @@ export {
 export {
   EVENT_OUTBOX_MAX_ATTEMPTS,
   insertEventOutbox,
+  foldEventOutboxSignal,
   claimOwedEvent,
   settleOwedEvent,
   listDueOwedEvents,
   orderOwedEvents,
   pruneOwedEvents,
   countParkedEvents,
+  summarizeParkedEventTypes,
   owedEventLogged,
+  type ParkedEventTypeSummary,
   type EventOutboxInsert,
   type OwedEventRow,
 } from "./services/event-outbox.js";
+export {
+  recordScheduledJobRun,
+  SCHEDULED_JOB_ERROR_MAX_CHARS,
+  type ScheduledJobRunOutcome,
+} from "./services/scheduled-job-runs.js";
 export {
   recordInboundDelivery,
   claimInboundDelivery,
@@ -555,11 +566,30 @@ export {
   declareTemporalRole,
   type DeclareTemporalRoleResult,
 } from "./services/temporal/declare-temporal-role.js";
+// Recurring items (time plan slice 11): the ONE next-item door.
+export {
+  createNextOccurrence,
+  findNextOccurrence,
+  countOpenInSeries,
+  isLate,
+  repeatKindFields,
+  defaultRepeatNextDeps,
+  type CreateNextOccurrenceInput,
+  type CreateNextOccurrenceResult,
+  type RepeatNextDeps,
+  type RepeatKindFields,
+  type RepeatCreateInput,
+  listLateRepeatCandidates,
+  lateRepeatCandidatesSql,
+  REPEAT_SWEEP_LOOKBACK_DAYS,
+  REPEAT_SWEEP_BATCH,
+} from "./services/repeat/index.js";
 export {
   SessionStageConflictError,
   sessionStageIs,
   setSessionStatus,
   writeSessionPatch,
+  type RosterReplaced,
   type SetSessionStatusInput,
   type SetSessionStatusResult,
 } from "./services/lifecycle/session-status.js";
@@ -598,14 +628,18 @@ export {
 // THE one write door of `waits` (Waits plan W1, tripwire `wait-one-door`).
 export {
   cancelWait,
+  claimWait,
   createWait,
   createWaitProblem,
+  deferWait,
+  releaseWaitClaim,
   fireWait,
   lapseWait,
   settleWait,
   supersedeWait,
   waitRecordOf,
   type CreateWaitInput,
+  type ClaimWaitResult,
   type CreateWaitResult,
   type SettleWaitInput,
   type SettleWaitResult,
@@ -619,9 +653,33 @@ export {
   backfillHoldWaits,
   currentHoldOf,
   holdStillWaits,
+  holdsWithoutWaits,
+  waitingResumeWaitsOf,
   isCheckGateHold,
   lockHeldSubject,
+  type HoldsWithoutWaits,
 } from "./services/waits/hold-waits.js";
+// A step's child run settles on a Wait (Waits plan W5a).
+export {
+  STAGE_CHILD_WAIT_ORIGIN,
+  backfillStageChildWaits,
+  bindStageChildWait,
+  stageChildWaitInput,
+  type StageChildWaitBackfillCounts,
+  type StageChildWaitSubject,
+} from "./services/waits/stage-child-waits.js";
+// A question's `resolvesWhen` is a Wait (plan b4e8769a A7): bound by every
+// slot door through `oweSlotTransitions` (in-package, `bindAskWaits`); only
+// what @synap/jobs' evaluator reads is exported.
+export {
+  ASK_WAIT_ORIGIN,
+  askWaitSlotIn,
+  askWaitStanding,
+  endAskWait,
+  isLapseOnlyAskWait,
+  readAskWaitSession,
+  type AskWaitSlot,
+} from "./services/waits/ask-waits.js";
 export {
   oweSlotTransitions,
   slotTransitionsOf,

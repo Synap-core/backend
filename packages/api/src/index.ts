@@ -88,6 +88,7 @@ export { apiKeysRouter } from "./routers/api-keys.js";
 export { ensureSynapCoreCapability } from "./services/capabilities/ensure-synap-core.js";
 export { ensureSystemSkills } from "./services/capabilities/ensure-system-skills.js";
 export { adoptLegacyAppKeys } from "./services/app-connect.js";
+export { backfillManagedPodSynapAiReach } from "./services/synap-ai-ceiling.js";
 export {
   ensureCoreRenderers,
   CORE_MCP_RENDERERS,
@@ -148,16 +149,12 @@ export {
 // person is asked once (D10).
 export {
   selfHealAgentTemplateLinks,
-  registerAgentTemplateAnswerReactor,
   type SelfHealReport,
 } from "./services/agent-templates/self-heal.js";
 // Pod care (decision 9c39c3b4): the owner's card for a disk alert; its answer
-// runs the fix they picked through the host action door.
-export {
-  registerPodCareAnswerReactor,
-  runPodCare,
-  type PodCareReport,
-} from "./services/pod-care/index.js";
+// (routed by the answer router, R5c) runs the fix they picked through the
+// host action door.
+export { runPodCare, type PodCareReport } from "./services/pod-care/index.js";
 export {
   orderWorkspacesByTemplateDependencies,
   type OrderableWorkspaceRow,
@@ -438,6 +435,9 @@ export {
   notifyIntelligenceServiceUnhealthy,
   type NotifyIntelligenceServiceUnhealthyInput,
 } from "./services/connection-health/notify-service-unhealthy.js";
+// Exported for @synap/jobs' `registerParkedEventsSignal` IoC slot (the
+// event outbox sweeper's parked types → one bell card per type per day).
+export { raiseParkedEventSignals } from "./services/event-outbox/parked-events-signal.js";
 export {
   runCalBackfill,
   type RunCalBackfillResult,
@@ -577,15 +577,13 @@ export { registerPodWideProposalReactor } from "./notifications/pod-wide-proposa
 export { registerSessionUnblockReactor } from "./notifications/session-unblock-reactor.js";
 // Same close event: a child run that works a step of another run (a stage that
 // `uses` a playbook) hands its outputs back and moves that run on.
-export { registerStageChildReactor } from "./services/playbooks/stage-child.js";
-export { registerLaneRollupReactor } from "./services/focus-sessions/lane-rollup.js";
+export { settleStageChildWaitEffect } from "./services/playbooks/stage-child.js";
+export { releaseLinkWaitEffect } from "./services/links/blocked-by-waits.js";
 // A `proposed` decision is a question for the person: the decision-ask
 // reactor opens ONE owed ask slot for it, and retires it once the decision is
 // resolved elsewhere. See services/decisions/decision-ask-reactor.ts.
 export { registerDecisionAskReactor } from "./services/decisions/decision-ask-reactor.js";
 export { retireUnaskedDecisionAsks } from "./services/decisions/retire-unasked-decision-asks.js";
-export { registerAgentChoiceRedispatchReactor } from "./services/agent-dispatch/redispatch-on-choice.js";
-export { registerRunBlockedReactors } from "./services/runs/run-blocked-ask.js";
 // Exported for @synap/jobs' `registerRunTurnPersisted` IoC slot.
 export { settleRunTurnPersisted } from "./services/runs/run-turn-end.js";
 // Exported for @synap/jobs' `registerAppliedApprovalFailureRecorder` IoC slot:
@@ -595,25 +593,63 @@ export { recordAppliedApprovalFailure } from "./services/proposals/record-applie
 // slot with it at boot.
 export { runSessionRecall } from "./services/focus-sessions/session-recall.js";
 // Same close event, different news: the session ENDED with required criteria
-// still unmet. See session-criteria-unmet-reactor.ts.
-export { registerSessionCriteriaUnmetReactor } from "./notifications/session-criteria-unmet-reactor.js";
+// still unmet: the words of the built-in rule's notice (R5d).
+export { registerCriteriaUnmetNotice } from "./notifications/session-criteria-unmet-notice.js";
 // The goal loop (W4): a run closing in a goal, or the goal moving / its loop
 // switched on, makes the goal look for its next run (goal-loop-reactor.ts);
 // the reaper's hourly tick re-checks the rest through `sweepGoalLoops`.
 export { registerGoalLoopReactor } from "./services/tracks/goal-loop-reactor.js";
 export { registerRetireSatisfiedProposalsReactor } from "./services/proposals/retire-satisfied-reactor.js";
+// An import run whose every proposal was declined closes on the decision
+// (import-run-declined-reactor.ts); the ended-run sweep stays its backstop.
+export { registerImportRunDeclinedReactor } from "./services/import/import-run-declined-reactor.js";
 // Exported for @synap/jobs' `registerHoldResumeFollowUp` IoC slot (W4): what
 // a goal's or a session's hold resume owes after the move.
 export { holdResumeFollowUp } from "./services/lifecycle/hold-resume-follow-up.js";
+// A decision's timeout as a Wait's effect (W5c), registered at boot.
+export { decisionTimeoutWaitEffect } from "./services/decisions/decision-timeout.js";
 // Exported for @synap/jobs' `registerAiHeldGateRegrader` IoC slot: a check
 // gate held because AI was not available grades again when AI is back.
 export { regradeAiHeldGate } from "./services/focus-sessions/ai-held-gate.js";
+// Exported for @synap/jobs' `registerAskCloser` IoC slot (A7): a question's
+// Wait closes it through the slot door, in the Wait's own transaction.
+export { closeAskOnWait } from "./services/focus-sessions/close-ask.js";
 // Exported for @synap/jobs' `registerAiAvailabilityNotifier` IoC slot: the
 // payers' notice when the pulled AI availability changes (W3 C5).
 export { notifyAiAvailabilityChange } from "./services/ai-availability/notify.js";
 export { meetOutcomesReactionEffect } from "./services/reactions/meet-outcomes-effect.js";
 export { reachStageStatusReactionEffect } from "./services/reactions/reach-stage-status-effect.js";
 export { advanceStageReactionEffect } from "./services/reactions/advance-stage-effect.js";
+// The explicit-target effects (R3), shared by reactions and Waits: each acts
+// on one target through its own door.
+export {
+  notifyEffect,
+  notifyReactionEffect,
+  registerReactionNotice,
+  type ReactionNotice,
+  type ReactionNoticeBuilder,
+} from "./services/reactions/notify-effect.js";
+export {
+  closeAskEffect,
+  closeAskReactionEffect,
+} from "./services/reactions/close-ask-effect.js";
+export {
+  resumeEffect,
+  resumeReactionEffect,
+} from "./services/reactions/resume-effect.js";
+export {
+  runFlowEffect,
+  runFlowReactionEffect,
+} from "./services/reactions/run-flow-effect.js";
+export {
+  startPlaybookEffect,
+  startPlaybookReactionEffect,
+} from "./services/reactions/start-playbook-effect.js";
+// Recurring items, the close half (was the repeat-next reactor).
+export {
+  nextItemEffect,
+  createNextOccurrenceReactionEffect,
+} from "./services/reactions/create-next-occurrence-effect.js";
 export {
   listReactionRules,
   type ReactionRuleView,
@@ -621,6 +657,12 @@ export {
 // Reactions: the roll-up a relation declares (its effect, its source of
 // declarations), each rule's pause, and the pass that seeds their rows.
 export { rollUpReactionEffect } from "./services/reactions/roll-up-effect.js";
+// R5c: the question kinds, one registry: a rule asks one (`ask`), and the
+// person's answer reaches the kind that asked it (`route_answer`).
+export {
+  askReactionEffect,
+  routeAnswerReactionEffect,
+} from "./services/reactions/answer-router.js";
 export { relationReactionSource } from "./services/reactions/relation-reactions.js";
 export { reactionEnabledStates } from "./services/reactions/reaction-rule-rows.js";
 export {
@@ -751,6 +793,7 @@ export {
 } from "./services/reconcile-installed-packs.js";
 // W4 — the boot pass's base defaults and its stamp channel (one finisher).
 export { reconcileBaseDefaults } from "./services/template-apply/base-defaults.js";
+export { ensureImportPlaybookSafely } from "./services/import/import-playbook.js";
 export { finishBootConvergence } from "./services/template-apply-finisher.js";
 export {
   resolveTemplateCatalog,

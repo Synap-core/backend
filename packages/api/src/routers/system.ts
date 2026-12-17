@@ -9,6 +9,7 @@
  * Used by the admin dashboard to visualize and interact with the system.
  */
 
+import { happenedDefaultSince } from "@synap-core/types/cell-bridge";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import {
@@ -323,7 +324,12 @@ export const systemRouter = router({
         visibleWhere: eventVisibleWhereFor(ctx),
         eventType: input.eventType,
         userId: input.userId,
-        fromDate: input.since ? new Date(input.since) : undefined,
+        // No start given: THE default floor (a constant), never every chunk.
+        fromDate: input.since
+          ? new Date(input.since)
+          : input.userId
+            ? undefined
+            : happenedDefaultSince(),
         limit: input.limit,
       });
 
@@ -488,7 +494,15 @@ export const systemRouter = router({
         subjectId: input.subjectId,
         correlationId: input.correlationId,
         workspaceId: input.workspaceId,
-        fromDate: input.fromDate ? new Date(input.fromDate) : undefined,
+        // No start given: THE default floor (a constant), never every chunk;
+        // the total below counts the same window.
+        fromDate: input.fromDate
+          ? new Date(input.fromDate)
+          : input.userId || input.subjectId || input.correlationId
+            ? undefined
+            : happenedDefaultSince(
+                input.toDate ? new Date(input.toDate) : new Date()
+              ),
         toDate: input.toDate ? new Date(input.toDate) : undefined,
         limit: input.limit,
         offset: input.offset,

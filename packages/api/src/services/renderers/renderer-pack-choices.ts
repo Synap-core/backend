@@ -6,7 +6,9 @@
  *
  *   readRendererPacks         every installed pack (oldest install first)
  *   readRendererPackChoices   the pod's choices (`RendererPackChoices`)
- *   effectiveDefaultPack      the pack the legacy single-pack fields describe
+ *   (the default pack itself is `effectiveDefaultPack`,
+ *   `@synap-core/types/renderables`: ONE rule for the API, pod admin and the
+ *   walk, so what is marked Default is what draws)
  *   setRendererPackChoices    replace the pod's choices, each checked against
  *                             the installed packs (`rendererPackChoiceProblems`)
  *   updateRendererPackChoices apply a change (a patch) to the current choices:
@@ -75,6 +77,8 @@ export interface RendererPackRow {
   source: string;
   defaults: RendererBundleDefaultsRow;
   installedAt: Date;
+  /** When its CURRENT version was installed (an update moves it). */
+  versionInstalledAt: Date;
 }
 
 /** Every installed pack, oldest install first (then by slug: a stable order). */
@@ -89,6 +93,7 @@ export async function readRendererPacks(tx?: Tx): Promise<RendererPackRow[]> {
       source: rendererBundles.source,
       defaults: rendererBundles.defaults,
       installedAt: rendererBundles.installedAt,
+      versionInstalledAt: rendererBundles.updatedAt,
     })
     .from(rendererBundles)
     .orderBy(asc(rendererBundles.installedAt), asc(rendererBundles.slug));
@@ -123,25 +128,6 @@ export async function readRendererPackChoices(
       types[row.contentType] = row.bundleSlug;
   }
   return { default: def, types };
-}
-
-/**
- * The pack the legacy single-pack fields of `renderers.status` describe
- * (`bundle`, `defaults`) and the host modules answer when no pack is named:
- * the default pack; else the only pack; else (two packs or more with no
- * default row, which the invariant above prevents) the oldest install.
- */
-export function effectiveDefaultPack<P extends { slug: string }>(
-  packs: readonly P[],
-  choices: RendererPackChoices
-): P | null {
-  return (
-    (choices.default
-      ? packs.find((p) => p.slug === choices.default)
-      : undefined) ??
-    packs[0] ??
-    null
-  );
 }
 
 /** Normalise a request: drop empty entries; a `null` type choice is "none". */

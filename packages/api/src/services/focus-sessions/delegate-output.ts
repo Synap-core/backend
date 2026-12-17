@@ -70,8 +70,10 @@ import {
   type WorkUnitActor,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import type { TransitionCause } from "@synap-core/types/lifecycle";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import type { ExpectedOutput } from "@synap/playbooks";
+import type { OweExecutor } from "@synap/events";
 import { normalizeExpectedLabel } from "./satisfy-expected-output.js";
 import { findSlotIndex } from "./slot-keys.js";
 import { ensureSessionChannel } from "./ensure-session-channel.js";
@@ -347,9 +349,31 @@ export async function updateExpectedOutputsLocked(
       current: unknown,
       slots: { before: ExpectedOutput[]; after: ExpectedOutput[] }
     ) => Record<string, unknown> | undefined;
+    /** The move that caused this write (a Wait's fire), on its slot transitions. */
+    cause?: TransitionCause | null;
+    /**
+     * An open transaction to write in (a Wait's fire, whose end must commit
+     * with this write): the lock and the write run in it, as a savepoint.
+     * Absent: this door opens its own.
+     */
+    executor?: unknown;
+    /**
+     * The facts this write owes (durable events E2: `oweEvent`), in ITS
+     * transaction, after the write: they commit iff the write does, so a
+     * door never owes a fact after its commit. Runs only when the slots were
+     * written (never on an abort or an unchanged array); what it throws rolls
+     * the write back. The caller delivers what it owed (`dispatchOwed`) once
+     * this returns.
+     */
+    owe?: (
+      tx: OweExecutor,
+      slots: { before: ExpectedOutput[]; after: ExpectedOutput[] }
+    ) => Promise<unknown>;
   } = {}
 ): Promise<boolean> {
-  return await db.transaction(async (tx) => {
+  // A caller's transaction nests (a savepoint); the pod's database opens one.
+  const runner = (mover.executor ?? db) as typeof db;
+  return await runner.transaction(async (tx) => {
     const [locked] = await tx
       .select({
         expectedOutputs: focusSessions.expectedOutputs,
@@ -393,7 +417,9 @@ export async function updateExpectedOutputsLocked(
       after: next,
       actor: mover.actor ?? { kind: "system" },
       reason: mover.reason,
+      cause: mover.cause ?? null,
     });
+    if (mover.owe) await mover.owe(tx, { before: current, after: next });
     return true;
   });
 }

@@ -3,9 +3,14 @@
  * What each block would catch is named on it.
  */
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   buildPodUpdatesStatus,
   DEFAULT_POD_UPDATE_SETTINGS,
+  HOST_AUTO_UPDATE_ENUMS,
+  parseHostAutoUpdate,
   parseUpdateSettingsPatch,
   projectUpdateOutcome,
   readHostAutoUpdate,
@@ -430,5 +435,92 @@ describe("readHostAutoUpdate — absent and unreadable are different facts", () 
       },
     });
     expect(failed.host).toEqual({ read: "unreadable", detail: "read failed" });
+  });
+});
+
+describe("state/auto-update.json — the shell writer and this reader agree", () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const root = join(here, "..", "..", "..", "..");
+  const synap = readFileSync(join(root, "synap"), "utf-8");
+  /** The body of one shell function of `synap`, up to its closing brace. */
+  const fnBody = (name: string): string => {
+    const start = synap.indexOf(`\n${name}() {`);
+    expect(start, `${name} not found in synap`).toBeGreaterThan(-1);
+    const end = synap.indexOf("\n}\n", start);
+    return synap.slice(start, end);
+  };
+  const sorted = (xs: Iterable<string>) => [...new Set(xs)].sort();
+  const all = (body: string, re: RegExp) =>
+    [...body.matchAll(re)].map((m) => m[1] as string);
+
+  // Catches: either side adding (or dropping) a value the other does not
+  // know. A shell value the reader lacks makes the whole status "unreadable";
+  // a reader value the shell never writes is a dead branch on the page.
+  it("each enum equals the values the shell can write", () => {
+    const timerBody = fnBody("_ue_update_timer_state");
+    const passThrough = /^\s*([a-z|-]+)\) echo "\$st"/m.exec(timerBody);
+    expect(passThrough).not.toBeNull();
+    expect(
+      sorted([
+        ...all(timerBody, /echo ([a-z-]+)/g),
+        ...(passThrough?.[1] ?? "").split("|"),
+      ])
+    ).toEqual(sorted(HOST_AUTO_UPDATE_ENUMS.timer));
+
+    const resolver = fnBody("_ue_policy_effective");
+    expect(
+      sorted(all(resolver, /UEP_(?:AUTO|CHANNEL|WINDOW|PINNED)_SRC=([a-z]+)/g))
+    ).toEqual(sorted(HOST_AUTO_UPDATE_ENUMS.decidedBy));
+
+    const reads = fnBody("_ue_pod_setting_read") + resolver;
+    expect(sorted(all(reads, /UEP_(?:POD|OPERATOR)=([a-z]+)/g))).toEqual(
+      sorted(HOST_AUTO_UPDATE_ENUMS.fileRead)
+    );
+
+    const writer = fnBody("_ue_auto_update_status_write");
+    const ch =
+      /case "\$UEP_CHANNEL" in ([a-z|]+)\) ch="\$UEP_CHANNEL" ;; \*\) ch=([a-z]+) ;;/.exec(
+        writer
+      );
+    expect(ch).not.toBeNull();
+    expect(sorted([...(ch?.[1] ?? "").split("|"), ch?.[2] ?? ""])).toEqual(
+      sorted(HOST_AUTO_UPDATE_ENUMS.effectiveChannel)
+    );
+  });
+
+  // The same fixture is pinned on the shell side: deploy/__tests__/
+  // prune-heal.test.sh compares what heal writes (checkedAt aside) with it.
+  // Catches: a writer shape this parser refuses (the page would read
+  // "unreadable" on every host).
+  it("every status the shell writes (fixture) parses, value for value", () => {
+    const fixture = JSON.parse(
+      readFileSync(
+        join(
+          root,
+          "deploy",
+          "__tests__",
+          "fixtures",
+          "auto-update-status.json"
+        ),
+        "utf-8"
+      )
+    ) as Record<string, Record<string, unknown>>;
+    const entries = Object.entries(fixture);
+    // The fixture spans every pod read and every source of auto.
+    expect(
+      sorted(entries.map(([, s]) => (s.pod as { read: string }).read))
+    ).toEqual(sorted(HOST_AUTO_UPDATE_ENUMS.fileRead));
+    expect(
+      sorted(entries.map(([, s]) => (s.source as { auto: string }).auto))
+    ).toEqual(["default", "operator", "pod"]);
+    for (const [name, status] of entries) {
+      const checkedAt = "2026-12-14T10:00:00Z";
+      const { version, ...rest } = status;
+      expect(version, name).toBe(1);
+      expect(parseHostAutoUpdate({ ...status, checkedAt }), name).toEqual({
+        ...rest,
+        checkedAt,
+      });
+    }
   });
 });

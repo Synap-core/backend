@@ -110,7 +110,10 @@ import { listPackageUpdateReceipts } from "../package-updates/receipts.js";
 import { installAgentTemplate } from "./install.js";
 import { officialMarketSource } from "../capabilities/market-sources.js";
 import { OFFICIAL_VENDOR_SLUG } from "@synap-core/types/marketplace-source";
-import { loadServedAgentTemplates } from "./installed.js";
+import {
+  loadInstalledAgentTemplates,
+  loadServedAgentTemplates,
+} from "./installed.js";
 import {
   templateRunHash,
   type AgentTemplateWake,
@@ -296,7 +299,7 @@ describe("the update plan of an agent template", () => {
       comparedBy: "field",
       installedVersion: "h-1",
       latestVersion: "h-2",
-      counts: { updates: 2, yours: 1, both: 1, same: 14 },
+      counts: { updates: 2, yours: 1, both: 1, same: 15 },
       needs: "choice",
     });
     expect(plan.rows[0]).toMatchObject({ rowKind: "agent", rowId: CLAUDE_ID });
@@ -313,6 +316,7 @@ describe("the update plan of an agent template", () => {
       toolGroups: "same",
       // 0496: declared by neither version, compared all the same.
       mcp: "same",
+      home: "same",
       accepts: "same",
       run: "same",
       requires: "same",
@@ -804,6 +808,20 @@ describe("a run-mark update: tried until the wake or run changes", () => {
     expect(await servedTried()).toBe(false);
   });
 
+  it("a home change clears the mark: the program runs with another sign-in and config (review of #1861, S1)", async () => {
+    await markHermes();
+    expect(await servedTried()).toBe(true);
+    const { updateAgentTemplate } = await import("./update.js");
+    expect(
+      await updateAgentTemplate(person(), {
+        id: HERMES_ID,
+        fields: { home: { env: "CODEX_HOME" } },
+      })
+    ).toEqual({ status: "updated" });
+    expect(await mark()).toEqual({ tried_hash: null, tried_at: null });
+    expect(await servedTried()).toBe(false);
+  });
+
   it("an update that leaves wake and run alone keeps the mark", async () => {
     await markHermes();
     const before = await mark();
@@ -841,5 +859,99 @@ describe("the served tried: the catalog's word holds only for the catalog's wake
     ).toEqual({ status: "updated" });
     expect((await row(HERMES_ID)).tried).toBe(true);
     expect(await servedTried()).toBe(false);
+  });
+
+  it("official and untouched: tried; a person gives it a home the catalog's lacks: not tried", async () => {
+    expect(await servedTried()).toBe(true);
+    const { updateAgentTemplate } = await import("./update.js");
+    expect(
+      await updateAgentTemplate(person(), {
+        id: HERMES_ID,
+        fields: { home: { env: "CODEX_HOME" } },
+      })
+    ).toEqual({ status: "updated" });
+    expect((await row(HERMES_ID)).tried).toBe(true);
+    expect(await servedTried()).toBe(false);
+  });
+});
+
+/**
+ * The served `official` (0526, review of #1956): Synap's own template AND
+ * its wake still the catalog's (equal to the update baseline's). A computer
+ * re-pins without a terminal only a wake Synap's catalog wrote.
+ */
+describe("the served official: Synap's own, while it runs the catalog's wake", () => {
+  const served = async () => {
+    const [door] = await loadServedAgentTemplates("hermes");
+    const roster = (await loadInstalledAgentTemplates()).find(
+      (t) => t.slug === "hermes"
+    );
+    // The agent-templates door and the roster serve the same answer.
+    expect(roster!.official).toBe(door!.official);
+    return door!.official;
+  };
+
+  it("official and untouched: official; a person edits the wake: not official; edited back: official again", async () => {
+    expect(await served()).toBe(true);
+    const { updateAgentTemplate } = await import("./update.js");
+    expect(
+      await updateAgentTemplate(person(), {
+        id: HERMES_ID,
+        fields: {
+          wake: { ...WAKE_HERMES, args: ["chat", "-q", "{prompt}", "-v"] },
+        },
+      })
+    ).toEqual({ status: "updated" });
+    expect(await served()).toBe(false);
+    await updateAgentTemplate(person(), {
+      id: HERMES_ID,
+      fields: { wake: WAKE_HERMES },
+    });
+    expect(await served()).toBe(true);
+  });
+
+  it("a person applies the catalog's wake update: still official, with the new wake", async () => {
+    const res = await applyPackageUpdate(person(), {
+      slug: "hermes",
+      expectedVersion: "h-2",
+    });
+    expect(res.status).toBe("applied");
+    expect((await row(HERMES_ID)).wake).toEqual(WAKE_HERMES_V2);
+    expect(await served()).toBe(true);
+  });
+
+  it('"Keep mine" over the catalog\'s wake update: not official (the baseline moved, the wake did not)', async () => {
+    const kept = await applyPackageUpdate(person(), {
+      slug: "hermes",
+      expectedVersion: "h-2",
+      choices: { [`${HERMES_ID}:wake`]: "mine" },
+    });
+    expect(kept.status).toBe("applied");
+    expect((await row(HERMES_ID)).wake).toEqual(WAKE_HERMES);
+    expect(await served()).toBe(false);
+  });
+
+  it("an Undo of the applied wake update: not official (the wake went back, the baseline did not)", async () => {
+    const res = await applyPackageUpdate(person(), {
+      slug: "hermes",
+      expectedVersion: "h-2",
+    });
+    expect(res.status).toBe("applied");
+    expect(await served()).toBe(true);
+    const { undoPackageUpdate } = await import("../package-updates/apply.js");
+    const undone = await undoPackageUpdate(
+      person(),
+      (res as { receipt: { id: string } }).receipt.id
+    );
+    expect(undone.status).toBe("applied");
+    expect((await row(HERMES_ID)).wake).toEqual(WAKE_HERMES);
+    expect(await served()).toBe(false);
+  });
+
+  it("a third-party template is never official, its wake untouched", async () => {
+    await q(`update agent_templates set official = false where id = $1`, [
+      HERMES_ID,
+    ]);
+    expect(await served()).toBe(false);
   });
 });

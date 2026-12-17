@@ -1,18 +1,19 @@
 /**
  * THE agent reject rule (report e09a9c, plan W5 default, 7 Dec 2026): an
  * agent may reject its own proposals, and another agent's PENDING one only
- * when nobody is left to answer for it: its session ended, or its filer has
- * been inactive 14 days. A person decides every other one. Before, the tool
- * text said "Another's is REJECTED" while the floor refused every one.
+ * when nobody is left to answer for it: its filer has been inactive 14 days
+ * (founder default, 14 Dec 2026: its session having ended is not enough). A
+ * person decides every other one. Before, the tool text said "Another's is
+ * REJECTED" while the floor refused every one.
  *
  * SEAM: the REAL floor (`assertAgentKeyMayReject`) fed by the REAL standing
- * read (`readAnothersRequestStanding`: the session's status and the filer's
+ * read (`readAnothersRequestStanding`: the filer's
  * key use, `loadAgentPresence`) on PGlite. Each case rules a wrong rule out:
  *  - own: allowed with nothing read (rules out "agents never reject");
- *  - another's whose session ended: allowed (rules out "own only", the old
- *    floor);
+ *  - another's whose session ended, filer active: refused (rules out the
+ *    dropped "session ended" arm);
  *  - another's whose filer has been silent 15 days, session still open:
- *    allowed (rules out "session ended only");
+ *    allowed (rules out "own only", the old floor);
  *  - another's, session open and filer seen yesterday: refused, with the
  *    rule's sentence (rules out "any other agent's");
  *  - a person's proposal, a decided one, and a REOPEN stay refused even when
@@ -146,14 +147,17 @@ describe("the agent reject rule (report e09a9c)", () => {
     await expect(decide(own)).resolves.toBeUndefined();
   });
 
-  it("another agent's, its session ended: allowed", async () => {
+  it("another agent's, its session ended but its filer active: refused (the person decides it later)", async () => {
     await expect(
       decide({
         agentUserId: ACTIVE_FILER,
         sessionId: ENDED_SESSION,
         status: "pending",
       })
-    ).resolves.toBeUndefined();
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringContaining(AGENT_REJECT_RULE),
+    });
   });
 
   it("another agent's, its filer inactive 15 days, session still open: allowed", async () => {

@@ -76,7 +76,7 @@ const RAW_READ_BASELINE: Record<string, number> = {
   "api/src/routers/workspaces.ts": 4,
   "api/src/routers/workspaces/accept-invite-for.ts": 1,
   "api/src/routers/workspaces/definition-engine.ts": 3,
-  "api/src/routers/workspaces/invites.ts": 12,
+  "api/src/routers/workspaces/invites.ts": 10,
   "api/src/routers/workspaces/mcp-servers.ts": 2,
   "api/src/scripts/create-admin-user.ts": 2,
   "api/src/services/app-connect.ts": 1,
@@ -97,6 +97,9 @@ const RAW_READ_BASELINE: Record<string, number> = {
   "api/src/utils/workspace-role.ts": 1,
   "database/src/repositories/project-member-repository.ts": 2,
   "database/src/repositories/workspace-member-repository.ts": 2,
+  // The ownership hand-over demotes the old owner's own row (a person: the
+  // pod's owner), keyed on that id inside its transaction.
+  "database/src/services/pod-ownership-handover.ts": 1,
   "database/src/services/pod-user-access.ts": 2,
   "database/src/services/user-provisioning.ts": 6,
   "database/src/services/workspace-resolution-service.ts": 2,
@@ -115,6 +118,10 @@ const SEAT_WRITERS: Record<string, number> = {
   "api/src/utils/workspace-role.ts": 1,
   "database/src/repositories/project-member-repository.ts": 1,
   "database/src/repositories/workspace-member-repository.ts": 1,
+  // "Change the owner": seats the new owner and keeps the old one an admin,
+  // both persons (the accept door refuses a non-human account; the old
+  // owner is the pod's owner). Upserts the repositories cannot express.
+  "database/src/services/pod-ownership-handover.ts": 2,
   "database/src/services/user-provisioning.ts": 3,
   "jobs/src/workers/materializer.ts": 1,
 };

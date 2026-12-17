@@ -210,6 +210,55 @@ describe("the readings", () => {
     );
   });
 
+  // Catches: a console failing renders (10 Dec 2026) drawn as a calm row, or a
+  // console the pod could not read drawn as "Answering".
+  it("the console row says what it read: failing, answering, or not known", () => {
+    const row = (
+      detail: Record<string, unknown>,
+      mark: string,
+      value: number | null
+    ) =>
+      readingRows(
+        t,
+        view({
+          readings: [
+            {
+              key: "console",
+              kind: "console",
+              value,
+              unit: "none",
+              mark,
+              since: null,
+              alerting: false,
+              detail,
+            },
+          ],
+        }),
+        "en",
+        NOW
+      ).find((r) => r.key === "console");
+    expect(
+      row(
+        { state: "degraded", renderLast60s: 4, lastDigest: "9876" },
+        "warning",
+        4
+      )?.detail
+    ).toBe(
+      "Failing page renders: 4 in the last minute. Last error digest 9876. The console keeps no message, only this digest"
+    );
+    expect(row({ state: "ok", renderLast60s: 0 }, "ok", 0)?.detail).toBe(
+      "Answering"
+    );
+    const unknown = row(
+      { state: "cannot_tell", reason: "timeout" },
+      "unavailable",
+      null
+    );
+    expect(unknown?.name).toBe("Console");
+    expect(unknown?.detail).toMatch(/not known/);
+    expect(unknown?.markLabel).not.toBe("OK");
+  });
+
   // Catches: a disk alert that says "filling up since 12 Nov" for weeks and
   // never WHEN it fills (finding 6af16beb), when the pod has the forecast.
   it("a disk with a forecast says when it fills, in its row and at the top", () => {

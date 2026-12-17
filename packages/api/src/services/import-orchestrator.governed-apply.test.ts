@@ -32,6 +32,16 @@ const h = vi.hoisted(() => ({
   resolveImportSession: vi.fn(),
 }));
 
+// The vault import's pod reads (projects, held view keys): none here.
+vi.mock("./import/vault-structure-context.js", () => ({
+  readProjectsForModel: async () => [],
+  readVaultStructureContext: async () => ({
+    existingProjects: [],
+    heldViewKeys: new Set<string>(),
+    withheld: { projects: null, views: null },
+  }),
+}));
+
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
@@ -221,10 +231,10 @@ describe("analyze settles the session after the duplicate lookup (source order)"
   for (const [label, start, end] of [
     [
       "analyze",
-      "  async analyze(input: ImportAnalyzeInput)",
+      "  async analyze(rawInput: ImportAnalyzeInput)",
       "  async apply(input: ImportApplyInput)",
     ],
-    ["analyzeLarge", "  async analyzeLarge(", "  async applyLarge("],
+    ["analyzeLarge", "  async analyzeLarge(", "  async queueLinkedInContacts("],
   ] as const) {
     it(`${label}: phase 1 never mints, settle runs after findPriorImportGraphProposal, a dedup stages nothing`, () => {
       const body = SRC.slice(SRC.indexOf(start), SRC.indexOf(end));

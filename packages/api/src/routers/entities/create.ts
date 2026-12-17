@@ -41,6 +41,7 @@ import {
   linkEntityToProject,
   stampProvenance,
   assertNoUnfiledAskDefinition,
+  inlineBodyText,
   getActingAgentUserId,
   extractIdentitySignals,
   registerIdentitySignals,
@@ -347,10 +348,8 @@ export const createProcs = {
       // proposal carries it raw (at approval, a proposal filed before this
       // is refused the same way). `ask-definition-guard.ts`.
       // `properties.content` is the inline body: guarded the same way.
-      const inlineBody = (input.properties as { content?: unknown } | undefined)
-        ?.content;
       assertNoUnfiledAskDefinition(
-        [input.content ?? "", typeof inlineBody === "string" ? inlineBody : ""],
+        [input.content ?? "", inlineBodyText(input.properties)],
         actingAgentUserId ?? null,
         ctx.governanceProposalId ? "approval" : "write",
         "body"
@@ -660,6 +659,8 @@ export const createProcs = {
           signals: dedupSignals,
           // An event's start is part of its identity (title + start).
           properties: input.properties ?? null,
+          // The body the near-twin leg compares (`similar_claim`, a kind's aiPosture.nearTwin).
+          description: input.description ?? null,
           alsoKinds: roleApplicableKinds ?? undefined,
           recordScope: ownerPrivateVisibleWhere(
             entities.workspaceId,
@@ -1032,8 +1033,12 @@ export const createProcs = {
         // ── A possible twin (B2): same kind, same name or identity ──────────
         // Strong visible matches returned above; what is left is `possible`.
         if (duplicateCheck.status === "possible") {
+          // A `similar_claim` twin (a record saying the same thing in other
+          // words) never blocks an APPROVAL: the agent's filing was already
+          // floored to review on it, or the agent declared it distinct
+          // (`distinctFrom`, capture graph); the person approving decides.
           const twinRecords = duplicateCheck.candidates
-            .filter((c) => c.ref === "record")
+            .filter((c) => c.ref === "record" && c.why !== "similar_claim")
             .map((c) => ({ id: c.id, title: c.title, type: c.kind }));
           // Twins the reviewer saw on the card and approved past = keep both.
           const reviewed = new Set(

@@ -96,7 +96,11 @@ export function PendingInvitesSection() {
     },
   });
 
-  const pending = invitesQuery.data ?? [];
+  // A change of owner (role `owner`) is the owner's, shown with the pod
+  // admins ("Change the owner"), never as an ordinary invite here.
+  const pending = (invitesQuery.data ?? []).filter(
+    (inv) => inv.role !== "owner"
+  );
 
   if (!invitesQuery.isLoading && !isAuthRedirecting && pending.length === 0)
     return null;

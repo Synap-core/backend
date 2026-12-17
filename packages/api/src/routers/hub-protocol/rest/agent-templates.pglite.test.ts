@@ -114,17 +114,25 @@ const MCP = {
   format: "yaml",
   key: "mcp_servers",
 };
+/** The agent's own program home (0512): served lean, a computer runs with it. */
+const HOME = { env: "CLAUDE_CONFIG_DIR" };
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 async function template(
   slug: string,
-  over: { tried?: boolean; triedHash?: string | null; mcp?: unknown } = {}
+  over: {
+    tried?: boolean;
+    official?: boolean;
+    triedHash?: string | null;
+    mcp?: unknown;
+    home?: unknown;
+  } = {}
 ) {
   await q(
-    `insert into agent_templates (id, slug, name, harness, aliases, worker, tried, wake, run, practices, tool_groups, mcp, accepts, timeout_seconds, tried_hash, tried_at, metadata)
-     values ($1,$2,$3,$4,'[]'::jsonb,true,$5,$6::jsonb,$7::jsonb,'{"skills":["synap"]}'::jsonb,'[]'::jsonb,$8::jsonb,'["code"]'::jsonb,10800,$9,now(),$10::jsonb)`,
+    `insert into agent_templates (id, slug, name, harness, aliases, worker, tried, wake, run, practices, tool_groups, mcp, accepts, timeout_seconds, tried_hash, tried_at, metadata, home, official)
+     values ($1,$2,$3,$4,'[]'::jsonb,true,$5,$6::jsonb,$7::jsonb,'{"skills":["synap"]}'::jsonb,'[]'::jsonb,$8::jsonb,'["code"]'::jsonb,10800,$9,now(),$10::jsonb,$11::jsonb,$12)`,
     [
       randomUUID(),
       slug,
@@ -139,10 +147,13 @@ async function template(
         marketSource: {
           packageSlug: slug,
           packageVersion: "h-1",
-          // The catalog's wake and run, as installed: what its tried speaks of.
-          baseline: { wake: WAKE, run: RUN },
+          // The catalog's wake, run and home, as installed: what its tried
+          // speaks of (install writes the home into the baseline, 0512).
+          baseline: { wake: WAKE, run: RUN, home: over.home ?? null },
         },
       }),
+      over.home === undefined ? null : JSON.stringify(over.home),
+      over.official ?? false,
     ]
   );
 }
@@ -200,7 +211,7 @@ beforeAll(async () => {
     run: RUN as never,
   });
   // Catalog-tried (official), never run here.
-  await template("claude-code", { tried: true });
+  await template("claude-code", { tried: true, home: HOME, official: true });
   // Not tried by the catalog, proved on this pod with THIS wake and run.
   await template("hermes", { triedHash: proved, mcp: MCP });
   // A third-party template proved by a run of an OLDER wake or run.
@@ -239,20 +250,24 @@ describe("GET /agent-templates — the installed templates a computer runs", () 
         "tried",
         "detect",
         "mcp",
+        "home",
         "accepts",
         "requires",
         "run",
         "wake",
         "timeoutSeconds",
+        "official",
       ].sort()
     );
     expect(bySlug.get("hermes")).toMatchObject({
       wake: WAKE,
       run: RUN,
       mcp: MCP,
+      home: null,
       accepts: ["code"],
       timeoutSeconds: 10800,
     });
+    expect(bySlug.get("claude-code")).toMatchObject({ home: HOME });
   });
 
   it("serves the EFFECTIVE tried: the catalog's, or a run that proved this wake and run here", async () => {
@@ -267,6 +282,23 @@ describe("GET /agent-templates — the installed templates a computer runs", () 
       hermes: true,
       "acme/codex": false,
     });
+  });
+
+  it("serves whether each is Synap's own (0526): a worker re-pins only an official template's changed wake", async () => {
+    const body = (await (await get("computer", "/agent-templates")).json()) as {
+      templates: Lean[];
+    };
+    expect(
+      Object.fromEntries(body.templates.map((t) => [t.slug, t.official]))
+    ).toEqual({
+      "claude-code": true,
+      hermes: false,
+      "acme/codex": false,
+    });
+    const one = (await (
+      await get("computer", "/agent-templates/claude-code")
+    ).json()) as { template: Lean };
+    expect(one.template.official).toBe(true);
   });
 
   it("answers the person's own key too", async () => {

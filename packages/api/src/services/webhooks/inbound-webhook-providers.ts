@@ -24,6 +24,11 @@
  * stores a secret a person gives it in the vault and writes that reference
  * only for a provider whose route reads it.
  *
+ * `lands` says what a delivery does in the pod: `records` = it brings records
+ * in (the capability is a SOURCE and declares its intake kind in the catalog,
+ * `sources-declare-intake-kinds.tripwire.test.ts`); `status` = it only moves a
+ * record the pod already holds (a reaction, not a source).
+ *
  * `setupStep` is the one manual step on the provider's side, when we have
  * checked it against the provider's own UI. Postiz: its public API has no
  * webhook endpoint (docs.postiz.com/public-api/openapi.json), so the person
@@ -40,6 +45,8 @@ export interface InboundWebhookProviderSpec {
   requiredConfig: readonly string[];
   /** Whether the route verifies a signing secret read from `secretVaultRef`. */
   signingSecret: "required" | "optional" | "none";
+  /** What a delivery does: brings records in (a source), or moves one's status. */
+  lands: "records" | "status";
   /** The manual step on the provider's side, or null when unchecked. */
   setupStep: string | null;
 }
@@ -50,6 +57,7 @@ export const INBOUND_WEBHOOK_PROVIDERS = {
     metadataKey: "calcom",
     requiredConfig: ["secretVaultRef"],
     signingSecret: "required",
+    lands: "records",
     setupStep: null,
   },
   fireflies: {
@@ -57,6 +65,7 @@ export const INBOUND_WEBHOOK_PROVIDERS = {
     metadataKey: "fireflies",
     requiredConfig: [],
     signingSecret: "optional",
+    lands: "records",
     setupStep: null,
   },
   mailgun: {
@@ -64,6 +73,7 @@ export const INBOUND_WEBHOOK_PROVIDERS = {
     metadataKey: "mailgun",
     requiredConfig: ["secretVaultRef"],
     signingSecret: "required",
+    lands: "records",
     setupStep: null,
   },
   postiz: {
@@ -71,6 +81,7 @@ export const INBOUND_WEBHOOK_PROVIDERS = {
     metadataKey: "postiz",
     requiredConfig: [],
     signingSecret: "none",
+    lands: "status",
     setupStep:
       "In Postiz, open Settings → Webhooks → Add a webhook, paste this URL, choose All integrations, and save.",
   },

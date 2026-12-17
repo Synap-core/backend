@@ -86,7 +86,7 @@ vi.mock("@synap/database", async (importOriginal) =>
 );
 vi.mock("@synap/shared-utils", () => ({ safePublicFetch: h.fetch }));
 
-import { getReactors } from "@synap/events";
+import { getReactors, WEBHOOK_OPT_IN_ONLY_TYPES } from "@synap/events";
 import { handleWebhookDelivery, webhookDeliveryId } from "./webhook-worker.js";
 
 const A_URL = "https://a.example/hook";
@@ -280,4 +280,106 @@ describe("domain events through the one webhook door", () => {
     await emitAndDrain(EVENT);
     expect(calls()).toEqual([]);
   });
+
+  it("OPT-IN ONLY: a catch-all subscription never gets the person's question; one that lists it does (W-a)", async () => {
+    const ASKED = "focus_session.slot_asked.completed";
+    expect(WEBHOOK_OPT_IN_ONLY_TYPES.has(ASKED)).toBe(true);
+    const asked = {
+      subjectType: "focus_session",
+      action: "slot_asked",
+      subjectId: SUBJECT,
+      userId: "user-a",
+      workspaceId: "ws-1",
+      data: { expectedLabel: "Stripe key", why: "Which account?" },
+      eventId: EVENT_ROW,
+    };
+    // A legacy catch-all (no types listed): nothing leaves the pod.
+    h.subs[0]!.eventTypes = [];
+    await emitAndDrain(asked);
+    expect(calls()).toEqual([]);
+    // ...while it still gets an ordinary fact.
+    await emitAndDrain(EVENT);
+    expect(calls().map((c) => c[0])).toEqual([A_URL]);
+
+    // A subscription that NAMES the type gets it.
+    h.fetch.mockClear();
+    h.subs[0]!.eventTypes = [ASKED];
+    await emitAndDrain(asked);
+    expect(calls().map((c) => c[0])).toEqual([A_URL]);
+    expect(JSON.parse(calls()[0]![1].body)).toMatchObject({ type: ASKED });
+  });
+
+  // Decision 1539f6d5 (founder, 14 Dec): the person's ANSWER and their
+  // correction are opt-in too. A legacy catch-all that used to receive them
+  // stops receiving them: deliberate, the person's words never leave the pod
+  // unless a subscription asked for them by name.
+  it.each([
+    ["slot_answered", { expectedLabel: "Stripe key", answer: "the live one" }],
+    ["relay_corrected", { expectedLabel: "Stripe key", said: "not that" }],
+  ])(
+    "OPT-IN ONLY: %s reaches a subscription that lists it, never a catch-all (decision 1539f6d5)",
+    async (action, data) => {
+      const TYPE = `focus_session.${action}.completed`;
+      expect(WEBHOOK_OPT_IN_ONLY_TYPES.has(TYPE)).toBe(true);
+      const fact = {
+        subjectType: "focus_session",
+        action,
+        subjectId: SUBJECT,
+        userId: "user-a",
+        workspaceId: "ws-1",
+        data,
+        eventId: EVENT_ROW,
+      };
+      h.subs[0]!.eventTypes = [];
+      await emitAndDrain(fact);
+      expect(calls()).toEqual([]);
+      // Non-vacuity: the same catch-all still receives an ordinary fact.
+      await emitAndDrain(EVENT);
+      expect(calls().map((c) => c[0])).toEqual([A_URL]);
+
+      h.fetch.mockClear();
+      h.subs[0]!.eventTypes = [TYPE];
+      await emitAndDrain(fact);
+      expect(calls().map((c) => c[0])).toEqual([A_URL]);
+      expect(JSON.parse(calls()[0]![1].body)).toMatchObject({ type: TYPE });
+    }
+  );
+
+  // Decision 712468b1 (founder, 16 Dec): what someone WROTE (a channel
+  // message, a message from or to someone outside) is opt-in too.
+  it.each([
+    ["channel_message", "created", { channelId: "c1", content: "hello" }],
+    // Extended by default: an edit or a delete of that message too.
+    ["channel_message", "update", { channelId: "c1" }],
+    ["channel_message", "delete", { channelId: "c1" }],
+    ["external_message", "received", { provider: "whatsapp", content: "hi" }],
+    ["external_message", "sent", { provider: "whatsapp", content: "hey" }],
+  ])(
+    "OPT-IN ONLY: %s.%s reaches a subscription that lists it, never a catch-all (decision 712468b1)",
+    async (subjectType, action, data) => {
+      const TYPE = `${subjectType}.${action}.completed`;
+      expect(WEBHOOK_OPT_IN_ONLY_TYPES.has(TYPE)).toBe(true);
+      const fact = {
+        subjectType,
+        action,
+        subjectId: SUBJECT,
+        userId: "user-a",
+        workspaceId: "ws-1",
+        data,
+        eventId: EVENT_ROW,
+      };
+      h.subs[0]!.eventTypes = [];
+      await emitAndDrain(fact);
+      expect(calls()).toEqual([]);
+      // Non-vacuity: the same catch-all still receives an ordinary fact.
+      await emitAndDrain(EVENT);
+      expect(calls().map((c) => c[0])).toEqual([A_URL]);
+
+      h.fetch.mockClear();
+      h.subs[0]!.eventTypes = [TYPE];
+      await emitAndDrain(fact);
+      expect(calls().map((c) => c[0])).toEqual([A_URL]);
+      expect(JSON.parse(calls()[0]![1].body)).toMatchObject({ type: TYPE });
+    }
+  );
 });

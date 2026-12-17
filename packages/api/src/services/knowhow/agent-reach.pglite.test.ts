@@ -379,6 +379,14 @@ describe("Reaches now: the agents one rule reaches", () => {
       [OUTSIDE, "when-it-fits"],
       [RUNS, "always"],
     ]);
+    // A person's own Synap AI is named as one (drawn as the AI tile); no
+    // other agent carries the flag.
+    expect(
+      now.agents.map((a) => [a.agentUserId, a.synapAi ?? false]).sort()
+    ).toEqual([
+      [OUTSIDE, false],
+      [RUNS, true],
+    ]);
     expect(now.unreadAgents).toBe(0);
   });
 

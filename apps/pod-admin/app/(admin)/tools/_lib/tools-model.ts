@@ -3,15 +3,16 @@
  * contract a0f787b7). PURE: the page fetches, this shapes; every rule here is
  * tested at the seam.
  *
- * The three types, from three reads:
+ * The two types, from three reads:
  *   • Capabilities — the installed containers (`capabilities.compositions`),
  *     their state and actions from their catalog card (`capabilities.catalog`).
  *     A capability's actions are not tools of their own: they live on its page.
- *   • Instructions — skills of kind `instruction` (`skills.list`).
  *   • Code — skills of kind `code`, `declarative` or `builtin` that back NO
  *     capability action: an action's skill is reached through its capability.
- * Rules are skills too (`isRuleSkill`: category `rule`, `metadata.rule`, or a
- * `rules/` slug) and are left out: they have their own page (Rules).
+ * Instruction skills are left out: they run nothing, an agent reads them, and
+ * their home is Know-how › Skills (founder, 10–11 Dec 2026). Rules are skills
+ * too (`isRuleSkill`: category `rule`, `metadata.rule`, or a `rules/` slug)
+ * and are left out: their home is Know-how › Rules.
  *
  * Search is client-side over the loaded tools: name, slug, description and
  * action labels. The type filter and the view live in the URL (`?type=`,
@@ -34,23 +35,17 @@ import {
   type StatusMark,
 } from "./tool-status";
 
-export type ToolType = "capability" | "instruction" | "code";
+export type ToolType = "capability" | "code";
 
 /** One cached catalog read for the list and every capability page. */
 export const CATALOG_INPUT = {} as const;
 export const CAPABILITY_READ_OPTIONS = { staleTime: 30_000 } as const;
 
-export const TOOL_FILTERS = [
-  "all",
-  "capabilities",
-  "instructions",
-  "code",
-] as const;
+export const TOOL_FILTERS = ["all", "capabilities", "code"] as const;
 export type ToolFilter = (typeof TOOL_FILTERS)[number];
 
 const FILTER_TYPE: Record<Exclude<ToolFilter, "all">, ToolType> = {
   capabilities: "capability",
-  instructions: "instruction",
   code: "code",
 };
 
@@ -115,7 +110,7 @@ export interface SkillLike {
   category?: string | null;
 }
 
-/** A rule is listed under Rules, never here (`@synap-core/types/skill-rule`, the one predicate). */
+/** A rule is listed under Know-how › Rules, never here (`@synap-core/types/skill-rule`, the one predicate). */
 export { isRuleSkill };
 
 const CODE_KINDS: ReadonlySet<string> = new Set([
@@ -125,15 +120,15 @@ const CODE_KINDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Which type a skill is listed as, or null when it is not listed: a rule, an
- * action of a capability (`actionSkillIds`), or a kind with no type.
+ * Which type a skill is listed as, or null when it is not listed here: a
+ * rule, an instruction (both Know-how's), an action of a capability
+ * (`actionSkillIds`), or a kind with no type.
  */
 export function skillToolType(
   skill: SkillLike,
   actionSkillIds: ReadonlySet<string>
 ): Exclude<ToolType, "capability"> | null {
   if (isRuleSkill(skill) || actionSkillIds.has(skill.id)) return null;
-  if (skill.kind === "instruction") return "instruction";
   return CODE_KINDS.has(skill.kind) ? "code" : null;
 }
 
@@ -146,7 +141,7 @@ export interface ToolItem {
   description: string | null;
   /** The ref an agent loads a skill by; null for a capability. */
   slug: string | null;
-  /** A skill's kind (`instruction`, `code`…); null for a capability. */
+  /** A skill's kind (`code`, `declarative`…); null for a capability. */
   kind: string | null;
   /** A capability's action labels (and their verb ids), for search. */
   actionLabels: string[];
@@ -372,7 +367,6 @@ export function toolCounts(
   return {
     all: searched.length,
     capabilities: count("capability"),
-    instructions: count("instruction"),
     code: count("code"),
   };
 }

@@ -151,7 +151,13 @@ async function readConversationSessions(p: {
   conversation: string;
   now?: Date;
 }): Promise<
-  Array<{ id: string; title: string; status: string; expectedOutputs: unknown }>
+  Array<{
+    id: string;
+    title: string;
+    status: string;
+    expectedOutputs: unknown;
+    createdAt: Date;
+  }>
 > {
   const graceStart = new Date(
     (p.now ?? new Date()).getTime() -
@@ -164,6 +170,7 @@ async function readConversationSessions(p: {
       goal: focusSessions.goal,
       status: focusSessions.status,
       expectedOutputs: focusSessions.expectedOutputs,
+      createdAt: focusSessions.createdAt,
     })
     .from(focusSessions)
     .where(
@@ -184,6 +191,7 @@ async function readConversationSessions(p: {
     title: resolveSessionTitle(r),
     status: r.status,
     expectedOutputs: r.expectedOutputs,
+    createdAt: r.createdAt,
   }));
 }
 

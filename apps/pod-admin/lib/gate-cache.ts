@@ -8,6 +8,12 @@
  * admin or member role) is reused for `GATE_ANSWER_TTL_MS` for the same
  * Kratos session cookie.
  *
+ * A third question rides with the role probe: which console the person is
+ * shown (`preferences.consoleView`, founder 15 Dec 2026: the pod owner sees
+ * the member console until they turn operations on). It is kept with the
+ * role, only once the pod answered it, and its key also reads the
+ * console-view cookie, so a changed choice is asked again at once.
+ *
  * Trade-off, founder accepted 2026-11-20: a revoked session or a removed role
  * can keep opening console pages for up to 30 s. The data behind those pages
  * stays gated by the pod on every read; this only shapes the page shell.
@@ -26,9 +32,15 @@ import { createHash } from "node:crypto";
 import {
   checkSession,
   podAdminRole,
+  podConsoleView,
   type KratosIdentity,
   type SessionCheck,
 } from "./kratos";
+import {
+  CONSOLE_VIEW_COOKIE,
+  consoleShown,
+  type ConsoleShown,
+} from "./route-policy";
 
 export const GATE_ANSWER_TTL_MS = 30_000;
 export const GATE_CACHE_MAX_ENTRIES = 1_000;
@@ -48,6 +60,8 @@ interface Remembered {
   identityUntil: number;
   role?: Role;
   roleUntil?: number;
+  /** The console shown, kept with the role once the pod answered both. */
+  shown?: ConsoleShown;
 }
 
 const remembered = new Map<string, Remembered>();
@@ -56,23 +70,40 @@ const remembered = new Map<string, Remembered>();
  * SHA-256 of every Kratos session cookie value on the request (a browser may
  * send two with the same name), or null when there is none. The raw value is
  * a bearer secret: only its hash is held.
+ *
+ * The console-view cookie (`CONSOLE_VIEW_COOKIE`, a nonce set when the person
+ * changes their "Show pod operations" choice) is hashed in too, so that
+ * change is never answered from the memory of the old one. It cannot change
+ * an answer: only which entry is read.
  */
 export function sessionCacheKey(incoming: Headers): string | null {
   const values: string[] = [];
+  const views: string[] = [];
   for (const part of (incoming.get("cookie") ?? "").split(";")) {
     const eq = part.indexOf("=");
-    if (eq < 0 || part.slice(0, eq).trim() !== KRATOS_SESSION_COOKIE) continue;
+    if (eq < 0) continue;
+    const name = part.slice(0, eq).trim();
     const value = part.slice(eq + 1).trim();
-    if (value) values.push(value);
+    if (!value) continue;
+    if (name === KRATOS_SESSION_COOKIE) values.push(value);
+    else if (name === CONSOLE_VIEW_COOKIE) views.push(value);
   }
   if (values.length === 0) return null;
-  return createHash("sha256").update(values.join("\n")).digest("hex");
+  const hash = createHash("sha256").update(values.join("\n"));
+  if (views.length > 0) hash.update(`\nview:${views.join("\n")}`);
+  return hash.digest("hex");
 }
 
 export interface GateAnswers {
   session: SessionCheck;
   /** null when the path did not ask for the role. */
   role: Role | "unavailable" | null;
+  /**
+   * The console shown (`consoleShown`): set whenever `role` is answered. The
+   * owner with operations off has `role: "admin"` (the gate) and
+   * `shown.role: "member"` (what the console offers).
+   */
+  shown?: ConsoleShown;
 }
 
 /**
@@ -99,13 +130,21 @@ export async function gateAnswers(
   }
   const knownRole =
     known?.role && (known.roleUntil ?? 0) > now ? known.role : undefined;
+  const knownShown = knownRole ? known?.shown : undefined;
 
-  const [session, role] = await Promise.all([
+  // "Which console?" goes out with the role probe (its answer only matters
+  // for an admin, and asking together costs no extra wait).
+  const [session, role, view] = await Promise.all([
     known
       ? ({ state: "active", identity: known.identity } as const)
       : checkSession(incoming),
     needRole ? (knownRole ?? podAdminRole(incoming)) : null,
+    needRole && !knownShown ? podConsoleView(incoming) : null,
   ]);
+  const shown =
+    role === "admin" || role === "member"
+      ? (knownShown ?? consoleShown(role, view))
+      : undefined;
 
   if (key && session.state === "active") {
     const stamp = Date.now() + GATE_ANSWER_TTL_MS;
@@ -116,11 +155,14 @@ export async function gateAnswers(
     if (!knownRole && (role === "admin" || role === "member")) {
       entry.role = role;
       entry.roleUntil = stamp;
+      entry.shown = undefined;
     }
+    // Only a settled answer is kept: an unread view is asked again.
+    if (shown?.settled && !knownShown) entry.shown = shown;
     if (!known) remember(key, entry);
   }
 
-  return { session, role };
+  return shown ? { session, role, shown } : { session, role };
 }
 
 function remember(key: string, entry: Remembered): void {

@@ -65,7 +65,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: await h.init(),
     getDb: async () => h.init(),
     eventRepository: { append: async () => undefined },
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
   };
 });
 vi.mock("@synap/events", async (importOriginal) => ({
@@ -276,6 +277,8 @@ describe("a one-turn run ends itself when its turn completes", () => {
       schema.notificationPreferences,
       schema.eventOutbox,
       schema.lifecycleTransitionOutbox,
+      // A session's end fences its worker runs (0510, `fenceSessionRuns`).
+      schema.sessionRunners,
       // Who works each step (0422): a completed turn reads it first.
       schema.sessionStageRuns,
     ]) {
