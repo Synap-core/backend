@@ -8,8 +8,9 @@
  * sender), how an event's links and place are read. A tool never re-declares
  * those rules; it declares only where its fields are.
  *
- * Writers return null for a record that maps to nothing; the runner counts it
- * as skipped (as it does a graph with no entity).
+ * Writers return a `ShapeSkip` for a record that maps to nothing, naming why
+ * (the mapping's rule or the cause); the runner counts it as skipped under
+ * that reason (as it does a graph with no entity).
  */
 
 import {
@@ -21,6 +22,7 @@ import {
   type ContactMapping,
   type CorrespondentsMapping,
   type EventMapping,
+  type MappingCondition,
   type SyncKindMapping,
 } from "./sync-mapping.js";
 import {
@@ -35,6 +37,38 @@ import {
   type Participant,
   type SyncGraph,
 } from "./sync-graph.js";
+import { SKIP_REASONS } from "./sync-skips.js";
+
+/** A record a writer does not write, and why. */
+export interface ShapeSkip {
+  /** A `SKIP_REASONS` value, or `skip_when:<condition>` (the author's rule). */
+  skip: string;
+}
+
+/** The key an author's `skipWhen` condition is counted under. */
+export function skipWhenReason(c: MappingCondition): string {
+  const test =
+    c.contains !== undefined
+      ? ` contains ${c.contains}`
+      : c.equals !== undefined
+        ? `=${c.equals}`
+        : "";
+  return `skip_when:${c.path}${test}`;
+}
+
+/** The first author's rule that skips this record, or null. */
+function skippedByRule(
+  item: unknown,
+  skipWhen: readonly MappingCondition[]
+): ShapeSkip | null {
+  const rule = skipWhen.find((c) => conditionHolds(item, c));
+  return rule ? { skip: skipWhenReason(rule) } : null;
+}
+
+/** Narrow a writer's answer: a skip, or what it wrote. */
+export function isShapeSkip(x: unknown): x is ShapeSkip {
+  return typeof (x as ShapeSkip | null)?.skip === "string";
+}
 
 // ── event / record ──────────────────────────────────────────────────────────────
 
@@ -54,12 +88,13 @@ export function writeEventShape(
   mapping: EventMapping,
   item: unknown,
   provider: string
-): EventShapeResult | null {
+): EventShapeResult | ShapeSkip {
   const r = mapping.record;
   const externalId = readText(item, r.id);
   const startDate = readText(item, r.start);
-  if (!externalId || !startDate) return null;
-  if (r.skipWhen.some((c) => conditionHolds(item, c))) return null;
+  if (!externalId || !startDate) return { skip: SKIP_REASONS.incomplete };
+  const ruled = skippedByRule(item, r.skipWhen);
+  if (ruled) return ruled;
 
   const endDate = readText(item, r.end);
   const isAllDay = r.allDay
@@ -153,15 +188,16 @@ export function writeContactShape(
   mapping: ContactMapping,
   item: unknown,
   provider: string
-): ContactShapeResult | null {
+): ContactShapeResult | ShapeSkip {
   const r = mapping.record;
   const externalId = readText(item, r.id);
-  if (!externalId) return null;
-  if (r.skipWhen.some((c) => conditionHolds(item, c))) return null;
+  if (!externalId) return { skip: SKIP_REASONS.incomplete };
+  const ruled = skippedByRule(item, r.skipWhen);
+  if (ruled) return ruled;
 
   const email = readText(item, r.email)?.toLowerCase();
   const phone = readText(item, r.phone);
-  if (!email && !phone) return null;
+  if (!email && !phone) return { skip: SKIP_REASONS.noIdentity };
 
   const name = readText(item, r.name);
   const jobTitle = readText(item, r.jobTitle);
@@ -217,16 +253,17 @@ export interface CorrespondentsShapeResult {
 export function writeCorrespondentsShape(
   mapping: CorrespondentsMapping,
   item: unknown
-): CorrespondentsShapeResult | null {
+): CorrespondentsShapeResult | ShapeSkip {
   const r = mapping.record;
   const m = r.message;
   const externalId = readText(item, r.id);
-  if (!externalId) return null;
-  if (r.skipWhen.some((c) => conditionHolds(item, c))) return null;
+  if (!externalId) return { skip: SKIP_REASONS.incomplete };
+  const ruled = skippedByRule(item, r.skipWhen);
+  if (ruled) return ruled;
   const messages = readList(item, r.messages);
 
   const sent = messages.filter((msg) => conditionHolds(msg, m.fromSelf));
-  if (sent.length === 0) return null;
+  if (sent.length === 0) return { skip: SKIP_REASONS.notAParticipant };
 
   const own = new Set<string>();
   for (const msg of sent) {
@@ -263,12 +300,12 @@ export function writeCorrespondentsShape(
 
 // ── Dispatch ────────────────────────────────────────────────────────────────────
 
-/** One record through its mapping's writer. Null = maps to nothing. */
+/** One record through its mapping's writer: what it wrote, or why it did not. */
 export function writeShape(
   mapping: SyncKindMapping,
   item: unknown,
   provider: string
-): { graph: SyncGraph } | null {
+): { graph: SyncGraph } | ShapeSkip {
   switch (mapping.form) {
     case "record":
       return writeEventShape(mapping, item, provider);

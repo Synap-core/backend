@@ -283,6 +283,54 @@ describe("google kinds with no declared mapping (built-in)", () => {
   });
 });
 
+describe("every skip is counted by its rule or its cause", () => {
+  it("names the author's rule, a missing id or start, and a thread the owner did not write in", () => {
+    const events = handler("event").mapItems(
+      [
+        {
+          id: "ev-ok",
+          summary: "Kept",
+          start: { dateTime: "2026-09-01T10:00:00Z" },
+        },
+        {
+          id: "ev-x",
+          status: "cancelled",
+          start: { dateTime: "2026-09-01T10:00:00Z" },
+        },
+        { id: "ev-y", status: "cancelled", start: {} },
+        { summary: "no id", start: { dateTime: "2026-09-01T10:00:00Z" } },
+      ],
+      ctxFor("event")
+    );
+    expect(events.skipped).toBe(3);
+    expect(events.skippedBy).toEqual({
+      "skip_when:status=cancelled": 1,
+      incomplete: 2,
+    });
+
+    const threads = handler("email.thread").mapItems(
+      [
+        {
+          id: "t-1",
+          messages: [
+            {
+              id: "m1",
+              labelIds: ["INBOX"],
+              headers: [{ name: "From", value: "news@shop.example" }],
+            },
+          ],
+        },
+        { id: "t-2", error: "403" },
+      ],
+      ctxFor("email.thread")
+    );
+    expect(threads.skippedBy).toEqual({
+      not_a_participant: 1,
+      "skip_when:error": 1,
+    });
+  });
+});
+
 describe("a google kind whose tool row DECLARES a mapping", () => {
   const declaredContact = {
     ...GOOGLE_CONTACT_MAPPING,
@@ -315,7 +363,7 @@ describe("a google kind whose tool row DECLARES a mapping", () => {
   });
 
   it("writes the record through the declared field paths", () => {
-    const { graph, skipped } = handler("contact").mapItems(
+    const { graph, skipped, skippedBy } = handler("contact").mapItems(
       [
         {
           id: "r-1",
@@ -331,6 +379,7 @@ describe("a google kind whose tool row DECLARES a mapping", () => {
       ctxFor("contact", { mapping: declaredContact })
     );
     expect(skipped).toBe(1);
+    expect(skippedBy).toEqual({ no_identity: 1 });
     const person = graph.entities.find((e) => e.profileSlug === "person");
     expect(person).toMatchObject({
       ref: "person:ana@acme-corp.io",

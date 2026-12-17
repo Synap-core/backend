@@ -465,9 +465,10 @@ describe("entities.window — every record dated in a window, across kinds", () 
         endDate: "2027-01-05T10:00:00Z",
       },
     };
-    expect(await gcal.refreshExisting!(E1, moved as never, {} as never)).toBe(
-      true
-    );
+    // The runner hands the refresh its write's transaction; here, the db.
+    expect(
+      await gcal.refreshExisting!(E1, moved as never, {} as never, h.db as never)
+    ).toBe(true);
     try {
       expect(ids(await window({ projectId: P }))).not.toContain(E1);
       const jan = await window({
@@ -499,7 +500,8 @@ describe("entities.window — every record dated in a window, across kinds", () 
             endDate: "2026-12-20T10:00:00Z",
           },
         } as never,
-        {} as never
+        {} as never,
+        h.db as never
       );
     }
     expect(ids(await window({ projectId: P }))).toContain(E1);

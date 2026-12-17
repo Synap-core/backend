@@ -30,7 +30,8 @@ import {
   type SyncKindMapping,
   type SyncKindMappingInput,
 } from "./sync-mapping.js";
-import { shapeProfiles, writeShape } from "./shape-writers.js";
+import { isShapeSkip, shapeProfiles, writeShape } from "./shape-writers.js";
+import { SKIP_REASONS, tallySkip, type SyncSkipCounts } from "./sync-skips.js";
 
 /**
  * The mapping this context runs: declared on its row, else the built-in. An
@@ -155,13 +156,15 @@ export function mapDeclaredItems(
   provider: string
 ): ReturnType<SyncKindHandler["mapItems"]> {
   const graph = emptySyncGraph();
-  let skipped = 0;
+  const counts = { skipped: 0, skippedBy: {} as SyncSkipCounts };
   for (const item of items) {
     const written = writeShape(mapping, item, provider);
-    if (!written || written.graph.entities.length === 0) skipped += 1;
-    else mergeSyncGraph(graph, written.graph);
+    if (isShapeSkip(written)) tallySkip(counts, written.skip);
+    else if (written.graph.entities.length === 0) {
+      tallySkip(counts, SKIP_REASONS.nothingToWrite);
+    } else mergeSyncGraph(graph, written.graph);
   }
-  return { graph, skipped };
+  return { graph, ...counts };
 }
 
 // ── Registration ────────────────────────────────────────────────────────────────

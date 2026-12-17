@@ -24,9 +24,14 @@
  *     While that proposal is pending, the kind waits (no duplicate proposals).
  *   - STEADY run → `resolveConnectionSyncDecision` (the connection's rule):
  *       `auto`    → page-by-page upsert through `EntityUpsertService`
- *                   (external link → kind dedup → strong identity signals),
- *                   each write emitted with `origin: "sync"` so search index +
- *                   embeddings run and non-opted automations do not;
+ *                   (external link → kind dedup → strong identity signals).
+ *                   Each write OWES its fact in its own transaction (the
+ *                   event outbox): created, updated (a refresh), matched (a
+ *                   record merged into one already in the pod, logged only)
+ *                   or an edge, each carrying `data.sync` = { connectionId,
+ *                   kind, runId, externalId, externalProvider }, tagged
+ *                   `origin: "sync"` so search index + embeddings run and
+ *                   non-opted automations do not;
  *       `propose` → one grouped proposal (`keepSyncing: false` — approving a
  *                   one-off review must not re-arm a rule the user turned off).
  *
@@ -41,6 +46,7 @@
  * a `failed` progress event, and a reconnect nudge for an auth failure.
  */
 
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createLogger } from "@synap-core/core";
 import {
@@ -60,7 +66,12 @@ import {
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { withConnectionFacts } from "./sync-status-facts.js";
-import { dispatchOwed, getBoss, oweEvent } from "@synap/events";
+import {
+  dispatchOwed,
+  getBoss,
+  oweEvent,
+  type OwedEvent,
+} from "@synap/events";
 import {
   humanizeToken,
   resolveObjectNounPlural,
@@ -112,7 +123,9 @@ import {
   type SyncProfileCounts,
   SyncReadError,
   type SyncFailure,
+  type SyncWriteTx,
 } from "./sync-kind-registry.js";
+import { SKIP_REASONS, addMappedSkips, tallySkip } from "./sync-skips.js";
 import "./google-sync-kinds.js";
 import "./storybook-sync.js";
 
@@ -233,7 +246,12 @@ class KindRun {
   async advance(phase: SyncPhase, patch: KindSyncState = {}): Promise<void> {
     const changed = phase !== this.phase;
     this.phase = phase;
-    await patchKindState(this.ctx, { ...patch, phase, counts: this.counts });
+    await patchKindState(this.ctx, {
+      ...patch,
+      phase,
+      counts: this.counts,
+      runId: this.ctx.runId ?? null,
+    });
     if (changed) await emitProgress(this);
   }
 
@@ -445,7 +463,7 @@ async function readAll(
     fetched += items.length;
     run.counts.fetched += items.length;
     const mapped = run.handler.mapItems(items, run.ctx);
-    run.counts.skipped += mapped.skipped;
+    addMappedSkips(run.counts, mapped);
     mergeSyncGraph(graph, mapped.graph);
     pageToken = page.nextPageToken;
     if (pageToken && fetched < limit) await run.renew();
@@ -647,10 +665,198 @@ export interface UpsertSyncGraphResult {
 }
 
 /**
+ * Where a sync write came from: `data.sync` on every fact a sync write owes,
+ * so the feed of what a source brought (and what it became) reads it from the
+ * event log. `externalProvider` + `externalId` name the record as its external
+ * link does (a correspondent's provider is `email`, not the connection's).
+ */
+export function syncWriteSource(
+  ctx: SyncKindContext,
+  identity?: { source: string; externalId: string },
+  match?: "link" | "identity"
+): Record<string, unknown> {
+  return {
+    connectionId: ctx.connectionId,
+    kind: ctx.kind,
+    runId: ctx.runId ?? null,
+    ...(identity
+      ? { externalId: identity.externalId, externalProvider: identity.source }
+      : {}),
+    // A merge: matched by its own external link, or by a strong identity.
+    ...(match ? { match } : {}),
+  };
+}
+
+/** What landing one record did. */
+interface LandedEntity {
+  entityId: string;
+  outcome: "created" | "merged";
+  /** A matched record's refresh: written, held by the rule, or none to do. */
+  refresh: "written" | "held" | "none";
+}
+
+/**
+ * A matched record's refresh, in the landing's transaction. It WRITES the
+ * entity, so it needs the rule's update verdict.
+ */
+async function refreshMatched(
+  entityId: string,
+  e: SyncGraphEntity,
+  handlers: SyncKindHandler[],
+  ctx: SyncKindContext,
+  gate: SyncWriteGate,
+  tx: SyncWriteTx
+): Promise<LandedEntity["refresh"]> {
+  if (!handlers.some((h) => h.refreshExisting)) return "none";
+  if (!(await gate("entity", "update"))) return "held";
+  let refreshed = false;
+  for (const h of handlers) {
+    if (h.refreshExisting && (await h.refreshExisting(entityId, e, ctx, tx))) {
+      refreshed = true;
+    }
+  }
+  return refreshed ? "written" : "none";
+}
+
+/**
+ * Land ONE record: its upsert (and a matched record's refresh) and the fact
+ * it owes commit in ONE transaction (the event outbox, durable-events E2):
+ *   - created → `entity.create.completed`;
+ *   - matched and refreshed → `entity.update.completed`;
+ *   - matched (merged into a record already in the pod), nothing written but
+ *     its link or signals → `entity.match.completed`, logged only (no
+ *     reaction: no field changed).
+ * After commit the create and the update are logged under the owed id and fan
+ * out as before (shadow: the owed delivery adopts that log row and reaches the
+ * automation matcher once); a crash in between leaves the owed rows to the
+ * sweeper, never a write without its event.
+ */
+async function landSyncEntity(
+  database: Awaited<ReturnType<typeof getDb>>,
+  e: SyncGraphEntity,
+  handlers: SyncKindHandler[],
+  ctx: SyncKindContext,
+  gate: SyncWriteGate
+): Promise<LandedEntity> {
+  const landed = await database.transaction(async (tx) => {
+    const upserter = new EntityUpsertService(
+      tx as unknown as typeof database,
+      eventRepository
+    );
+    const res = await upserter.upsert({
+      profileSlug: e.profileSlug,
+      title: e.title,
+      properties: e.properties,
+      source: e.identity.source,
+      externalId: e.identity.externalId,
+      url: e.identity.url,
+      // Which user's connection produced this link (Places opens only the
+      // caller's own) — stamped on `nango_connection_id`.
+      connectionId: ctx.connectionId,
+      signals: extractSignalsFromProperties(e.properties, e.identity.source),
+      workspaceId: ctx.workspaceId,
+      userId: ctx.owner,
+      provenance: { createdByKind: "system", createdByUserId: ctx.owner },
+      // A role this mirror attaches is announced as sync, like every other
+      // write of this run.
+      origin: "sync",
+    });
+    const entityId = res.entity.id;
+    if (res.action === "created") {
+      const data = {
+        profileSlug: e.profileSlug,
+        source: ctx.provider,
+        sync: syncWriteSource(ctx, e.identity),
+      };
+      const owed = await oweEvent(tx, {
+        subjectType: "entity",
+        action: "create",
+        subjectId: entityId,
+        userId: ctx.owner,
+        workspaceId: ctx.workspaceId,
+        source: "sync",
+        origin: "sync",
+        data,
+        delivery: "shadow",
+      });
+      return {
+        entityId,
+        outcome: "created" as const,
+        refresh: "none" as const,
+        log: { action: "create" as const, data },
+        owed,
+      };
+    }
+    const match = res.action === "updated" ? "link" : "identity";
+    const refresh = await refreshMatched(entityId, e, handlers, ctx, gate, tx);
+    const data = {
+      profileSlug: e.profileSlug,
+      source: ctx.provider,
+      sync: syncWriteSource(ctx, e.identity, match),
+    };
+    if (refresh === "written") {
+      const owed = await oweEvent(tx, {
+        subjectType: "entity",
+        action: "update",
+        subjectId: entityId,
+        userId: ctx.owner,
+        workspaceId: ctx.workspaceId,
+        source: "sync",
+        origin: "sync",
+        data,
+        delivery: "shadow",
+      });
+      return {
+        entityId,
+        outcome: "merged" as const,
+        refresh,
+        log: { action: "update" as const, data },
+        owed,
+      };
+    }
+    const owed = await oweEvent(tx, {
+      subjectType: "entity",
+      action: "match",
+      subjectId: entityId,
+      userId: ctx.owner,
+      workspaceId: ctx.workspaceId,
+      source: "sync",
+      origin: "sync",
+      data,
+      delivery: "log",
+    });
+    return {
+      entityId,
+      outcome: "merged" as const,
+      refresh,
+      log: null,
+      owed,
+    };
+  });
+  if (landed.log) {
+    await recordSyncWrite(
+      ctx,
+      "entity",
+      landed.log.action,
+      landed.entityId,
+      landed.owed,
+      landed.log.data
+    );
+  }
+  await dispatchOwed(landed.owed);
+  return {
+    entityId: landed.entityId,
+    outcome: landed.outcome,
+    refresh: landed.refresh,
+  };
+}
+
+/**
  * Steady `auto`: land a graph through `EntityUpsertService` and its relations
  * through the relation repository. Each write is gated on the connection rule
- * for ITS action (entity create, entity update, relation create) and recorded
- * through `recordDomainMutation` with `origin: "sync"` (event log + fan-out).
+ * for ITS action (entity create, entity update, relation create) and OWES its
+ * fact in its own transaction (`landSyncEntity`; an edge below), tagged
+ * `origin: "sync"` and carrying where it came from (`syncWriteSource`).
  */
 export async function upsertSyncGraph(
   graph: SyncGraph,
@@ -659,8 +865,6 @@ export async function upsertSyncGraph(
   gate: SyncWriteGate = makeWriteGate(ctx)
 ): Promise<UpsertSyncGraphResult> {
   const database = await getDb();
-  const upserter = new EntityUpsertService(database, eventRepository);
-  const relationRepo = new RelationRepository(database, eventRepository);
   const refToId = new Map<string, string>();
   const deferred = emptySyncGraph();
   const byRef = new Map(graph.entities.map((e) => [e.ref, e]));
@@ -693,56 +897,15 @@ export async function upsertSyncGraph(
         continue;
       }
     }
-    const res = await upserter.upsert({
-      profileSlug: e.profileSlug,
-      title: e.title,
-      properties: e.properties,
-      source: e.identity.source,
-      externalId: e.identity.externalId,
-      url: e.identity.url,
-      // Which user's connection produced this link (Places opens only the
-      // caller's own) — stamped on `nango_connection_id`.
-      connectionId: ctx.connectionId,
-      signals: extractSignalsFromProperties(e.properties, e.identity.source),
-      workspaceId: ctx.workspaceId,
-      userId: ctx.owner,
-      provenance: { createdByKind: "system", createdByUserId: ctx.owner },
-      // A role this mirror attaches is announced as sync, like every other
-      // write of this run (`recordSyncWrite`).
-      origin: "sync",
-    });
-    refToId.set(e.ref, res.entity.id);
-    if (res.action === "created") {
+    const landed = await landSyncEntity(database, e, handlers, ctx, gate);
+    refToId.set(e.ref, landed.entityId);
+    if (landed.outcome === "created") {
       created += 1;
       tallyProfile(byProfile, e.profileSlug, "created");
-      await recordSyncWrite(ctx, "entity", "create", res.entity.id, {
-        profileSlug: e.profileSlug,
-        source: ctx.provider,
-      });
     } else {
       merged += 1;
       tallyProfile(byProfile, e.profileSlug, "merged");
-      if (!handlers.some((h) => h.refreshExisting)) continue;
-      // A refresh WRITES the matched entity — it needs the update verdict.
-      if (!(await gate("entity", "update"))) {
-        refreshSkipped += 1;
-        continue;
-      }
-      let refreshed = false;
-      for (const h of handlers) {
-        if (
-          h.refreshExisting &&
-          (await h.refreshExisting(res.entity.id, e, ctx))
-        ) {
-          refreshed = true;
-        }
-      }
-      if (refreshed) {
-        await recordSyncWrite(ctx, "entity", "update", res.entity.id, {
-          profileSlug: e.profileSlug,
-          source: ctx.provider,
-        });
-      }
+      if (landed.refresh === "held") refreshSkipped += 1;
     }
   }
 
@@ -770,52 +933,79 @@ export async function upsertSyncGraph(
       deferred.relations.push(r);
       continue;
     }
-    const relation = await relationRepo.create(
-      {
-        sourceEntityId: sourceId,
-        targetEntityId: targetId,
-        type: r.type,
-        workspaceId: ctx.workspaceId,
+    const sync = syncWriteSource(ctx);
+    // The fan-out speaks the relation door's keys (`relations.create`), so a
+    // reactor reads ONE shape whoever made the edge — the interaction reactor
+    // reads `relationType` (a synced meeting's `attended_by`).
+    const fanOut = {
+      relationType: r.type,
+      fromEntityId: sourceId,
+      toEntityId: targetId,
+      sync,
+    };
+    const edge = await database.transaction(async (tx) => {
+      const relation = await new RelationRepository(
+        tx as unknown as typeof database,
+        eventRepository
+      ).create(
+        {
+          sourceEntityId: sourceId,
+          targetEntityId: targetId,
+          type: r.type,
+          workspaceId: ctx.workspaceId,
+          userId: ctx.owner,
+          createdByKind: "system",
+          createdByUserId: ctx.owner,
+        },
+        ctx.owner
+      );
+      const owed = await oweEvent(tx, {
+        subjectType: "relation",
+        action: "create",
+        subjectId: relation.id,
         userId: ctx.owner,
-        createdByKind: "system",
-        createdByUserId: ctx.owner,
-      },
-      ctx.owner
-    );
+        workspaceId: ctx.workspaceId,
+        source: "sync",
+        origin: "sync",
+        data: fanOut,
+        delivery: "shadow",
+      });
+      return { relation, owed };
+    });
     await recordSyncWrite(
       ctx,
       "relation",
       "create",
-      relation.id,
+      edge.relation.id,
+      edge.owed,
       {
         type: r.type,
         sourceEntityId: sourceId,
         targetEntityId: targetId,
         source: ctx.provider,
+        sync,
       },
-      // The fan-out speaks the relation door's keys (`relations.create`), so
-      // a reactor reads ONE shape whoever made the edge — the interaction
-      // reactor reads `relationType` (a synced meeting's `attended_by`).
-      {
-        relationType: r.type,
-        fromEntityId: sourceId,
-        toEntityId: targetId,
-      }
+      fanOut
     );
+    await dispatchOwed(edge.owed);
   }
   return { created, merged, refreshSkipped, byProfile, deferred };
 }
 
 /**
- * The canonical mutation record for a sync write: the event log row + the
- * side-effect fan-out, tagged `origin: "sync"` (index/embeddings run; event
- * automations skip unless opted in).
+ * The log row and the older fan-out of a sync write whose fact was OWED in
+ * its transaction (shadow, as the link door): the log row takes the owed id
+ * and time, so the owed delivery adopts it and appends nothing more, and the
+ * fan-out names the fact as durable, so the matcher fires once. Tagged
+ * `origin: "sync"` (index/embeddings run; event automations skip unless opted
+ * in). Call it after the commit, before `dispatchOwed`.
  */
 async function recordSyncWrite(
   ctx: SyncKindContext,
   subjectType: "entity" | "relation",
   action: "create" | "update",
   subjectId: string,
+  owed: OwedEvent,
   data: Record<string, unknown>,
   /** The fan-out payload, when it differs from the log's (`data`). */
   fanOutData?: Record<string, unknown>
@@ -829,6 +1019,7 @@ async function recordSyncWrite(
     source: "sync",
     ...(fanOutData ? { logData: data, data: fanOutData } : { data }),
     origin: "sync",
+    owed: { id: owed.id, at: owed.at },
   });
 }
 
@@ -867,7 +1058,7 @@ async function runAuto(run: KindRun): Promise<void> {
     fetched += items.length;
     run.counts.fetched += items.length;
     const mapped = run.handler.mapItems(items, run.ctx);
-    run.counts.skipped += mapped.skipped;
+    addMappedSkips(run.counts, mapped);
     await run.advance("mapping");
     const landed = await upsertSyncGraph(
       mapped.graph,
@@ -877,7 +1068,11 @@ async function runAuto(run: KindRun): Promise<void> {
     );
     run.counts.created += landed.created;
     run.counts.merged += landed.merged;
-    run.counts.skipped += landed.refreshSkipped;
+    tallySkip(
+      run.counts,
+      SKIP_REASONS.refreshNotApproved,
+      landed.refreshSkipped
+    );
     for (const [slug, t] of Object.entries(landed.byProfile)) {
       const into = (run.counts.byProfile ??= {});
       tallyProfile(into, slug, "created", t.created);
@@ -1073,6 +1268,16 @@ function syncProposalSummary(
 
 // ── Runner ───────────────────────────────────────────────────────────────────────
 
+/**
+ * The run a read the item limit stopped belongs to: it resumes its page with
+ * its window and its counts, so it keeps its run id too.
+ */
+function resumedRunId(state: KindSyncState): string | null {
+  return state.pageToken && state.runStartedAt && state.runId
+    ? state.runId
+    : null;
+}
+
 export type KindSyncResult =
   | { skipped: true; reason: string; proposalId?: string }
   | {
@@ -1166,17 +1371,18 @@ export async function runConnectionSync(opts: {
         kinds[handler.kind] = { skipped: true, reason: "already_running" };
         continue;
       }
+      const state = readKindState(leased, handler.kind, conn.id);
       const ctx: SyncKindContext = {
         provider: opts.provider,
         kind: handler.kind,
         owner: conn.userId,
         workspaceId,
         connectionId: conn.id,
+        runId: resumedRunId(state) ?? randomUUID(),
         kindConfig,
         toolId: tool.id,
         toolMetadata: metadata as Record<string, unknown>,
       };
-      const state = readKindState(leased, handler.kind, conn.id);
       const run = new KindRun(handler, ctx, state);
 
       if (state.phase === "review_ready" && state.proposalId) {
