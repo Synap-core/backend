@@ -49560,6 +49560,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				accountEmail: null;
+				capabilityId: string | null;
+				capabilityName: string | null;
 				connectionId: string;
 				createdAt: Date;
 				lastSyncedAt: Date | null;
