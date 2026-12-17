@@ -701,11 +701,13 @@ describe("M6: an agent may only PROPOSE withdrawing a slot handed to the person"
     expect(await disposition(answered)).toBeNull();
     expect(await disposition(othersOnSlot)).toBeNull();
     expect(await pointer()).toBe("unread");
-    // The withdrawal is in the session's history, naming the question.
+    // The withdrawal is OWED to the session's history, naming the question.
+    // Read from the outbox: this suite's event log is a no-op (the
+    // `eventRepository` mock), so the delivered `events` row never lands.
     const facts = (
       await q<{ data: Record<string, unknown> }>(
-        `select data from events where type = 'focus_session.question_withdrawn.completed' and subject_id = $1`,
-        [sessionId]
+        `select payload -> 'data' as data from event_outbox where type = 'focus_session.question_withdrawn.completed' and subject_key = $1`,
+        [`focus_session:${sessionId}`]
       )
     ).rows;
     expect(facts.map((f) => f.data)).toEqual([
