@@ -287,5 +287,20 @@
  *      reads or writes any of these needs 39; a pod on 38 refuses them, so
  *      it holds the bundle. From 39 the shape also holds the pod lens ops and
  *      the slug kinds.
+ *  40  reserved for backend#2075 (a session's room carries its
+ *      orchestration), open when 41 was taken; whichever lands second takes
+ *      the next free number, as 35 did.
+ *  41  the host's command pack (wave "one input for all of Synap", lane
+ *      W1c): the command bar's show message `synap:command-bar` gains
+ *      `pages`, the host's own pages the viewer may open (pod admin: its
+ *      navigation, and inside a space or a project that scope's pages), each
+ *      `{ id, title, path, subtitle?, keywords? }` with `path` on the host,
+ *      at most `COMMAND_BAR_PAGES_MAX` of them and each field within
+ *      `COMMAND_BAR_PAGE_LIMITS` (`parseCommandBarMessage` refuses anything
+ *      else whole). The cell finds them by their words and opens one through
+ *      the frame link door. A bundle built for 41 lists them; a pod on 40
+ *      never sends them (the cell would find no page), so it holds the
+ *      bundle. From 41 the shape also holds a page's fields and the most
+ *      pages a show carries.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 39;
+export const CELL_BRIDGE_CONTRACT_VERSION = 41;
