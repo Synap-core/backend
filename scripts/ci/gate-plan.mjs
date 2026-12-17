@@ -21,7 +21,7 @@
  *             scripts/ci/affected.mjs selectTier)
  *   wide      true when a fail-safe rule chose the repo's wide set
  *
- * ── THE RULES (gate-map.json "$rules"; each has a case in gate-plan.test.mjs)
+ * ── THE RULES (gate-map.json "$rules"; each has a case in gate-plan.tripwire.test.ts)
  *   F1 a path the map does not know → the repo's wide set
  *   F2 a lockfile, package.json (unless only INERT_PACKAGE_KEYS moved, as
  *      affected.mjs), a root tsconfig/vitest/turbo config, the CI pins, or
@@ -50,8 +50,8 @@
  *   browser/relay  repo-level rules (one package each, no file graph yet)
  *
  * Self-contained (node: built-ins + git): it runs before any install, on
- * the Mac, the devbox and in CI. Run its tests anywhere with node (no
- * install): `node --test scripts/ci/gate-plan.test.mjs`.
+ * the Mac, the devbox and in CI. Its tests are a vitest tripwire (`pnpm
+ * vitest run scripts/ci/gate-plan.tripwire.test.ts`).
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";

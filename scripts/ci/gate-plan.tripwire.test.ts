@@ -2,7 +2,8 @@
  * Fixture tests for gate-plan.mjs (and the replay's summary reader): each
  * fail-safe rule F1-F7 on a small git repository built in a temp dir, so
  * every case names exactly what it rules out.
- * Run anywhere with node (no install): `node --test scripts/ci/gate-plan.test.mjs`.
+ * Named `*.tripwire.test.ts` so `pnpm tripwires` (CI) runs it:
+ * `pnpm vitest run scripts/ci/gate-plan.tripwire.test.ts`.
  *
  * What it does not cover: that the real repos have no path shape the map
  * lacks. gate-plan-replay.mjs measures that on the devbox's own records.
@@ -12,17 +13,19 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { after, test } from "node:test";
+import { afterAll, test } from "vitest";
+// @ts-expect-error — plain ESM script, no declarations
 import { coverage, loadMap, plan, planLines } from "./gate-plan.mjs";
+// @ts-expect-error — plain ESM script, no declarations
 import { askedOf, gateIdOf, idCoverage } from "./gate-plan-replay.mjs";
 
 const MAP = loadMap();
-const tmp = [];
-after(() => {
+const tmp: string[] = [];
+afterAll(() => {
   for (const d of tmp) rmSync(d, { recursive: true, force: true });
 });
 
-const sh = (dir, ...a) =>
+const sh = (dir: string, ...a: string[]) =>
   execFileSync("git", ["-C", dir, ...a], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
@@ -35,7 +38,9 @@ const sh = (dir, ...a) =>
     },
   });
 
-function write(dir, files) {
+type Files = Record<string, string | null>;
+
+function write(dir: string, files: Files) {
   for (const [p, text] of Object.entries(files)) {
     const f = join(dir, p);
     if (text === null) {
@@ -48,7 +53,7 @@ function write(dir, files) {
 }
 
 /** A repo whose origin/main = `files`; `.change(files, msg)` commits on top. */
-function repo(files) {
+function repo(files: Files) {
   const dir = mkdtempSync(join(tmpdir(), "gate-plan-"));
   tmp.push(dir);
   sh(dir, "init", "-q", "-b", "main");
@@ -58,19 +63,24 @@ function repo(files) {
   sh(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
   return {
     dir,
-    change(more, msg = "change") {
+    repoName: "",
+    change(more: Files, msg = "change") {
       write(dir, more);
       sh(dir, "add", "-A");
       sh(dir, "commit", "-q", "--allow-empty", "-m", msg);
       return this;
     },
-    plan(opts = {}) {
+    plan(opts: Record<string, unknown> = {}) {
       return plan({ repo: this.repoName, dir, map: MAP, ...opts });
     },
   };
 }
 
-const pj = (name, deps = {}, extra = {}) =>
+const pj = (
+  name: string,
+  deps: Record<string, string> = {},
+  extra: Record<string, unknown> = {}
+) =>
   JSON.stringify(
     { name, version: "1.0.0", dependencies: deps, ...extra },
     null,
@@ -142,11 +152,11 @@ function backendRepo() {
   return r;
 }
 
-const has = (p, ...ids) => {
+const has = (p: { ids: string[] }, ...ids: string[]) => {
   for (const id of ids)
     assert.ok(p.ids.includes(id), `${id} in ${p.ids.join(" ")}`);
 };
-const lacks = (p, ...ids) => {
+const lacks = (p: { ids: string[] }, ...ids: string[]) => {
   for (const id of ids)
     assert.ok(!p.ids.includes(id), `${id} NOT in ${p.ids.join(" ")}`);
 };
@@ -251,7 +261,9 @@ test("F4: Gate-Also adds a gate id and an existing path; an unknown id or a miss
   assert.deepEqual(p.fileArgs.declared, ["electron/renderer/src/a.test.ts"]);
   assert.ok(p.declared.ignored.includes("browser-nope"));
   assert.ok(
-    p.declared.ignored.some((x) => x.startsWith("electron/gone.test.ts"))
+    p.declared.ignored.some((x: string) =>
+      x.startsWith("electron/gone.test.ts")
+    )
   );
 });
 
@@ -378,7 +390,7 @@ test("the plan is deterministic: sorted, de-duplicated calls; the same sha plans
   const a = r.plan();
   const b = r.plan();
   assert.deepEqual(a, b);
-  const call = a.gates.find((g) => g.startsWith("app-file "));
+  const call = a.gates.find((g: string) => g.startsWith("app-file "));
   const args = call.split(" ").slice(1);
   assert.deepEqual(args, [...args].sort());
   assert.equal(new Set(args).size, args.length);
@@ -391,7 +403,7 @@ test("coverage: same id, a folder above a file, a full suite; a touched gate cov
       "packages/headless/src/a.ts": "export const a = 5;\n",
     })
     .plan();
-  const want = p.ids.filter((i) => i !== "app-file");
+  const want = p.ids.filter((i: string) => i !== "app-file");
   assert.equal(coverage(p, [...want, "app-full"], MAP).covered, true);
   assert.equal(
     coverage(
