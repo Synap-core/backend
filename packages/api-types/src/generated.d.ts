@@ -31771,6 +31771,22 @@ export interface ServedGoal {
 	id: string;
 	name: string;
 }
+declare const MOVABLE_TYPES: readonly [
+	"playbook",
+	"automation",
+	"view"
+];
+export type MovableObjectType = (typeof MOVABLE_TYPES)[number];
+export interface MoveToSpaceResult {
+	status: "moved" | "unchanged";
+	objectType: MovableObjectType;
+	objectId: string;
+	workspaceId: string;
+	/** The automations that moved with a playbook. */
+	carriedAutomationIds: string[];
+	/** What the move let lapse, said for the reply (an approval). */
+	warnings: string[];
+}
 /** A slot the parse could not fill — the composer leaves it open. */
 export interface RuleParseGap {
 	slot: "actions" | "condition" | "trigger";
@@ -44887,6 +44903,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				signals: RouteSignal[];
 				triggerSummary: string;
 			}[];
+		}>;
+		move: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				id: string;
+				reasoning?: string | undefined;
+				workspaceId: string;
+			};
+			meta: object;
+			output: MoveToSpaceResult | {
+				proposalId: string;
+				reviewUrl?: string;
+				status: "proposed";
+			};
 		}>;
 		pause: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
