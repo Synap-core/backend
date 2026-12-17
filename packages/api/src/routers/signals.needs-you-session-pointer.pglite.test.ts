@@ -151,6 +151,7 @@ import {
   events,
   playbookRuns,
   proposals,
+  projectTracks,
 } from "@synap/database";
 import { signalsRouter } from "./signals.js";
 
@@ -277,13 +278,15 @@ describe("signals: session.needs_you in needs-you (session.room_update retired)"
       events,
       playbookRuns,
       proposals,
+      // The goal a row's session serves (`readSessionGoals`).
+      projectTracks,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
   });
   beforeEach(async () => {
     await h.client!.exec(
-      "delete from focus_sessions; delete from notifications; delete from messages;"
+      "delete from focus_sessions; delete from notifications; delete from messages; delete from project_tracks;"
     );
   });
 
@@ -394,6 +397,31 @@ describe("signals: session.needs_you in needs-you (session.room_update retired)"
       target: { kind: "session", id: s },
       source: { kind: "session", id: s },
     });
+  });
+
+  it("the row names the goal its session serves, read once for the page (plan 25a50ba4 L2)", async () => {
+    const channelId = randomUUID();
+    const s = await seedSession({ channelId });
+    await question(channelId);
+    await notify("session.needs_you", s);
+    const track = randomUUID();
+    await q(
+      `insert into project_tracks (id, project_id, user_id, name, status) values ($1, $2, $3, 'Mascotte Minerve en 3D', 'active')`,
+      [track, randomUUID(), USER]
+    );
+    await q(`update focus_sessions set track_id = $2 where id = $1`, [
+      s,
+      track,
+    ]);
+
+    const rows = await list();
+    expect(rows.map((r) => r.goal)).toEqual([
+      { id: track, name: "Mascotte Minerve en 3D" },
+    ]);
+    const nyRows = (await caller().needsYou({})).rows.needs_you;
+    expect(nyRows.map((r) => r.goal)).toEqual([
+      { id: track, name: "Mascotte Minerve en 3D" },
+    ]);
   });
 
   it("an agent UPDATE post in the room is not an open question", async () => {

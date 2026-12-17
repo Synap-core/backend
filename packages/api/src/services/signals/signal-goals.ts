@@ -24,26 +24,41 @@ export function sessionIdOfSignal(s: Signal): string | null {
   return null;
 }
 
-/** sessionId → the goal it serves, for these sessions. */
+/**
+ * sessionId → the goal it serves, for these sessions: the sessions' tracks
+ * first, then the names of those tracks only (most rows serve no goal, so
+ * most pages stop after the first read). Two bounded `IN (...)` reads.
+ */
 export async function readSessionGoals(
   sessionIds: readonly string[],
   database: typeof db = db
 ): Promise<Map<string, SignalGoal>> {
   const ids = [...new Set(sessionIds)];
   if (ids.length === 0) return new Map();
-  const rows = await database
-    .select({
-      sessionId: focusSessions.id,
-      id: projectTracks.id,
-      name: projectTracks.name,
-    })
+  const filed = await database
+    .select({ sessionId: focusSessions.id, trackId: focusSessions.trackId })
     .from(focusSessions)
-    .innerJoin(projectTracks, eq(projectTracks.id, focusSessions.trackId))
-    .where(inArray(focusSessions.id, ids));
+    .where(
+      and(inArray(focusSessions.id, ids), isNotNull(focusSessions.trackId))
+    );
+  const trackIds = [
+    ...new Set(filed.flatMap((r) => (r.trackId ? [r.trackId] : []))),
+  ];
+  if (trackIds.length === 0) return new Map();
+  const tracks = await database
+    .select({ id: projectTracks.id, name: projectTracks.name })
+    .from(projectTracks)
+    .where(inArray(projectTracks.id, trackIds));
+  const nameOf = new Map(
+    tracks.flatMap((t) => {
+      const name = t.name?.trim();
+      return name ? [[t.id, name] as const] : [];
+    })
+  );
   const out = new Map<string, SignalGoal>();
-  for (const r of rows) {
-    const name = r.name?.trim();
-    if (name) out.set(r.sessionId, { id: r.id, name });
+  for (const r of filed) {
+    const name = r.trackId ? nameOf.get(r.trackId) : undefined;
+    if (r.trackId && name) out.set(r.sessionId, { id: r.trackId, name });
   }
   return out;
 }
