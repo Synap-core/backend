@@ -59,12 +59,9 @@ export function captureFileMedia(file: {
   encoding?: "base64" | "utf8";
 }): CaptureFileMedia {
   if (file.encoding === "utf8") return { mimeType: file.mimeType };
-  let head: Uint8Array;
-  try {
-    head = Buffer.from(file.content.slice(0, HEAD_BASE64_CHARS), "base64");
-  } catch {
-    return { mimeType: file.mimeType };
-  }
+  // Base64 decoding never throws: characters outside the alphabet are
+  // skipped, and bytes that prove nothing sniff to null below.
+  const head = Buffer.from(file.content.slice(0, HEAD_BASE64_CHARS), "base64");
   const sniffed = sniffImageFormat(head);
   if (!sniffed) return { mimeType: file.mimeType };
   const format = NOT_READ_BY_VISION[sniffed];
