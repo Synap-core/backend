@@ -162,8 +162,8 @@ function ddlFor(table: PgTable): string {
 }
 
 const TABLES: string[] = Object.values(schema)
-  .filter((v): v is PgTable => is(v, PgTable))
-  .map((t) => getTableConfig(t).name);
+  .filter((v) => is(v, PgTable))
+  .map((t) => getTableConfig(t as PgTable).name);
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);

@@ -85,8 +85,8 @@ function ddlFor(table: PgTable): string {
 const TABLES: string[] = [
   ...new Set(
     Object.values(schema)
-      .filter((v): v is PgTable => is(v, PgTable))
-      .map((t) => getTableConfig(t).name)
+      .filter((v) => is(v, PgTable))
+      .map((t) => getTableConfig(t as PgTable).name)
   ),
 ].sort();
 
