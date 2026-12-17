@@ -37,6 +37,7 @@ import {
   extractInitialValues,
   fetchSelfServiceFlow,
   FLOW_RESET_ERROR_IDS,
+  loginFlowReturnTo,
   mergeHiddenValues,
   pageForFlow,
   pauseSeconds,
@@ -121,6 +122,19 @@ export function LoginForm({
     router.refresh();
   }, [returnTo, router]);
 
+  // Where a federated round trip brings the browser back: this page for a
+  // first sign-in, the destination for a re-auth (`loginFlowReturnTo`).
+  const flowReturnTo = useCallback(
+    (asRefresh: boolean) =>
+      loginFlowReturnTo({
+        href: window.location.href,
+        origin: window.location.origin,
+        returnTo,
+        refresh: asRefresh,
+      }),
+    [returnTo]
+  );
+
   // Kratos refused a new flow because this browser is already signed in.
   // Returns true when it left for `returnTo`; otherwise it explains why not.
   const onExistingSession = useCallback((): boolean => {
@@ -156,9 +170,10 @@ export function LoginForm({
           loaded = r.flow;
           kind = r.kind as SelfServiceFlowKind;
         } else {
-          // Return the browser HERE after a federated (oidc) round-trip — this
-          // page's mount then detects the fresh session and routes on.
-          const r = await createLoginFlow(window.location.href, { refresh });
+          // A first sign-in returns HERE after a federated (oidc) round trip,
+          // where the server sees the session and routes on; a re-auth
+          // returns straight to the destination (`loginFlowReturnTo`).
+          const r = await createLoginFlow(flowReturnTo(refresh), { refresh });
           if (r.existingSession) {
             if (!cancelled) onExistingSession();
             return;
@@ -191,7 +206,14 @@ export function LoginForm({
     return () => {
       cancelled = true;
     };
-  }, [initialFlowId, loginHint, onExistingSession, refresh, router]);
+  }, [
+    initialFlowId,
+    loginHint,
+    onExistingSession,
+    refresh,
+    router,
+    flowReturnTo,
+  ]);
 
   // The browser's sign-in ended while Kratos still refuses a new flow for it:
   // ask for one with `refresh=true` (which that refusal cannot block) and
@@ -201,7 +223,7 @@ export function LoginForm({
     setError(null);
     setLoading(true);
     try {
-      const r = await createLoginFlow(window.location.href, { refresh: true });
+      const r = await createLoginFlow(flowReturnTo(true), { refresh: true });
       if (r.existingSession) {
         onExistingSession();
         return;
@@ -219,7 +241,7 @@ export function LoginForm({
     } finally {
       setLoading(false);
     }
-  }, [loginHint, onExistingSession]);
+  }, [loginHint, onExistingSession, flowReturnTo]);
 
   const submitFlow = useCallback(
     async (submittedValues: Record<string, string>) => {
@@ -258,7 +280,7 @@ export function LoginForm({
             r.structuralError.id &&
             FLOW_RESET_ERROR_IDS.has(r.structuralError.id)
           ) {
-            const fresh = await createLoginFlow(window.location.href, {
+            const fresh = await createLoginFlow(flowReturnTo(refresh), {
               refresh,
             });
             if (fresh.existingSession) {
@@ -285,7 +307,7 @@ export function LoginForm({
         setSubmitting(false);
       }
     },
-    [flow, goReturn, onExistingSession, refresh]
+    [flow, goReturn, onExistingSession, refresh, flowReturnTo]
   );
 
   const classified = useMemo<SignInState>(
