@@ -153,6 +153,9 @@ export function DecisionBar({
   const [confirmPart, setConfirmPart] = useState(false);
   // Which approve is in flight: the whole request or the changes picked.
   const [partPressed, setPartPressed] = useState(false);
+  // The Reject sheet was closed without rejecting: Reject takes the focus
+  // back, so the keyboard is where it was before the sheet opened.
+  const [backFromSheet, setBackFromSheet] = useState(false);
   const decision = useProposalDecision(p.id, onDecided, {
     onRejected: () => setStep("verbs"),
     expectedRevision: renderedRevision(p),
@@ -175,7 +178,10 @@ export function DecisionBar({
         busy={busy}
         pending={decision.rejecting}
         onRefuse={(why) => decision.reject(why ?? "")}
-        onCancel={() => setStep("verbs")}
+        onCancel={() => {
+          setBackFromSheet(true);
+          setStep("verbs");
+        }}
       />
     );
   }
@@ -197,6 +203,7 @@ export function DecisionBar({
       kind="proposal"
       label={perChange ? t("hunks.rejectAll") : undefined}
       isDisabled={busy}
+      autoFocus={backFromSheet}
       onPress={() => setStep("rejecting")}
     />
   );
