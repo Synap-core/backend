@@ -50,6 +50,7 @@ beforeAll(async () => {
     CREATE TYPE governance_target AS ENUM ('action','profile','capability','connection');
     CREATE TYPE governance_verdict AS ENUM ('auto','propose');
     CREATE TABLE governance_rules (
+      posture text, -- 0536
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       principal_kind governance_principal NOT NULL,
       agent_user_id text,

@@ -1249,8 +1249,9 @@ export function selectSlotsDeliveredByChild(
  *   - a step that IS a playbook got its outputs from the run that worked it
  *     (spec 7111934d §3.2): the child-close reactor (`playbooks/stage-child.ts`),
  *     for a child stamped `stageOf` this parent;
- *   - a lane rolls up into its parent (work model W7): the lane rollup reactor
- *     (`focus-sessions/lane-rollup.ts`), for any other `spawned_from` child.
+ *   - a lane rolls up into its parent (work model W7): the built-in rule
+ *     `builtin:lane-delivers-to-parent` (`focus-sessions/lane-rollup.ts`), for
+ *     any other `spawned_from` child.
  * The child's slots were made done by the child's own doors; this door carries
  * that verdict up, citing the child's pointer (copied onto the parent slot
  * when it has none), or only the child session for a child in another space
@@ -1267,6 +1268,11 @@ export async function satisfyStageSlotsFromChild(params: {
   crossSpace?: boolean;
   /** Why the slots moved, on their transitions. Default: a child run. */
   reason?: string;
+  /**
+   * The rule that met them (the lane's roll-up, R5b): recorded on each
+   * slot's transition, so the rules that hear it count one link deeper.
+   */
+  cause?: TransitionCause | null;
   now?: Date;
 }): Promise<SatisfyClaimsByEvidenceResult> {
   const { sessionId, userId, childSessionId, wanted } = params;
@@ -1335,6 +1341,7 @@ export async function satisfyStageSlotsFromChild(params: {
         after: next,
         actor: { kind: "system" },
         reason: params.reason ?? "A child run delivered it.",
+        cause: params.cause ?? null,
       });
       const currentKeys = deriveSlotKeys(current);
       return {

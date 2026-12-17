@@ -51,7 +51,12 @@ import {
   workspaceLensWhere,
   ownerPrivateVisibleWhere,
 } from "../utils/user-visible-where.js";
-import { resolveItemHome, type ItemHome } from "./item-home.js";
+import {
+  fitProjectPick,
+  resolveItemHome,
+  type ImportProjectCandidate,
+  type ItemHome,
+} from "./item-home.js";
 
 // The one item-home rule lives in `./item-home.ts`; re-exported for callers.
 export {
@@ -92,6 +97,13 @@ export interface StructureCapableClient {
         description?: string;
       }>;
       routingMemory?: RoutingMemory;
+      /**
+       * The note being structured, already kept as this record (IS rule
+       * 11c): the model never proposes the note itself again.
+       */
+      sourceNote?: { profileSlug: string; title: string };
+      /** The pod's relation types for the run's space (IS RELATION TYPES). */
+      availableRelationTypes?: StructureRelationType[];
     };
     timeoutMs?: number;
   }): Promise<{
@@ -211,13 +223,17 @@ interface DeepStructureOptions {
   }>;
   /**
    * The pod's projects (decision 99b638b1): the model files a note into one
-   * it names (`targetProjectId`); a pick outside this list is dropped.
+   * it names (`targetProjectId`); a pick outside this list, or of a project
+   * that does not span the note's space, is dropped (`fitProjectPick`).
    */
-  availableProjects?: Array<{
-    id: string;
-    name: string;
-    description?: string;
-  }>;
+  availableProjects?: ImportProjectCandidate[];
+  /**
+   * The relation types that resolve in the run's space
+   * (`relationTypesForStructurer`), offered to the model so a link says what
+   * it is instead of the generic `references`. Absent: the IS offers its
+   * default slugs.
+   */
+  availableRelationTypes?: StructureRelationType[];
   /**
    * Routing self-improvement memory (from `fetchRoutingMemory`) — the caller
    * pre-fetches it ONCE (it's identical for the whole import) and passes it in,
@@ -281,6 +297,13 @@ interface DeepStructureOptions {
    * is the frontmatter block alone (and no source guidance matches).
    */
   contextLead?: string;
+}
+
+/** A relation type as offered to the structuring model. */
+export interface StructureRelationType {
+  slug: string;
+  displayName?: string;
+  description?: string;
 }
 
 interface DeepStructureDeps {
@@ -553,9 +576,28 @@ export async function deepStructureImportItems(
               existingEntityNames: waveHint,
               availableWorkspaces: opts.availableWorkspaces,
               ...(opts.availableProjects
-                ? { availableProjects: opts.availableProjects }
+                ? {
+                    availableProjects: opts.availableProjects.map((p) => ({
+                      id: p.id,
+                      name: p.name,
+                      ...(p.description ? { description: p.description } : {}),
+                    })),
+                  }
                 : {}),
               routingMemory: opts.routingMemory,
+              // Kept as its own note below: the model proposes only what the
+              // note holds, never the note again (IS rule 11c).
+              ...(includeProvenance
+                ? {
+                    sourceNote: {
+                      profileSlug: "note",
+                      title: (item.title || "Imported note").slice(0, 300),
+                    },
+                  }
+                : {}),
+              ...(opts.availableRelationTypes?.length
+                ? { availableRelationTypes: opts.availableRelationTypes }
+                : {}),
             },
             timeoutMs,
           });
@@ -674,20 +716,22 @@ export async function deepStructureImportItems(
     // Multi-home pin for this note (structure id → path/title name match → omit).
     // Stamped on every NEW create_entity from this item + the provenance note.
     // On within-batch duplicates, first op keeps its home (first wins).
-    // The model's project pick counts only when it names a pod project the
-    // import sent it (never an invented id).
-    const projectPick =
-      res?.targetProjectId &&
-      opts.availableProjects?.some((p) => p.id === res.targetProjectId)
-        ? res.targetProjectId
-        : null;
-    const itemHome = resolveItemHome(
+    // The model's project pick counts only when it names a project the
+    // import sent it (never an invented id) that spans the note's space
+    // (never a project of another space, finding d6f57783).
+    const spaceHome = resolveItemHome(
       items[i],
-      opts.runWorkspaceId
-        ? { targetProjectId: projectPick }
-        : { ...(res ?? {}), targetProjectId: projectPick },
+      opts.runWorkspaceId ? {} : { ...(res ?? {}), targetProjectId: null },
       homeCandidates
     );
+    const projectPick = fitProjectPick(
+      res?.targetProjectId,
+      spaceHome.targetWorkspaceId ?? opts.runWorkspaceId ?? null,
+      opts.availableProjects
+    );
+    const itemHome: ItemHome = projectPick
+      ? { ...spaceHome, projectId: projectPick }
+      : spaceHome;
 
     // Provenance: preserve the original note as a versioned-document entity that
     // every entity extracted from it links back to (source of truth + traceable).

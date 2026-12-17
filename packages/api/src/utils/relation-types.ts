@@ -105,6 +105,39 @@ export async function listEffectiveRelationTypes(
   return [...bySlug.values()].sort((a, b) => a.slug.localeCompare(b.slug));
 }
 
+/**
+ * The relation types offered to the structuring model for a lens (its
+ * `availableRelationTypes` hint): exactly what a write in that lens accepts
+ * (`listEffectiveRelationTypes`), never a second list: the import sends it
+ * (`resolveProfileHints`), as capture does from the same read. A failed read
+ * OMITS the hint (the IS then offers its default slugs, which are pod-wide
+ * defs) and is logged at error: any edge a write then rejects is still named,
+ * so nothing is lost silently.
+ */
+export async function relationTypesForStructurer(
+  database: RelationDefDb,
+  workspaceId: string | null,
+  caller: string
+): Promise<
+  Array<{ slug: string; displayName: string; description?: string }> | undefined
+> {
+  try {
+    return (await listEffectiveRelationTypes(database, workspaceId)).map(
+      (t) => ({
+        slug: t.slug,
+        displayName: t.displayName,
+        ...(t.description ? { description: t.description } : {}),
+      })
+    );
+  } catch (err) {
+    logger.error(
+      { err, workspaceId, caller },
+      "relation types read failed — the structurer falls back to its default slugs"
+    );
+    return undefined;
+  }
+}
+
 /** THE wording for an unknown relation slug — names it and lists the valid ones. */
 export function unknownRelationTypeMessage(
   slug: string,

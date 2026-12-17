@@ -10,7 +10,14 @@
  * (`corpus-map.ts`), or any folder but a container of projects (`area`) whose
  * folder note says `type: project`, AND it holds 3 notes or more (fewer when
  * a pod project of that name already exists: the new notes are filed into
- * it). It starts TICKED when its folder note confirms it (frontmatter
+ * it). Its folder note counts even when the pod already holds it (linked by
+ * name): it is then the project's subject. A CONTAINER is never proposed
+ * unless its folder note says `type: project` (`containerReason`): a folder
+ * named as a numbered bucket ("1 - Ideas", "2. Process"), a topic folder of
+ * a knowledge base ("2nd Brain", "Resources", "Areas"-like roots), or an
+ * unconfirmed folder whose sub-folders are mostly projects (confirmed ones,
+ * or containers of projects); its sub-folders stay candidates of their own.
+ * It starts TICKED when its folder note confirms it (frontmatter
  * `type: project`, a status, a goal or a due date; or simply a folder note),
  * unticked otherwise (a `not_confirmed` disposition). A pod project of the
  * same name is reused, never twinned (`projects.create` reuses it by its
@@ -23,7 +30,11 @@
  * VIEWS. Every view is a SAVED FILTER, never a list of ids, with a stable
  * key (`vaultViewKey`) so a re-import finds it instead of making a twin (a
  * key the space already holds is not proposed again; one made meanwhile is
- * reused at approval). Made: one list per kind with 5+ new records, one list
+ * reused at approval). With a source (`sourceKey`, the vault's source root)
+ * every record the import creates carries it (`IMPORT_SOURCE_PROPERTY`), and
+ * the kind, calendar and folder lists show only that vault's records, their
+ * keys naming it: another vault, or the space's own records of that kind,
+ * are not listed (finding 2757a0e9). Made: one list per kind with 5+ new records, one list
  * per proposed project (pinned to it: unticking the project unticks it), a
  * calendar of the dated notes (a `date` read from `YYYY-MM-DD` names), and a
  * list per outermost `resource` / `collection` folder (a project's list
@@ -47,6 +58,7 @@ import {
   type VaultViewProposal,
 } from "@synap-core/types/imports";
 import type { CorpusFolderEntry, CorpusMap } from "./corpus-map.js";
+import { IMPORT_SOURCE_PROPERTY } from "./import-stable-identity.js";
 
 /** A folder needs this many notes to become a proposed project. */
 export const VAULT_PROJECT_MIN_NOTES = 3;
@@ -61,6 +73,17 @@ const MAX_KIND_VIEWS = 12;
 
 /** A `YYYY-MM-DD` day at the start of a value (a daily note's `date`). */
 const DAY = /^\d{4}-\d{2}-\d{2}/;
+
+/** A numbered bucket's prefix: "1 - Ideas", "2. Process", "03) Archive". */
+const BUCKET_PREFIX = /^\d{1,2}\s*[-.)]\s*(?=[^\d\s])/;
+
+/**
+ * A knowledge-base root, after its bucket prefix: what sits under it is a
+ * topic, not a project (PARA's Areas and Resources, a "second brain", a wiki).
+ * Linguistic only, EN/FR, like the corpus map's own cues.
+ */
+const KNOWLEDGE_BASE =
+  /^(?:(?:2nd|second|my)\s+brain|brain|areas?|resources?|ressources?|knowledge(?:\s*base)?|wiki|zettelkasten|librar(?:y|ies)|biblioth[eè]que|r[eé]f[eé]rences?)$/;
 
 export interface VaultStructureItem {
   /** Folder segments, outermost first (ImportItem.path). */
@@ -88,6 +111,11 @@ export interface VaultStructureInput {
   kindPlural: (slug: string) => string;
   /** Why projects or views may not be proposed (a grant), else null. */
   withheld?: { projects?: string | null; views?: string | null };
+  /**
+   * The run's source (its source root id), when it names one: stamped on
+   * every record it creates and scoping its kind, calendar and folder lists.
+   */
+  sourceKey?: string | null;
 }
 
 export interface VaultStructurePlan {
@@ -168,6 +196,13 @@ export function planVaultStructure(
   for (const f of input.folderHandling)
     if (f.handling === "folder-note" && f.folderNoteRef)
       folderNoteRef.set(f.path, f.folderNoteRef);
+  // A folder note the pod already holds (linked by name, `folderNoteGate`):
+  // it is a note of its folder, counted there, and the project's subject.
+  const linkedFolderNote = new Map<string, string>();
+  for (const [folder, ref] of folderNoteRef) {
+    const op = entityOpByRef.get(ref);
+    if (op?.existingEntityId) linkedFolderNote.set(folder, ref);
+  }
   const itemOfRef = new Map<string, number>();
   input.items.forEach((_, i) => {
     const ref = input.refOfItem(i);
@@ -186,7 +221,56 @@ export function planVaultStructure(
   };
   const candidates: Candidate[] = [];
   if (!input.withheld?.projects) {
-    for (const folder of input.corpusMap.folders) {
+    const folders = input.corpusMap.folders;
+    const frontmatterOf = (path: string) => {
+      const noteRef = folderNoteRef.get(path);
+      return frontmatterSaysProject(
+        noteRef !== undefined && itemOfRef.has(noteRef)
+          ? input.items[itemOfRef.get(noteRef)!]?.metadata
+          : undefined
+      );
+    };
+    // Its folder note (or frontmatter) says this folder is a project.
+    const confirmed = (path: string): boolean =>
+      folderNoteRef.has(path) || frontmatterOf(path).confirms;
+    const kbRoot = (name: string, intent: string): boolean =>
+      intent === "resource" ||
+      KNOWLEDGE_BASE.test(
+        name
+          .trim()
+          .toLowerCase()
+          .replace(/^\d{1,2}\s*[-.)]\s*/, "")
+          .trim()
+      );
+    const containerReason = (
+      folder: (typeof folders)[number]
+    ): string | null => {
+      if (BUCKET_PREFIX.test(folder.name.trim())) return "bucket";
+      if (
+        folders.some(
+          (f) =>
+            folder.path.startsWith(`${f.path}/`) && kbRoot(f.name, f.intent)
+        )
+      )
+        return "knowledge-base";
+      if (confirmed(folder.path)) return null;
+      // Mostly projects underneath: a sub-folder that holds projects (an
+      // `area`), is confirmed, or holds a confirmed folder.
+      const children = folders.filter((f) => f.parentPath === folder.path);
+      const projectLike = children.filter(
+        (c) =>
+          c.intent === "area" ||
+          folders.some(
+            (f) =>
+              (f.path === c.path || f.path.startsWith(`${c.path}/`)) &&
+              confirmed(f.path)
+          )
+      );
+      return children.length >= 2 && projectLike.length * 2 > children.length
+        ? "holds-projects"
+        : null;
+    };
+    for (const folder of folders) {
       if (folder.intent === "area") continue; // a container of projects
       const noteRef = folderNoteRef.get(folder.path);
       const meta =
@@ -195,6 +279,7 @@ export function planVaultStructure(
           : undefined;
       const fm = frontmatterSaysProject(meta);
       if (folder.intent !== "project" && !fm.typed) continue;
+      if (!fm.typed && containerReason(folder) !== null) continue;
       const signal: VaultProjectSignal = fm.confirms
         ? "frontmatter"
         : noteRef
@@ -205,7 +290,10 @@ export function planVaultStructure(
         folder: folder.path,
         name: folder.name.trim(),
         signal,
-        ...(noteRef && createdRefs.has(noteRef) ? { subjectRef: noteRef } : {}),
+        // Created by this import, or the pod record it was linked to.
+        ...(noteRef && entityOpByRef.has(noteRef)
+          ? { subjectRef: noteRef }
+          : {}),
         ...(goal ? { description: goal.slice(0, 500) } : {}),
       });
     }
@@ -217,11 +305,14 @@ export function planVaultStructure(
   // folder note confirms it: an essay's chapters are not ten projects.
   const insideAnother = (c: Candidate): boolean =>
     candidates.some((o) => o !== c && c.folder.startsWith(`${o.folder}/`));
-  const qualifies = (c: Candidate, n: number): boolean =>
+  // `n`: the new notes it takes; `held`: its folder note when the pod
+  // already holds it (one more note of the folder, never filed again).
+  const qualifies = (c: Candidate, n: number, held: number): boolean =>
     n > 0 &&
     !(c.signal === "folder" && insideAnother(c)) &&
-    (n >= VAULT_PROJECT_MIN_NOTES || existingByName.has(norm(c.name)));
+    (n + held >= VAULT_PROJECT_MIN_NOTES || existingByName.has(norm(c.name)));
   const membersOf = new Map<Candidate, string[]>();
+  const heldOf = new Map<Candidate, number>();
   const claimed = new Set<string>();
   for (const c of [...candidates].sort(
     (a, b) => b.folder.length - a.folder.length
@@ -229,11 +320,13 @@ export function planVaultStructure(
     const inside = notes.filter(
       (n) => !claimed.has(n.ref) && inFolder(c.folder, n.folder)
     );
-    if (!qualifies(c, inside.length)) continue;
+    const held = linkedFolderNote.has(c.folder) ? 1 : 0;
+    if (!qualifies(c, inside.length, held)) continue;
     membersOf.set(
       c,
       inside.map((n) => n.ref)
     );
+    heldOf.set(c, held);
     for (const n of inside) claimed.add(n.ref);
   }
 
@@ -266,7 +359,7 @@ export function planVaultStructure(
       ref,
       name: existing?.name ?? c.name,
       folder: c.folder,
-      notes: memberNotes.length,
+      notes: memberNotes.length + (heldOf.get(c) ?? 0),
       signal: c.signal,
       tickedByDefault: ticked,
       existingProjectId: existing?.id ?? null,
@@ -275,12 +368,24 @@ export function planVaultStructure(
   }
 
   // File each member (a note, a record drawn from it) into its project,
-  // unless the op already names one.
+  // unless the op already names one. With a source, each record it creates
+  // carries it (what the import's lists filter on).
+  const source = input.sourceKey ?? null;
   const withProjects: CompositeProposalOperation[] = ops.map((o) => {
     if (o.op !== "create_entity" || !o.ref) return o;
+    const stamped =
+      source && createdRefs.has(o.ref)
+        ? {
+            ...o,
+            properties: {
+              ...(o.properties ?? {}),
+              [IMPORT_SOURCE_PROPERTY]: source,
+            },
+          }
+        : o;
     const projectRef = projectRefOf.get(o.ref);
-    if (!projectRef || o.projectId || o.projectRef) return o;
-    return { ...o, projectRef };
+    if (!projectRef || o.projectId || o.projectRef) return stamped;
+    return { ...stamped, projectRef };
   });
 
   // ── Views ──────────────────────────────────────────────────────────────
@@ -315,6 +420,19 @@ export function planVaultStructure(
     }
     return [...kinds].sort();
   };
+
+  // A list of this import's records only (its source), keyed by it too.
+  const fromSource: EntityFilter[] = source
+    ? [
+        {
+          field: `properties.${IMPORT_SOURCE_PROPERTY}`,
+          operator: "equals",
+          value: source,
+        },
+      ]
+    : [];
+  const sourced = (value: string): string =>
+    source ? `${value}@${source}` : value;
 
   if (!input.withheld?.views) {
     // One list per proposed project, pinned to it.
@@ -360,9 +478,10 @@ export function planVaultStructure(
               viewType: "list",
               workspaceId: space,
               scopeProfileSlugs: [slug],
+              ...(fromSource.length > 0 ? { filters: fromSource } : {}),
             },
             { basis: "kind", kind: slug, records: n, tickedByDefault: true },
-            vaultViewKey("kind", slug)
+            vaultViewKey("kind", sourced(slug))
           );
         });
 
@@ -375,6 +494,7 @@ export function planVaultStructure(
         const slug = entityOpByRef.get(dated[0]!.ref)!.profileSlug;
         const filters: EntityFilter[] = [
           { field: "properties.date", operator: "is_not_empty" },
+          ...fromSource,
         ];
         addView(
           {
@@ -391,7 +511,7 @@ export function planVaultStructure(
             records: dated.length,
             tickedByDefault: true,
           },
-          vaultViewKey("calendar", slug)
+          vaultViewKey("calendar", sourced(slug))
         );
       }
 
@@ -418,6 +538,7 @@ export function planVaultStructure(
                 operator: "starts_with",
                 value: f.path,
               },
+              ...fromSource,
             ],
           },
           {
@@ -426,7 +547,7 @@ export function planVaultStructure(
             records: inside.length,
             tickedByDefault: true,
           },
-          vaultViewKey("folder", f.path)
+          vaultViewKey("folder", sourced(f.path))
         );
       }
     }

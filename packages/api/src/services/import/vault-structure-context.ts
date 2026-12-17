@@ -15,11 +15,17 @@ import {
   drizzleSql,
   projects,
   views,
+  getDb,
   getRequestGrant,
 } from "@synap/database";
 import { VAULT_VIEW_KEY_PREFIX } from "@synap-core/types/imports";
 import { grantDeniedKey } from "../../utils/grant-write-check.js";
 import { ownerPrivateVisibleWhere } from "../../utils/user-visible-where.js";
+import { listWorkspacesUsedByProjects } from "../../utils/project-workspace.js";
+import {
+  projectsForImport,
+  type ImportProjectCandidate,
+} from "../../import/item-home.js";
 
 export interface VaultStructureContext {
   existingProjects: Array<{ id: string; name: string }>;
@@ -96,21 +102,23 @@ export async function readVaultStructureContext(args: {
   };
 }
 
-/** Projects sent to the structuring model (the prompt stays small). */
-const PROJECTS_FOR_MODEL_MAX = 20;
-
 /**
  * The pod's projects the structuring model may file a note into (its
- * `availableProjects` hint): the importer's active projects, newest first.
+ * `availableProjects` hint), each with the spaces it spans (its home space
+ * and the spaces it uses). A run that names its space is offered only that
+ * space's projects (`projectsForImport`); every pick is checked against its
+ * note's space after the model (`fitProjectPick`). Newest first.
  */
 export async function readProjectsForModel(
-  userId: string
-): Promise<Array<{ id: string; name: string; description?: string }>> {
+  userId: string,
+  runWorkspaceId: string | null
+): Promise<ImportProjectCandidate[]> {
   const rows = await db
     .select({
       id: projects.id,
       name: projects.name,
       description: projects.description,
+      workspaceId: projects.workspaceId,
     })
     .from(projects)
     .where(
@@ -120,10 +128,24 @@ export async function readProjectsForModel(
       )
     )
     .orderBy(drizzleSql`${projects.createdAt} DESC`)
-    .limit(PROJECTS_FOR_MODEL_MAX);
-  return rows.map((p) => ({
-    id: p.id,
-    name: p.name,
-    ...(p.description ? { description: p.description } : {}),
-  }));
+    .limit(PROJECTS_READ_MAX);
+  const used = await listWorkspacesUsedByProjects(
+    await getDb(),
+    rows.map((p) => p.id),
+    userId
+  );
+  return projectsForImport(
+    rows.map((p) => ({
+      id: p.id,
+      name: p.name,
+      ...(p.description ? { description: p.description } : {}),
+      spaceIds: [
+        ...new Set([
+          ...(p.workspaceId ? [p.workspaceId] : []),
+          ...(used.get(p.id) ?? []),
+        ]),
+      ],
+    })),
+    runWorkspaceId
+  );
 }

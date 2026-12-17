@@ -93,6 +93,17 @@ describe("a pod rule in the one Rules list", () => {
     expect(reactionRuleAction(rule({ enabled: false }))).toBe("turn_on");
   });
 
+  it("offers no act for a rule that is always on, and says so with its reason", () => {
+    const core = rule({
+      declaredOn: null,
+      alwaysOnWhy: "It is how your answers reach what asked them.",
+    });
+    expect(reactionRuleAction(core)).toBeNull();
+    expect(reactionOriginLine(core)).toBe(
+      "Built into the pod, always on. It is how your answers reach what asked them."
+    );
+  });
+
   it("says what it did lately, where it comes from, and what happens at done or lost", () => {
     expect(reactionActivityPhrase(rule())).toBe("Nothing lately");
     expect(
