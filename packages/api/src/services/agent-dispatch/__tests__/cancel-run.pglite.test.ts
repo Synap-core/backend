@@ -150,6 +150,11 @@ describe("cancelRun", () => {
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // The column's default (`state = 'active'`): the fixture's DDL emits
+    // none, and every reader of these links reads live rows only (L7a).
+    await h.client!.exec(
+      `alter table links alter column state set default 'active'`
+    );
     await q(
       `insert into users (id, email, name, timezone, user_type, agent_type) values
         ($1, 'o@x', 'O', 'UTC', 'human', null),
