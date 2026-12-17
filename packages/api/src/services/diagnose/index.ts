@@ -50,6 +50,7 @@ import {
   REFUSAL_FEED_WITHOUT_FLOW_TYPE,
   REFUSAL_RUN_ID,
   diagnoseUnknownMode,
+  fencedIdRefusal,
   refusalForClass,
   refusalForFlowType,
   FENCED_CLASS_MODES,
@@ -406,7 +407,13 @@ async function diagnoseFenced(
       since:
         typeof input.since === "string" ? parseSince(input.since) : undefined,
     });
-    return report ?? absentIdError(input.id);
+    if (report) return report;
+    // Not a space the grant names: said as the permission it is, never as
+    // "not found" (a malformed id is still told to pass the full one). The
+    // same answer for every such id, so it tells nothing of what exists.
+    return isFullUuid(input.id)
+      ? { error: fencedIdRefusal(input.id) }
+      : absentIdError(input.id);
   }
   if (input.type) {
     const refused = refusalForClass(input.type);
