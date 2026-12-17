@@ -392,33 +392,97 @@ describe("seedAdminUser — initialPodAdmin (A4: a lab's confirming admin)", () 
   });
 });
 
-describe("seedAdminUser — D7: no auto-created blank workspace", () => {
-  it("a NEW owner gets pod-admin only: no personal workspace, no twin, workspaceId null", async () => {
+describe("seedAdminUser — a fresh pod gets ONE plain general space (founder, 17 Dec 2026)", () => {
+  it("a NEW owner on a pod with no domain space gets pod-admin and ONE pod-visible \"General\" space as its owner; no twin", async () => {
     mocks.userFind.mockResolvedValue(undefined);
-    // pod-admin missing (created here), then no personal workspace exists.
+    // pod-admin missing (created here), no default workspace, and the pod
+    // holds no domain space (the awaited workspaces read returns none).
     mocks.workspaceFind.mockResolvedValue(undefined);
     mocks.defaultWorkspaceRows.mockResolvedValue([]);
     mocks.workspaceMemberFind.mockResolvedValue(undefined);
+    mocks.podAdminOwnerRows.mockReturnValue([]);
 
     const result = await seedAdminUser({
       kratosIdentityId: "pod-user-new",
       email: "new-owner@example.com",
     });
 
-    expect(result).toEqual({
-      userId: "pod-user-new",
-      workspaceId: null,
-      alreadyExisted: false,
-    });
     const workspaceRows = mocks.insertedValues.filter(
       (v) => "workspaceType" in v
     );
-    // Exactly the pod-admin console — nothing personal.
-    expect(workspaceRows).toHaveLength(1);
+    expect(workspaceRows).toHaveLength(2);
     expect(workspaceRows[0]).toMatchObject({ systemSlug: "pod-admin" });
+    const general = workspaceRows[1]!;
+    expect(general).toMatchObject({
+      name: "General",
+      ownerId: "pod-user-new",
+      workspaceType: "personal",
+      settings: { workspaceVisibility: "pod_visible" },
+    });
+    expect(general).not.toHaveProperty("systemSlug");
+    expect(result).toEqual({
+      userId: "pod-user-new",
+      workspaceId: general.id,
+      alreadyExisted: false,
+    });
+    expect(mocks.insertedValues).toContainEqual({
+      workspaceId: general.id,
+      userId: "pod-user-new",
+      role: "owner",
+    });
     expect(mocks.insertedValues).not.toContainEqual(
       expect.objectContaining({ agentTemplate: "twin" })
     );
+  });
+
+  it("names it by the owner's locale", async () => {
+    mocks.userFind.mockResolvedValue({ id: "pod-user-fr", locale: "fr-FR" });
+    mocks.workspaceFind.mockResolvedValue(undefined);
+    mocks.workspaceMemberFind.mockResolvedValue(undefined);
+    await seedAdminUser({
+      kratosIdentityId: "pod-user-fr",
+      email: "fr@example.com",
+    });
+    expect(
+      mocks.insertedValues.filter((v) => "workspaceType" in v)[1]
+    ).toMatchObject({ name: "Général" });
+  });
+
+  it("a pod that ever held a domain space (archived included) gets none: never a twin", async () => {
+    mocks.userFind.mockResolvedValue(undefined);
+    mocks.workspaceFind.mockResolvedValue(undefined);
+    mocks.workspaceMemberFind.mockResolvedValue(undefined);
+    // The awaited workspaces read: a domain space exists (an archived one is
+    // still a row; the read takes no archive filter).
+    mocks.podAdminOwnerRows.mockReturnValue([
+      { workspaceType: "personal", systemSlug: null, settings: {} },
+    ] as never);
+    const result = await seedAdminUser({
+      kratosIdentityId: "pod-user-new",
+      email: "new-owner@example.com",
+    });
+    expect(result.workspaceId).toBeNull();
+    expect(
+      mocks.insertedValues.filter((v) => "workspaceType" in v)
+    ).toHaveLength(1);
+  });
+
+  it("an initial admin never makes one (the owner's seed or the boot does)", async () => {
+    mocks.podAdminOwnerRows.mockReturnValue([{ userId: "owner-1" }]);
+    mocks.workspaceFind.mockResolvedValue({
+      id: "pod-admin-ws",
+      workspaceType: "operational",
+      settings: { systemSlug: "pod-admin", surfaceClass: "admin" },
+    });
+    await seedAdminUser({
+      kratosIdentityId: "pod-admin-2",
+      email: "founder@example.com",
+      federatedIdentity: { issuerId: "issuer-a", issuerSubject: "cp-admin-1" },
+      initialPodAdmin: true,
+    });
+    expect(
+      mocks.insertedValues.filter((v) => "workspaceType" in v)
+    ).toHaveLength(0);
   });
 
   it("an EXISTING pod keeps its personal workspace (returned, untouched)", async () => {

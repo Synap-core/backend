@@ -419,6 +419,11 @@ export {
 } from "./utils/create-workspace-from-definition.js";
 export { findUserDefaultWorkspaceId } from "./utils/user-default-workspace.js";
 export {
+  ensureGeneralSpace,
+  generalSpaceName,
+  podHasDomainSpace,
+} from "./utils/ensure-general-space.js";
+export {
   seedRefAliasIndex,
   seedKindTitleKey,
   type SeedRefShape,
