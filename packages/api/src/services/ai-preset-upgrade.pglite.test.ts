@@ -1,0 +1,244 @@
+/**
+ * The AI preset gained the inside class (`AI_INSIDE_VERBS`, finding af8320f0).
+ * What already exists keeps a COPY of the old preset; `upgradeUntouchedAiPreset`
+ * moves only the copies nobody touched. Driven on PGlite with every
+ * @synap/database table, through the real grant door (`attachMany`).
+ *
+ * Rows, each ruling out a wrong outcome:
+ *  - an agent and a computer key still on the previous preset move to the
+ *    new one (rules out "existing keys keep refusing archive and new spaces");
+ *  - an agent key's copy (`agentKeyGrantPermissions` of it) moves too;
+ *  - a list a person narrowed by hand, a key pinned to a space, a key with
+ *    two grants: none moves (rules out silently widening what a person
+ *    narrowed);
+ *  - a moved key keeps its holder, end and label; the old row is revoked, not
+ *    rewritten (append-only grants);
+ *  - a second pass moves nothing (idempotent, no marker).
+ */
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  db: null as unknown,
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const schema = await import("@synap/database/schema");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  const db = drizzle(client, { schema });
+  // PGlite is ONE connection: run a transaction body on the same handle.
+  (db as unknown as { transaction: unknown }).transaction = async (
+    fn: (tx: unknown) => Promise<unknown>
+  ) => fn(db);
+  h.db = db;
+  return { ...actual, db, getDb: async () => db };
+});
+
+import { is } from "drizzle-orm";
+import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
+import * as schema from "@synap/database/schema";
+import {
+  AI_INSIDE_VERBS,
+  agentKeyGrantPermissions,
+  aiDefaultCapabilities,
+} from "@synap-core/types/grants";
+import {
+  previousAiPreset,
+  upgradeUntouchedAiPreset,
+} from "./ai-preset-upgrade.js";
+
+const BASIC =
+  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
+function ddlFor(table: PgTable): string {
+  const cfg = getTableConfig(table);
+  const cols = cfg.columns.map((c) => {
+    const t = c.getSQLType();
+    const type = BASIC.test(t)
+      ? t.replace(/\(.*\)/, "")
+      : t.endsWith("[]")
+        ? t
+        : "text";
+    const key = c.primary
+      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
+      : "";
+    const def =
+      c.name === "created_at" || c.name === "updated_at"
+        ? " default now()"
+        : "";
+    return `"${c.name}" ${type}${key}${def}`;
+  });
+  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
+}
+const q = <T>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+
+const OWNER = randomUUID();
+const AGENT_DEFAULT = randomUUID(); // still on the previous preset
+const AGENT_NARROWED = randomUUID(); // a person took one verb away
+const COMPUTER = randomUUID();
+
+const KEY_COMPUTER = randomUUID(); // the computer's key: the preset as-is
+const KEY_AGENT = randomUUID(); // an agent key: agentKeyGrantPermissions of it
+const KEY_PINNED = randomUUID(); // the preset, pinned to one space
+const KEY_NARROWED = randomUUID(); // a person narrowed its verbs
+const KEY_TWO = randomUUID(); // two grants
+const SPACE = randomUUID();
+const END = new Date(Date.now() + 30 * 86_400_000);
+
+const OLD = previousAiPreset();
+const NEW = aiDefaultCapabilities();
+const NARROWED = OLD.filter((p) => p !== "document.update");
+
+async function grant(
+  apiKeyId: string,
+  principal: string,
+  permissions: readonly string[],
+  extra: { workspaceIds?: string[]; label?: string } = {}
+) {
+  await q(
+    `insert into grants (id, api_key_id, principal_user_id, on_behalf_of, permissions, workspace_ids, expires_at, label, created_by)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $4)`,
+    [
+      randomUUID(),
+      apiKeyId,
+      principal,
+      OWNER,
+      [...permissions],
+      extra.workspaceIds ?? null,
+      END,
+      extra.label ?? null,
+    ]
+  );
+}
+
+async function capabilitiesOf(id: string): Promise<string[]> {
+  const { rows } = await q<{ agent_metadata: { capabilities: string[] } }>(
+    `select agent_metadata from users where id = $1`,
+    [id]
+  );
+  return rows[0]!.agent_metadata.capabilities;
+}
+
+async function liveGrants(apiKeyId: string) {
+  const { rows } = await q<{
+    permissions: string[];
+    principal_user_id: string;
+    expires_at: Date | string;
+    label: string | null;
+  }>(
+    `select permissions, principal_user_id, expires_at, label from grants where api_key_id = $1 and revoked_at is null`,
+    [apiKeyId]
+  );
+  return rows;
+}
+
+async function revokedCount(apiKeyId: string): Promise<number> {
+  const { rows } = await q<{ n: number }>(
+    `select count(*)::int as n from grants where api_key_id = $1 and revoked_at is not null`,
+    [apiKeyId]
+  );
+  return rows[0]!.n;
+}
+
+const asSet = (a: readonly string[]) => [...new Set(a)].sort();
+
+let first: { agents: number; keys: number };
+
+beforeAll(async () => {
+  for (const value of Object.values(schema)) {
+    if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
+  }
+  await q(
+    `insert into users (id, email, user_type) values ($1, 'owner@x', 'human')`,
+    [OWNER]
+  );
+  for (const [id, email, caps] of [
+    [AGENT_DEFAULT, "a@x", OLD],
+    [AGENT_NARROWED, "b@x", NARROWED],
+    [COMPUTER, "c@x", OLD],
+  ] as const)
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id, agent_type, agent_metadata)
+       values ($1, $2, 'agent', $3, 'claude-code', $4::jsonb)`,
+      [id, email, OWNER, JSON.stringify({ capabilities: caps, keep: "me" })]
+    );
+  await grant(KEY_COMPUTER, COMPUTER, OLD, { label: "AI — read & propose" });
+  await grant(
+    KEY_AGENT,
+    AGENT_DEFAULT,
+    agentKeyGrantPermissions(OLD).permissions
+  );
+  await grant(KEY_PINNED, AGENT_DEFAULT, OLD, { workspaceIds: [SPACE] });
+  await grant(KEY_NARROWED, AGENT_NARROWED, NARROWED);
+  await grant(KEY_TWO, AGENT_DEFAULT, OLD);
+  await grant(KEY_TWO, AGENT_DEFAULT, ["entity.*.read"]);
+  first = await upgradeUntouchedAiPreset();
+}, 120_000);
+
+describe("the fixture (non-vacuity)", () => {
+  it("the previous preset is the new one without exactly the inside verbs", () => {
+    expect(OLD.length).toBeGreaterThan(30);
+    expect(NEW.length - OLD.length).toBe(AI_INSIDE_VERBS.length);
+    expect(OLD).not.toContain("entity.*.delete");
+    expect(NEW).toContain("entity.*.delete");
+    expect(NEW).toContain("workspace.create");
+  });
+});
+
+describe("what still carries the untouched previous preset moves to the new one", () => {
+  it("an agent still on the previous preset holds the inside class; the rest of its metadata stays", async () => {
+    expect(asSet(await capabilitiesOf(AGENT_DEFAULT))).toEqual(asSet(NEW));
+    expect(asSet(await capabilitiesOf(COMPUTER))).toEqual(asSet(NEW));
+    const { rows } = await q<{ agent_metadata: { keep: string } }>(
+      `select agent_metadata from users where id = $1`,
+      [AGENT_DEFAULT]
+    );
+    expect(rows[0]!.agent_metadata.keep).toBe("me");
+  });
+
+  it("the computer key and the agent key move; holder, end and label are kept, the old row revoked", async () => {
+    const [computer] = await liveGrants(KEY_COMPUTER);
+    expect(asSet(computer!.permissions)).toEqual(asSet(NEW));
+    expect(computer!.principal_user_id).toBe(COMPUTER);
+    expect(new Date(computer!.expires_at).getTime()).toBe(END.getTime());
+    expect(computer!.label).toBe("AI — read & propose");
+    expect(await revokedCount(KEY_COMPUTER)).toBe(1);
+
+    const [agent] = await liveGrants(KEY_AGENT);
+    expect(asSet(agent!.permissions)).toEqual(
+      asSet(agentKeyGrantPermissions(NEW).permissions)
+    );
+    expect(first).toEqual({ agents: 2, keys: 2 });
+  });
+});
+
+describe("what a person touched never widens", () => {
+  it("an agent whose list a person narrowed keeps it", async () => {
+    expect(asSet(await capabilitiesOf(AGENT_NARROWED))).toEqual(
+      asSet(NARROWED)
+    );
+  });
+
+  it("a key pinned to a space, a key narrowed by hand and a key with two grants stay as they were", async () => {
+    for (const key of [KEY_PINNED, KEY_NARROWED, KEY_TWO]) {
+      expect(await revokedCount(key), key).toBe(0);
+      for (const row of await liveGrants(key))
+        expect(row.permissions, key).not.toContain("entity.*.delete");
+    }
+  });
+});
+
+describe("a second pass", () => {
+  it("moves nothing (a moved row no longer equals the previous preset)", async () => {
+    expect(await upgradeUntouchedAiPreset()).toEqual({ agents: 0, keys: 0 });
+    expect(await revokedCount(KEY_COMPUTER)).toBe(1);
+  });
+});
