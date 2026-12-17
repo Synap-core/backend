@@ -283,12 +283,9 @@ export async function executeMoveNamedStep(
           reason: `Its status moved meanwhile (now "${move.actual ?? "none"}").`,
         });
         break;
-      default:
-        outcomes.push({
-          ...base,
-          result: "refused",
-          reason: "reason" in move ? String(move.reason) : move.status,
-        });
+      case "refused":
+      case "denied":
+        outcomes.push({ ...base, result: "refused", reason: move.reason });
     }
   }
   for (const { named: n, row } of toAppendOnly) {
