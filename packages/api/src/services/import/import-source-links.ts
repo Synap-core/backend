@@ -170,6 +170,8 @@ export async function readChangedEntities(
               };
             }
           } catch (err) {
+            const entity = out.get(b.entityId);
+            if (entity) entity.bodyUnread = true;
             logger.warn(
               { err, entityId: b.entityId, documentId: b.documentId },
               "import re-run: body document not read; its change is listed, not applied"

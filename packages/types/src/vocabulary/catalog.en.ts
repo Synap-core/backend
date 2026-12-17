@@ -136,6 +136,12 @@ export const vocabularySentencesEn = {
   "vocabulary.membersDecide.unnamed": "Item members decide",
   // `resolveHandedToLabel`: a slot handed to an agent (past).
   "vocabulary.handedTo": "Handed to {name}",
+  // `resolveChildActRoomLine`: the room line of a person's (or their
+  // orchestrator's) act on a session's running agent (plan 50e1ee8e W2);
+  // a reassign says `vocabulary.handedTo`.
+  "vocabulary.childAct.stopped": "Stopped by {name}",
+  "vocabulary.childAct.takenOver": "Taken over by {name}",
+  "vocabulary.childAct.someone": "someone",
   // `resolvePlanStepOutcomeLabel`: a step of "Approve the plan" the pod
   // answered `failed` (refused; it stays pending).
   "vocabulary.planStep.failed": "Not approved",
@@ -163,6 +169,15 @@ export const vocabularySentencesEn = {
     "{who} does not take {work}: it takes {takes} only.",
   "vocabulary.refusal.route.wrong_work.none":
     "{who} does not take {work}: what its program accepts and what its computer takes have nothing in common.",
+  // `resolveOrchestratorHandOffLine`: the person's "my orchestrator may hand
+  // work without asking" switch for one space (`governanceRules.
+  // orchestratorHandOff`); `{who}` is the orchestrator's name.
+  "vocabulary.orchestratorHandOff.on":
+    "{who} hands work to your agents in this space without asking you. Taking an agent off or swapping one still asks.",
+  "vocabulary.orchestratorHandOff.off":
+    "{who} asks you before it hands work to another of your agents in this space.",
+  "vocabulary.orchestratorHandOff.personOnly":
+    "Only you can let your orchestrator hand work without asking: an agent or an app cannot.",
   // `resolveCliUpdateRefusalLine`: why "Update now" (`machines.updateCli`)
   // was refused (`CLI_UPDATE_REFUSALS`).
   "vocabulary.refusal.cliUpdate.installs_off":

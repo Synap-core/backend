@@ -46,6 +46,7 @@ import {
   focusSessions,
   proposals,
   links,
+  liveLinkWhere,
   artifacts,
   and,
   eq,
@@ -54,6 +55,7 @@ import {
   lte,
   drizzleSql,
   ProposalStatus,
+  needsYouClassSince,
   sessionAgentEventClocks,
   sessionLastAgentActivitySql,
   sessionLastAgentWorkSql,
@@ -349,6 +351,7 @@ async function readEdges(
         eq(links.fromType, "session"),
         eq(links.toType, "session"),
         inArray(links.linkType, ["blocked_by", "spawned_from"]),
+        liveLinkWhere(),
         inArray(anchor, ids),
         eq(focusSessions.userId, userId)
       )
@@ -448,8 +451,15 @@ async function readPageNeedsYou<R extends PathSourceRow>(
   const ids = rows.map((r) => r.id);
   // The page's agent events and room posts, read in ONE grouped pass and
   // joined in: read per row they decompressed the events hypertable, and
-  // walked a room many sessions share, once per session each.
-  const clocks = sessionAgentEventClocks("focus_sessions", ids);
+  // walked a room many sessions share, once per session each. The facts feed
+  // only the rule's class (`projectOwedSlots`, counted), so they are read from
+  // the Stopped cutoff on (`needsYouClassSince`): a constant time bound on the
+  // hypertable that moves no class.
+  const clocks = sessionAgentEventClocks(
+    "focus_sessions",
+    ids,
+    needsYouClassSince(now)
+  );
   const [facts, pending, blocking] = await Promise.all([
     database
       .select({

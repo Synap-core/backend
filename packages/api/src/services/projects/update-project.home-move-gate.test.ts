@@ -17,7 +17,18 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return { ...actual, getDb: async () => ({}) };
 });
-vi.mock("@synap/events", () => ({ emitSideEffects: async () => undefined }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: async () => undefined,
+  // Durable events: a door owes its fact in its write; not under test here.
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(),
+    type: "x",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 1,
+}));
 vi.mock("./load-visible-project.js", () => ({
   loadVisibleProject: async () => ({ id: PROJECT, workspaceId: SOURCE }),
 }));

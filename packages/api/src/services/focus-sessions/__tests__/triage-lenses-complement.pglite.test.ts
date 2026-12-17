@@ -65,10 +65,15 @@ const METADATAS: Array<Record<string, unknown> | null> = [
   { kind: AGENT_PROPOSAL_PACKAGE_KIND },
   ACCEPTED,
   { kind: AGENT_PROPOSAL_PACKAGE_KIND, ...ACCEPTED },
+  { intake: { door: "import" } },
+  { intake: { door: "capture" } },
+  { intake: { door: "import" }, ...ACCEPTED },
 ];
 
 /** The open, unaccepted agent receipt the ticket lost. */
 let receiptId = "";
+/** An open, unaccepted import run an agent key minted (S3 run 6121331d). */
+let importRunId = "";
 
 beforeAll(async () => {
   await h.client!.exec(ddlFor(focusSessions as unknown as PgTable));
@@ -94,6 +99,14 @@ beforeAll(async () => {
             JSON.stringify({ kind: AGENT_PROPOSAL_PACKAGE_KIND })
         ) {
           receiptId = rows[0]!.id;
+        }
+        if (
+          origin === "agent" &&
+          status === "active" &&
+          JSON.stringify(metadata) ===
+            JSON.stringify({ intake: { door: "import" } })
+        ) {
+          importRunId = rows[0]!.id;
         }
       }
     }
@@ -131,5 +144,13 @@ describe("triage lenses", () => {
     expect(receiptId).not.toBe("");
     expect((await idsWhere(triagePendingWhere())).has(receiptId)).toBe(false);
     expect((await idsWhere(notTriagePendingWhere())).has(receiptId)).toBe(true);
+  });
+
+  it("an open, unaccepted agent import run is in the default lens (its proposal reaches review)", async () => {
+    expect(importRunId).not.toBe("");
+    expect((await idsWhere(triagePendingWhere())).has(importRunId)).toBe(false);
+    expect((await idsWhere(notTriagePendingWhere())).has(importRunId)).toBe(
+      true
+    );
   });
 });

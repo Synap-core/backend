@@ -49,6 +49,7 @@ import {
   type WorkReleasePart,
 } from "@synap-core/types/work-release";
 import { holderOfGrant, parsePlace } from "@synap-core/types/grants";
+import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { UNCLASSIFIED_WRITE_ROUTES } from "./grant-door-write-baseline.js";
 
 /** How a fenced read door is bounded by a grant. */
@@ -251,6 +252,16 @@ export const PROPOSAL_GET = READS("proposal", "entity");
  * `synap skill get` while it could load the same skill over MCP).
  */
 export const LOAD_SKILL = READS();
+
+/**
+ * Read one guarded write's operation: MCP `synap_get_operation` and Hub
+ * `GET /operations/:id` (`services/write-receipts/write-requests.ts`). It
+ * returns only the answer of a write the SAME caller made (the read is
+ * floored on the write's principal), which that write's own gate already
+ * admitted; no row of anyone else's. Any key that holds a live permission
+ * may read its own operations, as LOAD_SKILL.
+ */
+export const OPERATION_GET = READS();
 
 /**
  * THE AI TURN'S SKILLS READ (`GET /agent-skills/executable` and
@@ -1448,6 +1459,8 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   [/^\/timeline\/?$/, NARROWED("session", TIMELINE_SUBJECTS)],
   // One proposal: the same door as MCP `synap_get_proposal` (PROPOSAL_GET).
   [route("/proposals/:id"), PROPOSAL_GET],
+  // One guarded write's operation: the same door as MCP `synap_get_operation`.
+  [route("/operations/:id"), OPERATION_GET],
   // The capability catalog of one space (`synap connect <tool>`, `synap
   // capability`; finding 3122ba42): `buildCapabilityCatalog` reads the
   // capability containers (subject `tool`, as `/installed`), their
@@ -2284,8 +2297,20 @@ export function restDoorRefusal(
   const missing = readDoorMissing(door, grant);
   if (!missing || missing.length === 0)
     return { error: GRANT_DOOR_UNSUPPORTED };
+  const needs = missing.map((p) => `'${p}'`).join(" and ");
+  // A door that asks for an action other than `read` (a run, a create, an
+  // install…) says THAT action: "does not let it read this … Nothing was read"
+  // sent an agent refused a tool run looking for a read permission it held.
+  const action = door?.bound === "narrowed" ? door.action : "read";
+  if (action !== "read") {
+    const verb = resolveActionLabel(action, "imperative").toLowerCase();
+    return {
+      error: `This key's grant does not let it ${verb} this: it needs ${needs}. Nothing was attempted: this is a refusal, not a failed attempt. The person can widen this access in pod admin.`,
+      missing,
+    };
+  }
   return {
-    error: `This key's grant does not let it read this: it needs ${missing.map((p) => `'${p}'`).join(" and ")}. Nothing was read: this is a refusal, not an empty answer. The person can widen this access in pod admin.`,
+    error: `This key's grant does not let it read this: it needs ${needs}. Nothing was read: this is a refusal, not an empty answer. The person can widen this access in pod admin.`,
     missing,
   };
 }

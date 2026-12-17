@@ -320,3 +320,37 @@ describe("applyGraphDispositions — an import's projects and views", () => {
     expect(applyGraphDispositions(vault, {})).toEqual(vault);
   });
 });
+
+describe("applyGraphDispositions — an update of an existing record", () => {
+  // Finding 58fee15d: a note linked by name to an older record with other
+  // text files the file's text as an update of that record, unticked.
+  const ops: CompositeProposalOperation[] = [
+    {
+      op: "create_entity",
+      ref: "src0",
+      profileSlug: "note",
+      title: "Hashguard",
+      existingEntityId: "11111111-1111-4111-8111-111111111111",
+    },
+    {
+      op: "update_entity",
+      ref: "src0~text",
+      entityId: "11111111-1111-4111-8111-111111111111",
+      patch: { body: { content: "the file's text", baseRevision: 3 } },
+    },
+  ];
+
+  it("unticked (filed off, or left out) ⇒ the record is not written", () => {
+    expect(
+      applyGraphDispositions(ops, {
+        "src0~text": { status: "reject", reasonCode: "not_confirmed" },
+      })
+    ).toEqual([ops[0]]);
+  });
+
+  it("ticked (the disposition taken away) ⇒ the update applies", () => {
+    expect(
+      applyGraphDispositions(ops, { other: { status: "reject" } })
+    ).toEqual(ops);
+  });
+});

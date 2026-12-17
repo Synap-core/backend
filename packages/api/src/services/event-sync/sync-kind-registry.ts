@@ -27,6 +27,15 @@ import {
   type FailureErrorClass,
 } from "@synap-core/types/failures";
 import type { SyncGraph, SyncGraphEntity } from "./sync-graph.js";
+import type { db } from "@synap/database";
+import type { SyncSkipCounts } from "./sync-skips.js";
+
+/**
+ * The transaction ONE sync write runs in (an upserted record, its refresh, or
+ * an edge): the runner owes the write's fact in it (`oweEvent`), so the write
+ * and its event commit together or not at all.
+ */
+export type SyncWriteTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export type SyncPhase =
   | "fetching"
@@ -48,8 +57,20 @@ export type SyncCounts = {
   created: number;
   merged: number;
   skipped: number;
+  /**
+   * `skipped` per reason: the mapping's rule or the cause (`SKIP_REASONS`, or
+   * `skip_when:<condition>` for an author's rule). Absent on state written
+   * before it existed.
+   */
+  skippedBy?: SyncSkipCounts;
   /** Absent on state written before it existed. */
   byProfile?: SyncProfileCounts;
+  /**
+   * Of `skipped`, the records each intake rule skipped, by rule key (the
+   * person's rules, applied before anything is written). Absent when no rule
+   * skipped anything.
+   */
+  skippedByRule?: Record<string, number>;
 };
 
 /** Template default ⊕ stored override for one kind. */
@@ -72,6 +93,12 @@ export interface SyncKindContext {
   workspaceId: string | null;
   /** The `secrets` connection row id. */
   connectionId: string;
+  /**
+   * The run this connection × kind belongs to: minted when a read starts,
+   * kept while a read the item limit stopped resumes (as its counts are).
+   * Every fact a sync write owes carries it.
+   */
+  runId?: string;
   kindConfig: ResolvedKindSyncConfig;
   toolId: string;
   toolMetadata: Record<string, unknown>;
@@ -115,13 +142,22 @@ export interface SyncKindHandler {
     req: SyncFetchRequest
   ): Promise<SyncFetchPage>;
   /**
-   * Pure: page items → graph. `skipped` = items that mapped to nothing. `ctx`
-   * is the run's context (a declared mapping is read from its tool row).
+   * Pure: page items → graph. `skipped` = items that mapped to nothing or that
+   * an intake rule skipped; `skippedBy` says why, per reason (a skip it does
+   * not name is counted as `nothing_to_write`); `skippedByRule` = the intake
+   * rules' skips, by rule key. `ctx` is the run's context (a declared mapping
+   * and the connection's intake rules are
+   * read from its tool row).
    */
   mapItems(
     items: unknown[],
     ctx?: SyncKindContext
-  ): { graph: SyncGraph; skipped: number };
+  ): {
+    graph: SyncGraph;
+    skipped: number;
+    skippedBy?: SyncSkipCounts;
+    skippedByRule?: Record<string, number>;
+  };
   /**
    * Kind-specific cross-source dedup, consulted when no external link exists
    * yet. Return an existing entity id, or null when this entity is not the
@@ -133,12 +169,17 @@ export interface SyncKindHandler {
   ): Promise<string | null>;
   /**
    * Refresh volatile properties on an already-existing entity (an event's
-   * times). Return true when something was written.
+   * times). Return true when something was written. Write the entity through
+   * `tx`: the runner owes the refresh's fact in that transaction. A write
+   * through another door (a status move, which owes its own fact) runs on
+   * its own connection BEFORE anything is written through `tx`, or it would
+   * wait on the row `tx` holds.
    */
   refreshExisting?(
     entityId: string,
     entity: SyncGraphEntity,
-    ctx: SyncKindContext
+    ctx: SyncKindContext,
+    tx: SyncWriteTx
   ): Promise<boolean>;
   /**
    * Whether the provider's connections live with the connection broker (Nango):

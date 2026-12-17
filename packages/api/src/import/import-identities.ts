@@ -46,7 +46,12 @@
  * looked up by the caller.
  */
 
-import type { CompositeProposalOperation } from "@synap-core/types/proposals";
+import {
+  PROPOSAL_ITEM_FILED_OFF,
+  type CompositeProposalOperation,
+  type CompositeUpdateEntityOp,
+  type ProposalItemDisposition,
+} from "@synap-core/types/proposals";
 import {
   extractIdentitySignals,
   isEmptyPropertyValue,
@@ -54,7 +59,13 @@ import {
 } from "@synap/database";
 import { normalizeLinkTargetName } from "./import-items.js";
 import { isUuid } from "@synap-core/types/property-render";
-import { IMPORT_PROVENANCE_PROPERTIES } from "./import-stable-identity.js";
+import {
+  BODY_PENDING,
+  IMPORT_PROVENANCE_PROPERTIES,
+  type ImportedEntityNow,
+  type ReimportChangedRow,
+} from "./import-stable-identity.js";
+import { podHoldsFileText } from "./quality-report.js";
 
 /** A same-kind, same-name entity already in the pod. */
 export interface PodIdentityCandidate {
@@ -417,6 +428,12 @@ export interface ImportIdentitiesSummary {
   foldedInFile: number;
   /** Created as distinct subjects despite a same-name entity. */
   separate: number;
+  /**
+   * Records linked by name whose text differs from their file's: the file's
+   * text proposed as an update (`planNameMatchedTextUpdates`), with the
+   * record's text and the file's, as the re-import lists a changed file.
+   */
+  textUpdates?: NameMatchTextRow[];
   rows: {
     matchedByName: ImportIdentityDecision[];
     separate: ImportIdentityDecision[];
@@ -443,4 +460,176 @@ export function summarizeIdentities(
       linkedBySignal: pod(plan.linkedBySignal).slice(0, IDENTITY_LIST_CAP),
     },
   };
+}
+
+/**
+ * Why a name-matched record's text update starts unticked: the record holds
+ * other text the person may have written there (finding 58fee15d).
+ */
+export const NAME_MATCH_TEXT_UNTICKED =
+  "matched by name to an older record whose text differs: the file's text is proposed as an update, unticked; tick it to replace the record's text";
+
+/** One row linked to a pod record by NAME, with the file's text. */
+export interface NameMatchedFile {
+  /** The row's op ref (its file's note). */
+  ref: string;
+  path: string;
+  title: string;
+  /** The file's body, as the import read it. */
+  body: string;
+  /** `importContentHash` of the file's whole text, when known. */
+  contentHash?: string;
+}
+
+/** A name-matched record whose text the import proposes to replace. */
+export interface NameMatchTextRow extends ReimportChangedRow {
+  /** The update's op ref (`<row ref>~text`): its tick in review. */
+  updateRef: string;
+  /** False when the record holds text of its own: the reviewer opts in. */
+  tickedByDefault: boolean;
+}
+
+export interface NameMatchTextPlan {
+  /** One `update_entity` per record whose text differs from its file's. */
+  operations: CompositeUpdateEntityOp[];
+  /** `not_confirmed` per update that starts unticked. */
+  dispositions: Record<string, ProposalItemDisposition>;
+  /** Row refs whose record already holds the file's text. */
+  same: Set<string>;
+  /** Row refs whose file's text is proposed as an update. */
+  proposed: Set<string>;
+  rows: NameMatchTextRow[];
+}
+
+const FILED_OFF: ProposalItemDisposition = {
+  status: "reject",
+  reasonCode: PROPOSAL_ITEM_FILED_OFF,
+};
+
+/** Characters of a text shown in a row (as the re-import's rows). */
+const TEXT_EXCERPT = 200;
+const textExcerpt = (s: string): string | null =>
+  s.trim() ? s.slice(0, TEXT_EXCERPT) : null;
+
+/**
+ * A row linked by NAME to a pod record (rule 2) used to keep the record's
+ * text and drop the file's, flagged as a lost body that refused the whole
+ * import (finding 58fee15d, S3 round 14: three notes). Now the file's text is
+ * proposed as an UPDATE of that record, through the re-import's own write
+ * (`patch.body`: a new version of the record's body document, compare-and-set
+ * on the revision read now; a record whose body is inline gets its `content`
+ * property): never silently.
+ *  - the record already holds the file's text (`podHoldsFileText`): nothing;
+ *  - it holds no text: the update starts ticked (nothing is replaced);
+ *  - it holds other text: the update starts UNTICKED (`not_confirmed`), the
+ *    reviewer opts in, seeing the record's text and the file's;
+ *  - its body document could not be read: nothing is proposed, the row is
+ *    listed (`body_pending`) and stays a lost body.
+ * `current` holds what the caller read of the records (`readChangedEntities`).
+ * Pure.
+ */
+export function planNameMatchedTextUpdates(args: {
+  files: ReadonlyArray<NameMatchedFile>;
+  linkedTo: ReadonlyMap<string, PodIdentityCandidate>;
+  current: ReadonlyMap<string, ImportedEntityNow>;
+}): NameMatchTextPlan {
+  const plan: NameMatchTextPlan = {
+    operations: [],
+    dispositions: {},
+    same: new Set(),
+    proposed: new Set(),
+    rows: [],
+  };
+  for (const file of args.files) {
+    const pod = args.linkedTo.get(file.ref);
+    if (!pod || !file.body.trim()) continue;
+    const fileText = {
+      ...(file.contentHash ? { contentHash: file.contentHash } : {}),
+      body: file.body,
+      title: file.title,
+    };
+    if (podHoldsFileText(fileText, pod) === "same") {
+      plan.same.add(file.ref);
+      continue;
+    }
+    const now = args.current.get(pod.id);
+    if (!now) continue; // not read: stays a lost body
+    const row = {
+      path: file.path,
+      entityId: pod.id,
+      title: now.title ?? pod.title,
+      updateRef: `${file.ref}~text`,
+    };
+    if (now.bodyUnread) {
+      plan.rows.push({
+        ...row,
+        applied: false,
+        tickedByDefault: false,
+        fields: [
+          {
+            field: "body",
+            before: null,
+            after: textExcerpt(file.body),
+            status: "body_pending",
+          },
+        ],
+        reason: BODY_PENDING,
+      });
+      continue;
+    }
+    const inline = now.properties.content;
+    const podText = now.body
+      ? now.body.content
+      : typeof inline === "string"
+        ? inline
+        : "";
+    if (
+      podHoldsFileText(fileText, {
+        title: now.title,
+        properties: now.properties,
+        body: now.body ? now.body.content : null,
+      }) === "same"
+    ) {
+      plan.same.add(file.ref);
+      continue;
+    }
+    const ticked = !podText.trim();
+    plan.operations.push({
+      op: "update_entity",
+      ref: row.updateRef,
+      entityId: pod.id,
+      patch: now.body
+        ? {
+            body: { content: file.body, baseRevision: now.body.revision },
+          }
+        : { properties: { content: file.body } },
+    });
+    if (!ticked) plan.dispositions[row.updateRef] = FILED_OFF;
+    plan.proposed.add(file.ref);
+    plan.rows.push({
+      ...row,
+      applied: true,
+      tickedByDefault: ticked,
+      fields: [
+        {
+          field: "body",
+          before: textExcerpt(podText),
+          after: textExcerpt(file.body),
+          status: "update",
+        },
+      ],
+      ...(ticked ? {} : { reason: NAME_MATCH_TEXT_UNTICKED }),
+    });
+  }
+  return plan;
+}
+
+/** The summary with its name-matched text updates listed (capped). */
+export function withTextUpdates(
+  summary: ImportIdentitiesSummary,
+  rows: ReadonlyArray<NameMatchTextRow>
+): ImportIdentitiesSummary {
+  return rows.length > 0
+    ? { ...summary, textUpdates: rows.slice(0, IDENTITY_LIST_CAP) }
+    : summary;
 }

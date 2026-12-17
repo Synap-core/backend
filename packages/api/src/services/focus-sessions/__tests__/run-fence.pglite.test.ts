@@ -221,6 +221,7 @@ beforeAll(async () => {
     "0389_session_runners_model.sql",
     "0497_session_runners_run_end.sql",
     "0510_session_runners_fence.sql",
+    "0538_session_runners_fence_actor.sql",
   ])
     await client.exec(migration(f));
   // The derived DDL carries no index: the roster enrolment's
@@ -520,7 +521,7 @@ describe("a replaced run stays replaced", () => {
     await claim(s, p);
     expect(
       await asRun({ proc: proc("poll") }, () => fencedProcessesAmong([old, p]))
-    ).toEqual([old]);
+    ).toEqual([{ process: old, cause: "run" }]);
     expect(
       await asRun({ proc: proc("poll"), key: KEY_2 }, () =>
         fencedProcessesAmong([old, p])
@@ -635,6 +636,106 @@ describe("who else fences", () => {
       kind: "handoff",
       by: "handoff",
       epoch: null,
+    });
+  });
+
+  it("a CHILD ACT fences with its cause and who did it (0538): the poll says why, the write is refused in its words", async () => {
+    const s = await session([AGENT]);
+    const mine = proc("laptop");
+    await row({ session: s, proc: mine, epoch: 1, seenSecondsAgo: 5 });
+    expect(
+      await detachSessionAgent({
+        sessionId: s,
+        agentId: AGENT,
+        userId: OWNER,
+        fence: { cause: "stop", actor: { userId: OWNER } },
+      })
+    ).toMatchObject({ status: "detached", removed: true, fenced: 1 });
+    const [who] = await q<{
+      fenced_by: string;
+      fenced_by_user_id: string | null;
+      fenced_by_agent_id: string | null;
+    }>(
+      `select fenced_by, fenced_by_user_id, fenced_by_agent_id from session_runners where session_id = $1 and process_key = $2`,
+      [s, mine]
+    );
+    expect(who).toEqual({
+      fenced_by: "stop",
+      fenced_by_user_id: OWNER,
+      fenced_by_agent_id: null,
+    });
+    expect(
+      await asRun({ proc: proc("poll") }, () => fencedProcessesAmong([mine]))
+    ).toEqual([{ process: mine, cause: "stop" }]);
+    const refused = await asRun({ proc: mine, session: s }, () =>
+      assertRunNotFenced().then(
+        () => null,
+        (e: unknown) => e
+      )
+    );
+    expect(refused).toBeInstanceOf(RunSupersededError);
+    expect((refused as Error).message).toMatch(
+      /replaced \(the person stopped this run at .*\)\. Stop now/
+    );
+  });
+
+  it("a fence that recorded no cause is named without one: never guessed as `closed`", async () => {
+    const s = await session([AGENT]);
+    const mine = proc("laptop");
+    await row({ session: s, proc: mine, epoch: 1, seenSecondsAgo: 5 });
+    await q(
+      `update session_runners set fenced_at = now(), fenced_by = null where session_id = $1 and process_key = $2`,
+      [s, mine]
+    );
+    expect(
+      await asRun({ proc: proc("poll") }, () => fencedProcessesAmong([mine]))
+    ).toEqual([{ process: mine }]);
+  });
+
+  it("a later row of a run a child act fenced carries WHO fenced it too, not only why (0538)", async () => {
+    const s = await session([AGENT]);
+    const mine = proc("laptop");
+    await row({ session: s, proc: mine, epoch: 1, seenSecondsAgo: 5 });
+    await detachSessionAgent({
+      sessionId: s,
+      agentId: AGENT,
+      userId: OWNER,
+      fence: { cause: "stop", actor: { userId: OWNER, agentUserId: AGENT_2 } },
+    });
+    // The stopped run calls again, naming a conversation it had not named.
+    await asRun({ proc: mine, session: s, conv: randomUUID() }, () =>
+      reportRunnerState({ personId: OWNER, agentUserId: AGENT })
+    );
+    const rows = await q<{
+      fenced_by: string | null;
+      fenced_by_user_id: string | null;
+      fenced_by_agent_id: string | null;
+    }>(
+      `select fenced_by, fenced_by_user_id, fenced_by_agent_id from session_runners where session_id = $1 and process_key = $2`,
+      [s, mine]
+    );
+    expect(rows.length).toBe(2);
+    for (const r of rows) {
+      expect(r).toEqual({
+        fenced_by: "stop",
+        fenced_by_user_id: OWNER,
+        fenced_by_agent_id: AGENT_2,
+      });
+    }
+  });
+
+  it("a wholesale roster replace that also brings an agent fences the dropped one as a reassign, with who", async () => {
+    const s = await session([AGENT]);
+    const mine = proc("laptop");
+    await row({ session: s, proc: mine, epoch: 1, seenSecondsAgo: 5 });
+    await writeSessionPatch(db(), {
+      sessionId: s,
+      set: { agentIds: [AGENT_2] },
+      actor: workUnitActorOf(OWNER, null),
+    });
+    expect(await fenceOf(s, mine)).toEqual({
+      fenced_by: "reassign",
+      run_epoch: 1,
     });
   });
 

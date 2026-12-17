@@ -54,13 +54,14 @@ import {
   projectMembers,
   listableEntityWhere,
   isUniqueViolation,
+  holdEchoes,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
 import { ViewEvents } from "../lib/event-helpers.js";
 import { auditLog } from "../utils/audit-log.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { deleteDocumentAndBlobs } from "../utils/delete-document-and-blobs.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { verifyPermission, getWorkspaceMembership } from "@synap/database";
 import {
   checkPermissionOrPropose,
@@ -813,31 +814,51 @@ export const viewsRouter = router({
 
       const dbInstance = await getDb();
       const eventRepo = eventRepository;
-      const viewRepo = new ViewRepository(dbInstance, eventRepo);
 
-      const createdView = await viewRepo.create(
-        {
-          id: viewId,
-          type: input.type,
-          name: input.name,
-          description: input.description,
-          documentId: docId,
-          yjsRoomId,
-          workspaceId: effectiveWorkspaceId,
-          projectId: pinnedProjectId,
+      // The row and its fact commit together (durable events W-d2).
+      const echoes = holdEchoes(eventRepo);
+      const { createdView, owed } = await dbInstance.transaction(async (tx) => {
+        const viewRepo = new ViewRepository(tx, echoes.repo);
+        const row = await viewRepo.create(
+          {
+            id: viewId,
+            type: input.type,
+            name: input.name,
+            description: input.description,
+            documentId: docId,
+            yjsRoomId,
+            workspaceId: effectiveWorkspaceId,
+            projectId: pinnedProjectId,
+            userId: ctx.userId,
+            scopeProfileIds: input.scopeProfileIds,
+            scopeMode: input.scopeMode || "explicit",
+            query: (input.query || {}) as Record<string, unknown>,
+            config: (input.config || {}) as Record<string, unknown>,
+            embeddedViewIds: input.embeddedViewIds || [],
+            metadata: baseMetadata,
+          },
+          ctx.userId
+        );
+        const owedFact = await oweEvent(tx, {
+          subjectType: "view",
+          action: "create",
+          subjectId: viewId,
           userId: ctx.userId,
-          scopeProfileIds: input.scopeProfileIds,
-          scopeMode: input.scopeMode || "explicit",
-          query: (input.query || {}) as Record<string, unknown>,
-          config: (input.config || {}) as Record<string, unknown>,
-          embeddedViewIds: input.embeddedViewIds || [],
-          metadata: baseMetadata,
-        },
-        ctx.userId
-      );
+          workspaceId: effectiveWorkspaceId ?? null,
+          data: {
+            id: viewId,
+            type: input.type,
+            name: input.name,
+          },
+          delivery: "full",
+        });
+        return { createdView: row, owed: owedFact };
+      });
+      await echoes.flush();
 
-      // Emit .completed event
-      auditLog({
+      // Emit .completed event: the audit row IS the fact's one events row
+      // (same type, the owed id).
+      await auditLog({
         subjectType: "view",
         action: "create",
         phase: "completed",
@@ -851,21 +872,12 @@ export const viewsRouter = router({
           name: input.name,
           ...(docId ? { documentId: docId } : {}),
         },
+        id: owed.id,
+        timestamp: owed.at,
       });
 
-      // Side-effects (search indexing, webhooks — fire-and-forget)
-      emitSideEffects({
-        subjectType: "view",
-        action: "create",
-        subjectId: viewId,
-        userId: ctx.userId,
-        workspaceId: effectiveWorkspaceId,
-        data: {
-          id: viewId,
-          type: input.type,
-          name: input.name,
-        },
-      });
+      // Side-effects (search indexing, webhooks): the owed fact's delivery.
+      await dispatchOwed(owed);
 
       // OUTPUT LEDGER — the same writer the Hub twin and `entities.create` use.
       // `ctx.sessionId` is the VERIFIED header handle (`resolveHubSessionHeader`
@@ -1910,50 +1922,68 @@ export const viewsRouter = router({
         );
       }
 
-      // Direct DB update via ViewRepository
+      // Direct DB update via ViewRepository: the write and its fact commit
+      // together (durable events W-d2).
       const dbInstance = await getDb();
       const eventRepo = eventRepository;
-      const viewRepo = new ViewRepository(dbInstance, eventRepo);
 
-      const updatedView = await viewRepo.update(
-        input.id,
-        {
-          name: input.name,
-          type: input.type,
-          description: input.description,
-          scopeProfileIds: input.scopeProfileIds,
-          scopeMode: input.scopeMode,
-          // The update door does not take `entityIds`: a fixed-set view keeps
-          // its members across a filter/sort edit instead of silently
-          // widening to the whole kind.
-          query: input.query
-            ? ({
-                ...(Array.isArray(
-                  (view.query as { entityIds?: unknown } | null)?.entityIds
-                )
-                  ? {
-                      entityIds: (view.query as { entityIds: unknown[] })
-                        .entityIds,
-                    }
-                  : {}),
-                ...input.query,
-              } as Record<string, unknown>)
-            : undefined,
-          config: input.config as Record<string, unknown> | undefined,
-          embeddedViewIds: input.embeddedViewIds,
-          schemaSnapshot: input.schemaSnapshot as
-            Record<string, unknown> | undefined,
-          snapshotUpdatedAt: input.snapshotUpdatedAt,
-          // Merge the metadata patch onto existing metadata (never replace).
-          metadata: input.metadata
-            ? { ...metadata, ...input.metadata }
-            : undefined,
-        },
-        ctx.userId
-      );
+      const echoes = holdEchoes(eventRepo);
+      const { updatedView, owed } = await dbInstance.transaction(async (tx) => {
+        const viewRepo = new ViewRepository(tx, echoes.repo);
+        const row = await viewRepo.update(
+          input.id,
+          {
+            name: input.name,
+            type: input.type,
+            description: input.description,
+            scopeProfileIds: input.scopeProfileIds,
+            scopeMode: input.scopeMode,
+            // The update door does not take `entityIds`: a fixed-set view keeps
+            // its members across a filter/sort edit instead of silently
+            // widening to the whole kind.
+            query: input.query
+              ? ({
+                  ...(Array.isArray(
+                    (view.query as { entityIds?: unknown } | null)?.entityIds
+                  )
+                    ? {
+                        entityIds: (view.query as { entityIds: unknown[] })
+                          .entityIds,
+                      }
+                    : {}),
+                  ...input.query,
+                } as Record<string, unknown>)
+              : undefined,
+            config: input.config as Record<string, unknown> | undefined,
+            embeddedViewIds: input.embeddedViewIds,
+            schemaSnapshot: input.schemaSnapshot as
+              Record<string, unknown> | undefined,
+            snapshotUpdatedAt: input.snapshotUpdatedAt,
+            // Merge the metadata patch onto existing metadata (never replace).
+            metadata: input.metadata
+              ? { ...metadata, ...input.metadata }
+              : undefined,
+          },
+          ctx.userId
+        );
+        const owedFact = await oweEvent(tx, {
+          subjectType: "view",
+          action: "update",
+          subjectId: input.id,
+          userId: ctx.userId,
+          workspaceId: view.workspaceId ?? null,
+          data: {
+            id: input.id,
+            name: input.name || view.name,
+          },
+          delivery: "full",
+        });
+        return { updatedView: row, owed: owedFact };
+      });
+      await echoes.flush();
 
-      // Audit log (fire-and-forget)
-      auditLog({
+      // Audit log: the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "view",
         action: "update",
         phase: "completed",
@@ -1965,20 +1995,12 @@ export const viewsRouter = router({
           name: input.name,
           type: input.type,
         },
+        id: owed.id,
+        timestamp: owed.at,
       });
 
-      // Side-effects (search indexing, webhooks — fire-and-forget)
-      emitSideEffects({
-        subjectType: "view",
-        action: "update",
-        subjectId: input.id,
-        userId: ctx.userId,
-        workspaceId: view.workspaceId,
-        data: {
-          id: input.id,
-          name: input.name || view.name,
-        },
-      });
+      // Side-effects (search indexing, webhooks): the owed fact's delivery.
+      await dispatchOwed(owed);
 
       return {
         status: "updated",
@@ -2152,20 +2174,34 @@ export const viewsRouter = router({
       // its emitCompleted() append would silently never reach the
       // realtime/materialization/sync hooks.
       const eventRepo = eventRepository;
-      const viewRepo = new ViewRepository(dbInstance, eventRepo);
 
-      await viewRepo.delete(input.id, ctx.userId);
+      // The delete and its fact commit together (durable events W-d2).
+      const echoes = holdEchoes(eventRepo);
+      const owed = await dbInstance.transaction(async (tx) => {
+        await new ViewRepository(tx, echoes.repo).delete(input.id, ctx.userId);
+        return oweEvent(tx, {
+          subjectType: "view",
+          action: "delete",
+          subjectId: input.id,
+          userId: ctx.userId,
+          workspaceId: view.workspaceId ?? null,
+          data: { id: input.id },
+          delivery: "full",
+        });
+      });
+      await echoes.flush();
 
       // Also delete the associated document — through the ONE door, which removes
       // the row AND its storage objects. A bare `db.delete(documents)` here used to
       // orphan the board's entire tldraw snapshot in MinIO, plus every version blob
       // (the `document_versions` CASCADE drops the rows holding those keys first).
+      // After the commit: a blob delete cannot roll back.
       if (view.documentId) {
         await deleteDocumentAndBlobs(view.documentId);
       }
 
-      // Audit log (fire-and-forget)
-      auditLog({
+      // Audit log: the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "view",
         action: "delete",
         phase: "completed",
@@ -2173,17 +2209,12 @@ export const viewsRouter = router({
         userId: ctx.userId,
         workspaceId: view.workspaceId,
         data: { id: input.id },
+        id: owed.id,
+        timestamp: owed.at,
       });
 
-      // Side-effects (search de-index, webhooks — fire-and-forget)
-      emitSideEffects({
-        subjectType: "view",
-        action: "delete",
-        subjectId: input.id,
-        userId: ctx.userId,
-        workspaceId: view.workspaceId,
-        data: { id: input.id },
-      });
+      // Side-effects (search de-index, webhooks): the owed fact's delivery.
+      await dispatchOwed(owed);
 
       return { success: true, status: "deleted" };
     }),

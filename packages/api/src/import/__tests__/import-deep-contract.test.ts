@@ -192,11 +192,12 @@ describe("a record drawn out of a note meets the contract", () => {
       "website>bookmark": 1,
       "item>bookmark": 1,
     });
-    // One record, two notes reference it.
+    // One record, derived from both notes it was drawn out of.
     const refs = res.operations.filter(
       (o) =>
         o.op === "create_relation" &&
-        (o as { targetRef: string }).targetRef === links[0]!.ref
+        (o as { type: string }).type === "derived_from" &&
+        (o as { sourceRef: string }).sourceRef === links[0]!.ref
     );
     expect(refs).toHaveLength(2);
   });

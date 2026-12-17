@@ -334,14 +334,17 @@ function markdownStem(sourceFile: string | undefined): string | null {
  * @param items The import's items, in the order their refs were assigned.
  * @param map   `buildCorpusMap` over the same items.
  * @param refOf Op ref of item `i`, or undefined when it has no create op.
- * @param opts.canBeFolderNote Whether the op `ref` may parent its folder (the
- *   default path refuses a note linked to an older pod entity by name alone).
+ * @param opts.canBeFolderNote Whether the op `ref` may parent its folder.
+ *   `ownName` is true when the note is named like its folder (`<folder>.md`),
+ *   false for an `index` / `readme` note (see `folderNoteGate`).
  */
 export function planFolderHandling(
   items: FolderNoteItem[],
   map: CorpusMap,
   refOf: (index: number) => string | undefined,
-  opts?: { canBeFolderNote?: (ref: string) => boolean }
+  opts?: {
+    canBeFolderNote?: (ref: string, how: { ownName: boolean }) => boolean;
+  }
 ): {
   corpusMap: CorpusMapSummary;
   operations: CompositeProposalOperation[];
@@ -355,9 +358,11 @@ export function planFolderHandling(
     itemsByFolder.set(folder, list);
   });
 
-  const canParent = (i: number): boolean => {
+  const canParent = (i: number, ownName: boolean): boolean => {
     const ref = refOf(i);
-    return ref !== undefined && (opts?.canBeFolderNote?.(ref) ?? true);
+    return (
+      ref !== undefined && (opts?.canBeFolderNote?.(ref, { ownName }) ?? true)
+    );
   };
   const operations: CompositeProposalOperation[] = [];
   const edges = new Set<string>();
@@ -366,11 +371,14 @@ export function planFolderHandling(
   let folderNotes = 0;
   for (const folder of map.folders) {
     const members = itemsByFolder.get(folder.path) ?? [];
-    const preferred = [folder.name.trim().toLowerCase(), ...FOLDER_NOTE_STEMS];
+    const ownStem = folder.name.trim().toLowerCase();
+    const preferred = [ownStem, ...FOLDER_NOTE_STEMS];
     let noteIndex: number | undefined;
     for (const stem of preferred) {
       noteIndex = members.find(
-        (i) => markdownStem(items[i]!.sourceFile) === stem && canParent(i)
+        (i) =>
+          markdownStem(items[i]!.sourceFile) === stem &&
+          canParent(i, stem === ownStem)
       );
       if (noteIndex !== undefined) break;
     }
@@ -417,4 +425,26 @@ export function planFolderHandling(
     },
     operations,
   };
+}
+
+/**
+ * Which note may be its folder's note when the identity step LINKED it to a
+ * pod record by name (`planRunIdentities`), shared by every import path:
+ *  - a note named like its folder (`Hashguard/Hashguard.md`) matched to a pod
+ *    record of that name IS that folder's subject: it stays the folder note,
+ *    and the folder keeps its confirmation (finding 8f4a7a2c: such a folder
+ *    lost its project, or was folded into the folder around it);
+ *  - a note linked to the pod record of the SAME file (its `sourcePath`, a
+ *    vault moved or copied elsewhere) is that file: it stays the folder note;
+ *  - an `index` / `readme` note linked by name alone to an older record does
+ *    not: an "Index" elsewhere in the pod is unrelated, and the folder's notes
+ *    would hang under it. That folder stays `tag`.
+ * A note the identity step created, or linked by a strong signal, always may.
+ */
+export function folderNoteGate(ids: {
+  linkedByName: ReadonlySet<string>;
+  linkedSameFile: ReadonlySet<string>;
+}): (ref: string, how: { ownName: boolean }) => boolean {
+  return (ref, { ownName }) =>
+    ownName || !ids.linkedByName.has(ref) || ids.linkedSameFile.has(ref);
 }

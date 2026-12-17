@@ -25,7 +25,9 @@ import {
   desc,
   drizzleSql,
 } from "@synap/database";
+import type { SQL } from "drizzle-orm";
 import { resolveTool } from "../tools/resolve-tool.js";
+import type { IntakeRules } from "./sync-mapping.js";
 import type {
   SyncCounts,
   SyncFailure,
@@ -60,6 +62,11 @@ export interface KindSyncState {
    * never reads or clears it.
    */
   input?: Record<string, unknown> | null;
+  /**
+   * The run the state belongs to (`SyncKindContext.runId`): written with
+   * every phase, kept by a read that resumes its page.
+   */
+  runId?: string | null;
 }
 
 export interface KindStateKey {
@@ -91,10 +98,15 @@ export function readKindState(
   return sync?.kinds?.[kind]?.connections?.[connectionId] ?? {};
 }
 
-function withKindState(
+/**
+ * `metadata` with ONE leaf `sync.kinds.<kind>.<branch>.<connectionId>` set to
+ * `leaf`, creating every missing parent and leaving each sibling as it is.
+ */
+function withKindLeaf(
   kind: string,
+  branch: "connections" | "intake",
   connectionId: string,
-  patch: KindSyncState
+  leaf: SQL
 ) {
   const m = tools.metadata;
   return drizzleSql`jsonb_set(
@@ -105,12 +117,26 @@ function withKindState(
           '{sync,kinds}', COALESCE(${m}#>'{sync,kinds}', '{}'::jsonb), true),
         ARRAY['sync','kinds',${kind}]::text[],
         COALESCE(${m}#>ARRAY['sync','kinds',${kind}]::text[], '{}'::jsonb), true),
-      ARRAY['sync','kinds',${kind},'connections']::text[],
-      COALESCE(${m}#>ARRAY['sync','kinds',${kind},'connections']::text[], '{}'::jsonb), true),
-    ARRAY['sync','kinds',${kind},'connections',${connectionId}]::text[],
-    COALESCE(${m}#>ARRAY['sync','kinds',${kind},'connections',${connectionId}]::text[], '{}'::jsonb)
-      || ${JSON.stringify(patch)}::jsonb,
+      ARRAY['sync','kinds',${kind},${branch}]::text[],
+      COALESCE(${m}#>ARRAY['sync','kinds',${kind},${branch}]::text[], '{}'::jsonb), true),
+    ARRAY['sync','kinds',${kind},${branch},${connectionId}]::text[],
+    ${leaf},
     true)`;
+}
+
+function withKindState(
+  kind: string,
+  connectionId: string,
+  patch: KindSyncState
+) {
+  const m = tools.metadata;
+  return withKindLeaf(
+    kind,
+    "connections",
+    connectionId,
+    drizzleSql`COALESCE(${m}#>ARRAY['sync','kinds',${kind},'connections',${connectionId}]::text[], '{}'::jsonb)
+      || ${JSON.stringify(patch)}::jsonb`
+  );
 }
 
 /**
@@ -134,6 +160,34 @@ export async function patchKindState(
     .update(tools)
     .set({ metadata: withKindState(key.kind, key.connectionId, normalized) })
     .where(eq(tools.id, key.toolId));
+}
+
+/**
+ * Replace ONE connection's intake rules for a kind
+ * (`metadata.sync.kinds.<kind>.intake.<connectionId>`), in one statement: the
+ * kind's config, its run state and every other connection's rules stay as
+ * they are. Kept beside the run state, never inside it, so a disconnect that
+ * clears the run state does not take the person's rules with it. The caller
+ * validates `rules` (`intakeRulesSchema`); false = no such tool row.
+ */
+export async function setKindIntake(
+  key: KindStateKey,
+  rules: IntakeRules
+): Promise<boolean> {
+  const rows = await db
+    .update(tools)
+    .set({
+      metadata: withKindLeaf(
+        key.kind,
+        "intake",
+        key.connectionId,
+        drizzleSql`${JSON.stringify(rules)}::jsonb`
+      ),
+      updatedAt: new Date(),
+    })
+    .where(eq(tools.id, key.toolId))
+    .returning({ id: tools.id });
+  return rows.length > 0;
 }
 
 /**

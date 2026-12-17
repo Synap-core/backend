@@ -444,6 +444,11 @@ export interface PodSettingsBlob {
   synapAiDefaultReach?: { backfilledAt: string; granted: number; kept: number };
   intelligenceDefaults?: PodIntelligenceDefaults;
   proactiveDefaults?: PodProactiveDefaults;
+  /**
+   * The Pod Console theme file (`consoleTheme` router): the admin's own text,
+   * kept as written. pod-admin validates and re-serialises it on every read.
+   */
+  consoleTheme?: { css: string; updatedAt: string; updatedBy: string | null };
   catalogSyncStamps?: Record<string, CatalogSyncStamp>;
   /**
    * Search collection → the index version this pod last fully reindexed at
@@ -499,6 +504,17 @@ export interface PodSettingsBlob {
    * Wait. Anything else, or unset, keeps it on.
    */
   holdResumeEvaluation?: string;
+  /**
+   * The last change of {@link PodSettingsBlob.holdResumeEvaluation} through
+   * its door (api `services/waits/hold-resume-evaluation.ts`), written in the
+   * same update as the value.
+   */
+  holdResumeEvaluationChange?: {
+    by: string;
+    at: string;
+    from: "on" | "off";
+    to: "on" | "off";
+  };
   [k: string]: unknown;
 }
 

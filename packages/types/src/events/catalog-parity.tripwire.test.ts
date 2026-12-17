@@ -57,15 +57,26 @@ function catalogEventTypes(): string[] {
 }
 
 /**
- * Every literal `(subjectType, action)` pair at an `emitSideEffects(...)` call
- * site, as the pattern the REACTOR builds from it.
+ * Every literal `(subjectType, action)` pair at a fan-out door's call site, as
+ * the pattern the REACTOR builds from it.
  *
- * This is the half that actually fires. Scoped to the emit door on purpose: a
- * looser scan that just paired nearby `subjectType:` / `action:` keys swept in
- * the GOVERNANCE vocabulary (`checkPermissionOrPropose`'s own subject/action
- * pairs, a different namespace entirely) and reported four times as many gaps as
- * exist. Read the call, not the neighbourhood.
+ * This is the half that actually fires. TWO doors reach the automation
+ * matcher: the older `emitSideEffects(...)` and the durable owe door
+ * (`oweEvent(tx, fact)`, `oweEvents(tx, [fact, …])`, `oweAndDispatch(fact)`,
+ * `@synap/events` owed-events.ts), whose delivery builds the same
+ * `${subjectType}.${action}.completed` (`owedEventType`). W-d1/W-d2 moved most
+ * doors from the first to the second; a scan of `emitSideEffects` alone went
+ * blind to every converted door while still reporting green (its pair count
+ * fell to the floor). Both doors are read, so the floors below hold on what
+ * still fires, not on which door fires it.
+ *
+ * Scoped to those doors on purpose: a looser scan that just paired nearby
+ * `subjectType:` / `action:` keys swept in the GOVERNANCE vocabulary
+ * (`checkPermissionOrPropose`'s own subject/action pairs, a different namespace
+ * entirely) and reported four times as many gaps as exist. Read the call, not
+ * the neighbourhood.
  */
+const FAN_OUT_DOORS = /\b(?:emitSideEffects|oweEvents?|oweAndDispatch)\(/g;
 function emittedPatterns(): string[] {
   // EVERY root that emits, not the three I happened to think of. `apps` holds 4
   // emitting files — `apps/api/src/webhooks/{n8n,intelligence}.ts` emit
@@ -96,7 +107,7 @@ function emittedPatterns(): string[] {
   for (const root of roots) {
     for (const file of walk(join(BACKEND_ROOT, root))) {
       const src = readFileSync(file, "utf8");
-      for (const m of src.matchAll(/emitSideEffects\(/g)) {
+      for (const m of src.matchAll(FAN_OUT_DOORS)) {
         sites++;
         // Balanced-paren slice of the call, so a later call's fields cannot leak in.
         let depth = 0;
@@ -111,16 +122,41 @@ function emittedPatterns(): string[] {
         const call = src.slice(m.index!, end + 1);
         // Same reason as the catalog regex above — a camelCase subjectType at
         // an emit site must not be silently skipped.
-        const st = call.match(/subjectType:\s*["'`]([A-Za-z_]+)["'`]/);
-        const ac = call.match(/\baction:\s*["'`]([A-Za-z_]+)["'`]/);
-        if (st && ac) pairs.add(`${st[1]}.${ac[1]}.completed`);
+        const sts = [
+          ...call.matchAll(/subjectType:\s*["'`]([A-Za-z_]+)["'`]/g),
+        ];
+        const ACTION = /\baction:\s*["'`]([A-Za-z_]+)["'`]/;
+        // A fact owed `delivery: "log"` reaches no reactor (owed-events.ts:
+        // its one row is the whole delivery): it is catalogued `reach: "log"`,
+        // never offered as a trigger (logged-event-types.ts), so it is not
+        // part of "what fires".
+        const LOGGED = /\bdelivery:\s*["'`]log["'`]/;
+        if (sts.length === 1) {
+          // One fact: its `action` may sit either side of `subjectType`.
+          const ac = call.match(ACTION);
+          if (ac && !LOGGED.test(call)) {
+            pairs.add(`${sts[0]![1]}.${ac[1]}.completed`);
+          }
+        } else {
+          // `oweEvents(tx, [{…}, {…}])`: each fact's action is read between
+          // its own subjectType and the next one, never a neighbour's.
+          sts.forEach((st, k) => {
+            const from = st.index! + st[0].length;
+            const to = sts[k + 1]?.index ?? call.length;
+            const fact = call.slice(from, to);
+            const ac = fact.match(ACTION);
+            if (ac && !LOGGED.test(fact)) {
+              pairs.add(`${st[1]}.${ac[1]}.completed`);
+            }
+          });
+        }
       }
     }
   }
   // A parse that finds no call sites at all must FAIL, not pass an empty set.
   expect(
     sites,
-    "no emitSideEffects call sites found — the emit door has moved"
+    "no emitSideEffects / oweEvent call sites found — the fan-out doors have moved"
   ).toBeGreaterThan(20);
   return [...pairs].sort();
 }
@@ -129,7 +165,11 @@ describe("every EMITTED (subjectType, action) is authorable as a trigger", () =>
   const emitted = emittedPatterns();
 
   it("parsed a non-empty set of emit sites", () => {
-    expect(emitted.length).toBeGreaterThan(20);
+    // 50 distinct patterns across both doors today (38 at main from
+    // emitSideEffects alone; 20 once W-d2 moved its doors to oweEvent). The
+    // floor counts the pair set of BOTH doors, so a door moving from one to
+    // the other leaves it unchanged; only a scan going blind drops it.
+    expect(emitted.length).toBeGreaterThan(40);
   });
 
   it.each(emitted.map((t) => [t]))(

@@ -41,6 +41,29 @@ describe("buildProposalSummary — handing a session to an agent", () => {
     ).toBe('Take Claude Code devbox off job "Fix the worker"');
   });
 
+  it("a REASSIGN (one hand-off carrying the removal) names both agents, never reads as a removal", () => {
+    expect(
+      buildProposalSummary("focus_session", "assign_agent", {
+        id: "s",
+        goal: "Fix the worker",
+        addAgentId: "a",
+        agentName: "Codex",
+        removeAgentId: "b",
+        removedAgentName: "Claude Code devbox",
+      })
+    ).toBe('Hand job "Fix the worker" to Codex in place of Claude Code devbox');
+    // CONTROL: a removal filed under the hand-off door before it had its own
+    // (no `addAgentId`) still reads as a removal.
+    expect(
+      buildProposalSummary("focus_session", "assign_agent", {
+        id: "s",
+        goal: "Fix the worker",
+        removeAgentId: "b",
+        agentName: "Claude Code devbox",
+      })
+    ).toBe('Take Claude Code devbox off job "Fix the worker"');
+  });
+
   it("a hand that names a role says it: the role travels with the hand-off", () => {
     expect(
       buildProposalSummary("focus_session", "assign_agent", {

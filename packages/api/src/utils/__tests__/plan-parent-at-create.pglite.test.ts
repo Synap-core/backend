@@ -123,7 +123,12 @@ function ddlFor(table: PgTable): string {
     const type = t.endsWith("[]") ? t : BASIC.test(t) ? t : "text";
     return `"${c.name}" ${type}${c.primary ? " primary key default gen_random_uuid()" : ""}`;
   });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
+  return `create table if not exists "${cfg.name}" (${cols.join(", ")});${
+    // A raw fixture insert is a LIVE link, as on a pod (state defaults to active).
+    cfg.name === "links"
+      ? ` alter table "links" alter column "state" set default 'active';`
+      : ""
+  }`;
 }
 type Row = { id: string; project_id: string | null; track_id: string | null };
 const q = <T>(sql: string, params?: unknown[]) =>

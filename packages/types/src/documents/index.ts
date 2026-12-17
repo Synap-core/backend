@@ -29,6 +29,7 @@ export { isPublicCopyText } from "./public-copy.js";
 // live with the drizzle tables in @synap/database, not in this package.
 export type {
   Document,
+  DocumentVersionKind,
   NewDocumentVersion,
   DocumentSession,
   NewDocumentSession,

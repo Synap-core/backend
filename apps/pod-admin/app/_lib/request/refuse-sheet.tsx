@@ -15,7 +15,7 @@
  * "<reason>: <its hint>", then their own words.
  */
 
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button, Radio, RadioGroup, Textarea } from "@heroui/react";
 import { X } from "lucide-react";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
@@ -80,6 +80,7 @@ export function RefuseTrigger({
   tone = "refuse",
   className = "",
   isDisabled,
+  autoFocus = false,
   onPress,
 }: {
   kind: RefuseKind;
@@ -92,9 +93,19 @@ export function RefuseTrigger({
   /** The host's placement (a row's shrink, for one). */
   className?: string;
   isDisabled?: boolean;
+  /**
+   * Take the focus when drawn: the sheet it opened was closed with "Keep it
+   * open" or Esc, and the keyboard comes back to where it was.
+   */
+  autoFocus?: boolean;
   onPress: () => void;
 }) {
   const quiet = tone === "quiet";
+  // Moved by hand: HeroUI's Button never focuses on `autoFocus` (2.8).
+  const self = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (autoFocus) self.current?.focus();
+  }, [autoFocus]);
   return (
     <Button
       variant="bordered"
@@ -104,6 +115,7 @@ export function RefuseTrigger({
           <X aria-hidden size={16} className="rq-lead hidden sm:block" />
         )
       }
+      ref={self}
       isDisabled={isDisabled}
       onPress={onPress}
       data-refuse-trigger={tone}
@@ -147,8 +159,24 @@ export function RefuseSheet({
   const pickedReason = picked
     ? { label: t(picked), hint: t(`${picked}.hint`) }
     : null;
+  // The sheet takes the place of the verb that opened it: the focus moves
+  // into it (never left on a button that is gone), and Esc keeps the
+  // request open, as "Keep it open" does (rule keyboard-and-focus §3: every
+  // mode has a keyboard exit).
+  const sheet = useRef<HTMLFieldSetElement>(null);
+  useEffect(() => sheet.current?.focus(), []);
   return (
-    <fieldset data-refuse-sheet={kind} className="flex flex-col gap-3">
+    <fieldset
+      ref={sheet}
+      tabIndex={-1}
+      data-refuse-sheet={kind}
+      className="flex flex-col gap-3 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary/60"
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || pending) return;
+        e.stopPropagation();
+        onCancel();
+      }}
+    >
       <legend id={legendId} className="mb-1 text-[13.5px] font-medium">
         {t("refuse.reasons")}
       </legend>

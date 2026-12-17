@@ -56,6 +56,8 @@ import {
 } from "../../../utils/relation-types.js";
 import { createHubProtocolCallerContext } from "../../hub-protocol/utils.js";
 import { isUuid } from "@synap-core/types/property-render";
+import { getWriteOperation } from "../../../services/write-receipts/write-requests.js";
+import { mcpReceiptPrincipal, replayedToolResult } from "../write-receipt.js";
 import { reviewSetUrl } from "../../../utils/pod-admin-origin.js";
 import {
   listPersonChannels,
@@ -565,6 +567,9 @@ export const readHandlers = {
       userId,
       documentId: args.documentId,
       ...(args.format === "readable" ? { format: "readable" as const } : {}),
+      // A state (`at`): only `latest` carries `revision`; `at` says which
+      // ref resolved. Absent, the answer is the plain read.
+      ...(typeof args.at === "string" ? { at: args.at } : {}),
     });
     // Body slicing, ONLY when the caller asked for a slice: a default cut would
     // let a read-modify-write (`synap_update_document`) write back half a body.
@@ -716,6 +721,48 @@ export const readHandlers = {
    * projection (`projectProposalRowForViewer`) are the SAME ones every other
    * read door runs; this handler adds no predicate of its own.
    */
+  /**
+   * One guarded write's operation (`services/write-receipts/write-requests.ts`),
+   * floored on the caller's own principal (the person and the acting agent,
+   * as the write recorded it): another caller's operation is not found. A
+   * failed read throws to the error door, never "not found".
+   */
+  synap_get_operation: async (ctx) => {
+    const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
+    requireScope(apiKeyScopes, "mcp.read", toolName);
+    const operationId = args.operationId.trim();
+    if (!isUuid(operationId))
+      return ok({ error: "operationId must be the id of a `pending` answer." });
+    const op = await getWriteOperation(
+      mcpReceiptPrincipal(userId, agentUserId),
+      operationId
+    );
+    if (op.status === "not_found")
+      return ok({
+        operationId,
+        status: "not_found",
+        message: "No operation with this id for this caller (or it expired).",
+      });
+    if (op.status === "running" || op.status === "lost")
+      return ok({ operationId, status: op.status });
+    if (op.status === "failed") {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              operationId,
+              status: "failed",
+              reply: op.answer.body,
+            }),
+          },
+        ],
+      };
+    }
+    return replayedToolResult(op.answer.body, operationId);
+  },
+
   synap_get_proposal: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
     requireScope(apiKeyScopes, "mcp.read", toolName);

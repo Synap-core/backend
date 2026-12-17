@@ -295,7 +295,11 @@ export async function setSessionStatus(
       );
       // ...and every worker run still on it is replaced (0510): a laptop that
       // wakes later cannot write to a session that ended.
-      await fenceSessionRuns(tx, { sessionIds: ended, by: "closed" });
+      await fenceSessionRuns(tx, {
+        sessionIds: ended,
+        by: "closed",
+        actor: input.actor,
+      });
     }
     return { rows, transitions };
   });
@@ -362,6 +366,14 @@ export async function writeSessionPatch(
      * written). Absent: no stage check.
      */
     expectedStage?: string | null;
+    /**
+     * Told, after the write, what a wholesale roster replace changed when it
+     * took an agent OFF: who came off and on, the fence's cause and how many
+     * worker runs it fenced. The caller in `@synap/api` says it in the
+     * session's room, as every other door that takes an agent off does
+     * (`tellRoomOfRosterReplace`); this package cannot reach the room.
+     */
+    onRosterReplaced?: (change: RosterReplaced) => void;
   }
 ): Promise<FocusSession[]> {
   // A wholesale roster replace (`agentIds`), in ONE transaction over the row
@@ -374,7 +386,9 @@ export async function writeSessionPatch(
   // No roster in the patch (or an expression: never read as a list).
   if (next === undefined || (next !== null && !Array.isArray(next)))
     return writeSessionPatchRow(db, input);
-  return db.transaction(async (tx) => {
+  // Set inside the transaction; told to the caller once it committed.
+  const out: { replaced?: RosterReplaced } = {};
+  const written = await db.transaction(async (tx) => {
     const [locked] = await tx
       .select({ agentIds: focusSessions.agentIds })
       .from(focusSessions)
@@ -397,14 +411,32 @@ export async function writeSessionPatch(
           : input.set,
     });
     if (rows.length > 0 && dropped.length > 0) {
-      await fenceSessionRuns(tx, {
+      // A replace that also BRINGS an agent hands the work on (`reassign`).
+      const cause = added.length > 0 ? "reassign" : "handoff";
+      const fenced = await fenceSessionRuns(tx, {
         sessionIds: [input.sessionId],
         agentUserIds: dropped,
-        by: "handoff",
+        by: cause,
+        actor: input.actor,
       });
+      out.replaced = { cause, added, dropped, fenced };
     }
     return rows;
   });
+  if (out.replaced) input.onRosterReplaced?.(out.replaced);
+  return written;
+}
+
+/** What a wholesale roster replace changed when it took an agent off ({@link writeSessionPatch}). */
+export interface RosterReplaced {
+  /** `reassign` when the same replace brought an agent, else `handoff`. */
+  cause: "reassign" | "handoff";
+  /** The agents it put on. */
+  added: string[];
+  /** The agents it took off (their worker runs fenced). */
+  dropped: string[];
+  /** Worker runs it fenced (0: none was live). */
+  fenced: number;
 }
 
 /** {@link writeSessionPatch}'s one row write (its roster bookkeeping is the caller's). */

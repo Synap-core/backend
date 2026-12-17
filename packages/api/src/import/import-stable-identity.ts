@@ -51,6 +51,11 @@
 
 import { createHash } from "node:crypto";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
+import {
+  IMPORT_PROVENANCE_PROPERTIES,
+  IMPORT_SOURCE_DOCUMENT_PROPERTY,
+  IMPORT_SOURCE_PROPERTY,
+} from "@synap-core/types/imports";
 
 /** Every stable-key provider starts with this (the op-keyed one is `import`). */
 export const IMPORT_SOURCE_PROVIDER_PREFIX = "import:";
@@ -83,20 +88,21 @@ export function importSourceProviderBelongsTo(
   return provider.startsWith(`${IMPORT_SOURCE_PROVIDER_PREFIX}${userId}:`);
 }
 
-/** The per-run pointer to the staged source document (see the stamp below). */
-export const IMPORT_SOURCE_DOCUMENT_PROPERTY = "importSourceDocumentId";
-
 /**
- * What the import keeps about itself on the entity. Never compared as content,
- * never filled onto an entity linked by name (`import-identities.ts`): they are
- * recorded only when the import actually writes the entity.
+ * The per-run pointer to the staged source document (see the stamp below);
+ * the source a vault import's records came from (its source root id, stamped
+ * on each record it creates when the run names one: what the import's own
+ * lists filter on, `planVaultStructure`); and what the import keeps about
+ * itself on the entity: never compared as content, never filled onto an
+ * entity linked by name (`import-identities.ts`), recorded only when the
+ * import actually writes the entity, never shown in a review. ONE list, in
+ * `@synap-core/types/imports` (pod admin's review reads it too).
  */
-export const IMPORT_PROVENANCE_PROPERTIES: ReadonlySet<string> = new Set([
-  "sourcePath",
-  "contentHash",
-  "importFieldHashes",
+export {
+  IMPORT_PROVENANCE_PROPERTIES,
   IMPORT_SOURCE_DOCUMENT_PROPERTY,
-]);
+  IMPORT_SOURCE_PROPERTY,
+};
 
 /** Line endings and a UTF-8 BOM do not make a file different. */
 export function normalizeImportText(content: string): string {
@@ -415,6 +421,8 @@ export interface ImportedEntityNow {
   properties: Record<string, unknown>;
   /** Its body document, when it has one and it could be read. */
   body?: { documentId: string; revision: number; content: string };
+  /** It has a body document that could not be read (never "no body"). */
+  bodyUnread?: true;
 }
 
 /**

@@ -14,7 +14,10 @@ import type {
 } from "../utils/create-unified-event.js";
 import { createUnifiedEvent } from "../utils/create-unified-event.js";
 import { unifiedEventToSynapEvent } from "../utils/unified-event-to-synap-event.js";
-import { getActingAgentUserId } from "../utils/request-write-context.js";
+import {
+  getActingAgentUserId,
+  sendOrHoldNotice,
+} from "../utils/request-write-context.js";
 
 export interface RepositoryConfig {
   subjectType: SubjectType | string;
@@ -125,7 +128,11 @@ export abstract class BaseRepository<TEntity, TCreateInput, TUpdateInput> {
     // rows. Inngest was removed (see packages/jobs/src/workers/side-effects.ts);
     // that claim was stale and reads as though the append were dead. It is not.
     // Locked by `__tests__/base-repository-emit-hooks.test.ts`.
-    await this.eventRepo.append(synapEvent);
+    //
+    // Inside a write's transaction that holds notices (a connection sync's
+    // landing) the append waits for the commit: a notice for a row that rolls
+    // back would be a phantom (`holdNoticesUntilCommit`).
+    await sendOrHoldNotice(() => this.eventRepo.append(synapEvent));
   }
 
   /**

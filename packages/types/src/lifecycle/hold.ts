@@ -17,10 +17,11 @@
  * is open forever: 14 days, 7 for runs and pipelines (plan Q2.2). A passed
  * `reviewBy` is NOT a move; it is a signal for the watcher.
  *
- * Pure (relay and the browser read this module): its one run-time import is
- * the ONE UUID check (`isUuid`), for the wait refs' ids.
+ * Pure (relay and the browser read this module): its run-time imports are
+ * the ONE UUID check (`isUuid`), for the wait refs' ids, and THE ONE DATE
+ * RULE (`../time/zone`: a whole day, a trigger at its start).
  */
-import { activityDayRange } from "../activity/heat.js";
+import { startsAtIn, wholeDayOf } from "../time/zone.js";
 import { isUuid } from "../property-render/structured-value.js";
 import type { TransitionSubjectType } from "./index.js";
 
@@ -479,9 +480,12 @@ function startsWithRealDay(value: string): boolean {
 export function parseUntilDate(
   value: string
 ): { kind: "day"; day: string } | { kind: "instant"; at: string } | null {
-  if (DATE_ONLY_RE.test(value)) {
-    return startsWithRealDay(value) ? { kind: "day", day: value } : null;
-  }
+  // A whole day is THE one date rule's (`wholeDayOf`, `../time/zone`): the
+  // day itself, or that day at midnight with no or a zero offset (a hold's
+  // `{ date }` is recorded that way). Never an instant at midnight UTC.
+  const day = wholeDayOf(value);
+  if (day) return { kind: "day", day };
+  if (DATE_ONLY_RE.test(value)) return null;
   return isIsoInstant(value) && startsWithRealDay(value)
     ? { kind: "instant", at: value }
     : null;
@@ -494,13 +498,10 @@ export function parseUntilDate(
  * `@synap-core/types/waits` re-exports it.
  */
 export function waitDayStart(day: string, timeZone?: string | null): Date {
-  try {
-    return new Date(activityDayRange(day, timeZone || "UTC").since);
-  } catch {
-    // An unknown zone is the owner's setting gone stale, not a reason to
-    // refuse the Wait: the day is read in UTC.
-    return new Date(activityDayRange(day, "UTC").since);
-  }
+  // THE TRIGGER rule (`startsAtIn`): a date fires at its day's START in the
+  // owner's zone. An unknown zone is the owner's setting gone stale, not a
+  // reason to refuse the Wait: the day is read in UTC.
+  return new Date(startsAtIn(day, timeZone || undefined)!);
 }
 
 /** How one `until` is judged: whose words, and which forms it takes. */
@@ -539,7 +540,12 @@ export function untilProblem(
   const ahead = (t: number) =>
     !opts.shapeOnly && opts.now != null && t <= opts.now.getTime();
   if (until && "date" in until) {
-    const t = isoTime(until.date);
+    // A hold's date is a TRIGGER: a whole day resumes at its START in the
+    // owner's zone (`startsAtIn`); a time with no offset is read there too.
+    const t =
+      until.date == null || until.date === ""
+        ? null
+        : (startsAtIn(until.date, opts.timeZone || undefined) ?? NaN);
     if (t === null || Number.isNaN(t)) {
       return `${field}.date must be an ISO date.`;
     }

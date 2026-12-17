@@ -31,6 +31,8 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
     }),
     query: { skills: { findFirst: async () => h.existing } },
+    // A write and its owed fact share one transaction (durable events).
+    transaction: async (fn: (tx: unknown) => unknown) => fn(db),
   };
   return { ...actual, db, getDb: async () => db };
 });
@@ -45,6 +47,13 @@ vi.mock("../utils/audit-log.js", () => ({ auditLog: () => undefined }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: () => undefined,
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(),
+    type: "x",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 1,
 }));
 vi.mock("../services/skills/template-skills.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

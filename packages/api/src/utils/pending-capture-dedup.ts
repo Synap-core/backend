@@ -42,6 +42,8 @@ import {
   type db,
   and,
   eq,
+  ne,
+  isNull,
   inArray,
   desc,
   drizzleSql,
@@ -564,6 +566,47 @@ export async function findPriorCaptureGraphProposal(
     .orderBy(desc(proposals.createdAt))
     .limit(1);
   return rows[0] ?? null;
+}
+
+/**
+ * The caller's own PENDING import proposals of one source root (the folder a
+ * CLI names by `sourceRootId`, stamped on the proposal as
+ * `data.sourceRootId`), in the same space, other than `excludeId`. A re-run
+ * of that root that files a new proposal replaces them (finding d7f3d867:
+ * an edit during a pending import filed a second full proposal for the same
+ * files, and approving both doubled every record). Same authorship floor as
+ * `findPriorCaptureGraphProposal`; a proposal filed before the root was
+ * stamped is not found (it stays, as before).
+ */
+export async function findPendingImportsOfSourceRoot(
+  database: typeof db,
+  params: {
+    userId: string;
+    sourceRootId: string;
+    workspaceId: string | null;
+    excludeId: string;
+  }
+): Promise<Array<{ id: string }>> {
+  return database
+    .select({ id: proposals.id })
+    .from(proposals)
+    .where(
+      and(
+        or(
+          eq(proposals.createdBy, params.userId),
+          ownAgentUserFilter(proposals.agentUserId, params.userId),
+          ownAgentUserFilter(proposals.createdBy, params.userId)
+        ),
+        eq(proposals.status, ProposalStatus.PENDING),
+        inArray(proposals.proposalType, [...CAPTURE_GRAPH_PROPOSAL_TYPES]),
+        drizzleSql`${proposals.data} ->> 'sourceRootId' = ${params.sourceRootId}`,
+        params.workspaceId === null
+          ? isNull(proposals.workspaceId)
+          : eq(proposals.workspaceId, params.workspaceId),
+        ne(proposals.id, params.excludeId)
+      )
+    )
+    .orderBy(desc(proposals.createdAt));
 }
 
 /**

@@ -187,6 +187,7 @@ import {
 import { SESSION_CHANGE_KINDS } from "../../../services/focus-sessions/session-changes.js";
 import { REVIEW_PACKAGES } from "@synap-core/types/proposals/review-package";
 import { TRACK_PARTICIPANT_ACTIONS } from "../handlers/track-participants.js";
+import { REMOVE_AS } from "../../../services/focus-sessions/child-run-acts.js";
 import {
   MOVE_HOLD_INPUT,
   SESSION_MOVE_HOLD_INPUT,
@@ -1083,7 +1084,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        'Get a document by ID: its markdown `content`, the `revision` to pass back as `baseRevision` when you edit it (synap_update_document), its top-level `sections` (id, owner ai|human, title — you may only rewrite `ai` ones), and `diagnostics` (embeds that will not render, each with a `fix`; null + diagnosticsError when they could not be checked). `format: "readable"` replaces every embed with its markdown fallback. Documents are long-form content (meeting notes, research, writeups, reports); get documentId from entity.documentId or search results.',
+        "Get a document by ID: its markdown `content`, the `revision` to pass back as `baseRevision` when you edit it (synap_update_document), its top-level `sections` (id, owner ai|human, title — you may only rewrite `ai` ones), and `diagnostics` (embeds that will not render, each with a `fix`; null + diagnosticsError when they could not be checked). Documents are long-form content (meeting notes, research, writeups, reports); get documentId from entity.documentId or search results.",
       input: z.object({
         documentId: z.string().describe("Document UUID"),
         format: z
@@ -1102,6 +1103,12 @@ export function toolDefinitions() {
           .number()
           .optional()
           .describe("Chars to skip (the previous `slice.nextOffset`)"),
+        at: z
+          .string()
+          .optional()
+          .describe(
+            "latest (default), released, a release number, a version id or a release label. Only latest has a `revision`."
+          ),
       }),
     }),
     defineTool({
@@ -1249,6 +1256,23 @@ export function toolDefinitions() {
           .describe(
             "'lean' (default) = one copy of the payload (`data`), `review`, provenance, status; `request.data` and revision before/patch bodies are left out. 'full' = the whole row (about 3x larger)."
           ),
+      }),
+    }),
+    defineTool({
+      name: "synap_get_operation",
+      group: "read",
+      access: fence.OPERATION_GET,
+      annotations: {
+        title: "Get operation",
+        readOnlyHint: true,
+        openWorldHint: false,
+      },
+      description:
+        "Read a write that answered `pending` (it was still running when its request's time ran out) by its `operationId`: `running`, `lost` (its request died first), or the write's own reply once it is done or failed. Sending the same call again also returns that reply, and never runs the write twice.",
+      input: z.object({
+        operationId: z
+          .string()
+          .describe("The `operationId` of a `pending` answer, verbatim."),
       }),
     }),
     defineTool({
@@ -2093,6 +2117,7 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_request_upload",
+      repeatable: "each upload of a same-named file needs its own URL",
       group: "data",
       access: fence.WRITE,
       annotations: {
@@ -3216,9 +3241,12 @@ export function toolDefinitions() {
             .string()
             .optional()
             .describe(
-              "Take ONE agent off the session roster (optional); the others stay. Yourself: applies at once (you will not work this session). Another agent: a proposal unless a rule allows it, like handing work on. Idempotent."
+              "One agent off. Yourself: at once. Another: proposed unless a rule allows; with addAgentId (reassign) always proposed. removeAs: stop ends its run, take_over makes it yours."
             )
         ),
+        // Its words ride `removeAgentId`'s (the token budget: one field, no
+        // second description).
+        removeAs: groupedInput("sessions", z.enum(REMOVE_AS).optional()),
         followPlaybookId: groupedInput(
           "sessions",
           z
@@ -3496,6 +3524,7 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_rerun_session",
+      repeatable: "a rerun is a new run by design",
       group: "sessions",
       actsOnSession: true,
       access: fence.WRITE,
@@ -3653,7 +3682,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "The person answered your question HERE, in this chat, instead of in Synap: relay their answer to the question you asked (a room question you posted, or a slot you handed them). Name the EXACT question — `messageId` (the id synap_post_message returned) and/or `slotLabel`; never guess the newest. `quote` = their words VERBATIM, never your paraphrase or summary; `value` = the pick you read in them, for a confirm/choose ask. A routine question is answered and marked relayed by you. A commitment (a plan/deploy gate, a human-only status move, an approval card, a grade, handing over a secret/connection/file, or an ask you marked stakes 'commitment' — mark deploy, spend, publish, delete) is NOT answered: it returns status 'awaiting_tap' and waits for the person's own tap — do not act on it yet. When your question is overtaken (you no longer need it), disposition 'withdrawn' + `note` closes it and hands its slot back to you.",
+        "The person answered a pod question HERE, in this chat, instead of in Synap: relay their answer to it, yours or another agent's (a room question, or a slot handed to them). Name the EXACT question: `messageId` (its id, or `Q-<id8>`) and/or `slotLabel`; never guess the newest. `quote` = their words VERBATIM, never your paraphrase or summary; `value` = the pick you read in them, for a confirm/choose ask. A routine question is answered and marked relayed by you. A commitment (a plan/deploy gate, a human-only status move, an approval card, a grade, handing over a secret/connection/file, or an ask marked stakes 'commitment': deploy, spend, publish, delete) is NOT answered: it returns status 'awaiting_tap' and waits for the person's own tap; do not act on it yet. When YOUR question is overtaken, disposition 'withdrawn' + `note` closes it and hands its slot back to you.",
       input: z.object({
         sessionId: z.string().describe("The focus session you asked in."),
         disposition: z
@@ -3665,7 +3694,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "Your room question's message id (from synap_post_message)."
+            "The room question's id (from synap_post_message), or `Q-<id8>`."
           ),
         slotLabel: z
           .string()
@@ -3717,11 +3746,11 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Put ONE thing in front of the PERSON: a question only they can answer, a choice, a form, something to do or to hand over. It lands in their Needs you, where they answer it. (synap_ask asks the POD, not the person.) Works with or without a session: it files on the session this conversation works in (or `sessionId`), else on your one standing \"Asks from <you>\" session — you never need a goal or criteria. It is the same owed ask `synap_update_session` writes with owner 'human' + `ask`, so inside a session either door is fine. " +
+        "Put ONE thing in front of the PERSON: a question only they can answer, a choice, a form, something to do or to hand over. It lands in their Needs you. (synap_ask asks the POD, not the person.) Works with or without a session: it files on the session this conversation works in (or `sessionId`), else on your one standing \"Asks from <you>\" session. It is the same owed ask `synap_update_session` writes with owner 'human' + `ask`: one door, so inside a session use either. " +
         "Send `question` (one line) and `ask` (confirm / choose with ONE recommended / form / act / provide). Add `why`, `unblocks`, `consequence` (what the answer DOES) and `reversible` when you know them. " +
-        "PRIORITY is the pod's, not yours: it derives P0-P3 to RANK what the person sees (P0 = due within the hour by `answerBy`; P1 = waiting on them; P2 = an agent still working, or `urgency` 'whenever'; P3 = stale or from the system). `urgency` is a hint that can only LOWER it. An ask due within the hour also breaks through the person's Focus, once a day per agent (your next due-soon ask that day is a normal push, counted against the person's daily push budget); any other ask is a normal push. An answerBy already in the past is refused. " +
+        "PRIORITY is the pod's: it derives P0-P3 to RANK what the person sees. `urgency` is a hint that can only LOWER it. An ask due within the hour also breaks through the person's Focus, once a day per agent; any other ask is a normal push. An answerBy already in the past is refused. " +
         "`dedupeKey`: asking again with the same key UPDATES your open ask instead of adding a second card. " +
-        "Then read their answer with `synap_get_session` on the returned sessionId; if they answer you in this chat instead, `synap_relay_answer` with their words.",
+        "If an event answers it (a PR merged, a proposal decided), name it in `resolvesWhen`: it closes by itself (a routine one is parked: no card). Each reply says its `askCost`; past a soft cap a routine one is folded; 3 of yours declined or lapsed in a session stop your asking there, a commitment excepted (`system/synap/asks`). Then read their answer with `synap_get_session` on the returned sessionId; if they answer you in this chat instead, `synap_relay_answer` with their words.",
       input: z.object({
         question: z
           .string()
@@ -4945,6 +4974,7 @@ export function toolDefinitions() {
       name: "synap_capture",
       group: "entry",
       access: fence.WRITE,
+      guardedWrite: "internal",
       supersedes: { method: "POST", route: "/capture/graph" },
       brief: {
         governance: null, // capture pipeline gates upstream, not per-entity checkPermissionOrPropose
@@ -5016,6 +5046,10 @@ export function toolDefinitions() {
                 .describe(
                   "UUID of an entity that already exists: this LINKS it, its fields untouched (the properties you send are dropped)."
                 ),
+              distinctFrom: z
+                .array(z.string())
+                .optional()
+                .describe("Ids this is NOT a twin of (see `warnings`)."),
               updateExisting: z
                 .boolean()
                 .optional()
@@ -6022,6 +6056,7 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_run_worker",
+      repeatable: "each run of a worker is a new run",
       group: "tracks",
       access: fence.WRITE,
       annotations: {
@@ -6782,7 +6817,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        'Change which Spaces see a kind (profile) and where its NEW records live. scope "shared" (+ allowedWorkspaceIds) makes the kind resolve in those spaces; "workspace" pins it to its home and revokes grants. entityScope "pod" makes NEW records pod-wide (existing records keep their space). Use it when another space needs a kind — never define a twin kind. Always a proposal for an agent; the kind\'s owner (or a pod admin for a system kind) approves. To add one space to an already-shared kind, use synap_grant_profile_access.',
+        'Change which Spaces see a kind (profile) and where its NEW records live. scope "shared" (+ allowedWorkspaceIds) makes the kind resolve in those spaces; "workspace" pins it to its home and revokes grants. entityScope "pod" makes NEW records pod-wide (existing records keep their space). Use it when another space needs a kind — never define a twin kind. Always a proposal for an agent; its owner approves. To add one space to an already-shared kind, use synap_grant_profile_access.',
       input: z.object({
         profileId: z.string().describe("Profile UUID."),
         scope: z
@@ -6799,6 +6834,10 @@ export function toolDefinitions() {
           .describe(
             "Whether NEW records of this kind are pod-wide or stay in one space."
           ),
+        aiPosture: z
+          .object({ nearTwin: z.unknown() })
+          .optional()
+          .describe("{nearTwin: {refuseAt, adviseAt, …} | null}: AI twins."),
         workspaceId: z
           .string()
           .optional()
@@ -7161,6 +7200,8 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_post_message",
+      // A post that asks the AI to answer: asking again is asking again.
+      repeatable: (args) => args.triggerAI === true,
       group: "entry",
       access: fence.WRITE,
       teaches: ["feed.post"],
@@ -7700,6 +7741,7 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_run_capability",
+      guardedWrite: "external",
       group: "capabilities",
       access: fence.WRITE,
       supersedes: { method: "POST", route: "/capabilities/execute" },
@@ -7836,6 +7878,7 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_trigger_automation",
+      repeatable: "each trigger fires the automation again",
       group: "capabilities",
       access: fence.WRITE,
       brief: {

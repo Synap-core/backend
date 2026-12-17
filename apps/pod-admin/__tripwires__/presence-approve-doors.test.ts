@@ -329,6 +329,8 @@ describe("TRIPWIRE: pod admin approves only through the proof-of-presence helper
         "action governanceRules.setActionMode",
         "action governanceRules.setOwnOrganiseDefault",
         "action governanceRules.setPodFloorDefault",
+        // The pod's mode (Optimistic / Careful, 17 Dec 2026).
+        "action governanceRules.setPodMode",
         "action governanceRules.setPodSetting",
         "action governanceRules.setReversibleDefault",
         "action governanceRules.widenCell",

@@ -14,7 +14,8 @@
  * utils/resolve-agent-governance-decision.ts, wired into the engine and the
  * capability gate) ranks matching rows by specificity — agent > class > any,
  * workspace > pod, exact action > profile or tool > glob > `*` — and takes
- * the top-ranked active row. For a tool run (target `capability`) it is the
+ * the top-ranked active row — except that a row an agent POSTURE wrote
+ * (`posture` set, 0536) never outranks a matching `deny`. For a tool run (target `capability`) it is the
  * ONLY answer to "may this run without asking?" (decision D2, 0435): a grant
  * means only "may use".
  */
@@ -43,10 +44,33 @@ export const governancePrincipalEnum = pgEnum("governance_principal", [
 export const GOVERNANCE_PRINCIPALS = governancePrincipalEnum.enumValues;
 export type GovernancePrincipal = (typeof GOVERNANCE_PRINCIPALS)[number];
 
-/** The classes a `class` principal may name (`principal_class`). */
+/**
+ * The classes a `class` principal may name (`principal_class`) through the
+ * generic doors, matched against the acting agent's `users.agent_type`.
+ */
 export const GOVERNANCE_PRINCIPAL_CLASSES = ["machine"] as const;
 export type GovernancePrincipalClass =
   (typeof GOVERNANCE_PRINCIPAL_CLASSES)[number];
+
+/**
+ * "My orchestrator may hand work without asking" (founder decision 3,
+ * orchestration plan 50e1ee8e W0): ONE row per person and space,
+ * `principal_kind 'class'`, `principal_class 'orchestrator'`,
+ * `principal_owner_id` = the person, scope `workspace`, target the exact
+ * action {@link ORCHESTRATOR_HAND_OFF_EVENT_KEY}, verdict `auto`. Written
+ * only by the person's door (`governanceRules.setOrchestratorHandOff`).
+ *
+ * NEVER matched by `users.agent_type`: the person's own Synap AI has
+ * agent_type "orchestrator" (`personal-agent-user.ts`), so an agent_type
+ * match would let this row cover every write of every Synap AI. It is
+ * eligible only when the hand-off door PROVED, at decision time, that the
+ * acting agent is the person's current orchestrator (`OrchestratorProof`).
+ */
+export const ORCHESTRATOR_PRINCIPAL_CLASS = "orchestrator" as const;
+
+/** The one write the orchestrator row covers: an agent handing a session to another agent. */
+export const ORCHESTRATOR_HAND_OFF_EVENT_KEY =
+  "focus_session.assign_agent" as const;
 
 export const governanceScopeEnum = pgEnum("governance_scope", [
   "workspace",
@@ -110,6 +134,15 @@ export const governanceRules = pgTable(
     principalOwnerId: text("principal_owner_id"),
 
     verdict: governanceVerdictEnum("verdict").notNull(),
+
+    // The named agent posture (`@synap/governance-policy/postures`) whose
+    // writer (`applyAgentPosture`) wrote this row (0536). NULL for every
+    // other row: a person's own rule, an earned widening, a settings-mirror
+    // allow, a host seed. A posture's `propose` row only TIGHTENS: it never
+    // outranks a `deny` that also matches (`rankGovernanceRuleCandidates`).
+    // Also names the posture a SPACE posture's rows encode, so boot can
+    // re-apply it (`reconcileAgentPostures`).
+    posture: text("posture"),
 
     sourceProposalId: uuid("source_proposal_id"),
 

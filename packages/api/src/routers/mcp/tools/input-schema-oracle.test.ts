@@ -101,11 +101,22 @@ const BAR_KIND =
 const HAND_ROLE =
   "the role travels with the hand-off (orchestration, founder 15 Dec 2026, backend#1987): a hand-off names the role the agent wears, after the manifest was frozen";
 
+const CHILD_ACTS =
+  "why an agent comes off a session (`removeAs`: stop ends its run, take_over makes the work the person's; migration 0538, orchestration wave L7), after the manifest was frozen";
+
+const DOCUMENT_AT =
+  "a document is read at a state (`at`: latest, released, a release number, a version id or a label; versions plan b24e4f1a, Track 2 slice 2), after the manifest was frozen";
+
+const RELAY_ANY_OWNER =
+  "synap_relay_answer relays a pod question from any owner agent, named by its id or `Q-<id8>` (plan b4e8769a A8, backend#2027), after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
+  "synap_get_document.properties.at": DOCUMENT_AT,
   "synap_create_cell.properties.contentKind.enum": BAR_KIND,
   "synap_create_cell.properties.contentKind.description": BAR_KIND,
   "synap_start_session.properties.role": HAND_ROLE,
   "synap_update_session.properties.role": HAND_ROLE,
+  "synap_relay_answer.properties.messageId.description": RELAY_ANY_OWNER,
   "synap_get_document.properties.limit.description": DOCUMENT_DOORS_HONEST,
   "synap_get_document.properties.offset.description": DOCUMENT_DOORS_HONEST,
   "synap_create_document.properties.reads.description": DOCUMENT_DOORS_HONEST,
@@ -152,6 +163,7 @@ const ACCEPTED: Record<string, string> = {
   "synap_update_session.properties.params.description": E3_PARAMS,
   "synap_update_session.properties.addAgentId.description": WORK_FIT,
   "synap_update_session.properties.removeAgentId": WORK_FIT,
+  "synap_update_session.properties.removeAs": CHILD_ACTS,
   "synap_set_start_page.properties.documentId": HOME_ANY_SURFACE,
   "synap_set_start_page.properties.projectId": HOME_ANY_SURFACE,
   "synap_set_start_page.properties.workspaceId.description": HOME_ANY_SURFACE,
@@ -209,6 +221,10 @@ const ACCEPTED: Record<string, string> = {
     "a rule's strength (Know-how, founder 11 Dec 2026): guidance or must, words only",
   "synap_update_rule.properties.strength":
     "a rule's strength (Know-how, founder 11 Dec 2026): guidance or must, omit to keep it",
+  "synap_capture.properties.entities.items.properties.distinctFrom":
+    "an agent's near-twin is linked, not filed (decision a74280cf, backend#1993): an item names the records it is NOT a twin of, after the manifest was frozen",
+  "synap_change_kind_scope.properties.aiPosture":
+    "a kind's near-twin posture rides the kind-settings door (decision a74280cf, backend#1993): aiPosture.nearTwin, after the manifest was frozen",
   "synap_set_start_page.properties.viewId":
     "one Home door (lane H3, founder 8 Dec 2026): a space's Home may be a view, finding 963f50e9",
   ...Object.fromEntries(

@@ -108,6 +108,7 @@ export {
 // caller's transaction, dispatch after commit, the sweeper for the rest.
 export {
   oweEvent,
+  oweEvents,
   oweAndDispatch,
   dispatchOwed,
   dispatchDueOwedEvents,
