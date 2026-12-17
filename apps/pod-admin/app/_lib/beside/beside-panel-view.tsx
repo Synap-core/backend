@@ -5,6 +5,13 @@
  * More, Close), its keys (`beside-keys.ts`) and the slot its body goes in.
  * Kept apart from the kinds' views (`beside-panel.tsx` mounts them), so the
  * head can be drawn and checked on its own.
+ *
+ * A body that is a page cell (`pageBody`, `BesidePage`) gets the panel
+ * whole: no head row and no More menu (the cell's own ⋯ is the one; Copy
+ * link is Share in full screen, the switch lives in the side nav), no
+ * padding, no scroll of the panel's own (the cell owns its scroll). The
+ * heading stays, read by assistive technology only: it still names the
+ * panel and takes the focus when the person opened it.
  */
 
 import {
@@ -51,6 +58,12 @@ const PLACEMENT_CLASS: Record<BesidePlacement, string> = {
   page: "sticky top-0 h-dvh self-start overflow-y-auto",
 };
 
+/** The same places for a page cell's panel: the cell owns the scroll. */
+const PAGE_BODY_CLASS: Record<BesidePlacement, string> = {
+  shell: "min-h-0 overflow-hidden",
+  page: "sticky top-0 h-dvh self-start overflow-hidden",
+};
+
 export interface BesidePanelProps {
   target: BesideTarget;
   placement: BesidePlacement;
@@ -63,6 +76,8 @@ export interface BesidePanelProps {
   canSwitchOff: boolean;
   /** True once after the person opened it: focus moves to its heading. */
   takeFocus?: () => boolean;
+  /** The body is a page cell: no head row, no padding (`BesidePage`). */
+  pageBody?: boolean;
   onClose: () => void;
   onOpenPage: () => void;
   onCopyLink: () => void;
@@ -77,6 +92,7 @@ export function BesidePanel({
   on,
   canSwitchOff,
   takeFocus,
+  pageBody = false,
   onClose,
   onOpenPage,
   onCopyLink,
@@ -126,67 +142,82 @@ export function BesidePanel({
       data-beside-kind={target.kind}
       className={[
         "beside-panel flex w-[370px] shrink-0 flex-col border-l border-foreground/[0.06]",
-        PLACEMENT_CLASS[placement],
+        pageBody ? PAGE_BODY_CLASS[placement] : PLACEMENT_CLASS[placement],
       ].join(" ")}
+      data-page-body={pageBody ? "" : undefined}
     >
-      <div className="flex items-center gap-1 border-b border-foreground/[0.06] px-4 py-2">
-        <h2
-          id={headingId}
-          ref={heading}
-          tabIndex={-1}
-          className="min-w-0 flex-1 truncate rounded-sm text-[13px] font-medium text-foreground/65 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-        >
+      {pageBody ? (
+        <h2 id={headingId} ref={heading} tabIndex={-1} className="sr-only">
           {noun}
         </h2>
-        <Button
-          as={Link}
-          href={page}
-          isIconOnly
-          size="sm"
-          variant="light"
-          radius="full"
-          aria-label={t("panel.openPage")}
-          title={t("panel.openPage")}
-        >
-          <Maximize2 aria-hidden className="h-4 w-4" />
-        </Button>
-        <Dropdown placement="bottom-end">
-          <DropdownTrigger>
-            <Button
-              isIconOnly
-              size="sm"
-              variant="light"
-              radius="full"
-              aria-label={t("panel.more")}
-              title={t("panel.more")}
-            >
-              <MoreHorizontal aria-hidden className="h-4 w-4" />
-            </Button>
-          </DropdownTrigger>
-          <DropdownMenu aria-label={t("panel.more")}>
-            {besideMenu(on, canSwitchOff).map((item) => (
-              <DropdownItem
-                key={item}
-                onPress={item === "copy-link" ? onCopyLink : onToggle}
+      ) : (
+        <div className="flex items-center gap-1 border-b border-foreground/[0.06] px-4 py-2">
+          <h2
+            id={headingId}
+            ref={heading}
+            tabIndex={-1}
+            className="min-w-0 flex-1 truncate rounded-sm text-[13px] font-medium text-foreground/65 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          >
+            {noun}
+          </h2>
+          <Button
+            as={Link}
+            href={page}
+            isIconOnly
+            size="sm"
+            variant="light"
+            radius="full"
+            aria-label={t("panel.openPage")}
+            title={t("panel.openPage")}
+          >
+            <Maximize2 aria-hidden className="h-4 w-4" />
+          </Button>
+          <Dropdown placement="bottom-end">
+            <DropdownTrigger>
+              <Button
+                isIconOnly
+                size="sm"
+                variant="light"
+                radius="full"
+                aria-label={t("panel.more")}
+                title={t("panel.more")}
               >
-                {t(MENU_WORD[item])}
-              </DropdownItem>
-            ))}
-          </DropdownMenu>
-        </Dropdown>
-        <Button
-          isIconOnly
-          size="sm"
-          variant="light"
-          radius="full"
-          aria-label={t("panel.close")}
-          title={t("panel.close")}
-          onPress={onClose}
-        >
-          <X aria-hidden className="h-4 w-4" />
-        </Button>
+                <MoreHorizontal aria-hidden className="h-4 w-4" />
+              </Button>
+            </DropdownTrigger>
+            <DropdownMenu aria-label={t("panel.more")}>
+              {besideMenu(on, canSwitchOff).map((item) => (
+                <DropdownItem
+                  key={item}
+                  onPress={item === "copy-link" ? onCopyLink : onToggle}
+                >
+                  {t(MENU_WORD[item])}
+                </DropdownItem>
+              ))}
+            </DropdownMenu>
+          </Dropdown>
+          <Button
+            isIconOnly
+            size="sm"
+            variant="light"
+            radius="full"
+            aria-label={t("panel.close")}
+            title={t("panel.close")}
+            onPress={onClose}
+          >
+            <X aria-hidden className="h-4 w-4" />
+          </Button>
+        </div>
+      )}
+      <div
+        className={
+          pageBody
+            ? "relative flex min-h-0 flex-1 flex-col"
+            : "flex flex-col px-4 py-5"
+        }
+      >
+        {children}
       </div>
-      <div className="flex flex-col px-4 py-5">{children}</div>
     </aside>
   );
 }
