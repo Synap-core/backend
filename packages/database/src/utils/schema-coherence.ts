@@ -49,6 +49,7 @@ import { focusSessions } from "../schema/focus-sessions.js";
 import { links } from "../schema/links.js";
 import { waits } from "../schema/waits.js";
 import { eventOutbox } from "../schema/event-outbox.js";
+import { writeReceipts } from "../schema/write-receipts.js";
 
 /**
  * A single column the runtime requires to exist.
@@ -260,6 +261,40 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "documents",
     column: "refresh_automation_id",
     addedBy: "0387_document_scope_refresher.sql",
+  },
+  // Document releases (0533, versions plan b24e4f1a). Every document read
+  // selects `documentReadColumns`, which names `released_version_id`: without
+  // it every document get and list 500s. The version history reads every
+  // `document_versions` column (`getVersionPreview` spreads the row).
+  {
+    table: "documents",
+    column: "released_version_id",
+    addedBy: "0533_document_releases.sql",
+  },
+  {
+    table: "document_versions",
+    column: "kind",
+    addedBy: "0533_document_releases.sql",
+  },
+  {
+    table: "document_versions",
+    column: "release_number",
+    addedBy: "0533_document_releases.sql",
+  },
+  {
+    table: "document_versions",
+    column: "label",
+    addedBy: "0533_document_releases.sql",
+  },
+  {
+    table: "document_versions",
+    column: "released_by",
+    addedBy: "0533_document_releases.sql",
+  },
+  {
+    table: "document_versions",
+    column: "released_at",
+    addedBy: "0533_document_releases.sql",
   },
   // notification_preferences — per-person push categories (0289). The
   // producer reads it on every os-channel notification; missing, the push
@@ -1771,6 +1806,14 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "principal_owner_id",
     addedBy: "0420_governance_rule_subject.sql",
   },
+  // The posture marker (0536): every rule read selects it (a posture's
+  // `propose` never outranks a deny), so without it the resolver fails on
+  // every agent write.
+  {
+    table: "governance_rules",
+    column: "posture",
+    addedBy: "0536_governance_rules_posture.sql",
+  },
   {
     table: "governance_ceilings",
     column: "principal_class",
@@ -2573,6 +2616,19 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "scheduled_job_runs",
     column: "last_success_at",
     addedBy: "0532_scheduled_job_runs.sql",
+  },
+  // Write receipts (0531): the Hub Idempotency-Key and MCP write claim.
+  // Absence means every guarded write's claim fails and runs unguarded (the
+  // store fails open), so a retried write duplicates again.
+  {
+    table: "write_receipts",
+    column: "request_hash",
+    addedBy: "0531_write_receipts.sql",
+  },
+  {
+    table: "write_receipts",
+    column: "response_body",
+    addedBy: "0531_write_receipts.sql",
   },
 
   // session_runners — who holds a session's change-feed wait (0342). Absence
@@ -3762,6 +3818,10 @@ const REQUIRED_INDEX_TABLES = [
   // once" (the door's insert conflicts on it); the pending and per-subject
   // partial indexes are what the claim's turn check and the sweep read.
   eventOutbox,
+  // Write receipts (0531): `write_receipts_claim_uq` IS "one receipt per
+  // principal, door, key and request"; the claim conflicts on it. The purge
+  // reads `write_receipts_created_at_idx`.
+  writeReceipts,
 ] as const;
 
 /** Every index declared in the drizzle schema but absent from the live DB. */

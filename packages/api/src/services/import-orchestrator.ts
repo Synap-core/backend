@@ -36,6 +36,7 @@ import {
   planImportIdentities,
   summarizeIdentities,
   type ImportIdentitiesSummary,
+  type PodIdentityCandidate,
 } from "../import/import-identities.js";
 import {
   addLinkTargetItems,
@@ -67,6 +68,7 @@ import {
 } from "../import/import-deep.js";
 import {
   buildCorpusMap,
+  folderNoteGate,
   orderItemsByCorpusMap,
   planFolderHandling,
   type CorpusFolderEntry,
@@ -76,6 +78,7 @@ import {
 import {
   buildImportQualityReport,
   measureImportIntegrity,
+  podHoldsFileText,
 } from "../import/quality-report.js";
 import { SharedGraphResolver } from "../import/shared-graph-resolver.js";
 import { resolveIntelligenceService } from "../utils/intelligence-routing.js";
@@ -146,24 +149,28 @@ const logger = createLogger({ module: "import-orchestrator" });
 
 /**
  * Who each row of a run IS (`planImportIdentities`), plus what the folder
- * notes need from it: the row each folded row became, and the rows linked to
- * an older pod entity by NAME alone (never a folder's parent: its notes would
- * hang under an unrelated entity). ONE plan for every path: the AI path used
- * to file none, so a new note named like any pod record of its kind (the
- * vault's second "IA" note, another file's note) stopped the approval at the
- * same-name gate (finding a19f7e22, proposal 9f87d016).
+ * notes and the quality report need from it: the row each folded row became,
+ * the rows linked to an older pod entity by NAME (`linkedByName`, with that
+ * record in `linkedByNameTo`), and those of them whose record was imported
+ * from the SAME file (`linkedSameFile`: its `sourcePath`, a moved or copied
+ * vault). Which of them may still be a folder's note: `folderNoteGate`. ONE
+ * plan for every path: the AI path used to file none, so a new note named
+ * like any pod record of its kind (the vault's second "IA" note, another
+ * file's note) stopped the approval at the same-name gate (finding a19f7e22,
+ * proposal 9f87d016).
  */
 async function planRunIdentities(
   ctx: Parameters<typeof lookupImportIdentityCandidates>[0],
   operations: CompositeProposalOperation[],
   sourceByRef: ReadonlyMap<string, string>
 ) {
+  const lookup = await lookupImportIdentityCandidates(ctx, operations);
   const plan = planImportIdentities({
     operations,
     // Each row's source file, for rows read one per file: two same-name rows
     // from different files are two things, never folded by name (rule 4).
     sourceByRef,
-    ...(await lookupImportIdentityCandidates(ctx, operations)),
+    ...lookup,
   });
   const keptRefs = new Set(
     plan.operations.flatMap((o) =>
@@ -178,7 +185,92 @@ async function planRunIdentities(
   const linkedByName = new Set(
     plan.matchedByName.flatMap((d) => (keptRefs.has(d.ref) ? [d.ref] : []))
   );
-  return { plan, foldedInto, linkedByName };
+  const podById = new Map<string, PodIdentityCandidate>();
+  for (const list of lookup.podCandidates.values())
+    for (const c of list) podById.set(c.id, c);
+  const linkedByNameTo = new Map<string, PodIdentityCandidate>();
+  const linkedSameFile = new Set<string>();
+  for (const d of plan.matchedByName) {
+    const pod = d.target ? podById.get(d.target) : undefined;
+    if (!keptRefs.has(d.ref) || !pod) continue;
+    linkedByNameTo.set(d.ref, pod);
+    const theirs = pod.properties.sourcePath;
+    const ours = sourceByRef.get(d.ref);
+    if (
+      typeof theirs === "string" &&
+      ours !== undefined &&
+      theirs.normalize("NFC") === ours.normalize("NFC")
+    ) {
+      linkedSameFile.add(d.ref);
+    }
+  }
+  return { plan, foldedInto, linkedByName, linkedByNameTo, linkedSameFile };
+}
+
+/**
+ * The rows linked by name to a pod record that already holds their file's
+ * text (`podHoldsFileText`): the record's stored hash against the file's,
+ * else (a record with no hash) its body, read here for those rows only. A
+ * body that cannot be read leaves its row counted as lost. Finding 2a73c037.
+ */
+async function linkedWithSameText(
+  userId: string,
+  args: {
+    items: ReadonlyArray<{ body?: string; sourceFile?: string; title: string }>;
+    refOfItem: (i: number) => string | undefined;
+    linkedByNameTo: ReadonlyMap<string, PodIdentityCandidate>;
+    /** The run's files: path → `importContentHash` of the text sent. */
+    fileHashByPath: ReadonlyMap<string, string>;
+  }
+): Promise<Set<string>> {
+  const same = new Set<string>();
+  const pending: Array<{
+    ref: string;
+    file: { contentHash?: string; body: string; title: string };
+    podId: string;
+  }> = [];
+  args.items.forEach((item, i) => {
+    const ref = args.refOfItem(i);
+    const pod = ref ? args.linkedByNameTo.get(ref) : undefined;
+    if (!ref || !pod || !item.body?.trim()) return;
+    const contentHash = item.sourceFile
+      ? args.fileHashByPath.get(item.sourceFile)
+      : undefined;
+    const file = {
+      ...(contentHash ? { contentHash } : {}),
+      body: item.body,
+      title: item.title,
+    };
+    const verdict = podHoldsFileText(file, pod);
+    if (verdict === "same") same.add(ref);
+    else if (verdict === "unknown") pending.push({ ref, file, podId: pod.id });
+  });
+  if (pending.length === 0) return same;
+  const now = await readChangedEntities({
+    userId,
+    entityIds: [...new Set(pending.map((p) => p.podId))],
+  });
+  for (const p of pending) {
+    const current = now.get(p.podId);
+    if (!current) continue;
+    const verdict = podHoldsFileText(p.file, {
+      title: current.title,
+      properties: current.properties,
+      body: current.body?.content ?? null,
+    });
+    if (verdict === "same") same.add(p.ref);
+  }
+  return same;
+}
+
+/** Each file of the run (`input.items`) → the hash of the text it sent. */
+function fileHashesOf(
+  items: ReadonlyArray<{ path: string; content: string }>
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const it of items)
+    if (!out.has(it.path)) out.set(it.path, importContentHash(it.content));
+  return out;
 }
 
 /**
@@ -647,6 +739,8 @@ export class ImportOrchestrator {
       workspaceId: string | null;
       corpusMap: CorpusMap;
       folderHandling: ReadonlyArray<CorpusFolderEntry> | undefined;
+      /** The run's source root id, when it names one (`sourceKey`). */
+      sourceKey?: string | null;
     }
   ): Promise<{
     operations: CompositeProposalOperation[];
@@ -674,6 +768,7 @@ export class ImportOrchestrator {
         return noun ? noun.charAt(0).toUpperCase() + noun.slice(1) : slug;
       },
       withheld: context.withheld,
+      sourceKey: args.sourceKey ?? null,
     });
     const { structure } = plan;
     const empty =
@@ -772,6 +867,7 @@ export class ImportOrchestrator {
       validateEntity,
       profileCatalog,
       csvPlannerProfiles,
+      availableRelationTypes,
     } = await this.resolveProfileHints();
     refuseItemWorkspacesOutsideReach(input.items, availableWorkspaces);
 
@@ -902,6 +998,7 @@ export class ImportOrchestrator {
     let runFolds: {
       foldedInto: ReadonlyMap<string, string>;
       linkedByName: ReadonlySet<string>;
+      linkedByNameTo: ReadonlyMap<string, PodIdentityCandidate>;
     } | null = null;
     let recordFileByRef = new Map<string, string>();
     let stats: Record<string, unknown> = {};
@@ -947,7 +1044,7 @@ export class ImportOrchestrator {
       // The pod's projects the model may file a note into. Read before the
       // model call: a failed read is this import's failure, never "the AI is
       // unavailable".
-      const availableProjects = await readProjectsForModel(userId);
+      const availableProjects = await readProjectsForModel(userId, workspaceId);
       try {
         const { client } = await resolveIntelligenceService({
           userId,
@@ -962,6 +1059,7 @@ export class ImportOrchestrator {
             validSlugs,
             availableWorkspaces,
             availableProjects,
+            ...(availableRelationTypes ? { availableRelationTypes } : {}),
             runWorkspaceId: workspaceId,
             resolveExisting: makeGraphResolver(searchService, {
               userId,
@@ -1012,7 +1110,7 @@ export class ImportOrchestrator {
               srcRefs.has(`src${i}`)
                 ? (ids.foldedInto.get(`src${i}`) ?? `src${i}`)
                 : undefined,
-            { canBeFolderNote: (ref) => !ids.linkedByName.has(ref) }
+            { canBeFolderNote: folderNoteGate(ids) }
           );
           // Content graph, then folder-note hierarchy links.
           operations = [...ids.plan.operations, ...folders.operations];
@@ -1106,18 +1204,16 @@ export class ImportOrchestrator {
       // a distinct subject (`separate`). Otherwise one same-name row refuses
       // the whole approval at the weak same-name gate.
       // Rows of a table or export carry no source file and fold as before.
-      const {
-        plan: identityPlan,
-        foldedInto,
-        linkedByName,
-      } = await planRunIdentities(this.ctx, graphOps, fileByRef);
+      const runIds = await planRunIdentities(this.ctx, graphOps, fileByRef);
+      const { plan: identityPlan, foldedInto } = runIds;
       identities = summarizeIdentities(identityPlan);
       proposedIdentityResolutionByRef = identityPlan.identityResolutionByRef;
-      runFolds = { foldedInto, linkedByName };
+      runFolds = runIds;
       // Folder notes, decided on the rows as identities left them: a row
-      // folded into an earlier one is that row, and a note linked to an older
-      // pod entity by NAME alone never parents this folder (its notes would
-      // hang under an unrelated entity); that folder stays `tag`.
+      // folded into an earlier one is that row, and an `index` / `readme`
+      // note linked to an older pod entity by NAME alone never parents this
+      // folder (its notes would hang under an unrelated entity); that folder
+      // stays `tag` (`folderNoteGate`).
       const folders = planFolderHandling(
         items,
         corpusMap,
@@ -1126,7 +1222,7 @@ export class ImportOrchestrator {
           const ref = proposal.items[i]?.tempId;
           return ref ? (foldedInto.get(ref) ?? ref) : undefined;
         },
-        { canBeFolderNote: (ref) => !linkedByName.has(ref) }
+        { canBeFolderNote: folderNoteGate(runIds) }
       );
       corpusMapSummary = folders.corpusMap;
       operations = [...identityPlan.operations, ...folders.operations];
@@ -1189,6 +1285,7 @@ export class ImportOrchestrator {
         workspaceId,
         corpusMap,
         folderHandling: corpusMapSummary?.folderHandling,
+        sourceKey: input.sourceRootId ?? null,
       }
     );
     operations = vault.operations;
@@ -1303,7 +1400,18 @@ export class ImportOrchestrator {
     const integrity = measureImportIntegrity({
       items,
       refOfItem: (i) => itemRefs[i],
-      ...(runFolds ? runFolds : {}),
+      ...(runFolds
+        ? {
+            foldedInto: runFolds.foldedInto,
+            linkedByName: runFolds.linkedByName,
+            linkedSameText: await linkedWithSameText(userId, {
+              items,
+              refOfItem: (i) => itemRefs[i],
+              linkedByNameTo: runFolds.linkedByNameTo,
+              fileHashByPath: fileHashesOf(input.items),
+            }),
+          }
+        : {}),
       rawPaths: input.rawPaths ?? input.items.map((it) => it.path),
       knownPaths: [...(root?.known.values() ?? [])].map((k) => k.path),
     });
@@ -1917,6 +2025,7 @@ export class ImportOrchestrator {
       validSlugs,
       availableWorkspaces,
       validateEntity,
+      availableRelationTypes,
     } = await this.resolveProfileHints();
     refuseItemWorkspacesOutsideReach(input.items, availableWorkspaces);
     let items = withNamedHomes(
@@ -2003,7 +2112,7 @@ export class ImportOrchestrator {
 
     const totalChunks = Math.max(1, Math.ceil(items.length / chunkSize));
     // The pod's projects the model may file a note into, read once.
-    const availableProjects = await readProjectsForModel(userId);
+    const availableProjects = await readProjectsForModel(userId, workspaceId);
     for (let c = 0; c < totalChunks; c++) {
       const chunk = items.slice(c * chunkSize, (c + 1) * chunkSize);
       if (chunk.length === 0) continue;
@@ -2026,6 +2135,7 @@ export class ImportOrchestrator {
           validSlugs,
           availableWorkspaces,
           availableProjects,
+          ...(availableRelationTypes ? { availableRelationTypes } : {}),
           runWorkspaceId: workspaceId,
           resolveExisting: (slug, title) => shared.resolveExisting(slug, title),
           seedExistingNames: shared.getExistingEntityNames(),
@@ -2158,7 +2268,7 @@ export class ImportOrchestrator {
         const ref = `c${Math.floor(i / chunkSize)}_src${i % chunkSize}`;
         return srcRefs.has(ref) ? (ids.foldedInto.get(ref) ?? ref) : undefined;
       },
-      { canBeFolderNote: (ref) => !ids.linkedByName.has(ref) }
+      { canBeFolderNote: folderNoteGate(ids) }
     );
     operations.push(...folders.operations);
 
@@ -2202,6 +2312,7 @@ export class ImportOrchestrator {
       workspaceId,
       corpusMap,
       folderHandling: folders.corpusMap.folderHandling,
+      sourceKey: input.sourceRootId ?? null,
     });
     operations.length = 0;
     for (const op of vault.operations) operations.push(op);
@@ -2223,6 +2334,12 @@ export class ImportOrchestrator {
       refOfItem: refOfLargeItem,
       foldedInto: ids.foldedInto,
       linkedByName: ids.linkedByName,
+      linkedSameText: await linkedWithSameText(userId, {
+        items,
+        refOfItem: refOfLargeItem,
+        linkedByNameTo: ids.linkedByNameTo,
+        fileHashByPath: fileHashesOf(input.items),
+      }),
       rawPaths: input.rawPaths ?? input.items.map((it) => it.path),
       knownPaths: [...(root?.known.values() ?? [])].map((k) => k.path),
     });

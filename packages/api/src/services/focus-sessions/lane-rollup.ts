@@ -4,7 +4,7 @@
  * A child session (`session --spawned_from--> session`) may be spawned FOR
  * one output its parent declared: `forOutput` on the start, recorded on the
  * edge (`metadata.forOutput`) only after {@link checkSpawnTarget} passed.
- * When that child closes DONE (the close event's `closedAs`, W8a) and its own
+ * When that child closes DONE (its `closedAs`, W8a, read off its row) and its own
  * output of the same key is delivered, the parent's output is met through
  * the one `done` door (`satisfyStageSlotsFromChild`) as `ref` evidence: the
  * child slot's own pointer, else the child session.
@@ -23,10 +23,15 @@
  * another. Its metadata is written by the spawn producer only: the Hub
  * `POST /links` door refuses metadata on `spawned_from` (backend#1199 N1).
  *
- * A reactor on the close EVENT, never a line in a close door, for the reason
- * `every-close-door-reaches-every-exit.test.ts` gives: every close goes
- * through `completeFocusSession`, which emits the event, and a reaction
- * registered off it cannot be forgotten by the next door.
+ * A BUILT-IN RULE on the session's close MOVE (R5b,
+ * `builtin:lane-delivers-to-parent`, `@synap/jobs` reactions), never a line
+ * in a close door: every close goes through `completeFocusSession`, which owes
+ * the move, and a rule on it cannot be forgotten by the next door
+ * (`every-close-door-reaches-every-exit.test.ts`). The rule's `roll_up`
+ * effect (`reactions/roll-up-effect.ts`, its `spawned_for` arm) PLANS here
+ * ({@link planLaneRollup}, read only) and APPLIES here
+ * ({@link applyLaneRollup}, the done door of a child's delivery), with the
+ * rule's cause on the slot's transition.
  *
  * WHAT A ROLLUP MAY CAUSE: the met slot owes its move like any other
  * (`oweSlotTransitions`), so it CAN advance the parent's step through W6
@@ -52,10 +57,10 @@
  *     never a delivery.
  *
  * Idempotent: a parent slot already done is never re-stamped, so a replayed
- * event changes nothing. Never throws (the close has committed): a failure is
- * logged at error level, and a TRANSIENT failure loses that rollup with no
- * repair (nothing replays the event); the parent's slot stays open and can be
- * met by any other door.
+ * move changes nothing. The plan never throws for a miss (it is said in the
+ * log, {@link logRollupMiss}); a fault while applying is the reactions job's:
+ * logged, and the job retried (the done door is a compare-and-set, so a
+ * retry writes once).
  */
 
 import { createLogger } from "@synap-core/core";
@@ -71,18 +76,12 @@ import {
 import {
   CRITERION_SLOT_KIND,
   PARAM_SLOT_KIND,
+  closedNotDoneRecorded,
+  sessionClosedAs,
 } from "@synap-core/types/focus-sessions";
-import { checkedOutputKeys } from "@synap-core/types/units";
+import { checkedOutputKeys, slotStatusOf } from "@synap-core/types/units";
+import type { TransitionCause } from "@synap-core/types/lifecycle";
 import { readCriteria, type ExpectedOutput } from "@synap/playbooks";
-import {
-  registerReactor,
-  type Reactor,
-  type SideEffectPayload,
-} from "@synap/events";
-import {
-  FOCUS_SESSION_CLOSE_ACTION,
-  FOCUS_SESSION_SUBJECT_TYPE,
-} from "./close-event.js";
 import { deriveSlotKeys } from "./slot-keys.js";
 import { readStageOf } from "../playbooks/stage-of.js";
 import { readSessionRunManifest } from "../intake/record-session-run-manifest.js";
@@ -209,30 +208,46 @@ export async function resolveSpawnTarget(input: {
   });
 }
 
-export type LaneRollupResult =
+/** The write a lane's roll-up makes: the parent's ONE output, met by the lane. */
+export interface LaneRollupWrite {
+  childSessionId: string;
+  parentSessionId: string;
+  /** Both sessions' owner: the parent is read on the child's owner only. */
+  ownerUserId: string;
+  /** The output the lane was spawned for, by key in both sessions. */
+  key: string;
+  parentLabel: string;
+  childLabel: string;
+  /** The parent's slot status the plan read (the compare-and-set's `from`). */
+  expectedFrom: string;
+  /** The child sits in another space: it is cited by its session only. */
+  crossSpace: boolean;
+}
+
+export type LaneRollupPlan =
   | {
       status: "not_done" | "step_child" | "rerun" | "no_parent" | "no_target";
     }
   /** Several `spawned_from` edges: no single parent to write. */
   | { status: "ambiguous_parent"; parentSessionIds: string[] }
-  /** A target was recorded, and still nothing was met: said in the log. */
+  /** A target was recorded, and still nothing is to be met: said in the log. */
   | {
       status: "parent_ended" | "nothing_matched";
       parentSessionId: string;
       key: string;
     }
-  | { status: "rolled_up"; satisfied: string[]; crossSpace: boolean };
+  | ({ status: "planned" } & LaneRollupWrite);
 
 /**
- * Roll a closed child's delivered output up into the parent's output it was
- * spawned for (see the header). `closedAs` is the close event's: only `done`
- * rolls anything up.
+ * What a closed child's roll-up would write (see the header), read only:
+ * the parent's output it was spawned for, when the child closed DONE (its
+ * `closedAs`, re-derived from its row: THE derivation, `sessionClosedAs`)
+ * with its own output of that key delivered, and the parent's still open to
+ * it (`selectSlotsDeliveredByChild`, the door's own pick).
  */
-export async function rollUpLane(
-  childSessionId: string,
-  closedAs: unknown
-): Promise<LaneRollupResult> {
-  if (closedAs !== "done") return { status: "not_done" };
+export async function planLaneRollup(
+  childSessionId: string
+): Promise<LaneRollupPlan> {
   const child = await db.query.focusSessions.findFirst({
     columns: {
       id: true,
@@ -241,11 +256,20 @@ export async function rollUpLane(
       workspaceId: true,
       metadata: true,
       expectedOutputs: true,
+      verificationReport: true,
     },
     where: eq(focusSessions.id, childSessionId),
   });
-  // Reopened since the event: it is not done any more.
-  if (!child || child.status !== "closed") return { status: "not_done" };
+  // Reopened since the move, or closed with required work open: not done.
+  if (
+    !child ||
+    sessionClosedAs(
+      child.status,
+      closedNotDoneRecorded(child.verificationReport)
+    ) !== "done"
+  ) {
+    return { status: "not_done" };
+  }
   if (readStageOf(child.metadata)) return { status: "step_child" };
   if (readSessionRunManifest(child.metadata)?.rerun) return { status: "rerun" };
 
@@ -267,6 +291,7 @@ export async function rollUpLane(
       closedAt: true,
       workspaceId: true,
       expectedOutputs: true,
+      criteria: true,
     },
     // The owner floor: the parent is read on the child's owner only.
     where: and(
@@ -275,7 +300,7 @@ export async function rollUpLane(
     ),
   });
   if (!parent) return { status: "no_parent" };
-  const { satisfyStageSlotsFromChild, sessionMayBeMetByRef } =
+  const { selectSlotsDeliveredByChild, sessionMayBeMetByRef } =
     await import("./satisfy-expected-output.js");
   // A cancelled or failed parent, or one closed past the approval window:
   // its record is not rewritten after the fact.
@@ -303,67 +328,100 @@ export async function rollUpLane(
   if (!parentSlot || !isDelivery(parentSlot)) {
     return missed("nothing_matched");
   }
-
   const crossSpace = parent.workspaceId !== child.workspaceId;
-  const verdict = await satisfyStageSlotsFromChild({
-    sessionId: parent.id,
-    userId: child.userId,
-    childSessionId: child.id,
-    wanted: [
-      {
-        parentKey: key,
-        parentLabel: parentSlot.label,
-        childKey: key,
-        childLabel: childSlot.label,
-      },
-    ],
-    crossSpace,
-    reason: "Its lane delivered it.",
-  });
-  if (verdict.satisfied.length === 0) return missed("nothing_matched");
+  const wanted = laneWanted(key, parentSlot, childSlot);
+  // The door's own pick: already met, retired, or checked by a required
+  // criterion meets nothing.
+  const picks = selectSlotsDeliveredByChild(
+    parentSlots,
+    childSlots,
+    [wanted],
+    checkedOutputKeys(readCriteria(parent.criteria)),
+    child.id,
+    { crossSpace }
+  );
+  if (picks.length === 0) return missed("nothing_matched");
   return {
-    status: "rolled_up",
-    satisfied: verdict.satisfied.map((s) => s.key),
+    status: "planned",
+    childSessionId: child.id,
+    parentSessionId: parent.id,
+    ownerUserId: child.userId,
+    key,
+    parentLabel: parentSlot.label,
+    childLabel: childSlot.label,
+    expectedFrom: slotStatusOf(parentSlot, parentSlots),
     crossSpace,
   };
 }
 
-/** The reactor: every session close; rolls up the ones that closed done. */
-export const laneRollupReactor: Reactor = {
-  id: "lane-rollup",
-  match: (payload: SideEffectPayload) =>
-    payload.subjectType === FOCUS_SESSION_SUBJECT_TYPE &&
-    payload.action === FOCUS_SESSION_CLOSE_ACTION,
-  async handler(payload: SideEffectPayload) {
-    const closedId =
-      (payload.data?.sessionId as string | undefined) ?? payload.subjectId;
-    if (!closedId) return;
-    try {
-      // The pod's act on the owner's behalf, not the closing agent's: no
-      // acting agent, no calling key's grant (`closing-report-reactor.ts`).
-      const result = await runOutsideRequestContext(() =>
-        rollUpLane(closedId, payload.data?.closedAs)
-      );
-      logRollupMiss(closedId, result);
-    } catch (err) {
-      logger.error(
-        { err, sessionId: closedId },
-        "lane rollup: the lane closed but its output did not reach its parent"
-      );
-    }
-  },
-};
+function laneWanted(
+  key: string,
+  parentSlot: Pick<ExpectedOutput, "label">,
+  childSlot: Pick<ExpectedOutput, "label">
+) {
+  return {
+    parentKey: key,
+    parentLabel: parentSlot.label,
+    childKey: key,
+    childLabel: childSlot.label,
+  };
+}
+
+/**
+ * Meet the parent's output through the done door of a child's delivery
+ * (`satisfyStageSlotsFromChild`: it re-picks under the parent's row lock, so
+ * a slot met or retired meanwhile is left as it is), with the rule's cause on
+ * the slot's transition. `met`: it moved; `already`: it stands met (a
+ * retried move); `left`: it no longer takes the lane's delivery.
+ */
+export async function applyLaneRollup(
+  write: LaneRollupWrite,
+  cause: TransitionCause | null
+): Promise<"met" | "already" | "left"> {
+  const { satisfyStageSlotsFromChild } =
+    await import("./satisfy-expected-output.js");
+  // The pod's act on the owner's behalf: no acting agent, no calling key's
+  // grant (`closing-report-reactor.ts`).
+  const verdict = await runOutsideRequestContext(() =>
+    satisfyStageSlotsFromChild({
+      sessionId: write.parentSessionId,
+      userId: write.ownerUserId,
+      childSessionId: write.childSessionId,
+      wanted: [
+        laneWanted(
+          write.key,
+          { label: write.parentLabel },
+          { label: write.childLabel }
+        ),
+      ],
+      crossSpace: write.crossSpace,
+      reason: "Its lane delivered it.",
+      cause,
+    })
+  );
+  if (verdict.satisfied.some((s) => s.key === write.key)) return "met";
+  const parent = await db.query.focusSessions.findFirst({
+    columns: { expectedOutputs: true },
+    where: and(
+      eq(focusSessions.id, write.parentSessionId),
+      eq(focusSessions.userId, write.ownerUserId)
+    ),
+  });
+  const slots = slotsOf(parent?.expectedOutputs);
+  const slot = slots[deriveSlotKeys(slots).indexOf(write.key)];
+  return slot?.status === "done" ? "already" : "left";
+}
 
 /**
  * A lane that was spawned for an output (or has several parents) and still
- * rolled nothing up is said in the log, with the child and the parent: the
- * parent's slot stays open and someone will ask why. A child spawned for no
- * output, closed not done, a step's run or a rerun is the rule working, not
- * a miss, and is not logged.
+ * has nothing to roll up is said in the log, with the child and the parent:
+ * the parent's slot stays open and someone will ask why. A child spawned for
+ * no output, closed not done, a step's run or a rerun is the rule working,
+ * not a miss, and is not logged.
  */
 export function logRollupMiss(
   childSessionId: string,
-  result: LaneRollupResult
+  result: LaneRollupPlan
 ): void {
   if (result.status === "ambiguous_parent") {
     logger.warn(
@@ -390,14 +448,4 @@ export function logRollupMiss(
         : "lane rollup: the lane closed done but met nothing in its parent (its output not delivered, or the parent's already met or not a delivery)"
     );
   }
-}
-
-let registered = false;
-
-/** Register the reactor. Called once at boot (`apps/api` side-effect reactors). */
-export function registerLaneRollupReactor(): void {
-  if (registered) return;
-  registered = true;
-  registerReactor(laneRollupReactor);
-  logger.info("Registered lane rollup reactor");
 }

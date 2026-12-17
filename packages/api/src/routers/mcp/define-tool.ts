@@ -127,6 +127,14 @@ export interface ToolDefinition<
    * whose calls run one (start_session's launch), given the call's arguments.
    */
   untimed?: Untimed | ((args: Record<string, unknown>) => Untimed | null);
+  /**
+   * Why an identical repeat of this write is a NEW intent, never deduped by
+   * its content (`write-receipt.ts`): a rerun, a trigger, an upload URL, a
+   * post that asks the AI. A function for a tool only some of whose calls
+   * are (post_message's triggerAI), given the call's arguments. An explicit
+   * `idempotencyKey` is honoured either way.
+   */
+  repeatable?: string | ((args: Record<string, unknown>) => boolean);
 }
 
 /** Why the Hub request guard never times a call out. */
@@ -604,6 +612,22 @@ export function toolUntimed(
       ? def.untimed({ ...args, ...reg().aliases.get(name)?.alias.fixedArgs })
       : def.untimed;
   return untimed ?? (def.annotations?.openWorldHint ? "model" : null);
+}
+
+/**
+ * True when an identical repeat of this call is a new intent (its tool's
+ * `repeatable`, read with the call's arguments, an old name's fixed ones
+ * included): the MCP write receipt never dedupes it by content.
+ */
+export function toolRepeatable(
+  name: string,
+  args: Record<string, unknown> = {}
+): boolean {
+  const def = toolDefinition(name);
+  if (!def?.repeatable) return false;
+  return typeof def.repeatable === "function"
+    ? def.repeatable({ ...args, ...reg().aliases.get(name)?.alias.fixedArgs })
+    : true;
 }
 
 /**

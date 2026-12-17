@@ -18,8 +18,9 @@
  *      plus "None of these"), on a session of its own. A later pass keeps
  *      that ONE card current (an agent linked meanwhile leaves it, a new one
  *      joins it) and never files a second while it is open;
- *   3. the answer (`agentTemplateAnswerReactor`) links each agent to the
- *      program the person picked; "None of these" is remembered on the agent
+ *   3. the answer (routed by the answer router to
+ *      {@link agentTemplateQuestion}) links each agent to the program the
+ *      person picked; "None of these" is remembered on the agent
  *      (`agent_metadata.templateNone`) so it is never asked again.
  *
  * Only agents a person connected are considered: never the pod's own agents
@@ -40,7 +41,6 @@ import {
   focusSessions,
 } from "@synap/database";
 import { users } from "@synap/database/schema";
-import { registerReactor, type Reactor } from "@synap/events";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { OPEN_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
@@ -54,6 +54,7 @@ import {
   type InstalledAgentTemplate,
 } from "./installed.js";
 import { linkAgentToTemplate } from "./link.js";
+import type { QuestionKind } from "../reactions/answer-router.js";
 
 const logger = createLogger({ module: "agent-template-self-heal" });
 
@@ -503,43 +504,33 @@ export async function applyAgentTemplateAnswer(p: {
   return out;
 }
 
-export const agentTemplateAnswerReactor: Reactor = {
-  id: "agent-template-answer",
-  match: (payload) =>
-    payload.subjectType === "focus_session" &&
-    payload.action === "slot_answered" &&
-    payload.data?.kind === AGENT_TEMPLATE_ASK_SLOT_KIND,
-  async handler(payload) {
-    const value = payload.data?.value as {
-      type?: string;
-      values?: Record<string, unknown>;
-    } | null;
-    const answeredBy =
-      (payload.data?.answeredBy as string | undefined) ?? payload.userId;
-    if (value?.type !== "form" || !value.values || !answeredBy) return;
-    try {
-      const out = await applyAgentTemplateAnswer({
-        answeredBy,
-        values: value.values,
-      });
-      logger.info(
-        { sessionId: payload.subjectId, ...out },
-        "Agent template answer applied"
-      );
-    } catch (err) {
-      logger.error(
-        { err, sessionId: payload.subjectId },
-        "Applying the agent template answer FAILED — the answer is recorded"
-      );
-    }
+/**
+ * The question kind "Which program is each agent?" (R5c, the answer
+ * router's registry, `reactions/answer-router.ts`): its card's own slot
+ * kind, answered with the form.
+ */
+export const agentTemplateQuestion: QuestionKind = {
+  key: AGENT_TEMPLATE_ASK_SLOT_KIND,
+  recognizes: (answered) => {
+    const value = answered.value as { type?: string; values?: unknown } | null;
+    return (
+      answered.kind === AGENT_TEMPLATE_ASK_SLOT_KIND &&
+      value?.type === "form" &&
+      !!value.values &&
+      typeof value.values === "object"
+    );
+  },
+  async answer(answered) {
+    const value = answered.value as { values: Record<string, unknown> };
+    if (!answered.answeredBy) return false;
+    const out = await applyAgentTemplateAnswer({
+      answeredBy: answered.answeredBy,
+      values: value.values,
+    });
+    logger.info(
+      { sessionId: answered.sessionId, ...out },
+      "Agent template answer applied"
+    );
+    return out.linked.length + out.none.length > 0;
   },
 };
-
-let registered = false;
-
-/** Register the answer reactor. Called once at API boot. */
-export function registerAgentTemplateAnswerReactor(): void {
-  if (registered) return;
-  registered = true;
-  registerReactor(agentTemplateAnswerReactor);
-}

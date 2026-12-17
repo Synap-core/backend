@@ -63,7 +63,11 @@ beforeAll(async () => {
   process.env.RATE_LIMIT_CALENDAR_FEED_IP_MAX = String(CALENDAR_IP_MAX);
   process.env.RATE_LIMIT_OAUTH_TOKEN_IP_CEILING = String(TOKEN_CEILING);
   ({ rateLimitMiddleware } = await import("./security.js"));
-});
+  // A cold import of `security.ts` loads the whole `@synap/api` barrel (it
+  // imports `getDynamicCorsOrigins` and `mcpReadOnlyToolNames` from it): on
+  // the devbox it outlasts the default 30 s hook budget at main itself
+  // (2e2a6f12), and in CI it sits close to it. The budget is the cold import's.
+}, 120_000);
 
 describe("every rate-limit 429 carries Retry-After", () => {
   it("one key's own crud write bucket (what a pod app spends): Retry-After and its RateLimit numbers", async () => {
