@@ -4968,6 +4968,7 @@ export function toolDefinitions() {
       name: "synap_capture",
       group: "entry",
       access: fence.WRITE,
+      guardedWrite: "internal",
       supersedes: { method: "POST", route: "/capture/graph" },
       brief: {
         governance: null, // capture pipeline gates upstream, not per-entity checkPermissionOrPropose
@@ -7734,6 +7735,7 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_run_capability",
+      guardedWrite: "external",
       group: "capabilities",
       access: fence.WRITE,
       supersedes: { method: "POST", route: "/capabilities/execute" },

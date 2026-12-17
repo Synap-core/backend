@@ -11,7 +11,7 @@
  *  - Hub REST: every SERVED route (`hubProtocolRestApp.routes`) that is not a
  *    GET/HEAD and that the fence does not class a read (`hubRouteClass`).
  * Guarded means REACHED, not declared: an MCP tool the one dispatcher sends
- * through `runWriteRequest` (`isGuardedMcpWriteTool`), a Hub route whose
+ * through `runWriteRequest` (its `guardedWrite`, read by `toolGuardedWrite`), a Hub route whose
  * SERVED handler is the `guardedHubWrite` wrapper (its marker).
  *
  * The allowlist is held EXACT: a new write door outside the wrapper is red
@@ -27,15 +27,14 @@ import { readFileSync } from "fs";
 import {
   definedToolNames,
   readOnlyToolNames,
+  toolGuardedWrite,
 } from "../routers/mcp/define-tool.js";
 import { hubRouteClass } from "../access/grant-door-fence.js";
 import { hubProtocolRestApp } from "../routers/hub-protocol-rest.js";
 import { GUARDED_HUB_WRITE } from "../routers/hub-protocol/_middleware/guarded-write.js";
 import {
   GUARDED_HUB_WRITE_ROUTES,
-  GUARDED_MCP_WRITE_TOOLS,
   guardedHubWriteRoute,
-  isGuardedMcpWriteTool,
 } from "../services/write-receipts/write-requests.js";
 
 interface Allowlist {
@@ -107,6 +106,7 @@ export function unguardedDoors(
 }
 
 const mcpDoors = mcpWriteDoors();
+const isGuardedMcpWriteTool = (tool: string) => toolGuardedWrite(tool) !== null;
 const hubDoors = hubServedDoors(true);
 /** Every served non-GET route, reads included (a guarded door may be one). */
 const hubServed = hubServedDoors(false);
@@ -138,13 +138,9 @@ describe("tripwire: every write door is guarded or allowlisted", () => {
   });
 
   it("the check goes red on a door outside the wrapper (it can fire)", () => {
-    expect(
-      unguardedDoors(
-        [...mcpDoors, "synap_new_write"],
-        isGuardedMcpWriteTool,
-        ALLOW.mcp
-      )
-    ).toEqual(["synap_new_write"]);
+    expect(unguardedDoors([...mcpDoors, "synap_new_write"], ALLOW.mcp)).toEqual(
+      ["synap_new_write"]
+    );
     expect(
       unguardedDoors(["POST /capture/graph", "POST /new-write"], hubGuarded, {})
     ).toEqual(["POST /new-write"]);
@@ -171,7 +167,9 @@ describe("tripwire: every write door is guarded or allowlisted", () => {
 
   it("every guarded MCP tool is a write tool (no stale declaration)", () => {
     expect(
-      [...GUARDED_MCP_WRITE_TOOLS].filter((t) => !mcpDoors.includes(t))
+      definedToolNames()
+        .filter(isGuardedMcpWriteTool)
+        .filter((t) => !mcpDoors.includes(t))
     ).toEqual([]);
   });
 

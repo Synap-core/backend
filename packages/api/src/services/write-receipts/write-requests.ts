@@ -42,7 +42,8 @@
  * inside it); a replay returns the first answer, `proposed` included.
  *
  * WHICH DOORS (scope of the first PR, decision 282d5fa5): capture and
- * capability runs, on both doors ({@link GUARDED_MCP_WRITE_TOOLS},
+ * capability runs, on both doors (an MCP tool says so on its definition,
+ * `guardedWrite` in `defineTool`; a Hub route is in
  * {@link GUARDED_HUB_WRITE_ROUTES}). Every other write door is allowlisted
  * with its reason in `__tripwires__/write-request-doors.allowlist.json`
  * and moves here in the next PR; its own dedup stays until then.
@@ -69,17 +70,6 @@ import {
 
 const logger = createLogger({ module: "write-requests" });
 
-/** The MCP write tools under the wrapper (`routers/mcp/write-receipt.ts`). */
-export const GUARDED_MCP_WRITE_TOOLS: ReadonlySet<string> = new Set([
-  "synap_capture",
-  "synap_run_capability",
-]);
-
-/** The MCP tools whose effect leaves the pod: a failed lookup refuses them. */
-const EXTERNAL_MCP_WRITE_TOOLS: ReadonlySet<string> = new Set([
-  "synap_run_capability",
-]);
-
 /**
  * The Hub REST write routes under the wrapper (relative to `/api/hub`,
  * `hub-protocol/_middleware/idempotency.ts`): the twins of the MCP tools.
@@ -93,16 +83,6 @@ export const GUARDED_HUB_WRITE_ROUTES: ReadonlyArray<{
   { method: "POST", path: "/capture/execute", external: false },
   { method: "POST", path: "/capabilities/execute", external: true },
 ];
-
-/** True for an MCP write tool under the wrapper. */
-export function isGuardedMcpWriteTool(toolName: string): boolean {
-  return GUARDED_MCP_WRITE_TOOLS.has(toolName);
-}
-
-/** True for an MCP write tool whose effect leaves the pod. */
-export function isExternalMcpWriteTool(toolName: string): boolean {
-  return EXTERNAL_MCP_WRITE_TOOLS.has(toolName);
-}
 
 /**
  * The guarded Hub write route a request hits, or null. `relPath` is relative

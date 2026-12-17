@@ -27,8 +27,8 @@
  * the first still runs gets a non-error `{ outcome: "in_progress" }`. An error
  * reply or a throw drops the claim, so the agent can retry after a real failure.
  *
- * THE GUARDED WRITE TOOLS (`GUARDED_MCP_WRITE_TOOLS`: capture and capability
- * runs, plan 7684aee5 A) go through `services/write-receipts/write-requests.ts`
+ * THE GUARDED WRITE TOOLS (`guardedWrite` on the tool's definition: capture
+ * and capability runs, plan 7684aee5 A) go through `services/write-receipts/write-requests.ts`
  * instead: "no answer delivered means not done yet" (no 10-minute content
  * window: a delivered write is never collapsed), a call still running at the
  * end of its request's budget answers `{ outcome: "pending", operationId }`
@@ -40,10 +40,12 @@
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { stableStringify } from "../../utils/stable-stringify.js";
-import { DOOR_WRITE_KEY_ARG, toolRepeatable } from "./define-tool.js";
 import {
-  isExternalMcpWriteTool,
-  isGuardedMcpWriteTool,
+  DOOR_WRITE_KEY_ARG,
+  toolGuardedWrite,
+  toolRepeatable,
+} from "./define-tool.js";
+import {
   runWriteRequest,
   type WriteAnswerCodec,
 } from "../../services/write-receipts/write-requests.js";
@@ -306,8 +308,9 @@ export async function runToolWithWriteReceipt(
   run: () => Promise<CallToolResult>,
   opts: { inFlightWaitMs?: number } = {}
 ): Promise<CallToolResult> {
+  const guarded = toolGuardedWrite(call.toolName);
   if (
-    isGuardedMcpWriteTool(call.toolName) &&
+    guarded !== null &&
     !call.readOnly &&
     call.args.validate !== true &&
     call.args.dryRun !== true
@@ -323,7 +326,7 @@ export async function runToolWithWriteReceipt(
         door: `mcp:${call.toolName}`,
         requestHash: hashWriteRequest(stableStringify(rest)),
         explicitKey: key,
-        external: isExternalMcpWriteTool(call.toolName),
+        external: guarded === "external",
       },
       run,
       mcpWriteCodec(call.toolName, key)

@@ -135,6 +135,16 @@ export interface ToolDefinition<
    * `idempotencyKey` is honoured either way.
    */
   repeatable?: string | ((args: Record<string, unknown>) => boolean);
+  /**
+   * This write runs under the guarded-write wrapper
+   * (`services/write-receipts/write-requests.ts`, plan 7684aee5 A): an
+   * identical call collapses only while the first runs or its answer was never
+   * delivered, and a call past its request's budget answers `pending` with an
+   * `operationId`. `"external"`: its effect leaves the pod, so a failed lookup
+   * refuses it instead of running it. Every other write tool is allowlisted
+   * in `__tripwires__/write-request-doors.allowlist.json` until it moves here.
+   */
+  guardedWrite?: "internal" | "external";
 }
 
 /** Why the Hub request guard never times a call out. */
@@ -662,6 +672,14 @@ export function declaredArgNames(name: string): string[] | null {
 /** What a name answers with: an alias's own entry, else the tool's. */
 const answering = (name: string) =>
   reg().aliases.get(name) ?? reg().byName.get(name);
+
+/**
+ * A tool's `guardedWrite` (its old name's included), or null: it is not under
+ * the guarded-write wrapper.
+ */
+export function toolGuardedWrite(name: string): "internal" | "external" | null {
+  return toolDefinition(canonicalToolName(name))?.guardedWrite ?? null;
+}
 
 /** Is this a pod tool name (a tool or an alias)? */
 export function isPodToolName(name: string): boolean {

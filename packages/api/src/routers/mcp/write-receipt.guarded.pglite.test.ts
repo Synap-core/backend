@@ -5,7 +5,7 @@
  * Over the REAL `write_receipts` table (0531 + 0543) on PGlite.
  *
  * Negative controls (`negctl/feat/idempotent-write-requests`):
- *  - take `synap_capture` out of `GUARDED_MCP_WRITE_TOOLS`: the twin is
+ *  - drop `guardedWrite` from `synap_capture`'s definition: the twin is
  *    collapsed by the old receipt only after a 10 s wait, and no call ever
  *    answers `pending`;
  *  - drop the running marker in `write-requests.ts`: the twin runs twice.
