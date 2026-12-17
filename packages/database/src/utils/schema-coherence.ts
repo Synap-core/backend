@@ -2630,6 +2630,18 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "response_body",
     addedBy: "0531_write_receipts.sql",
   },
+  // A timed-out write's operation (0543). Absence means every `pending`
+  // answer's record fails to write (logged), so its retry runs again.
+  {
+    table: "write_receipts",
+    column: "operation_id",
+    addedBy: "0543_write_receipts_operations.sql",
+  },
+  {
+    table: "write_receipts",
+    column: "delivered_at",
+    addedBy: "0543_write_receipts_operations.sql",
+  },
 
   // session_runners — who holds a session's change-feed wait (0342). Absence
   // means every wait named by a conversation would fail its runner stamp

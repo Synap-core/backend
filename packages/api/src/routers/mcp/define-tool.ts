@@ -158,6 +158,16 @@ type Defined = ReturnType<typeof toolDefinitions>[number];
 export type ToolName = Defined["name"];
 /** Keys the MCP door adds to every call (the URL lens): never unknown. */
 export const DOOR_INJECTED_ARGS = ["workspaceId", "projectId"] as const;
+
+/**
+ * The ONE argument every WRITE tool takes without declaring it (decision A1
+ * 35237861: declaring it on every tool broke the token budget once): a
+ * caller's key that pins a retry to the first call's answer for 24 hours
+ * (`routers/mcp/write-receipt.ts`, `services/write-receipts/`). Taught once,
+ * in the reflexes and the `writes` skill, never per tool. A read tool that
+ * does not declare it refuses it like any unknown argument.
+ */
+export const DOOR_WRITE_KEY_ARG = "idempotencyKey";
 /**
  * What a tool's handler receives: its input, PARSED. The lens keys the door
  * injects and the inputs derived on every write tool (`fullInput`) ride
@@ -768,6 +778,28 @@ export function parseToolArgs(
   }
   const { wire } = answering(name)!;
   const declared = declaredArgNames(name)!;
+  // The undeclared write key (DOOR_WRITE_KEY_ARG): taken off before the
+  // check and the parse, put back on the parsed arguments for the dispatcher.
+  let doorKey: string | undefined;
+  if (
+    !declared.includes(DOOR_WRITE_KEY_ARG) &&
+    def.annotations?.readOnlyHint !== true &&
+    Object.hasOwn(given, DOOR_WRITE_KEY_ARG)
+  ) {
+    const { [DOOR_WRITE_KEY_ARG]: raw, ...rest } = given;
+    if (raw !== undefined && raw !== null && raw !== "") {
+      if (typeof raw !== "string" || raw.trim().length === 0 || raw.length > 256) {
+        return {
+          ok: false,
+          result: toolError(
+            `${name}: \`${DOOR_WRITE_KEY_ARG}\` must be a string of 1 to 256 characters — NOTHING WAS CHANGED.`
+          ),
+        };
+      }
+      doorKey = raw.trim();
+    }
+    given = rest;
+  }
   const unknown = undeclaredArgs(given, declared);
   if (unknown.length > 0) {
     return {
@@ -787,7 +819,14 @@ export function parseToolArgs(
   const parsed = validator.safeParse(
     withoutAbsentValues(mapped.args, tool.wire.inputSchema)
   );
-  if (parsed.success) return { ok: true, args: parsed.data };
+  if (parsed.success)
+    return {
+      ok: true,
+      args:
+        doorKey === undefined
+          ? parsed.data
+          : { ...parsed.data, [DOOR_WRITE_KEY_ARG]: doorKey },
+    };
   const map = mapped.renamed;
   const error = map
     ? new z.ZodError(

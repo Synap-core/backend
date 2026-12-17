@@ -2,6 +2,7 @@
  * Hub Protocol REST — capture (AI-powered tab clustering, structure, execute)
  */
 
+import { guardedHubWrite } from "../_middleware/guarded-write.js";
 import { HUB_WRITE_SOURCES } from "@synap-core/types/proposals";
 import {
   deriveWorkspacePlacementView,
@@ -1139,115 +1140,118 @@ export function registerCaptureRoutes(app: HubHono): void {
   /**
    * POST /capture/execute
    */
-  app.post("/capture/execute", async (c) => {
-    if (
-      !hasScope(c.get("scopes") as string[], "hub-protocol.write") &&
-      !hasScope(c.get("scopes") as string[], "mcp.write")
-    ) {
-      return c.json(
-        { error: "Missing scope: hub-protocol.write or mcp.write" },
-        403
-      );
-    }
+  app.post(
+    "/capture/execute",
+    guardedHubWrite("/capture/execute", async (c) => {
+      if (
+        !hasScope(c.get("scopes") as string[], "hub-protocol.write") &&
+        !hasScope(c.get("scopes") as string[], "mcp.write")
+      ) {
+        return c.json(
+          { error: "Missing scope: hub-protocol.write or mcp.write" },
+          403
+        );
+      }
 
-    let rawBody: unknown;
-    try {
-      rawBody = await c.req.json();
-    } catch {
-      return c.json({ error: "Invalid JSON body" }, 400);
-    }
+      let rawBody: unknown;
+      try {
+        rawBody = await c.req.json();
+      } catch {
+        return c.json({ error: "Invalid JSON body" }, 400);
+      }
 
-    // Single source of truth: validate with the same codec the OpenAPI spec
-    // publishes (CaptureExecuteRequestSchema). An inline duplicate here once
-    // silently dropped the entity `content` field (Zod strips unknown keys),
-    // which broke long-form document materialization end-to-end.
-    const parsed = CaptureExecuteRequestSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json(
-        { error: "Invalid request body", details: parsed.error.issues },
-        400
-      );
-    }
+      // Single source of truth: validate with the same codec the OpenAPI spec
+      // publishes (CaptureExecuteRequestSchema). An inline duplicate here once
+      // silently dropped the entity `content` field (Zod strips unknown keys),
+      // which broke long-form document materialization end-to-end.
+      const parsed = CaptureExecuteRequestSchema.safeParse(rawBody);
+      if (!parsed.success) {
+        return c.json(
+          { error: "Invalid request body", details: parsed.error.issues },
+          400
+        );
+      }
 
-    const body = parsed.data;
-    const acting = await resolveActingContext(c, body);
-    if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-    const { userId, workspaceId } = acting;
+      const body = parsed.data;
+      const acting = await resolveActingContext(c, body);
+      if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      const { userId, workspaceId } = acting;
 
-    try {
-      const scopes = c.get("scopes") as string[];
-      // Thread the seeded Capture agent as the acting agent for the capture
-      // pipeline (always — this endpoint IS the capture flow). NOTE: /capture/
-      // execute is a direct first-party write (captureRouter.execute uses
-      // entityRepo.create directly and does NOT call checkPermissionOrPropose),
-      // so auto-apply does not depend on this — the actor is carried for
-      // provenance/consistency with the header-gated shared routes. Graceful
-      // fallback to the caller's own id if the Capture agent isn't seeded yet.
-      const captureActorUserId = await resolveCaptureActorUserId(c, undefined, {
-        always: true,
-      });
-      const ctx = await createHubProtocolCallerContext(
-        userId,
-        scopes,
-        workspaceId,
-        null,
-        null,
-        captureActorUserId
-      );
-      const caller = captureRouter.createCaller(
-        ctx as Parameters<typeof captureRouter.createCaller>[0]
-      );
-      // Event-mode scoping: forward the active focus session so captured
-      // entities link to it via `session --produced--> entity`. The verified
-      // X-Session-Id header wins; otherwise the body's handle (what
-      // /capture/structure returned) — honoured only when the caller OWNS that
-      // session. A body-only caller used to lose the session, so a degraded
-      // salvage landed outside the run the rerun door replaces.
-      const sessionId = await resolveVerifiedSessionId(
-        userId,
-        c.get("sessionId"),
-        body.sessionId
-      );
+      try {
+        const scopes = c.get("scopes") as string[];
+        // Thread the seeded Capture agent as the acting agent for the capture
+        // pipeline (always — this endpoint IS the capture flow). NOTE: /capture/
+        // execute is a direct first-party write (captureRouter.execute uses
+        // entityRepo.create directly and does NOT call checkPermissionOrPropose),
+        // so auto-apply does not depend on this — the actor is carried for
+        // provenance/consistency with the header-gated shared routes. Graceful
+        // fallback to the caller's own id if the Capture agent isn't seeded yet.
+        const captureActorUserId = await resolveCaptureActorUserId(c, undefined, {
+          always: true,
+        });
+        const ctx = await createHubProtocolCallerContext(
+          userId,
+          scopes,
+          workspaceId,
+          null,
+          null,
+          captureActorUserId
+        );
+        const caller = captureRouter.createCaller(
+          ctx as Parameters<typeof captureRouter.createCaller>[0]
+        );
+        // Event-mode scoping: forward the active focus session so captured
+        // entities link to it via `session --produced--> entity`. The verified
+        // X-Session-Id header wins; otherwise the body's handle (what
+        // /capture/structure returned) — honoured only when the caller OWNS that
+        // session. A body-only caller used to lose the session, so a degraded
+        // salvage landed outside the run the rerun door replaces.
+        const sessionId = await resolveVerifiedSessionId(
+          userId,
+          c.get("sessionId"),
+          body.sessionId
+        );
 
-      const result = await caller.execute({
-        entities: body.entities,
-        relations: body.relations ?? [],
-        projectId: body.projectId ?? undefined,
-        targetWorkspaceId: body.targetWorkspaceId ?? undefined,
-        keepRaw: body.keepRaw,
-        file: body.file,
-        idempotencyKey: body.idempotencyKey,
-        // Forward workspace routing so this door auto-routes like MCP.
-        workspaceRouting: body.workspaceRouting,
-        aiWorkspaceId: body.aiWorkspaceId,
-        aiWorkspaceConfidence: body.aiWorkspaceConfidence,
-        aiWorkspaceReason: body.aiWorkspaceReason,
-        aiWorkspaceDecision: body.aiWorkspaceDecision,
-        workspaceChoice: body.workspaceChoice,
-        aiProjectId: body.aiProjectId,
-        aiProjectConfidence: body.aiProjectConfidence,
-        aiProjectReason: body.aiProjectReason,
-        sessionId,
-        intentText: body.intentText,
-      });
-      return c.json(result);
-    } catch (err) {
-      logger.error({ err, userId }, "POST /capture/execute failed");
-      // A domain REFUSAL must not egress as a 500. The same-name create gate
-      // (`entities.create` → CONFLICT, "… already exists …"; since B2 only on
-      // an approval the reviewer has not resolved) was the common one: capture anything whose
-      // title matches an existing entity of that kind and this route used to
-      // answer 500 "An unexpected server error occurred", with the 5xx egress
-      // middleware REDACTING the body — so the caller lost the one sentence
-      // that says what to do. Verified live on 2026-09-20 (errorId
-      // fb9b602a-…): the pod logged the CONFLICT message, the CLI showed a
-      // redacted 500. The shared `httpStatusForTrpcError` maps CONFLICT → 409.
-      return c.json(
-        { error: err instanceof Error ? err.message : "Unknown error" },
-        httpStatusForTrpcError(err)
-      );
-    }
-  });
+        const result = await caller.execute({
+          entities: body.entities,
+          relations: body.relations ?? [],
+          projectId: body.projectId ?? undefined,
+          targetWorkspaceId: body.targetWorkspaceId ?? undefined,
+          keepRaw: body.keepRaw,
+          file: body.file,
+          idempotencyKey: body.idempotencyKey,
+          // Forward workspace routing so this door auto-routes like MCP.
+          workspaceRouting: body.workspaceRouting,
+          aiWorkspaceId: body.aiWorkspaceId,
+          aiWorkspaceConfidence: body.aiWorkspaceConfidence,
+          aiWorkspaceReason: body.aiWorkspaceReason,
+          aiWorkspaceDecision: body.aiWorkspaceDecision,
+          workspaceChoice: body.workspaceChoice,
+          aiProjectId: body.aiProjectId,
+          aiProjectConfidence: body.aiProjectConfidence,
+          aiProjectReason: body.aiProjectReason,
+          sessionId,
+          intentText: body.intentText,
+        });
+        return c.json(result);
+      } catch (err) {
+        logger.error({ err, userId }, "POST /capture/execute failed");
+        // A domain REFUSAL must not egress as a 500. The same-name create gate
+        // (`entities.create` → CONFLICT, "… already exists …"; since B2 only on
+        // an approval the reviewer has not resolved) was the common one: capture anything whose
+        // title matches an existing entity of that kind and this route used to
+        // answer 500 "An unexpected server error occurred", with the 5xx egress
+        // middleware REDACTING the body — so the caller lost the one sentence
+        // that says what to do. Verified live on 2026-09-20 (errorId
+        // fb9b602a-…): the pod logged the CONFLICT message, the CLI showed a
+        // redacted 500. The shared `httpStatusForTrpcError` maps CONFLICT → 409.
+        return c.json(
+          { error: err instanceof Error ? err.message : "Unknown error" },
+          httpStatusForTrpcError(err)
+        );
+      }
+    })
+  );
 
   /**
    * POST /import/analyze
@@ -1654,334 +1658,337 @@ export function registerCaptureRoutes(app: HubHono): void {
    * entity (existingEntityId) so the graph mixes new + known without duplicates.
    * Relations reference entities by their `ref` (resolved to real ids on approve).
    */
-  app.post("/capture/graph", async (c) => {
-    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
-      return c.json(
-        { error: "Insufficient scope: hub-protocol.write required" },
-        403
-      );
-    }
-    const body = (await c.req.json().catch(() => null)) as {
-      workspaceId?: string;
-      projectId?: string;
-      source?: string;
-      sourceMessageId?: string;
-      sessionId?: string;
-      rawSource?: unknown;
-      entities?: Array<{
-        ref: string;
-        profileSlug: string;
-        title?: string;
-        description?: string;
-        content?: string;
-        properties?: Record<string, unknown>;
-        existingEntityId?: string;
-        facets?: Array<{
-          profileSlug: string;
-          status?: string;
-          properties?: Record<string, unknown>;
-          contextRef?: string;
-        }>;
-      }>;
-      relations?: Array<{ sourceRef: string; targetRef: string; type: string }>;
-      // Discord channel → entity bindings, applied on APPROVE (after the entities
-      // materialize): each channel is bound to refToRealId[entityRef] with its
-      // firewall role. Lets one accept land entities + relations + channel binds.
-      bindings?: Array<{
-        externalChannelId: string;
-        entityRef: string;
-        branchPurpose?: "client-comms" | "team";
-        title?: string;
-      }>;
-      summary?: string;
-    } | null;
-
-    // Every plan step array (`CAPTURE_PLAN_KEYS`, the list `synap_capture`
-    // reads too): a step one door can express and the other cannot is the
-    // fork this codebase keeps re-discovering. Refs share the entity ref
-    // namespace; validated in full by the core.
-    const planArrays = Object.fromEntries(
-      CAPTURE_PLAN_KEYS.map((key) => {
-        const items = (body as Record<string, unknown> | null)?.[key];
-        return [key, Array.isArray(items) ? items : []];
-      })
-    ) as Record<(typeof CAPTURE_PLAN_KEYS)[number], unknown[]>;
-    const planStepCount = Object.values(planArrays).reduce(
-      (n, items) => n + items.length,
-      0
-    );
-    if (
-      !body ||
-      ((!Array.isArray(body.entities) || body.entities.length === 0) &&
-        planStepCount === 0)
-    ) {
-      return c.json(
-        {
-          error: `entities[] is required (at least one), unless the call carries a plan step (${CAPTURE_PLAN_KEYS.map((k) => `${k}[]`).join(" / ")})`,
-        },
-        400
-      );
-    }
-    if (!Array.isArray(body.entities)) body.entities = [];
-    for (const [key, items] of Object.entries(planArrays)) {
-      const bad = items.findIndex(
-        (item) => !item || typeof item !== "object" || Array.isArray(item)
-      );
-      if (bad !== -1) {
-        return c.json({ error: `${key}[${bad}] must be an object` }, 400);
-      }
-    }
-    // A teaching skill needs its `slug` — the ONE authoring rule
-    // `synap_create_skill` applies — or nothing is filed.
-    const skillProblems = captureSkillStepProblems(planArrays.skills);
-    if (skillProblems.length > 0) {
-      return c.json(
-        { error: skillProblems.join("; "), problems: skillProblems },
-        400
-      );
-    }
-    if (
-      body.source &&
-      !GRAPH_WRITE_SOURCES.has(body.source as GraphWriteSource)
-    ) {
-      return c.json({ error: "Unsupported graph write source" }, 400);
-    }
-    if (
-      body.projectId &&
-      !z.string().uuid().safeParse(body.projectId).success
-    ) {
-      return c.json({ error: "projectId must be a UUID" }, 400);
-    }
-    const rawSource =
-      body.rawSource === undefined
-        ? undefined
-        : CaptureGraphRawSourceSchema.safeParse(body.rawSource);
-    if (rawSource && !rawSource.success) {
-      return c.json(
-        {
-          error: "Invalid rawSource proposal provenance",
-          details: rawSource.error.issues,
-        },
-        400
-      );
-    }
-    // This is a governed graph proposal, but its workspace still sets the
-    // proposal's audience and approval surface. Bind it to the authenticated
-    // principal and membership-check the requested workspace before accepting
-    // any graph refs; otherwise an API key could queue work in a foreign lens.
-    const acting = await resolveActingContext(c, body);
-    if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-    const { userId, workspaceId } = acting;
-    // Entity ref + profileSlug presence stays door-local (REST requires both
-    // together); the ref set built here also feeds the binding check below.
-    const refs = new Set<string>();
-    for (const e of body.entities) {
-      if (!e.ref || !e.profileSlug) {
+  app.post(
+    "/capture/graph",
+    guardedHubWrite("/capture/graph", async (c) => {
+      if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
         return c.json(
-          { error: "each entity needs a `ref` and a `profileSlug`" },
-          400
-        );
-      }
-      refs.add(e.ref);
-    }
-    const relations = Array.isArray(body.relations) ? body.relations : [];
-    // SHARED: ref-uniqueness + dangling-relation (fail loud — a dangling ref
-    // would silently drop the link at materialization time). Rendered with this
-    // door's exact wording + 400 shape.
-    const refReport = validateCaptureGraphRefs(body.entities, relations);
-    if (refReport) {
-      return c.json(
-        {
-          // Every problem at once; `issues` + `declaredRefs` are additive.
-          error: refReport.issues
-            .map((issue) =>
-              issue.kind === "duplicate-ref"
-                ? `duplicate entity ref: ${issue.ref}`
-                : `relation references an unknown ref: ${issue.sourceRef} -> ${issue.targetRef}`
-            )
-            .join("; "),
-          issues: refReport.issues,
-          declaredRefs: refReport.declaredRefs,
-        },
-        400
-      );
-    }
-    const bindings = Array.isArray(body.bindings) ? body.bindings : [];
-    for (const b of bindings) {
-      if (!b.externalChannelId || !b.entityRef) {
-        return c.json(
-          { error: "each binding needs `externalChannelId` and `entityRef`" },
-          400
-        );
-      }
-      if (!refs.has(b.entityRef)) {
-        return c.json(
-          { error: `binding references an unknown entity ref: ${b.entityRef}` },
-          400
-        );
-      }
-    }
-
-    // The authenticated key's agent drives AGENT MODE in the core (scored
-    // against the one agent policy; attributed on the pending proposal). This
-    // door never forwarded it, so an agent-key graph ran as the human. Validated
-    // through resolveActorId like every other write door (an agent may act only
-    // as itself or its linked human). No body field: an agent is the KEY's.
-    const graphAgentUserId = c.get("agentUserId") as string | undefined;
-    const graphActor = await resolveActorId(graphAgentUserId, userId);
-    if ("error" in graphActor) return c.json({ error: graphActor.error }, 400);
-
-    // The RAW door (Raycast and every hub-rest-client graph caller): the text /
-    // url this graph was made from is staged as a capture source BEFORE the
-    // submit, so the receipt names it (`data.sourceDocumentIds`). `rawSource`
-    // stays as the reviewer's bounded copy. No room is minted by this door; a
-    // session the caller OWNS files the source into it.
-    const graphRawText = rawSource?.success
-      ? rawSource.data.rawText?.trim()
-        ? rawSource.data.rawText
-        : undefined
-      : undefined;
-    const graphRawUrl = rawSource?.success
-      ? rawSource.data.sourceUrl
-      : undefined;
-    // The staged source is a document written in the graph's space before the
-    // graph is filed. A key's grant bounds it as `document.create` there, as
-    // it bounds every other document write (issue 314a6554 sibling).
-    if (graphRawText || graphRawUrl) {
-      const denial = await grantWriteDenial({
-        subjectType: "document",
-        action: "create",
-        workspaceId: workspaceId ?? null,
-      });
-      if (denial) return c.json({ error: denial }, 403);
-    }
-    const graphSources =
-      graphRawText || graphRawUrl
-        ? await stageCaptureSources({
-            database: db,
-            userId,
-            workspaceId: workspaceId ?? null,
-            sessionId:
-              (await resolveVerifiedSessionId(
-                userId,
-                c.get("sessionId"),
-                body.sessionId
-              )) ?? null,
-            door: "capture.graph",
-            source: {
-              ...(graphRawText ? { text: graphRawText } : {}),
-              ...(graphRawUrl ? { url: graphRawUrl } : {}),
-            },
-          })
-        : null;
-
-    try {
-      // The within-batch dedup, persisted-entity dedup, operations build, and
-      // event-backed proposal all live in the shared core so in-process
-      // producers (Cal.com webhook/backfill) go through the SAME door path.
-      const result = await submitCaptureGraph({
-        ...(graphSources?.sourceDocumentIds.length
-          ? { sourceDocumentIds: graphSources.sourceDocumentIds }
-          : {}),
-        userId,
-        ...(graphAgentUserId ? { agentUserId: graphAgentUserId } : {}),
-        workspaceId,
-        ...(body.projectId ? { projectId: body.projectId } : {}),
-        ...(body.source ? { source: body.source as GraphWriteSource } : {}),
-        ...(body.sourceMessageId
-          ? { sourceMessageId: body.sourceMessageId }
-          : {}),
-        ...(body.sessionId ? { sessionId: body.sessionId } : {}),
-        ...(rawSource?.success ? { rawSource: rawSource.data } : {}),
-        entities: body.entities,
-        relations,
-        bindings,
-        ...(planStepCount > 0
-          ? {
-              plan: planArrays as unknown as NonNullable<
-                Parameters<typeof submitCaptureGraph>[0]["plan"]
-              >,
-            }
-          : {}),
-        // Caller-supplied summary wins (it is the precise one). When absent,
-        // derive a narrative from the provenance the caller DID send rather
-        // than dropping straight to the core's entity-count fallback.
-        summary:
-          body.summary ??
-          buildCaptureNarrativeSummary({
-            sourceLabel: "Capture",
-            subject: rawSource?.success ? rawSource.data.label : undefined,
-            instruction: rawSource?.success
-              ? rawSource.data.rawText
-              : undefined,
-            sourceUrl: rawSource?.success
-              ? rawSource.data.sourceUrl
-              : undefined,
-          }),
-      });
-      logger.info(
-        {
-          userId,
-          workspaceId,
-          entityCount: result.entityCount,
-          relationCount: result.relationCount,
-          proposalId: result.proposalId,
-        },
-        "POST /capture/graph"
-      );
-      return c.json({
-        ...result,
-        // What the raw door kept — a failure is named, never only logged.
-        ...(graphSources
-          ? {
-              sourceIntake: {
-                sourceDocumentIds: graphSources.sourceDocumentIds,
-                ...(graphSources.errors.length
-                  ? { errors: graphSources.errors }
-                  : {}),
-              },
-            }
-          : {}),
-      });
-    } catch (err) {
-      // Missing-required-property preflight rejection → 400 (client input fault),
-      // message preserved. Nothing was queued.
-      if (err instanceof CaptureGraphValidationError) {
-        return c.json(
-          {
-            error: err.message,
-            ...(err.planProblems.length
-              ? { planProblems: err.planProblems }
-              : {}),
-          },
-          400
-        );
-      }
-      // A key limited to spaces filed a plan step outside them: refused at
-      // filing, naming the step and its failure class. Nothing was filed.
-      if (err instanceof FencedPlanStepError) {
-        return c.json(
-          { error: err.message, errorClass: err.errorClass, step: err.step },
+          { error: "Insufficient scope: hub-protocol.write required" },
           403
         );
       }
-      // An agent-mode plan that auto-applied and did NOT apply whole: every
-      // step that landed was compensated; the receipt row is approval_failed.
-      if (err instanceof CompositePlanApplyError) {
+      const body = (await c.req.json().catch(() => null)) as {
+        workspaceId?: string;
+        projectId?: string;
+        source?: string;
+        sourceMessageId?: string;
+        sessionId?: string;
+        rawSource?: unknown;
+        entities?: Array<{
+          ref: string;
+          profileSlug: string;
+          title?: string;
+          description?: string;
+          content?: string;
+          properties?: Record<string, unknown>;
+          existingEntityId?: string;
+          facets?: Array<{
+            profileSlug: string;
+            status?: string;
+            properties?: Record<string, unknown>;
+            contextRef?: string;
+          }>;
+        }>;
+        relations?: Array<{ sourceRef: string; targetRef: string; type: string }>;
+        // Discord channel → entity bindings, applied on APPROVE (after the entities
+        // materialize): each channel is bound to refToRealId[entityRef] with its
+        // firewall role. Lets one accept land entities + relations + channel binds.
+        bindings?: Array<{
+          externalChannelId: string;
+          entityRef: string;
+          branchPurpose?: "client-comms" | "team";
+          title?: string;
+        }>;
+        summary?: string;
+      } | null;
+
+      // Every plan step array (`CAPTURE_PLAN_KEYS`, the list `synap_capture`
+      // reads too): a step one door can express and the other cannot is the
+      // fork this codebase keeps re-discovering. Refs share the entity ref
+      // namespace; validated in full by the core.
+      const planArrays = Object.fromEntries(
+        CAPTURE_PLAN_KEYS.map((key) => {
+          const items = (body as Record<string, unknown> | null)?.[key];
+          return [key, Array.isArray(items) ? items : []];
+        })
+      ) as Record<(typeof CAPTURE_PLAN_KEYS)[number], unknown[]>;
+      const planStepCount = Object.values(planArrays).reduce(
+        (n, items) => n + items.length,
+        0
+      );
+      if (
+        !body ||
+        ((!Array.isArray(body.entities) || body.entities.length === 0) &&
+          planStepCount === 0)
+      ) {
         return c.json(
           {
-            error: err.message,
-            steps: err.steps,
-            compensation: err.compensation,
+            error: `entities[] is required (at least one), unless the call carries a plan step (${CAPTURE_PLAN_KEYS.map((k) => `${k}[]`).join(" / ")})`,
           },
-          422
+          400
         );
       }
-      logger.error({ err, userId }, "POST /capture/graph failed");
-      return c.json(
-        { error: err instanceof Error ? err.message : "Unknown error" },
-        httpStatusForTrpcError(err)
-      );
-    }
-  });
+      if (!Array.isArray(body.entities)) body.entities = [];
+      for (const [key, items] of Object.entries(planArrays)) {
+        const bad = items.findIndex(
+          (item) => !item || typeof item !== "object" || Array.isArray(item)
+        );
+        if (bad !== -1) {
+          return c.json({ error: `${key}[${bad}] must be an object` }, 400);
+        }
+      }
+      // A teaching skill needs its `slug` — the ONE authoring rule
+      // `synap_create_skill` applies — or nothing is filed.
+      const skillProblems = captureSkillStepProblems(planArrays.skills);
+      if (skillProblems.length > 0) {
+        return c.json(
+          { error: skillProblems.join("; "), problems: skillProblems },
+          400
+        );
+      }
+      if (
+        body.source &&
+        !GRAPH_WRITE_SOURCES.has(body.source as GraphWriteSource)
+      ) {
+        return c.json({ error: "Unsupported graph write source" }, 400);
+      }
+      if (
+        body.projectId &&
+        !z.string().uuid().safeParse(body.projectId).success
+      ) {
+        return c.json({ error: "projectId must be a UUID" }, 400);
+      }
+      const rawSource =
+        body.rawSource === undefined
+          ? undefined
+          : CaptureGraphRawSourceSchema.safeParse(body.rawSource);
+      if (rawSource && !rawSource.success) {
+        return c.json(
+          {
+            error: "Invalid rawSource proposal provenance",
+            details: rawSource.error.issues,
+          },
+          400
+        );
+      }
+      // This is a governed graph proposal, but its workspace still sets the
+      // proposal's audience and approval surface. Bind it to the authenticated
+      // principal and membership-check the requested workspace before accepting
+      // any graph refs; otherwise an API key could queue work in a foreign lens.
+      const acting = await resolveActingContext(c, body);
+      if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      const { userId, workspaceId } = acting;
+      // Entity ref + profileSlug presence stays door-local (REST requires both
+      // together); the ref set built here also feeds the binding check below.
+      const refs = new Set<string>();
+      for (const e of body.entities) {
+        if (!e.ref || !e.profileSlug) {
+          return c.json(
+            { error: "each entity needs a `ref` and a `profileSlug`" },
+            400
+          );
+        }
+        refs.add(e.ref);
+      }
+      const relations = Array.isArray(body.relations) ? body.relations : [];
+      // SHARED: ref-uniqueness + dangling-relation (fail loud — a dangling ref
+      // would silently drop the link at materialization time). Rendered with this
+      // door's exact wording + 400 shape.
+      const refReport = validateCaptureGraphRefs(body.entities, relations);
+      if (refReport) {
+        return c.json(
+          {
+            // Every problem at once; `issues` + `declaredRefs` are additive.
+            error: refReport.issues
+              .map((issue) =>
+                issue.kind === "duplicate-ref"
+                  ? `duplicate entity ref: ${issue.ref}`
+                  : `relation references an unknown ref: ${issue.sourceRef} -> ${issue.targetRef}`
+              )
+              .join("; "),
+            issues: refReport.issues,
+            declaredRefs: refReport.declaredRefs,
+          },
+          400
+        );
+      }
+      const bindings = Array.isArray(body.bindings) ? body.bindings : [];
+      for (const b of bindings) {
+        if (!b.externalChannelId || !b.entityRef) {
+          return c.json(
+            { error: "each binding needs `externalChannelId` and `entityRef`" },
+            400
+          );
+        }
+        if (!refs.has(b.entityRef)) {
+          return c.json(
+            { error: `binding references an unknown entity ref: ${b.entityRef}` },
+            400
+          );
+        }
+      }
+
+      // The authenticated key's agent drives AGENT MODE in the core (scored
+      // against the one agent policy; attributed on the pending proposal). This
+      // door never forwarded it, so an agent-key graph ran as the human. Validated
+      // through resolveActorId like every other write door (an agent may act only
+      // as itself or its linked human). No body field: an agent is the KEY's.
+      const graphAgentUserId = c.get("agentUserId") as string | undefined;
+      const graphActor = await resolveActorId(graphAgentUserId, userId);
+      if ("error" in graphActor) return c.json({ error: graphActor.error }, 400);
+
+      // The RAW door (Raycast and every hub-rest-client graph caller): the text /
+      // url this graph was made from is staged as a capture source BEFORE the
+      // submit, so the receipt names it (`data.sourceDocumentIds`). `rawSource`
+      // stays as the reviewer's bounded copy. No room is minted by this door; a
+      // session the caller OWNS files the source into it.
+      const graphRawText = rawSource?.success
+        ? rawSource.data.rawText?.trim()
+          ? rawSource.data.rawText
+          : undefined
+        : undefined;
+      const graphRawUrl = rawSource?.success
+        ? rawSource.data.sourceUrl
+        : undefined;
+      // The staged source is a document written in the graph's space before the
+      // graph is filed. A key's grant bounds it as `document.create` there, as
+      // it bounds every other document write (issue 314a6554 sibling).
+      if (graphRawText || graphRawUrl) {
+        const denial = await grantWriteDenial({
+          subjectType: "document",
+          action: "create",
+          workspaceId: workspaceId ?? null,
+        });
+        if (denial) return c.json({ error: denial }, 403);
+      }
+      const graphSources =
+        graphRawText || graphRawUrl
+          ? await stageCaptureSources({
+              database: db,
+              userId,
+              workspaceId: workspaceId ?? null,
+              sessionId:
+                (await resolveVerifiedSessionId(
+                  userId,
+                  c.get("sessionId"),
+                  body.sessionId
+                )) ?? null,
+              door: "capture.graph",
+              source: {
+                ...(graphRawText ? { text: graphRawText } : {}),
+                ...(graphRawUrl ? { url: graphRawUrl } : {}),
+              },
+            })
+          : null;
+
+      try {
+        // The within-batch dedup, persisted-entity dedup, operations build, and
+        // event-backed proposal all live in the shared core so in-process
+        // producers (Cal.com webhook/backfill) go through the SAME door path.
+        const result = await submitCaptureGraph({
+          ...(graphSources?.sourceDocumentIds.length
+            ? { sourceDocumentIds: graphSources.sourceDocumentIds }
+            : {}),
+          userId,
+          ...(graphAgentUserId ? { agentUserId: graphAgentUserId } : {}),
+          workspaceId,
+          ...(body.projectId ? { projectId: body.projectId } : {}),
+          ...(body.source ? { source: body.source as GraphWriteSource } : {}),
+          ...(body.sourceMessageId
+            ? { sourceMessageId: body.sourceMessageId }
+            : {}),
+          ...(body.sessionId ? { sessionId: body.sessionId } : {}),
+          ...(rawSource?.success ? { rawSource: rawSource.data } : {}),
+          entities: body.entities,
+          relations,
+          bindings,
+          ...(planStepCount > 0
+            ? {
+                plan: planArrays as unknown as NonNullable<
+                  Parameters<typeof submitCaptureGraph>[0]["plan"]
+                >,
+              }
+            : {}),
+          // Caller-supplied summary wins (it is the precise one). When absent,
+          // derive a narrative from the provenance the caller DID send rather
+          // than dropping straight to the core's entity-count fallback.
+          summary:
+            body.summary ??
+            buildCaptureNarrativeSummary({
+              sourceLabel: "Capture",
+              subject: rawSource?.success ? rawSource.data.label : undefined,
+              instruction: rawSource?.success
+                ? rawSource.data.rawText
+                : undefined,
+              sourceUrl: rawSource?.success
+                ? rawSource.data.sourceUrl
+                : undefined,
+            }),
+        });
+        logger.info(
+          {
+            userId,
+            workspaceId,
+            entityCount: result.entityCount,
+            relationCount: result.relationCount,
+            proposalId: result.proposalId,
+          },
+          "POST /capture/graph"
+        );
+        return c.json({
+          ...result,
+          // What the raw door kept — a failure is named, never only logged.
+          ...(graphSources
+            ? {
+                sourceIntake: {
+                  sourceDocumentIds: graphSources.sourceDocumentIds,
+                  ...(graphSources.errors.length
+                    ? { errors: graphSources.errors }
+                    : {}),
+                },
+              }
+            : {}),
+        });
+      } catch (err) {
+        // Missing-required-property preflight rejection → 400 (client input fault),
+        // message preserved. Nothing was queued.
+        if (err instanceof CaptureGraphValidationError) {
+          return c.json(
+            {
+              error: err.message,
+              ...(err.planProblems.length
+                ? { planProblems: err.planProblems }
+                : {}),
+            },
+            400
+          );
+        }
+        // A key limited to spaces filed a plan step outside them: refused at
+        // filing, naming the step and its failure class. Nothing was filed.
+        if (err instanceof FencedPlanStepError) {
+          return c.json(
+            { error: err.message, errorClass: err.errorClass, step: err.step },
+            403
+          );
+        }
+        // An agent-mode plan that auto-applied and did NOT apply whole: every
+        // step that landed was compensated; the receipt row is approval_failed.
+        if (err instanceof CompositePlanApplyError) {
+          return c.json(
+            {
+              error: err.message,
+              steps: err.steps,
+              compensation: err.compensation,
+            },
+            422
+          );
+        }
+        logger.error({ err, userId }, "POST /capture/graph failed");
+        return c.json(
+          { error: err instanceof Error ? err.message : "Unknown error" },
+          httpStatusForTrpcError(err)
+        );
+      }
+    })
+  );
 }
