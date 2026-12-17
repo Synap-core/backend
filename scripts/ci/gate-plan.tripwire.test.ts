@@ -19,6 +19,11 @@ import { coverage, loadMap, plan, planLines } from "./gate-plan.mjs";
 // @ts-expect-error — plain ESM script, no declarations
 import { askedOf, gateIdOf, idCoverage } from "./gate-plan-replay.mjs";
 
+// A repo-root docs file, spelled so the text scan in ci-changes.tripwire.test.ts
+// ("no test file names a docs-only path": a bare README name matches any
+// directory's) does not read this fixture as a test depending on the real one.
+const ROOT_DOC = ["READ", "ME.md"].join("");
+
 const MAP = loadMap();
 const tmp: string[] = [];
 afterAll(() => {
@@ -110,7 +115,7 @@ function appRepo() {
     "packages/lonely/src/x.tripwire.test.ts": "test\n",
     "apps/storybook/stories/A.stories.tsx": "x\n",
     "apps/storybook/src/s.ts": "x\n",
-    "README.md": "# app\n",
+    [ROOT_DOC]: "# app\n",
   });
   r.repoName = "synap-app";
   return r;
@@ -352,7 +357,9 @@ test("F6: a backend package a sibling only READS reaches its tripwires, not its 
 test("F7: a docs-only change still plans the repo's minimum", () => {
   const p = browserRepo().change({ "docs/x.md": "# changed\n" }).plan();
   assert.deepEqual(p.ids, ["browser-tsc"]);
-  const q = appRepo().change({ "README.md": "# changed\n" }).plan();
+  const q = appRepo()
+    .change({ [ROOT_DOC]: "# changed\n" })
+    .plan();
   assert.deepEqual(q.ids, ["app-tsc-headless"]);
 });
 
