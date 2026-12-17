@@ -200,13 +200,10 @@ export function measureImportIntegrity(args: {
     const folded = args.foldedInto?.has(ref) ?? false;
     if (folded) foldedFiles.push(item.sourceFile);
     const linkedByName = args.linkedByName?.has(ref) ?? false;
-    const proposed =
-      linkedByName && (args.proposedUpdates?.has(ref) ?? false);
+    const proposed = linkedByName && (args.proposedUpdates?.has(ref) ?? false);
     if (proposed && !folded) proposedUpdates.push(item.sourceFile);
     const linkedAway =
-      linkedByName &&
-      !proposed &&
-      !(args.linkedSameText?.has(ref) ?? false);
+      linkedByName && !proposed && !(args.linkedSameText?.has(ref) ?? false);
     if (folded || linkedAway) lostBodies.push(item.sourceFile);
   });
   // Two spellings of one path inside the run (two files would be one), or

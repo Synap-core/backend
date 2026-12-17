@@ -96,9 +96,9 @@ describe("sniffImageFormat: the bytes name the format (finding be596c79)", () =>
   it("the inline rasters keep their sniffed type; SVG markup is SVG", () => {
     expect(sniffImageFormat(png(4, 4))).toBe("image/png");
     expect(sniffImageFormat(jpeg(4, 4))).toBe("image/jpeg");
-    expect(sniffImageFormat(enc('<?xml version="1.0"?>\n<svg xmlns="x">'))).toBe(
-      "image/svg+xml"
-    );
+    expect(
+      sniffImageFormat(enc('<?xml version="1.0"?>\n<svg xmlns="x">'))
+    ).toBe("image/svg+xml");
     expect(sniffImageFormat(enc("  <svg viewBox='0 0 1 1'></svg>"))).toBe(
       "image/svg+xml"
     );

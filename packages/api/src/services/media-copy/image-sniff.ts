@@ -71,9 +71,7 @@ const HEIC_BRANDS = new Set(["heic", "heix", "heim", "heis", "hevc", "hevx"]);
 const HEIF_BRANDS = new Set(["mif1", "msf1"]);
 
 /** The image format the leading bytes prove, or null when they say nothing. */
-export function sniffImageFormat(
-  head: Uint8Array
-): SniffedImageFormat | null {
+export function sniffImageFormat(head: Uint8Array): SniffedImageFormat | null {
   const raster = sniffImageType(head);
   if (raster) return raster;
   // ISO-BMFF: box size (4), "ftyp", major brand (4), minor version (4), then

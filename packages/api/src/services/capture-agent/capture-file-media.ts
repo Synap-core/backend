@@ -27,12 +27,13 @@ import {
 export const IMAGE_FORMAT_NOT_READ = "image_format_not_read" as const;
 
 /** Image formats the image model does not take, named for a person. */
-const NOT_READ_BY_VISION: Readonly<Partial<Record<SniffedImageFormat, string>>> =
-  {
-    "image/avif": "AVIF",
-    "image/heic": "HEIC",
-    "image/heif": "HEIF",
-  };
+const NOT_READ_BY_VISION: Readonly<
+  Partial<Record<SniffedImageFormat, string>>
+> = {
+  "image/avif": "AVIF",
+  "image/heic": "HEIC",
+  "image/heif": "HEIF",
+};
 
 /** Base64 characters that hold at least `FORMAT_SNIFF_HEAD_BYTES` bytes. */
 const HEAD_BASE64_CHARS = Math.ceil(FORMAT_SNIFF_HEAD_BYTES / 3) * 4;

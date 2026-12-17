@@ -1487,7 +1487,11 @@ const captureBaseRouter = router({
       // reader below (the image model, the kept original) gets the true one
       // (finding be596c79: an AVIF named .png was sent as image/png).
       const fileMedia = input.file ? captureFileMedia(input.file) : null;
-      if (input.file && fileMedia && fileMedia.mimeType !== input.file.mimeType) {
+      if (
+        input.file &&
+        fileMedia &&
+        fileMedia.mimeType !== input.file.mimeType
+      ) {
         input.file = { ...input.file, mimeType: fileMedia.mimeType };
       }
 

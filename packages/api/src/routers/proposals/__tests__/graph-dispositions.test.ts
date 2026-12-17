@@ -349,8 +349,8 @@ describe("applyGraphDispositions — an update of an existing record", () => {
   });
 
   it("ticked (the disposition taken away) ⇒ the update applies", () => {
-    expect(applyGraphDispositions(ops, { other: { status: "reject" } })).toEqual(
-      ops
-    );
+    expect(
+      applyGraphDispositions(ops, { other: { status: "reject" } })
+    ).toEqual(ops);
   });
 });

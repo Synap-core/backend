@@ -542,7 +542,11 @@ describe("planNameMatchedTextUpdates (finding 58fee15d)", () => {
 
   it("the same text: nothing proposed, counted as held", () => {
     const p = plan({
-      body: { documentId: "d1", revision: 4, content: `# Hashguard\n\n${file.body}` },
+      body: {
+        documentId: "d1",
+        revision: 4,
+        content: `# Hashguard\n\n${file.body}`,
+      },
     });
     expect(p.operations).toEqual([]);
     expect([...p.same]).toEqual(["src0"]);
