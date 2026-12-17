@@ -44,6 +44,9 @@ import {
   openSyncPeerToken,
   planReceivedFile,
   peerMayWriteWorkspace,
+  receivedReleaseColumns,
+  markReceivedRelease,
+  releaseNumberTakenHere,
   screenSyncEventsForPeer,
   screenSupplementaryRowsForPeer,
   type SyncRowKind,
@@ -1523,7 +1526,22 @@ const filePayloadSchema = z.object({
   currentVersion: z.number().optional(),
   workspaceId: z.string().optional(),
   contentBase64: z.string(),
+  // The document's current release (0533): a version ROW id, no FK. Absent =
+  // a sender that predates releases: the pointer here is left as it is.
+  releasedVersionId: z.string().uuid().nullable().optional(),
 });
+
+/**
+ * The release fields a version carries over the sync (0533). Only a whole
+ * release is applied (`receivedReleaseColumns`); anything else is a draft.
+ */
+const releaseFieldsSchema = {
+  kind: z.string().nullable().optional(),
+  releaseNumber: z.number().nullable().optional(),
+  label: z.string().max(200).nullable().optional(),
+  releasedBy: z.string().nullable().optional(),
+  releasedAt: z.string().nullable().optional(),
+};
 
 const fileVersionPayloadSchema = z.object({
   versionId: z.string().uuid(),
@@ -1546,6 +1564,14 @@ const fileVersionPayloadSchema = z.object({
   authorId: z.string().nullable().optional(),
   message: z.string().nullable().optional(),
   createdAt: z.string().optional(),
+  ...releaseFieldsSchema,
+});
+
+/** A version released after it was sent (sync-push-files phase C). */
+const fileReleasePayloadSchema = z.object({
+  versionId: z.string().uuid(),
+  documentId: z.string().uuid(),
+  ...releaseFieldsSchema,
 });
 
 /**
@@ -1619,12 +1645,20 @@ app.post("/receive-file", async (c) => {
       mimeType: body.mimeType,
       size: body.size ?? buffer.length,
       currentVersion: body.currentVersion ?? 1,
+      // The pointer may name a row not here yet (no FK, 0533 §2): a read
+      // answers "no release yet" until the row arrives marked.
+      ...(body.releasedVersionId !== undefined
+        ? { releasedVersionId: body.releasedVersionId }
+        : {}),
     };
     const docUpdateSet: Partial<typeof documents.$inferInsert> = {
       storageKey: docValues.storageKey,
       mimeType: docValues.mimeType,
       size: docValues.size,
       currentVersion: docValues.currentVersion,
+      ...(body.releasedVersionId !== undefined
+        ? { releasedVersionId: body.releasedVersionId }
+        : {}),
       updatedAt: new Date(),
     };
     // The scope holds in the statement too: a row that appeared in another
@@ -1709,6 +1743,28 @@ app.post("/receive-file-version", async (c) => {
         body.mimeType ?? existingDoc.mimeType ?? "application/octet-stream",
       content: contentBuffer,
     });
+    // A row released before it was sent arrives with its release, unless
+    // that number is another row's release here (both pods released while
+    // apart): then it lands a draft, and the conflict is logged.
+    let release = receivedReleaseColumns(body);
+    if (
+      release &&
+      (await releaseNumberTakenHere(
+        body.documentId,
+        release.releaseNumber,
+        body.versionId
+      ))
+    ) {
+      logger.warn(
+        {
+          peerId: authResult.peerId,
+          versionId: body.versionId,
+          releaseNumber: release.releaseNumber,
+        },
+        "A received version's release number is another version's release here: stored as a draft"
+      );
+      release = null;
+    }
     const versionValues: typeof documentVersions.$inferInsert = {
       id: body.versionId,
       documentId: body.documentId,
@@ -1718,6 +1774,7 @@ app.post("/receive-file-version", async (c) => {
       authorId: body.authorId ?? "sync",
       message: body.message,
       createdAt: body.createdAt ? new Date(body.createdAt) : new Date(),
+      ...(release ?? {}),
     };
     await db
       .insert(documentVersions)
@@ -1730,6 +1787,77 @@ app.post("/receive-file-version", async (c) => {
     logger.error(
       { err, versionId: body.versionId },
       "Failed to store file version"
+    );
+    return c.json({ received: false, error: "Storage failed" }, 500);
+  }
+});
+
+/**
+ * POST /receive-file-release — a version this peer sent earlier was released
+ * since (sync-push-files phase C). Marks the row held here; never writes
+ * content, never renumbers (`markReceivedRelease`).
+ */
+app.post("/receive-file-release", async (c) => {
+  const authResult = await authenticateReceivePeer(
+    c.req.header("authorization") ?? null
+  );
+  if (!authResult) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+
+  let body: z.infer<typeof fileReleasePayloadSchema>;
+  try {
+    body = fileReleasePayloadSchema.parse(await c.req.json());
+  } catch (err) {
+    logger.warn({ err }, "Invalid payload in /receive-file-release");
+    return c.json({ error: "Invalid payload" }, 400);
+  }
+  const release = receivedReleaseColumns(body);
+  if (!release) {
+    return c.json({ error: "Not a release" }, 400);
+  }
+
+  try {
+    const existingDoc = await db.query.documents.findFirst({
+      columns: { id: true, workspaceId: true },
+      where: eq(documents.id, body.documentId),
+    });
+    // The same scope as a version write: a document this peer may write.
+    if (
+      !existingDoc ||
+      !peerMayWriteWorkspace(authResult.workspaceIds, existingDoc.workspaceId)
+    ) {
+      logger.warn(
+        { peerId: authResult.peerId, documentId: body.documentId },
+        "Refused a received release: no document this peer may write"
+      );
+      return c.json({ error: "This peer may not write to that document" }, 403);
+    }
+    const outcome = await markReceivedRelease({
+      documentId: body.documentId,
+      versionId: body.versionId,
+      release,
+    });
+    if (outcome === "other_document") {
+      return c.json({ error: "That version belongs to another document" }, 403);
+    }
+    if (outcome === "number_taken") {
+      logger.warn(
+        {
+          peerId: authResult.peerId,
+          versionId: body.versionId,
+          releaseNumber: release.releaseNumber,
+        },
+        "A received release number is another version's release here: not applied"
+      );
+    }
+    // `version_not_here`: the row has not arrived yet; it will, with its
+    // release, through /receive-file-version.
+    return c.json({ received: true, backpressure: false, outcome });
+  } catch (err) {
+    logger.error(
+      { err, versionId: body.versionId },
+      "Failed to mark a received release"
     );
     return c.json({ received: false, error: "Storage failed" }, 500);
   }

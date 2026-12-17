@@ -815,6 +815,15 @@ export {
   type SyncRowKind,
   type RowSpaces,
 } from "./utils/sync-row-spaces.js";
+export {
+  receivedReleaseColumns,
+  releaseFieldsForSync,
+  markReceivedRelease,
+  releaseNumberTakenHere,
+  type SyncReleaseFields,
+  type ReceivedReleaseColumns,
+  type MarkReceivedReleaseOutcome,
+} from "./utils/sync-document-release.js";
 
 export {
   advanceOutboundSyncCursorAfterPushSuccess,
