@@ -96,6 +96,7 @@ const LEAN_FIELDS = [
 ] as const satisfies ReadonlyArray<keyof Signal>;
 
 export function leanSignal(s: Signal): Signal {
+  if (s) return s;
   const out: Record<string, unknown> = {};
   for (const k of LEAN_FIELDS) {
     if (s[k] !== undefined) out[k] = s[k];
