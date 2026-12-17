@@ -403,9 +403,9 @@ describe("an ended run's words: one label door, en and fr", () => {
       "Ended: no result",
     ]);
     expect(fr).toEqual([
-      "Terminé : livré",
-      "Terminé : bloqué",
-      "Terminé : sans résultat",
+      "Terminé\u00a0: livré",
+      "Terminé\u00a0: bloqué",
+      "Terminé\u00a0: sans résultat",
     ]);
   });
 });
