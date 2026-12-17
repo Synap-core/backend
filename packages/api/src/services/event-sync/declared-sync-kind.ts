@@ -9,7 +9,11 @@
  * and a row that declares none runs the built-in mapping.
  */
 
-import { emptySyncGraph, mergeSyncGraph } from "./sync-graph.js";
+import {
+  emptySyncGraph,
+  mergeSyncGraph,
+  type SyncGraph,
+} from "./sync-graph.js";
 import {
   readCollection,
   registerSyncKind,
@@ -22,10 +26,14 @@ import {
   type SyncKindHandler,
 } from "./sync-kind-registry.js";
 import {
+  conditionHolds,
   fillParams,
+  readText,
   readUsesSources,
   readKindMapping,
   registerBuiltInMapping,
+  skippingRule,
+  type IntakeRule,
   type MappingVariables,
   type SyncKindMapping,
   type SyncKindMappingInput,
@@ -33,21 +41,43 @@ import {
 import { shapeProfiles, writeShape } from "./shape-writers.js";
 
 /**
- * The mapping this context runs: declared on its row, else the built-in. An
- * invalid declaration THROWS a `validation` read failure, which the runner
- * records on the kind (phase `failed`) like any other read failure.
+ * What this context runs: the mapping declared on its row (else the built-in)
+ * and its connection's intake rules. An invalid declaration or invalid stored
+ * rules THROW a `validation` read failure, which the runner records on the kind
+ * (phase `failed`) like any other read failure.
  */
-export function mappingFor(
-  ctx: Pick<SyncKindContext, "provider" | "kind" | "toolMetadata">,
+export function kindReadFor(
+  ctx: Pick<
+    SyncKindContext,
+    "provider" | "kind" | "toolMetadata" | "connectionId"
+  >,
   builtIn: SyncKindMapping
-): SyncKindMapping {
-  const read = readKindMapping(ctx.provider, ctx.kind, ctx.toolMetadata);
+): { mapping: SyncKindMapping; exclude: IntakeRule[] } {
+  const read = readKindMapping(
+    ctx.provider,
+    ctx.kind,
+    ctx.toolMetadata,
+    ctx.connectionId
+  );
   if (read.status === "invalid") {
     throw new SyncReadError(read.message, read.verb, {
       errorClass: "validation",
     });
   }
-  return read.status === "none" ? builtIn : read.mapping;
+  return read.status === "none"
+    ? { mapping: builtIn, exclude: [] }
+    : { mapping: read.mapping, exclude: read.exclude };
+}
+
+/** The mapping this context runs (see `kindReadFor`). */
+export function mappingFor(
+  ctx: Pick<
+    SyncKindContext,
+    "provider" | "kind" | "toolMetadata" | "connectionId"
+  >,
+  builtIn: SyncKindMapping
+): SyncKindMapping {
+  return kindReadFor(ctx, builtIn).mapping;
 }
 
 // ── Read ────────────────────────────────────────────────────────────────────────
@@ -149,19 +179,116 @@ export async function fetchDeclaredPage(
 
 // ── Write ───────────────────────────────────────────────────────────────────────
 
+/** What ONE record becomes under a mapping and a connection's intake rules. */
+export type IntakeOutcome =
+  /** The person's rule skipped it: nothing is written, nothing is emitted. */
+  | { outcome: "rule"; rule: IntakeRule }
+  /** The mapping skipped it (its `skipWhen`, or its writer found nothing to write). */
+  | { outcome: "mapping" }
+  | { outcome: "in"; graph: SyncGraph };
+
+/**
+ * The ONE order every record goes through: the mapping's `skipWhen` (the
+ * author's), then the person's intake rules, then the shape writer. Rules act
+ * BEFORE the write; a reaction (an automation) acts after it.
+ */
+export function intakeOutcome(
+  mapping: SyncKindMapping,
+  item: unknown,
+  provider: string,
+  exclude: readonly IntakeRule[]
+): IntakeOutcome {
+  if (mapping.record.skipWhen.some((c) => conditionHolds(item, c))) {
+    return { outcome: "mapping" };
+  }
+  const rule = skippingRule(exclude, item);
+  if (rule) return { outcome: "rule", rule };
+  const written = writeShape(mapping, item, provider);
+  if (!written || written.graph.entities.length === 0) {
+    return { outcome: "mapping" };
+  }
+  return { outcome: "in", graph: written.graph };
+}
+
 export function mapDeclaredItems(
   mapping: SyncKindMapping,
   items: unknown[],
-  provider: string
+  provider: string,
+  exclude: readonly IntakeRule[] = []
 ): ReturnType<SyncKindHandler["mapItems"]> {
   const graph = emptySyncGraph();
   let skipped = 0;
+  const skippedByRule: Record<string, number> = {};
   for (const item of items) {
-    const written = writeShape(mapping, item, provider);
-    if (!written || written.graph.entities.length === 0) skipped += 1;
-    else mergeSyncGraph(graph, written.graph);
+    const result = intakeOutcome(mapping, item, provider, exclude);
+    if (result.outcome === "in") {
+      mergeSyncGraph(graph, result.graph);
+      continue;
+    }
+    skipped += 1;
+    if (result.outcome === "rule") {
+      skippedByRule[result.rule.key] =
+        (skippedByRule[result.rule.key] ?? 0) + 1;
+    }
   }
-  return { graph, skipped };
+  return Object.keys(skippedByRule).length > 0
+    ? { graph, skipped, skippedByRule }
+    : { graph, skipped };
+}
+
+/** One record of a dry run: its id in the provider and what it would become. */
+export interface IntakeTrialItem {
+  externalId: string | null;
+  outcome: "in" | "mapping" | "rule";
+  ruleKey?: string;
+}
+
+export interface IntakeTrial {
+  /** Records read. */
+  read: number;
+  /** Records that would be written. */
+  comeIn: number;
+  /** Records the mapping itself skips (not the person's rules). */
+  skippedByMapping: number;
+  /** Per rule key: records that rule would skip (the first rule that holds). */
+  skippedByRule: Record<string, number>;
+  items: IntakeTrialItem[];
+}
+
+/**
+ * The dry run of a connection's intake rules over records already read: what
+ * would come in and what each rule would skip, through the SAME order the
+ * runner applies (`intakeOutcome`). Pure: it writes nothing.
+ */
+export function trialIntake(
+  mapping: SyncKindMapping,
+  items: unknown[],
+  provider: string,
+  exclude: readonly IntakeRule[]
+): IntakeTrial {
+  const trial: IntakeTrial = {
+    read: items.length,
+    comeIn: 0,
+    skippedByMapping: 0,
+    skippedByRule: Object.fromEntries(exclude.map((r) => [r.key, 0])),
+    items: [],
+  };
+  for (const item of items) {
+    const result = intakeOutcome(mapping, item, provider, exclude);
+    const externalId = readText(item, mapping.record.id) ?? null;
+    if (result.outcome === "in") trial.comeIn += 1;
+    else if (result.outcome === "mapping") trial.skippedByMapping += 1;
+    else {
+      const key = result.rule.key;
+      trial.skippedByRule[key] = (trial.skippedByRule[key] ?? 0) + 1;
+    }
+    trial.items.push({
+      externalId,
+      outcome: result.outcome,
+      ...(result.outcome === "rule" ? { ruleKey: result.rule.key } : {}),
+    });
+  }
+  return trial;
 }
 
 // ── Registration ────────────────────────────────────────────────────────────────
@@ -198,12 +325,17 @@ export function registerDeclaredSyncKind(
     // async: an invalid declaration rejects the page, as a failed read does.
     fetchPage: async (ctx, req) =>
       fetchDeclaredPage(ctx, req, mappingFor(ctx, builtIn)),
-    mapItems: (items, ctx) =>
-      mapDeclaredItems(
-        ctx ? mappingFor(ctx, builtIn) : builtIn,
+    mapItems: (items, ctx) => {
+      const { mapping, exclude } = ctx
+        ? kindReadFor(ctx, builtIn)
+        : { mapping: builtIn, exclude: [] };
+      return mapDeclaredItems(
+        mapping,
         items,
-        ctx?.provider ?? decl.provider
-      ),
+        ctx?.provider ?? decl.provider,
+        exclude
+      );
+    },
   };
   registerSyncKind(handler);
   return handler;

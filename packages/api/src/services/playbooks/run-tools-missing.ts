@@ -32,6 +32,7 @@ import {
   isNeedToolEntry,
   isRunToolName,
   readToolsList,
+  RUN_TOOL_FLOORS,
   runClassOf,
   runsOnPodAi,
 } from "@synap/playbooks";
@@ -213,8 +214,28 @@ function runToolsMissingSentence(
 }
 
 /**
+ * A playbook that declares tools beyond the run tools but has no stages (a
+ * "short" run): its tools are OFFERED to a run on the floor of reads, never
+ * ALLOWED; every call still meets the key's grant, the agent's limits and
+ * governance. Saying so at save keeps "declared" from reading as "may use"
+ * (report 2668f633: the readout said filled, every run was refused). PURE.
+ */
+export function offeredNotAllowedSentence(
+  playbook: Pick<RunToolsPlaybook, "name" | "executor" | "tools" | "stages">
+): string | null {
+  if (runClassOf(playbook) !== "short") return null;
+  if (Array.isArray(playbook.stages) && playbook.stages.length > 0) return null;
+  const offered = readToolsList(playbook.tools).filter(
+    (t) => !isRunToolName(t)
+  );
+  if (offered.length === 0) return null;
+  return `"${playbook.name}" has no steps, so a run works on the ${RUN_TOOL_FLOORS.short.length} read tools plus ${offered.join(", ")}. A declared tool is offered to the run, never allowed by it: each call still meets the key's grant and the agent's limits, and is refused when they do not cover it.`;
+}
+
+/**
  * What the playbook write door warns about (never a refusal): a step whose
- * tools a run on this pod's AI cannot use, so its runs would refuse to start.
+ * tools a run on this pod's AI cannot use, so its runs would refuse to start;
+ * and declared tools that are offered, not allowed (no steps).
  */
 export async function runToolsSaveWarnings(
   input: {
@@ -225,13 +246,19 @@ export async function runToolsSaveWarnings(
   deps?: RunToolsMissingDeps
 ): Promise<string[]> {
   const check = await findRunToolsMissing(input, deps);
+  const offered = offeredNotAllowedSentence(input.playbook);
+  const notes = offered ? [offered] : [];
   if (check.status === "unread") {
     return [
       "The tools its steps declare could not be checked: this pod's capabilities could not be read.",
+      ...notes,
     ];
   }
-  if (check.missing.length === 0) return [];
-  return [runToolsMissingSentence(input.playbook.name, check.missing)];
+  if (check.missing.length === 0) return notes;
+  return [
+    runToolsMissingSentence(input.playbook.name, check.missing),
+    ...notes,
+  ];
 }
 
 /**

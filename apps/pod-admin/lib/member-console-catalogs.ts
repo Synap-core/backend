@@ -19,6 +19,7 @@ export const MEMBER_CONSOLE_CATALOGS: readonly string[] = [
   "app/(admin)/review/_lib/drawer-copy.ts",
   "app/(admin)/history/_lib/copy.ts",
   "app/(admin)/settings/review/_lib/copy.ts",
+  "app/(admin)/settings/review/_lib/appearance-copy.ts",
   "app/_lib/request/copy.ts",
   "app/_lib/receipt/copy.ts",
   "app/_lib/approval-progress/copy.ts",

@@ -29,7 +29,21 @@ export type GovernanceRuleRow =
 /** One row of `trpc.connectors.allConnections` — only the fields this file reads. */
 export interface AllConnectionsRow {
   registryConnectionId: string;
+  capabilityName: string | null;
   providerId: string | null;
+}
+
+/**
+ * THE name of a connection, for every page that names one: the tool it
+ * connects (its capability). Its broker provider only when the tool's row is
+ * gone; null when neither is known (a token or vault-key connection has no
+ * broker provider, finding 7151b9ac: its row once rendered blank).
+ */
+export function connectionName(
+  row: Pick<AllConnectionsRow, "capabilityName" | "providerId">
+): string | null {
+  if (row.capabilityName) return row.capabilityName;
+  return row.providerId ? humanizeToken(row.providerId) : null;
 }
 
 /**
@@ -43,8 +57,8 @@ export function buildConnectionLabelLookup(
 ): (connectionId: string) => string | undefined {
   const map = new Map<string, string>();
   for (const r of rows) {
-    if (r.providerId)
-      map.set(r.registryConnectionId, humanizeToken(r.providerId));
+    const name = connectionName(r);
+    if (name) map.set(r.registryConnectionId, name);
   }
   return (connectionId: string) => map.get(connectionId);
 }

@@ -159,12 +159,15 @@ import {
 import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import {
+  BUILT_IN_REACTIONS,
+  LANE_ROLLUP_REACTION_ID,
   MAX_REACTION_DEPTH,
   OUTCOME_MET_REACTION_ID,
   STAGE_MET_REACTION_ID,
+  nextCause,
 } from "@synap/jobs/utils/reactions.js";
 import { advanceStageReactionEffect } from "../../reactions/advance-stage-effect.js";
-import { rollUpLane } from "../lane-rollup.js";
+import { rollUpReactionEffect } from "../../reactions/roll-up-effect.js";
 
 // apps/api fills the effect's slot at boot; here, once.
 registerReactionEffect(advanceStageReactionEffect);
@@ -486,13 +489,43 @@ describe("a lane's rolled-up output moves its parent's step (W7)", () => {
   }
   const owedSpec = { kind: "document", label: "Spec", status: "pending" };
 
+  /**
+   * The lane's close move, through its built-in rule's REAL `roll_up` effect
+   * (R5b): planned, then applied with the cause the reactions job gives it.
+   */
+  async function rollUpByRule(lane: string) {
+    const rule = BUILT_IN_REACTIONS.find(
+      (r) => r.id === LANE_ROLLUP_REACTION_ID
+    )!;
+    const move = {
+      transitionId: randomUUID(),
+      subjectType: "focus_session",
+      subjectId: lane,
+      to: "closed",
+      category: "done",
+    } as never;
+    const cause = nextCause(rule.id, move);
+    const out = [];
+    for (const w of await rollUpReactionEffect.plan(move, rule)) {
+      out.push(
+        await rollUpReactionEffect.apply(w, {
+          transition: move,
+          reaction: rule,
+          cause,
+        })
+      );
+    }
+    return out;
+  }
+
   it("the lane meets the step's last required output: build → review, through the same rule", async () => {
     const id = await runAt({ stage: "build", outputs: [owedSpec] });
     const lane = await closedLane(id, "spec");
-    expect(await rollUpLane(lane, "done")).toMatchObject({
-      status: "rolled_up",
-      satisfied: ["spec"],
-    });
+    expect(await rollUpByRule(lane)).toEqual([
+      { status: "applied", transitionIds: [] },
+    ]);
+    // The met slot's move carries the lane rule's cause; the rule chains, so
+    // the step rule hears it.
     await react(id);
     const s = await sessionOf(id);
     expect(s.current_stage).toBe("review");
@@ -502,7 +535,7 @@ describe("a lane's rolled-up output moves its parent's step (W7)", () => {
   it("NEGATIVE: a lane spawned for no output moves nothing", async () => {
     const id = await runAt({ stage: "build", outputs: [owedSpec] });
     const lane = await closedLane(id, null);
-    expect(await rollUpLane(lane, "done")).toEqual({ status: "no_target" });
+    expect(await rollUpByRule(lane)).toEqual([]);
     await react(id);
     expect((await sessionOf(id)).current_stage).toBe("build");
   });

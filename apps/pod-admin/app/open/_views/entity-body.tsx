@@ -280,6 +280,34 @@ export function entityBodyDocumentId(
   return bodyIsMedia ? null : entity.documentId;
 }
 
+/**
+ * The record's own look with no page around it: its planned fields, then
+ * the fields that read in full. What stands in for an entity's PAGE cell
+ * that does not draw it or cannot run (`EntityView`), as the fields stand
+ * in for any detail cell in `EntityBody`.
+ */
+export function EntityOwnLook({
+  entity,
+  data,
+}: {
+  entity: LoadedEntity;
+  data: EntityPayload;
+}) {
+  const { plan, prose, proseKeys } = entityPageOf(entity, data);
+  return (
+    <>
+      <FieldList plan={plan} omit={proseKeys} />
+      {prose.map((field) => (
+        <ContentBlock
+          key={field.key}
+          title={field.label}
+          prepared={prepareContent(field.text, "markdown")}
+        />
+      ))}
+    </>
+  );
+}
+
 export function EntityBody({
   id,
   entity,

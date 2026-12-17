@@ -140,6 +140,13 @@ export interface OwedFact {
   at?: Date;
   /** The fan-out's `origin` (a sync's bulk mirror); see `OwedEventPayload`. */
   origin?: "sync" | "merge";
+  /**
+   * A SIGNAL only: the part of its subject it reports on (a connection
+   * sync's `kind`: mail, calendar, contacts...). Signals of different parts
+   * never fold together: each part's minute keeps its own latest state.
+   * Absent = the whole subject.
+   */
+  signalPart?: string | null;
   /** See SHADOW above. Named by every caller: no default either way. */
   delivery: OwedEventPayload["delivery"];
 }
@@ -249,16 +256,20 @@ export async function oweEvents(
         "oweEvent refused: a signal's key is its subject and minute, never the caller's"
       );
     }
+    if (fact.delivery !== "signal" && fact.signalPart) {
+      throw new Error("oweEvent refused: only a signal names a signalPart");
+    }
   }
   const rows = facts.map((fact) => {
     const type = owedEventType(fact);
     const createdAt = fact.at ?? new Date();
-    // A signal: its own order lane, keyed on its subject and minute.
+    // A signal: its own order lane, keyed on its subject, its part (a
+    // sync's kind) and its minute.
     const signal =
       fact.delivery === "signal"
         ? {
             subjectKey: `signal:${fact.subjectType}:${fact.subjectId}`,
-            dedupeKey: `signal:${type}:${fact.subjectId}:${signalMinute(createdAt).minute}`,
+            dedupeKey: `signal:${type}:${fact.subjectId}${fact.signalPart ? `:${fact.signalPart}` : ""}:${signalMinute(createdAt).minute}`,
           }
         : null;
     if (!isCataloguedFactType(type) && !warnedUncatalogued.has(type)) {

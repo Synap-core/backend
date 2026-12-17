@@ -171,6 +171,14 @@ beforeEach(() => {
   );
 });
 
+/**
+ * `chat:message` reaches only a subscription that LISTS it (decision
+ * 712468b1): the audience cases below list it on every subscription.
+ */
+function listChatMessage(): void {
+  for (const s of h.subs) s.eventTypes = ["chat:message"];
+}
+
 async function settle(): Promise<void> {
   for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
   await drainQueue();
@@ -179,6 +187,7 @@ async function settle(): Promise<void> {
 describe("webhook fan-out is bounded by who may read the subject", () => {
   it("a chat message in A's channel reaches A's webhook, never B's", async () => {
     h.channelReaders.set("chan-a", ["user-a"]);
+    listChatMessage();
     emitChatEvent({
       event: "chat:message",
       data: { channelId: "chan-a", content: "secret plan" },
@@ -204,6 +213,7 @@ describe("webhook fan-out is bounded by who may read the subject", () => {
 
   it("a channel both users read reaches both", async () => {
     h.channelReaders.set("chan-shared", ["user-a", "user-b"]);
+    listChatMessage();
     emitChatEvent({
       event: "chat:message",
       data: { channelId: "chan-shared" },
@@ -216,6 +226,7 @@ describe("webhook fan-out is bounded by who may read the subject", () => {
 
   it("a payload-named channel the actor cannot read reaches only the actor", async () => {
     h.channelReaders.set("chan-a", ["user-a"]);
+    listChatMessage();
     emitChatEvent({
       event: "chat:message",
       data: { channelId: "chan-a" },
@@ -258,9 +269,37 @@ describe("webhook fan-out is bounded by who may read the subject", () => {
   });
 });
 
+describe("chat:message reaches webhooks only on opt-in (decision 712468b1)", () => {
+  it("a catch-all subscription never gets a chat message; one that lists it does", async () => {
+    h.channelReaders.set("chan-a", ["user-a", "user-b"]);
+    // sub-a: a legacy catch-all (no types listed); sub-b lists chat:message.
+    h.subs[1]!.eventTypes = ["chat:message"];
+    emitChatEvent({
+      event: "chat:message",
+      data: { channelId: "chan-a", content: "what the person wrote" },
+      channelId: "chan-a",
+      userId: "user-a",
+    });
+    await settle();
+    expect(deliveredUrls()).toEqual([B_URL]);
+
+    // Non-vacuity: the same catch-all still receives an ordinary event.
+    h.fetch.mockClear();
+    h.entityReaders.set("ent-a", ["user-a"]);
+    await deliverWebhooksForEvent(
+      "entity.update.completed",
+      { entityId: "ent-a" },
+      { kind: "entity", entityId: "ent-a" }
+    );
+    await drainQueue();
+    expect(deliveredUrls()).toEqual([A_URL]);
+  });
+});
+
 describe("webhook delivery goes through the ONE door, with retries", () => {
   it("the API enqueues one job per allowed subscription — it never POSTs itself", async () => {
     h.channelReaders.set("chan-a", ["user-a"]);
+    listChatMessage();
     emitChatEvent({
       event: "chat:message",
       data: { channelId: "chan-a" },

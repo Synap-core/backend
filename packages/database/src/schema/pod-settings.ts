@@ -444,6 +444,11 @@ export interface PodSettingsBlob {
   synapAiDefaultReach?: { backfilledAt: string; granted: number; kept: number };
   intelligenceDefaults?: PodIntelligenceDefaults;
   proactiveDefaults?: PodProactiveDefaults;
+  /**
+   * The Pod Console theme file (`consoleTheme` router): the admin's own text,
+   * kept as written. pod-admin validates and re-serialises it on every read.
+   */
+  consoleTheme?: { css: string; updatedAt: string; updatedBy: string | null };
   catalogSyncStamps?: Record<string, CatalogSyncStamp>;
   /**
    * Search collection → the index version this pod last fully reindexed at

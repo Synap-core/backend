@@ -224,7 +224,10 @@ export async function finishChatTurn(input: {
 
 /**
  * CAS-claim a previously-failed turn back to running so the same requestId can
- * re-invoke the model. Clears error + completedAt.
+ * re-invoke the model. Clears error + completedAt, and starts its clock again
+ * (`startedAt`): the chat-turn reaper fails a running turn by its START, so a
+ * reopened turn keyed on its first start would be reaped mid-run (finding
+ * 6a5973e9, the 30-minute bound).
  *
  * Returns true only if THIS caller won the claim (row was still `failed`).
  * Concurrent retries that lose must treat the turn as in_progress — not re-run IS.
@@ -238,6 +241,7 @@ export async function reopenChatTurn(turnId: string): Promise<boolean> {
       status: ChatTurnStatus.RUNNING,
       error: null,
       completedAt: null,
+      startedAt: new Date(),
       updatedAt: new Date(),
     })
     .where(

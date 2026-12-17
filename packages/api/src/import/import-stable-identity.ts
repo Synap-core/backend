@@ -87,6 +87,13 @@ export function importSourceProviderBelongsTo(
 export const IMPORT_SOURCE_DOCUMENT_PROPERTY = "importSourceDocumentId";
 
 /**
+ * The source a vault import's records came from (its source root id), stamped
+ * on each record it creates when the run names one: what the import's own
+ * lists filter on (`planVaultStructure`).
+ */
+export const IMPORT_SOURCE_PROPERTY = "importSource";
+
+/**
  * What the import keeps about itself on the entity. Never compared as content,
  * never filled onto an entity linked by name (`import-identities.ts`): they are
  * recorded only when the import actually writes the entity.
@@ -96,6 +103,7 @@ export const IMPORT_PROVENANCE_PROPERTIES: ReadonlySet<string> = new Set([
   "contentHash",
   "importFieldHashes",
   IMPORT_SOURCE_DOCUMENT_PROPERTY,
+  IMPORT_SOURCE_PROPERTY,
 ]);
 
 /** Line endings and a UTF-8 BOM do not make a file different. */
@@ -415,6 +423,8 @@ export interface ImportedEntityNow {
   properties: Record<string, unknown>;
   /** Its body document, when it has one and it could be read. */
   body?: { documentId: string; revision: number; content: string };
+  /** It has a body document that could not be read (never "no body"). */
+  bodyUnread?: true;
 }
 
 /**

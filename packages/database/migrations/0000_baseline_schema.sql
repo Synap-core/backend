@@ -840,6 +840,7 @@ CREATE TABLE IF NOT EXISTS "documents" (
   "metadata"                 jsonb,
   "scope"                    jsonb,
   "refresh_automation_id"    uuid,
+  "released_version_id"      uuid,
   "created_at"               timestamp with time zone NOT NULL DEFAULT now(),
   "updated_at"               timestamp with time zone NOT NULL DEFAULT now(),
   "deleted_at"               timestamp with time zone
@@ -864,6 +865,8 @@ ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "metadata" jsonb;
 -- 0387: the living document's LensScope and its bound refresher (D4).
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "scope" jsonb;
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "refresh_automation_id" uuid;
+-- 0533: the current release, a document_versions ROW id (no FK: see 0533 §2).
+ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "released_version_id" uuid;
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time zone DEFAULT now();
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "deleted_at" timestamp with time zone;
@@ -891,6 +894,11 @@ CREATE TABLE IF NOT EXISTS "document_versions" (
   "author"      text    NOT NULL,
   "author_id"   text    NOT NULL,
   "message"     text,
+  "kind"           text,
+  "release_number" integer,
+  "label"          text,
+  "released_by"    text,
+  "released_at"    timestamp with time zone,
   "created_at"  timestamp with time zone NOT NULL DEFAULT now()
 );
 -- Ensure all columns exist on pre-existing tables (idempotent guard)
@@ -900,6 +908,12 @@ ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "content" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "author" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "author_id" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "message" text;
+-- 0533: the release fields (NULL kind = a draft; guards live in 0533).
+ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "kind" text;
+ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "release_number" integer;
+ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "label" text;
+ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "released_by" text;
+ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "released_at" timestamp with time zone;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 
 CREATE INDEX IF NOT EXISTS "document_versions_document_id_idx"
@@ -4692,7 +4706,8 @@ CREATE INDEX IF NOT EXISTS "idx_links_replaced_by"
 CREATE INDEX IF NOT EXISTS "idx_links_from" ON "links" ("from_type", "from_id");
 CREATE INDEX IF NOT EXISTS "idx_links_to"   ON "links" ("to_type", "to_id");
 CREATE INDEX IF NOT EXISTS "idx_links_type" ON "links" ("link_type");
--- Partial from L2; see `LINK_UNIQUE_EDGE_CONFLICT`.
+-- Made partial on active links by 0535 (it runs after this file on a fresh
+-- pod); see `LINK_UNIQUE_EDGE_CONFLICT`.
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_links_unique_edge"
   ON "links" ("from_type", "from_id", "to_type", "to_id", "link_type");
 
@@ -5022,6 +5037,7 @@ ALTER TABLE "governance_rules" ADD COLUMN IF NOT EXISTS "revoked_reason" text; -
 ALTER TABLE "governance_rules" ADD COLUMN IF NOT EXISTS "target_subject_id" uuid; -- 0420
 ALTER TABLE "governance_rules" ADD COLUMN IF NOT EXISTS "target_subject_version" integer; -- 0420
 ALTER TABLE "governance_rules" ADD COLUMN IF NOT EXISTS "principal_owner_id" text; -- 0420
+ALTER TABLE "governance_rules" ADD COLUMN IF NOT EXISTS "posture" text; -- 0536
 
 CREATE INDEX IF NOT EXISTS "governance_rules_scope_principal_idx"
   ON "governance_rules" ("scope_kind", "workspace_id", "principal_kind", "agent_user_id")
@@ -6232,7 +6248,7 @@ END $$;
 -- stamped by the wait at most once a minute; never on focus_sessions (0277's
 -- trigger would wake the waiter). Mirrors 0342_session_runners.sql + 0373 (process)
 -- + 0384 (state) + 0389 (model, provider) + 0497 (exit code, verdict, launcher)
--- + 0510 (run fence: epoch, fenced at / by).
+-- + 0510 (run fence: epoch, fenced at / by) + 0538 (who fenced it).
 CREATE TABLE IF NOT EXISTS "session_runners" (
   "session_id"      uuid        NOT NULL REFERENCES "focus_sessions"("id") ON DELETE CASCADE,
   "client_key"      text        NOT NULL,
@@ -6257,6 +6273,8 @@ CREATE TABLE IF NOT EXISTS "session_runners" (
   "run_epoch"          integer,
   "fenced_at"          timestamptz,
   "fenced_by"          text,
+  "fenced_by_user_id"  text,
+  "fenced_by_agent_id" text,
   "first_seen_at"   timestamptz NOT NULL DEFAULT now(),
   "last_seen_at"    timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY ("session_id", "client_key", "process_key")
@@ -7377,3 +7395,26 @@ CREATE TABLE IF NOT EXISTS "scheduled_job_runs" (
   "last_error" text,
   "updated_at" timestamptz NOT NULL DEFAULT now()
 );
+
+-- 0531: write_receipts — a guarded write's claim and first answer, replayed
+-- to a retry (Hub Idempotency-Key, MCP write tools). Mirrors
+-- 0531_write_receipts.sql.
+CREATE TABLE IF NOT EXISTS "write_receipts" (
+  "id"              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  "principal"       text NOT NULL,
+  "door"            text NOT NULL,
+  "key"             text NOT NULL,
+  "request_hash"    text NOT NULL,
+  "status"          text NOT NULL DEFAULT 'writing',
+  "response_status" integer,
+  "response_body"   text,
+  "content_type"    text,
+  "created_at"      timestamptz NOT NULL DEFAULT now(),
+  "completed_at"    timestamptz
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "write_receipts_claim_uq"
+  ON "write_receipts" ("principal", "door", "key", "request_hash");
+
+CREATE INDEX IF NOT EXISTS "write_receipts_created_at_idx"
+  ON "write_receipts" ("created_at");

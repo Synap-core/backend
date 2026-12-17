@@ -34,8 +34,9 @@
  * `sessionClosedAs`, focus-sessions/statuses.ts) — used to
  * settle exactly like a delivered one, so its dependent went ahead as if the
  * work it waited on existed. It now stays a blocker marked `dropped: true`,
- * and the dependent must RE-PLAN: remove the edge (the work no longer needs
- * it), or link the attempt that replaces it (`replaces`, below). A `stale`
+ * and the dependent must RE-PLAN: let the edge go (released with its reason,
+ * kept as history: the work no longer needs it), or link the attempt that
+ * replaces it (`replaces`, below). A `stale`
  * session (the reaper found it quiet; resumable) has not ended, so it holds as
  * OPEN. An entity's lifecycle CATEGORY, when the reader knows it, outranks its
  * option key; a key no list knows holds as OPEN — the honest default.

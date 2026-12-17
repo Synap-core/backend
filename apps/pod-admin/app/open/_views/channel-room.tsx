@@ -16,6 +16,11 @@
  * read of the pod's renderers is not "no room": it says so, with Retry,
  * above the transcript (rule: an empty result and a failed read are
  * different facts), so the person knows why replying is off.
+ *
+ * A room cell that declares `presentation: page` (frame contract 37) IS the
+ * conversation's page: `ChannelView` places it with `ObjectFrame.page`, and
+ * the room fills the region it is given (`page`, told to the cell in its
+ * init) instead of the fixed-height box an older bundle's room sits in.
  */
 
 import {
@@ -38,6 +43,7 @@ import {
   type LocalPackRead,
 } from "../../_lib/object/content/local-pack/local-pack-model";
 import { RoomMessages } from "../../_lib/object/room-messages";
+import type { PageCellPlace } from "../../_lib/object/views/page-window";
 
 /** The cell's name in Synap's renderer bundle (`synap-renderers.yaml`). */
 export const ROOM_CELL = "room";
@@ -45,6 +51,11 @@ export const ROOM_CELL = "room";
 export const ROOM_CHANNEL_FILTER = "channelId";
 /** The room's height: a conversation scrolls inside it, never the page. */
 export const ROOM_HEIGHT = "min(72vh, 760px)";
+/**
+ * Around what stands in for a page room that cannot run (the transcript): the
+ * host's window controls lie over the region's top row (`page-window.ts`).
+ */
+export const ROOM_PAGE_FALLBACK_CLASS = "flex flex-col px-4 pb-4 pt-12";
 
 /**
  * Where the room is drawn from: the local pack's room when the pack draws
@@ -75,21 +86,42 @@ export function roomIdentity(channelId: string) {
   return { filters: { [ROOM_CHANNEL_FILTER]: channelId } };
 }
 
+/**
+ * Where this tab's room cell comes from (`roomPlacement`), and the Retry of
+ * the renderer status read. `ChannelView` reads it to choose its frame's
+ * member; `ChannelRoom` to draw the room (one cached read).
+ */
+export function useRoomPlacement(): {
+  placement: BundleCellPlacement;
+  retry: () => void;
+} {
+  const status = trpc.renderers.status.useQuery(undefined, { retry: false });
+  const local = useLocalPack();
+  return {
+    placement: roomPlacement(bundleCellPlacement(status, ROOM_CELL), {
+      read: drawnRead(local.connection),
+      use: local.settings?.use ?? null,
+    }),
+    retry: () => void status.refetch(),
+  };
+}
+
 export function ChannelRoom({
   channelId,
   workspaceId,
   title,
+  page,
 }: {
   channelId: string;
   workspaceId: string | null;
   title: string;
+  /**
+   * The room is the page (`ObjectFrame.page`): it fills the region and its
+   * cell is told where it sits. Absent: the fixed-height box in a page.
+   */
+  page?: PageCellPlace;
 }) {
-  const status = trpc.renderers.status.useQuery(undefined, { retry: false });
-  const local = useLocalPack();
-  const placement = roomPlacement(bundleCellPlacement(status, ROOM_CELL), {
-    read: drawnRead(local.connection),
-    use: local.settings?.use ?? null,
-  });
+  const { placement, retry } = useRoomPlacement();
   const transcript = <RoomMessages channelId={channelId} />;
   switch (placement.state) {
     case "loading":
@@ -100,7 +132,7 @@ export function ChannelRoom({
         <FailedWithDoor
           subject="cell"
           failure={placement.failure}
-          retry={() => void status.refetch()}
+          retry={retry}
           content={transcript}
         />
       );
@@ -108,6 +140,30 @@ export function ChannelRoom({
     case "absent":
       return transcript;
     case "cell":
+      if (page) {
+        return (
+          <div
+            data-testid="channel-room"
+            data-room-page={page.placement}
+            className="flex min-h-0 flex-1 flex-col"
+          >
+            <CellByKey
+              key={`${placement.cellKey}:${channelId}`}
+              cellKey={placement.cellKey}
+              identity={roomIdentity(channelId)}
+              workspaceId={workspaceId}
+              title={title}
+              fill
+              page={page}
+              roomChannelId={channelId}
+              fallback={
+                <div className={ROOM_PAGE_FALLBACK_CLASS}>{transcript}</div>
+              }
+              subject="cell"
+            />
+          </div>
+        );
+      }
       return (
         <div
           data-testid="channel-room"

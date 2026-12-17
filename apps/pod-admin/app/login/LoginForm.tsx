@@ -333,7 +333,7 @@ export function LoginForm({
       <Card
         radius="lg"
         shadow="none"
-        className="w-full max-w-md bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10"
+        className="pa-glass w-full max-w-md bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10"
       >
         <CardBody className="flex flex-col gap-5 p-8">
           <span

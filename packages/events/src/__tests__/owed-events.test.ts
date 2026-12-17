@@ -727,6 +727,60 @@ describe("SIGNAL delivery: merged per subject per minute, no events row", () => 
     expect(h.inserted).toHaveLength(2);
   });
 
+  it("each part of the subject (a sync's kind) folds apart: one kind never overwrites another's minute (F7)", async () => {
+    const part = (at: Date, kind: string, counts: number) =>
+      oweEvent({} as never, {
+        subjectType: "connection_sync",
+        action: "progress",
+        subjectId: CONN,
+        userId: "person-1",
+        data: { kind, counts },
+        at,
+        origin: "sync",
+        signalPart: kind,
+        delivery: "signal",
+      });
+    const mail = await part(new Date("2026-12-15T10:00:05Z"), "mail", 1);
+    const calendar = await part(
+      new Date("2026-12-15T10:00:10Z"),
+      "calendar",
+      7
+    );
+    // Same connection, same minute, two kinds: two first rows, no fold.
+    expect(mail.held).toBeUndefined();
+    expect(calendar.held).toBeUndefined();
+    expect(h.folds).toEqual([]);
+    const minute = Math.floor(Date.parse("2026-12-15T10:00:05Z") / 60_000);
+    expect(h.inserted.map((r) => r.dedupeKey)).toEqual([
+      `signal:connection_sync.progress.completed:${CONN}:mail:${minute}`,
+      `signal:connection_sync.progress.completed:${CONN}:calendar:${minute}`,
+    ]);
+    // Both still ride the subject's one signal lane.
+    expect(new Set(h.inserted.map((r) => r.subjectKey))).toEqual(
+      new Set([`signal:connection_sync:${CONN}`])
+    );
+    // A second mail report that minute folds into mail's trailing row only.
+    const mail2 = await part(new Date("2026-12-15T10:00:30Z"), "mail", 2);
+    expect(mail2.held).toBe(true);
+    expect(h.folds.map((f) => f.row.dedupeKey)).toEqual([
+      `signal:connection_sync.progress.completed:${CONN}:mail:${minute}:trailing`,
+    ]);
+  });
+
+  it("only a signal names a signalPart", async () => {
+    await expect(
+      oweEvent({} as never, {
+        subjectType: "entity",
+        action: "update",
+        subjectId: "e-1",
+        userId: "person-1",
+        data: {},
+        signalPart: "mail",
+        delivery: "full",
+      })
+    ).rejects.toThrow(/signalPart/);
+  });
+
   it("a held signal is never dispatched inline (the sweeper's, after the minute)", async () => {
     await signal(new Date("2026-12-15T10:00:05Z"), 1);
     const held = await signal(new Date("2026-12-15T10:00:20Z"), 2);

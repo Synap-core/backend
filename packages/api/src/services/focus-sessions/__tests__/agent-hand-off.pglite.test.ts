@@ -34,6 +34,12 @@ const h = vi.hoisted(() => ({
   channel: null as string | null,
   /** The playbook the start's facts bind (`bindOnFacts`); null: none. */
   bindTo: null as string | null,
+  /**
+   * The next session row write throws a lifecycle conflict INSIDE its
+   * transaction, as a status that moved between the door's read and its
+   * write does: what the rest of a patch failing looks like.
+   */
+  raceNextWrite: false,
   client: null as null | {
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
@@ -55,6 +61,19 @@ vi.mock("@synap/database", async (importOriginal) => {
       suspendedIntentRecorded: false,
     }),
     resolveSessionProjectPlacement: async () => ({ projectId: null }),
+    writeSessionPatch: async (...args: unknown[]) => {
+      if (h.raceNextWrite) {
+        h.raceNextWrite = false;
+        const Conflict = actual.LifecycleConflictError as new (
+          expected: string,
+          actual: string
+        ) => Error;
+        throw new Conflict("active", "paused");
+      }
+      return (actual.writeSessionPatch as (...a: unknown[]) => unknown)(
+        ...args
+      );
+    },
   };
 });
 
@@ -927,5 +946,410 @@ describe("update_session removeAgentId — one agent off the roster", () => {
       .map((c) => c[0])
       .find((a) => a.action === "update")!;
     expect(update.data?.removeAgentId).toBeUndefined();
+  });
+});
+
+/**
+ * CHILD ACTS (plan 50e1ee8e W2): a person, or their orchestrator within
+ * governance, stops a session's running agent, takes the session over, or
+ * hands it to another agent. Each act fences the old run with its cause
+ * (`fenced_by`), records who (0538: the person, and the agent that asked),
+ * and says it in the room. An agent's REASSIGN is ONE hand-off proposal
+ * carrying both halves, never auto-granted (lead's default, 16 Dec 2026).
+ */
+describe("child acts — stop, take over, reassign", () => {
+  const ROOM = "88888888-8888-4888-8888-888888888888";
+
+  /** A session in a room, with `HOUSE`'s worker run on it (when `run`). */
+  async function childSession(
+    agentIds: string[],
+    run: boolean
+  ): Promise<string> {
+    const id = await seedSession(agentIds);
+    await h.client!.query(
+      `update focus_sessions set channel_id = $2 where id = $1`,
+      [id, ROOM]
+    );
+    if (run) {
+      await h.client!.query(
+        `insert into session_runners (session_id, client_key, user_id, agent_user_id, api_key_id, harness, conversation_id, process_key, run_epoch, state, first_seen_at, last_seen_at)
+         values ($1, $2, $3, $4, $5, 'claude-code', 'conv-1', 'mac:1:1765400000000', 1, 'busy', now(), now())`,
+        [
+          id,
+          `key:${randomUUID()}|conv:claude-code:conv-1`,
+          USER,
+          HOUSE,
+          randomUUID(),
+        ]
+      );
+    }
+    return id;
+  }
+
+  const fence = async (sessionId: string) =>
+    (
+      await h.client!.query<{
+        fenced_by: string | null;
+        fenced_by_user_id: string | null;
+        fenced_by_agent_id: string | null;
+      }>(
+        `select fenced_by, fenced_by_user_id, fenced_by_agent_id from session_runners where session_id = $1`,
+        [sessionId]
+      )
+    ).rows[0];
+
+  const roomLines = () =>
+    postChannelMessage.mock.calls
+      .map((c) => c[0])
+      .filter((m) => m.channelId === ROOM && m.role === "system")
+      .map((m) => m.content);
+
+  beforeAll(async () => {
+    // The derived DDL carries no index: an attach into a room enrols the
+    // agent `on conflict (channel_id, member_id)`, which needs the real one
+    // (0000_baseline_schema.sql).
+    await h.client!.exec(
+      `create unique index if not exists "channel_members_channel_member_unique"
+         on "channel_members" ("channel_id", "member_id");`
+    );
+  });
+  beforeEach(() => postChannelMessage.mockClear());
+
+  it("an agent's REASSIGN files ONE hand-off proposal carrying both halves, forced; nothing moves until the person approves", async () => {
+    const sessionId = await childSession([HOUSE], true);
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      addAgentId: WORKER,
+      removeAgentId: HOUSE,
+    });
+    expect(res.status).toBe("proposed");
+    expect(await roster(sessionId)).toEqual([HOUSE]);
+    expect(handOffCalls()).toHaveLength(1);
+    expect(handOffCalls()[0]).toMatchObject({
+      forcePropose: true,
+      data: {
+        addAgentId: WORKER,
+        agentName: "Worker",
+        removeAgentId: HOUSE,
+        removedAgentName: "Twin",
+      },
+    });
+    // Never a second proposal for the removal half.
+    expect(removalCalls()).toHaveLength(0);
+    expect((await fence(sessionId))!.fenced_by).toBeNull();
+  });
+
+  it("THE RULE does not apply to a reassign: a rule that hands work on without asking grants a pure hand-off, never one that takes an agent off", async () => {
+    // The ladder with an `auto` rule for hand-offs: granted, unless the door
+    // forces a proposal (rung 2.1, above every rule).
+    permSpy.mockImplementation(async (args: PermArgs) =>
+      args.forcePropose === true
+        ? {
+            granted: false,
+            proposalId: randomUUID(),
+            proposalType: String(args.action),
+            summary: "Hand session",
+          }
+        : { granted: true }
+    );
+    const pure = await seedSession([AGENT]);
+    const handed = await updateFocusSession({
+      sessionId: pure,
+      userId: USER,
+      agentUserId: AGENT,
+      addAgentId: WORKER,
+    });
+    expect(handed.status).toBe("updated");
+    expect(await roster(pure)).toEqual([AGENT, WORKER]);
+
+    const reassigned = await childSession([HOUSE], true);
+    const res = await updateFocusSession({
+      sessionId: reassigned,
+      userId: USER,
+      agentUserId: AGENT,
+      addAgentId: WORKER,
+      removeAgentId: HOUSE,
+    });
+    expect(res.status).toBe("proposed");
+    expect(await roster(reassigned)).toEqual([HOUSE]);
+    expect((await fence(reassigned))!.fenced_by).toBeNull();
+  });
+
+  it("approving the reassign puts the new agent on and takes the old off in one act: its run fenced `reassign`, the approver and the asking agent recorded, the room told", async () => {
+    const sessionId = await childSession([HOUSE], true);
+    await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      addAgentId: WORKER,
+      removeAgentId: HOUSE,
+    });
+    const [gate] = handOffCalls();
+    await expect(
+      approveHandOff(sessionId, gate!.data!, AGENT)
+    ).resolves.toMatchObject({ success: true, agentIds: [WORKER] });
+    expect(await roster(sessionId)).toEqual([WORKER]);
+    expect(await fence(sessionId)).toEqual({
+      fenced_by: "reassign",
+      fenced_by_user_id: USER,
+      fenced_by_agent_id: AGENT,
+    });
+    expect(roomLines()).toEqual(["Handed to Worker"]);
+  });
+
+  it("a PERSON's stop fences the run `stop`, names the person, and the room says Stopped by", async () => {
+    const sessionId = await childSession([HOUSE], true);
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      removeAgentId: HOUSE,
+      removeAs: "stop",
+    });
+    expect(res.status).toBe("updated");
+    expect(await roster(sessionId)).toEqual([]);
+    expect(await fence(sessionId)).toEqual({
+      fenced_by: "stop",
+      fenced_by_user_id: USER,
+      fenced_by_agent_id: null,
+    });
+    expect(roomLines()).toEqual(["Stopped by Antoine"]);
+    // Governance is never asked of the person's own act.
+    expect(removalCalls()).toHaveLength(0);
+  });
+
+  it("a stop with no live run says nothing in the room; a take over always says it", async () => {
+    const stopped = await childSession([HOUSE], false);
+    await updateFocusSession({
+      sessionId: stopped,
+      userId: USER,
+      removeAgentId: HOUSE,
+      removeAs: "stop",
+    });
+    expect(await roster(stopped)).toEqual([]);
+    expect(roomLines()).toEqual([]);
+
+    const taken = await childSession([HOUSE], true);
+    await updateFocusSession({
+      sessionId: taken,
+      userId: USER,
+      removeAgentId: HOUSE,
+      removeAs: "take_over",
+    });
+    expect(await fence(taken)).toEqual({
+      fenced_by: "takeover",
+      fenced_by_user_id: USER,
+      fenced_by_agent_id: null,
+    });
+    expect(roomLines()).toEqual(["Taken over by Antoine"]);
+  });
+
+  it("an agent's stop of another agent asks the removal door with what it is; approving it fences `stop` with the approver and the agent", async () => {
+    const sessionId = await childSession([HOUSE], true);
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      removeAgentId: HOUSE,
+      removeAs: "stop",
+    });
+    expect(res.status).toBe("proposed");
+    const [gate] = removalCalls();
+    expect(gate!.data).toMatchObject({
+      removeAgentId: HOUSE,
+      removeAs: "stop",
+    });
+    expect((await fence(sessionId))!.fenced_by).toBeNull();
+    await approveHandOff(sessionId, gate!.data!, AGENT, "remove_agent");
+    expect(await fence(sessionId)).toEqual({
+      fenced_by: "stop",
+      fenced_by_user_id: USER,
+      fenced_by_agent_id: AGENT,
+    });
+    expect(roomLines()).toEqual(["Stopped by Antoine"]);
+  });
+
+  it("a PERSON's reassign (an add and a removal in one patch) fences `reassign` and the room names the new agent", async () => {
+    const sessionId = await childSession([HOUSE], true);
+    await updateFocusSession({
+      sessionId,
+      userId: USER,
+      addAgentId: WORKER,
+      removeAgentId: HOUSE,
+    });
+    expect(await roster(sessionId)).toEqual([WORKER]);
+    expect(await fence(sessionId)).toEqual({
+      fenced_by: "reassign",
+      fenced_by_user_id: USER,
+      fenced_by_agent_id: null,
+    });
+    expect(roomLines()).toEqual(["Handed to Worker"]);
+  });
+
+  /** The Hub door, called by the person, or by `agentUserId`'s key. */
+  async function hubPatch(agentUserId?: string) {
+    const { OpenAPIHono } = await import("@hono/zod-openapi");
+    const { registerFocusSessionsRoutes } =
+      await import("../../../routers/hub-protocol/rest/focus-sessions.js");
+    const app = new OpenAPIHono();
+    app.use("*", async (c, next) => {
+      c.set("userId" as never, USER as never);
+      c.set("scopes" as never, ["hub-protocol.write"] as never);
+      if (agentUserId) c.set("agentUserId" as never, agentUserId as never);
+      await next();
+    });
+    registerFocusSessionsRoutes(app as never);
+    return (sessionId: string, body: Record<string, unknown>) =>
+      app.request(`/focus-sessions/${sessionId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+  }
+
+  it("the WHOLESALE roster replace (Hub PATCH agentIds) says it in the room like every other door: Handed to …", async () => {
+    const hub = await hubPatch();
+    const patch = (sessionId: string, agentIds: string[]) =>
+      hub(sessionId, { agentIds });
+
+    const sessionId = await childSession([HOUSE], true);
+    const res = await patch(sessionId, [WORKER]);
+    expect(res.status).toBe(200);
+    expect(await roster(sessionId)).toEqual([WORKER]);
+    expect(await fence(sessionId)).toEqual({
+      fenced_by: "reassign",
+      fenced_by_user_id: USER,
+      fenced_by_agent_id: null,
+    });
+    expect(roomLines()).toEqual(["Handed to Worker"]);
+
+    // CONTROL: a replace that only takes an agent off is a plain hand-off,
+    // silent on this door as on the others.
+    postChannelMessage.mockClear();
+    const dropped = await childSession([HOUSE, WORKER], true);
+    expect((await patch(dropped, [WORKER])).status).toBe(200);
+    expect(await fence(dropped)).toMatchObject({ fenced_by: "handoff" });
+    expect(roomLines()).toEqual([]);
+  });
+
+  it("an AGENT's wholesale roster that swaps one agent for another is the reassign: ONE forced hand-off proposal, nothing moves, even under a rule that hands work on without asking", async () => {
+    // An `auto` rule for hand-offs: granted, unless the door forces a proposal.
+    permSpy.mockImplementation(async (args: PermArgs) =>
+      args.forcePropose === true
+        ? {
+            granted: false,
+            proposalId: randomUUID(),
+            proposalType: String(args.action),
+            summary: "Hand session",
+          }
+        : { granted: true }
+    );
+    const hub = await hubPatch(AGENT);
+    const sessionId = await childSession([AGENT, HOUSE], true);
+    const res = await hub(sessionId, { agentIds: [AGENT, WORKER] });
+    expect(res.status).toBe(202);
+    expect(await roster(sessionId)).toEqual([AGENT, HOUSE]);
+    expect((await fence(sessionId))!.fenced_by).toBeNull();
+    expect(handOffCalls()).toHaveLength(1);
+    expect(handOffCalls()[0]).toMatchObject({
+      forcePropose: true,
+      data: { addAgentId: WORKER, removeAgentId: HOUSE },
+    });
+    expect(removalCalls()).toHaveLength(0);
+    expect(roomLines()).toEqual([]);
+  });
+
+  it("an AGENT's wholesale roster that only leaves another agent out is refused, nothing written (take it off with removeAgentId)", async () => {
+    const hub = await hubPatch(AGENT);
+    const sessionId = await childSession([AGENT, HOUSE], true);
+    const res = await hub(sessionId, { agentIds: [AGENT] });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toMatch(
+      /removeAgentId/
+    );
+    expect(await roster(sessionId)).toEqual([AGENT, HOUSE]);
+    expect((await fence(sessionId))!.fenced_by).toBeNull();
+    // Two out for one in is no swap: refused too.
+    const two = await childSession([AGENT, HOUSE, PAUSED], true);
+    expect((await hub(two, { agentIds: [AGENT, WORKER] })).status).toBe(400);
+    expect(await roster(two)).toEqual([AGENT, HOUSE, PAUSED]);
+  });
+
+  it("CONTROL — an AGENT's wholesale roster that leaves only ITSELF out applies: an agent may take itself off", async () => {
+    ladderDefault();
+    const hub = await hubPatch(AGENT);
+    const sessionId = await childSession([AGENT, HOUSE], true);
+    expect((await hub(sessionId, { agentIds: [HOUSE] })).status).toBe(200);
+    expect(await roster(sessionId)).toEqual([HOUSE]);
+    expect((await fence(sessionId))!.fenced_by).toBeNull();
+  });
+
+  it("a PERSON's reassign whose rest of the patch fails inside its write changes nothing: roster kept, no fence, no room line (MCP)", async () => {
+    const sessionId = await childSession([HOUSE], true);
+    h.raceNextWrite = true;
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      addAgentId: WORKER,
+      removeAgentId: HOUSE,
+      progress: 40,
+    });
+    expect(res.status).toBe("conflict");
+    expect(await roster(sessionId)).toEqual([HOUSE]);
+    expect((await fence(sessionId))!.fenced_by).toBeNull();
+    expect(roomLines()).toEqual([]);
+  });
+
+  it("a PERSON's reassign whose rest of the patch fails inside its write changes nothing: roster kept, no fence, no room line (Hub)", async () => {
+    const hub = await hubPatch();
+    const sessionId = await childSession([HOUSE], true);
+    h.raceNextWrite = true;
+    const res = await hub(sessionId, {
+      addAgentId: WORKER,
+      removeAgentId: HOUSE,
+      progress: 40,
+    });
+    expect(res.status).toBe(409);
+    expect(await roster(sessionId)).toEqual([HOUSE]);
+    expect((await fence(sessionId))!.fenced_by).toBeNull();
+    expect(roomLines()).toEqual([]);
+  });
+
+  it("CONTROL — a PERSON's reassign with the rest of its patch lands in one act on the Hub door: roster swapped, `reassign` fenced, the room told once", async () => {
+    const hub = await hubPatch();
+    const sessionId = await childSession([HOUSE], true);
+    const res = await hub(sessionId, {
+      addAgentId: WORKER,
+      removeAgentId: HOUSE,
+      progress: 40,
+    });
+    expect(res.status).toBe(200);
+    expect(await roster(sessionId)).toEqual([WORKER]);
+    expect(await fence(sessionId)).toEqual({
+      fenced_by: "reassign",
+      fenced_by_user_id: USER,
+      fenced_by_agent_id: null,
+    });
+    expect(roomLines()).toEqual(["Handed to Worker"]);
+  });
+
+  it("CONTROL — a plain removal stays a `handoff` and says nothing in the room", async () => {
+    const sessionId = await childSession([HOUSE], true);
+    await updateFocusSession({
+      sessionId,
+      userId: USER,
+      removeAgentId: HOUSE,
+    });
+    expect(await fence(sessionId)).toMatchObject({ fenced_by: "handoff" });
+    expect(roomLines()).toEqual([]);
+  });
+
+  it("removeAs with no removal is refused, nothing written", async () => {
+    const sessionId = await childSession([HOUSE], true);
+    await expect(
+      updateFocusSession({ sessionId, userId: USER, removeAs: "stop" })
+    ).rejects.toThrow(/removeAs says why an agent comes off/);
+    expect(await roster(sessionId)).toEqual([HOUSE]);
   });
 });

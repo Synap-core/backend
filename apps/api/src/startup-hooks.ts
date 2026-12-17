@@ -907,6 +907,23 @@ async function runStartupHooksInner(): Promise<void> {
     );
   }
 
+  // THE POD'S GOVERNANCE MODE, seeded ONCE for a new pod from the one default
+  // in code (`DEFAULT_POD_GOVERNANCE_MODE`, founder 17 Dec 2026: optimistic).
+  // A pod that already had a person kept its mode (migration 0540); a pod a
+  // person has set is never moved. Idempotent; non-fatal.
+  try {
+    const { ensurePodGovernanceDefault } = await import("@synap/database");
+    const result = await ensurePodGovernanceDefault(db);
+    if (result.seeded) {
+      logger.info(result, "Seeded the new pod's governance mode");
+    }
+  } catch (err) {
+    logger.warn(
+      { err },
+      "Failed to seed the new pod's governance mode (non-fatal; retried at the next boot)"
+    );
+  }
+
   // ONE-STORE BACKFILL (Governance Convergence Plan, Phase B) — seed
   // governance_rules from every existing workspace/agent autoApproveFor JSONB
   // list. Idempotent + standalone (NOT a pg-boss job); must run BEFORE the
@@ -975,13 +992,19 @@ async function runStartupHooksInner(): Promise<void> {
   // that snapshot `REVERSIBLE_EVENT_KEYS` when it was applied; a key added to
   // the class since then acted while the agent's page said "Every change asks
   // you first". Re-applies the named posture through its one writer
-  // (`applyAgentPosture`) wherever the rows differ from it today; stamps
-  // nothing. Idempotent; non-fatal.
+  // (`applyAgentPosture`) wherever the rows differ from it today, pod
+  // postures and space postures (named by their rows' `posture` marker,
+  // 0536); stamps nothing else. Idempotent; non-fatal.
   try {
     const { reconcileAgentPostures } =
       await import("@synap/database/agent-governance");
     const result = await reconcileAgentPostures({ db });
-    if (result.reapplied.length > 0 || result.leftAlone.length > 0) {
+    if (
+      result.reapplied.length > 0 ||
+      result.leftAlone.length > 0 ||
+      result.spacesReapplied.length > 0 ||
+      result.spacesLeftAlone.length > 0
+    ) {
       logger.info(
         result,
         "Re-applied agent postures whose rules fell behind their class"

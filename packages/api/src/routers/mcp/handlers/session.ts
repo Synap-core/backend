@@ -1969,6 +1969,8 @@ export const sessionHandlers = {
       ...(args.removeAgentId !== undefined
         ? { removeAgentId: args.removeAgentId }
         : {}),
+      // What the removal is (a child act: stop, take over), checked by the service.
+      ...(args.removeAs !== undefined ? { removeAs: args.removeAs } : {}),
       // THREE meanings on the wire: `undefined` leaves the anchor, `null` is
       // the CLEAR, a string re-points it. The visibility floor is NOT re-applied here — it lives in
       // `updateFocusSession`, which is the one door every caller of this
@@ -2066,8 +2068,17 @@ export const sessionHandlers = {
           ...(result.criteriaChange
             ? { criteriaChange: result.criteriaChange }
             : {}),
-          ...(outcomeWarnings.length + askLifeWarnings.length > 0
-            ? { warnings: [...outcomeWarnings, ...askLifeWarnings] }
+          ...((result.warnings?.length ?? 0) +
+            outcomeWarnings.length +
+            askLifeWarnings.length >
+          0
+            ? {
+                warnings: [
+                  ...(result.warnings ?? []),
+                  ...outcomeWarnings,
+                  ...askLifeWarnings,
+                ],
+              }
             : {}),
           session: null,
         });

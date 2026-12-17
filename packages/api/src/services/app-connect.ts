@@ -39,6 +39,7 @@ import {
   EventRepository,
   GrantRepository,
   proposals,
+  newAgentPostureForPod,
   readReversibleDefault,
   ProposalStatus,
   type AppWithGrants,
@@ -949,8 +950,10 @@ export type AppKeyDoor = "cli" | "ui";
 /**
  * The app's OWN agent user, created on first need: one per app (agent type =
  * the app's `public_id`, so the (creator × type) singleton is per app), with
- * the `ask-first` posture applied BEFORE the app is linked to it — an app is
- * never linked to an agent that could auto-approve a write.
+ * its starting posture applied BEFORE the app is linked to it: `ask-first`,
+ * or none on an optimistic pod (`newAgentPostureForPod`: a new agent follows
+ * the pod, founder 17 Dec 2026). Either way the posture row set is written
+ * through the one writer before any key can act.
  */
 export async function ensureAppAgent(
   found: AppWithGrants,
@@ -969,7 +972,7 @@ export async function ensureAppAgent(
   await applyAgentPosture({
     db,
     agentUserId,
-    posture: "ask-first",
+    posture: await newAgentPostureForPod(db),
     createdBy: found.app.ownerUserId,
   });
   return new AppRepository(db).linkAgentUser(found.app.id, agentUserId);
@@ -2404,13 +2407,13 @@ export async function revokeApp(args: {
     args.ownerUserId,
     `App revoked: ${found.app.name}`
   );
-  // Its write mode goes back to ask-first (F6), so connecting it again
-  // starts where every new connection starts, never at "apply automatically".
+  // Its write mode goes back to where every new connection starts (F6):
+  // ask-first, or the pod's own on an optimistic pod (`newAgentPostureForPod`).
   if (found.app.agentUserId) {
     await applyAgentPosture({
       db,
       agentUserId: found.app.agentUserId,
-      posture: "ask-first",
+      posture: await newAgentPostureForPod(db),
       createdBy: args.ownerUserId,
     });
   }
@@ -2719,26 +2722,33 @@ export interface AppWriteModeView {
   line: string;
 }
 
-/** The write mode of an app's agent (no agent yet ⇒ ask first, its start). */
+/** The write mode of an app's agent (no agent yet ⇒ where a new one starts, `newAgentPostureForPod`). */
 export async function appWriteMode(
   agentUserId: string | null
 ): Promise<AppWriteModeView> {
   const state = agentUserId
     ? await readAgentGovernance({ db, agentUserId })
     : null;
-  return writeModeView(state, (await readReversibleDefault(db)).enabled);
+  return writeModeView(
+    state,
+    (await readReversibleDefault(db)).enabled,
+    await newAgentPostureForPod(db)
+  );
 }
 
 /** `appWriteMode` from posture already read (a list reads them in one go). */
 function writeModeView(
   state: Pick<AgentGovernanceState, "posture" | "writesRequireProposal"> | null,
-  podDefaultEnabled: boolean
+  podDefaultEnabled: boolean,
+  /** An app with no agent yet: the posture its agent will start with. */
+  startPosture: "ask-first" | null
 ): AppWriteModeView {
-  const posture = state ? state.posture : "ask-first";
+  const posture = state ? state.posture : startPosture;
   const writeMode = resolveAgentWriteMode({
     posture,
     podDefaultEnabled,
-    writesRequireProposal: state?.writesRequireProposal ?? true,
+    writesRequireProposal:
+      state?.writesRequireProposal ?? startPosture !== null,
   });
   return {
     applyAutomatically: posture === null,
@@ -2900,6 +2910,7 @@ export async function podAppViews(
     ),
   });
   const podDefaultEnabled = (await readReversibleDefault(db)).enabled;
+  const startPosture = await newAgentPostureForPod(db);
   // Each row's v2 access and re-consent, named in ONE read for every row
   // (W3d; S7: a fixed number of queries whatever the number of rows).
   const v2 = new Map(
@@ -2961,7 +2972,8 @@ export async function podAppViews(
         row.app.agentUserId
           ? (postures.get(row.app.agentUserId) ?? null)
           : null,
-        podDefaultEnabled
+        podDefaultEnabled,
+        startPosture
       ),
     });
   }

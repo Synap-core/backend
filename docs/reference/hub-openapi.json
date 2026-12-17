@@ -2792,7 +2792,10 @@
           "scope": { "type": ["object", "null"], "additionalProperties": {} },
           "refreshAutomationId": { "type": ["string", "null"] },
           "contentOmitted": { "type": "string", "enum": ["binary"] },
-          "fileUrlPath": { "type": ["string", "null"] }
+          "fileUrlPath": { "type": ["string", "null"] },
+          "versionId": { "type": ["string", "null"] },
+          "isLatest": { "type": "boolean" },
+          "at": { "type": "object", "additionalProperties": {} }
         },
         "required": ["id", "userId", "title"],
         "additionalProperties": {}
@@ -6799,6 +6802,10 @@
                         },
                         "required": ["created", "merged"]
                       }
+                    },
+                    "skippedByRule": {
+                      "type": "object",
+                      "additionalProperties": { "type": "number" }
                     }
                   },
                   "required": ["fetched", "created", "merged", "skipped"]
@@ -7637,7 +7644,7 @@
                 "wake": {
                   "type": "object",
                   "properties": {
-                    "state": { "type": "string", "enum": ["can_wake"] }
+                    "state": { "type": "string", "enum": ["can_wake", "awake"] }
                   },
                   "required": ["state"],
                   "additionalProperties": {}
@@ -7649,7 +7656,9 @@
                     "properties": {
                       "id": { "type": "string" },
                       "resume": { "type": "boolean", "enum": [true] },
-                      "running": { "type": "boolean" }
+                      "running": { "type": "boolean" },
+                      "handedAt": { "type": "string" },
+                      "quietSince": { "type": ["string", "null"] }
                     },
                     "required": ["id", "running"]
                   }
@@ -14529,6 +14538,12 @@
             "required": false,
             "name": "format",
             "in": "query"
+          },
+          {
+            "schema": { "type": "string", "maxLength": 200 },
+            "required": false,
+            "name": "at",
+            "in": "query"
           }
         ],
         "responses": {
@@ -14550,6 +14565,14 @@
           },
           "403": {
             "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found. An `at` read that finds no such state says why in `code`: NO_RELEASE, RELEASE_NOT_FOUND or VERSION_NOT_FOUND",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -39956,6 +39979,17 @@
             "description": "lean (default): what choosing who takes work needs. full: every field of the roster (`agentUsers.roster`).",
             "name": "detail",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "For a key that is not itself an agent (the IS naming the persona it runs): the agent whose hand-offs each row's `handOff` previews. Only an agent of the key's person; an agent key's own identity always wins."
+            },
+            "required": false,
+            "description": "For a key that is not itself an agent (the IS naming the persona it runs): the agent whose hand-offs each row's `handOff` previews. Only an agent of the key's person; an agent key's own identity always wins.",
+            "name": "agentUserId",
+            "in": "query"
           }
         ],
         "responses": {
@@ -47408,7 +47442,8 @@
                     "items": { "type": "string", "format": "uuid" },
                     "maxItems": 100
                   },
-                  "forceCreate": { "type": "boolean" }
+                  "forceCreate": { "type": "boolean" },
+                  "agentUserId": { "type": "string", "format": "uuid" }
                 },
                 "required": ["userId", "goal"]
               }
@@ -48469,6 +48504,10 @@
                     "maxLength": 200
                   },
                   "removeAgentId": { "type": "string", "minLength": 1 },
+                  "removeAs": {
+                    "type": "string",
+                    "enum": ["stop", "take_over"]
+                  },
                   "outcomes": {
                     "type": "array",
                     "items": {
@@ -53926,7 +53965,12 @@
                     "type": "string",
                     "enum": ["answered", "withdrawn"]
                   },
-                  "messageId": { "type": "string", "format": "uuid" },
+                  "messageId": {
+                    "anyOf": [
+                      { "type": "string", "format": "uuid" },
+                      { "type": "string", "pattern": "^Q-[0-9a-f]{8}$/i" }
+                    ]
+                  },
                   "slotLabel": {
                     "type": "string",
                     "minLength": 1,
@@ -61151,7 +61195,7 @@
       "get": {
         "tags": ["Computers"],
         "summary": "Which agents this computer's waker starts now",
-        "description": "A connected computer's own key only (the device-flow key). Each call is the waker's poll and stamps its lease. Answers the agents on this computer that can wake and have work handed to them; an empty list with `wakesAgents: false` while the person's \"Wakes agents\" switch is off.",
+        "description": "A connected computer's own key only (the device-flow key). Each call is the waker's poll and stamps its lease. Answers the agents on this computer that it can start (can wake, or awake through a runner) and that have work handed to them, each session saying whether a run of that agent is on it now; an empty list with `wakesAgents: false` while the person's \"Wakes agents\" switch is off.",
         "security": [{ "bearerAuth": [] }],
         "responses": {
           "200": {

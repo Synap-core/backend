@@ -72,6 +72,29 @@ async function recordItemOutcome(
     .where(eq(proposals.id, packId));
 }
 
+/**
+ * Write SEVERAL items' outcomes in ONE statement: a pack whose kept items
+ * applied together, in one write (a board change), records them together.
+ * Merged into the row's current `data.outcomes` (a legacy array is replaced).
+ */
+export async function recordItemOutcomes(
+  packId: string,
+  outcomes: Readonly<Record<string, StoredItemOutcome>>
+): Promise<void> {
+  if (Object.keys(outcomes).length === 0) return;
+  await db
+    .update(proposals)
+    .set({
+      data: drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || jsonb_build_object(
+        'outcomes',
+        CASE WHEN jsonb_typeof(${proposals.data}->'outcomes') = 'object'
+          THEN ${proposals.data}->'outcomes' ELSE '{}'::jsonb END
+        || ${JSON.stringify(outcomes)}::jsonb
+      )`,
+    })
+    .where(eq(proposals.id, packId));
+}
+
 /** What one item's apply may hand back. */
 export interface ItemApplyResult {
   /** JSON-safe state the item's undo reads back (`data.materialized.byItem[ref]`). */

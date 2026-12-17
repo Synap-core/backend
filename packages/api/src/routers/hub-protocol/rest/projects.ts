@@ -29,7 +29,7 @@ import {
   drizzleSql,
   listableEntityWhere,
 } from "@synap/database";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvents, type OwedFact } from "@synap/events";
 import { storage } from "@synap/storage";
 import {
   buildDigestSummary,
@@ -666,7 +666,32 @@ export function registerProjectsRoutes(app: HubHono): void {
         // 5) Delete the project row.
         await tx.delete(projects).where(eq(projects.id, id));
 
+        // 6) The de-index facts of what was removed, owed with the deletes
+        //    (durable events W-d2) in ONE batched outbox insert (each is its
+        //    own subject): pod-wide rows, so no workspace.
+        const owed = await oweEvents(tx, [
+          ...deleteEntityIds.map((eid): OwedFact => ({
+            subjectType: "entity",
+            action: "delete",
+            subjectId: eid,
+            userId,
+            workspaceId: null,
+            data: {},
+            delivery: "full",
+          })),
+          ...documentIds.map((did): OwedFact => ({
+            subjectType: "document",
+            action: "delete",
+            subjectId: did,
+            userId,
+            workspaceId: null,
+            data: {},
+            delivery: "full",
+          })),
+        ]);
+
         return {
+          owed,
           deleteEntityIds,
           documentIds,
           storageKeys,
@@ -686,24 +711,8 @@ export function registerProjectsRoutes(app: HubHono): void {
           logger.warn({ err, key }, "Project purge: MinIO blob delete failed");
         }
       }
-      for (const eid of result.deleteEntityIds) {
-        void emitSideEffects({
-          subjectType: "entity",
-          action: "delete",
-          subjectId: eid,
-          userId,
-          workspaceId: null,
-        });
-      }
-      for (const did of result.documentIds) {
-        void emitSideEffects({
-          subjectType: "document",
-          action: "delete",
-          subjectId: did,
-          userId,
-          workspaceId: null,
-        });
-      }
+      // De-index the removed rows: the owed facts' delivery (never throws).
+      await dispatchOwed(result.owed);
 
       logger.warn(
         {

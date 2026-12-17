@@ -623,6 +623,9 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "status.moving": "En mouvement",
   "status.unvalidated_bet": "Non validé",
   "status.validated": "Validé",
+  "status.run_delivered": "Terminé : livré",
+  "status.run_blocked": "Terminé : bloqué",
+  "status.run_no_result": "Terminé : sans résultat",
   // ── Runner states: `runner.<state>` (what a session's agent says it does) ──
   "runner.busy": "Au travail",
   "runner.idle": "Inactif",
@@ -894,6 +897,9 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
     "Les membres {objG, select, f {{objV, select, yes {de l’{obj}} other {de la {obj}}}} m {{objV, select, yes {de l’{obj}} other {du {obj}}}} other {de l’élément {Obj}}} décident",
   "vocabulary.membersDecide.unnamed": "Ses membres décident",
   "vocabulary.handedTo": "Confié à {name}",
+  "vocabulary.childAct.stopped": "Arrêté par {name}",
+  "vocabulary.childAct.takenOver": "Repris par {name}",
+  "vocabulary.childAct.someone": "quelqu’un",
   "vocabulary.planStep.failed": "Non approuvée",
   "vocabulary.refusal.doNotContact":
     "Rien n’a été envoyé\u00a0: {name} ne doit pas être contacté.",

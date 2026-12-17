@@ -211,6 +211,18 @@ function tallyProfile(
   tally[outcome] += n;
 }
 
+/** Add a page's skips, and the intake rules that made them, to a run's counts. */
+function tallySkipped(
+  counts: SyncCounts,
+  mapped: { skipped: number; skippedByRule?: Record<string, number> }
+): void {
+  counts.skipped += mapped.skipped;
+  for (const [key, n] of Object.entries(mapped.skippedByRule ?? {})) {
+    const byRule = (counts.skippedByRule ??= {});
+    byRule[key] = (byRule[key] ?? 0) + n;
+  }
+}
+
 /** One connection × kind inside a run: its context, state, and phase reporter. */
 class KindRun {
   phase: SyncPhase | undefined;
@@ -362,7 +374,7 @@ async function reportSyncFailure(
 
 /**
  * The progress SIGNAL (a projection signal, plan decision E2): owed through
- * the event outbox, merged per connection per minute (the minute's first
+ * the event outbox, merged per connection and kind per minute (the minute's first
  * inline, the rest folded into ONE trailing row with the latest counts), no
  * `events` row. The signal is this transaction's only write. Never throws: a
  * sync never fails for its progress hint.
@@ -386,6 +398,9 @@ async function emitProgress(run: KindRun): Promise<void> {
           ...(run.failure ? { failure: run.failure } : {}),
         },
         origin: "sync",
+        // One connection syncs several kinds: each kind's minute folds apart,
+        // so one kind's latest counts never overwrite another's.
+        signalPart: run.ctx.kind,
         delivery: "signal",
       })
     );
@@ -442,7 +457,7 @@ async function readAll(
     fetched += items.length;
     run.counts.fetched += items.length;
     const mapped = run.handler.mapItems(items, run.ctx);
-    run.counts.skipped += mapped.skipped;
+    tallySkipped(run.counts, mapped);
     mergeSyncGraph(graph, mapped.graph);
     pageToken = page.nextPageToken;
     if (pageToken && fetched < limit) await run.renew();
@@ -864,7 +879,7 @@ async function runAuto(run: KindRun): Promise<void> {
     fetched += items.length;
     run.counts.fetched += items.length;
     const mapped = run.handler.mapItems(items, run.ctx);
-    run.counts.skipped += mapped.skipped;
+    tallySkipped(run.counts, mapped);
     await run.advance("mapping");
     const landed = await upsertSyncGraph(
       mapped.graph,
@@ -1291,6 +1306,16 @@ async function recordRunCompleted(
         created: sum("created"),
         merged: sum("merged"),
         skipped: sum("skipped"),
+        // Per kind, the records each of the connection's intake rules skipped.
+        ...(runs.some((r) => r.counts.skippedByRule)
+          ? {
+              skippedByKindRule: Object.fromEntries(
+                runs
+                  .filter((r) => r.counts.skippedByRule)
+                  .map((r) => [r.ctx.kind, r.counts.skippedByRule])
+              ),
+            }
+          : {}),
       },
       ...(proposalIds.length > 0 ? { proposalIds } : {}),
     },
@@ -1546,6 +1571,8 @@ export const ConnectionSyncStatusSchema = z.object({
           z.object({ created: z.number(), merged: z.number() })
         )
         .optional(),
+      /** Of `skipped`, what each intake rule skipped, by rule key; absent when none did. */
+      skippedByRule: z.record(z.string(), z.number()).optional(),
     })
     .optional(),
   proposalId: z.string().optional(),

@@ -24,6 +24,15 @@
  *            it is answered denied (`CELL_FRAME_PROPOSED_WRITE_REFUSED`,
  *            `createCellFrameHost`): a layer is read-only, deciding is the
  *            host's bar, never a second write path.
+ *   several an object several requests wait on at once (a whiteboard: the
+ *            founder, 15 Dec 2026, "a board shows all its pending proposals
+ *            at once") carries every waiting request's fields, each named by
+ *            its request (`requestId`), and the request the host's bar
+ *            decides (`CellFrameProposed.requestId`): the cell draws the
+ *            others as other requests, never as the one being decided.
+ *            Optional and additive (no contract bump): a host that sends one
+ *            request names none, and a cell that reads neither draws every
+ *            field as the request.
  */
 
 /** The inputs a renderer cell may declare it draws. */
@@ -57,6 +66,11 @@ export interface CellFrameProposedField {
   after?: unknown;
   /** It changed after the request was made (`changed_since`). */
   drift: "unchanged" | "changed_since" | "unknown";
+  /**
+   * The request that sets it, when the host draws several at once. Absent:
+   * the one request the host's bar decides.
+   */
+  requestId?: string;
 }
 
 /** The object as the pending request would leave it (`synap:init` `proposed`). */
@@ -68,6 +82,11 @@ export interface CellFrameProposed {
   move?: { from: string | null; to: string; final: boolean };
   /** A document's body as the request would leave it (contract 11). */
   content?: CellFrameProposedContent;
+  /**
+   * The request the host's bar decides, when the fields come from several
+   * (`CellFrameProposedField.requestId`). Absent: every field is its.
+   */
+  requestId?: string;
 }
 
 /** The text forms a proposed body may carry (contract 11). */
@@ -129,13 +148,19 @@ export function readCellFrameProposed(
       !!f &&
       typeof f === "object" &&
       typeof (f as { path?: unknown }).path === "string" &&
-      FIELD_OPS.has(String((f as { op?: unknown }).op))
+      FIELD_OPS.has(String((f as { op?: unknown }).op)) &&
+      ((f as { requestId?: unknown }).requestId === undefined ||
+        typeof (f as { requestId?: unknown }).requestId === "string")
   );
   if (fields.length !== v.fields.length) return null;
   const out: CellFrameProposed = {
     op: v.op as CellFrameProposedOp,
     fields,
   };
+  if (v.requestId !== undefined) {
+    if (typeof v.requestId !== "string" || !v.requestId) return null;
+    out.requestId = v.requestId;
+  }
   if (v.move !== undefined) {
     const move = v.move as CellFrameProposed["move"] | null;
     if (!move || typeof move !== "object" || typeof move.to !== "string")
