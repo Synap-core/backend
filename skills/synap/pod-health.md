@@ -4,7 +4,7 @@ The person asks "what is wrong with my pod", "clean it up", or presses **Analyze
 
 Not this skill: why ONE run, capture or automation did not do what it should → `diagnostics` (the runs door). What the review queue and the governance rules are → `governance`. A roll-up declared on a link → `work-model`. Why links matter → `linking-principle`.
 
-**Who.** Pod health is pod-wide: only the pod's owner and admins read it, and only they (or an agent or the pod's AI acting for one, with full access) file a pack. Anyone else is refused; say so and stop.
+**Who.** Pod health is pod-wide: only the pod's owner and admins read it, and only they (or an agent or the pod's AI acting for one, whose key holds `health.read`) file a pack. Anyone else is refused; say so and stop.
 
 ### 1. Read the marks
 
@@ -25,7 +25,7 @@ Read them honestly:
 - `value: null` means **not measured** (nothing to count yet, no owner yet), never 0. A metric with `error` **could not be read**: report it as that, never as healthy.
 - `exact: false` means the count is a floor ("100+").
 - A `neutral` number is context. It is never, on its own, a reason to file anything.
-- A refusal is an answer. `{ status: "withheld", section, reason, allowed }`: your access limit is narrower than full access, so the section is withheld (never read it as "all good"); `reason` tells the person how to give full access, `allowed` lists the sections you may read (none today). An error "only the pod's owner and admins can read it": the person is not one. Post it in the room and stop. **Never estimate a number you could not read.**
+- A refusal is an answer. `{ status: "withheld", section, reason, allowed, permission, request }`: your key does not hold `health.read`, so the section is withheld (never read it as "all good"); `request` is the access request the pod already filed for it: give the person its `url` in one line (one approval) and go on; with no `request`, ask for `health.read` with synap_request_access. Never tell the person to give full access or change settings. `allowed` lists the sections you may read. An error "only the pod's owner and admins can read it": the person is not one. Post it in the room and stop. **Never estimate a number you could not read.**
 
 ### 2. Take the worst first
 

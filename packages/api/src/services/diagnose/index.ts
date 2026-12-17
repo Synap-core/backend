@@ -360,6 +360,10 @@ async function fencedClass(
   workspaceId: string | undefined
 ): Promise<ClassReport | { error: string }> {
   const mode = FENCED_CLASS_MODES[type];
+  // A mode its named permission opened (`health.read`, `refusalForClass`)
+  // reads pod-wide numbers the person allowed whole: not "of what this key
+  // reads".
+  if (!mode.allowed) return diagnoseClass(userId, type, workspaceId);
   if (
     mode.allowed &&
     mode.subject &&
@@ -409,7 +413,7 @@ async function diagnoseFenced(
     return report ?? absentIdError(input.id);
   }
   if (input.type) {
-    const refused = refusalForClass(input.type);
+    const refused = refusalForClass(input.type, grant);
     if (refused) return refuse(refused);
     return fencedClass(userId, grant, input.type, workspaceId);
   }
