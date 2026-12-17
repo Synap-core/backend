@@ -358,7 +358,7 @@ export async function sweepDecisionTimeouts(
       // The lease runs from this row's own time (the sweep's clock plus the
       // time the batch has taken so far), not the sweep's start.
       const at = new Date(now.getTime() + (Date.now() - started));
-      const waitId = await timeoutWaitIdOf(row);
+      const waitId = await timeoutWaitIdOf(row, timeZone);
       if (waitId) {
         const claim = await claimWait(
           db,

@@ -1699,6 +1699,12 @@ export const systemRouter = router({
                 string | null
               >`to_char(min(${eventsTable.timestamp}) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`,
             })
+            // read-guard: the log's FIRST event is the walk's floor, so this
+            // read cannot have a lower bound (any bound would be a guess that
+            // hides older rows of "the whole log"). It runs at most once per
+            // page, only when no `fromDate` was given and the first window did
+            // not fill the page; it returns one value, and every row read
+            // stays in bounded windows.
             .from(eventsTable);
           floor = first?.at ? Date.parse(first.at) : lo.getTime();
         }
