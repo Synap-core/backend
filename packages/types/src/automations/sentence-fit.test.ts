@@ -178,6 +178,8 @@ describe("sentenceFit — which stored steps the sentence can show", () => {
         inputMapping: {},
         promptOverride: "p",
       }),
+      // a legacy command spelling (`input`, no `inputMapping`)
+      node("s", "command", { commandId: "c", commandTitle: "", input: "x" }),
       // an output naming no output type
       node("s", "output", { config: {} }),
       // a capability naming a NEED, not a verb
@@ -343,6 +345,34 @@ describe("toFlowDefinition(actions, base) — the sentence saved onto the stored
       verbId: "ai.summarize",
       inputMapping: { text: "t" },
     });
+    // ...but how it runs stays: its error handling is not a display field.
+    const guarded: RuleFlowDefinition = {
+      ...line,
+      nodes: [
+        line.nodes[0]!,
+        {
+          ...line.nodes[1]!,
+          data: {
+            ...line.nodes[1]!.data,
+            errorHandling: { onError: "continue" },
+          },
+        },
+      ],
+    };
+    const retargetedGuarded = toFlowDefinition(
+      [
+        {
+          ...makeCapabilityAction("ai", "ai.summarize", {}),
+          nodeId: "classify",
+        },
+      ],
+      guarded
+    );
+    expect(retargetedGuarded.nodes[1]!.data).toMatchObject({
+      verbId: "ai.summarize",
+      errorHandling: { onError: "continue" },
+    });
+    expect(retargetedGuarded.nodes[1]!.data).not.toHaveProperty("verbLabel");
   });
 
   it("in one line, actions may be added, removed and reordered; unchanged steps stay the same objects", () => {

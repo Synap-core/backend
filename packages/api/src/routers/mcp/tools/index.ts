@@ -8001,7 +8001,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Edit an existing automation: its steps (flowDefinition), trigger, name, description, status or metadata. Send only what changes; an omitted field is kept. Governed like synap_create_automation: an agent's edit returns status='proposed' for review, and the steps are checked by the same validator (every capability step's verb must exist). Read the automation first (synap_list_automations detail:'full') and send its WHOLE flowDefinition back with your change: a step you leave out is removed. Keep each step's id so its run history and its place on the map stay. Status 'active' asks to turn it on, which is reviewed too. A refused change returns status='invalid' naming what to fix; an unknown id returns 'not_found'.",
+        "Edit an existing automation: its steps (flowDefinition), trigger, name, description, status or metadata. Send only what changes; an omitted field is kept. Governed like synap_create_automation: an agent's edit returns status='proposed' for review, after its new steps pass the same validator (every capability step's verb must exist). Read the automation first (synap_list_automations detail:'full') and send its WHOLE flowDefinition back with your change: a step you leave out is removed. Keep each step's id so its run history and its place on the map stay. A status change is reviewed like any edit; send status 'active' on its own (with it, the request goes to review before steps are checked). A refused change returns status='invalid' naming what to fix; an unknown id returns 'not_found'.",
       input: z.object({
         id: z.string().describe("UUID of the automation to edit."),
         name: z.string().optional().describe("New display name."),
@@ -8023,12 +8023,12 @@ export function toolDefinitions() {
           })
           .optional()
           .describe(
-            "The WHOLE new steps { nodes, edges }: replaces the stored ones."
+            "The WHOLE new steps { nodes, edges, precondition? }: replaces the stored ones."
           ),
         status: z
           .enum(["draft", "active", "paused", "error"])
           .optional()
-          .describe("'paused' stops it; 'active' asks to turn it on."),
+          .describe("'paused' or 'active': whether it runs (reviewed)."),
         metadata: z
           .record(z.string(), z.unknown())
           .optional()

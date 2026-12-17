@@ -35,7 +35,7 @@ const answer = (out: unknown) =>
 
 describe("synap_update_automation", () => {
   it("sends the change and the reason to the governed door, and returns its proposal", async () => {
-    const door = vi.fn(async () => ({
+    const door = vi.fn(async (_input: Record<string, unknown>) => ({
       status: "proposed",
       proposalId: "p-1",
       message: "Automation change proposed for review",

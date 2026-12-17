@@ -461,6 +461,7 @@ export function registerAutomationsRoutes(app: HubHono): void {
           | {
               nodes: Record<string, unknown>[];
               edges: Record<string, unknown>[];
+              precondition?: string;
             }
           | undefined,
         status: body.status as

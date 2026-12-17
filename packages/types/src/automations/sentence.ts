@@ -1861,6 +1861,9 @@ function stableJson(value: unknown): string {
   return JSON.stringify(value) ?? "undefined";
 }
 
+/** Fields that change how a step RUNS, kept even when it is pointed elsewhere. */
+const RUN_STEP_FIELDS: ReadonlySet<string> = new Set(["errorHandling"]);
+
 const MAPPING_FIELDS: ReadonlySet<string> = new Set([
   "config",
   "inputMapping",
@@ -1906,6 +1909,19 @@ function stepDataRoundTrips(node: RuleFlowNode): boolean {
   if (node.type === "output") {
     const outputType = (node.data as Record<string, unknown>)?.outputType;
     if (!nonEmptyStr(outputType)) return false;
+  }
+  if (node.type === "command") {
+    // A retired step type whose stored shape has legacy spellings (`prompt`,
+    // `input`) the reader does not read: only the canonical shape, every field
+    // the sentence owns and nothing else but a label, is claimed.
+    const owned = new Set(OWNED_STEP_FIELDS.command);
+    for (const key of Object.keys(node.data ?? {})) {
+      if (key !== "label" && !owned.has(key)) return false;
+    }
+    for (const key of owned) {
+      if ((node.data as Record<string, unknown>)?.[key] === undefined)
+        return false;
+    }
   }
   const read = flowNodeToSentenceAction(node);
   // A step that reads back as an EMPTY action (a playbook step naming no
@@ -2197,12 +2213,14 @@ function applySentenceToSteps(
       const sameTarget =
         rebuilt.type === stored.type &&
         actionTarget(read) === actionTarget(action);
+      // Pointed at the same target, the step keeps every field the sentence
+      // does not own. Pointed elsewhere, only how it RUNS stays (its error
+      // handling); its label and display fields would name the old target.
       const kept: Record<string, unknown> = {};
-      if (sameTarget) {
-        const owned = new Set(OWNED_STEP_FIELDS[stored.type] ?? []);
-        for (const [k, v] of Object.entries(stored.data ?? {})) {
-          if (!owned.has(k)) kept[k] = v;
-        }
+      const owned = new Set(OWNED_STEP_FIELDS[stored.type] ?? []);
+      for (const [k, v] of Object.entries(stored.data ?? {})) {
+        if (owned.has(k)) continue;
+        if (sameTarget || RUN_STEP_FIELDS.has(k)) kept[k] = v;
       }
       return {
         ...rebuilt,

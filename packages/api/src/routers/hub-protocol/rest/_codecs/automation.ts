@@ -21,6 +21,7 @@ export const FlowDefinitionSchema = z
   .object({
     nodes: z.array(z.record(z.string(), z.unknown())),
     edges: z.array(z.record(z.string(), z.unknown())),
+    precondition: z.string().optional(),
   })
   .openapi("FlowDefinition");
 

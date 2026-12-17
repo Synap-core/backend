@@ -143,6 +143,9 @@ export const hubAutomationsRouter = router({
           .object({
             nodes: z.array(z.record(z.string(), z.unknown())),
             edges: z.array(z.record(z.string(), z.unknown())),
+            // Kept, not stripped: an edit sends the WHOLE flow back, and the
+            // executor reads `precondition` (automations.update accepts it).
+            precondition: z.string().optional(),
           })
           .optional(),
         status: z.enum(["draft", "active", "paused", "error"]).optional(),
