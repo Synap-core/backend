@@ -131,7 +131,7 @@ const UNFILTERED_READ_ALLOWANCE: Record<string, number> = {
   "api/src/services/tracks/goal-content.ts": 1,
   "api/src/services/tracks/goal-placement.ts": 2,
   "api/src/services/tracks/goal-source-entity.ts": 1,
-  "api/src/services/tracks/tracks-service.ts": 2,
+  "api/src/services/tracks/tracks-service.ts": 1,
   "api/src/services/workflow-place/index.ts": 1,
   "api/src/services/workspace-admin-overview.ts": 1,
   "api/src/utils/project-subject.ts": 4,

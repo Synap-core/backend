@@ -156,6 +156,7 @@ vi.mock("../../proposals/stamp-materialized.js", () => ({
 }));
 
 import {
+  DROPPED_WITHOUT_REASON_WARNING,
   governedDependencyLink,
   governedRemoveDependencyLink,
   readDependencyState,
@@ -271,7 +272,12 @@ describe("validateDependencyEdge — the endpoint floor", () => {
       userId: U,
       door: "test",
     });
-    expect(r).toEqual({ status: "removed", removed: 1 });
+    // No reason given: released all the same, and said so (D6).
+    expect(r).toEqual({
+      status: "removed",
+      removed: 1,
+      warning: DROPPED_WITHOUT_REASON_WARNING,
+    });
     expect(visibility).not.toHaveBeenCalled();
     expect(oneEnd).toHaveBeenCalledWith("entity", T1, U, null);
   });
@@ -396,7 +402,12 @@ describe("governedDependencyLink — governance + event", () => {
       userId: U,
       door: "test",
     });
-    expect(r).toEqual({ status: "removed", removed: 1 });
+    // No reason given: released all the same, and said so (D6).
+    expect(r).toEqual({
+      status: "removed",
+      removed: 1,
+      warning: DROPPED_WITHOUT_REASON_WARNING,
+    });
     expect(gate.mock.calls[0]![0]).toMatchObject({ action: "delete" });
     expect(releases).toEqual([
       { selector: { edge }, reason: "Removed (no reason given)" },

@@ -504,6 +504,11 @@ class EffectLost extends Error {
     super("the effect's target moved first");
   }
 }
+class EffectNotYet extends Error {
+  constructor(readonly outcomeCode?: string) {
+    super("the effect's target is not there yet");
+  }
+}
 class HoldChanged extends Error {
   constructor(readonly stands: "same" | "replaced" | "gone") {
     super(`the hold changed before the fire (${stands})`);
@@ -553,7 +558,14 @@ export type WaitEffectResult =
    * `superseded` with `outcomeCode` (default `moved_first`), terminal: it is
    * not tried again.
    */
-  | { status: "lost"; outcomeCode?: string };
+  | { status: "lost"; outcomeCode?: string }
+  /**
+   * The fact that met it changes nothing YET (a blocker that ended and was
+   * reopened, or ended without delivering): nothing written, the Wait stays
+   * `waiting`, and the subject's next fact judges it again. An ANSWER, never
+   * a fault (a fault throws).
+   */
+  | { status: "not_yet"; outcomeCode?: string };
 
 interface WaitEffectBase {
   /**
@@ -576,7 +588,8 @@ interface WaitEffectBase {
  *
  * THE RULE OF ITS ANSWER (both modes): a target that is gone, moved, or
  * refused by its door is an ANSWER, `{ status: "lost", outcomeCode }` (the
- * Wait ends, terminal, with that code). THROW ONLY FOR A TRANSIENT FAULT (a
+ * Wait ends, terminal, with that code); a fact that changes nothing yet is
+ * `{ status: "not_yet" }` (in a transaction only: the Wait waits on). THROW ONLY FOR A TRANSIENT FAULT (a
  * lost connection, a timeout): a throw leaves the Wait waiting, so the job's
  * retry and the 10-minute safety net try it again, forever. A handler that
  * throws for a permanent refusal is a Wait that never ends.
@@ -877,6 +890,7 @@ export async function evaluateWait(
         now,
       });
       if (done.status === "lost") throw new EffectLost(done.outcomeCode);
+      if (done.status === "not_yet") throw new EffectNotYet(done.outcomeCode);
       const ended = met
         ? await fireWait(tx, { id: wait.id, settledEventId }, now)
         : await lapseWait(tx, { id: wait.id }, now);
@@ -896,6 +910,13 @@ export async function evaluateWait(
       );
       return log(r.status === "settled" ? "superseded" : "ended", {
         effect: effect.kind,
+      });
+    }
+    if (err instanceof EffectNotYet) {
+      // Nothing written (the transaction rolled back): the Wait waits on.
+      return log("waiting", {
+        effect: effect.kind,
+        notYet: err.outcomeCode ?? null,
       });
     }
     if (err instanceof WaitEndedMeanwhile) {

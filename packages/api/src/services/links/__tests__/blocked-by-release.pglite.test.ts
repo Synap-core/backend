@@ -21,7 +21,11 @@
  *     stays, and the pair links again with a Wait of its own (no Wait bound,
  *     or a release without the rule: the negative control);
  *   - a blocker that ends WITHOUT delivering leaves the link holding (the
- *     dependent re-plans), its Wait ends `not_delivered`;
+ *     dependent re-plans) and its Wait WAITING (`not_yet`): reopened and
+ *     delivered later, it still releases the link (a Wait ended `lost`
+ *     here leaves the link active for good: the negative control);
+ *   - a blocker that ends, is reopened before the Wait is judged, then
+ *     delivers: the link is released exactly once;
  *   - a link the dependent dropped first cancels its Wait.
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
@@ -305,18 +309,66 @@ describe("a blocked_by link releases itself when its blocker delivers (R3b)", ()
     expect(await waitsOf(again[1]!.id)).toMatchObject([{ state: "waiting" }]);
   });
 
-  it("the blocker ends without delivering: the link keeps holding, its Wait ends not_delivered", async () => {
+  it("the blocker ends without delivering: the link keeps holding, its Wait waits on", async () => {
     const { a, b, linkId } = await linked();
     await move(b, "active", "cancelled");
     const [wait] = await waitsOf(linkId);
-    expect(await evaluate(wait!.id)).toBe("superseded");
+    expect(await evaluate(wait!.id)).toBe("waiting");
+    // Judged again (the safety net): still nothing written.
+    expect(await evaluate(wait!.id)).toBe("waiting");
     expect(await rowsOf(a, b)).toEqual([
       expect.objectContaining({ id: linkId, state: "active" }),
     ]);
     expect(await waitsOf(linkId)).toMatchObject([
-      { state: "superseded", outcome_code: "not_delivered" },
+      { state: "waiting", outcome_code: null },
     ]);
     expect(await blocked(a)).toBe(true);
+
+    // Reopened and delivered later: the same Wait releases the link.
+    await move(b, "cancelled", "active");
+    await move(b, "active", "closed");
+    expect(await evaluate(wait!.id)).toBe("fired");
+    expect(await rowsOf(a, b)).toEqual([
+      expect.objectContaining({ id: linkId, state: "released" }),
+    ]);
+    expect(await blocked(a)).toBe(false);
+  });
+
+  it("done, reopened before the Wait is judged, done again: the link is released exactly once", async () => {
+    const { a, b, linkId } = await linked();
+    const [wait] = await waitsOf(linkId);
+    await move(b, "active", "closed");
+    await move(b, "closed", "active");
+    // The Wait fires on the first end, but the blocker is open again.
+    expect(await evaluate(wait!.id)).toBe("waiting");
+    expect(await rowsOf(a, b)).toEqual([
+      expect.objectContaining({ id: linkId, state: "active" }),
+    ]);
+    expect(await waitsOf(linkId)).toMatchObject([{ state: "waiting" }]);
+    expect(await blocked(a)).toBe(true);
+
+    await move(b, "active", "closed");
+    expect(await evaluate(wait!.id)).toBe("fired");
+    expect(await evaluate(wait!.id)).toBe("ended");
+    expect(await rowsOf(a, b)).toEqual([
+      expect.objectContaining({
+        id: linkId,
+        state: "released",
+        released_by: USER,
+        release_reason: "The session it waited on delivered",
+      }),
+    ]);
+    expect(await waitsOf(linkId)).toMatchObject([
+      { state: "fired", outcome_code: "met" },
+    ]);
+    // One release: one owed fact (the owed dispatch is not run here).
+    const released = await q<{ n: number }>(
+      `select count(*)::int as n from event_outbox
+         where subject_key = $1 and type = 'link.release.completed'`,
+      [`link:${linkId}`]
+    );
+    expect(released.rows[0]!.n).toBe(1);
+    expect(await blocked(a)).toBe(false);
   });
 
   it("a link the dependent dropped first cancels its Wait", async () => {

@@ -380,7 +380,12 @@ export async function removeSessionBlocker(
 
 /** What happened to ONE blocker an agent asked to REMOVE. Per id, never folded. */
 export type BlockerRemovalReport =
-  | { blockerSessionId: string; status: "removed" | "absent" }
+  | {
+      blockerSessionId: string;
+      status: "removed" | "absent";
+      /** A release with no reason given (D6): accepted, and said so. */
+      warning?: string;
+    }
   | { blockerSessionId: string; status: "proposed"; proposalId: string }
   | {
       blockerSessionId: string;
@@ -439,7 +444,11 @@ export async function removeSessionBlockers(input: {
       switch (result.status) {
         case "removed":
         case "absent":
-          reports.push({ blockerSessionId, status: result.status });
+          reports.push({
+            blockerSessionId,
+            status: result.status,
+            ...(result.warning ? { warning: result.warning } : {}),
+          });
           break;
         case "proposed":
           reports.push({

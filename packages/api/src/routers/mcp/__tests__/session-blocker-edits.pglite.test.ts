@@ -258,7 +258,12 @@ describe("synap_update_session — blockers on a running session", () => {
       removeBlockedBySessionIds: [dropped],
     });
     expect(first.blockerRemovals).toEqual([
-      { blockerSessionId: dropped, status: "removed" },
+      // No reason on the MCP removal: released, and said so (D6).
+      {
+        blockerSessionId: dropped,
+        status: "removed",
+        warning: expect.stringContaining("no reason given"),
+      },
     ]);
     expect(await blockersOf(work)).toEqual([]);
     const again = await call({
@@ -282,7 +287,11 @@ describe("synap_update_session — blockers on a running session", () => {
     });
     expect(out.blockerLinks).toMatchObject([{ status: "linked" }]);
     expect(out.blockerRemovals).toEqual([
-      { blockerSessionId: dropped, status: "removed" },
+      {
+        blockerSessionId: dropped,
+        status: "removed",
+        warning: expect.stringContaining("no reason given"),
+      },
     ]);
     expect(await blockersOf(work)).toEqual([retry]);
   });

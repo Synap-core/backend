@@ -378,9 +378,14 @@ export async function dropDependencyEdge(input: {
 
 /**
  * The reason a release records when its caller gave none: the older remove
- * argument (`removeBlockedBy*`, D6), accepted as a release with a warning.
+ * argument (`removeBlockedBy*`, D6), accepted as a release with a warning
+ * ({@link DROPPED_WITHOUT_REASON_WARNING}, on the governed door's `removed`
+ * answer and on each per-id report built from it).
  */
 export const DROPPED_WITHOUT_REASON = "Removed (no reason given)";
+
+/** The warning a release with no reason answers with (see above). */
+export const DROPPED_WITHOUT_REASON_WARNING = `Released with no reason given: the link keeps "${DROPPED_WITHOUT_REASON}" as its reason.`;
 
 /** The existing row's id, for an idempotent re-link. */
 async function existingLinkId(
@@ -471,7 +476,8 @@ export async function closesDependencyCycle(
     toId: string;
   },
   walk:
-    typeof DEPENDENCY_LINK_TYPE | typeof SERVES_LINK_TYPE = DEPENDENCY_LINK_TYPE
+    | typeof DEPENDENCY_LINK_TYPE
+    | typeof SERVES_LINK_TYPE = DEPENDENCY_LINK_TYPE
 ): Promise<boolean> {
   const target = refKey({ kind: edge.fromType, id: edge.fromId });
   const start = { kind: edge.toType, id: edge.toId };
@@ -841,7 +847,7 @@ export type GovernedLinkResult =
       linkId: string | null;
       inserted: number;
     }
-  | { status: "removed" | "absent"; removed: number }
+  | { status: "removed" | "absent"; removed: number; warning?: string }
   | {
       status: "proposed";
       proposalId: string;
@@ -1008,8 +1014,14 @@ export async function governedRemoveDependencyLink(
       sessionId: input.sessionId,
     },
   });
+  // A release without words is accepted, and said so (D6).
+  const noReason = !input.reason?.trim();
   return removed > 0
-    ? { status: "removed", removed }
+    ? {
+        status: "removed",
+        removed,
+        ...(noReason ? { warning: DROPPED_WITHOUT_REASON_WARNING } : {}),
+      }
     : { status: "absent", removed: 0 };
 }
 

@@ -58,7 +58,11 @@ type BlockerKey =
   | { blockerTrackId: string; blockerEntityId?: never };
 
 export type UnitBlockerReason =
-  "not_found" | "self_blocker" | "cycle" | "denied" | "error";
+  | "not_found"
+  | "self_blocker"
+  | "cycle"
+  | "denied"
+  | "error";
 
 export type UnitBlockerReport = BlockerKey &
   (
@@ -69,7 +73,7 @@ export type UnitBlockerReport = BlockerKey &
 
 export type UnitBlockerRemovalReport = BlockerKey &
   (
-    | { status: "removed" | "absent" }
+    | { status: "removed" | "absent"; warning?: string }
     | { status: "proposed"; proposalId: string }
     | { status: "failed"; reason: UnitBlockerReason; message?: string }
   );
@@ -256,7 +260,7 @@ export async function removeUnitBlockers(
 ): Promise<UnitBlockerRemovalReport[]> {
   return perId(input, governedRemoveDependencyLink, (r) =>
     r.status === "removed" || r.status === "absent"
-      ? { status: r.status }
+      ? { status: r.status, ...(r.warning ? { warning: r.warning } : {}) }
       : null
   );
 }

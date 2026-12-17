@@ -62,6 +62,7 @@ import {
   projects,
   projectTracks,
   links,
+  liveLinkWhere,
   drizzleSql,
   classifyLifecycleMove,
   workUnitActorOf,
@@ -1460,7 +1461,10 @@ function assertNameHeldBySameMethod(
   });
 }
 
-/** The tracks that already replace `trackId` (newer versions of it). */
+/**
+ * The tracks that already replace `trackId` (newer versions of it), by LIVE
+ * `replaces` edges only: a released one no longer makes a newer version.
+ */
 async function replacingTrackIds(trackId: string): Promise<string[]> {
   const db = await getDb();
   const rows = await db
@@ -1471,7 +1475,8 @@ async function replacingTrackIds(trackId: string): Promise<string[]> {
         eq(links.fromType, "track"),
         eq(links.toType, "track"),
         eq(links.toId, trackId),
-        eq(links.linkType, REPLACES_LINK_TYPE)
+        eq(links.linkType, REPLACES_LINK_TYPE),
+        liveLinkWhere()
       )
     );
   return rows.map((r) => r.fromId);
@@ -1848,7 +1853,8 @@ export function trackStatusLifecycleMove(
 }
 
 export type SetTrackStatusResult =
-  { status: "updated" | "unchanged"; track: ProjectTrack } | ProposedOutcome;
+  | { status: "updated" | "unchanged"; track: ProjectTrack }
+  | ProposedOutcome;
 
 export async function setTrackStatus(input: {
   trackId: string;
@@ -2575,7 +2581,8 @@ export function resolveFilingStage(
 // ── params ──────────────────────────────────────────────────────────────────
 
 export type SetTrackParamsResult =
-  { status: "updated" | "unchanged"; track: ProjectTrack } | ProposedOutcome;
+  | { status: "updated" | "unchanged"; track: ProjectTrack }
+  | ProposedOutcome;
 
 /**
  * Answer (some of) the method's params — MERGED onto the track's current
@@ -2822,7 +2829,8 @@ export function resolveTrackKpi(
 }
 
 export type SetTrackDirectionResult =
-  { status: "updated" | "unchanged"; track: ProjectTrack } | ProposedOutcome;
+  | { status: "updated" | "unchanged"; track: ProjectTrack }
+  | ProposedOutcome;
 
 /**
  * Say where the track is heading (`direction`) and/or the number it steers by
@@ -3369,7 +3377,8 @@ export const addTrackStageInputSchema = z
 export type AddTrackStageInput = z.infer<typeof addTrackStageInputSchema>;
 
 export type AddTrackStageResult =
-  { status: "added"; track: ProjectTrack; stageKey: string } | ProposedOutcome;
+  | { status: "added"; track: ProjectTrack; stageKey: string }
+  | ProposedOutcome;
 
 /**
  * Append an EMERGENT stage to a running track — work the method did not
@@ -3716,7 +3725,8 @@ export async function startStageSession(input: {
   let sessionWorkspaceId: string | null = null;
   let domainWorkspaceId: string | null = null;
   let domainFallback:
-    { wanted: string; reason: StageDomainFallbackReason } | undefined;
+    | { wanted: string; reason: StageDomainFallbackReason }
+    | undefined;
   if (stage?.domain) {
     const resolved = await resolveStageDomainWorkspace(db, {
       slug: stage.domain,

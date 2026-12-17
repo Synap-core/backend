@@ -290,8 +290,17 @@ describe("synap_update_session — a step waits on a decision or a goal", () => 
       removeBlockedByTrackIds: [goal],
     });
     expect(first.blockerRemovals).toEqual([
-      { blockerEntityId: decision, status: "removed" },
-      { blockerTrackId: goal, status: "removed" },
+      // The MCP removal carries no reason: released, and said so (D6).
+      {
+        blockerEntityId: decision,
+        status: "removed",
+        warning: expect.stringContaining("no reason given"),
+      },
+      {
+        blockerTrackId: goal,
+        status: "removed",
+        warning: expect.stringContaining("no reason given"),
+      },
     ]);
     expect(await waitsOn("session", work)).toEqual([]);
     const again = await call("synap_update_session", {

@@ -24,14 +24,21 @@
  *     be linked again;
  *   - it ended WITHOUT delivering (cancelled, failed, closed with work open,
  *     an arm not taken): the link keeps holding until the dependent re-plans
- *     (founder decision 2026-10-22). The Wait ends `superseded`
- *     (`not_delivered`); the re-plan releases the link with its own reason;
+ *     (founder decision 2026-10-22), and so does its Wait: the answer is
+ *     `not_yet` (nothing written, the Wait waits on). A blocker reopened and
+ *     delivered later still releases its link; the re-plan releases it with
+ *     its own reason and cancels the Wait ({@link endBlockedByWaits});
+ *   - it is OPEN again (ended, then reopened before the Wait was judged):
+ *     `not_yet` too, so its next end is judged. Never `lost`: an ended Wait
+ *     would leave the link active for good, with no release and no history.
+ *     A blocker that stands ended undelivered is judged again, read-only, by
+ *     each 10-minute safety net until the dependent re-plans;
  *   - a REPLACEMENT still holds (`X --replaces--> blocker`, X open): the link
  *     stays; the Wait ends `held_by_replacement` (known limit: it does not
  *     follow the replacement, so that link stays active once X delivers; it
  *     reads as delivered all the same);
  *   - the link is already released, voided or gone: `not_live`.
- * Each of those is an ANSWER (`lost`), never a throw: only a transient fault
+ * Each of those is an ANSWER (`lost` or `not_yet`), never a throw: only a transient fault
  * throws, and the Wait stays waiting (the Waits contract).
  *
  * A link dropped by its dependent first ({@link endBlockedByWaits}, called by
@@ -252,7 +259,11 @@ export const releaseLinkWaitEffect: WaitEffectInTransaction = {
       wait.userId,
       tx as unknown as DependencyReader
     );
-    if (holds) return { status: "lost", outcomeCode: holds };
+    if (holds === "held_by_replacement") {
+      return { status: "lost", outcomeCode: holds };
+    }
+    // Ended undelivered, or open again: the link holds and its Wait waits on.
+    if (holds) return { status: "not_yet", outcomeCode: holds };
     const write = await releaseLinks(
       tx as unknown as LinkTransaction,
       { ids: [row.id] },
