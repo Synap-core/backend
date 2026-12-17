@@ -33,10 +33,6 @@ import {
   proposalWaitsFields,
   resolveProposalWaits,
 } from "../../services/proposals/proposal-waits.js";
-import {
-  newestSetAsideUntil,
-  proposalFateFields,
-} from "../../services/proposals/proposal-fate.js";
 
 /** Filter string → the stored `proposals.status` value ("all" = no filter). */
 export const PROPOSAL_STATUS_BY_FILTER = {
@@ -173,11 +169,9 @@ export const proposalsRouter = router({
       );
       // WAITING ON IT — forwarded by both REST views; the
       // agent door reads sessions owner-only (decision D1).
-      // The newest Later: the end clock counts it (`unansweredEndsAt`).
-      const [waits, later] = await Promise.all([
-        resolveProposalWaits(items, { userId: ctx.userId as string }),
-        newestSetAsideUntil(items.map((row) => row.id)),
-      ]);
+      const waits = await resolveProposalWaits(items, {
+        userId: ctx.userId as string,
+      });
 
       return {
         // Class + lifetime stamped through the SAME door the REST/MCP codecs
@@ -189,13 +183,6 @@ export const proposalsRouter = router({
             setups
           ),
           ...proposalWaitsFields(row.id, waits),
-          // FATE with what only this door read: what waits on it and its
-          // newest Later. The codec forwards it (`view=basic`).
-          ...proposalFateFields({
-            ...row,
-            waits: waits.get(String(row.id))?.waits ?? null,
-            lastSetAsideUntil: later.get(String(row.id)) ?? null,
-          }),
         })),
         total,
         limit: input.limit,

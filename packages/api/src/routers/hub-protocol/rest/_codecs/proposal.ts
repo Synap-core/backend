@@ -114,10 +114,8 @@ const proposalClassShape = {
 
 /**
  * FATE on silence + who WAITS on it — the context card's
- * "If you ignore it" and "Waiting on it" lines. `fate` is stamped on every
- * pending row by the list door, which reads what its end clock needs beyond
- * the row (what waits on it, the newest Later), and derived here when no door
- * stamped it (`proposalFateFields`); `waits` needs two reads, so it is
+ * "If you ignore it" and "Waiting on it" lines. `fate` is DERIVED here, on
+ * every pending row (`proposalFateFields`); `waits` needs two reads, so it is
  * FORWARDED from the list door that resolves it (`resolveProposalWaits`), the
  * way `setup` is. Both optional: absent `fate` = not pending; absent `waits` =
  * this door did not resolve it, never "nothing waits".
@@ -303,24 +301,8 @@ export function withProposalClass<T extends Record<string, unknown>>(
   };
 }
 
-/** The `waits` a list door forwarded (`proposalWaitsFields`); null = not resolved. */
-function forwardedWaits(waits: unknown): boolean | null {
-  const value = (waits as { waits?: unknown } | null | undefined)?.waits;
-  return typeof value === "boolean" ? value : null;
-}
-
-/**
- * `fate` off a row — pending only, and only when the row says when it was
- * born. FORWARDED when the list door that fed this row stamped it: that door
- * read what the end clock needs beyond the row (what waits on it, and the
- * newest Later through `newestSetAsideUntil`). Otherwise derived here from
- * the row and the `waits` the door forwarded, so a request something waits
- * on never gets an end date.
- */
+/** `fate` off a raw row — pending only, and only when the row says when it was born. */
 function fateOf(row: Record<string, unknown>) {
-  if (row.status !== "pending") return {};
-  const stamped = ProposalFateSchema.safeParse(row.fate);
-  if (stamped.success) return { fate: stamped.data };
   const createdAt = row.createdAt;
   if (!(createdAt instanceof Date) && typeof createdAt !== "string") return {};
   return proposalFateFields({
@@ -329,9 +311,8 @@ function fateOf(row: Record<string, unknown>) {
     data: row.data,
     createdAt,
     sessionId: (row.sessionId ?? null) as string | null,
-    status: "pending",
+    status: (row.status ?? null) as string | null,
     revisionHistory: row.revisionHistory,
-    waits: forwardedWaits(row.waits),
   });
 }
 

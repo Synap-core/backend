@@ -50,7 +50,6 @@ import {
   type ProposalClassFields,
 } from "../../services/proposals/proposal-class.js";
 import {
-  newestSetAsideUntil,
   proposalFateFields,
   supersededByFields,
 } from "../../services/proposals/proposal-fate.js";
@@ -882,7 +881,6 @@ export async function enrichProposalsForDisplay(
     setups,
     receiptRuleRows,
     waitsByProposal,
-    setAsideByProposal,
   ] = await Promise.all([
     entityIds.length > 0
       ? db
@@ -1296,11 +1294,6 @@ export async function enrichProposalsForDisplay(
     // WAITING ON IT: gate / owed slot / parked run — two batched
     // reads for the page, through the same session read rule as the titles.
     resolveProposalWaits(rows, { userId, roster: opts.roster ?? false }),
-    // The newest Later of each row: the end clock counts it
-    // (`unansweredEndsAt`), as the sweep does. One grouped read for the page.
-    newestSetAsideUntil(
-      rows.filter((row) => row.status === "pending").map((row) => row.id)
-    ),
   ]);
   const relationCountByEntityId = countRelationsByEntity(
     removalRelationCounts,
@@ -2165,7 +2158,6 @@ export async function enrichProposalsForDisplay(
       ...proposalFateFields({
         ...row,
         waits: waitsByProposal.get(String(row.id))?.waits ?? null,
-        lastSetAsideUntil: setAsideByProposal.get(String(row.id)) ?? null,
       }),
       ...proposalWaitsFields(row.id, waitsByProposal),
       // REPLACED (supersede, `insertPendingProposal`): the newer proposal's id,
