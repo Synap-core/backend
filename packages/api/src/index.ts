@@ -90,6 +90,7 @@ export { ensureSystemSkills } from "./services/capabilities/ensure-system-skills
 export { adoptLegacyAppKeys } from "./services/app-connect.js";
 export { backfillManagedPodSynapAiReach } from "./services/synap-ai-ceiling.js";
 export { upgradeUntouchedAiPreset } from "./services/ai-preset-upgrade.js";
+export { ensurePodGeneralSpace } from "./services/pod-general-space.js";
 export {
   ensureCoreRenderers,
   CORE_MCP_RENDERERS,
