@@ -16,6 +16,7 @@ import {
   focusSessions,
   getWorkspaceMembership,
   transitionProposal,
+  holdEchoes,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { dispatchOwed, oweEvent } from "@synap/events";
@@ -577,10 +578,11 @@ export function registerProjectExecutors(): void {
         // The fact's id and time are shared by the repository's echo and the
         // owed fact: the delivery adopts the echo as its ONE events row.
         const fact = { id: randomUUID(), at: new Date() };
+        const echoes = holdEchoes(new EventRepository(sql));
         const owed = await db.transaction(async (tx) => {
           // Act as the OWNER — ProjectRepository.update gates on userId, and
           // pod-wide projects are owned by their creator.
-          await new ProjectRepository(tx, new EventRepository(sql)).update(
+          await new ProjectRepository(tx, echoes.repo).update(
             projectId,
             { status: "archived" },
             project.userId,
@@ -598,6 +600,7 @@ export function registerProjectExecutors(): void {
             delivery: "full",
           });
         });
+        await echoes.flush();
 
         await auditLog({
           subjectType: "project",

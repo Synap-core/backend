@@ -35,6 +35,7 @@ import {
   sql,
   ProjectRepository,
   projectTracks,
+  holdEchoes,
 } from "@synap/database";
 import type { ProjectTrack } from "@synap/database/schema";
 import { AccessContext, scopedDb } from "../../access/index.js";
@@ -225,11 +226,14 @@ export async function updateProjectGoverned(
   let row: UpdatedRow;
   let owed: Awaited<ReturnType<typeof oweEvent>>;
   try {
+    const echoes = holdEchoes(new EventRepository(sql));
     ({ row, owed } = await db.transaction(async (tx) => {
-      const updated = await new ProjectRepository(
-        tx,
-        new EventRepository(sql)
-      ).update(id, { ...patch, workspaceId: homeWorkspaceId }, userId, fact);
+      const updated = await new ProjectRepository(tx, echoes.repo).update(
+        id,
+        { ...patch, workspaceId: homeWorkspaceId },
+        userId,
+        fact
+      );
       const owedFact = await oweEvent(tx, {
         id: fact.id,
         at: fact.at,
@@ -243,6 +247,7 @@ export async function updateProjectGoverned(
       });
       return { row: updated, owed: owedFact };
     }));
+    await echoes.flush();
   } catch (err) {
     if (err instanceof Error && err.message === "Project not found") {
       throw new TRPCError({

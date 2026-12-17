@@ -54,6 +54,7 @@ import {
   projectMembers,
   listableEntityWhere,
   isUniqueViolation,
+  holdEchoes,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
 import { ViewEvents } from "../lib/event-helpers.js";
@@ -815,8 +816,9 @@ export const viewsRouter = router({
       const eventRepo = eventRepository;
 
       // The row and its fact commit together (durable events W-d2).
+      const echoes = holdEchoes(eventRepo);
       const { createdView, owed } = await dbInstance.transaction(async (tx) => {
-        const viewRepo = new ViewRepository(tx, eventRepo);
+        const viewRepo = new ViewRepository(tx, echoes.repo);
         const row = await viewRepo.create(
           {
             id: viewId,
@@ -852,6 +854,7 @@ export const viewsRouter = router({
         });
         return { createdView: row, owed: owedFact };
       });
+      await echoes.flush();
 
       // Emit .completed event: the audit row IS the fact's one events row
       // (same type, the owed id).
@@ -1924,8 +1927,9 @@ export const viewsRouter = router({
       const dbInstance = await getDb();
       const eventRepo = eventRepository;
 
+      const echoes = holdEchoes(eventRepo);
       const { updatedView, owed } = await dbInstance.transaction(async (tx) => {
-        const viewRepo = new ViewRepository(tx, eventRepo);
+        const viewRepo = new ViewRepository(tx, echoes.repo);
         const row = await viewRepo.update(
           input.id,
           {
@@ -1976,6 +1980,7 @@ export const viewsRouter = router({
         });
         return { updatedView: row, owed: owedFact };
       });
+      await echoes.flush();
 
       // Audit log: the fact's one events row (same type, the owed id).
       await auditLog({
@@ -2171,8 +2176,9 @@ export const viewsRouter = router({
       const eventRepo = eventRepository;
 
       // The delete and its fact commit together (durable events W-d2).
+      const echoes = holdEchoes(eventRepo);
       const owed = await dbInstance.transaction(async (tx) => {
-        await new ViewRepository(tx, eventRepo).delete(input.id, ctx.userId);
+        await new ViewRepository(tx, echoes.repo).delete(input.id, ctx.userId);
         return oweEvent(tx, {
           subjectType: "view",
           action: "delete",
@@ -2183,6 +2189,7 @@ export const viewsRouter = router({
           delivery: "full",
         });
       });
+      await echoes.flush();
 
       // Also delete the associated document — through the ONE door, which removes
       // the row AND its storage objects. A bare `db.delete(documents)` here used to

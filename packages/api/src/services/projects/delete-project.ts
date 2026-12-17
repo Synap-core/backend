@@ -32,6 +32,7 @@ import {
   EventRepository,
   sql,
   ProjectRepository,
+  holdEchoes,
 } from "@synap/database";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import { randomUUID } from "node:crypto";
@@ -89,8 +90,9 @@ export async function deleteProjectGoverned(
   // fact's id and time are shared by the repository's echo and the owed
   // fact: the delivery adopts the echo as the ONE events row of that type.
   const fact = { id: randomUUID(), at: new Date() };
+  const echoes = holdEchoes(new EventRepository(sql));
   const owed = await db.transaction(async (tx) => {
-    await new ProjectRepository(tx, new EventRepository(sql)).delete(
+    await new ProjectRepository(tx, echoes.repo).delete(
       input.id,
       input.userId,
       fact
@@ -107,6 +109,7 @@ export async function deleteProjectGoverned(
       delivery: "full",
     });
   });
+  await echoes.flush();
 
   auditLog({
     subjectType: "project",
