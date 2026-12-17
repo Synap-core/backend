@@ -15,8 +15,9 @@
  *      no `labeled` trigger, drafts from this repository only, read-only,
  *      no PR comment, a timeout and a per-PR cancelling group on every job.
  * NOT COVERED: GitHub's own evaluation of the `if:` and `concurrency`
- * expressions (read as text here; proven by the PR run that added this
- * file), and the run time of the early job.
+ * expressions (read as text here; proven by the runs of backend#2111, the PR
+ * that added this file), and the run time of the early job (17 min on its
+ * first run: setup 4 min, packages/api's 417 tripwires 642 s in one vitest).
  * Named `*.tripwire.test.ts` so `pnpm tripwires` (CI) runs it.
  */
 import { readFileSync, readdirSync } from "node:fs";
