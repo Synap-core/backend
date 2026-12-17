@@ -433,6 +433,33 @@ describe("toFlowDefinition(actions, base) — the sentence saved onto the stored
     );
   });
 
+  it("without the stored steps, a step read from them keeps its id; a new or repeated id gets action-<n>", () => {
+    const stored: RuleFlowDefinition = {
+      nodes: [trigger("trigger"), output("then-1"), output("then-2")],
+      edges: [edge("trigger", "then-1"), edge("then-1", "then-2")],
+    };
+    const [a, b] = flowToSentenceActions(stored);
+    const out = toFlowDefinition([
+      b!,
+      { type: "notify", config: {} },
+      { ...a!, nodeId: "then-2" },
+      a!,
+    ]);
+    expect(out.nodes.map((n) => n.id)).toEqual([
+      "trigger",
+      "then-2",
+      "action-1",
+      "action-2",
+      "then-1",
+    ]);
+    expect(out.edges.map((e) => [e.source, e.target])).toEqual([
+      ["trigger", "then-2"],
+      ["then-2", "action-1"],
+      ["action-1", "action-2"],
+      ["action-2", "then-1"],
+    ]);
+  });
+
   it("keeps the flow's other top-level fields (a precondition)", () => {
     const flow = {
       ...toFlowDefinition([{ type: "notify", config: { m: 1 } }]),

@@ -1489,11 +1489,27 @@ function newLineOfSteps(actions: SentenceAction[]): RuleFlowDefinition {
   // executor-true target in `config` is configured even with a null type, and
   // dropping it here is what made a browser-authored THEN compile to nothing.
   const configuredActions = actions.filter(isActionConfigured);
+  // A step read from stored steps keeps its id (`nodeId`), so an editor that
+  // saves without passing the stored steps still keeps run history and data
+  // contracts pointed at the same step. A new step takes `action-<n>`.
+  const used = new Set<string>(["trigger"]);
+  const ids = configuredActions.map((action) => {
+    if (!action.nodeId || used.has(action.nodeId)) return null;
+    used.add(action.nodeId);
+    return action.nodeId;
+  });
+  let next = 1;
+  const fresh = (): string => {
+    while (used.has(`action-${next}`)) next += 1;
+    used.add(`action-${next}`);
+    return `action-${next}`;
+  };
+  let previous = "trigger";
   configuredActions.forEach((action, idx) => {
-    const nodeId = `action-${idx + 1}`;
+    const nodeId = ids[idx] ?? fresh();
     nodes.push(actionToFlowNode(action, nodeId, 150 + idx * 150));
-    const source = idx === 0 ? "trigger" : `action-${idx}`;
-    edges.push({ id: `e${idx + 1}`, source, target: nodeId });
+    edges.push({ id: `e${idx + 1}`, source: previous, target: nodeId });
+    previous = nodeId;
   });
 
   return { nodes, edges };
