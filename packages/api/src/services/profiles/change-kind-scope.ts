@@ -150,8 +150,7 @@ export async function changeKindScope(
   // Compared key-order blind: a jsonb column hands keys back reordered.
   const postureChanges =
     nearTwin !== undefined &&
-    canonicalJson(currentPosture?.nearTwin ?? null) !==
-      canonicalJson(nearTwin);
+    canonicalJson(currentPosture?.nearTwin ?? null) !== canonicalJson(nearTwin);
   if (
     !scopeChanges &&
     !entityScopeChanges &&
