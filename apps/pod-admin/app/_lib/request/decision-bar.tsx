@@ -346,13 +346,18 @@ export function DecisionBar({
         {partVerb}
       </Button>
     ) : null;
+  // Every change left out: the reader's decisions say Reject all, while
+  // Approve all still stands first in the row; said before a press, never a
+  // surprise (as a board says it when every shape is left out).
   const partHint = !perChange
     ? null
     : plan?.kind === "unexpressible"
       ? t("hunks.unexpressible")
-      : plan?.kind === "undecided" && perChange.counts.accepted > 0
-        ? t("hunks.decideRest", { n: perChange.counts.undecided })
-        : null;
+      : plan?.kind === "reject"
+        ? t("hunks.allLeftOut")
+        : plan?.kind === "undecided" && perChange.counts.accepted > 0
+          ? t("hunks.decideRest", { n: perChange.counts.undecided })
+          : null;
   // "Stop at <step>": approve only up to it (the named confirm first when
   // approving cannot be undone).
   const stopVerbs =
