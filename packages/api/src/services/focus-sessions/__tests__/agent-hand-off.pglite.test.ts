@@ -625,11 +625,14 @@ async function seedPlaybookSession(agentIds: string[] = [AGENT]) {
  * With no code deliverable a session with no playbook is general work
  * (founder, 17 Dec 2026), as `seedSession` leaves it.
  */
-async function seedCodeSession(agentIds: string[] = [AGENT]) {
+async function seedCodeSession(
+  agentIds: string[] = [AGENT],
+  deliverable: Record<string, unknown> = { kind: "pull_request", label: "PR" }
+) {
   const id = await seedSession(agentIds);
   await h.client!.query(
     `update focus_sessions set expected_outputs = $2::jsonb where id = $1`,
-    [id, JSON.stringify([{ kind: "pull_request", label: "PR" }])]
+    [id, JSON.stringify([deliverable])]
   );
   return id;
 }
@@ -699,8 +702,48 @@ describe("work fit: the template's accepts ∩ the computer's takes", () => {
       agentUserId: AGENT,
       addAgentId: MAC_WORKER,
     });
-    expect(res.status).toBe("proposed");
+    // The reply says the work type handed: a code hand-off that reads
+    // work-folder has not declared its pull request yet.
+    expect(res).toMatchObject({ status: "proposed", work: "work-folder" });
     expect(handOffCalls()).toHaveLength(1);
+  });
+
+  it("a design deliverable is code work (the worker runs it in the code protocol): refused on a work-folder-only computer, by name", async () => {
+    const sessionId = await seedCodeSession([AGENT], {
+      kind: "design",
+      label: "Design",
+    });
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      addAgentId: MAC_WORKER,
+    });
+    expect(res).toMatchObject({ status: "denied" });
+    expect((res as { reason: string }).reason).toMatch(
+      /^Claude Code on Mac does not take code work: it takes playbook runs over pod data only\./
+    );
+    expect(handOffCalls()).toHaveLength(0);
+  });
+
+  it("CONTROL — a design or PR session is offered to an agent that takes code work, and the reply says code", async () => {
+    for (const deliverable of [
+      { kind: "design", label: "Design" },
+      // A template slot names its kind as `type` (slotKindOf).
+      { type: "pull_request", label: "PR" },
+    ]) {
+      const sessionId = await seedCodeSession([AGENT], deliverable);
+      const res = await updateFocusSession({
+        sessionId,
+        userId: USER,
+        agentUserId: AGENT,
+        addAgentId: WORKER,
+      });
+      expect(res, JSON.stringify(deliverable)).toMatchObject({
+        status: "proposed",
+        work: "code",
+      });
+    }
   });
 
   it("CONTROL — a playbook run over pod data fits the same computer: governance decides", async () => {
@@ -780,7 +823,11 @@ describe("work fit: the template's accepts ∩ the computer's takes", () => {
       if (res.status !== "created") throw new Error(`got ${res.status}`);
       expect(res.binding).toBe("Bound on the facts.");
       expect(res.handOffs).toEqual([
-        expect.objectContaining({ status: "proposed", agentId: FOLDER_AGENT }),
+        expect.objectContaining({
+          status: "proposed",
+          agentId: FOLDER_AGENT,
+          work: "work-folder",
+        }),
       ]);
     } finally {
       h.bindTo = null;

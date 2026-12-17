@@ -37,8 +37,14 @@ describe("sessionWorkProtocol: what is declared for the session (decision 6b4012
     expect(
       sessionWorkProtocol({ playbookId: null, playbookWork: null, declaresCode: true })
     ).toBe("code");
-    // The kinds that declare it: the 0501 backfill's and the worker's.
-    expect([...CODE_DELIVERABLE_KINDS]).toEqual(["pull_request", "branch", "code"]);
+    // The kinds that declare it: the 0501 backfill's (a design included: the
+    // worker runs a design in the code protocol).
+    expect([...CODE_DELIVERABLE_KINDS]).toEqual([
+      "pull_request",
+      "branch",
+      "code",
+      "design",
+    ]);
   });
 
   it("a stored value that is not a work type reads as the column default, work-folder", () => {

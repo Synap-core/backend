@@ -111,7 +111,8 @@ export async function readAllowedWork(
  * runs, together): the work type DECLARED for it (decision 6b4012f0).
  *  - No playbook on the session (an ad-hoc hand-off, or one released): code
  *    only when the session itself declares a code deliverable
- *    (`declaresCode`: an expected output of a `CODE_DELIVERABLE_KINDS` kind),
+ *    (`declaresCode`: an expected output of a `CODE_DELIVERABLE_KINDS` kind:
+ *    a pull request, a branch, code, a design),
  *    else general work (founder, 17 Dec 2026).
  *  - Its latest run of that playbook carries the version it was launched
  *    with (`definitionSnapshot.work`, `buildDefinitionSnapshot`): a run in
@@ -120,7 +121,9 @@ export async function readAllowedWork(
  *  - Neither (the playbook row is gone and no run kept it): as with no
  *    playbook.
  * Only the keys the rule reads, never the whole JSONB columns: `declaresCode`
- * is one boolean computed in SQL over the session's `expected_outputs`.
+ * is one boolean computed in SQL over the session's `expected_outputs`, a
+ * slot's kind read as `slotKindOf` reads it (`kind`, else the template's
+ * `type`).
  */
 async function readShapes(
   ids: readonly string[]
@@ -136,7 +139,7 @@ async function readShapes(
             CASE WHEN jsonb_typeof(${focusSessions.expectedOutputs}) = 'array'
               THEN ${focusSessions.expectedOutputs} ELSE '[]'::jsonb END
           ) AS o(value)
-          WHERE o.value ->> 'kind' IN (${drizzleSql.join(
+          WHERE coalesce(o.value ->> 'kind', o.value ->> 'type') IN (${drizzleSql.join(
             CODE_DELIVERABLE_KINDS.map((k) => drizzleSql`${k}`),
             drizzleSql`, `
           )})

@@ -110,8 +110,8 @@ describe("a session's work type: what is declared for it", () => {
     expect(read.get(bare)).toBe("work-folder");
   });
 
-  it("no playbook: code when the session declares a code deliverable", async () => {
-    for (const kind of ["pull_request", "branch", "code"]) {
+  it("no playbook: code when the session declares a code deliverable (a design included: the worker runs it as code)", async () => {
+    for (const kind of ["pull_request", "branch", "code", "design"]) {
       const id = await session(null, {
         outputs: [
           { kind: "document", label: "Notes" },
@@ -125,6 +125,13 @@ describe("a session's work type: what is declared for it", () => {
         declaresCode: true,
       });
     }
+  });
+
+  it("a slot that names its kind as `type` (a template's slot, slotKindOf) declares it too", async () => {
+    const id = await session(null, {
+      outputs: [{ type: "pull_request", label: "PR" }],
+    });
+    expect(await readSessionWork(id)).toBe("code");
   });
 
   it("expected outputs that are not a list declare nothing", async () => {

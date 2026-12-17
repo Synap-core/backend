@@ -53,7 +53,11 @@ import {
   readSessionWorkShape,
   workMisfit,
 } from "../agent-dispatch/work-fit.js";
-import type { SessionWorkShape } from "@synap-core/types/agents";
+import {
+  sessionWorkProtocol,
+  type SessionWorkShape,
+  type WorkProtocol,
+} from "@synap-core/types/agents";
 import type { HandedRole } from "./hand-role.js";
 import { removalCause, type RemoveAs } from "./child-run-acts.js";
 import {
@@ -172,7 +176,12 @@ export function handedOffAgentIds(
 }
 
 export type AgentHandOffDecision =
-  | { status: "granted"; agentId: string }
+  | {
+      status: "granted";
+      agentId: string;
+      /** A session hand-off: the work type the agent is handed (below). */
+      work?: WorkProtocol;
+    }
   | { status: "denied"; agentId: string; reason: string }
   | {
       status: "proposed";
@@ -182,6 +191,13 @@ export type AgentHandOffDecision =
       summary?: string;
       reviewPath?: string;
       reviewUrl?: string;
+      /**
+       * A session hand-off: the work type the agent is handed
+       * (`sessionWorkProtocol`), so the hander sees what the agent's
+       * computer will run: an ad-hoc code hand-off that reads `work-folder`
+       * has not declared its pull request yet (decision 8c4193a7).
+       */
+      work?: WorkProtocol;
     };
 
 /**
@@ -243,20 +259,25 @@ export async function gateAgentHandOff(p: {
 }): Promise<AgentHandOffDecision> {
   // The reviewer approves a hand-off to a NAMED agent, never to a bare id.
   const replaces = p.track ? undefined : p.replacesAgentId?.trim() || undefined;
-  const [agentName, removedAgentName] = await Promise.all([
+  // A session hand-off is matched against the session's work; a goal's is
+  // not. The shape is read once: the refusal matches it, the reply says it.
+  const [agentName, removedAgentName, shape] = await Promise.all([
     agentNameOf(p.agentId),
     replaces ? agentNameOf(replaces) : Promise.resolve(null),
+    !p.track && p.sessionId
+      ? readSessionWorkShape(p.sessionId)
+      : Promise.resolve(null),
   ]);
-  // A session hand-off is matched against the session's work; a goal's is not.
-  const refused = await sessionHandOffRefusal({
+  const refused = await handOffRefusalOf({
     ownerId: p.userId,
-    sessionId: p.track ? null : p.sessionId,
     agentId: p.agentId,
     agentName,
+    session: shape,
   });
   if (refused) {
     return { status: "denied", agentId: p.agentId, reason: refused.line };
   }
+  const work = shape ? { work: sessionWorkProtocol(shape) } : {};
   const perm = p.track
     ? await checkPermissionOrPropose({
         userId: p.userId,
@@ -313,9 +334,10 @@ export async function gateAgentHandOff(p: {
       summary: perm.summary,
       reviewPath: perm.reviewPath,
       reviewUrl: perm.reviewUrl,
+      ...work,
     };
   }
-  return { status: "granted", agentId: p.agentId };
+  return { status: "granted", agentId: p.agentId, ...work };
 }
 
 /**

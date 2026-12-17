@@ -11,7 +11,8 @@
  *
  * WHICH protocol a session gets is DECLARED: by its playbook (`playbooks.work`,
  * decision 6b4012f0), or, for a session that runs no playbook, by the code
- * deliverable the session itself names (a pull request, a branch, code). Work
+ * deliverable the session itself names (a pull request, a branch, code, a
+ * design; decision 8c4193a7). Work
  * that declares neither is general work, never code (founder, 17 Dec 2026: an
  * agent is not blocked from work it should not be blocked by).
  *
@@ -44,12 +45,21 @@ function declaredWorkOf(value: unknown): WorkProtocol | null {
 }
 
 /**
- * The deliverable kinds only code work yields: what a session declares when
- * it will make a pull request, a branch or code. The kinds the 0501 backfill
- * read as code on a playbook, and the computer's worker reads the same list
- * (synap-cli `CODE_OUTPUT_KINDS`).
+ * The deliverable kinds that make a session with no playbook code work, the
+ * kinds the 0501 backfill read as code on a playbook:
+ *  - a repository change: a pull request, a branch, code (the computer's
+ *    worker reads the same three, synap-cli `CODE_OUTPUT_KINDS`);
+ *  - a design: the worker runs a design in the code protocol (`claude --bg`,
+ *    the one mode with the Artifact tool), with no GitHub at all
+ *    (`needsAgentGithub` exempts it), so only a computer that takes code work
+ *    is handed one.
  */
-export const CODE_DELIVERABLE_KINDS = ["pull_request", "branch", "code"] as const;
+export const CODE_DELIVERABLE_KINDS = [
+  "pull_request",
+  "branch",
+  "code",
+  "design",
+] as const;
 
 /**
  * The slice of a session this rule reads: the playbook it runs, when that
@@ -72,8 +82,9 @@ export interface SessionWorkShape {
  *  - a playbook run: what its playbook declares (decision 6b4012f0); a value
  *    that is not a protocol reads as {@link DEFAULT_PLAYBOOK_WORK};
  *  - no known playbook: code only when the session itself declares a code
- *    deliverable (the pull request the person or agent named); otherwise
- *    general work, `work-folder` (founder, 17 Dec 2026: the default is not
+ *    deliverable (the pull request or the design the person or agent named:
+ *    {@link CODE_DELIVERABLE_KINDS}, decision 8c4193a7 amending 6b4012f0);
+ *    otherwise general work, `work-folder` (founder, 17 Dec 2026: the default is not
  *    code, so an agent with no GitHub access is not refused work that needs
  *    none).
  */
