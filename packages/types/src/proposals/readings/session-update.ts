@@ -260,7 +260,6 @@ export function sessionUpdateView(
       ? [outputLabel(retireKey, declaredOutputs, newOutputs, wasOutputs)]
       : [],
     withdrawKeys: retireKey ? [retireKey] : [],
-    ...(retireReason ? { withdrawReason: retireReason } : {}),
     outputs,
     criteria,
     criteriaUnchanged,
