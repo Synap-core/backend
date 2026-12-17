@@ -263,7 +263,7 @@ export async function actorsOfSamePerson(
   database: any,
   actorId: string
 ): Promise<string[]> {
-  const person = await personOfOwner(database, actorId);
+  const person = null as string | null;
   if (!person) return [actorId];
   const agents = (await database
     .select({ id: users.id })

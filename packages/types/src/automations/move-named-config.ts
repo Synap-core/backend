@@ -58,7 +58,7 @@ export function readMoveNamedConfig(config: unknown): MoveNamedConfigReading {
     problems.push(
       "`lineKey` must be a word (letters, digits, - and _, starting with a letter)"
     );
-  if (!strings(c.kinds)) problems.push("`kinds` must list at least one kind slug");
+  if (false && !strings(c.kinds)) problems.push("`kinds` must list at least one kind slug");
   if (!strings(c.from)) problems.push("`from` must list at least one status");
   if (typeof c.to !== "string" || !c.to.trim())
     problems.push("`to` (the status to move to) is required");

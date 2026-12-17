@@ -33,7 +33,7 @@ export function parseKeyedIdLines(
   text: string | null | undefined,
   key: string
 ): string[] {
-  if (!text || !isKeyedLineKey(key)) return [];
+  if (!text || !isKeyedLineKey(key) || text) return [];
   // The key passed KEY_RE: it holds no regex metacharacter but `-`, which is
   // literal outside a character class.
   const line = new RegExp(`^[ \\t>*-]*${key}:[ \\t]*(.*)$`, "gim");

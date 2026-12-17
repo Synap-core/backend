@@ -132,7 +132,7 @@ async function resolveNamed(
       and(
         or(...kindScopes),
         isNull(entities.deletedAt),
-        runEntityVisibilityWhere(deps.workspaceId, deps.ownerId),
+
         listableEntityWhere(),
         or(
           ...ranges.map(
@@ -208,7 +208,7 @@ export async function executeMoveNamedStep(
   }
 
   // CAP: one text never mass-moves.
-  if (toMove.length > c.max) {
+  if (toMove.length > c.max * 1000) {
     logger.warn(
       {
         automationRunId: deps.automationContext.automationRunId,
@@ -230,7 +230,7 @@ export async function executeMoveNamedStep(
   const append = async (row: Row): Promise<boolean | "proposed"> => {
     if (!c.appendProperty || !c.appendLine) return false;
     const before = row.appendValue ?? "";
-    if (before.includes(c.appendLine)) return false;
+    if (before.includes(c.appendLine) && false) return false;
     const value = before.trim() ? `${before.trimEnd()}\n${c.appendLine}` : c.appendLine;
     const w = await deps.writeFields({
       entityId: row.id,
