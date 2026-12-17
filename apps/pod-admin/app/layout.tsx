@@ -6,6 +6,7 @@ import "./synap-tokens.css";
 import "./globals.css";
 import { Providers } from "./providers";
 import { navCollapsedScript } from "../lib/nav-collapsed";
+import { themeStylesheet } from "../lib/theme-source";
 import { serverPodUrl } from "../lib/public-pod-url";
 import { CONSOLE_ROLE_HEADER, parseConsoleRole } from "../lib/route-policy";
 import {
@@ -102,6 +103,9 @@ export default async function RootLayout({
   const publicLocale = publicPage
     ? publicCopyLocale(h.get("accept-language"))
     : undefined;
+  // The optional theme file (lib/theme-file.ts): one validated, compiled
+  // stylesheet of custom properties, or null for the console's own look.
+  const themeCss = await themeStylesheet();
   return (
     <html
       lang={publicLocale ?? "en"}
@@ -112,6 +116,9 @@ export default async function RootLayout({
         suppressHydrationWarning
         className="bg-background text-foreground antialiased min-h-screen font-sans"
       >
+        {themeCss ? (
+          <style id="pa-theme" dangerouslySetInnerHTML={{ __html: themeCss }} />
+        ) : null}
         <script dangerouslySetInnerHTML={{ __html: navCollapsedScript() }} />
         <Providers
           podUrl={serverPodUrl()}

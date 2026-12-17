@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 import {
   changeRuns,
+  changeRunSpans,
   fenceFrontMatter,
   objectTextPath,
   recordTextLayer,
@@ -54,6 +55,22 @@ describe("changeRuns: each stretch of changed blocks is one change", () => {
       ])
     ).toBe(2);
     expect(changeRuns([{ op: "same" }])).toBe(0);
+  });
+
+  it("gives each run's position, and the count is the spans' length", () => {
+    const lines = [
+      { op: "same" },
+      { op: "del" },
+      { op: "add" },
+      { op: "same" },
+      { op: "change" },
+    ];
+    expect(changeRunSpans(lines)).toEqual([
+      { start: 1, end: 3 },
+      { start: 4, end: 5 },
+    ]);
+    expect(changeRuns(lines)).toBe(changeRunSpans(lines).length);
+    expect(changeRunSpans([{ op: "same" }])).toEqual([]);
   });
 });
 

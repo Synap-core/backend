@@ -27,6 +27,14 @@ export const SKIP_REASONS = {
   refreshNotApproved: "refresh_not_approved",
 } as const;
 
+/**
+ * The key a skip by the person's intake rule is counted under, beside the
+ * author's `skip_when:<condition>`: `intake_rule:<rule key>`.
+ */
+export function intakeRuleReason(ruleKey: string): string {
+  return `intake_rule:${ruleKey}`;
+}
+
 /** Count `n` skips of `reason`: its total and its reason. */
 export function tallySkip(
   into: { skipped: number; skippedBy?: SyncSkipCounts },

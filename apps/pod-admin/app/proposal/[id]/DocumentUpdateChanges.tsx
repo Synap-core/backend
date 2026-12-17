@@ -33,7 +33,8 @@
 
 import { useContext, useMemo, useState, type ReactNode } from "react";
 import { Button, Tab, Tabs } from "@heroui/react";
-import { AlertTriangle, Maximize2 } from "lucide-react";
+import { AlertTriangle, Check, Maximize2, X } from "lucide-react";
+import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import {
   CELL_FRAME_MAX_BYTES,
   htmlByteLength,
@@ -47,11 +48,24 @@ import {
 } from "../../_lib/object/content/html-frame";
 import { frameT } from "../../_lib/object/content/frame-copy";
 import { TextDiff } from "../../_lib/object/content/document-changes";
-import type { DocumentChange } from "../../_lib/object/content/document-changes-model";
+import {
+  changeRunSpans,
+  documentChanges,
+  type DocumentChange,
+} from "../../_lib/object/content/document-changes-model";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { proposalPageT } from "./copy";
 import { isApplied } from "@synap-core/types/proposals/readings";
 import { liveDocument, placeRegions } from "./place-regions";
+import {
+  hunkCounts,
+  hunkReviewOf,
+  planHunkDecisions,
+  type DocumentHunk,
+  type HunkCounts,
+  type HunkDecision,
+  type HunkPlan,
+} from "./document-hunks-model";
 import {
   beforeIsLive,
   htmlPages,
@@ -73,6 +87,7 @@ export function DocumentUpdateChanges({
   fallback,
   fill = false,
   pageOnly = false,
+  hunks = null,
 }: {
   /** The request's own data (`p.request.data ?? p.data`): the op lives here. */
   payload: unknown;
@@ -99,6 +114,8 @@ export function DocumentUpdateChanges({
    * lives in the document's History.
    */
   pageOnly?: boolean;
+  /** Each change decided on its own (`useDocumentHunks`), else null. */
+  hunks?: DocumentHunkReview | null;
 }) {
   const t = proposalPageT();
   const candidate = htmlReplaceCandidate(payload);
@@ -176,7 +193,169 @@ export function DocumentUpdateChanges({
       regions={regions}
       applied={isApplied(status)}
       actionable={actionable}
+      hunks={actionable ? hunks : null}
     />
+  );
+}
+
+/**
+ * A document edit's changes, each decided on its own, on the document as it
+ * is now (`document-hunks-model.ts`): its hunks, the reader's decisions, and
+ * what they send. The bar (`DecisionBar` `hunks`) sends them; the inline
+ * document draws a decision after each change.
+ */
+export interface DocumentHunkReview extends HunkDecisions {
+  hunks: DocumentHunk[];
+  counts: HunkCounts;
+  plan: HunkPlan;
+}
+
+/** The reader's decision on each change, by hunk id. */
+export interface HunkDecisions {
+  decisions: Readonly<Record<string, HunkDecision>>;
+  /** Pressing the decision a change already has takes it back. */
+  decide: (hunkId: string, decision: HunkDecision) => void;
+}
+
+/**
+ * The reader's decisions on a document edit's changes (kept until the
+ * request is decided or the page is left). Plain state: every request body
+ * holds it, and reads nothing for it.
+ */
+export function useHunkDecisions(): HunkDecisions {
+  const [decisions, setDecisions] = useState<Record<string, HunkDecision>>({});
+  return {
+    decisions,
+    decide: (hunkId, decision) =>
+      setDecisions((d) => {
+        const { [hunkId]: was, ...rest } = d;
+        return was === decision ? rest : { ...rest, [hunkId]: decision };
+      }),
+  };
+}
+
+interface DocumentHunksArgs extends HunkDecisions {
+  payload: unknown;
+  documentId: string | null | undefined;
+  status: string;
+  /** The edit is drawn inside the document, still to decide, by this reader. */
+  enabled: boolean;
+}
+
+/**
+ * Whether a document edit is decided change by change here, with the
+ * reader's decisions. Reads the live document through the same read
+ * `DocumentUpdateChanges` makes (one cache entry), asked only when enabled.
+ * Null when the request is decided whole (`hunkReviewOf`).
+ */
+function useDocumentHunks({
+  payload,
+  documentId,
+  status,
+  enabled,
+  decisions,
+  decide,
+}: DocumentHunksArgs): DocumentHunkReview | null {
+  const id = enabled && documentId && isUuid(documentId) ? documentId : null;
+  // The same input as `DocumentUpdateChanges`' own read, so one cache entry.
+  const read = trpc.documents.get.useQuery(
+    { documentId: id ?? "", format: "raw" },
+    { enabled: id !== null, retry: false }
+  );
+  const live = id !== null ? liveDocument(read) : null;
+  const content =
+    live?.kind === "ready" && live.type !== "html" ? live.content : null;
+  const revision = live?.kind === "ready" ? live.revision : null;
+  const review = useMemo(() => {
+    const regions = content === null ? null : documentChanges(payload);
+    return content === null || !regions
+      ? null
+      : hunkReviewOf({ payload, status, live: { content, revision }, regions });
+  }, [payload, status, content, revision]);
+  if (content === null || !review || review.kind !== "hunks") return null;
+  return {
+    hunks: review.hunks,
+    decisions,
+    decide,
+    counts: hunkCounts(review.hunks, decisions),
+    plan: planHunkDecisions(content, review.hunks, decisions),
+  };
+}
+
+/**
+ * Draws `children` with a document edit's changes decided one by one
+ * (`useDocumentHunks`). Mounted only for a document edit on its own page, so
+ * no other request body reads the document; mount it on a condition that
+ * stays true while the request is decided (not on its status), or what it
+ * draws (the bar) would be remounted mid-decision.
+ */
+export function DocumentHunks({
+  children,
+  ...args
+}: DocumentHunksArgs & {
+  children: (hunks: DocumentHunkReview | null) => ReactNode;
+}) {
+  const hunks = useDocumentHunks(args);
+  return <>{children(hunks)}</>;
+}
+
+/**
+ * One change's decision, drawn after it: Approve / Reject as toggles, and
+ * what it will do in words (never colour alone). Nothing is sent from here:
+ * the bar sends the decisions.
+ */
+function HunkVerbs({
+  index,
+  total,
+  decision,
+  onDecide,
+}: {
+  index: number;
+  total: number;
+  decision: HunkDecision | undefined;
+  onDecide: (decision: HunkDecision) => void;
+}) {
+  const t = proposalPageT();
+  return (
+    <div
+      role="group"
+      aria-label={t("hunk.label", { i: index + 1, n: total })}
+      data-hunk={index}
+      data-hunk-decision={decision ?? "undecided"}
+      className="flex flex-wrap items-center justify-end gap-2 pb-1 pl-3.5"
+    >
+      {decision && (
+        <span
+          data-hunk-state=""
+          className="text-[12px] font-medium text-foreground/70"
+        >
+          {decision === "accept" ? t("hunk.willApply") : t("frame.leftOut")}
+        </span>
+      )}
+      <Button
+        size="sm"
+        radius="md"
+        variant={decision === "accept" ? "flat" : "bordered"}
+        color={decision === "accept" ? "success" : "default"}
+        aria-pressed={decision === "accept"}
+        data-verb={`hunk-approve:${index}`}
+        startContent={<Check aria-hidden size={14} />}
+        onPress={() => onDecide("accept")}
+      >
+        {resolveActionLabel("approve")}
+      </Button>
+      <Button
+        size="sm"
+        radius="md"
+        variant={decision === "reject" ? "flat" : "bordered"}
+        aria-pressed={decision === "reject"}
+        data-verb={`hunk-reject:${index}`}
+        startContent={<X aria-hidden size={14} />}
+        onPress={() => onDecide("reject")}
+      >
+        {resolveActionLabel("reject")}
+      </Button>
+    </div>
   );
 }
 
@@ -190,11 +369,14 @@ export function InlineDocument({
   regions,
   applied,
   actionable,
+  hunks = null,
 }: {
   live: string;
   regions: readonly DocumentChange[];
   applied: boolean;
   actionable: boolean;
+  /** Each change decided on its own: its decision drawn after it. */
+  hunks?: DocumentHunkReview | null;
 }) {
   const t = proposalPageT();
   const placed = useMemo(
@@ -202,6 +384,25 @@ export function InlineDocument({
     [live, regions, applied]
   );
   const drift = actionable && placed.drifted.length > 0;
+  // The changes drawn are the changes decided: the same runs, counted once.
+  const runs = useMemo(() => changeRunSpans(placed.whole.lines), [placed]);
+  const review =
+    hunks !== null && !applied && runs.length === hunks.hunks.length
+      ? hunks
+      : null;
+  const aside = review
+    ? (k: number) => {
+        const hunk = review.hunks[k]!;
+        return (
+          <HunkVerbs
+            index={k}
+            total={review.hunks.length}
+            decision={review.decisions[hunk.id]}
+            onDecide={(d) => review.decide(hunk.id, d)}
+          />
+        );
+      }
+    : undefined;
   return (
     <div data-document-inline="" className="flex min-w-0 flex-col gap-4">
       {drift && (
@@ -213,7 +414,7 @@ export function InlineDocument({
           {t("frame.drift")}
         </p>
       )}
-      <TextDiff change={placed.whole} />
+      <TextDiff change={placed.whole} aside={aside} />
       {!applied &&
         placed.drifted.map((region) => (
           <div

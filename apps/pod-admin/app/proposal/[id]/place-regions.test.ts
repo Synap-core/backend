@@ -156,6 +156,22 @@ describe("liveDocument: a refusal and a failure are different facts", () => {
         error: null,
         data: { document: { type: "markdown" }, content: "# Hi" },
       })
-    ).toEqual({ kind: "ready", content: "# Hi", type: "markdown" });
+    ).toEqual({
+      kind: "ready",
+      content: "# Hi",
+      type: "markdown",
+      revision: null,
+    });
+    // Its content revision: what an edit's `baseRevision` is compared with.
+    expect(
+      liveDocument({
+        isLoading: false,
+        error: null,
+        data: {
+          document: { type: "markdown", contentRevision: 7 },
+          content: "# Hi",
+        },
+      })
+    ).toMatchObject({ kind: "ready", revision: 7 });
   });
 });

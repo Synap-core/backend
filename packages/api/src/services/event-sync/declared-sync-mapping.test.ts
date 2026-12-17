@@ -163,6 +163,7 @@ describe("readKindMapping", () => {
     expect(read).toEqual({
       status: "built-in",
       mapping: syncKindMappingSchema.parse(GOOGLE_THREAD_MAPPING),
+      exclude: [],
     });
   });
 

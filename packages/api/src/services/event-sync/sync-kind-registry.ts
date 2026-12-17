@@ -65,6 +65,12 @@ export type SyncCounts = {
   skippedBy?: SyncSkipCounts;
   /** Absent on state written before it existed. */
   byProfile?: SyncProfileCounts;
+  /**
+   * Of `skipped`, the records each intake rule skipped, by rule key (the
+   * person's rules, applied before anything is written). Absent when no rule
+   * skipped anything.
+   */
+  skippedByRule?: Record<string, number>;
 };
 
 /** Template default ⊕ stored override for one kind. */
@@ -136,15 +142,22 @@ export interface SyncKindHandler {
     req: SyncFetchRequest
   ): Promise<SyncFetchPage>;
   /**
-   * Pure: page items → graph. `skipped` = items that mapped to nothing;
-   * `skippedBy` says why, per reason (a skip it does not name is counted as
-   * `nothing_to_write`). `ctx` is the run's context (a declared mapping is
+   * Pure: page items → graph. `skipped` = items that mapped to nothing or that
+   * an intake rule skipped; `skippedBy` says why, per reason (a skip it does
+   * not name is counted as `nothing_to_write`); `skippedByRule` = the intake
+   * rules' skips, by rule key. `ctx` is the run's context (a declared mapping
+   * and the connection's intake rules are
    * read from its tool row).
    */
   mapItems(
     items: unknown[],
     ctx?: SyncKindContext
-  ): { graph: SyncGraph; skipped: number; skippedBy?: SyncSkipCounts };
+  ): {
+    graph: SyncGraph;
+    skipped: number;
+    skippedBy?: SyncSkipCounts;
+    skippedByRule?: Record<string, number>;
+  };
   /**
    * Kind-specific cross-source dedup, consulted when no external link exists
    * yet. Return an existing entity id, or null when this entity is not the

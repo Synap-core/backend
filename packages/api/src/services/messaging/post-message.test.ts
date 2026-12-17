@@ -283,10 +283,41 @@ describe("postChannelMessage — a question about an UNDECLARED slot is refused 
     expect(r.success).toBe(true);
   });
 
-  it("an update, a slotless question and a human post are never checked", async () => {
+  it("an update and a human post are never checked", async () => {
     await postChannelMessage({ ...base, kind: "update", agentUserId: "a" });
-    await postChannelMessage({ ...base, kind: "question", agentUserId: "a" });
     await postChannelMessage({ ...base, kind: "question", slotLabel: "Q9" });
     expect(checkRoomQuestionSlot).not.toHaveBeenCalled();
+  });
+});
+
+describe("postChannelMessage — the escalation stop (P11) meets EVERY agent question", () => {
+  // Review of #2027, item 1: the stop ran only on a question naming a slot,
+  // so dropping `slotLabel` walked around it.
+  it("a SLOTLESS agent question is checked, and a stopped one posts nothing", async () => {
+    checkRoomQuestionSlot.mockResolvedValueOnce({
+      status: "stopped",
+      reason: "Refused: 3 of your questions in this session were declined.",
+    });
+    await expect(
+      postChannelMessage({ ...base, kind: "question", agentUserId: "agent-1" })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringMatching(/^NOTHING WAS POSTED: Refused: 3/),
+    });
+    expect(checkRoomQuestionSlot).toHaveBeenCalledWith(
+      expect.objectContaining({ agentUserId: "agent-1", slotLabel: undefined })
+    );
+    expect(state.insertCalls).toBe(0);
+    expect(fileRoomQuestionOnSlot).not.toHaveBeenCalled();
+  });
+
+  it("CONTROL: a slotless agent question that may be asked posts", async () => {
+    const r = await postChannelMessage({
+      ...base,
+      kind: "question",
+      agentUserId: "agent-1",
+    });
+    expect(r.success).toBe(true);
+    expect(checkRoomQuestionSlot).toHaveBeenCalledTimes(1);
   });
 });

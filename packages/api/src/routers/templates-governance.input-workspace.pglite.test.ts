@@ -40,7 +40,13 @@ vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: async () => {} }));
+// PARTIAL: the template doors owe their fact (`oweEvent`, real, into
+// `event_outbox`); the after-commit dispatch is not run.
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: async () => {},
+  dispatchOwed: async () => 0,
+}));
 
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { templatesRouter } from "./templates.js";

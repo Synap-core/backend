@@ -121,7 +121,12 @@ import {
   type SyncFailure,
   type SyncWriteTx,
 } from "./sync-kind-registry.js";
-import { SKIP_REASONS, addMappedSkips, tallySkip } from "./sync-skips.js";
+import {
+  SKIP_REASONS,
+  addMappedSkips,
+  tallySkip,
+  type SyncSkipCounts,
+} from "./sync-skips.js";
 import "./google-sync-kinds.js";
 import "./storybook-sync.js";
 
@@ -218,6 +223,25 @@ function tallyProfile(
 ): void {
   const tally = (byProfile[profileSlug] ??= { created: 0, merged: 0 });
   tally[outcome] += n;
+}
+
+/**
+ * Add a page's skips (per reason) and the intake rules that made them (per
+ * rule key) to a run's counts.
+ */
+function tallySkipped(
+  counts: SyncCounts,
+  mapped: {
+    skipped: number;
+    skippedBy?: SyncSkipCounts;
+    skippedByRule?: Record<string, number>;
+  }
+): void {
+  addMappedSkips(counts, mapped);
+  for (const [key, n] of Object.entries(mapped.skippedByRule ?? {})) {
+    const byRule = (counts.skippedByRule ??= {});
+    byRule[key] = (byRule[key] ?? 0) + n;
+  }
 }
 
 /** One connection × kind inside a run: its context, state, and phase reporter. */
@@ -459,7 +483,7 @@ async function readAll(
     fetched += items.length;
     run.counts.fetched += items.length;
     const mapped = run.handler.mapItems(items, run.ctx);
-    addMappedSkips(run.counts, mapped);
+    tallySkipped(run.counts, mapped);
     mergeSyncGraph(graph, mapped.graph);
     pageToken = page.nextPageToken;
     if (pageToken && fetched < limit) await run.renew();
@@ -1116,7 +1140,7 @@ async function runAuto(run: KindRun): Promise<void> {
     fetched += items.length;
     run.counts.fetched += items.length;
     const mapped = run.handler.mapItems(items, run.ctx);
-    addMappedSkips(run.counts, mapped);
+    tallySkipped(run.counts, mapped);
     await run.advance("mapping");
     const landed = await upsertSyncGraph(
       mapped.graph,
@@ -1558,6 +1582,16 @@ async function recordRunCompleted(
         created: sum("created"),
         merged: sum("merged"),
         skipped: sum("skipped"),
+        // Per kind, the records each of the connection's intake rules skipped.
+        ...(runs.some((r) => r.counts.skippedByRule)
+          ? {
+              skippedByKindRule: Object.fromEntries(
+                runs
+                  .filter((r) => r.counts.skippedByRule)
+                  .map((r) => [r.ctx.kind, r.counts.skippedByRule])
+              ),
+            }
+          : {}),
       },
       ...(proposalIds.length > 0 ? { proposalIds } : {}),
     },
@@ -1813,6 +1847,8 @@ export const ConnectionSyncStatusSchema = z.object({
           z.object({ created: z.number(), merged: z.number() })
         )
         .optional(),
+      /** Of `skipped`, what each intake rule skipped, by rule key; absent when none did. */
+      skippedByRule: z.record(z.string(), z.number()).optional(),
     })
     .optional(),
   proposalId: z.string().optional(),
