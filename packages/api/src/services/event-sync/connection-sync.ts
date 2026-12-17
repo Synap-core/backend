@@ -871,7 +871,9 @@ async function landSyncEntity(
           workspaceId: ctx.workspaceId,
           source: "sync",
           origin: "sync",
-          data,
+          // profileSlug is the catalog's declared filter key for entity facts:
+          // named at the call so the emit's carried keys are readable here.
+          data: { ...data, profileSlug: e.profileSlug },
           delivery: "shadow",
         });
         return {
@@ -890,7 +892,7 @@ async function landSyncEntity(
         workspaceId: ctx.workspaceId,
         source: "sync",
         origin: "sync",
-        data,
+        data: { ...data, profileSlug: e.profileSlug },
         delivery: "log",
       });
       return {
