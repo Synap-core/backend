@@ -83,9 +83,10 @@ describe("scanAskDefinitions", () => {
     expect(
       scanAskDefinitions("  :::synap-ask\n  prose\n  :::").problems
     ).toHaveLength(1);
-    expect(
-      scanAskDefinitions("<!--\n:::synap-ask\n{}\n:::\n-->")
-    ).toEqual({ definitions: [], problems: [] });
+    expect(scanAskDefinitions("<!--\n:::synap-ask\n{}\n:::\n-->")).toEqual({
+      definitions: [],
+      problems: [],
+    });
   });
 
   it("bad JSON, non-object JSON and an unclosed json fence are problems, never definitions", () => {

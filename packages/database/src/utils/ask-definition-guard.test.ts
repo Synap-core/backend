@@ -198,8 +198,7 @@ describe("every reference-less ask the reader cannot draw is held", () => {
   const WRAPS: Record<string, (block: string) => string> = {
     alone: (b) => b,
     "after prose": (b) => `# Plan\n\nWe ship Friday.\n\n${b}\n\nAfter.`,
-    "in a section": (b) =>
-      `::::synap-section{id="d" owner="ai"}\n${b}\n::::`,
+    "in a section": (b) => `::::synap-section{id="d" owner="ai"}\n${b}\n::::`,
     "in an HTML comment (renderer hides it)": (b) => `<!--\n${b}\n-->`,
     "in a code fence (an example)": (b) => `\`\`\`\`md\n${b}\n\`\`\`\``,
   };
