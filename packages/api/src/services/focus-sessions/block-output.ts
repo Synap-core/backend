@@ -74,6 +74,7 @@ import { archivedAnswerHistory } from "./answer-history.js";
 import { escalationStop } from "./ask-escalation-stop.js";
 import {
   oweSlotsAsked,
+  newQuestionIds,
   posedBy,
   slotsMissingUnblocks,
   unblocksAdvisedMessage,
@@ -554,7 +555,7 @@ export async function blockExpectedOutput(
       ? await readAskCost({
           agentUserId: params.agentUserId,
           outputs: lockedAfter,
-          owedAskIds: askedOwed.map((o) => o.id),
+          owedAskIds: newQuestionIds(askedOwed),
           askedTodayBefore: askContext.askedTodayByAgent,
         })
       : null;

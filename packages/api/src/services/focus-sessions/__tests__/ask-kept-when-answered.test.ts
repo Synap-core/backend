@@ -9,7 +9,12 @@ import { SLOT_ANSWER_HISTORY_MAX } from "@synap/playbooks";
 import { stampAnswered } from "../answer-slot.js";
 import { stampBlocked } from "../block-output.js";
 import { mergeExpectedOutputs, droppedAskWarnings } from "../update-session.js";
-import { newlyAskedSlots } from "../slot-asked-event.js";
+import {
+  newQuestionIds,
+  newlyAskedSlots,
+  reposedIn,
+  slotAskedEventData,
+} from "../slot-asked-event.js";
 import { archivedAnswerHistory } from "../answer-history.js";
 
 const A1: SlotAnswer = {
@@ -158,5 +163,31 @@ describe("newlyAskedSlots — one history row per POSED ask", () => {
         [{ ...human, ask: { mode: "confirm", prompt: "Now?" } }]
       )
     ).toHaveLength(1);
+  });
+  it("a changed ask on a question still open is a RE-POSE: recorded, never a new question", () => {
+    const again = {
+      ...human,
+      ask: { mode: "confirm" as const, prompt: "Now?" },
+    };
+    const [posed] = newlyAskedSlots([human], [again]);
+    expect(reposedIn([human])(posed!)).toBe(true);
+    expect(slotAskedEventData("s", posed!, "agent", true)).toMatchObject({
+      repose: true,
+    });
+    // Only new questions count (the day cap, `readAskCost`).
+    expect(
+      newQuestionIds([
+        { id: "n", at: new Date(), type: "t", duplicate: false, repose: false },
+        { id: "r", at: new Date(), type: "t", duplicate: false, repose: true },
+      ] as Parameters<typeof newQuestionIds>[0])
+    ).toEqual(["n"]);
+  });
+  it("CONTROL: a slot the person did not owe is a new question, not a re-pose", () => {
+    const agentSlot: ExpectedOutput = { kind: "document", label: "Pick" };
+    expect(reposedIn([agentSlot])(human)).toBe(false);
+    expect(reposedIn([])(human)).toBe(false);
+    expect(slotAskedEventData("s", human, "agent")).not.toHaveProperty(
+      "repose"
+    );
   });
 });
