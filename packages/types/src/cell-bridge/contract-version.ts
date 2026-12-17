@@ -227,5 +227,31 @@
  *      typed its refusal, so a frame tells "not yours to see" from "failed".
  *      An older frame ignores `code`; a bundle that relies on it, or on the
  *      new read or actions, needs 36.
+ *  37  a channel's page (the channel wave, founder 16 Dec 2026, plan
+ *      b70cb81c, phase A; `page-cell.ts`, `chat-room.ts`): the init of a
+ *      cell that declares `presentation: page` (it IS the object's page: the
+ *      host draws no object page around it, only its window controls) may
+ *      carry `placement` (`side` | `page`, where the host placed it) and
+ *      `hostInset` (`{start, end}`, the CSS px the host's overlaid controls
+ *      take on the cell's top row), both optional and sent only to a page
+ *      cell (`pageCellInitFields`); `chat.channel` takes `includePlace` and
+ *      then answers the room's `place` (`ChatChannelPlace`: its space and
+ *      project, named on the viewer's floor); the reads `chat.mentionables`
+ *      (`channelId`, `query`, `kinds` a list param of
+ *      `CHAT_MENTIONABLE_KINDS`, `limit` at most
+ *      `CHAT_MENTIONABLES_MAX_LIMIT` a list: `chat.listMentionables`' answer,
+ *      `ChatMentionablesAnswer`, the composer's `@` and `#`) and
+ *      `chat.search` (`channelId`, `query`, `limit` at most
+ *      `CHAT_SEARCH_FRAME_MAX_LIMIT`: `chat.searchMessages` in that
+ *      channel), both read only by a renderer bundle from Synap
+ *      (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`); and the live op `chat.markRead`,
+ *      declared only by a renderer bundle from Synap: the frame sends
+ *      `synap:chat:read`, the host marks the channel ITS page shows read for
+ *      the person (`chat.markChannelRead`) and answers
+ *      `synap:chat:read:done`. A bundle that declares the new reads or the op
+ *      needs 37; a pod on 36 would refuse them, so it holds the bundle. A
+ *      bundle that declares `presentation: page` needs 37 too (a pod on 36
+ *      refuses the value as invalid, so it holds the bundle). An older cell
+ *      ignores the two init fields.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 36;
+export const CELL_BRIDGE_CONTRACT_VERSION = 37;

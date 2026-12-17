@@ -114,7 +114,9 @@
  *      them for access or the budget. The surface inspect and the
  *      `surface-over-budget` space health check read them per load.
  *  14. SYNAP-ONLY READS (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`: `chat.channel`,
- *      `chat.messages`, `chat.members`; founder default of the renderers
+ *      `chat.messages`, `chat.members`, and from frame contract 37 the
+ *      room's `chat.mentionables` and `chat.search`; `proposals.get`;
+ *      founder default of the renderers
  *      wave review, 15 Dec 2026, open to override): the same fence as
  *      `chat.send`. Only an installed cell of a renderer bundle from Synap
  *      (`FRAME_ROOM_SOURCE`: its pod-wide `installed` row under

@@ -86,8 +86,9 @@ describe("the command bar slot, through pod admin's adapter", () => {
   });
 
   it("the bundle's bar as a real pod installs it (contentKind 'widget') is still the bar", () => {
-    // The pod keeps a cell's contentKind in the five CONTENT_KINDS: the live
-    // renderers.status of 11 Dec 2026 listed the bundle's bar as "widget".
+    // A pod that installed its bundle before `command-bar` became a content
+    // kind (16 Dec 2026) lists the bundle's bar as "widget" (renderers.status
+    // of 11 Dec 2026) until its next bundle install.
     expect(
       slotOf(status({ bar: true, installed: [frame(BUNDLE_BAR, "widget")] }))
     ).toEqual({ kind: "cell", cellKey: BUNDLE_BAR });

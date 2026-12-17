@@ -136,6 +136,12 @@ export const vocabularySentencesEn = {
   "vocabulary.membersDecide.unnamed": "Item members decide",
   // `resolveHandedToLabel`: a slot handed to an agent (past).
   "vocabulary.handedTo": "Handed to {name}",
+  // `resolveChildActRoomLine`: the room line of a person's (or their
+  // orchestrator's) act on a session's running agent (plan 50e1ee8e W2);
+  // a reassign says `vocabulary.handedTo`.
+  "vocabulary.childAct.stopped": "Stopped by {name}",
+  "vocabulary.childAct.takenOver": "Taken over by {name}",
+  "vocabulary.childAct.someone": "someone",
   // `resolvePlanStepOutcomeLabel`: a step of "Approve the plan" the pod
   // answered `failed` (refused; it stays pending).
   "vocabulary.planStep.failed": "Not approved",

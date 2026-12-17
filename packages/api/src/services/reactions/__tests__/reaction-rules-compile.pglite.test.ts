@@ -300,6 +300,32 @@ describe("the owner wins", () => {
     ).toBe(true);
   });
 
+  it("a rule that carries core plumbing refuses a pause, with its reason", async () => {
+    await convergeReactionRules();
+    for (const id of [
+      "builtin:answer-reaches-its-question",
+      "builtin:blocked-run-asks-you",
+    ]) {
+      const r = await setReactionRuleOn({
+        userId: OWNER,
+        reactionId: id,
+        on: false,
+      });
+      expect(r).toEqual({
+        status: "denied",
+        reason: expect.stringContaining("always on and cannot be paused"),
+      });
+      // Nothing written: its row stays live, and the reactor reads it on.
+      expect((await rowsOf(id))[0]!.metadata.rule.draft).toBeUndefined();
+    }
+    expect(updateRuleGoverned).not.toHaveBeenCalled();
+    registerReactionStateSource(() => reactionEnabledStates());
+    const list = await listReactions();
+    expect(
+      list.find((x) => x.id === "builtin:answer-reaches-its-question")!.enabled
+    ).toBe(true);
+  });
+
   it("their edit is kept: an edited intent is not overwritten", async () => {
     await convergeReactionRules();
     const [row] = await rowsOf(declared.id);

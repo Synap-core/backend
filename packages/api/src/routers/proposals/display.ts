@@ -145,6 +145,7 @@ import type {
   ProposalReviewGraph,
   CompositeProposalData,
   CompositeCreateEntityOp,
+  CompositeCreateProjectOp,
   CompositeCreateRelationOp,
   CompositeUpdateOperation,
   ProposalPartReach,
@@ -3138,19 +3139,57 @@ const UPDATE_REVIEW_KIND = {
   NonNullable<ProposalReviewGraph["updates"]>[number]["kind"]
 >;
 
+/** One project's review item: the same shape in a plan and outside one. */
+function projectReviewItem(
+  op: CompositeCreateProjectOp
+): NonNullable<ProposalReviewGraph["projects"]>[number] {
+  return {
+    ref: op.ref,
+    name: op.name,
+    ...(op.description ? { description: op.description } : {}),
+    ...(op.subjectRef ? { subjectRef: op.subjectRef } : {}),
+    ...(op.subjectEntityId ? { subjectEntityId: op.subjectEntityId } : {}),
+    ...(op.evidence ? { evidence: op.evidence } : {}),
+  };
+}
+
+/**
+ * A batch with no plan op can still carry projects: a vault import files the
+ * projects its folders become as `create_project` with `resilient: true`
+ * (decision 99b638b1), which apply one by one and so are not plan ops
+ * (`isPlanOperation`). They still need their review item, or the refusal
+ * guard throws for the whole proposal (finding 69037f6d: every vault import
+ * that proposed a project was unreadable). No `isPlan`: the batch is not
+ * all-or-none, and the reviewer keeps unticking a project on its own.
+ */
+function resilientProjectReviewItems(
+  data: CompositeProposalData,
+  renderedOpIndexes: Set<number>
+): Partial<ProposalReviewGraph> {
+  const projects: NonNullable<ProposalReviewGraph["projects"]> = [];
+  data.operations.forEach((op, index) => {
+    if (op.op !== "create_project" || op.resilient !== true) return;
+    renderedOpIndexes.add(index);
+    projects.push(projectReviewItem(op));
+  });
+  return projects.length > 0 ? { projects } : {};
+}
+
 /**
  * The CONNECTED-PLAN half of the review graph: typed project / session /
  * document nodes and ONE session-edge list, derived by `planSessionEdges` —
  * the same function the preflight validates and the materializer applies, so
  * a reviewer sees exactly the edges approval would write. Marks every plan op
- * it renders (the refusal guard's evidence). Returns `{}` for a composite with
- * no plan op, which keeps an entity/relation graph byte-identical.
+ * it renders (the refusal guard's evidence). A composite with no plan op gets
+ * only its resilient projects (`resilientProjectReviewItems`), so an
+ * entity/relation graph stays byte-identical.
  */
 function buildPlanReviewGraph(
   data: CompositeProposalData,
   renderedOpIndexes: Set<number>
 ): Partial<ProposalReviewGraph> {
-  if (!isPlanBatch(data.operations)) return {};
+  if (!isPlanBatch(data.operations))
+    return resilientProjectReviewItems(data, renderedOpIndexes);
   const projects: NonNullable<ProposalReviewGraph["projects"]> = [];
   const sessions: NonNullable<ProposalReviewGraph["sessions"]> = [];
   const documents: NonNullable<ProposalReviewGraph["documents"]> = [];
@@ -3163,16 +3202,7 @@ function buildPlanReviewGraph(
     switch (op.op) {
       case "create_project":
         renderedOpIndexes.add(index);
-        projects.push({
-          ref: op.ref,
-          name: op.name,
-          ...(op.description ? { description: op.description } : {}),
-          ...(op.subjectRef ? { subjectRef: op.subjectRef } : {}),
-          ...(op.subjectEntityId
-            ? { subjectEntityId: op.subjectEntityId }
-            : {}),
-          ...(op.evidence ? { evidence: op.evidence } : {}),
-        });
+        projects.push(projectReviewItem(op));
         return;
       case "create_session": {
         renderedOpIndexes.add(index);

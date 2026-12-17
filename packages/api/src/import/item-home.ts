@@ -98,3 +98,58 @@ export function resolveItemHome(
 
   return home;
 }
+
+/**
+ * A pod project as the structuring model may be offered it, with the spaces
+ * it spans: its home space and the spaces it uses (`uses` edges). Absent
+ * `spaceIds` = not known (the pick is then checked against the list only).
+ */
+export interface ImportProjectCandidate {
+  id: string;
+  name: string;
+  description?: string;
+  spaceIds?: string[];
+}
+
+/** Projects sent to the structuring model (the prompt stays small). */
+export const PROJECTS_FOR_MODEL_MAX = 20;
+
+/**
+ * The projects an import may file into, as offered to the model (finding
+ * d6f57783: offered the pod's 20 newest projects whatever their space, the
+ * model filed a vault essay into "Soirées Bordeaux", a nightlife map of
+ * another space). A run that names its space offers only the projects of
+ * that space (home or used); a run that names none offers every visible
+ * project, and each pick is then checked against its note's space
+ * (`fitProjectPick`). Newest first as given, at most PROJECTS_FOR_MODEL_MAX.
+ * Pure.
+ */
+export function projectsForImport(
+  projects: ReadonlyArray<ImportProjectCandidate>,
+  runWorkspaceId: string | null | undefined
+): ImportProjectCandidate[] {
+  const fits = runWorkspaceId
+    ? projects.filter((p) => p.spaceIds?.includes(runWorkspaceId))
+    : projects;
+  return fits.slice(0, PROJECTS_FOR_MODEL_MAX);
+}
+
+/**
+ * The model's project pick for one note, kept only when it is a project the
+ * import offered AND it spans the note's space: a project of another space is
+ * dropped, never applied. A project that spans no space (pod-wide), or whose
+ * spaces are not known, fits any note; a note whose space is not settled yet
+ * (no run space, no pick) keeps an offered pick. Pure.
+ */
+export function fitProjectPick(
+  pick: string | null | undefined,
+  itemSpaceId: string | null | undefined,
+  offered: ReadonlyArray<ImportProjectCandidate> | undefined
+): string | null {
+  if (!pick) return null;
+  const project = offered?.find((p) => p.id === pick);
+  if (!project) return null;
+  const spaces = project.spaceIds;
+  if (!spaces || spaces.length === 0 || !itemSpaceId) return pick;
+  return spaces.includes(itemSpaceId) ? pick : null;
+}

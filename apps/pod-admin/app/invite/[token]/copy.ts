@@ -13,8 +13,8 @@ export const en = {
   "done.open": "Open in the Synap mobile app",
   "done.home": "Manage your account on the web",
   "done.signIn": "Sign in on the web",
-  "done.apps": "Your company’s apps",
-  "done.appsFailed": "Couldn’t load your company’s apps.",
+  "done.apps": "Apps your company uses",
+  "done.appsFailed": "Couldn’t load the apps your company uses.",
   "done.appsRetry": "Try again",
   "done.phoneGet": "Get the Synap mobile app",
   "done.phoneHint": "On your phone too: decide requests wherever you are.",
@@ -33,9 +33,9 @@ export const fr: Catalog<typeof en> = {
   "done.open": "Ouvrir dans l’application mobile Synap",
   "done.home": "Gérer votre compte sur le web",
   "done.signIn": "Se connecter sur le web",
-  "done.apps": "Les applications de votre entreprise",
+  "done.apps": "Les apps qu’utilise votre entreprise",
   "done.appsFailed":
-    "Impossible de charger les applications de votre entreprise.",
+    "Impossible de charger les apps qu’utilise votre entreprise.",
   "done.appsRetry": "Réessayer",
   "done.phoneGet": "Installer l’application mobile Synap",
   "done.phoneHint":

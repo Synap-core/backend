@@ -110,6 +110,10 @@ import {
   handleFrameReadLogRetention,
 } from "./frame-read-log-retention.js";
 import {
+  WRITE_RECEIPTS_RETENTION_QUEUE,
+  handleWriteReceiptsRetention,
+} from "./write-receipts-retention.js";
+import {
   PUSH_DEVICE_SWEEP_QUEUE,
   PUSH_RECEIPTS_QUEUE,
   handlePushDeviceSweep,
@@ -433,6 +437,8 @@ const ALL_QUEUES = [
   API_USAGE_RETENTION_QUEUE,
   // Frame read log: 30-day retention of frame_read_log (0456).
   FRAME_READ_LOG_RETENTION_QUEUE,
+  // Write receipts: 24-hour retention of write_receipts (0531).
+  WRITE_RECEIPTS_RETENTION_QUEUE,
   // Phone push hygiene: Expo receipts per send + the daily unused-phone sweep.
   PUSH_RECEIPTS_QUEUE,
   // An owed ask back from the person's Later (one job per Later, handler slot, IoC).
@@ -1012,6 +1018,12 @@ export async function registerAllWorkers(): Promise<void> {
     await handleFrameReadLogRetention();
   });
   logger.info("Registered worker: frame-read-log-retention");
+
+  // Write receipts retention (cron: hourly at :43)
+  await boss.work(WRITE_RECEIPTS_RETENTION_QUEUE, async () => {
+    await handleWriteReceiptsRetention();
+  });
+  logger.info("Registered worker: write-receipts-retention");
 
   // Phone push hygiene (receipts: ~15 min after each send; sweep: daily)
   await boss.work(PUSH_RECEIPTS_QUEUE, async ([job]: any[]) =>

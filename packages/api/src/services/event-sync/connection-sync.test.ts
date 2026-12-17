@@ -805,6 +805,8 @@ describe("first run of a connection → ONE grouped import proposal", () => {
         action: "progress",
         subjectId: "conn-1",
         origin: "sync",
+        // Each kind folds apart (F7).
+        signalPart: "event",
         delivery: "signal",
         data: expect.objectContaining({
           kind: "event",

@@ -1,7 +1,7 @@
 /**
  * "Choose an agent" answered ⇒ the failed run is re-dispatched through the SAME
- * executor path on the SAME run row — once. The reactor matches only that
- * slot's answer.
+ * executor path on the SAME run row — once. Its question kind (the answer
+ * router's, R5c) recognizes only that slot's answer, never a refusal.
  */
 import { pgliteWaitsDdl } from "../../../__tests__/pglite-ddl.js";
 import {
@@ -99,7 +99,7 @@ import {
   proposals,
 } from "@synap/database";
 import {
-  agentChoiceRedispatchReactor,
+  chooseAgentQuestion,
   redispatchAfterAgentChoice,
   redispatchAfterAgentBound,
 } from "../redispatch-on-choice.js";
@@ -305,36 +305,22 @@ describe("re-dispatch after 'Choose an agent'", () => {
     await q(`update focus_sessions set expected_outputs = '[]'::jsonb`);
   });
 
-  it("the reactor matches ONLY the 'Choose an agent' param slot's answer", () => {
-    const base = {
-      subjectType: "focus_session",
-      action: "slot_answered",
-      subjectId: "s",
-    };
-    expect(
-      agentChoiceRedispatchReactor.match!({
-        ...base,
-        data: {
-          kind: "playbook_param",
-          expectedLabel: CHOOSE_AGENT_SLOT_LABEL,
-        },
-      } as never)
-    ).toBe(true);
-    expect(
-      agentChoiceRedispatchReactor.match!({
-        ...base,
-        data: { kind: "playbook_param", expectedLabel: "Answer: Repo" },
-      } as never)
-    ).toBe(false);
-    expect(
-      agentChoiceRedispatchReactor.match!({
-        ...base,
-        action: "updated",
-        data: {
-          kind: "playbook_param",
-          expectedLabel: CHOOSE_AGENT_SLOT_LABEL,
-        },
-      } as never)
-    ).toBe(false);
+  it("the 'Choose an agent' question kind recognizes ONLY that param slot's answer, never a refusal", () => {
+    const answered = (over: Record<string, unknown> = {}) =>
+      ({
+        sessionId: "s",
+        expectedLabel: CHOOSE_AGENT_SLOT_LABEL,
+        kind: "playbook_param",
+        value: null,
+        answeredBy: "u",
+        ...over,
+      }) as never;
+    const recognizes = chooseAgentQuestion.recognizes!;
+    expect(recognizes(answered())).toBe(true);
+    expect(recognizes(answered({ value: { type: "chip" } }))).toBe(true);
+    expect(recognizes(answered({ expectedLabel: "Answer: Repo" }))).toBe(false);
+    expect(recognizes(answered({ kind: "decision" }))).toBe(false);
+    // A refusal names no agent: re-dispatching would fail and ask again.
+    expect(recognizes(answered({ value: { type: "declined" } }))).toBe(false);
   });
 });

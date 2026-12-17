@@ -299,9 +299,19 @@ export const CELL_BRIDGE_READ_OPS = {
   // `chat.listRoomMembers` (who is in the room: the authors' names and kinds).
   // All on the viewer's floor (the channel visibility rule), one object by
   // its id: no lens.
-  "chat.channel": ["channelId", "includeContext"],
+  // Frame contract 37 (`chat-room.ts`, the channel wave): `chat.channel`
+  // answers the room's `place` when `includePlace` is true (its space and
+  // project, named on the viewer's floor); `chat.mentionables` is
+  // `chat.listMentionables` (the composer's `@` and `#`: `query` ranks,
+  // `kinds` narrows to some of `CHAT_MENTIONABLE_KINDS`, `limit` at most
+  // `CHAT_MENTIONABLES_MAX_LIMIT` a list); `chat.search` is
+  // `chat.searchMessages` in that one channel (`query` required, `limit` at
+  // most `CHAT_SEARCH_FRAME_MAX_LIMIT`).
+  "chat.channel": ["channelId", "includeContext", "includePlace"],
   "chat.messages": ["channelId", "cursor", "limit"],
   "chat.members": ["channelId"],
+  "chat.mentionables": ["channelId", "query", "kinds", "limit"],
+  "chat.search": ["channelId", "query", "limit"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 /** The most messages one `chat.messages` page carries. */
@@ -334,12 +344,18 @@ export function isCellBridgeReadOp(op: unknown): op is CellBridgeReadOp {
  * 35) is fenced the same way (default of the proposal-card lane, open to
  * override): what an AI asks to change is review material, read only by
  * Synap's own card, whose Approve and Reject (`act`) are Synap-only too.
+ * The room's `chat.mentionables` and `chat.search` (frame contract 37, the
+ * channel wave) too: who and what the viewer may name, and what was said,
+ * are the person's.
  */
 export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
   new Set<CellBridgeReadOp>([
     "chat.channel",
     "chat.messages",
     "chat.members",
+    // Frame contract 37: the room's `@` / `#` and its search.
+    "chat.mentionables",
+    "chat.search",
     "proposals.get",
   ]);
 
@@ -542,6 +558,11 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "chat.channel": "unaffected",
   "chat.messages": "unaffected",
   "chat.members": "unaffected",
+  // The room's `@` / `#` and its search (frame contract 37): scoped by the
+  // ONE channel they name (its space, pod-wide when it has none), never by
+  // the frame's lens.
+  "chat.mentionables": "unaffected",
+  "chat.search": "unaffected",
 };
 
 /**
@@ -2328,6 +2349,9 @@ export const CELL_BRIDGE_LIST_PARAMS: ReadonlySet<string> = new Set([
   "subjectIds",
   "types",
   "subjectTypes",
+  // `chat.mentionables` (frame contract 37): a narrowing list, the kinds
+  // the composer's menu names (`CHAT_MENTIONABLE_KINDS`), one answer.
+  "kinds",
 ]);
 
 /** The most keys one batch read answers; the rest are refused, never cut. */

@@ -16,6 +16,7 @@ import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
 import { resolveChannelLinkedObject } from "./linked-object.js";
+import { resolveChannelPlace } from "./place.js";
 import { rosterReadFor } from "../../access/session-visibility.js";
 
 import { TRPCError } from "@trpc/server";
@@ -1102,6 +1103,12 @@ export const crudProcedures = {
         channelId: z.string().uuid(),
         includeContext: z.boolean().default(true),
         includeBranches: z.boolean().default(false),
+        /**
+         * Also answer where the channel lives (`place`: its space and
+         * project, named on the viewer's floor; frame contract 37), for the
+         * room's header trail. Off by default: lean unless asked.
+         */
+        includePlace: z.boolean().default(false),
       })
     )
     .query(async ({ input, ctx }) => {
@@ -1154,18 +1161,25 @@ export const crudProcedures = {
       }
 
       // What this conversation belongs to (its session, entity, parent…),
-      // read through each object's own visibility door.
-      const linkedObject = await resolveChannelLinkedObject(channel, {
-        userId: ctx.userId,
-        access: AccessContext.from(ctx),
-        roster: rosterReadFor(ctx),
-      });
+      // read through each object's own visibility door; and, when asked,
+      // where it lives (its space and project), beside it.
+      const [linkedObject, place] = await Promise.all([
+        resolveChannelLinkedObject(channel, {
+          userId: ctx.userId,
+          access: AccessContext.from(ctx),
+          roster: rosterReadFor(ctx),
+        }),
+        input.includePlace
+          ? resolveChannelPlace(channel, ctx)
+          : Promise.resolve(undefined),
+      ]);
 
       return {
         channel,
         linkedObject,
         contextItems: input.includeContext ? contextItems : undefined,
         branchTree: input.includeBranches ? branchTree : undefined,
+        place,
       };
     }),
 

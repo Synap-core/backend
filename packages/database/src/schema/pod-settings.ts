@@ -242,10 +242,50 @@ export interface OfficialCatalogSignature {
  * signed-in pod admin (`apps.adminSetPolicy`), never by an agent or a key.
  */
 export interface PodAppsPolicySetting {
-  allowUnverified: boolean;
+  /**
+   * The switch before `mode` (kept, and still read: absent = `all`, false =
+   * `synap_only`). A pod that stored `mode` reads `mode`.
+   */
+  allowUnverified?: boolean;
+  /**
+   * Which apps members may connect (founder, 15 Dec 2026, decision
+   * 15a58e96): any app (`all`), Synap apps only (`synap_only`), or only the
+   * apps a pod admin approved for the whole pod (`approved_only`, which also
+   * covers self-registering MCP clients such as claude.ai, by redirect host).
+   * Absent: derived (`services/pod-app-policy.ts` `readPodAppPolicy`).
+   */
+  mode?: PodAppsMode;
+  /** Apps a pod admin approved for the whole pod. */
+  approved?: PodAppApproval[];
   /** User id of the pod admin who last changed it. */
   changedBy: string;
   changedAt: string;
+}
+
+export type PodAppsMode = "all" | "synap_only" | "approved_only";
+
+/**
+ * One app approved for the whole pod: every member connects it with no
+ * consent screen, within `template` ∩ what that member may give ∩ their own
+ * spaces. Names the app by its OAuth `client_id`, or (a self-registering
+ * client, whose id is minted per registration) by the host its redirect URI
+ * points at.
+ */
+export interface PodAppApproval {
+  clientId: string | null;
+  redirectHost: string | null;
+  /** The name it gives itself, as text, when approved. */
+  name: string | null;
+  /** What it may do: grant permissions, held in each member's own spaces. */
+  template: { permissions: string[] };
+  /**
+   * sha256 of its description document when approved: a different document
+   * makes the approval lapse (the screen shows again) until an admin looks
+   * again. null for an app with no document (approved by redirect host).
+   */
+  documentSha256: string | null;
+  approvedBy: string;
+  approvedAt: string;
 }
 
 /**
@@ -396,6 +436,12 @@ export interface PodSettingsBlob {
   presenceSensitivity?: PresenceSensitivitySetting;
   machineDefaults?: PodMachineDefaults;
   podApps?: PodAppsPolicySetting;
+  /**
+   * A managed pod gave every member's Synap AI its default reach once
+   * (`backfillManagedPodSynapAiReach`, services/synap-ai-ceiling.ts): when,
+   * and how many were given it or kept their own. Absent = not run.
+   */
+  synapAiDefaultReach?: { backfilledAt: string; granted: number; kept: number };
   intelligenceDefaults?: PodIntelligenceDefaults;
   proactiveDefaults?: PodProactiveDefaults;
   catalogSyncStamps?: Record<string, CatalogSyncStamp>;

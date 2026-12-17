@@ -24,6 +24,7 @@ import {
   vaultGrants,
   workUnitActorOf,
   writeSessionPatch,
+  type RosterReplaced,
 } from "@synap/database";
 import type { FocusSession } from "@synap/database/schema";
 import { withParentSessionId } from "../services/focus-sessions/parent-lineage.js";
@@ -232,6 +233,11 @@ import {
   lifecycleConflictOf,
 } from "../services/lifecycle/conflict.js";
 import { sessionMoveRefusal } from "../services/focus-sessions/update-session.js";
+import {
+  REMOVE_AS,
+  removalCause,
+  tellRoomOfRosterReplace,
+} from "../services/focus-sessions/child-run-acts.js";
 
 // ── Shared input fragment ──────────────────────────────────────────────────
 
@@ -2371,9 +2377,12 @@ export const focusSessionsRouter = router({
    * nothing is written.
    *
    * `removeAgentId` HANDS OVER: the agent it replaces (the one nobody runs)
-   * comes off the roster in the same act, through the ONE detach door
-   * (`detachSessionAgent`, as MCP `removeAgentId` and Hub PATCH do; a person
-   * applies directly there too), after the append.
+   * comes off the roster in the same act and the same transaction as the
+   * append (`reassignSessionAgent`, the door MCP and Hub PATCH use for a
+   * person's reassign).
+   *
+   * A person's act, signed in (`assertSignedInPerson`): a key, an agent's
+   * included, is refused here; an agent's hand-off asks its own door.
    *
    * `role` names the role the agent wears for this work (a personality slug
    * the person can wear, `resolveHandRole`); one nobody can wear is refused
@@ -2389,6 +2398,12 @@ export const focusSessionsRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      // A person's act, signed in, as its Undo (`detachAgent`): an agent
+      // hands work on through synap_update_session addAgentId, which asks.
+      assertSignedInPerson(
+        ctx,
+        "Handing a session to an agent here is a person's act, signed in. An agent asks through synap_update_session addAgentId."
+      );
       const userId = requireUserId(ctx.userId);
       const [owned] = await db
         .select({ id: focusSessions.id })
@@ -2423,40 +2438,51 @@ export const focusSessionsRouter = router({
       const { assertHandRole } =
         await import("../services/focus-sessions/hand-role.js");
       const role = await assertHandRole(userId, input.role);
-      const { attachSessionAgent, detachSessionAgent } =
+      const { attachSessionAgent, reassignSessionAgent } =
         await import("../services/focus-sessions/attach-session-agent.js");
-      const result = await attachSessionAgent({
-        sessionId: input.id,
-        agentId: input.agentId,
-        userId,
-        role: role?.slug ?? null,
-      });
-      if (result.status === "not_found") {
-        throw new TRPCError({
+      const notFound = () =>
+        new TRPCError({
           code: "NOT_FOUND",
           message: `Focus session ${input.id} not found`,
         });
-      }
       const removing = input.removeAgentId?.trim();
       if (!removing || removing === input.agentId.trim()) {
+        const result = await attachSessionAgent({
+          sessionId: input.id,
+          agentId: input.agentId,
+          userId,
+          role: role?.slug ?? null,
+        });
+        if (result.status === "not_found") throw notFound();
         return {
           agentIds: result.agentIds,
           added: result.added,
           removed: false,
         };
       }
-      const detached = await detachSessionAgent({
+      // A REASSIGN (plan 50e1ee8e W2): the new agent on and the old one off
+      // in ONE transaction (`reassignSessionAgent`), the old run fenced as
+      // such, the person named, and the room hears "Handed to <agent>".
+      const { attached, detached } = await reassignSessionAgent({
         sessionId: input.id,
-        agentId: removing,
+        agentId: input.agentId,
+        removeAgentId: removing,
         userId,
+        role: role?.slug ?? null,
+        actor: { userId },
       });
+      if (attached.status === "not_found") throw notFound();
       return detached.status === "detached"
         ? {
             agentIds: detached.agentIds,
-            added: result.added,
+            added: attached.added,
             removed: detached.removed,
           }
-        : { agentIds: result.agentIds, added: result.added, removed: false };
+        : {
+            agentIds: attached.agentIds,
+            added: attached.added,
+            removed: false,
+          };
     }),
 
   /**
@@ -2468,7 +2494,19 @@ export const focusSessionsRouter = router({
    * own door (`focus_session/remove_agent`, `gateAgentRemoval`).
    */
   detachAgent: protectedProcedure
-    .input(z.object({ id: z.string().uuid(), agentId: z.string().min(1) }))
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        agentId: z.string().min(1),
+        /**
+         * What the removal IS (plan 50e1ee8e W2, child acts): `stop` (the
+         * agent's run ends now) or `take_over` (the person takes the session
+         * over). Its run is fenced with that cause, the person named, and the
+         * room says it. Absent: a plain removal.
+         */
+        removeAs: z.enum(REMOVE_AS).optional(),
+      })
+    )
     .mutation(async ({ ctx, input }) => {
       assertSignedInPerson(
         ctx,
@@ -2481,6 +2519,10 @@ export const focusSessionsRouter = router({
         sessionId: input.id,
         agentId: input.agentId,
         userId,
+        fence: {
+          cause: removalCause({ removeAs: input.removeAs }),
+          actor: { userId },
+        },
       });
       if (detached.status === "not_found")
         throw new TRPCError({
@@ -2890,6 +2932,9 @@ export const focusSessionsRouter = router({
         }
       }
 
+      // A wholesale roster replace that took an agent off: said in the room
+      // after the write, as every door that takes an agent off says it.
+      const rosterChange: { replaced?: RosterReplaced } = {};
       const [updated] = await writeSessionPatch(db, {
         sessionId: input.id,
         set,
@@ -2897,6 +2942,9 @@ export const focusSessionsRouter = router({
         hold: patch.hold,
         occurredAt: patch.occurredAt ? new Date(patch.occurredAt) : null,
         expectedStatus: expectedStatus ?? null,
+        onRosterReplaced: (change) => {
+          rosterChange.replaced = change;
+        },
       }).catch((err: unknown) => {
         // Moved between the read above and the write: the same CONFLICT.
         const stale = lifecycleConflictOf(err);
@@ -2908,6 +2956,9 @@ export const focusSessionsRouter = router({
         }
         throw err;
       });
+      if (rosterChange.replaced) {
+        await tellRoomOfRosterReplace(input.id, rosterChange.replaced);
+      }
 
       // GRADES DECLARED UP FRONT (W5): a written criteria change keeps the
       // grade slots in step, as every criteria door does. Never throws.

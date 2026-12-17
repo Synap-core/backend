@@ -6,7 +6,12 @@
  * this rule, `...payload`).
  */
 import { describe, expect, it } from "vitest";
-import { accessInput, allowPayload, showsErrorScreen } from "./allow-payload";
+import {
+  accessInput,
+  allowPayload,
+  podApprovedAllow,
+  showsErrorScreen,
+} from "./allow-payload";
 import {
   firstDraft,
   offerOf,
@@ -221,5 +226,28 @@ describe("what Allow sends", () => {
     expect(showsErrorScreen({ kind: "error" }, { ask: null })).toBe(false);
     expect(showsErrorScreen({ kind: "error" }, null)).toBe(true);
     expect(showsErrorScreen({ kind: "idle" }, null)).toBe(false);
+  });
+});
+
+describe("podApprovedAllow — an app approved for the whole pod", () => {
+  const params = {
+    clientId: "https://team.example/c.json",
+    redirectUri: "https://team.example/cb",
+  };
+
+  it("allows at once with only podApproved: no pairs, no access", () => {
+    expect(podApprovedAllow(params, { decision: "silent" }, false)).toEqual({
+      ...params,
+      approve: true,
+      podApproved: true,
+    });
+  });
+
+  it("shows the screen when the server does not decide silent, or the page is held", () => {
+    expect(podApprovedAllow(params, { decision: "consent" }, false)).toBeNull();
+    expect(podApprovedAllow(params, null, false)).toBeNull();
+    expect(podApprovedAllow(params, undefined, false)).toBeNull();
+    // A fresh sign-in or a pod credential comes first.
+    expect(podApprovedAllow(params, { decision: "silent" }, true)).toBeNull();
   });
 });

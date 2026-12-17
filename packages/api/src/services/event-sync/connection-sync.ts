@@ -362,7 +362,7 @@ async function reportSyncFailure(
 
 /**
  * The progress SIGNAL (a projection signal, plan decision E2): owed through
- * the event outbox, merged per connection per minute (the minute's first
+ * the event outbox, merged per connection and kind per minute (the minute's first
  * inline, the rest folded into ONE trailing row with the latest counts), no
  * `events` row. The signal is this transaction's only write. Never throws: a
  * sync never fails for its progress hint.
@@ -386,6 +386,9 @@ async function emitProgress(run: KindRun): Promise<void> {
           ...(run.failure ? { failure: run.failure } : {}),
         },
         origin: "sync",
+        // One connection syncs several kinds: each kind's minute folds apart,
+        // so one kind's latest counts never overwrite another's.
+        signalPart: run.ctx.kind,
         delivery: "signal",
       })
     );

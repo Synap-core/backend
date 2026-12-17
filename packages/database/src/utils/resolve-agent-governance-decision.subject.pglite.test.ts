@@ -65,6 +65,7 @@ beforeAll(async () => {
     CREATE TYPE governance_verdict AS ENUM ('auto','propose','deny');
     -- As before 0420: the two subject columns come from the migration below.
     CREATE TABLE governance_rules (
+      posture text, -- 0536
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       principal_kind governance_principal NOT NULL,
       agent_user_id text,

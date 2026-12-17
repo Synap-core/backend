@@ -179,11 +179,11 @@ describe("pairLink — the phone's pairing link", () => {
 
 describe("joinedDoors — where a person who just joined goes next", () => {
   const POD = "https://pod.acme.example";
+  // As `apps.podApproved` lists it: approved for everyone, read by members.
   const CRM = {
-    client_id: "https://crm.acme.example/oauth/client.json",
     name: "Acme CRM",
     domain: "crm.acme.example",
-    live: 3,
+    href: "https://crm.acme.example",
   };
 
   it("on a computer: the company's apps, the phone's install page, and the console last; no app link", () => {
@@ -244,19 +244,35 @@ describe("joinedDoors — where a person who just joined goes next", () => {
     ).toEqual({ kind: "console", href: "/login?return=/", signIn: true });
   });
 
-  it("an app with no live connection, or not on plain https, is not a door; one door per origin", () => {
+  it("an app with no https page is not a door; one door per page", () => {
     const doors = joinedDoors({
       podUrl: POD,
       signedIn: true,
       onPhone: false,
       apps: [
         CRM,
-        { ...CRM, client_id: "https://crm.acme.example/other.json" },
-        { ...CRM, client_id: "https://old.acme.example/c.json", live: 0 },
-        { ...CRM, client_id: "http://plain.acme.example/c.json" },
-        { ...CRM, client_id: "not a url" },
+        { ...CRM, name: "Acme CRM again" },
+        { ...CRM, href: null },
+        { ...CRM, href: "http://plain.acme.example" },
+        { ...CRM, href: "not a url" },
       ],
     });
-    expect(doors.filter((d) => d.kind === "app")).toHaveLength(1);
+    expect(doors.filter((d) => d.kind === "app")).toEqual([
+      { kind: "app", href: "https://crm.acme.example/", name: "Acme CRM" },
+    ]);
+  });
+
+  it("an app approved by its host alone is named by that host", () => {
+    const doors = joinedDoors({
+      podUrl: POD,
+      signedIn: true,
+      onPhone: false,
+      apps: [{ name: "", domain: null, href: "https://claude.ai" }],
+    });
+    expect(doors[0]).toEqual({
+      kind: "app",
+      href: "https://claude.ai/",
+      name: "claude.ai",
+    });
   });
 });

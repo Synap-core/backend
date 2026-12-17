@@ -291,13 +291,21 @@ describe("signals.list — history lens (Happened)", () => {
     );
   });
 
-  for (const scope of [{ projectId: P }, { trackId: T }]) {
-    it(`SUPPRESSES the events half under ${Object.keys(scope)[0]} rather than returning it unnarrowed`, async () => {
-      await caller().list({ lens: "history", ...scope });
-      expect(eventsReadSpy).not.toHaveBeenCalled();
-      expect(activitySpy).toHaveBeenCalledTimes(1);
-    });
-  }
+  it("SUPPRESSES the events half under trackId rather than returning it unnarrowed", async () => {
+    await caller().list({ lens: "history", trackId: T });
+    expect(eventsReadSpy).not.toHaveBeenCalled();
+    expect(activitySpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads a project's events through its filed records and sessions (events.read projectId)", async () => {
+    await caller().list({ lens: "history", projectId: P });
+    expect(eventsReadSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: P })
+    );
+    expect(activitySpy).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: P })
+    );
+  });
 
   it("passes the cursor as the ledger's and the events' exclusive upper bound", async () => {
     const cursor = "2026-10-01T00:00:00.000Z";
@@ -635,10 +643,10 @@ describe("signals.list — history lens, partial on request (time plan slice 10)
     ).rejects.toThrow("ledger down");
   });
 
-  it("under a project only the ledger is read: its failure is the whole read", async () => {
+  it("under a track only the ledger is read: its failure is the whole read", async () => {
     activitySpy.mockRejectedValue(new Error("ledger down"));
     await expect(
-      caller().list({ lens: "history", projectId: P, partial: true })
+      caller().list({ lens: "history", trackId: T, partial: true })
     ).rejects.toThrow("ledger down");
   });
 

@@ -647,8 +647,10 @@ export async function applyProposalApproval(args: {
    * The ONE door that checked the proof itself, for a request it decides in
    * the same call (the OAuth consent's `app/connect`, W3 slice 2). Nothing
    * else may pass it: the tripwire `presence-gate-every-door` pins its callers.
+   * `oauth.podApproved`: the same door, for an app a pod admin approved for
+   * the whole pod; the admin's approval was the setup act (consent.ts).
    */
-  presenceChecked?: "oauth.consent";
+  presenceChecked?: "oauth.consent" | "oauth.podApproved";
   /**
    * The approval also sets the run mode the person ticked ("allow without
    * review" on an agent-made verb, `services/governance/verb-allow.ts`): the
@@ -679,7 +681,10 @@ export async function applyProposalApproval(args: {
   // Proof of presence (W3): a sensitive approval needs the person's fresh
   // signature over a challenge naming THIS proposal — before anything applies,
   // and before a large graph is handed to the background job.
-  if (args.presenceChecked !== "oauth.consent") {
+  if (
+    args.presenceChecked !== "oauth.consent" &&
+    args.presenceChecked !== "oauth.podApproved"
+  ) {
     await assertPresenceForApproval({
       userId: args.userId,
       proposal: args.proposal,

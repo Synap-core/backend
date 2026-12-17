@@ -3,22 +3,19 @@
 /**
  * Sources — pod-wide aggregate / health-grid view of the pod's connectors.
  *
- * The Sources page is the META picture: how many providers are
- * connected on this pod, how many of those are healthy, plus a per-space
- * grid that hands operators off to the app when something needs
- * hands-on editing. Connector configuration lives in the app's
- * Settings → Connectors — the console does not duplicate it.
+ * The Sources page is the META picture: which providers are connected
+ * through the connection broker, the pod's own sources, and every
+ * connection grouped by space, each named by the tool it connects.
  *
  * Sections:
- *   1. Health grid — one card per Nango provider type (aggregate)
- *   2. Pod-level source configs — `sourceConfigs.list` (admin-scope)
+ *   1. Provider health — one card per broker integration (`id`) the caller
+ *      has connected or is installing (`_lib/provider-health-model.ts`)
+ *   2. Pod-level sources — `sourceConfigs.list` (admin-scope; never the
+ *      control plane's relay credential, which is not a source)
  *   3. Per-space connector grid — denser table, click → side drawer; each
  *      connection says what it may reach (the scopes its provider granted)
  *   4. Where the pod may call — the pod-wide outside hosts (Security ›
  *      Network) and each skill's own declared hosts
- *
- * Section 1 should always work because we derive aggregates from any
- * connectors list query.
  */
 
 import { Button } from "@heroui/react";
@@ -26,7 +23,6 @@ import Link from "next/link";
 import {
   AlertTriangle,
   ArrowUpRight,
-  CheckCircle2,
   Cloud,
   Globe,
   Layers,
@@ -59,7 +55,12 @@ import { objectPage } from "../../_lib/object/content/markdown-model";
 import { SourceConfigDrawer } from "./_lib/source-config-drawer";
 import type { SourceConfigRow } from "./_lib/source-config-model";
 import { REACH_CATALOGS } from "./_lib/reach-copy";
+import { connectionName } from "../../../lib/governance-rules/rule-view-model";
 import { describeReach, type ScopeChip } from "./_lib/reach-model";
+import {
+  providerHealth,
+  type ProviderCardView,
+} from "./_lib/provider-health-model";
 
 // ─── Page ─────────────────────────────────────────────────────────────
 
@@ -94,39 +95,11 @@ function SourcesInner() {
 // ─── 1. Provider health grid ──────────────────────────────────────────
 
 /**
- * `connectors.providers` returns the providers list straight from the
- * Control Plane (Nango). Each row carries `connected: boolean` plus
- * (potentially) per-connection status. We aggregate to one card per
- * provider type — "✓ N healthy / M total".
- *
- * If the procedure throws (e.g. no CP configured) we surface that as a
- * single banner rather than spamming an error per card.
+ * `connectors.providers` lists the broker's integrations, each with the
+ * caller's `connected` and `pendingInstall`. One card per integration `id`
+ * the caller has connected or is installing (`providerHealth`). A broker
+ * that failed is a failure with its reason, never "no providers".
  */
-
-interface CpProviderRow {
-  providerId?: string;
-  providerKey?: string;
-  name?: string;
-  displayName?: string;
-  logo?: string;
-  iconUrl?: string;
-  connected?: boolean;
-  status?: string;
-  connectionId?: string | null;
-  // Some flows return a list of connections per provider rather than a
-  // single boolean — we fan in either shape.
-  connections?: Array<{ status?: string; lastSyncedAt?: string | Date }>;
-}
-
-interface ProviderAggregate {
-  providerId: string;
-  displayName: string;
-  logo: string | null;
-  total: number;
-  healthy: number;
-  failing: number;
-}
-
 function ProviderHealthGrid() {
   const providersQuery = trpc.connectors.providers.useQuery(undefined, {
     staleTime: 60_000,
@@ -140,52 +113,19 @@ function ProviderHealthGrid() {
   }, [providersQuery.isError, providersQuery.error]);
   const isAuthRedirecting = providersQuery.error?.data?.code === "UNAUTHORIZED";
 
-  const aggregates = useMemo<ProviderAggregate[]>(() => {
-    if (!providersQuery.data) return [];
-    const raw = (providersQuery.data.providers ?? []) as CpProviderRow[];
-    const byId = new Map<string, ProviderAggregate>();
-
-    for (const p of raw) {
-      const id = p.providerId ?? p.providerKey ?? p.name ?? "unknown";
-      const display = p.displayName ?? p.name ?? id;
-      const logo = p.logo ?? p.iconUrl ?? null;
-
-      const conns =
-        p.connections ?? (p.connected ? [{ status: p.status }] : []);
-      const total = conns.length;
-      const healthy = conns.filter(
-        (c) => !c.status || c.status === "ok" || c.status === "active"
-      ).length;
-      const failing = total - healthy;
-
-      const existing = byId.get(id);
-      if (existing) {
-        existing.total += total;
-        existing.healthy += healthy;
-        existing.failing += failing;
-      } else {
-        byId.set(id, {
-          providerId: id,
-          displayName: display,
-          logo,
-          total,
-          healthy,
-          failing,
-        });
-      }
-    }
-
-    return [...byId.values()].sort((a, b) => b.total - a.total);
-  }, [providersQuery.data]);
+  const view = useMemo(
+    () => (providersQuery.data ? providerHealth(providersQuery.data) : null),
+    [providersQuery.data]
+  );
 
   return (
     <SectionCard
       title="Provider health"
-      hint="Connections per provider, across all spaces"
+      hint="Your connections through the connection broker, one card per provider"
       actions={
-        providersQuery.data ? (
+        view?.state === "listed" ? (
           <span className="text-[11px] tabular text-foreground/65">
-            {aggregates.length} providers
+            {view.cards.length} connected of {view.offered} offered
           </span>
         ) : null
       }
@@ -197,16 +137,27 @@ function ProviderHealthGrid() {
           ))}
         </div>
       ) : providersQuery.isError ? (
-        <ErrorBanner
-          message="Couldn't load providers from the Control Plane."
-          hint="If this pod isn't linked to a Control Plane, provider listings are unavailable."
+        <ResourceRowError
+          message="Couldn't load providers."
+          onRetry={() => void providersQuery.refetch()}
         />
-      ) : aggregates.length === 0 ? (
-        <ResourceRowEmpty message="No providers wired into this pod yet." />
+      ) : view?.state === "broker_failed" ? (
+        <ResourceRowError
+          message={
+            view.message
+              ? `The connection broker did not answer: ${view.message}`
+              : "The connection broker did not answer."
+          }
+          onRetry={() => void providersQuery.refetch()}
+        />
+      ) : view?.state === "no_broker" ? (
+        <ResourceRowEmpty message="This pod has no connection broker." />
+      ) : !view || view.cards.length === 0 ? (
+        <ResourceRowEmpty message="No provider connected yet." />
       ) : (
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
-          {aggregates.map((a) => (
-            <ProviderCard key={a.providerId} agg={a} />
+          {view.cards.map((card) => (
+            <ProviderCard key={card.id} card={card} />
           ))}
         </div>
       )}
@@ -214,23 +165,11 @@ function ProviderHealthGrid() {
   );
 }
 
-function ProviderCard({ agg }: { agg: ProviderAggregate }) {
-  const allHealthy = agg.failing === 0 && agg.total > 0;
-  const someFailing = agg.failing > 0;
-  const empty = agg.total === 0;
-
-  let statusKind: StatusKind = "healthy";
-  let statusLabel = `${agg.healthy} / ${agg.total} healthy`;
-  if (empty) {
-    statusKind = "unknown";
-    statusLabel = "No connections";
-  } else if (someFailing) {
-    statusKind = agg.healthy === 0 ? "down" : "stale";
-    statusLabel = `${agg.failing} failing`;
-  }
+function ProviderCard({ card }: { card: ProviderCardView }) {
+  const pending = card.state === "pending_install";
 
   // Provider initials for the logo fallback (first two letters, uppercase).
-  const initials = agg.displayName
+  const initials = card.displayName
     .replace(/[^a-z0-9]+/gi, " ")
     .trim()
     .split(/\s+/)
@@ -250,37 +189,22 @@ function ProviderCard({ agg }: { agg: ProviderAggregate }) {
         <span
           aria-hidden
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-foreground/[0.06] text-[10px] font-semibold tracking-tight text-foreground/85"
-          style={
-            agg.logo
-              ? { backgroundImage: `url(${agg.logo})`, backgroundSize: "cover" }
-              : undefined
-          }
         >
-          {!agg.logo && (initials || "?")}
+          {initials || "?"}
         </span>
         <span className="truncate text-[13px] font-medium text-foreground">
-          {agg.displayName}
+          {card.displayName}
         </span>
       </div>
       <div className="flex items-center justify-between">
         <span className="text-[11.5px] text-foreground/65">
-          {agg.total} {agg.total === 1 ? "connection" : "connections"}
+          {pending ? "Waits for its install review" : "Connected"}
         </span>
-        <StatusPill kind={statusKind} label={statusLabel} />
+        <StatusPill
+          kind={pending ? "stale" : "healthy"}
+          label={resolveStatusLabel(pending ? "pending" : "connected")}
+        />
       </div>
-      {allHealthy && (
-        <span className="inline-flex items-center gap-1 text-[11px] text-status-healthy">
-          <CheckCircle2 className="h-3 w-3" strokeWidth={2} aria-hidden />
-          All connections healthy
-        </span>
-      )}
-      {someFailing && (
-        <span className="inline-flex items-center gap-1 text-[11px] text-status-down">
-          <AlertTriangle className="h-3 w-3" strokeWidth={2} aria-hidden />
-          {agg.failing} {agg.failing === 1 ? "connection" : "connections"}{" "}
-          failing
-        </span>
-      )}
     </div>
   );
 }
@@ -400,7 +324,10 @@ function iconForProvider(providerType: string) {
 
 interface ConnectionRow {
   connectionId: string;
-  providerId: string;
+  /** The tool the connection belongs to; null only when it was removed. */
+  capabilityName: string | null;
+  /** The broker key; null for a connection no broker holds (token, key). */
+  providerId: string | null;
   workspaceId: string | null;
   workspaceName: string | null;
   accountEmail: string | null;
@@ -489,7 +416,7 @@ function PerWorkspaceGridSection() {
                 <table className="w-full border-collapse text-left text-[12.5px]">
                   <thead>
                     <tr className="border-b border-foreground/[0.05] bg-foreground/[0.02]">
-                      <Th>Provider</Th>
+                      <Th>Tool</Th>
                       <Th>Account</Th>
                       <Th>{t("reach.column")}</Th>
                       <Th>Status</Th>
@@ -509,7 +436,9 @@ function PerWorkspaceGridSection() {
                           "last:border-b-0",
                         ].join(" ")}
                       >
-                        <Td className="text-foreground/85">{row.providerId}</Td>
+                        <Td className="text-foreground/85">
+                          {connectionName(row) ?? "Unnamed connection"}
+                        </Td>
                         <Td className="text-foreground/65">
                           {row.accountEmail ?? "—"}
                         </Td>
@@ -563,7 +492,7 @@ function ConnectorDetailDrawer({
     <DetailDrawer
       isOpen={!!row}
       onClose={onClose}
-      title={row?.providerId ?? "Connector"}
+      title={row ? (connectionName(row) ?? "Unnamed connection") : "Connector"}
       subtitle={
         row
           ? (row.workspaceName ??
@@ -587,7 +516,7 @@ function ConnectorDetailDrawer({
                   />
                 ),
               },
-              { label: "Provider", value: row.providerId },
+              { label: "Provider", value: row.providerId ?? "None" },
               { label: "Account", value: row.accountEmail ?? "—" },
               {
                 label: "Last synced",

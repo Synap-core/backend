@@ -22,9 +22,9 @@
  * with the chip above as the door to a wider range). "On this day" reads each earlier day's window together; one
  * failed day fails the section, never shows it empty.
  *
- * A project's Happened plugs in here once the founder chooses how a project
- * reads activity (ask "project-activity", session 9c36edea): only the scope
- * changes.
+ * A project's Happened is the same section with a project scope (founder
+ * answer "project-activity", session 9c36edea: its filed records and its
+ * sessions); its "Show all" is the project's History page.
  */
 
 import { useMemo } from "react";
@@ -59,13 +59,9 @@ import {
   ON_THIS_DAY_READ,
   ON_THIS_DAY_ROWS,
   type HappenedRange,
+  type HappenedScope,
 } from "./happened-model";
 import { HappenedRangeChip } from "./range-chip";
-
-/** Where a Happened reads: a space today; a project once decided. */
-export interface HappenedScope {
-  workspaceId: string;
-}
 
 const signalsOf = (data: unknown): LensPageSignal[] =>
   ((data as { signals?: LensPageSignal[] } | undefined)?.signals ??

@@ -49,6 +49,13 @@ describe("the range a Happened reads", () => {
     });
   });
 
+  it("a project reads through its own scope, never a space", () => {
+    const [w] = happenedWindows("today", "UTC", now);
+    const input = happenedReadInput({ projectId: "p1" }, w!.range, 25);
+    expect(input).toMatchObject({ lens: "history", projectId: "p1" });
+    expect(input).not.toHaveProperty("workspaceId");
+  });
+
   it("names every half a page could not read, once; none when it read whole", () => {
     expect(
       happenedUnreadable([

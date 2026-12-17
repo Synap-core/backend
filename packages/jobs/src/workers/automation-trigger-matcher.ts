@@ -58,6 +58,12 @@ import {
 export type { MessageEnvelope };
 import { createLogger } from "@synap-core/core";
 import { getBoss } from "@synap/events";
+// The catalog subpath, not the door: the opt-in rule is catalog data, so a
+// test that stubs `@synap/events` still gets the real rule.
+import {
+  WEBHOOK_OPT_IN_ONLY_TYPES,
+  patternReachesOptInTypes,
+} from "@synap/events/event-types";
 import { chainAllowsNextLink, decideDispatch } from "../utils/reactions.js";
 import { fireAutomationRun } from "../utils/automation-fire.js";
 import { sessionChainCause } from "../utils/run-session-chain.js";
@@ -453,6 +459,23 @@ function matchesMessageAlias(eventType: string, pattern: string): boolean {
  */
 export function matchPattern(eventType: string, pattern?: string): boolean {
   if (!pattern) return false;
+  if (pattern === eventType) return true;
+  // An OPT-IN-ONLY type (what a person wrote or was asked: the catalog's
+  // `webhookOptIn`, decision 712468b1) reaches a wider pattern only when that
+  // pattern names an opt-in-only family (`external_message.*`, the
+  // `message.received` alias), never through `focus_session.*` or `*`
+  // (follow-up F1).
+  if (
+    WEBHOOK_OPT_IN_ONLY_TYPES.has(eventType) &&
+    !patternReachesOptInTypes(pattern, coversByPattern)
+  ) {
+    return false;
+  }
+  return coversByPattern(eventType, pattern);
+}
+
+/** {@link matchPattern} without the opt-in rule: what a pattern covers. */
+function coversByPattern(eventType: string, pattern: string): boolean {
   if (pattern === eventType) return true;
 
   // Synthetic message alias — an ADDITIVE opt-in, checked before the literal

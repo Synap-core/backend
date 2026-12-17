@@ -41,7 +41,12 @@ import {
   readControlPlaneEntitlement,
   readControlPlaneLink,
 } from "@synap/database";
-import { secrets, tools, workspaces } from "@synap/database/schema";
+import {
+  capabilities,
+  secrets,
+  tools,
+  workspaces,
+} from "@synap/database/schema";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {
   describeMessagingService,
@@ -1437,6 +1442,8 @@ export const connectorsRouter = router({
    * same meaning it has in `connectors.connections` / `providers` (and the meaning this
    * procedure has always had). `registryConnectionId` is the registry row id, the
    * identity the sync door and connection governance rules key on.
+   * `capabilityName` names the row (the tool it connects); `providerId` is the
+   * broker key, null for a connection no broker holds (token, vault key).
    * `accountEmail` is not stored on the pod — returned `null`.
    *
    * What each connection may reach: `scopes` = the OAuth scopes its provider
@@ -1467,10 +1474,25 @@ export const connectorsRouter = router({
     // sync-status: pod-admin view — every member's rows, behind podAdminProcedure.
     const statuses = await getConnectionSyncStatus({});
 
+    const capabilityIds = [
+      ...new Set(
+        registry.map((r) => r.capabilityId).filter((c): c is string => !!c)
+      ),
+    ];
+    // A row is named by the tool it connects (its capability), never by a
+    // broker key: a token or vault-key connection has no broker provider.
+    const capabilityNames = new Map(
+      capabilityIds.length === 0
+        ? []
+        : (
+            await db
+              .select({ id: capabilities.id, name: capabilities.name })
+              .from(capabilities)
+              .where(inArray(capabilities.id, capabilityIds))
+          ).map((c) => [c.id, c.name] as const)
+    );
     const providerByCapability = new Map<string, string | null>();
-    for (const capabilityId of new Set(
-      registry.map((r) => r.capabilityId).filter((c): c is string => !!c)
-    )) {
+    for (const capabilityId of capabilityIds) {
       const keys = await resolveCapabilityNangoProviderKeys(capabilityId);
       providerByCapability.set(capabilityId, keys[0] ?? null);
     }
@@ -1505,6 +1527,11 @@ export const connectorsRouter = router({
       return {
         connectionId: r.accountHint!,
         registryConnectionId: r.id,
+        capabilityId: r.capabilityId,
+        /** The tool's name; null only when its capability row is gone. */
+        capabilityName: r.capabilityId
+          ? (capabilityNames.get(r.capabilityId) ?? null)
+          : null,
         providerId:
           runs[0]?.provider ??
           (r.capabilityId ? providerByCapability.get(r.capabilityId) : null) ??

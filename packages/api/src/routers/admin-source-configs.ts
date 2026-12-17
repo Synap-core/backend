@@ -14,6 +14,8 @@
  *
  * Routes:
  *   POST /api/admin/source-configs  — create a source_config with inline secrets
+ *     (a new relay credential row retires the ones it supersedes:
+ *     `retireSupersededRelayCredentials`)
  *
  * Auth:
  *   Authorization: Bearer <short-lived issuer assertion>
@@ -28,9 +30,12 @@ import { createLogger } from "@synap-core/core";
 import {
   and,
   consumeFederatedAssertionReceipt,
+  cpRelayCredentialRows,
   db,
+  isCpRelayCredentialRow,
   eq,
   inArray,
+  ne,
   TrustedIssuerService,
   TRUSTED_ISSUER_CAPABILITIES,
 } from "@synap/database";
@@ -38,6 +43,7 @@ import {
   federatedIdentityLinks,
   secrets,
   sourceConfigs,
+  sourceSubscriptions,
   workspaceMembers,
   workspaces,
 } from "@synap/database";
@@ -257,6 +263,93 @@ export async function retagInlineSourceConfigSecrets(
     .where(inArray(secrets.id, secretIds));
 }
 
+/**
+ * The control plane rotates the relay key by seeding a NEW credential row
+ * through this create-only door (every 20 days). The new row supersedes the
+ * earlier ones: their subscriptions move to it and they are disabled, so the
+ * pod keeps ONE live relay credential instead of one row per rotation (finding
+ * 7151b9ac). Disabled, not deleted: entities name their source config as
+ * provenance, and a disabled row is never read as the credential
+ * (`readCpRelayCredential` reads enabled rows only). Returns the retired ids.
+ */
+export async function retireSupersededRelayCredentials(
+  tx: Pick<typeof db, "select" | "update">,
+  currentId: string
+): Promise<string[]> {
+  const superseded = await tx
+    .select({ id: sourceConfigs.id })
+    .from(sourceConfigs)
+    .where(
+      and(
+        cpRelayCredentialRows(),
+        eq(sourceConfigs.enabled, true),
+        ne(sourceConfigs.id, currentId)
+      )
+    );
+  const ids = superseded.map((r) => r.id);
+  if (ids.length === 0) return ids;
+  await tx
+    .update(sourceSubscriptions)
+    .set({ sourceConfigId: currentId })
+    .where(inArray(sourceSubscriptions.sourceConfigId, ids));
+  await tx
+    .update(sourceConfigs)
+    .set({ enabled: false })
+    .where(inArray(sourceConfigs.id, ids));
+  return ids;
+}
+
+/**
+ * Write a source config and its inline secrets: the door's one write, inside
+ * the caller's transaction. A relay credential row retires the ones it
+ * supersedes in the same transaction.
+ */
+export async function insertSourceConfigWithSecrets(
+  tx: Pick<typeof db, "insert" | "select" | "update">,
+  input: {
+    userId: string;
+    workspaceId?: string;
+    providerType: string;
+    name: string;
+    description?: string;
+    config: Record<string, unknown>;
+    secrets?: ReadonlyArray<{ field: string; value: string }>;
+  }
+): Promise<{
+  row: typeof sourceConfigs.$inferSelect;
+  secretCount: number;
+  retiredIds: string[];
+}> {
+  const { configOut, createdSecretIds } = await writeInlineSourceConfigSecrets(
+    tx,
+    {
+      userId: input.userId,
+      sourceName: input.name,
+      config: input.config,
+      secrets: input.secrets ?? [],
+    }
+  );
+
+  const [row] = await tx
+    .insert(sourceConfigs)
+    .values({
+      userId: input.userId,
+      workspaceId: input.workspaceId ?? null,
+      providerType: input.providerType,
+      name: input.name,
+      description: input.description,
+      config: configOut,
+      enabled: true,
+    })
+    .returning();
+
+  await retagInlineSourceConfigSecrets(tx, row.id, createdSecretIds);
+  const retiredIds = isCpRelayCredentialRow(input)
+    ? await retireSupersededRelayCredentials(tx, row.id)
+    : [];
+  return { row, secretCount: createdSecretIds.length, retiredIds };
+}
+
 // ── Routes ───────────────────────────────────────────────────────────────────
 
 adminSourceConfigsRouter.post("/", async (c) => {
@@ -388,37 +481,16 @@ adminSourceConfigsRouter.post("/", async (c) => {
   // the rollback boundary that prevents orphaned secrets if a later insert or
   // re-tag fails. A retry receives a new signed assertion rather than a
   // partially provisioned config.
-  const { row, secretCount } = await db.transaction(async (tx) => {
-    const { configOut, createdSecretIds } =
-      await writeInlineSourceConfigSecrets(tx, {
-        userId: linkedUserId,
-        sourceName: input.name,
-        config: input.config,
-        secrets: input.secrets ?? [],
-      });
-
-    const [row] = await tx
-      .insert(sourceConfigs)
-      .values({
-        userId: linkedUserId,
-        workspaceId: input.workspaceId ?? null,
-        providerType: input.providerType,
-        name: input.name,
-        description: input.description,
-        config: configOut,
-        enabled: true,
-      })
-      .returning();
-
-    await retagInlineSourceConfigSecrets(tx, row.id, createdSecretIds);
-    return { row, secretCount: createdSecretIds.length };
-  });
+  const { row, secretCount, retiredIds } = await db.transaction((tx) =>
+    insertSourceConfigWithSecrets(tx, { ...input, userId: linkedUserId })
+  );
   logger.info(
     {
       configId: row.id,
       providerType: row.providerType,
       linkedUserId,
       secretCount,
+      retiredRelayRows: retiredIds.length,
     },
     "Source config provisioned through generic issuer federation"
   );

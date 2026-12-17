@@ -169,6 +169,12 @@ import {
   readRendererHostModules,
   readRendererStatus,
 } from "./read-renderer-bundle.js";
+import { installCellFromDefinition } from "../cells/install-cell-from-definition.js";
+import {
+  resolvePackFallback,
+  subjectContentType,
+} from "@synap-core/types/renderables";
+import { resolveObjectRenderer } from "@synap-core/types/renderer-resolution";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const M0436 = readFileSync(
@@ -1071,6 +1077,32 @@ describe("kit layers and the live room (frame contract v6)", () => {
     ).toEqual([{ op: "chat.send" }]);
   });
 
+  it("a channel's read mark (chat.markRead, frame contract 37) is stored from Synap and refused from any other source, nothing written", async () => {
+    const err = await installRendererBundle(
+      layered([{ op: "chat.markRead" }]),
+      { userId: "user-1", source: "acme", version: "1.1.0" }
+    ).catch((e: unknown) => e);
+    expect((err as { code?: string }).code).toBe("FORBIDDEN");
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_ROOM_NOT_SYNAP);
+    expect((err as { cause?: { cells?: string[] } }).cause?.cells).toEqual([
+      "document",
+    ]);
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+    // From Synap: stored on the cell, where the host reads it
+    // (`cellMayMarkRead`) before it marks the page's channel read.
+    await installRendererBundle(
+      layered([{ op: "chat.send" }, { op: "chat.markRead" }]),
+      { userId: "user-1", source: "synap", version: "1.1.0" }
+    );
+    expect(
+      (await cellRows()).find(
+        (r) => r.type_key === "cell:synap-renderers:document"
+      )?.writes
+    ).toEqual([{ op: "chat.send" }, { op: "chat.markRead" }]);
+  });
+
   it("a declared write outside the ceilings is refused as invalid, nothing written", async () => {
     const err = await installRendererBundle(
       layered([{ op: "document.room" }, { op: "drop_pod" }]),
@@ -1491,6 +1523,43 @@ describe("declared reads: the bundle's read ops", () => {
     ]);
   });
 
+  it("the room's @ / # and its search (chat.mentionables, chat.search, frame contract 37) install only from Synap", async () => {
+    const roomReads = {
+      ...bundle(),
+      requires: {
+        bridgeOps: ["chat.mentionables", "chat.search", "entities.get"],
+      },
+    };
+    const err = await installRendererBundle(roomReads, {
+      userId: "user-1",
+      source: "acme",
+      version: "1.0.0",
+    }).catch((e: unknown) => e);
+    expect((err as { code?: string }).code).toBe("FORBIDDEN");
+    expect(reasonOf(err)).toBe(RENDERER_BUNDLE_ROOM_NOT_SYNAP);
+    expect((err as { cause?: { reads?: string[] } }).cause?.reads).toEqual([
+      "chat.mentionables",
+      "chat.search",
+    ]);
+    expect(
+      await count(`select count(*)::int as n from widget_definitions`)
+    ).toBe(0);
+    await installRendererBundle(roomReads, {
+      userId: "user-1",
+      source: "synap",
+      version: "1.0.0",
+    });
+    const reads = [
+      { op: "chat.mentionables" },
+      { op: "chat.search" },
+      { op: "entities.get" },
+    ];
+    expect(await readsOf()).toEqual([
+      { type_key: "cell:synap-renderers:board", reads },
+      { type_key: "cell:synap-renderers:entity-card", reads },
+    ]);
+  });
+
   it("a bundle that declares no bridge ops: its cells read nothing (never undeclared)", async () => {
     await installRendererBundle(bundle(), {
       userId: "user-1",
@@ -1602,6 +1671,18 @@ describe("declared presentation: a control cell is shown directly", () => {
     ).toBe("content");
   });
 
+  it("stores a page cell's presentation too (frame contract 37: the cell IS the object's page)", async () => {
+    await installRendererBundle(declaring("page"), opts);
+    const config = await configOf(CARD);
+    expect(config).toEqual({ presentation: "page" });
+    expect(cellPresentation({ defaultConfig: config })).toBe("page");
+  });
+
+  it("content is the default: never stored", async () => {
+    await installRendererBundle(declaring("content"), opts);
+    expect(await configOf(CARD)).toEqual({});
+  });
+
   it("an update that drops the declaration drops it from the cell", async () => {
     await installRendererBundle(declaring("control"), opts);
     await installRendererBundle(bundle(), { ...opts, version: "1.0.1" });
@@ -1693,5 +1774,156 @@ describe("installRendererBundle: one hash, and where the time goes", () => {
     expect(Object.keys(h.logs[0]!.obj.phasesMs as object)).not.toContain(
       "writes"
     );
+  });
+});
+
+// ─── A cell made for the command bar (founder, 16 Dec 2026, finding eb0ffc6e) ─
+// The pod keeps a cell's contentKind `command-bar` (and `document`) instead of
+// folding it into `widget`, so the bar a person binds can win over the
+// bundle's: the one resolution draws a bound bar only when the INSTALLED cell's
+// contentKind is `command-bar`. Everything below reads the installed list the
+// way every host does, through `readRendererStatus` over the real rows.
+describe("a cell made for the command bar keeps its kind", () => {
+  const BAR =
+    'import { Card } from "@synap/kit";\nexport default function Bar() { return null; }';
+  /** Today's bundle plus its command bar, named in `defaults["command-bar"]`. */
+  function withBar() {
+    const def = bundle();
+    return {
+      ...def,
+      cells: [
+        ...def.cells,
+        {
+          key: "command-bar",
+          name: "Command bar",
+          code: BAR,
+          sha256: sha(BAR),
+          contentKind: "command-bar",
+          kitImports: ["Card"],
+        },
+      ],
+      defaults: { ...def.defaults, "command-bar": "command-bar" },
+    };
+  }
+  const BUNDLE_BAR = "cell:synap-renderers:command-bar";
+  const SPACE = "11111111-1111-4111-8111-111111111111";
+  const PERSON_BAR = "cell:acme:palette";
+  const kindOf = async (typeKey: string) =>
+    (
+      await h.client!.query<{ content_kind: string }>(
+        `select content_kind from widget_definitions where type_key = $1`,
+        [typeKey]
+      )
+    ).rows[0]?.content_kind;
+  const opts = { userId: "user-1", source: "synap", version: "1.0.0" };
+
+  it("the install keeps `command-bar` on the row and in renderers.status", async () => {
+    await installRendererBundle(withBar(), opts);
+    expect(await kindOf(BUNDLE_BAR)).toBe("command-bar");
+    const status = await readRendererStatus({ workspaceId: null });
+    expect(status.installed.find((c) => c.key === BUNDLE_BAR)).toEqual({
+      key: BUNDLE_BAR,
+      runtime: "frame",
+      contentKind: "command-bar",
+      viewTypes: [],
+    });
+  });
+
+  it("the next install corrects a bar a pod stored as `widget` before the kind existed", async () => {
+    await installRendererBundle(withBar(), opts);
+    // The live state of every pod that installed its bundle before 16 Dec 2026.
+    await h.client!.exec(
+      `update widget_definitions set content_kind = 'widget' where type_key = '${BUNDLE_BAR}'`
+    );
+    expect(await kindOf(BUNDLE_BAR)).toBe("widget");
+    await installRendererBundle(withBar(), { ...opts, version: "1.0.1" });
+    expect(await kindOf(BUNDLE_BAR)).toBe("command-bar");
+  });
+
+  it("a bar a person binds wins over the bundle's, on the stored shape", async () => {
+    await installRendererBundle(withBar(), opts);
+    // A person installs their own palette cell for the bar in their space,
+    // through the cell install door (Hub /cells/install, packages/apply):
+    // the kind it declares is stored only when the pod knows it.
+    await installCellFromDefinition({
+      definition: {
+        key: "palette",
+        code: BAR,
+        contentKind: "command-bar",
+        rendererType: "frame",
+      },
+      name: "Palette",
+      packageSlug: "acme",
+      cellKey: "palette",
+      workspaceId: SPACE,
+      userId: "person-1",
+    });
+    expect(await kindOf(PERSON_BAR)).toBe("command-bar");
+
+    const status = await readRendererStatus({ workspaceId: SPACE });
+    const subject = { kind: "host-slot", slot: "command-bar" } as const;
+    const installed = (key: string) =>
+      status.installed.find((c) => c.key === key);
+    const fallback =
+      resolvePackFallback({
+        contentType: subjectContentType(subject),
+        packs: status.packs,
+        choices: status.choices,
+        installed,
+      })?.ref ?? "builtin";
+    expect(fallback).toEqual({ kind: "cell", cellKey: BUNDLE_BAR, props: {} });
+    const resolve = (bound: string | null) =>
+      resolveObjectRenderer({
+        subject,
+        // The bindings read's answer for a host slot: its `detail` slot is
+        // stored under `entity-detail` (SLOT_TO_CONTENT_KIND), `default` when
+        // nothing is bound.
+        effective: {
+          state: "ok",
+          result: bound
+            ? {
+                "entity-detail": { kind: "cell", cellKey: bound, props: {} },
+                sources: { "entity-detail": "workspace" },
+              }
+            : {
+                "entity-detail": { kind: "builtin" },
+                sources: { "entity-detail": "default" },
+              },
+        },
+        installed,
+        host: { localFallback: () => fallback },
+      });
+
+    expect(resolve(PERSON_BAR)).toEqual({
+      kind: "cell",
+      ref: { kind: "cell", cellKey: PERSON_BAR, props: {} },
+      via: "binding",
+      readFailed: false,
+    });
+    // Nothing bound: the bundle's bar.
+    expect(resolve(null)).toMatchObject({
+      kind: "cell",
+      ref: { cellKey: BUNDLE_BAR },
+      via: "host-fallback",
+    });
+    // The same palette stored as `widget` (the fold) never wins: the bundle's.
+    await h.client!.exec(
+      `update widget_definitions set content_kind = 'widget' where type_key = '${PERSON_BAR}'`
+    );
+    const folded = await readRendererStatus({ workspaceId: SPACE });
+    expect(
+      resolveObjectRenderer({
+        subject,
+        effective: {
+          state: "ok",
+          result: {
+            "entity-detail": { kind: "cell", cellKey: PERSON_BAR, props: {} },
+            sources: { "entity-detail": "workspace" },
+          },
+        },
+        installed: (key) => folded.installed.find((c) => c.key === key),
+        host: { localFallback: () => fallback },
+      })
+    ).toMatchObject({ ref: { cellKey: BUNDLE_BAR }, via: "host-fallback" });
   });
 });

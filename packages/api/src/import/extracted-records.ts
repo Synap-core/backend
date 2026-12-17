@@ -11,8 +11,9 @@
  *      "Incubateur de startup") is retyped `note`. A record that is only a
  *      link (a URL and no text of its own) is ONE kind, `bookmark`, whatever
  *      the model called it (website, item, article), and one record per URL.
- *   2. OWN CONTENT. A body that copies a section of its source note word for
- *      word is not the record's: the source note already holds it (and links
+ *   2. OWN CONTENT. A body that copies a section of its source note, word for
+ *      word or mostly (half its four-word runs are the note's), is not the
+ *      record's: the source note already holds it (and links
  *      to the record), so the copy is dropped. A record keeps its place only
  *      with something of its own: a body or description that is not a copy,
  *      a field that is not bookkeeping, or a title that IS the content (a
@@ -229,17 +230,68 @@ const normLine = (line: string): string =>
 export interface SourceText {
   flat: string;
   lines: Set<string>;
+  /** Its runs of NEAR_COPY_RUN words (`wordRuns`). */
+  runs: Set<string>;
+}
+
+/**
+ * Words as compared for a near-copy: letters and digits only, lower case.
+ * Markdown (`**bold**`, `[[links]]`, list markers), punctuation and line
+ * breaks the model drops or adds when it re-pastes a passage do not count.
+ */
+const wordsOf = (text: string): string[] =>
+  text
+    .normalize("NFC")
+    .toLowerCase()
+    .match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** Words per run: a run found in the note is a phrase taken from it. */
+export const NEAR_COPY_RUN = 4;
+/** A text with fewer runs than this is too short to judge as a near-copy. */
+export const NEAR_COPY_MIN_RUNS = 8;
+/** From this share of runs found in the note, the text is mostly a copy. */
+export const NEAR_COPY_SHARE = 0.5;
+
+function wordRuns(words: string[]): string[] {
+  const runs: string[] = [];
+  for (let i = 0; i + NEAR_COPY_RUN <= words.length; i++)
+    runs.push(words.slice(i, i + NEAR_COPY_RUN).join(" "));
+  return runs;
 }
 
 export function sourceText(body: string): SourceText {
   const lines = body.split("\n").map(normLine).filter(Boolean);
-  return { flat: lines.join(" "), lines: new Set(lines) };
+  return {
+    flat: lines.join(" "),
+    lines: new Set(lines),
+    runs: new Set(wordRuns(wordsOf(body))),
+  };
 }
 
 /**
- * Does `text` copy a section of the source note word for word? Its whole
- * text found in the note (40 characters or more), or most of its lines (80%,
- * two or more lines of 15+ characters) found as lines of the note. Pure.
+ * The share of `text`'s runs of four words that are also in the source note,
+ * or undefined when it has fewer than NEAR_COPY_MIN_RUNS runs (about eleven
+ * words). A text in its own words shares few runs; a passage pasted with a
+ * word changed, its emphasis dropped or its lines joined shares most. Pure.
+ */
+export function copiedShare(
+  text: string | undefined,
+  source: SourceText
+): number | undefined {
+  if (!text) return undefined;
+  const runs = wordRuns(wordsOf(text));
+  if (runs.length < NEAR_COPY_MIN_RUNS) return undefined;
+  return runs.filter((r) => source.runs.has(r)).length / runs.length;
+}
+
+/**
+ * Does `text` copy a section of the source note? Its whole text found in the
+ * note (40 characters or more); most of its lines (80%, two or more lines of
+ * 15+ characters) found as lines of the note; or MOSTLY a copy: half or more
+ * of its runs of four words found in the note (`copiedShare`), whatever its
+ * markdown, punctuation or line breaks (finding 122ebfc3: two thirds of the
+ * bodies drawn out of the founder's vault were re-pasted passages the exact
+ * match missed). Pure.
  */
 export function copiesSource(
   text: string | undefined,
@@ -249,6 +301,8 @@ export function copiesSource(
   const lines = text.split("\n").map(normLine).filter(Boolean);
   const flat = lines.join(" ");
   if (flat.length >= 40 && source.flat.includes(flat)) return true;
+  const share = copiedShare(text, source);
+  if (share !== undefined && share >= NEAR_COPY_SHARE) return true;
   const long = lines.filter((l) => l.length >= 15);
   if (long.length < 2) return false;
   const found = long.filter(

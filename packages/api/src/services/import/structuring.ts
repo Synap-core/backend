@@ -55,6 +55,8 @@ import { entityWriteVisibleWhere } from "../../routers/entities/helpers.js";
 import type { ImportAnalysisPlan } from "@synap/intelligence-client";
 import { buildImportTitle } from "../../import/import-title.js";
 import { reachableImportWorkspaces } from "./item-homes.js";
+import { relationTypesForStructurer } from "../../utils/relation-types.js";
+import type { StructureRelationType } from "../../import/import-deep.js";
 
 const logger = createLogger({ module: "import-orchestrator/structuring" });
 
@@ -360,6 +362,11 @@ export type ProfileHints = {
    */
   validateEntity: EntitySchemaValidator;
   /**
+   * The relation types offered to the structuring model
+   * (`relationTypesForStructurer`); absent when the read failed.
+   */
+  availableRelationTypes?: StructureRelationType[];
+  /**
    * Every accessible profile with its kind/role nature, the kinds a role may
    * sit on, and its effective property slugs — what the deterministic CSV
    * post-plan step (`refineCsvTablePlan`) reads to map a planner's columns onto
@@ -564,11 +571,19 @@ export async function resolveProfileHints(
   // by an item's own `workspaceId`. Filtered by the calling key's grant, with
   // no cap: the old `limit(8)` dropped spaces silently and offered spaces
   // outside the grant, whose pick then refused the whole import.
-  const wsRows = await reachableImportWorkspaces(db2, userId);
+  // The relation types a write in this space accepts, offered to the model so
+  // a link names what it is (finding 122ebfc3 round: 87% of an import's links
+  // were the generic `references`; the import sent no relation types, so the
+  // model saw only the IS defaults). A failed read omits it (logged).
+  const [wsRows, availableRelationTypes] = await Promise.all([
+    reachableImportWorkspaces(db2, userId),
+    relationTypesForStructurer(db2, workspaceId ?? null, "import"),
+  ]);
   return {
     availableProfiles,
     validSlugs: new Set(availableProfiles.map((p) => p.slug)),
     availableWorkspaces: wsRows,
+    ...(availableRelationTypes ? { availableRelationTypes } : {}),
     validateEntity: makeEntitySchemaValidator(
       profileService,
       new PropertyValidationService(profileService),
