@@ -1735,7 +1735,7 @@ async function readNeedsYouClassified(
     count,
     rows,
     truncated: cut || count.truncated,
-    ...(paging ? { paging } : {}),
+    paging,
     // Optional and omitted when empty: the answer a person or a full key
     // reads is byte-for-byte what it was before `withheld` existed, so a
     // dependent's `Handler<"signals.needsYou">` still compiles unchanged.
