@@ -181,7 +181,9 @@ All three are optional: without them a playbook runs exactly as before.
   worktree and a branch on a computer) or `"work-folder"` (a folder of pod
   data, no git; the default). DECLARE `"code"` on a playbook that changes a
   repository: an agent is handed only the work it takes, and nothing is
-  guessed from its outputs or params.
+  guessed from its outputs or params. A session with no playbook is code only
+  when it declares a code deliverable (an outcome of kind `pull_request`,
+  `branch` or `code`); otherwise it is general work.
 - `tools`: what a RUN of it may use beyond the floor of its class, and ONLY
   these (a one-shot `generate` playbook gets no tools; a run of at most 2
   stages and no gate gets 6 reads; a longer one 26: the pod's core tools,

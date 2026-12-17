@@ -3,7 +3,8 @@
  * a47cab7b)? What an agent accepts is declared on its TEMPLATE (`accepts`)
  * and allowed per COMPUTER (`agentMetadata.takes`); the pod matches both
  * (`allowedWorkProtocols`) against the session's work protocol
- * (`sessionWorkProtocol`: what its playbook declares, decision 6b4012f0;
+ * (`sessionWorkProtocol`: what its playbook declares, decision 6b4012f0, or
+ * with no playbook the code deliverable the session names, else general work;
  * the session reads carry it as `work` for the computer's worker), so a
  * hand-off that does not fit is refused BEFORE a person is asked to approve
  * it, not by the worker after.
@@ -27,6 +28,7 @@ import {
 } from "@synap/database/schema";
 import {
   allowedWorkProtocols,
+  CODE_DELIVERABLE_KINDS,
   computerTakesOf,
   sessionWorkProtocol,
   type SessionWorkShape,
@@ -107,14 +109,18 @@ export async function readAllowedWork(
 /**
  * Each session's shape for the rule (one read of the sessions, one of their
  * runs, together): the work type DECLARED for it (decision 6b4012f0).
- *  - No playbook on the session (an ad-hoc hand-off, or one released): code.
+ *  - No playbook on the session (an ad-hoc hand-off, or one released): code
+ *    only when the session itself declares a code deliverable
+ *    (`declaresCode`: an expected output of a `CODE_DELIVERABLE_KINDS` kind),
+ *    else general work (founder, 17 Dec 2026).
  *  - Its latest run of that playbook carries the version it was launched
  *    with (`definitionSnapshot.work`, `buildDefinitionSnapshot`): a run in
  *    flight is worked as that version says, whatever the playbook says now.
  *  - Else the playbook row's `work` (a run from before 0501 has none).
- *  - Neither (the playbook row is gone and no run kept it): code, as with no
+ *  - Neither (the playbook row is gone and no run kept it): as with no
  *    playbook.
- * Only the keys the rule reads, never the whole JSONB columns.
+ * Only the keys the rule reads, never the whole JSONB columns: `declaresCode`
+ * is one boolean computed in SQL over the session's `expected_outputs`.
  */
 async function readShapes(
   ids: readonly string[]
@@ -125,6 +131,16 @@ async function readShapes(
         id: focusSessions.id,
         playbookId: focusSessions.playbookId,
         rowWork: playbooks.work,
+        declaresCode: drizzleSql<boolean>`EXISTS (
+          SELECT 1 FROM jsonb_array_elements(
+            CASE WHEN jsonb_typeof(${focusSessions.expectedOutputs}) = 'array'
+              THEN ${focusSessions.expectedOutputs} ELSE '[]'::jsonb END
+          ) AS o(value)
+          WHERE o.value ->> 'kind' IN (${drizzleSql.join(
+            CODE_DELIVERABLE_KINDS.map((k) => drizzleSql`${k}`),
+            drizzleSql`, `
+          )})
+        )`,
       })
       .from(focusSessions)
       .leftJoin(playbooks, eq(playbooks.id, focusSessions.playbookId))
@@ -161,6 +177,7 @@ async function readShapes(
         {
           playbookId: s.playbookId && declared !== null ? s.playbookId : null,
           playbookWork: declared,
+          declaresCode: s.declaresCode === true,
         },
       ];
     })
