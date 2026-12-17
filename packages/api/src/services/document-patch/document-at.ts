@@ -21,6 +21,8 @@
  * applies to the latest text it re-reads.
  */
 
+import { isUuid } from "@synap-core/types/property-render";
+
 /** The read contract's version: bumped when the `at` answer changes shape. */
 export const DOCUMENT_AT_CONTRACT = 1 as const;
 
@@ -38,8 +40,6 @@ export type DocumentAtRef =
   | { kind: "version"; versionId: string }
   | { kind: "label"; label: string };
 
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const INTEGER_RE = /^\d+$/;
 
 /** Parse an `at` by the grammar above. Absent or blank reads as `latest`. */
@@ -50,7 +50,7 @@ export function parseDocumentAt(at: string | undefined): DocumentAtRef {
   if (INTEGER_RE.test(raw)) {
     return { kind: "release", releaseNumber: Number(raw) };
   }
-  if (UUID_RE.test(raw)) return { kind: "version", versionId: raw };
+  if (isUuid(raw)) return { kind: "version", versionId: raw };
   return { kind: "label", label: raw };
 }
 
