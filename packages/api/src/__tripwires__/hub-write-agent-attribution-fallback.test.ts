@@ -138,7 +138,10 @@ export function importedFallbackHelpers(
     );
     for (const m of code.matchAll(re)) {
       for (const part of (m[1] ?? "").split(",")) {
-        const name = part.trim().split(/\s+as\s+/)[0]?.trim();
+        const name = part
+          .trim()
+          .split(/\s+as\s+/)[0]
+          ?.trim();
         if (name && helpers.has(name)) names.add(name);
       }
     }
