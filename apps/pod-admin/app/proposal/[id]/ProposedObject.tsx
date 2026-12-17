@@ -460,6 +460,9 @@ export function ItemLeaveOut({
   const pending = reject.isPending || restore.isPending;
   const itemRefs = [itemRef, ...(moreRefs ?? [])];
   const press = () => {
+    // A second press while the first is answered would send its opposite
+    // on a state not yet read again: ignored, the button stays focusable.
+    if (pending) return;
     setFailed(false);
     const next = !leftOut;
     onChange(next);
@@ -499,7 +502,10 @@ export function ItemLeaveOut({
         data-verb={leftOut ? "put-back" : "leave-out"}
         data-item-ref={itemRef}
         className="h-7 min-w-0 px-2 text-[12.5px]"
-        isLoading={pending}
+        // Never `isLoading`: it disables the button under the keyboard's
+        // focus, and the focus falls to the page (dogfood, 17 Dec 2026). The
+        // label already says the new state; busy is said, not drawn.
+        aria-busy={pending || undefined}
         onPress={press}
       >
         {leftOut ? t("item.putBack") : t("item.leaveOut")}
