@@ -5551,7 +5551,8 @@
           "edges": {
             "type": "array",
             "items": { "type": "object", "additionalProperties": {} }
-          }
+          },
+          "precondition": { "type": "string" }
         },
         "required": ["nodes", "edges"]
       },
@@ -5620,7 +5621,12 @@
           },
           "flowDefinition": { "$ref": "#/components/schemas/FlowDefinition" },
           "status": { "$ref": "#/components/schemas/AutomationStatus" },
-          "metadata": { "type": "object", "additionalProperties": {} }
+          "metadata": { "type": "object", "additionalProperties": {} },
+          "reasoning": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "Why — shown to the person reviewing the change when an agent's edit is proposed."
+          }
         },
         "required": ["workspaceId"]
       },
