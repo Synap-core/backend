@@ -304,3 +304,48 @@ describe("effective view ↔ dry run", () => {
     expect((await agreeing(AGENT)).get("automation.create")).toBe("auto");
   });
 });
+
+describe("the person's orchestrator switch: the view and the dry run show what the gate does", () => {
+  const KEY = "focus_session.assign_agent";
+  const proof = { agentUserId: AGENT, forUserId: HUMAN };
+
+  beforeEach(async () => {
+    await pg.exec(`
+      INSERT INTO governance_rules (principal_kind, principal_class, principal_owner_id, scope_kind, workspace_id, target_kind, target_pattern, verdict, created_by)
+      VALUES ('class', 'orchestrator', '${HUMAN}', 'workspace', '${WS}', 'action', '${KEY}', 'auto', 'user:${HUMAN}');
+    `);
+  });
+
+  const view = async (withProof: boolean) =>
+    (
+      await resolveEffectiveAgentVerdicts({
+        db,
+        workspaceId: WS,
+        agentUserId: AGENT,
+        eventKeys: () => [KEY],
+        ...(withProof ? { orchestratorOf: proof } : {}),
+      })
+    ).verdicts.get(KEY);
+  const dry = async (withProof: boolean) =>
+    (
+      await dryRunAgentGovernanceDecision({
+        db,
+        userId: HUMAN,
+        agentUserId: AGENT,
+        workspaceId: WS,
+        action: KEY,
+        door: "chat",
+        ...(withProof ? { orchestratorOf: proof } : {}),
+      })
+    ).outcome;
+
+  it("the proven orchestrator: the hand-off reads auto in both", async () => {
+    expect(await view(true)).toBe("auto");
+    expect(await dry(true)).toBe("auto");
+  });
+
+  it("CONTROL — no proof: both still read propose", async () => {
+    expect(await view(false)).toBe("propose");
+    expect(await dry(false)).toBe("propose");
+  });
+});

@@ -10,6 +10,12 @@ export interface LoadFailure {
   title: string;
   message: string;
   chip: string;
+  /**
+   * The read failed for a reason another try may clear (not a not-found, a
+   * refusal or an expired session): the page offers Try again. The request
+   * page's reading (`RequestReadFailure`) always says it.
+   */
+  retry?: boolean;
 }
 
 /**
@@ -93,5 +99,6 @@ export function couldNotLoad(
       wording.failed ??
       `Something went wrong while loading this ${n}. Try again.`,
     chip: "Couldn’t load",
+    retry: true,
   };
 }

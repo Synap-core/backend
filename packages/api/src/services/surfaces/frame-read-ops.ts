@@ -60,6 +60,9 @@ import {
   playbooksListAnswer,
   projectPillarsAnswer,
   commandsListAnswer,
+  queryUnderstandAnswer,
+  intelligenceCommandsAnswer,
+  INTELLIGENCE_COMMANDS_FRAME_MAX,
   askAnswerAnswer,
   entitiesRecentAnswer,
   searchRecordsAnswer,
@@ -965,6 +968,9 @@ export async function runFrameReadOp(
             workspaceId: ws,
             collections: collections as never,
             entityTypes: listOfKnown(p.entityTypes),
+            // The views a search reads, by type (frame contract 39): the
+            // palette's view sub-filter, as the browser asks the same door.
+            viewTypes: listOfKnown(p.viewTypes),
             limit: int(p.limit, 1, COMMAND_BAR_MAX_ROWS) ?? 20,
             prefix: bool(p.prefix),
           })
@@ -1036,6 +1042,34 @@ export async function runFrameReadOp(
         actions,
         { workspaceId: lens },
         int(p.limit, 1, COMMANDS_FRAME_MAX) ?? COMMANDS_FRAME_MAX
+      );
+    }
+    // ── What the pod understands of some words (frame contract 39): the
+    // query-understanding brain the browser's palette routes "people at
+    // acme" with (`knowledge.search` with `parseOnly`: no retrieval, the
+    // caller's lens through `resolveKnowledgeLens`), lean.
+    case "query.understand": {
+      const { knowledgeRouter } = await import("../../routers/knowledge.js");
+      return queryUnderstandAnswer(
+        await knowledgeRouter.createCaller(ctx).search({
+          query: required(op, "a query", str(p.query)?.trim()),
+          workspaceId,
+          parseOnly: true,
+        })
+      );
+    }
+    // ── The viewer's AI commands (frame contract 39): the browser palette's
+    // own read (`intelligence.listCommands`, its floor: the lens's commands,
+    // or with no space every command the viewer may see), lean.
+    case "intelligence.commands": {
+      const { intelligenceRouter } =
+        await import("../../routers/intelligence.js");
+      return intelligenceCommandsAnswer(
+        await intelligenceRouter.createCaller(ctx).listCommands({
+          limit:
+            int(p.limit, 1, INTELLIGENCE_COMMANDS_FRAME_MAX) ??
+            INTELLIGENCE_COMMANDS_FRAME_MAX,
+        })
       );
     }
     // ── ONE ANSWER from the pod (frame contract 24): the recall door, brief.

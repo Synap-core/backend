@@ -20,6 +20,7 @@
  * is offered, so it can never pick a space the fence would refuse.
  */
 
+import { DRAWN_FROM_NOTE_RELATION } from "../../import/extracted-records.js";
 import { TRPCError } from "@trpc/server";
 import {
   and,
@@ -331,14 +332,15 @@ export async function placeImportItems(input: {
     refs: input.refs,
     reachable: input.runWorkspaceId ? null : input.reachable,
   });
-  // A record drawn out of a note (the note `references` it) is named by that
-  // note's file: a refusal lists the files a person can give a home to, not
-  // the records the AI made of them.
+  // A record drawn out of a note (it `derived_from` the note) is named by
+  // that note's file: a refusal lists the files a person can give a home to,
+  // not the records the AI made of them.
   for (const op of input.operations) {
-    if (op.op !== "create_relation" || op.type !== "references") continue;
-    const from = labelByRef.get(op.sourceRef);
-    if (from && !labelByRef.has(op.targetRef))
-      labelByRef.set(op.targetRef, from);
+    if (op.op !== "create_relation" || op.type !== DRAWN_FROM_NOTE_RELATION)
+      continue;
+    const from = labelByRef.get(op.targetRef);
+    if (from && !labelByRef.has(op.sourceRef))
+      labelByRef.set(op.sourceRef, from);
   }
   const homeOf = (op: { ref?: string }) =>
     op.ref ? homeByRef.get(op.ref) : undefined;

@@ -15,7 +15,11 @@
  */
 
 import type { SyncGraph } from "./sync-graph.js";
-import { writeEventShape, eventShapeRef } from "./shape-writers.js";
+import {
+  writeEventShape,
+  eventShapeRef,
+  isShapeSkip,
+} from "./shape-writers.js";
 import { GOOGLE_EVENT_MAPPING } from "./google-sync-mappings.js";
 import { syncKindMappingSchema, type EventMapping } from "./sync-mapping.js";
 
@@ -118,7 +122,7 @@ export function eventRef(googleEventId: string): string {
  */
 export function mapGcalToGraph(item: GCalItem): GcalGraph | null {
   const written = writeEventShape(EVENT_MAPPING, item, GOOGLE_PROVIDER);
-  if (!written) return null;
+  if (isShapeSkip(written)) return null;
   return {
     googleEventId: written.externalId,
     eventRef: written.ref,

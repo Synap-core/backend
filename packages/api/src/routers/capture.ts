@@ -115,6 +115,7 @@ import { classifyDegradedReason } from "../services/capture-agent/capture-degrad
 import {
   captureFileMedia,
   IMAGE_FORMAT_NOT_READ,
+  unreadImageKeptSentence,
 } from "../services/capture-agent/capture-file-media.js";
 import { findDegradedCaptureIdentity } from "../services/capture-agent/degraded-capture-identity.js";
 import {
@@ -2191,10 +2192,12 @@ const captureBaseRouter = router({
       };
       // A photo in a format the image model does not read (AVIF, HEIC) and
       // nothing else to structure: the reading step is skipped and the reason
-      // said; the file is kept as the run's source (a file not read keeps its
-      // bytes). Never sent to be refused and reported as an outage.
+      // said. The run tries to keep the file as its source (a file not read
+      // keeps its bytes); whether it did is said from the intake's own
+      // report, never assumed (finding be596c79). Never sent to be refused
+      // and reported as an outage.
       if (fileMedia?.notReadByVision && !input.text?.trim()) {
-        return finishIntake({
+        const unread = await finishIntake({
           ...(await degradedWithIdentity(IMAGE_FORMAT_NOT_READ, {
             cause: "unknown",
             attempts: 0,
@@ -2208,6 +2211,15 @@ const captureBaseRouter = router({
             warnings: [fileMedia.notReadByVision.message],
           },
         });
+        const kept = unreadImageKeptSentence(unread.intake);
+        const said = fileMedia.notReadByVision.message;
+        return {
+          ...unread,
+          extraction: {
+            ...unread.extraction,
+            warnings: [kept ? `${said} ${kept}` : said],
+          },
+        };
       }
       let structureResult: Awaited<ReturnType<typeof client.structure>>;
       // Attempts made: one, plus each retry `onRetry` reports (an auth throw

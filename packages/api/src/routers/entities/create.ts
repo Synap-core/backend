@@ -100,6 +100,7 @@ import { computeEntityPropertyDiff } from "../../utils/entity-property-diff.js";
 import { recordSessionArtifact } from "../../services/focus-sessions/record-session-artifact.js";
 import { stampAutoApprovedCreate } from "../../services/proposals/stamp-materialized.js";
 import { kindForCreate } from "../../services/profiles/kind-for-create.js";
+import { heldMediaLinksSchema } from "../../services/media-copy/held-media-links.js";
 
 const logger = createLogger({ module: "entities-router" });
 
@@ -243,6 +244,15 @@ export const createProcs = {
          * link below. Never guessed when absent.
          */
         expectedLabel: z.string().optional(),
+        /**
+         * The links the one media door asked for a held FILE
+         * (`hold-external-media.ts`). Stored on the proposal when this create
+         * is proposed, and made by the `entity/create` executor on approval,
+         * as the approver, through the governed relations door
+         * (`applyHeldMediaLinksOnApproval`). Ignored on a create that lands
+         * now: the door makes its links itself.
+         */
+        heldMediaLinks: heldMediaLinksSchema.optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -1498,6 +1508,10 @@ export const createProcs = {
                   : {}),
               })),
             }
+          : {}),
+        // A held file's asked links, made on approval (see the input).
+        ...(input.heldMediaLinks
+          ? { heldMediaLinks: input.heldMediaLinks }
           : {}),
       };
 

@@ -73,6 +73,10 @@ import {
   attachSourceBlob,
   stagedSourceBlobFrom,
 } from "../../../utils/store-entity-source-blob.js";
+import {
+  applyHeldMediaLinksOnApproval,
+  readHeldMediaLinks,
+} from "../../../services/media-copy/held-media-links.js";
 
 const logger = createLogger({ module: "proposal-approve-executors-entity" });
 
@@ -517,6 +521,25 @@ export function registerEntityExecutors(): void {
             );
           }
         }
+      }
+
+      // A held FILE's links (the one media door, `hold-external-media`): the
+      // door could not link a file that did not exist yet, so the proposal
+      // carries the asked links and they are made now, as the approver,
+      // through the governed relations door. A link not made is logged and
+      // never fails the approval of the file itself.
+      const heldMediaLinks = readHeldMediaLinks(
+        innerData.heldMediaLinks,
+        input.proposalId
+      );
+      if (createdEntity?.id && heldMediaLinks) {
+        await applyHeldMediaLinksOnApproval({
+          proposalId: input.proposalId,
+          fileEntityId: createdEntity.id,
+          approverUserId: userId,
+          ownerUserId: proposal.subjectUserId ?? userId,
+          record: heldMediaLinks,
+        });
       }
 
       // Did this approval MERGE onto an entity that already existed independently

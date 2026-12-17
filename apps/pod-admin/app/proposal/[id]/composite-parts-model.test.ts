@@ -308,3 +308,75 @@ describe("compositeItems — a plan's playbook", () => {
     expect(byKey.stages).toMatch(/2 steps/);
   });
 });
+
+describe("compositeItems — an update of an existing record (S3 run 6121331d)", () => {
+  const NOTE = "e20904b4-7878-400d-b02f-ad26499544f8";
+  const OLD = "#Started_project\n\n3 services: clients normaux";
+  const NEW = "#Started_project\n\n3 services: clients normaux et pro";
+  const ops = {
+    operations: [
+      {
+        op: "update_entity",
+        ref: "c0_src78-fill",
+        entityId: NOTE,
+        patch: {
+          properties: {
+            tags: ["Started_project"],
+            folder: "5. Projects/Started projects/Hashguard",
+          },
+        },
+      },
+      {
+        op: "update_entity",
+        ref: "c0_src78~text",
+        entityId: NOTE,
+        patch: { properties: { content: NEW } },
+      },
+    ],
+  };
+  // The pod's projection of those two ops: ONE card (`refs`), per property.
+  const graph = graphWith({
+    ref: "c0_src78-fill",
+    refs: ["c0_src78-fill", "c0_src78~text"],
+    op: "update_entity",
+    kind: "entity",
+    profileSlug: "note",
+    targetId: NOTE,
+    targetName: "Hashguard",
+    fields: [
+      { key: "tags", value: '["Started_project"]', truncated: false },
+      {
+        key: "folder",
+        value: "5. Projects/Started projects/Hashguard",
+        truncated: false,
+      },
+      { key: "content", value: NEW, truncated: false, before: OLD },
+    ],
+  });
+
+  it("is one card named by the record, in its own words, each field by its label", () => {
+    const items = compositeItems(graph, ops, () => undefined);
+    expect(items).toHaveLength(1);
+    const card = items[0]!;
+    if (card.shape !== "record") throw new Error("not a record");
+    expect(card.record.kind).toBe("note");
+    expect(card.record.title).toContain("Hashguard");
+    expect(card.record.title).not.toMatch(/^Update$/);
+    const byKey = new Map(card.record.fields.map((f) => [f.key, f]));
+    expect(byKey.get("target")!.after).toMatchObject({
+      kind: "ref",
+      name: "Hashguard",
+    });
+    expect(byKey.get("folder")!.label).toBe("Folder");
+    // A list is tags, never a JSON array.
+    expect(byKey.get("tags")!.after).toEqual({
+      kind: "tags",
+      items: ["Started_project"],
+    });
+    // The text, before → after, read word by word.
+    expect(byKey.get("content")!.after).toMatchObject({ kind: "changes" });
+    for (const f of card.record.fields) {
+      expect(JSON.stringify(f.after)).not.toContain('{\\"');
+    }
+  });
+});

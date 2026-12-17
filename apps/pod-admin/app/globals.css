@@ -41,10 +41,24 @@ body {
   backdrop-filter: blur(var(--pa-glass-blur, 0px))
     saturate(var(--pa-glass-saturate, 100%));
 }
+/* The top bar and the side nav: a translucent fill a theme file sets
+ * (--pa-chrome-fill) over the page's field, blurred like glass. With no theme
+ * the fill is transparent and the blur 0, so nothing changes. */
+.pa-chrome {
+  background-color: var(--pa-chrome-fill, transparent);
+  -webkit-backdrop-filter: blur(var(--pa-glass-blur, 0px))
+    saturate(var(--pa-glass-saturate, 100%));
+  backdrop-filter: blur(var(--pa-glass-blur, 0px))
+    saturate(var(--pa-glass-saturate, 100%));
+}
 @media (prefers-reduced-transparency: reduce) {
-  .pa-glass {
+  .pa-glass,
+  .pa-chrome {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
+  }
+  .pa-chrome {
+    background-color: var(--synap-background);
   }
 }
 

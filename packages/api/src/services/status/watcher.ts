@@ -72,6 +72,14 @@ import {
   type TransitionSubjectType,
 } from "@synap-core/types/lifecycle";
 import { shortDate } from "@synap-core/types/lens";
+import {
+  DEFAULT_TIME_ZONE,
+  addCalendarDays,
+  dayNumber,
+  dueDayIn,
+  timeZoneOr,
+  todayInTimeZone,
+} from "@synap-core/types/time";
 import { goalOwner } from "@synap-core/types/units";
 import {
   humanizeToken,
@@ -170,6 +178,11 @@ export interface SignalCandidate {
   inAppOnly?: boolean;
   /** The needs-you collapse key, when not the signal's own (D-R2: per repo). */
   groupKey?: string;
+  /**
+   * A date signal: the zone its date was cut in, the thing's owner's (time
+   * plan T1). Its words count "due in N days" in it. Not in the event.
+   */
+  timeZone?: string;
   facts: Record<string, unknown>;
 }
 
@@ -260,12 +273,12 @@ async function profileCandidates(
     // horizon), compared as text so a bad value is skipped, never cast; the
     // exact rule is `dateSignalOf` below.
     // +1 day: a timestamp with a positive offset carries a later local date
-    // than the UTC day it falls due on.
-    const horizon = new Date(
-      now.getTime() + (DATE_APPROACHING_DAYS + 1) * DAY_MS
-    )
-      .toISOString()
-      .slice(0, 10);
+    // than the UTC day it falls due on, and a date's day ends up to 14 hours
+    // after UTC's in a zone west of it.
+    const horizon = addCalendarDays(
+      todayInTimeZone(DEFAULT_TIME_ZONE, now),
+      DATE_APPROACHING_DAYS + 1
+    );
     const statusCol = isRole ? entityFacets.status : entities.status;
     const valueOf = (prop: string) =>
       isRole
@@ -279,15 +292,22 @@ async function profileCandidates(
       drizzleSql` OR `
     )})`;
     const items = await allThings(subject, [...dated.keys()], [dueSoon]);
+    // Each date with its owner's zone, read in the same batched read: a date
+    // is due at the end of THEIR day (time plan T1), never UTC's.
     const dates = await boundDates(isRole, items, dated);
     for (const i of items) {
       const property = i.status ? dated.get(i.status) : undefined;
-      const value = dates.get(i.facetId ?? i.id);
-      const date = property ? dateSignalOf(value, now.getTime()) : null;
+      const bound = dates.get(i.facetId ?? i.id);
+      const value = bound?.value;
+      const timeZone = bound?.timeZone ?? DEFAULT_TIME_ZONE;
+      const date = property
+        ? dateSignalOf(value, now.getTime(), timeZone)
+        : null;
       if (!i.status || !property || !date) continue;
       out.push({
         ...base({ ...i, status: i.status }),
         signal: date.signal,
+        timeZone,
         episodeKey: `${i.status}:${i.since}:${String(value)}`,
         // A thing that entered the step after its date came due began then.
         beganAt:
@@ -326,7 +346,17 @@ async function allThings(
   }
 }
 
-/** The bound date of each thing (its facet's property for a role, else its own). */
+/** A thing's bound date and its owner's zone (`users.timezone`, checked). */
+interface BoundDate {
+  value: unknown;
+  timeZone: string;
+}
+
+/**
+ * The bound date of each thing (its facet's property for a role, else its
+ * own), with the zone of the thing's owner: one read per chunk, never one per
+ * thing.
+ */
 async function boundDates(
   isRole: boolean,
   items: ReadonlyArray<{
@@ -335,8 +365,8 @@ async function boundDates(
     status: string | null;
   }>,
   dated: Map<string, string>
-): Promise<Map<string, unknown>> {
-  const out = new Map<string, unknown>();
+): Promise<Map<string, BoundDate>> {
+  const out = new Map<string, BoundDate>();
   for (const part of chunks(items)) {
     for (const [k, v] of await boundDatesOf(isRole, part, dated)) out.set(k, v);
   }
@@ -351,8 +381,8 @@ async function boundDatesOf(
     status: string | null;
   }>,
   dated: Map<string, string>
-): Promise<Map<string, unknown>> {
-  const out = new Map<string, unknown>();
+): Promise<Map<string, BoundDate>> {
+  const out = new Map<string, BoundDate>();
   if (items.length === 0) return out;
   const props = [...new Set(dated.values())];
   const pick = (col: unknown) =>
@@ -370,9 +400,11 @@ async function boundDatesOf(
           parent: drizzleSql<
             Record<string, unknown>
           >`${pick(entities.properties)}`,
+          timeZone: users.timezone,
         })
         .from(entityFacets)
         .innerJoin(entities, eq(entities.id, entityFacets.entityId))
+        .leftJoin(users, eq(users.id, entities.userId))
         .where(
           inArray(
             entityFacets.id,
@@ -386,8 +418,10 @@ async function boundDatesOf(
             Record<string, unknown>
           >`${pick(entities.properties)}`,
           parent: drizzleSql<Record<string, unknown>>`'{}'::jsonb`,
+          timeZone: users.timezone,
         })
         .from(entities)
+        .leftJoin(users, eq(users.id, entities.userId))
         .where(
           inArray(
             entities.id,
@@ -398,7 +432,10 @@ async function boundDatesOf(
   for (const r of rows) {
     const property = dated.get(statusOf.get(r.key) ?? "");
     if (!property) continue;
-    out.set(r.key, r.own?.[property] ?? r.parent?.[property] ?? null);
+    out.set(r.key, {
+      value: r.own?.[property] ?? r.parent?.[property] ?? null,
+      timeZone: timeZoneOr(r.timeZone),
+    });
   }
   return out;
 }
@@ -942,32 +979,35 @@ async function recipientsOf(
 // ── The words ───────────────────────────────────────────────────────────────
 
 const days = (n: number) => (n === 1 ? "1 day" : `${n} days`);
-const dateWords = (v: unknown) => {
-  const day = String(v ?? "").slice(0, 10);
+/** A date's words, its day read in `zone` (a timestamp's local day there). */
+const dateWords = (v: unknown, zone: string) => {
+  const day = dueDayIn(v, zone) ?? String(v ?? "").slice(0, 10);
   return shortDate(day) ?? day;
 };
 
 /** The notification's two lines; every detail ends with a next step. */
 export function signalWords(
-  c: Pick<SignalCandidate, "signal" | "statusLabel" | "facts">,
+  c: Pick<SignalCandidate, "signal" | "statusLabel" | "facts" | "timeZone">,
   name: string,
   now: Date = new Date()
 ): { headline: string; detail: string } {
   const f = c.facts;
   const property = humanizeToken(String(f.property ?? "")).toLowerCase();
+  // The owner's zone, for a date signal; UTC for the others, as before.
+  const zone = timeZoneOr(c.timeZone);
   switch (c.signal) {
     case "late":
       return {
         headline: `${name} is late`,
-        detail: `The ${property} was ${dateWords(f.date)} and the status is still ${c.statusLabel}. Update it or move it on.`,
+        detail: `The ${property} was ${dateWords(f.date, zone)} and the status is still ${c.statusLabel}. Update it or move it on.`,
       };
     case "approaching": {
-      // Whole calendar days from today to the due day (UTC).
-      const ahead = Math.round(
-        (Date.parse(String(f.date).slice(0, 10)) -
-          Date.parse(now.toISOString().slice(0, 10))) /
-          DAY_MS
-      );
+      // Whole calendar days from today to the due day, both in the owner's
+      // zone (a date is its own day; a timestamp falls on a day there).
+      const dueDay = dueDayIn(f.date, zone);
+      const ahead = dueDay
+        ? dayNumber(dueDay) - dayNumber(todayInTimeZone(zone, now))
+        : 0;
       return {
         headline:
           ahead <= 0
@@ -975,7 +1015,7 @@ export function signalWords(
             : ahead === 1
               ? `${name} is due tomorrow`
               : `${name} is due in ${days(ahead)}`,
-        detail: `The ${property} is ${dateWords(f.date)} and the status is still ${c.statusLabel}. Move it on before then.`,
+        detail: `The ${property} is ${dateWords(f.date, zone)} and the status is still ${c.statusLabel}. Move it on before then.`,
       };
     }
     case "stuck":
@@ -986,7 +1026,7 @@ export function signalWords(
     case "hold_review_due":
       return {
         headline: `${name} has been paused longer than planned`,
-        detail: `Paused since ${dateWords(f.pausedSince)}${f.holdReason ? `: ${String(f.holdReason)}` : ""}. Resume it, or note what it is still waiting on.`,
+        detail: `Paused since ${dateWords(f.pausedSince, zone)}${f.holdReason ? `: ${String(f.holdReason)}` : ""}. Resume it, or note what it is still waiting on.`,
       };
     // Dev work (`dev-signals.ts`): the words lead with the WORK — the PR's
     // title, else the session's name — and say its `label` (`backend#539`,

@@ -22,7 +22,7 @@
 
 import type { SyncGraph } from "./sync-graph.js";
 import { GOOGLE_PROVIDER } from "./map-gcal-to-graph.js";
-import { writeContactShape } from "./shape-writers.js";
+import { writeContactShape, isShapeSkip } from "./shape-writers.js";
 import { GOOGLE_CONTACT_MAPPING } from "./google-sync-mappings.js";
 import { syncKindMappingSchema, type ContactMapping } from "./sync-mapping.js";
 
@@ -51,6 +51,6 @@ export function mapGoogleContactToGraph(
   person: GooglePerson
 ): GoogleContactGraph | null {
   const written = writeContactShape(CONTACT_MAPPING, person, GOOGLE_PROVIDER);
-  if (!written) return null;
+  if (isShapeSkip(written)) return null;
   return { resourceName: written.externalId, graph: written.graph };
 }

@@ -179,6 +179,7 @@ import {
 } from "./rerun-session.js";
 import { readSessionRunManifest } from "../intake/record-session-run-manifest.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
+import { proposalHeading } from "@synap-core/types/proposals/readings";
 import {
   SECTION_UPDATE_ACTION,
   SESSION_NARRATIVE_ACTION,
@@ -1431,6 +1432,31 @@ async function readStageRuns(
   };
 }
 
+/**
+ * A pending proposal's title: the ONE title reader's (`proposalHeading`) when
+ * a reading names it (an import says "Import 239 files", a capture what it
+ * saves), else the verb + noun of its type and name. The next move quotes it
+ * ("Review: …"), so it reads as the run page and the request do.
+ */
+function pendingProposalTitle(r: {
+  proposalType: string;
+  targetType: string;
+  data: unknown;
+}): string {
+  const read = proposalHeading(
+    { proposalType: r.proposalType, targetType: r.targetType, data: r.data },
+    r.data
+  );
+  return read.generic
+    ? buildObjectActionTitle({
+        action: r.proposalType,
+        objectKind: r.targetType,
+        objectName: extractProposalName(r.data) ?? null,
+        mood: "imperative",
+      })
+    : read.heading;
+}
+
 async function readPendingProposals(
   database: typeof db,
   sessionId: string
@@ -1460,12 +1486,7 @@ async function readPendingProposals(
     total: Number(totalRow?.n ?? 0),
     items: rows.map((r) => ({
       id: r.id,
-      title: buildObjectActionTitle({
-        action: r.proposalType,
-        objectKind: r.targetType,
-        objectName: extractProposalName(r.data) ?? null,
-        mood: "imperative",
-      }),
+      title: pendingProposalTitle(r),
       proposalType: r.proposalType,
       createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : null,
     })),

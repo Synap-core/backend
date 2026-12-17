@@ -19,9 +19,18 @@
  *
  * THE route, before governance (`handOffRefusal` → `route()`): a PAUSED
  * agent, and one that does not act for the session's owner, are DENIED by
- * name and never reach the governance gate; a pod agent (a room member, not a
- * hand-off) passes through to governance as before; and approving a hand-off
- * re-asks the route, so an agent paused since the proposal is refused there.
+ * name and never reach the governance gate; a pod agent (the pod runs it, it
+ * never picks work up) is refused up front too, at the agent's and the
+ * person's door (finding 1342696f), except for a delegated slot, whose turn
+ * the pod starts; and approving a hand-off re-asks the route, so an agent
+ * paused since the proposal is refused there.
+ *
+ * THE ORCHESTRATOR PROOF (founder decision 3): the gate hands the ladder
+ * `orchestratorOf` only when the acting agent is the person's CURRENT
+ * orchestrator (the agent they chose, usable; with no choice, their Synap
+ * AI; a chosen agent paused or gone means NOBODY, never Synap AI) and the call is
+ * not a reassign. The ladder's half is pinned in `@synap/database`
+ * (`resolve-agent-governance-decision.orchestrator.pglite.test.ts`).
  *
  * NOT covered here, measured: the Hub `PATCH /focus-sessions/:id` door (it
  * calls the same `gateAgentHandOff`; typecheck only).
@@ -483,7 +492,7 @@ describe("THE route decides which agent may take the session", () => {
     expect(await roster(sessionId)).toEqual([AGENT]);
   });
 
-  it("CONTROL — a pod agent is a room member, not a hand-off: governance decides as before", async () => {
+  it("a pod agent is refused up front, like a foreign one: no person is asked (1342696f)", async () => {
     const sessionId = await seedSession();
     const res = await updateFocusSession({
       sessionId,
@@ -491,8 +500,38 @@ describe("THE route decides which agent may take the session", () => {
       agentUserId: AGENT,
       addAgentId: HOUSE,
     });
-    expect(res.status).toBe("proposed");
-    expect(handOffCalls()).toHaveLength(1);
+    expect(res).toMatchObject({ status: "denied" });
+    expect((res as { reason: string }).reason).toMatch(
+      /^Twin is run by the pod/
+    );
+    expect(handOffCalls()).toHaveLength(0);
+    expect(await roster(sessionId)).toEqual([AGENT]);
+  });
+
+  it("a PERSON's add of a pod agent is refused the same way", async () => {
+    const sessionId = await seedSession();
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      addAgentId: HOUSE,
+    });
+    expect(res).toMatchObject({ status: "denied" });
+    expect((res as { reason: string }).reason).toMatch(
+      /^Twin is run by the pod/
+    );
+    expect(await roster(sessionId)).toEqual([AGENT]);
+  });
+
+  it("approving an older hand-off to a pod agent is refused at approval", async () => {
+    const sessionId = await seedSession();
+    await expect(
+      approveHandOff(sessionId, {
+        id: sessionId,
+        addAgentId: HOUSE,
+        agentName: "Twin",
+      })
+    ).rejects.toThrow(/^Twin is run by the pod/);
+    expect(await roster(sessionId)).toEqual([AGENT]);
   });
 
   it("approval re-asks the route: an agent paused since the proposal is refused, not attached", async () => {
@@ -1441,5 +1480,179 @@ describe("child acts — stop, take over, reassign", () => {
       updateFocusSession({ sessionId, userId: USER, removeAs: "stop" })
     ).rejects.toThrow(/removeAs says why an agent comes off/);
     expect(await roster(sessionId)).toEqual([HOUSE]);
+  });
+});
+
+describe("the orchestrator proof — the gate tells the ladder who is the person's orchestrator", () => {
+  /** USER's own agent (lineage: created by USER), named orchestrator below. */
+  const ORCH = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  /** Another of USER's own agents. */
+  const ORCH2 = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+
+  const proofs = () => handOffCalls().map((a) => a.orchestratorOf ?? null);
+  const pointTo = (agentId: string | null) =>
+    h.client!.query(
+      `insert into user_preferences (user_id, orchestrator_agent_id, updated_at) values ($1, $2, now())
+       on conflict (user_id) do update set orchestrator_agent_id = excluded.orchestrator_agent_id`,
+      [USER, agentId]
+    );
+
+  beforeAll(async () => {
+    await h.client!.exec(
+      `create unique index if not exists user_preferences_user_id_uq on user_preferences (user_id)`
+    );
+    await h.client!.query(
+      `insert into users (id, email, name, user_type, agent_type, created_by_user_id, is_personal_agent) values
+        ($1, 'or@x.test', 'Orchestrator', 'agent', 'claude-code', $3, false),
+        ($2, 'or2@x.test', 'Codex', 'agent', 'codex', $3, false)`,
+      [ORCH, ORCH2, USER]
+    );
+    for (const id of [ORCH, ORCH2]) {
+      await h.client!.query(
+        `insert into api_keys (id, user_id, key_type, linked_user_id, is_active) values ($1, $2, 'hub_inbound', $3, true)`,
+        [randomUUID(), id, USER]
+      );
+    }
+  });
+
+  beforeEach(async () => {
+    await pointTo(ORCH);
+    await h.client!.query(
+      `update users set is_personal_agent = false, agent_paused_at = null where id in ($1, $2)`,
+      [ORCH, ORCH2]
+    );
+  });
+
+  it("the person's orchestrator handing on: the proof names it and the person", async () => {
+    const sessionId = await seedSession([ORCH]);
+    await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: ORCH,
+      addAgentId: WORKER,
+    });
+    expect(proofs()).toEqual([{ agentUserId: ORCH, forUserId: USER }]);
+  });
+
+  it("another agent handing on: no proof", async () => {
+    const sessionId = await seedSession([AGENT]);
+    await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      addAgentId: WORKER,
+    });
+    expect(proofs()).toEqual([null]);
+  });
+
+  it("a switched orchestrator: the old one is no longer proven", async () => {
+    await pointTo(ORCH2);
+    const sessionId = await seedSession([ORCH]);
+    await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: ORCH,
+      addAgentId: WORKER,
+    });
+    expect(proofs()).toEqual([null]);
+  });
+
+  it("a paused orchestrator: the pointer reads as none, so it is not proven", async () => {
+    await h.client!.query(
+      `update users set agent_paused_at = now() where id = $1`,
+      [ORCH]
+    );
+    const sessionId = await seedSession([ORCH]);
+    await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: ORCH,
+      addAgentId: WORKER,
+    });
+    expect(proofs()).toEqual([null]);
+  });
+
+  it("a CHOSEN orchestrator that is paused: nobody orchestrates, Synap AI is NOT proven in its place", async () => {
+    // ORCH2 is the person's Synap AI; they chose ORCH, which is now paused.
+    await h.client!.query(
+      `update users set is_personal_agent = true where id = $1`,
+      [ORCH2]
+    );
+    await h.client!.query(
+      `update users set agent_paused_at = now() where id = $1`,
+      [ORCH]
+    );
+    const sessionId = await seedSession([ORCH2]);
+    await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: ORCH2,
+      addAgentId: WORKER,
+    });
+    expect(proofs()).toEqual([null]);
+    // CONTROL: with no choice at all, the same Synap AI IS the orchestrator.
+    permSpy.mockClear();
+    await pointTo(null);
+    const own = await seedSession([ORCH2]);
+    await updateFocusSession({
+      sessionId: own,
+      userId: USER,
+      agentUserId: ORCH2,
+      addAgentId: WORKER,
+    });
+    expect(proofs()).toEqual([{ agentUserId: ORCH2, forUserId: USER }]);
+  });
+
+  it("no pointer: the person's Synap AI is the orchestrator, unless it is paused", async () => {
+    await pointTo(null);
+    await h.client!.query(
+      `update users set is_personal_agent = true where id = $1`,
+      [ORCH]
+    );
+    const first = await seedSession([ORCH]);
+    await updateFocusSession({
+      sessionId: first,
+      userId: USER,
+      agentUserId: ORCH,
+      addAgentId: WORKER,
+    });
+    expect(proofs()).toEqual([{ agentUserId: ORCH, forUserId: USER }]);
+
+    permSpy.mockClear();
+    await h.client!.query(
+      `update users set agent_paused_at = now() where id = $1`,
+      [ORCH]
+    );
+    const second = await seedSession([ORCH]);
+    await updateFocusSession({
+      sessionId: second,
+      userId: USER,
+      agentUserId: ORCH,
+      addAgentId: WORKER,
+    });
+    expect(proofs()).toEqual([null]);
+  });
+
+  it("a reassign (add one, take another off in the same call) never carries the proof", async () => {
+    const sessionId = await seedSession([ORCH, AGENT]);
+    await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: ORCH,
+      addAgentId: WORKER,
+      removeAgentId: AGENT,
+    });
+    expect(proofs()).toEqual([null]);
+    // CONTROL: taking ITSELF off is not a reassign of another agent's work.
+    permSpy.mockClear();
+    const own = await seedSession([ORCH]);
+    await updateFocusSession({
+      sessionId: own,
+      userId: USER,
+      agentUserId: ORCH,
+      addAgentId: WORKER,
+      removeAgentId: ORCH,
+    });
+    expect(proofs()).toEqual([{ agentUserId: ORCH, forUserId: USER }]);
   });
 });

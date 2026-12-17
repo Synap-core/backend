@@ -37,6 +37,7 @@ import {
   views,
   documents,
   documentVersions,
+  documentVersionIsDraft,
   entities,
   profiles,
   relations,
@@ -1214,9 +1215,16 @@ export const viewsRouter = router({
         // Log reap failures — a swallowed delete leaks an empty doc row with
         // zero observability otherwise.
         if (docId) {
+          // Drafts only: a release cannot be deleted while its document
+          // exists (0533); the document delete below cascades to any.
           await db
             .delete(documentVersions)
-            .where(eq(documentVersions.documentId, docId))
+            .where(
+              and(
+                eq(documentVersions.documentId, docId),
+                documentVersionIsDraft()
+              )
+            )
             .catch((reapErr: unknown) =>
               logger.warn(
                 { err: reapErr, docId },

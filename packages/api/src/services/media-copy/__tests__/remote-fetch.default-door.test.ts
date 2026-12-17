@@ -1,7 +1,8 @@
 /**
- * The media copy fetches through `safePublicFetch` by default — the door that
- * resolves the hostname, refuses a private address on any hop and pins the
- * socket (DNS rebinding). The door itself is tested in
+ * The byte layer's buffered fetch (`fetchGuardedBytes`, every buffered
+ * outside file of the one door) goes through `safePublicFetch` by default:
+ * the door that resolves the hostname, refuses a private address on any hop
+ * and pins the socket (DNS rebinding). The door itself is tested in
  * shared-utils/src/pinned-fetch.test.ts; this pins the SEAM: a refactor back
  * to the hostname-only `safeExternalFetch` turns this red.
  */
@@ -24,11 +25,14 @@ vi.mock("@synap/shared-utils", async (importOriginal) => ({
   safeExternalFetch: h.externalFetch,
 }));
 
-import { fetchExternalImage } from "../fetch-image.js";
+import { fetchGuardedBytes } from "../remote-fetch.js";
 
-describe("fetchExternalImage default door", () => {
+describe("fetchGuardedBytes default door", () => {
   it("goes through safePublicFetch and maps its refusal to 'blocked'", async () => {
-    const got = await fetchExternalImage("https://rebind.example/a.png");
+    const got = await fetchGuardedBytes("https://rebind.example/a.png", {
+      maxBytes: 1024,
+      timeoutMs: 5_000,
+    });
     expect(got).toEqual({ ok: false, reason: "blocked" });
     expect(h.publicFetch).toHaveBeenCalledTimes(1);
     expect(h.externalFetch).not.toHaveBeenCalled();

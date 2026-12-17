@@ -8,7 +8,8 @@
  */
 
 import type { ReactNode } from "react";
-import { CardBody } from "@heroui/react";
+import { Button, CardBody } from "@heroui/react";
+import { RotateCw } from "lucide-react";
 import { ReceiverShell, type ReceiverWidth } from "../_lib/receiver-shell";
 import { PageSkeleton } from "../(admin)/components/page-header";
 import { ObjectPage, type ObjectPageProps } from "../_lib/object/object-page";
@@ -17,6 +18,7 @@ import type { ObjectCrumb } from "../_lib/object/object-header";
 import { objectReadsWide } from "../_lib/object/object-width";
 import type { ObjectFrame } from "../_lib/object/views/object-frame";
 import { labelForOpenType } from "./open-params";
+import { openT } from "./copy";
 import { OpenReader, type ReaderModes } from "./open-reader";
 import { PageReader } from "./open-page";
 import type { ReaderLayout } from "./reader-model";
@@ -94,6 +96,7 @@ export function OpenMessage({
   message,
   chip,
   breadcrumb,
+  action,
 }: {
   kind: string;
   title: string;
@@ -101,6 +104,8 @@ export function OpenMessage({
   chip: string;
   /** The trail back, when the page opened from another object. */
   breadcrumb?: ObjectCrumb[];
+  /** The one thing to do about it (a failure's Try again). */
+  action?: ReactNode;
 }) {
   return (
     <OpenObject
@@ -111,6 +116,7 @@ export function OpenMessage({
         summary: message,
         status: { kind: "unknown", label: chip },
         breadcrumb,
+        primaryAction: action,
       }}
     />
   );
@@ -120,11 +126,21 @@ export function OpenFailure({
   kind,
   failure,
   breadcrumb,
+  onRetry,
+  retrying = false,
 }: {
   kind: string;
   failure: LoadFailure;
   id: string;
   breadcrumb?: ObjectCrumb[];
+  /**
+   * Read it again. Offered only for a failure another try may clear: the
+   * message says "Try again", so the page holds the button that does it
+   * (page grammar §6: a failed state keeps its retry inside).
+   */
+  onRetry?: () => void;
+  /** The read is being asked again. */
+  retrying?: boolean;
 }) {
   return (
     <OpenMessage
@@ -133,6 +149,21 @@ export function OpenFailure({
       message={failure.message}
       chip={failure.chip}
       breadcrumb={breadcrumb}
+      action={
+        onRetry && failure.retry ? (
+          <Button
+            size="sm"
+            variant="flat"
+            radius="full"
+            data-open-retry=""
+            startContent={<RotateCw aria-hidden className="h-3.5 w-3.5" />}
+            isLoading={retrying}
+            onPress={onRetry}
+          >
+            {openT()("failure.retry")}
+          </Button>
+        ) : undefined
+      }
     />
   );
 }

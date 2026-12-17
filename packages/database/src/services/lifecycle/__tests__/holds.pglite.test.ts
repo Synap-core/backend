@@ -15,6 +15,11 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { randomUUID } from "node:crypto";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { HOLD_REQUIRED_MESSAGE } from "@synap-core/types/lifecycle";
+import {
+  addCalendarDays,
+  dayStartIn,
+  todayInTimeZone,
+} from "@synap-core/types/time";
 import { ddlFor, makeLifecyclePglite } from "./lifecycle-pglite.js";
 import { declareLifecycle } from "../declare-lifecycle.js";
 import {
@@ -267,6 +272,40 @@ describe("entity pause (applyStatusMove)", () => {
       awaiting: { subjectType: "entity", subjectId: awaited.entityId },
     });
     expect(found.map((x) => x.subjectId)).toEqual([waiter.entityId]);
+  });
+
+  it("a dated hold on a whole day resumes at the START of that day in its owner's zone, never at midnight UTC (THE ONE DATE RULE: a trigger)", async () => {
+    const AUCKLAND = "Pacific/Auckland";
+    await h.pg.exec(`alter table users add column if not exists timezone text`);
+    await h.pg.query(
+      `insert into users (id, timezone) values ('u1', $1)
+       on conflict (id) do update set timezone = excluded.timezone`,
+      [AUCKLAND]
+    );
+    try {
+      const day = addCalendarDays(todayInTimeZone(AUCKLAND), 5);
+      const target = await engagement();
+      const r = await applyStatusMove(db, {
+        target,
+        expectedFrom: "running",
+        to: "on-hold",
+        actor: AGENT,
+        hold: { on: "external", ref: "company:acme", until: { date: day } },
+      });
+      expect(r.status).toBe("moved");
+      // Auckland's day starts 11 or 13 hours before that day's UTC midnight.
+      const start = dayStartIn(day, AUCKLAND).getTime();
+      expect(start).toBeLessThan(Date.parse(`${day}T00:00:00.000Z`));
+      const dueAt = async (ms: number) =>
+        (await listHolds(db, { resumeDueBy: new Date(ms) }, new Date(ms))).some(
+          (x) => x.subjectId === target.entityId
+        );
+      expect(await dueAt(start - 60_000)).toBe(false);
+      // Before UTC's midnight: 'a day is midnight UTC' would not resume it.
+      expect(await dueAt(start + 60_000)).toBe(true);
+    } finally {
+      await h.pg.query(`delete from users where id = 'u1'`);
+    }
   });
 });
 

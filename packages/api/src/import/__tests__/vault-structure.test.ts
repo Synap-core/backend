@@ -66,7 +66,7 @@ function build(
       ...(n.date ? { date: n.date } : {}),
     },
   }));
-  // Records drawn out of the first WineSafe note (people), referenced by it.
+  // Records drawn out of the first WineSafe note (people), derived from it.
   for (let k = 0; k < people; k++) {
     operations.push({
       op: "create_entity",
@@ -76,9 +76,9 @@ function build(
     });
     operations.push({
       op: "create_relation",
-      type: "references",
-      sourceRef: "src1",
-      targetRef: `e${k}`,
+      type: "derived_from",
+      sourceRef: `e${k}`,
+      targetRef: "src1",
     });
   }
   const corpusMap = buildCorpusMap(
