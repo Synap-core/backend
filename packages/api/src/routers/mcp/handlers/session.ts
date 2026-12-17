@@ -2068,6 +2068,9 @@ export const sessionHandlers = {
           ...(result.criteriaChange
             ? { criteriaChange: result.criteriaChange }
             : {}),
+          // A hand-off proposal: the work type the agent will be handed, so
+          // a code hand-off that reads work-folder adds its PR outcome.
+          ...(result.work ? { work: result.work } : {}),
           ...((result.warnings?.length ?? 0) +
             outcomeWarnings.length +
             askLifeWarnings.length >

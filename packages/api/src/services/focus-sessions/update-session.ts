@@ -16,6 +16,7 @@
 
 import type { ClaimHeldByCriterion } from "./satisfy-expected-output.js";
 import type { PlaybookRunner } from "@synap/playbooks";
+import type { WorkProtocol } from "@synap-core/types/agents";
 import type { EnterStageResult } from "../playbooks/stage-runner.js";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -524,6 +525,11 @@ export type UpdateFocusSessionResult =
       subSessionsFiled?: string[];
       /** The criteria change, filed on its own beside this proposal. */
       criteriaChange?: CriteriaChangeOutcome;
+      /**
+       * When this proposal IS an agent's hand-off: the work type the agent
+       * will be handed (`AgentHandOffDecision.work`).
+       */
+      work?: WorkProtocol;
       /**
        * Parts of the patch the pod did not keep, while the rest was proposed:
        * today the questions the escalation stop took out (P11).
@@ -3616,6 +3622,7 @@ export async function updateFocusSession(
             summary: handOff.summary,
             reviewPath: handOff.reviewPath,
             reviewUrl: handOff.reviewUrl,
+            ...(handOff.work ? { work: handOff.work } : {}),
             ...(stoppedQuestions ? { warnings: [stoppedQuestions] } : {}),
           };
         }
