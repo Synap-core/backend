@@ -122,7 +122,12 @@ describe("setSkillApproved", () => {
   });
 
   it("a pod-scoped skill bound to the owner's space needs a pod admin (finding 1f9dedf5)", async () => {
-    state.skill = { id: "s1", workspaceId: "ws", scope: "pod", approved: false };
+    state.skill = {
+      id: "s1",
+      workspaceId: "ws",
+      scope: "pod",
+      approved: false,
+    };
     await expect(
       setSkillApproved({ userId: "u", skillId: "s1", approved: true })
     ).rejects.toThrow(/pod admin/);

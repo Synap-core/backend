@@ -111,9 +111,12 @@ async function skillAt(scope: "pod" | "workspace" | "user" | null) {
 }
 
 const isOn = async () =>
-  (await q<{ approved: boolean }>(`select approved from skills where id = $1`, [
-    SKILL,
-  ])).rows[0]!.approved;
+  (
+    await q<{ approved: boolean }>(
+      `select approved from skills where id = $1`,
+      [SKILL]
+    )
+  ).rows[0]!.approved;
 
 /** Turn it on: the door's proof of presence is not the subject here. */
 const turnOn = (userId: string) =>
