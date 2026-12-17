@@ -1415,9 +1415,7 @@ function FormControl({
         setErrors(onAnswer({ type: "form", draft }) ?? {});
       }}
     >
-      <div className={SECTION_LABEL}>
-        {rt("ask.yourAnswer")}
-      </div>
+      <div className={SECTION_LABEL}>{rt("ask.yourAnswer")}</div>
       {control.note && (
         <p className="text-[12.5px] text-foreground/75">{control.note}</p>
       )}

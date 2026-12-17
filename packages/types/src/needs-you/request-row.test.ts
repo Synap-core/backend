@@ -121,7 +121,9 @@ describe("requestRow — what · what it holds · who and where", () => {
 
   it("line 3 names the goal the work serves, as a door; never on that goal's own page (plan 25a50ba4 L2)", () => {
     const G = "22222222-2222-4222-8222-222222222222";
-    const row = rowOf(owed({ goal: { id: G, name: "Mascotte Minerve en 3D" } }));
+    const row = rowOf(
+      owed({ goal: { id: G, name: "Mascotte Minerve en 3D" } })
+    );
     expect(requestRow(row).who.at(-1)).toEqual({
       kind: "door",
       role: "goal",

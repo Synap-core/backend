@@ -13,13 +13,7 @@
  * A failed read THROWS: the caller decides (a row without its goal name is
  * still the row; see `withGoals` in `routers/signals.ts`).
  */
-import {
-  db,
-  eq,
-  focusSessions,
-  inArray,
-  projectTracks,
-} from "@synap/database";
+import { db, eq, focusSessions, inArray, projectTracks } from "@synap/database";
 import type { Signal, SignalGoal } from "./needs-you-union.js";
 
 /** The session a needs-you row belongs to: its group, else its source or door. */

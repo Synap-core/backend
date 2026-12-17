@@ -65,9 +65,7 @@ export async function openQuestionsOfSessions(
     })
     .from(focusSessions)
     .innerJoin(messages, eq(messages.channelId, focusSessions.channelId))
-    .where(
-      and(inArray(focusSessions.id, ids), ...openRoomQuestionConditions())
-    )
+    .where(and(inArray(focusSessions.id, ids), ...openRoomQuestionConditions()))
     .orderBy(focusSessions.id, desc(messages.timestamp), desc(messages.id));
   const out = new Map<string, OpenSessionQuestion>();
   for (const r of rows) {

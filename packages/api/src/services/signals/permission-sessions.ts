@@ -217,16 +217,19 @@ export async function listSessionsWaitingOnYouToRun(
   const handed = (
     r: NobodyRunningSession,
     by: "notRunning" | "finished"
-  ): PermissionSessionSignalInput => ({
-    id: r.id,
-    title: r.title,
-    goal: r.goal,
-    runnerState: null,
-    [by]: { agentUserId: r.agentUserId, agentName: r.agentName },
-    since: r.since,
-    projectId: r.projectId,
-    workspaceId: r.workspaceId,
-  });
+  ): PermissionSessionSignalInput => {
+    const agent = { agentUserId: r.agentUserId, agentName: r.agentName };
+    return {
+      id: r.id,
+      title: r.title,
+      goal: r.goal,
+      runnerState: null,
+      ...(by === "finished" ? { finished: agent } : { notRunning: agent }),
+      since: r.since,
+      projectId: r.projectId,
+      workspaceId: r.workspaceId,
+    };
+  };
   return {
     sessions: [
       ...terminal.sessions,

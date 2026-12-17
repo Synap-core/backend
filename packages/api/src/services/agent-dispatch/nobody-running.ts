@@ -390,7 +390,11 @@ export async function listSessionsNobodyRuns(q: {
     if (!a) continue;
     const at = r.handedAt ? new Date(r.handedAt) : null;
     const handed = at && Number.isFinite(at.getTime()) ? at : null;
-    const since = nobodyRunningSince({ wake: a.wake.state, handedAt: handed, now });
+    const since = nobodyRunningSince({
+      wake: a.wake.state,
+      handedAt: handed,
+      now,
+    });
     if (!since) continue;
     const row = {
       id: r.id,
