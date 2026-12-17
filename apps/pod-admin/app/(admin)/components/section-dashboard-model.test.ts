@@ -186,6 +186,7 @@ describe("Now: one card per page, in the sidebar's order", () => {
     expect(dash("data").cards.map((c) => c.page.id)).toEqual([
       "kinds",
       "entities",
+      "documents",
     ]);
     const safety = dash("safety").cards.map((c) => c.page.id);
     expect(pagesOf("safety").map((p) => p.id)).toContain("audit");

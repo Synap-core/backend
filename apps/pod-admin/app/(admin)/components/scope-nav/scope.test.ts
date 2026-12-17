@@ -190,7 +190,11 @@ describe("scopedSectionView: the pod sidebar's sections, inside the scope", () =
           q(p.href.split("?")[1]).get("space"),
         ])
       );
-    expect(space(ws, "data")).toEqual({ kinds: null, entities: WS });
+    expect(space(ws, "data")).toEqual({
+      kinds: null,
+      entities: WS,
+      documents: WS,
+    });
     expect(space(ws, "engine")).toEqual({
       processes: WS,
       automations: null,
