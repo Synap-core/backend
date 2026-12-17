@@ -12,11 +12,13 @@ const state = vi.hoisted(() => ({
   skill: null as null | {
     id: string;
     workspaceId: string | null;
+    scope: string | null;
     approved: boolean;
   },
   packs: [] as Array<{ id: string }>,
   writes: [] as unknown[],
   role: "owner" as string | null,
+  podAdmin: false,
 }));
 const enqueueSyncForCapability = vi.hoisted(() =>
   vi.fn(async () => ({ queued: 1, debounced: 0 }))
@@ -55,7 +57,7 @@ vi.mock("@synap-core/core", async (importOriginal) => ({
 }));
 vi.mock("../../utils/workspace-role.js", () => ({
   getWorkspaceRole: async () => state.role,
-  requirePodAdmin: async () => undefined,
+  isPodAdmin: async () => state.podAdmin,
 }));
 vi.mock("../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("./capability-nango-sync.js", () => ({ enqueueSyncForCapability }));
@@ -69,10 +71,16 @@ vi.mock("../presence/gate.js", () => ({ assertPresenceForRequest }));
 import { setSkillApproved } from "./set-skill-approved.js";
 
 beforeEach(() => {
-  state.skill = { id: "s1", workspaceId: "ws", approved: false };
+  state.skill = {
+    id: "s1",
+    workspaceId: "ws",
+    scope: "workspace",
+    approved: false,
+  };
   state.packs = [{ id: "pack-google" }];
   state.writes = [];
   state.role = "owner";
+  state.podAdmin = false;
   enqueueSyncForCapability.mockClear();
   assertPresenceForRequest.mockReset();
   assertPresenceForRequest.mockResolvedValue(undefined);
@@ -86,7 +94,12 @@ describe("setSkillApproved", () => {
   });
 
   it("an already-on verb, or turning one OFF, queues nothing", async () => {
-    state.skill = { id: "s1", workspaceId: "ws", approved: true };
+    state.skill = {
+      id: "s1",
+      workspaceId: "ws",
+      scope: "workspace",
+      approved: true,
+    };
     await setSkillApproved({ userId: "u", skillId: "s1", approved: true });
     await setSkillApproved({ userId: "u", skillId: "s1", approved: false });
     expect(enqueueSyncForCapability).not.toHaveBeenCalled();
@@ -106,6 +119,17 @@ describe("setSkillApproved", () => {
     ).rejects.toThrow(/workspace owners/);
     expect(state.writes).toEqual([]);
     expect(enqueueSyncForCapability).not.toHaveBeenCalled();
+  });
+
+  it("a pod-scoped skill bound to the owner's space needs a pod admin (finding 1f9dedf5)", async () => {
+    state.skill = { id: "s1", workspaceId: "ws", scope: "pod", approved: false };
+    await expect(
+      setSkillApproved({ userId: "u", skillId: "s1", approved: true })
+    ).rejects.toThrow(/pod admin/);
+    expect(state.writes).toEqual([]);
+    state.podAdmin = true;
+    await setSkillApproved({ userId: "u", skillId: "s1", approved: true });
+    expect(state.writes).toEqual([expect.objectContaining({ approved: true })]);
   });
 
   describe("proof of presence (W3: turning a skill or tool ON is sensitive)", () => {
