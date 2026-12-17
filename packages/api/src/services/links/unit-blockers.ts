@@ -58,11 +58,7 @@ type BlockerKey =
   | { blockerTrackId: string; blockerEntityId?: never };
 
 export type UnitBlockerReason =
-  | "not_found"
-  | "self_blocker"
-  | "cycle"
-  | "denied"
-  | "error";
+  "not_found" | "self_blocker" | "cycle" | "denied" | "error";
 
 export type UnitBlockerReport = BlockerKey &
   (
