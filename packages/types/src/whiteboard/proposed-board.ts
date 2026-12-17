@@ -33,7 +33,11 @@ import type {
   CellFrameProposedField,
 } from "../cell-bridge/proposed-input.js";
 import { resolveProposalAction } from "../proposals/action.js";
-import { isItemRejected, readItemPackRefs } from "../proposals/item-pack.js";
+import {
+  isItemRejected,
+  readItemOutcomes,
+  readItemPackRefs,
+} from "../proposals/item-pack.js";
 
 /** The board changes a board draws on itself. */
 export const BOARD_CHANGE_ACTIONS = ["update_shapes", "delete_shapes"] as const;
@@ -173,6 +177,24 @@ export function proposalItemRefs(
 ): string[] {
   const board = boardChangeOf({ ...p, id: p.id ?? "" });
   return board ? board.fields.map((f) => f.path) : readItemPackRefs(p.data);
+}
+
+/**
+ * "Kept N of M": how many of a decided request's items applied when the
+ * reviewer left some out, read from what approval recorded
+ * (`data.outcomes[ref]` = `skipped_by_reviewer`). Null when none was left
+ * out, or the request has no items (`proposalItemRefs`).
+ */
+export function keptOfItems(
+  p: Omit<BoardRequestFacts, "id"> & { id?: string }
+): { kept: number; of: number } | null {
+  const refs = proposalItemRefs(p);
+  if (refs.length === 0) return null;
+  const outcomes = readItemOutcomes(p.data);
+  const skipped = refs.filter(
+    (ref) => outcomes[ref]?.outcome === "skipped_by_reviewer"
+  ).length;
+  return skipped > 0 ? { kept: refs.length - skipped, of: refs.length } : null;
 }
 
 /** The fields of a request the reviewer has not left out. */

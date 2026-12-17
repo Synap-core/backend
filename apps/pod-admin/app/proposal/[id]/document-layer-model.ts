@@ -57,6 +57,11 @@ export interface DecidedLineView {
    * take it back and to open it. Null when no named rule decided it.
    */
   rule: { id: string; name: string } | null;
+  /**
+   * "Kept 2 of 3": approved with some of its items left out (a board
+   * change's shapes, `keptOfItems`). Absent when it applied whole.
+   */
+  kept?: string;
 }
 
 /**
@@ -65,7 +70,10 @@ export interface DecidedLineView {
  * Undo is offered are the shared `decidedLine`'s.
  */
 export function decidedLineOf(
-  input: Parameters<typeof decidedLine>[0]
+  input: Parameters<typeof decidedLine>[0] & {
+    /** Approved with items left out (`keptOfItems`). */
+    kept?: { kept: number; of: number } | null;
+  }
 ): DecidedLineView | null {
   const line = decidedLine(input);
   if (!line) return null;
@@ -87,7 +95,15 @@ export function decidedLineOf(
         : by.kind === "person"
           ? t("decided.rejectedBy", { who: by.name })
           : t("decided.rejected");
-  return { mark: line.mark, words, undo: line.undo, rule: line.rule };
+  return {
+    mark: line.mark,
+    words,
+    undo: line.undo,
+    rule: line.rule,
+    ...(line.mark === "approved" && input.kept
+      ? { kept: t("decided.kept", { kept: input.kept.kept, of: input.kept.of }) }
+      : {}),
+  };
 }
 
 /**

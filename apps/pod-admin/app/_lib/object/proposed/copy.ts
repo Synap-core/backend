@@ -35,6 +35,17 @@ export const en = {
     "{n, plural, one {Changes # shape on the board} other {Changes # shapes on the board}}",
   "board.removes":
     "{n, plural, one {Removes # shape from the board} other {Removes # shapes from the board}}",
+  // A board change decided shape by shape: each shape can be left out.
+  "board.shapes.toggle": "Choose shapes · {kept} of {n} will change",
+  "board.shapes.label": "The shapes this change touches",
+  "board.shape.name": "Shape {n}",
+  "board.shape.text": "“{text}”",
+  "board.shape.line": "{name}: {what}",
+  "board.shape.moved": "moved",
+  "board.shape.resized": "resized",
+  "board.shape.restyled": "restyled",
+  "board.shape.removed": "removed",
+  "board.shape.leftOut": "Left out, stays as it is",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -65,6 +76,16 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {Modifie # forme du tableau} other {Modifie # formes du tableau}}",
   "board.removes":
     "{n, plural, one {Retire # forme du tableau} other {Retire # formes du tableau}}",
+  "board.shapes.toggle": "Choisir les formes · {kept} sur {n} changeront",
+  "board.shapes.label": "Les formes que touche cette modification",
+  "board.shape.name": "Forme {n}",
+  "board.shape.text": "«\u00a0{text}\u00a0»",
+  "board.shape.line": "{name} : {what}",
+  "board.shape.moved": "déplacée",
+  "board.shape.resized": "redimensionnée",
+  "board.shape.restyled": "restylée",
+  "board.shape.removed": "retirée",
+  "board.shape.leftOut": "Laissée de côté, reste telle quelle",
 };
 
 export const PROPOSED_CHANGES_CATALOGS = { en, fr };

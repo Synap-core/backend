@@ -8,6 +8,7 @@
 import { describe, expect, it } from "vitest";
 import {
   boardChangeOf,
+  keptOfItems,
   proposalItemRefs,
   proposedBoardState,
 } from "./proposed-board.js";
@@ -253,5 +254,19 @@ describe("a shape left out (slice 2)", () => {
     };
     const tally = tallyItemPack(approved, proposalItemRefs(update));
     expect([tally.applied, tally.total, tally.rejected]).toEqual([1, 2, 1]);
+    expect(keptOfItems({ ...update, data: approved })).toEqual({
+      kept: 1,
+      of: 2,
+    });
+  });
+
+  it("kept N of M is said only when approval recorded a shape left out", () => {
+    // Approved whole (no outcomes), or left out but not yet approved.
+    expect(keptOfItems(update)).toBeNull();
+    expect(keptOfItems(leaving(update, "shape:a"))).toBeNull();
+    // Not an item list at all.
+    expect(
+      keptOfItems(stored("p", "place", { viewId: VIEW, resources: [] }))
+    ).toBeNull();
   });
 });
