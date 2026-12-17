@@ -2806,7 +2806,7 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "profile/create": "disruptive", // schema (2.08)
   "profile/grant_access": "disruptive", // scope (ADMIN)
   "profile/change_scope": "disruptive", // scope (ADMIN)
-  "profile/change_posture": "disruptive", // gov: how agents treat a kind
+  "profile/change_posture": "disruptive", // struct: how agents treat a kind (2.09)
   "profile/renderer.set": "disruptive", // struct (2.09)
   "project/create": "disruptive", // struct: a new commitment (explicit choice)
   "project/delete": "disruptive", // destroy
@@ -3018,7 +3018,9 @@ export const GATE_DOOR_REACH = {
   "profile/create": "schema",
   "profile/grant_access": "scope",
   "profile/change_scope": "scope",
-  "profile/change_posture": "gov",
+  // A kind's AI posture is a setting of the kind, structure-floored like its
+  // renderer (AGENT_STRUCTURE_DOOR_CLASS): its reach is the floor's, struct.
+  "profile/change_posture": "struct",
   "profile/renderer.set": "struct",
   "project/create": "struct",
   "project/delete": "destroy-hard",
