@@ -191,6 +191,7 @@ describe("what a run loses or blurs is counted, so a high score cannot hide it",
       foldedFiles: ["Atlas.md"],
       lostBodies: ["Atlas.md", "Info/IA.md"],
       pathTwins: [nfc],
+      proposedUpdates: [],
     });
     const matched = measureImportIntegrity({
       items: [],
@@ -210,6 +211,48 @@ describe("what a run loses or blurs is counted, so a high score cannot hide it",
       rawPaths: [],
     });
     expect(integrity.lostBodies).toEqual(["Atlas.md"]);
+  });
+
+  it("a row whose file's text is proposed as an update of its name-matched record is not lost (finding 58fee15d)", () => {
+    const integrity = measureImportIntegrity({
+      items: files,
+      refOfItem: (i) => `src${i}`,
+      linkedByName: new Set(["src1", "src2"]),
+      proposedUpdates: new Set(["src2"]),
+      rawPaths: [],
+    });
+    expect(integrity.lostBodies).toEqual(["Atlas.md"]);
+    expect(integrity.proposedUpdates).toEqual(["Info/IA.md"]);
+    const q = buildImportQualityReport({
+      operations: [
+        {
+          op: "create_entity",
+          ref: "src0",
+          profileSlug: "note",
+          title: "Hub",
+        },
+      ],
+      integrity: { ...integrity, lostBodies: [] },
+    });
+    // Counted as a proposed update: no blocker, no loss in the score.
+    expect(q.counts).toMatchObject({ lostBodies: 0, proposedUpdates: 1 });
+    expect(q.findings.find((f) => f.id === "lost-bodies")).toBeUndefined();
+    expect(q.findings.find((f) => f.id === "proposed-updates")).toMatchObject({
+      severity: "info",
+      metric: 1,
+    });
+    const without = buildImportQualityReport({
+      operations: [
+        {
+          op: "create_entity",
+          ref: "src0",
+          profileSlug: "note",
+          title: "Hub",
+        },
+      ],
+      integrity: { lostBodies: [], foldedFiles: [], pathTwins: [] },
+    });
+    expect(q.score).toBe(without.score);
   });
 
   it("podHoldsFileText: the stored hash decides, else the body as the pod stores it", () => {

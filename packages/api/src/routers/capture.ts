@@ -112,6 +112,10 @@ import { describeAiFailure, type AiFailureClass } from "../utils/ai-failure.js";
 import type { IsFailureAction } from "@synap-core/types";
 import { resolveAiFailureState } from "@synap-core/types/ai-availability";
 import { classifyDegradedReason } from "../services/capture-agent/capture-degraded-guidance.js";
+import {
+  captureFileMedia,
+  IMAGE_FORMAT_NOT_READ,
+} from "../services/capture-agent/capture-file-media.js";
 import { findDegradedCaptureIdentity } from "../services/capture-agent/degraded-capture-identity.js";
 import {
   eq,
@@ -1479,6 +1483,14 @@ const captureBaseRouter = router({
         deprecatedCapturePaths("structure", input)
       );
 
+      // A file's media type is its BYTES', never its extension's: every
+      // reader below (the image model, the kept original) gets the true one
+      // (finding be596c79: an AVIF named .png was sent as image/png).
+      const fileMedia = input.file ? captureFileMedia(input.file) : null;
+      if (input.file && fileMedia && fileMedia.mimeType !== input.file.mimeType) {
+        input.file = { ...input.file, mimeType: fileMedia.mimeType };
+      }
+
       // Text is optional now (a `file` may carry the payload instead); guard
       // every `input.text` use. The item-fallback below needs SOME text, so use
       // a safe local that prefers text and falls back to a filename hint.
@@ -2173,6 +2185,26 @@ const captureBaseRouter = router({
         ...(visionModelId ? { visionModelId } : {}),
         timeoutMs: STRUCTURE_TIMEOUT_MS,
       };
+      // A photo in a format the image model does not read (AVIF, HEIC) and
+      // nothing else to structure: the reading step is skipped and the reason
+      // said; the file is kept as the run's source (a file not read keeps its
+      // bytes). Never sent to be refused and reported as an outage.
+      if (fileMedia?.notReadByVision && !input.text?.trim()) {
+        return finishIntake({
+          ...(await degradedWithIdentity(IMAGE_FORMAT_NOT_READ, {
+            cause: "unknown",
+            attempts: 0,
+            failureClass: "unknown",
+          })),
+          extraction: {
+            kind: "image",
+            extractor: "vision",
+            degraded: true,
+            degradedReason: IMAGE_FORMAT_NOT_READ,
+            warnings: [fileMedia.notReadByVision.message],
+          },
+        });
+      }
       let structureResult: Awaited<ReturnType<typeof client.structure>>;
       // Attempts made: one, plus each retry `onRetry` reports (an auth throw
       // leaves the loop without an outcome to read them from).
