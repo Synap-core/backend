@@ -1,8 +1,10 @@
 /**
  * A run NOBODY CLAIMED is the person's to decide. The run reaper marks a
  * `queued` run its holder never took `blocked`, with the reason and who was
- * passed over (`playbook-run-reaper.ts`); this file asks the person through
- * the one run ask door (`raiseRunAsk`), the reason as the card's `why`.
+ * passed over (`playbook-run-reaper.ts`); the built-in rule
+ * `builtin:blocked-run-asks-you` then asks the person through the one run
+ * ask door (`raiseRunAsk`), the reason as the card's `why`, and the answer
+ * router brings the answer back here ({@link runBlockedQuestion}, R5c).
  *
  * ONE CARD PER AUTOMATION: the blocked runs an automation started share the
  * card of the first one asked, and the answer applies to all of them. The
@@ -17,7 +19,7 @@
  * A card asked before the choice existed answers yes / no: yes = the same
  * runner, no = stop.
  * The take-back is a compare-and-set from `blocked`, so a second answer or a
- * redelivered event dispatches nothing. A run that moved meanwhile (claimed
+ * redelivered fact dispatches nothing. A run that moved meanwhile (claimed
  * after all) is left as it is.
  */
 import { createLogger } from "@synap-core/core";
@@ -37,7 +39,7 @@ import {
 import type { SQL } from "drizzle-orm";
 import type { PlaybookRun } from "@synap/database/schema";
 import { a2aiTurnPendingIn } from "@synap/jobs";
-import { registerReactor, type Reactor } from "@synap/events";
+import { isReactionFact } from "@synap/jobs/utils/reactions.js";
 import type { ExpectedOutput, SlotAsk } from "@synap/playbooks";
 import type { RunHolder } from "@synap-core/types/units";
 import {
@@ -48,6 +50,7 @@ import {
 import { normalizeExpectedLabel } from "../focus-sessions/expected-label.js";
 import { raiseRunAsk } from "./run-ask.js";
 import { rowsOf } from "../../utils/execute-rows.js";
+import type { QuestionKind } from "../reactions/answer-router.js";
 
 const logger = createLogger({ module: "run-blocked-ask" });
 
@@ -349,85 +352,66 @@ export async function applyBlockedRunAnswer(p: {
   return out;
 }
 
-/** A run moved to `blocked`: ask its person. */
-export const runBlockedAskReactor: Reactor = {
-  id: "run-blocked-ask",
-  match: (payload) =>
-    payload.subjectType === "playbook_run" &&
-    payload.action === "transition" &&
-    payload.data?.to === "blocked",
-  async handler(payload) {
-    try {
-      await askAboutBlockedRun(
-        payload.subjectId,
-        typeof payload.data?.reason === "string" ? payload.data.reason : ""
-      );
-    } catch (err) {
-      logger.error(
-        { err, runId: payload.subjectId },
-        "asking the person about a blocked run FAILED"
-      );
-    }
+/**
+ * The question kind "Nobody started this run" (R5c, the answer router's
+ * registry, `reactions/answer-router.ts`). Asked by the built-in rule
+ * `builtin:blocked-run-asks-you` when a run moves to `blocked`; its answer
+ * reaches {@link applyBlockedRunAnswer}. Its slot is a plain `decision`, so
+ * the kind is recognized by its label: the one place that reads it.
+ */
+export const runBlockedQuestion: QuestionKind = {
+  key: "run_blocked",
+  async planAsk(target, trigger) {
+    if (target.subjectType !== "playbook_run") return null;
+    const [run] = await db
+      .select({
+        status: playbookRuns.status,
+        sessionId: playbookRuns.sessionId,
+      })
+      .from(playbookRuns)
+      .where(eq(playbookRuns.id, target.subjectId))
+      .limit(1);
+    if (!run || run.status !== "blocked" || !run.sessionId) return null;
+    // The reaper's words for why nobody started it: the card's `why`.
+    const reason =
+      !isReactionFact(trigger) && typeof trigger.reason === "string"
+        ? trigger.reason
+        : "";
+    return { runId: target.subjectId, reason };
   },
-};
-
-/** The person answered "Nobody started this run". */
-export const runBlockedAnswerReactor: Reactor = {
-  id: "run-blocked-answer",
-  match: (payload) =>
-    payload.subjectType === "focus_session" &&
-    payload.action === "slot_answered" &&
-    normalizeExpectedLabel(
-      payload.data?.expectedLabel as string | undefined
-    ) === normalizeExpectedLabel(RUN_BLOCKED_SLOT_LABEL),
-  async handler(payload) {
-    const value = payload.data?.value as {
+  async ask(input) {
+    return askAboutBlockedRun(String(input.runId), String(input.reason ?? ""));
+  },
+  recognizes: (answered) =>
+    normalizeExpectedLabel(answered.expectedLabel) ===
+    normalizeExpectedLabel(RUN_BLOCKED_SLOT_LABEL),
+  async answer(answered) {
+    const value = answered.value as {
       type?: string;
       confirmed?: boolean;
       chip?: { label?: string; value?: string };
     } | null;
-    const answeredBy =
-      (payload.data?.answeredBy as string | undefined) ?? payload.userId;
     const picked = value?.type === "chip" ? value.chip?.value : undefined;
     const choice: BlockedRunChoice | null = picked
-      ? await offeredBlockedRunChoice(payload.subjectId, picked)
+      ? await offeredBlockedRunChoice(answered.sessionId, picked)
       : value?.type === "confirm"
         ? { kind: value.confirmed === true ? "same" : "stop" }
         : null;
-    if (!choice || !answeredBy) {
+    if (!choice || !answered.answeredBy) {
       if (picked) {
         logger.warn(
-          { sessionId: payload.subjectId, picked },
+          { sessionId: answered.sessionId, picked },
           "a blocked run's answer named a runner its card did not offer: refused"
         );
       }
-      return;
+      return false;
     }
-    try {
-      const out = await applyBlockedRunAnswer({
-        sessionId: payload.subjectId,
-        answeredBy,
-        choice,
-      });
-      logger.info(
-        { sessionId: payload.subjectId, out },
-        "blocked run answered"
-      );
-    } catch (err) {
-      logger.error(
-        { err, sessionId: payload.subjectId },
-        "applying the answer on a blocked run FAILED — the answer is recorded"
-      );
-    }
+    const out = await applyBlockedRunAnswer({
+      sessionId: answered.sessionId,
+      answeredBy: answered.answeredBy,
+      choice,
+    });
+    logger.info({ sessionId: answered.sessionId, out }, "blocked run answered");
+    return out.length > 0;
   },
 };
-
-let registered = false;
-
-/** Register both reactors. Called once at API boot. */
-export function registerRunBlockedReactors(): void {
-  if (registered) return;
-  registered = true;
-  registerReactor(runBlockedAskReactor);
-  registerReactor(runBlockedAnswerReactor);
-}

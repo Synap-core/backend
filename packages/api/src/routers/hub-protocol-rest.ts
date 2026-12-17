@@ -255,6 +255,8 @@ app.use("*", sessionMiddleware);
 //     body => different entry, so a buggy retry can't be served a stale 200.
 //   - 24h TTL. Only 2xx responses are cached (never 4xx/5xx).
 //   - Replays come back with `X-Idempotent-Replay: true`.
+//   - Durable: claimed in `write_receipts` BEFORE the handler runs, so a retry
+//     sent while the first request still runs gets 409 IN_PROGRESS.
 //   - Fails OPEN on cache errors — never breaks the request.
 //
 // Skip list (E1.1 — must stay aligned with `HUB_AUTH_SKIP_PATHS` above):

@@ -88,6 +88,7 @@ export { apiKeysRouter } from "./routers/api-keys.js";
 export { ensureSynapCoreCapability } from "./services/capabilities/ensure-synap-core.js";
 export { ensureSystemSkills } from "./services/capabilities/ensure-system-skills.js";
 export { adoptLegacyAppKeys } from "./services/app-connect.js";
+export { backfillManagedPodSynapAiReach } from "./services/synap-ai-ceiling.js";
 export {
   ensureCoreRenderers,
   CORE_MCP_RENDERERS,
@@ -148,16 +149,12 @@ export {
 // person is asked once (D10).
 export {
   selfHealAgentTemplateLinks,
-  registerAgentTemplateAnswerReactor,
   type SelfHealReport,
 } from "./services/agent-templates/self-heal.js";
 // Pod care (decision 9c39c3b4): the owner's card for a disk alert; its answer
-// runs the fix they picked through the host action door.
-export {
-  registerPodCareAnswerReactor,
-  runPodCare,
-  type PodCareReport,
-} from "./services/pod-care/index.js";
+// (routed by the answer router, R5c) runs the fix they picked through the
+// host action door.
+export { runPodCare, type PodCareReport } from "./services/pod-care/index.js";
 export {
   orderWorkspacesByTemplateDependencies,
   type OrderableWorkspaceRow,
@@ -581,14 +578,11 @@ export { registerSessionUnblockReactor } from "./notifications/session-unblock-r
 // Same close event: a child run that works a step of another run (a stage that
 // `uses` a playbook) hands its outputs back and moves that run on.
 export { settleStageChildWaitEffect } from "./services/playbooks/stage-child.js";
-export { registerLaneRollupReactor } from "./services/focus-sessions/lane-rollup.js";
 // A `proposed` decision is a question for the person: the decision-ask
 // reactor opens ONE owed ask slot for it, and retires it once the decision is
 // resolved elsewhere. See services/decisions/decision-ask-reactor.ts.
 export { registerDecisionAskReactor } from "./services/decisions/decision-ask-reactor.js";
 export { retireUnaskedDecisionAsks } from "./services/decisions/retire-unasked-decision-asks.js";
-export { registerAgentChoiceRedispatchReactor } from "./services/agent-dispatch/redispatch-on-choice.js";
-export { registerRunBlockedReactors } from "./services/runs/run-blocked-ask.js";
 // Exported for @synap/jobs' `registerRunTurnPersisted` IoC slot.
 export { settleRunTurnPersisted } from "./services/runs/run-turn-end.js";
 // Exported for @synap/jobs' `registerAppliedApprovalFailureRecorder` IoC slot:
@@ -662,6 +656,12 @@ export {
 // Reactions: the roll-up a relation declares (its effect, its source of
 // declarations), each rule's pause, and the pass that seeds their rows.
 export { rollUpReactionEffect } from "./services/reactions/roll-up-effect.js";
+// R5c: the question kinds, one registry: a rule asks one (`ask`), and the
+// person's answer reaches the kind that asked it (`route_answer`).
+export {
+  askReactionEffect,
+  routeAnswerReactionEffect,
+} from "./services/reactions/answer-router.js";
 export { relationReactionSource } from "./services/reactions/relation-reactions.js";
 export { reactionEnabledStates } from "./services/reactions/reaction-rule-rows.js";
 export {

@@ -58,6 +58,7 @@ beforeAll(async () => {
   // here, so an agent's create is never read further (`floor-switch.pglite`
   // drives the switched-on rows through the real resolver).
   await pg.exec(`CREATE TABLE governance_rules (
+    posture text, -- 0536
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     principal_kind text NOT NULL, scope_kind text NOT NULL,
     target_kind text NOT NULL, target_pattern text NOT NULL,

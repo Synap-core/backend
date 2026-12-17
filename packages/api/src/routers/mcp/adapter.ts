@@ -41,6 +41,7 @@ import {
 } from "./write-session-report.js";
 import {
   createHubProtocolCaller,
+  isReadOnlyTool,
   pickAdvisoryWorkspaceId,
   resolveSessionHandle,
   type McpHandlerMap,
@@ -67,6 +68,7 @@ import { devApprovalHandlers } from "./handlers/dev-approval.js";
 import { askPersonHandlers } from "./handlers/ask-person.js";
 import { parseJsonObject, withUiStructuredContent } from "./ui-tools.js";
 import { withReviewSet, writeReviewSet } from "./review-set.js";
+import { runToolWithWriteReceipt } from "./write-receipt.js";
 import {
   takeProposalUpdates,
   type ProposalUpdate,
@@ -113,7 +115,49 @@ export function mcpToolHandler(toolName: string): McpToolHandler | undefined {
   return (TOOL_HANDLERS as unknown as Record<string, McpToolHandler>)[toolName];
 }
 
+/**
+ * THE dispatcher every MCP tool call goes through (`tools.execute`, and so
+ * `synap_call_tool`'s inner call). A write call claims its durable write
+ * receipt first (`write-receipt.ts`): a retry of a call that already wrote
+ * gets the first reply marked `writeAck: "duplicate-ignored"`, a twin of a
+ * call still running gets `outcome: "in_progress"`, and neither runs the
+ * handler again.
+ */
 export async function executeMCPToolViaHubProtocol(
+  toolName: string,
+  args: Record<string, unknown>,
+  userId: string,
+  apiKeyScopes: string[],
+  _sessionUserId?: string,
+  agentUserId?: string,
+  keyType?: string | null,
+  keyWorkspaceId?: string | null,
+  signal?: AbortSignal
+): Promise<CallToolResult> {
+  return runToolWithWriteReceipt(
+    {
+      toolName,
+      args,
+      userId,
+      agentUserId,
+      readOnly: await isReadOnlyTool(toolName),
+    },
+    () =>
+      executeToolCall(
+        toolName,
+        args,
+        userId,
+        apiKeyScopes,
+        _sessionUserId,
+        agentUserId,
+        keyType,
+        keyWorkspaceId,
+        signal
+      )
+  );
+}
+
+async function executeToolCall(
   toolName: string,
   args: Record<string, unknown>,
   userId: string,

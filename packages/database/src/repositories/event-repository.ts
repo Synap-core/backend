@@ -154,6 +154,24 @@ export const UNGOVERNED_INSTRUMENTATION_EPOCH = new Date(
 const visibilityDialect = new PgDialect();
 
 /**
+ * A SET of things and sessions an events read is narrowed to, resolved by the
+ * caller ONCE (a project's filed records and its sessions, `events.window`
+ * `projectId`): an event belongs to it when its subject is one of
+ * `subjectIds` (of one of `subjectTypes`), or it was recorded inside one of
+ * `sessionIds`, or it is about one of them (subject `focus_session`). Each list is bound as ONE array parameter into a MATERIALIZED
+ * CTE, so it is read once per query whatever its size; the caller bounds the
+ * lists ({@link EVENTS_SCOPE_MAX_IDS}).
+ */
+export interface EventsScope {
+  subjectIds: readonly string[];
+  subjectTypes: readonly string[];
+  sessionIds: readonly string[];
+}
+
+/** The most ids one scope list may carry (a caller cuts and says so). */
+export const EVENTS_SCOPE_MAX_IDS = 2000;
+
+/**
  * Whether an identity narrows a `searchEvents` read: then its rows are found
  * through that identity's index, and the page keeps its full
  * `(timestamp, id)` order (see `orderByTimestampOnly`).
@@ -161,6 +179,7 @@ const visibilityDialect = new PgDialect();
 export function narrowedRead(filters: {
   subjectId?: string;
   subjectIds?: readonly string[];
+  scope?: EventsScope;
   sessionId?: string;
   userId?: string;
   correlationId?: string;
@@ -172,6 +191,7 @@ export function narrowedRead(filters: {
   return Boolean(
     filters.subjectId ||
     filters.subjectIds?.length ||
+    filters.scope ||
     filters.sessionId ||
     filters.userId ||
     filters.correlationId ||
@@ -879,6 +899,8 @@ export class EventRepository {
        * silently mean something different from every other project lens.
        */
       sessionId?: string;
+      /** A resolved set of things and sessions ({@link EventsScope}). */
+      scope?: EventsScope;
       /**
        * Filter to the events one APPLICATION produced (`events.app_id`, the
        * app's `public_id`).
@@ -1054,6 +1076,35 @@ export class EventRepository {
       paramIndex++;
     }
 
+    // The CTE text is prepended once the query is built (its params are
+    // numbered here, like every other filter's).
+    let scopeCte = "";
+    if (filters.scope) {
+      const { subjectIds, subjectTypes, sessionIds } = filters.scope;
+      if (
+        subjectIds.length > EVENTS_SCOPE_MAX_IDS ||
+        sessionIds.length > EVENTS_SCOPE_MAX_IDS
+      ) {
+        throw new Error(
+          `searchEvents: a scope carries at most ${EVENTS_SCOPE_MAX_IDS} ids per list`
+        );
+      }
+      const subjectsAt = paramIndex++;
+      const typesAt = paramIndex++;
+      const sessionsAt = paramIndex++;
+      params.push([...subjectIds], [...subjectTypes], [...sessionIds]);
+      // MATERIALIZED: each list is unnested once per query, never per row.
+      scopeCte =
+        `WITH scope_subjects AS MATERIALIZED (SELECT unnest($${subjectsAt}::text[]) AS id), ` +
+        `scope_sessions AS MATERIALIZED (SELECT unnest($${sessionsAt}::uuid[]) AS id) `;
+      // Subjects through `idx_events_subject` (type, id); sessions through
+      // `idx_events_session_id`. Either arm: the scope is their union.
+      query +=
+        ` AND ((subject_type = ANY($${typesAt}::text[]) AND subject_id IN (SELECT id FROM scope_subjects))` +
+        ` OR session_id IN (SELECT id FROM scope_sessions)` +
+        ` OR (subject_type = 'focus_session' AND subject_id IN (SELECT id::text FROM scope_sessions)))`;
+    }
+
     if (filters.appId) {
       // Backed by the partial index `idx_events_app_id (app_id, timestamp)
       // WHERE app_id IS NOT NULL` (migration 0311) — equality here plus the
@@ -1196,7 +1247,7 @@ export class EventRepository {
       paramIndex++;
     }
 
-    const result = await this.query(query, params);
+    const result = await this.query(scopeCte + query, params);
     return result.rows.map((row) => this.mapRow(row));
   }
 

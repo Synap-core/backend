@@ -133,6 +133,10 @@ import {
   FRAME_READ_LOG_RETENTION_QUEUE,
 } from "./workers/frame-read-log-retention.js";
 import {
+  WRITE_RECEIPTS_RETENTION_CRON,
+  WRITE_RECEIPTS_RETENTION_QUEUE,
+} from "./workers/write-receipts-retention.js";
+import {
   PUSH_DEVICE_SWEEP_QUEUE,
   PUSH_DEVICE_SWEEP_CRON,
 } from "./workers/push-devices.js";
@@ -570,6 +574,15 @@ export async function registerCronSchedules(): Promise<void> {
   logger.info(
     "Registered cron: frame-read-log-retention (daily at 2:35 AM UTC)"
   );
+
+  // Write receipts keep 24 hours (write_receipts, 0531): hourly, in batches.
+  await scheduleSafe(
+    boss,
+    WRITE_RECEIPTS_RETENTION_QUEUE,
+    WRITE_RECEIPTS_RETENTION_CRON,
+    {}
+  );
+  logger.info("Registered cron: write-receipts-retention (hourly at :43)");
 
   // Phones unused for 90 days stop getting pushes (daily at 2:50 AM UTC).
   await scheduleSafe(boss, PUSH_DEVICE_SWEEP_QUEUE, PUSH_DEVICE_SWEEP_CRON, {});

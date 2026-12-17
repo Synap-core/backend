@@ -120,17 +120,19 @@ export function PodRuleObject({ id }: { id: string }) {
               kind={rule.enabled ? "healthy" : "unknown"}
               label={rule.enabled ? t("obj.on") : t("obj.paused")}
             />
-            <Button
-              size="md"
-              variant="flat"
-              radius="md"
-              onPress={() => {
-                setError(null);
-                setConfirming(true);
-              }}
-            >
-              {turnOn ? resolveActionLabel("turn_on") : "Pause"}
-            </Button>
+            {!rule.alwaysOnWhy && (
+              <Button
+                size="md"
+                variant="flat"
+                radius="md"
+                onPress={() => {
+                  setError(null);
+                  setConfirming(true);
+                }}
+              >
+                {turnOn ? resolveActionLabel("turn_on") : "Pause"}
+              </Button>
+            )}
           </>
         }
       />

@@ -24,6 +24,13 @@ describe("cellPresentation: the installed cell's own declaration", () => {
     expect(CELL_PRESENTATION_CONFIG_KEY).toBe("presentation");
     expect(cellPresentation(def({ presentation: "control" }))).toBe("control");
   });
+  it("reads page: the cell IS the object's page (channel wave, 16 Dec 2026)", () => {
+    expect(CELL_PRESENTATIONS).toEqual(["content", "control", "page"]);
+    expect(cellPresentation(def({ presentation: "page" }))).toBe("page");
+    // Only the exact word: a host never drops its object page on a guess.
+    for (const v of ["Page", "page ", "full", ["page"]])
+      expect(cellPresentation(def({ presentation: v }))).toBe("content");
+  });
   it("is content when undeclared, unreadable or unknown: never a guess", () => {
     for (const d of [
       def({}),

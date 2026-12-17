@@ -324,3 +324,8 @@ export * from "./event-outbox.js";
 // The scheduled jobs' run ledger (0532): one row per scheduled pg-boss queue;
 // the write is services/scheduled-job-runs.ts.
 export * from "./scheduled-job-runs.js";
+
+// Write receipts (0531): a guarded write's claim and first answer, replayed to
+// a retry (Hub Idempotency-Key, MCP write tools); the store is
+// packages/api/src/services/write-receipts/write-receipts.ts.
+export * from "./write-receipts.js";
