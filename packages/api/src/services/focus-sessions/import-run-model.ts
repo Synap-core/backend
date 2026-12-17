@@ -20,8 +20,8 @@
  * Counts reconcile against the run's NEWEST analyze (the newest proposal that
  * recorded what its source held: a re-import's keyed files, else the import
  * report's files processed): source = brought in (`staged`) + unchanged
- * (a re-import's untouched files, never staged again) + deleted in the pod +
- * needs a home (refused by the placement fence BEFORE staging, so never
+ * (a re-import's untouched files, never staged again) + empty files skipped
+ * + deleted in the pod + needs a home (refused by the placement fence BEFORE staging, so never
  * staged) + the rest. The rest is `unaccounted` when the source held more
  * (never reached the pod) and `surplus` when the pod holds more than that
  * source recorded; both are shown, never clamped away. A number the run did
@@ -178,8 +178,9 @@ export interface ImportRunCounts {
   unchanged: number | null;
   needsAHome: number | null;
   /**
-   * Files whose record the pod already held (matched by name or by a strong
-   * signal): linked to it, not staged again.
+   * Records the import linked to one the pod already held (matched by name
+   * or by a strong signal), drawn out of staged files: a part of `staged`,
+   * never a part of the source reconcile.
    */
   alreadyInPod: number | null;
   /** Empty files: nothing to import, skipped (named in the run's findings). */
@@ -600,9 +601,13 @@ export function deriveImportRun(args: {
   // A curate import's items ARE its source: the person staged each one.
   if (source === null && facts.curation) source = staged;
   const unchanged = reimport ? reimport.unchanged : null;
-  // A file linked to the record the pod already holds is accounted for: it
-  // reached the pod (dogfood 14 Dec: 4 such files read "never reached the
-  // pod. Run the same import again").
+  // Records the import linked to one the pod already held (matched by name
+  // or by a strong signal). They were drawn out of files that WERE staged
+  // (every file of a run is staged; the identity match runs on what they
+  // hold), so they are a part of `staged`, never a part of the source beside
+  // it: subtracting them again counted each twice and showed a false "N more
+  // than the source listed" (S3 run 6121331d, 17 Dec: 239 in the source, 235
+  // brought in, 4 empty, 14 linked → "14 more"). Shown, never reconciled.
   const alreadyInPod = analyze
     ? (num(analyze.linkedByName) ?? 0) + (num(analyze.linkedBySignal) ?? 0)
     : null;
@@ -614,7 +619,6 @@ export function deriveImportRun(args: {
       ? null
       : source -
         staged -
-        (alreadyInPod ?? 0) -
         (emptySkipped ?? 0) -
         (unchanged ?? 0) -
         (reimport?.deletedInPod ?? 0) -

@@ -13807,6 +13807,10 @@ export interface ProposalReviewGraph {
 	 * before is read at apply time and stamped, so the change can be undone.
 	 */
 	updates?: Array<{
+		/**
+		 * Each field is one value the row sets: a record's `properties` patch is
+		 * drawn per property (its key), never as one JSON object.
+		 */
 		fields: Array<{
 			/**
 			 * What the field holds NOW, excerpted like `value`: read from the live
@@ -13822,16 +13826,28 @@ export interface ProposalReviewGraph {
 		kind: "automation" | "entity" | "playbook" | "rule" | "skill" | "view";
 		op: CompositeUpdateOperation["op"];
 		/**
+		 * A record's kind (its profile slug), when the pod read it for this
+		 * viewer: the update is said in the record's own words ("Note"), never
+		 * "Entity". Absent = not read, or not a record.
+		 */
+		profileSlug?: string;
+		/**
 		 * What the row it rewrites can reach outside the pod (a skill that runs:
 		 * code, a provider verb, a builtin), read while the proposal is pending.
 		 * Absent = not read, or it runs nothing (an instruction).
 		 */
 		reach?: ProposalPartReach;
 		ref: string;
+		/**
+		 * Every op this ONE row draws, its own `ref` first: the updates of one
+		 * record (an import's fill and its text) are one card, and leaving it
+		 * out leaves out each of them. Absent = the row draws only `ref`.
+		 */
+		refs?: string[];
 		targetId: string;
 		/**
-		 * The row's name, when the pod read it for this viewer (a skill today):
-		 * a rewrite names WHICH skill it rewrites. Absent = not read.
+		 * The row's name, when the pod read it for this viewer (a skill, a
+		 * record): a rewrite names WHICH row it rewrites. Absent = not read.
 		 */
 		targetName?: string;
 	}>;
@@ -38280,8 +38296,9 @@ export interface ImportRunCounts {
 	unchanged: number | null;
 	needsAHome: number | null;
 	/**
-	 * Files whose record the pod already held (matched by name or by a strong
-	 * signal): linked to it, not staged again.
+	 * Records the import linked to one the pod already held (matched by name
+	 * or by a strong signal), drawn out of staged files: a part of `staged`,
+	 * never a part of the source reconcile.
 	 */
 	alreadyInPod: number | null;
 	/** Empty files: nothing to import, skipped (named in the run's findings). */

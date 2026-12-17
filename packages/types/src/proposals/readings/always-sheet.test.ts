@@ -96,6 +96,28 @@ describe("the Always sheet reads the ONE derivation", () => {
     ).toBe(false);
   });
 
+  it("never on an import: the import door never asks a rule (S3 run 6121331d)", () => {
+    const data = {
+      source: "markdown",
+      sourceDocumentIds: ["d1"],
+      reimport: { files: 239 },
+      operations: [],
+    };
+    const importRow = {
+      ...UPDATE,
+      targetType: "entity",
+      proposalType: "capture.graph",
+      data,
+      request: { data },
+    };
+    expect(alwaysOffered(importRow)).toBe(false);
+    // An agent's capture of the same type still offers its sheet.
+    const capture = { ...data, graphSource: "capture" };
+    expect(
+      alwaysOffered({ ...importRow, data: capture, request: { data: capture } })
+    ).toBe(true);
+  });
+
   it("the waiting ones are per level, never this request", () => {
     const answer = {
       kind: "change",
