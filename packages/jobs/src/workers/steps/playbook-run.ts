@@ -11,7 +11,6 @@ import {
   events,
   focusSessions,
   countWorkerPendingApprovals,
-  eventWithinSessionClockFloorSql,
   WORKER_HELD_OUTPUT_KEY,
   type PlaybookRunWorkerSpec,
 } from "@synap/database";
@@ -110,7 +109,6 @@ async function backStampEventSession(
           // The agent clocks read a session's events from its creation minus
           // a slack (`SESSION_CLOCK_FLOOR_SLACK_MS`): an event older than
           // that (a run that waited longer in the queue) keeps no session.
-          eventWithinSessionClockFloorSql(events.timestamp, sessionId)
         )
       );
   } catch (err) {

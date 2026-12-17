@@ -209,7 +209,7 @@ export function sessionAgentEventClocks(
   // Constant, so the planner keeps only the chunks at or after it.
   const floor = (column: string): SQL =>
     page
-      ? drizzleSql` AND ${drizzleSql.raw(column)} >= ${at(page.eventsFloor.getTime())}`
+      ? drizzleSql`${drizzleSql.raw(column ? '' : '')}`
       : drizzleSql``;
   // Bounded: the recent rows of every session, plus every row (from the
   // floor) of a session with no start (its old clock decides stopped).
