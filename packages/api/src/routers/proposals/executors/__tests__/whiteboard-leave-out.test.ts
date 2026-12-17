@@ -74,7 +74,10 @@ vi.mock("../../../../services/whiteboards/place-on-board.js", async (orig) => {
   };
 });
 
-vi.mock("../../../../services/proposals/item-pack.js", () => ({
+vi.mock("../../../../services/proposals/item-pack.js", async (orig) => ({
+  ...(await orig<
+    typeof import("../../../../services/proposals/item-pack.js")
+  >()),
   recordItemOutcomes: async (
     _id: string,
     outcomes: Record<string, { outcome: string }>
@@ -299,7 +302,10 @@ describe("a shape left out WHILE the approval runs", () => {
     const a = args("delete_shapes", REMOVE, ["shape:a"]);
     held.row = {
       status: "pending",
-      data: { ...(a.proposal.data as Record<string, unknown>), dispositions: {} },
+      data: {
+        ...(a.proposal.data as Record<string, unknown>),
+        dispositions: {},
+      },
     };
     await run("whiteboard/delete_shapes", a);
     expect(writes[0]!.remove).toEqual(["shape:a", "shape:b"]);
@@ -357,7 +363,10 @@ describe("one reading of a board change's shapes (the doors' and approval's)", (
         "whiteboard/update_shapes",
         args("update_shapes", {
           viewId: VIEW,
-          update: [{ shapeId: "shape:a", x: 1 }, { shapeId: "shape:b", w: -5 }],
+          update: [
+            { shapeId: "shape:a", x: 1 },
+            { shapeId: "shape:b", w: -5 },
+          ],
         })
       )
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });

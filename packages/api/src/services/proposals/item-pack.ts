@@ -97,6 +97,34 @@ export async function recordItemOutcomes(
     .where(eq(proposals.id, packId));
 }
 
+/**
+ * HOLD a proposal's row (`SELECT ... FOR UPDATE`, in a transaction) for an
+ * approval that applies its kept items in ONE write (a board change), from
+ * the read of the reviewer's decisions to the flip. `fn` reads the row as it
+ * is now (`null`: gone), never as the approval loaded it, and a per-item door
+ * (`rejectItem` / `restoreItem`: one pending-only UPDATE) that comes
+ * meanwhile waits, then finds the proposal decided. Every write of the row
+ * inside `fn` goes through `tx`: another connection's write of it would wait
+ * on this very hold. A throw rolls everything back.
+ */
+export async function withItemDecisionsHeld<R>(
+  proposalId: string,
+  fn: (
+    row: { status: string; data: unknown } | null,
+    tx: typeof db
+  ) => Promise<R>
+): Promise<R> {
+  return db.transaction(async (transaction) => {
+    const tx = transaction as unknown as typeof db;
+    const [row] = await tx
+      .select({ status: proposals.status, data: proposals.data })
+      .from(proposals)
+      .where(eq(proposals.id, proposalId))
+      .for("update");
+    return fn(row ?? null, tx);
+  });
+}
+
 /** What one item's apply may hand back. */
 export interface ItemApplyResult {
   /** JSON-safe state the item's undo reads back (`data.materialized.byItem[ref]`). */

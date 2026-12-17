@@ -59,7 +59,10 @@ import {
   writeLanded,
 } from "../../../services/whiteboards/place-on-board.js";
 import type { ResolvedBoard } from "../../../services/whiteboards/read-board-scene.js";
-import { recordItemOutcomes } from "../../../services/proposals/item-pack.js";
+import {
+  recordItemOutcomes,
+  withItemDecisionsHeld,
+} from "../../../services/proposals/item-pack.js";
 
 type Row = ProposalRow;
 
@@ -211,7 +214,7 @@ async function finish(
 
 /**
  * The approval of a board change, its shapes items the reviewer may leave
- * out. The proposal's row is HELD (`SELECT ... FOR UPDATE`) from the read of
+ * out. The proposal's row is HELD (`withItemDecisionsHeld`) from the read of
  * the reviewer's decisions to the flip to APPROVED, around the one board
  * write:
  *  - the shapes left out are those of the row as it is NOW, not as the
@@ -239,30 +242,27 @@ async function approveBoardChange<T>(
   const board = await resolveBoardForApprover(viewId, userId).catch((err) => {
     throw asTrpc(err);
   });
-  const decided = await db.transaction(async (transaction) => {
-    const tx = transaction as unknown as typeof db;
-    const [row] = await tx
-      .select({ status: proposals.status, data: proposals.data })
-      .from(proposals)
-      .where(eq(proposals.id, input.proposalId))
-      .for("update");
-    if (row?.status !== ProposalStatus.PENDING) {
-      return { status: row?.status ?? null } as const;
+  const decided = await withItemDecisionsHeld(
+    input.proposalId,
+    async (row, tx) => {
+      if (row?.status !== ProposalStatus.PENDING) {
+        return { status: row?.status ?? null } as const;
+      }
+      const { kept, outcomes } = splitLeftOut(row.data, items, shapeIdOf);
+      if (kept.length > 0) {
+        await writeOrReconcile(
+          () => write(board, kept),
+          landed ? (b) => landed(b, kept) : undefined,
+          () => board
+        );
+      }
+      if (outcomes) {
+        await recordItemOutcomes(input.proposalId, outcomes, tx);
+      }
+      const flipped = await markApproved(input.proposalId, userId, tx);
+      return { flipped, nothingKept: kept.length === 0 } as const;
     }
-    const { kept, outcomes } = splitLeftOut(row.data, items, shapeIdOf);
-    if (kept.length > 0) {
-      await writeOrReconcile(
-        () => write(board, kept),
-        landed ? (b) => landed(b, kept) : undefined,
-        () => board
-      );
-    }
-    if (outcomes) {
-      await recordItemOutcomes(input.proposalId, outcomes, tx);
-    }
-    const flipped = await markApproved(input.proposalId, userId, tx);
-    return { flipped, nothingKept: kept.length === 0 } as const;
-  });
+  );
   if ("status" in decided) {
     if (decided.status === ProposalStatus.APPROVED) {
       return { success: true, alreadyApproved: true };

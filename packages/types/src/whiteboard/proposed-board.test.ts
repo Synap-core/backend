@@ -301,7 +301,9 @@ describe("boardChangeItemsOf: ONE reading of a board change's shapes", () => {
   it("the doors' refs, the board's fields and kept N of M are exactly its shapes", () => {
     const items = boardChangeItemsOf("update_shapes", messy.data.data);
     const ids =
-      items.action === "update_shapes" ? items.update.map((u) => u.shapeId) : [];
+      items.action === "update_shapes"
+        ? items.update.map((u) => u.shapeId)
+        : [];
     expect(proposalItemRefs(messy)).toEqual(ids);
     expect(boardChangeOf(messy)?.fields.map((f) => f.path)).toEqual(ids);
     expect(

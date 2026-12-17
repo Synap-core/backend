@@ -53,7 +53,10 @@ vi.mock("../../../../services/whiteboards/place-on-board.js", async (orig) => {
     >();
   return {
     ...actual,
-    resolveBoardForApprover: async () => ({ roomId: "room", documentId: "doc" }),
+    resolveBoardForApprover: async () => ({
+      roomId: "room",
+      documentId: "doc",
+    }),
     applyShapeChanges: async (input: {
       update?: Array<{ shapeId: string }>;
     }) => {
@@ -185,8 +188,9 @@ describe("a shape left out while its board change is approved", () => {
 
   it("a door's write that landed before the hold is honoured: the shape is left out of the write and recorded so", async () => {
     const args = await insertBoardChange();
-    expect((await rejectItemWrite(args.input.proposalId, "shape:b")).rows)
-      .toHaveLength(1);
+    expect(
+      (await rejectItemWrite(args.input.proposalId, "shape:b")).rows
+    ).toHaveLength(1);
 
     await proposalExecRegistry
       .resolveExact("whiteboard/update_shapes")!
