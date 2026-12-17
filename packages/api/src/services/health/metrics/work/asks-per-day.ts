@@ -7,8 +7,7 @@
  *   record (`focus_session.slot_asked.completed`: one fact per newly posed
  *   ask, owed in the write's transaction by `oweSlotsAsked` and appended to
  *   `events` when `dispatchOwed` delivers it; re-sending the same ask is not
- *   a second one, nor is re-wording one still open, `repose`), with an
- *   agent named (`askedByAgentUserId`). A person handing themselves a
+ *   a second one), with an agent named (`askedByAgentUserId`). A person handing themselves a
  *   card is not an agent's question. Value = per day, one decimal.
  * Population: the whole pod.
  * Window: 7 days. Cadence: daily.
@@ -72,9 +71,7 @@ export const asksPerDayMetric: MetricDefinition = {
         and(
           eq(events.type, FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE),
           gte(events.timestamp, since),
-          drizzleSql`${agent} IS NOT NULL`,
-          // A re-pose (new words on a question already open) is not a question.
-          drizzleSql`${events.data} ->> 'repose' IS DISTINCT FROM 'true'`
+          drizzleSql`${agent} IS NOT NULL`
         )
       )
       .groupBy(agent);
