@@ -199,12 +199,15 @@ export function VaultStepBody({
   const t = proposalPageT();
   const { ticks, set, failed } = useVaultTicks(proposalId);
   const now = withTicks(dispositions, ticks);
+  // The order is the one the page opened with: a press never moves a row.
+  const [opened] = useState(() => dispositions);
   const withheld =
     step === "projects"
       ? structure.withheld?.projects
       : structure.withheld?.views;
-  const projects = step === "projects" ? vaultProjectRows(structure, now) : [];
-  const views = step === "views" ? vaultViewRows(structure, now) : [];
+  const projects =
+    step === "projects" ? vaultProjectRows(structure, now, opened) : [];
+  const views = step === "views" ? vaultViewRows(structure, now, opened) : [];
   const empty = projects.length === 0 && views.length === 0;
   return (
     <section

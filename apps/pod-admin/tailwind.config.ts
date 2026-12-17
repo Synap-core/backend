@@ -59,6 +59,22 @@ const config: Config = {
         DEFAULT: "var(--pa-ease, cubic-bezier(0.4, 0, 0.2, 1))",
       },
       transitionDuration: { DEFAULT: "var(--pa-dur-fast, 150ms)" },
+      // ONE dial (--pa-radius-scale, a theme file's) for every corner that is not a
+      // HeroUI radius: the values are Tailwind's own, times the scale (default 1).
+      borderRadius: Object.fromEntries(
+        Object.entries({
+          sm: 0.125,
+          DEFAULT: 0.25,
+          md: 0.375,
+          lg: 0.5,
+          xl: 0.75,
+          "2xl": 1,
+          "3xl": 1.5,
+        }).map(([key, rem]) => [
+          key,
+          `calc(${rem}rem * var(--pa-radius-scale, 1))`,
+        ])
+      ),
       letterSpacing: {
         tightest: "-0.025em",
       },

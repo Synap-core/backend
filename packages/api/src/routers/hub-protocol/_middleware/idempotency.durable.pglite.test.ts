@@ -40,15 +40,17 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const { readFileSync } = await import("node:fs");
   const client = new PGlite();
-  await client.exec(
-    readFileSync(
-      new URL(
-        "../../../../../database/migrations/0531_write_receipts.sql",
-        import.meta.url
-      ),
-      "utf8"
-    )
-  );
+  // 0531 makes the table; 0543 adds the operation columns the store reads.
+  for (const m of [
+    "0531_write_receipts.sql",
+    "0543_write_receipts_operations.sql",
+  ])
+    await client.exec(
+      readFileSync(
+        new URL(`../../../../../database/migrations/${m}`, import.meta.url),
+        "utf8"
+      )
+    );
   h.client = client as unknown as typeof h.client;
   return { ...actual, db: drizzle(client) };
 });

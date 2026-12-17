@@ -8190,6 +8190,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "graph.skeleton": readonly [
 		"version"
 	];
+	readonly "intelligence.commands": readonly [
+		"limit"
+	];
 	readonly "kinds.map": readonly [
 	];
 	readonly "lens.page": readonly [
@@ -8256,6 +8259,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "proposals.get": readonly [
 		"id"
 	];
+	readonly "query.understand": readonly [
+		"query"
+	];
 	readonly "relations.from": readonly [
 		"sourceIds",
 		"type",
@@ -8266,6 +8272,7 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"query",
 		"collections",
 		"entityTypes",
+		"viewTypes",
 		"limit",
 		"prefix"
 	];
@@ -8387,6 +8394,10 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 		readonly targetEntityId: "uuid!";
 		readonly type: "slug64!";
 	};
+	readonly create_rule: {
+		readonly scope: "string";
+		readonly text: "text!";
+	};
 	readonly delete_entity: {
 		readonly id: "uuid!";
 	};
@@ -8394,9 +8405,16 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 		readonly params: "object";
 		readonly verbId: "string!";
 	};
+	readonly run_command: {
+		readonly argumentValues: "object";
+		readonly commandId: "uuid!";
+	};
 	readonly run_playbook: {
 		readonly params: "object";
 		readonly playbookId: "uuid!";
+	};
+	readonly start_session: {
+		readonly goal: "text!";
 	};
 	readonly update_entity: {
 		readonly expectedStatus: "string|null";
@@ -13789,6 +13807,10 @@ export interface ProposalReviewGraph {
 	 * before is read at apply time and stamped, so the change can be undone.
 	 */
 	updates?: Array<{
+		/**
+		 * Each field is one value the row sets: a record's `properties` patch is
+		 * drawn per property (its key), never as one JSON object.
+		 */
 		fields: Array<{
 			/**
 			 * What the field holds NOW, excerpted like `value`: read from the live
@@ -13804,16 +13826,28 @@ export interface ProposalReviewGraph {
 		kind: "automation" | "entity" | "playbook" | "rule" | "skill" | "view";
 		op: CompositeUpdateOperation["op"];
 		/**
+		 * A record's kind (its profile slug), when the pod read it for this
+		 * viewer: the update is said in the record's own words ("Note"), never
+		 * "Entity". Absent = not read, or not a record.
+		 */
+		profileSlug?: string;
+		/**
 		 * What the row it rewrites can reach outside the pod (a skill that runs:
 		 * code, a provider verb, a builtin), read while the proposal is pending.
 		 * Absent = not read, or it runs nothing (an instruction).
 		 */
 		reach?: ProposalPartReach;
 		ref: string;
+		/**
+		 * Every op this ONE row draws, its own `ref` first: the updates of one
+		 * record (an import's fill and its text) are one card, and leaving it
+		 * out leaves out each of them. Absent = the row draws only `ref`.
+		 */
+		refs?: string[];
 		targetId: string;
 		/**
-		 * The row's name, when the pod read it for this viewer (a skill today):
-		 * a rewrite names WHICH skill it rewrites. Absent = not read.
+		 * The row's name, when the pod read it for this viewer (a skill, a
+		 * record): a rewrite names WHICH row it rewrites. Absent = not read.
 		 */
 		targetName?: string;
 	}>;
@@ -24769,8 +24803,15 @@ export interface AskCost {
  *   - `duplicate-ignored`— an idempotent replay of a prior write; no second row.
  *                          The receipt still carries the prior id (same shape as a
  *                          first write) so the caller lands on the real record.
+ *   - `pending`          — still running when its request's budget ended
+ *                          (`services/write-receipts/write-requests.ts`): NOT a
+ *                          failure and not written yet; its `operationId` reads
+ *                          the answer, and a retry replays it. (Not the
+ *                          `writeReceipt.state: "pending"` of a create/capture
+ *                          receipt, which means proposed: that wire word is read
+ *                          by every client and stays.)
  */
-export type WriteAckState = "applied" | "duplicate-ignored" | "proposed";
+export type WriteAckState = "applied" | "duplicate-ignored" | "pending" | "proposed";
 export interface PostChannelMessageResult {
 	success: true;
 	messageId: string;
@@ -35227,6 +35268,19 @@ export interface PresenceRecoveryRequest {
 	cancelledAt: Date | null;
 	completedAt: Date | null;
 }
+export interface OrchestratorHandOffState {
+	workspaceId: string;
+	enabled: boolean;
+	/** The active row, so a surface can name it; null when off. */
+	ruleId: string | null;
+	/** The orchestrator the switch is about right now (null = none yet). */
+	orchestrator: {
+		agentUserId: string | null;
+		name: string;
+	};
+	/** The one sentence a surface shows beside the switch (en). */
+	line: string;
+}
 /** May a run of this playbook start on a person's pre-approval? */
 export type PreApprovalEligibility = {
 	eligible: true;
@@ -36349,6 +36403,23 @@ export interface StorageUsage {
 	hostRead: HostReadingsRead["read"];
 	hostSampledAt: string | null;
 	disks: StorageDisk[];
+}
+export type HoldResumeEvaluationChoice = "off" | "on";
+export interface HoldResumeEvaluationChange {
+	by: string;
+	at: string;
+	from: HoldResumeEvaluationChoice;
+	to: HoldResumeEvaluationChoice;
+}
+export interface HoldResumeEvaluationState {
+	/** What the pod setting asks: `off` only when it reads `off`. */
+	asked: HoldResumeEvaluationChoice;
+	/** Whether the evaluation IS off: the ask AND the pod's 7 clean days. */
+	off: boolean;
+	/** Why, in words (the worker's own reason). */
+	reason: string;
+	/** The last change through this door; null when never changed here. */
+	lastChange: HoldResumeEvaluationChange | null;
 }
 declare const BACKUP_EVERY_MINUTES: readonly [
 	15,
@@ -38225,8 +38296,9 @@ export interface ImportRunCounts {
 	unchanged: number | null;
 	needsAHome: number | null;
 	/**
-	 * Files whose record the pod already held (matched by name or by a strong
-	 * signal): linked to it, not staged again.
+	 * Records the import linked to one the pod already held (matched by name
+	 * or by a strong signal), drawn out of staged files: a part of `staged`,
+	 * never a part of the source reconcile.
 	 */
 	alreadyInPod: number | null;
 	/** Empty files: nothing to import, skipped (named in the run's findings). */
@@ -54386,6 +54458,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				title?: string | null | undefined;
 				trackId?: string | null | undefined;
 				trackStage?: string | null | undefined;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
 				workspaceId?: string | null | undefined;
 			};
 			meta: object;
@@ -56962,6 +57038,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				rungs: NextRungProjection[];
 			};
 		}>;
+		orchestratorHandOff: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				workspaceId: string;
+			};
+			meta: object;
+			output: OrchestratorHandOffState;
+		}>;
 		ownOrganiseDefault: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -57130,6 +57213,44 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: WriteActionModeResult;
+		}>;
+		setOrchestratorHandOff: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				enabled: boolean;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+				workspaceId: string;
+			};
+			meta: object;
+			output: OrchestratorHandOffState;
 		}>;
 		setOwnOrganiseDefault: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -59487,6 +59608,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					rowEntityIds?: string[] | undefined;
 					text?: string | undefined;
 					type: "documents" | "entities" | "text" | "viewRows";
+					viewId?: string | undefined;
+				} | undefined;
+				viewContext?: {
+					typeKey?: string | undefined;
 					viewId?: string | undefined;
 				} | undefined;
 			};
@@ -65991,6 +66116,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 			};
 		}>;
+		holdResumeEvaluation: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: HoldResumeEvaluationState;
+		}>;
 		requestAction: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				action: "prune-build-cache" | "prune-old-images" | "restart-service";
@@ -65999,6 +66129,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				request: CleanRequest;
+			};
+		}>;
+		setHoldResumeEvaluation: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				choice: "off" | "on";
+			};
+			meta: object;
+			output: HoldResumeEvaluationState & {
+				changed: boolean;
 			};
 		}>;
 		setThresholds: import("@trpc/server").TRPCMutationProcedure<{
@@ -66506,7 +66645,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				action: {
 					input: unknown;
-					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodMode" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
+					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOrchestratorHandOff" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodMode" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
 				};
 			} | {
 				oauthConsent: {
@@ -72218,6 +72357,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				sentence?: unknown;
 				strength?: "guidance" | "must" | undefined;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
 			};
 			meta: object;
 			output: CreateRuleGovernedResult;
@@ -73321,6 +73464,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				loadId?: unknown;
 				op: string;
 				params?: Record<string, unknown> | undefined;
+				podWide?: boolean | undefined;
 				projectFilter?: string | null | undefined;
 				projectId?: string | null | undefined;
 				surface: {
@@ -74085,6 +74229,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				action?: string | null | undefined;
 				actions?: string[] | undefined;
+				cursor?: string | undefined;
 				fromDate?: string | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
@@ -74119,6 +74264,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					userId: string;
 					workspaceId: string | null;
 				}[];
+				from: string | null;
+				nextCursor: string | null;
 				workspaces: Record<string, {
 					id: string;
 					name: string;

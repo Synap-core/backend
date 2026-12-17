@@ -9,8 +9,9 @@
  * candidate by primary key. The "no next item" probe uses the unique index
  * of 0523. Bounds are bind parameters computed here, never `now()` in SQL.
  *
- * The window is a superset in time: whether the due DAY has ended is the
- * owner's zone's question, answered per item by `createNextOccurrence`. An
+ * The window is a superset in time: whether the item has fallen due (a
+ * date: its DAY has ended) is the owner's zone's question, answered per item
+ * by `createNextOccurrence` (THE due rule, `isPastDueIn`). An
  * item late by more than the lookback without a next item (a rule added
  * long after its date) is left to its close: the close reactor still makes
  * its next item.

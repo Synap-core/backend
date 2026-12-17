@@ -1858,11 +1858,14 @@ export function registerWorkspacesRoutes(app: HubHono): void {
           dryRun.agentUserId ??
           (c.get("agentUserId") as string | undefined) ??
           null,
+        userId,
       });
 
       if (dryRun.agentUserId && dryRun.subjectType && dryRun.action) {
         const { dryRunAgentGovernanceDecision } =
           await import("@synap/database/agent-governance");
+        const { orchestratorProof } =
+          await import("../../../services/agent-dispatch/orchestrator.js");
         const verdict = await dryRunAgentGovernanceDecision({
           db,
           agentUserId: dryRun.agentUserId,
@@ -1871,6 +1874,8 @@ export function registerWorkspacesRoutes(app: HubHono): void {
           action: dryRun.action,
           profileSlug: dryRun.profileSlug,
           door: dryRun.door ?? "chat",
+          // The preview reads the person's orchestrator switch as the gate does.
+          orchestratorOf: await orchestratorProof(userId, dryRun.agentUserId),
         });
         return c.json({ ...policy, verdict });
       }

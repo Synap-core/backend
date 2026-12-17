@@ -18,13 +18,24 @@ import { useEffect, useState } from "react";
 
 import { podUrl } from "../../../lib/pod-address";
 import { micShown, voiceDoorStatus, type VoiceDoorStatus } from "./voice-model";
+import { setupDoorShown } from "./voice-setup-model";
+
+/** The status read's cache key: adding an engine asks again at once. */
+export const VOICE_DOOR_QUERY_KEY = ["media-transcribe-status"] as const;
 
 export function useVoiceDoor({
   active = true,
 }: {
   /** The input is in view (the ⌘K bar is open, Home's pill is drawn). */
   active?: boolean;
-} = {}): { shown: boolean; status: VoiceDoorStatus } {
+} = {}): {
+  shown: boolean;
+  /** No engine yet: the setup door is drawn in the microphone's place. */
+  setup: boolean;
+  /** This browser can record (known after the first draw). */
+  records: boolean;
+  status: VoiceDoorStatus;
+} {
   // Known only in the browser, after the first draw (the server has none).
   const [records, setRecords] = useState(false);
   useEffect(() => {
@@ -34,7 +45,7 @@ export function useVoiceDoor({
     );
   }, []);
   const read = useQuery({
-    queryKey: ["media-transcribe-status"],
+    queryKey: VOICE_DOOR_QUERY_KEY,
     queryFn: async () => {
       const res = await fetch(
         `${podUrl().replace(/\/$/, "")}/api/media/transcribe`,
@@ -56,5 +67,10 @@ export function useVoiceDoor({
   const status: VoiceDoorStatus = read.data ?? {
     state: read.isError ? "failed" : "loading",
   };
-  return { shown: micShown(status, records), status };
+  return {
+    shown: micShown(status, records),
+    setup: setupDoorShown(status, records),
+    records,
+    status,
+  };
 }

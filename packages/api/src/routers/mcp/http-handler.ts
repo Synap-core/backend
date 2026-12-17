@@ -50,7 +50,9 @@ import { tools } from "./tools/index.js";
 import { toolUntimed } from "./define-tool.js";
 import { effectiveToolCall } from "./call-tool-name.js";
 import {
+  DEADLINE_HEADER,
   type HubGuardExemption,
+  parseClientDeadlineMs,
   REQUEST_TIMEOUT,
   runGuarded,
   TOO_MANY_IN_FLIGHT,
@@ -782,6 +784,10 @@ mcpHttpApp.post("/", async (c) => {
       key: UNCOUNTED_KEY_TYPES.has(keyRecord.keyType) ? null : keyRecord.id,
       route: `MCP ${rpc?.method ?? "?"}${toolName ? ` ${toolName}` : ""}`,
       exemption: mcpCallExemption(toolName, called?.args ?? {}),
+      // The caller's budget (the control plane's hop): a timed call answers
+      // before it, a guarded write answers `pending` (write-requests.ts).
+      clientDeadlineMs: parseClientDeadlineMs(c.req.header(DEADLINE_HEADER)),
+      signal: c.req.raw.signal,
     },
     () => mcpCall(),
     {

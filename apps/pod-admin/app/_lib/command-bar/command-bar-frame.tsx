@@ -178,6 +178,9 @@ export function CommandBarFrame({
       client,
       lens: { workspaceId: lensKey || null, projectId: projectKey || null },
       identity: { typeKey: cellKey },
+      // The bar may search pod-wide ("Elsewhere in your pod", frame contract
+      // 39): only this host honours the frame's ask; the pod checks the cell.
+      podLens: true,
       theme: () => themeRef.current,
       locale: () => localeRef.current,
       onStatus: (s) =>

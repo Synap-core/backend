@@ -17,9 +17,10 @@
  *
  * WHEN (Waits plan W5c): ON TIME, through a Wait. The hourly sweep binds, for
  * every `proposed` decision due within its 24-hour horizon, one Wait
- * `until { date: answerBy }`, `then: settle_arms` (origin
+ * at the moment `answerBy` falls due ({@link answerByWaitUntil}: a deadline
+ * day's END in the owner's zone), `then: settle_arms` (origin
  * `decision_timeout`, {@link bindDecisionTimeoutWait}); the Waits' minute
- * tick fires it within a minute of `answerBy`, and its effect
+ * tick fires it within a minute of that moment, and its effect
  * ({@link decisionTimeoutWaitEffect}) runs the SAME settle under the Wait's
  * claim. The sweep stays the net (a decision due before its first sweep, or
  * one with no Wait), and claims the decision's Wait before it settles, so the
@@ -47,12 +48,22 @@ import {
   focusSessions,
   links,
   liveLinkWhere,
+  personTimeZone,
   profileSlugScopeCondition,
+  safeCalendarDaySql,
+  safeTimestamptzSql,
   supersedeWait,
   waits,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
 import { isUuid } from "@synap-core/types/property-render";
+import {
+  addCalendarDays,
+  dueAtIn,
+  instantIn,
+  wholeDayOf,
+  windowMs,
+} from "@synap-core/types/time";
 import { waitUntilOf } from "@synap-core/types/waits";
 import type {
   WaitEffectOutside,
@@ -87,6 +98,20 @@ export const DECISION_OVERDUE_NOTIFICATION_TYPE = OVERDUE.type;
 
 /** Most decisions the sweep settles per tick. */
 export const DECISION_TIMEOUT_SWEEP_LIMIT = 200;
+/** How far ahead the sweep binds a decision's Wait. */
+const DECISION_TIMEOUT_HORIZON_MS = windowMs("decisionTimeoutHorizon");
+
+/** The owner's zone, read once per sweep per owner (a cache the caller holds). */
+async function ownerTimeZone(
+  userId: string,
+  cache?: Map<string, string>
+): Promise<string> {
+  const known = cache?.get(userId);
+  if (known) return known;
+  const zone = await personTimeZone(db, userId);
+  cache?.set(userId, zone);
+  return zone;
+}
 
 export interface DefaultOptionAuthor {
   /** The `defaultOption` value this stamp attests. */
@@ -116,11 +141,12 @@ export function planDecisionTimeout(input: {
   defaultOptionBy: unknown;
   optionKeys: readonly string[];
   now: Date;
+  /** The owner's zone: a date-only `answerBy` is due at that day's start in it. */
+  timeZone?: string | null;
 }): DecisionTimeoutPlan {
   if (input.status !== "proposed") return { action: "wait" };
-  const due =
-    typeof input.answerBy === "string" ? Date.parse(input.answerBy) : NaN;
-  if (Number.isNaN(due) || due > input.now.getTime()) return { action: "wait" };
+  const due = answerByDueAt(input.answerBy, input.timeZone);
+  if (!due || due.getTime() > input.now.getTime()) return { action: "wait" };
   const option =
     typeof input.defaultOption === "string" && input.defaultOption.trim()
       ? input.defaultOption
@@ -134,6 +160,64 @@ export function planDecisionTimeout(input: {
     ? { action: "apply", option }
     : { action: "remind", reason: "agent_default" };
 }
+
+/**
+ * WHEN a decision's `answerBy` is due, or null when it names no date. An
+ * `answerBy` is a DEADLINE (THE ONE DATE RULE, `dueAtIn`,
+ * `@synap-core/types/time`): a whole day (`2026-12-20`, or that day at
+ * midnight UTC) falls due at the END of that day in the owner's zone (UTC
+ * when none is known), never at midnight UTC; a time with no offset
+ * (`2026-12-20T09:00`) is read in the owner's zone, never the server's; an
+ * instant is due at that instant. The sweep, the plan and the decision's
+ * Wait ({@link answerByWaitUntil}) all read this one rule.
+ */
+export function answerByDueAt(
+  answerBy: unknown,
+  timeZone?: string | null
+): Date | null {
+  const at = dueAtIn(answerBy, timeZone || undefined);
+  return at === null ? null : new Date(at);
+}
+
+/**
+ * The `until` of a decision's timeout Wait: the moment {@link answerByDueAt}
+ * names, as a Wait spells it. A Wait on a date is a TRIGGER (it fires at the
+ * START of its day), so a deadline day stays a day and its Wait waits on the
+ * NEXT day (`answerBy: 2026-12-20` waits on `date:2026-12-21`, the end of
+ * the 20th in the owner's zone); a time is its instant, read in the owner's
+ * zone when it has no offset. Null when `answerBy` names no date.
+ */
+export function answerByWaitUntil(
+  answerBy: unknown,
+  timeZone?: string | null
+): { date: string } | null {
+  if (typeof answerBy !== "string") return null;
+  const day = wholeDayOf(answerBy);
+  if (day) return { date: addCalendarDays(day, 1) };
+  const at = instantIn(answerBy, timeZone || undefined);
+  return at === null ? null : { date: new Date(at).toISOString() };
+}
+
+/**
+ * The sweep's net, in SQL: a stored `answerBy` read as the EARLIEST moment it
+ * can be due, or NULL when it is neither an instant nor a calendar day: the
+ * value less 14 hours (UTC+14, the earliest zone, is that far ahead), so no
+ * owner is missed. A day falls due at its END in the owner's zone, later
+ * than its UTC start; a time with no offset is read as its day's UTC start
+ * (it falls due in the owner's zone no earlier than that less 14 hours); an
+ * instant with its offset is read up to 14 hours early, which only binds its
+ * Wait sooner. Read as a
+ * time, never compared as text
+ * (`2026-12-18T09:00:00+10:00` is before `2026-12-17T23:30:00.000Z`, though
+ * it sorts after it). The exact moment is the plan's, per owner.
+ * Never throws on a bad value ({@link safeTimestamptzSql}).
+ */
+const ANSWER_BY_TEXT = drizzleSql`(${entities.properties} ->> 'answerBy')`;
+/** A time with NO offset (`2026-12-20T09:00`): its day is the net's floor. */
+const ANSWER_BY_LOCAL_PATTERN =
+  "^[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\\.[0-9]{1,6})?)?$";
+const ANSWER_BY_LOCAL_DAY_SQL = drizzleSql`(CASE WHEN ${ANSWER_BY_TEXT} ~ ${ANSWER_BY_LOCAL_PATTERN}::text THEN ${safeCalendarDaySql(drizzleSql`left(${ANSWER_BY_TEXT}, 10)`)} END)`;
+const ANSWER_BY_EARLIEST_SQL = drizzleSql`(coalesce(${safeTimestamptzSql(ANSWER_BY_TEXT)}, ${safeCalendarDaySql(ANSWER_BY_TEXT)}, ${ANSWER_BY_LOCAL_DAY_SQL}) - interval '14 hours')`;
 
 /** The author kind an `events` row names: an agent identity = an agent. */
 export function authorKindOfEvent(
@@ -213,12 +297,13 @@ export async function sweepDecisionTimeouts(
   now: Date = new Date()
 ): Promise<number> {
   const started = Date.now();
-  // ISO dates compare as text; the exact instant is checked by the plan.
-  const horizon = new Date(now.getTime() + 24 * 3600_000).toISOString();
+  // Read as a time (never as text); the exact moment, in the owner's zone,
+  // is checked by the plan.
+  const horizon = new Date(now.getTime() + DECISION_TIMEOUT_HORIZON_MS);
   const due = and(
     isNull(entities.deletedAt),
     drizzleSql`coalesce(${entities.status}, ${entities.properties} ->> 'decisionStatus') = 'proposed'`,
-    drizzleSql`${entities.properties} ->> 'answerBy' < ${horizon}`,
+    drizzleSql`${ANSWER_BY_EARLIEST_SQL} < ${horizon.toISOString()}::timestamptz`,
     drizzleSql`(${entities.systemData} ->> ${OVERDUE_NOTIFIED_KEY}) is distinct from (${entities.properties} ->> 'answerBy')`
   );
   // The owners with something due, then each owner's decisions through THE
@@ -248,21 +333,22 @@ export async function sweepDecisionTimeouts(
         })
         .from(entities)
         .where(and(eq(entities.userId, userId), isDecision, due))
-        .orderBy(drizzleSql`${entities.properties} ->> 'answerBy' asc`)
+        .orderBy(drizzleSql`${ANSWER_BY_EARLIEST_SQL} asc`)
         .limit(DECISION_TIMEOUT_SWEEP_LIMIT - rows.length))
     );
   }
 
   let decided = 0;
+  const zones = new Map<string, string>();
   for (const row of rows) {
     try {
       const answerBy = (row.properties as Record<string, unknown> | null)
         ?.answerBy;
-      const due =
-        typeof answerBy === "string" && Date.parse(answerBy) <= now.getTime();
-      if (!due) {
+      const timeZone = await ownerTimeZone(row.userId, zones);
+      const dueAt = answerByDueAt(answerBy, timeZone);
+      if (!dueAt || dueAt.getTime() > now.getTime()) {
         // Due within the horizon: its Wait settles it on time.
-        await bindDecisionTimeoutWait(row);
+        await bindDecisionTimeoutWait(row, timeZone);
         continue;
       }
       // One runner per due date: the decision's Wait, when it has one, is
@@ -272,7 +358,7 @@ export async function sweepDecisionTimeouts(
       // The lease runs from this row's own time (the sweep's clock plus the
       // time the batch has taken so far), not the sweep's start.
       const at = new Date(now.getTime() + (Date.now() - started));
-      const waitId = await timeoutWaitIdOf(row);
+      const waitId = await timeoutWaitIdOf(row, timeZone);
       if (waitId) {
         const claim = await claimWait(
           db,
@@ -288,7 +374,9 @@ export async function sweepDecisionTimeouts(
       // ended, so no claim found it) already settled it. Settle from the
       // decision as it is NOW; the decision's own mark covers the rest.
       const fresh = await readDecision(row.id);
-      const out = fresh ? await settleDecisionTimeout(fresh, now) : "gone";
+      const out = fresh
+        ? await settleDecisionTimeout(fresh, now, timeZone)
+        : "gone";
       // The sweep acted in the Wait's place: it ends as its own run would.
       if (waitId) await endTimeoutWait(waitId, out, at);
       if (out === "decided") decided++;
@@ -363,7 +451,8 @@ function doorRefusal(err: unknown): string | null {
 
 async function settleDecisionTimeout(
   row: DecisionRow,
-  now: Date
+  now: Date,
+  timeZone: string
 ): Promise<DecisionTimeoutOutcome> {
   const props = (row.properties ?? {}) as Record<string, unknown>;
   const system = (row.systemData ?? {}) as Record<string, unknown>;
@@ -377,6 +466,7 @@ async function settleDecisionTimeout(
     defaultOptionBy: system[DEFAULT_OPTION_BY_KEY],
     optionKeys: view.options.map((o) => o.key),
     now,
+    timeZone,
   });
   if (plan.action === "wait") return "waiting";
   const title = row.title ?? "A decision";
@@ -547,24 +637,31 @@ const DECISION_TIMEOUT_CLAIM_S = 300;
  * throws: the sweep stays the net.
  */
 export async function bindDecisionTimeoutWait(
-  row: Pick<DecisionRow, "id" | "userId" | "workspaceId" | "properties">
+  row: Pick<DecisionRow, "id" | "userId" | "workspaceId" | "properties">,
+  /** The owner's zone (read when omitted): a calendar day is due at its start there. */
+  timeZone?: string
 ): Promise<void> {
   const answerBy = (row.properties as Record<string, unknown> | null)?.answerBy;
-  if (typeof answerBy !== "string" || Number.isNaN(Date.parse(answerBy))) {
-    return;
-  }
+  if (!answerByDueAt(answerBy)) return;
   try {
+    const zone = timeZone ?? (await ownerTimeZone(row.userId));
+    const until = answerByWaitUntil(answerBy, zone);
+    if (!until) return;
     // Already bound for this date: nothing to write (the hourly sweep sees
     // the same decision every hour until its date). The door's unique index
     // makes a racing second bind a no-op as well.
-    if (await timeoutWaitIdOf(row)) return;
+    if (await timeoutWaitIdOf(row, zone)) return;
     const r = await createWait(db, {
       userId: row.userId,
       workspaceId:
         row.workspaceId && isUuid(row.workspaceId) ? row.workspaceId : null,
       subjectType: "entity",
       subjectId: row.id,
-      until: { date: new Date(answerBy).toISOString() },
+      // A deadline day stays a day: the Wait waits on the NEXT day's start
+      // in the owner's zone (`answerByWaitUntil`), the ref the effect and
+      // `timeoutWaitIdOf` compare. Never re-spelled as midnight UTC.
+      until,
+      timeZone: zone,
       then: { kind: "settle_arms", params: { answerBy } },
       origin: DECISION_TIMEOUT_WAIT_ORIGIN,
     });
@@ -584,11 +681,13 @@ export async function bindDecisionTimeoutWait(
 
 /** The decision's waiting timeout Wait for its CURRENT answerBy, or null. */
 async function timeoutWaitIdOf(
-  row: Pick<DecisionRow, "id" | "properties">
+  row: Pick<DecisionRow, "id" | "properties">,
+  timeZone: string
 ): Promise<string | null> {
   const answerBy = (row.properties as Record<string, unknown> | null)?.answerBy;
-  if (typeof answerBy !== "string") return null;
-  const until = waitUntilOf({ date: answerBy });
+  const until = waitUntilOf(answerByWaitUntil(answerBy, timeZone), {
+    timeZone,
+  });
   if (!until) return null;
   const [w] = await db
     .select({ id: waits.id })
@@ -624,14 +723,16 @@ export const decisionTimeoutWaitEffect: WaitEffectOutside = {
     if (!row) return { status: "lost", outcomeCode: "gone" };
     const answerBy = (row.properties as Record<string, unknown> | null)
       ?.answerBy;
+    // A failed zone read throws: a transient fault, the Wait stays waiting.
+    const timeZone = await personTimeZone(db, row.userId);
     // Its date moved: the Wait of the new date (bound by the sweep) acts.
     if (
-      typeof answerBy !== "string" ||
-      waitUntilOf({ date: answerBy })?.ref !== wait.untilRef
+      waitUntilOf(answerByWaitUntil(answerBy, timeZone), { timeZone })?.ref !==
+      wait.untilRef
     ) {
       return { status: "lost", outcomeCode: "answer_by_moved" };
     }
-    return waitAnswerOf(await settleDecisionTimeout(row, now));
+    return waitAnswerOf(await settleDecisionTimeout(row, now, timeZone));
   },
 };
 

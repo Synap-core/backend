@@ -14,6 +14,9 @@ import {
   CELL_BRIDGE_WRITE_REFUSED,
   cellBridgeWriteRefusal,
   cellMayAct,
+  commandArgumentValues,
+  createRuleFrameScope,
+  CREATE_RULE_NEEDS_SPACE,
   isCellBridgePersonWriteOp,
   isCellBridgeWriteOp,
   pickBridgeFields,
@@ -24,7 +27,7 @@ const ID = "11111111-1111-4111-8111-111111111111";
 const ID2 = "22222222-2222-4222-8222-222222222222";
 
 describe("the write table", () => {
-  it("is the four governed writes, the one block action and the two governed runs, nothing more", () => {
+  it("is the four governed writes, the one block action, the two governed runs and the palette's three writes, nothing more", () => {
     expect([...CELL_BRIDGE_WRITE_OP_NAMES].sort()).toEqual(
       [
         "act",
@@ -35,6 +38,10 @@ describe("the write table", () => {
         // Frame contract 24: what a command bar runs.
         "run_playbook",
         "run_capability",
+        // Frame contract 39: the palette brain's writes.
+        "start_session",
+        "create_rule",
+        "run_command",
       ].sort()
     );
     // The only person-gesture op is the block action.
@@ -384,6 +391,105 @@ describe("cellMayAct: a host lets a frame act only for an installed cell that de
       expect(cellMayAct(row)).toBe(false);
     expect(isCellBridgePersonWriteOp("act")).toBe(true);
     for (const op of ["create_entity", "document.room", "", null])
+      expect(isCellBridgePersonWriteOp(op)).toBe(false);
+  });
+});
+
+describe("the palette brain's writes (frame contract 39)", () => {
+  const SPACE = "33333333-3333-4333-8333-333333333333";
+
+  it("start_session carries the goal alone: never a space, a project or who works it", () => {
+    expect(CELL_BRIDGE_WRITE_OPS.start_session).toEqual({ goal: "text!" });
+    expect(
+      pickBridgeWritePayload("start_session", {
+        goal: "Ship the palette",
+        workspaceId: SPACE,
+        projectId: SPACE,
+        agentIds: ["a"],
+      })
+    ).toEqual({ ok: true, payload: { goal: "Ship the palette" } });
+    expect(pickBridgeWritePayload("start_session", {}).ok).toBe(false);
+    expect(pickBridgeWritePayload("start_session", { goal: "" }).ok).toBe(
+      false
+    );
+    expect(
+      pickBridgeWritePayload("start_session", {
+        goal: "x".repeat(CELL_BRIDGE_MAX_WRITE_TEXT + 1),
+      }).ok
+    ).toBe(false);
+  });
+
+  it("create_rule carries its words and a scope kind; the space is the host's", () => {
+    expect(CELL_BRIDGE_WRITE_OPS.create_rule).toEqual({
+      text: "text!",
+      scope: "string",
+    });
+    expect(
+      pickBridgeWritePayload("create_rule", {
+        text: "Always tag invoices",
+        scope: "workspace",
+        workspaceId: SPACE,
+      })
+    ).toEqual({
+      ok: true,
+      payload: { text: "Always tag invoices", scope: "workspace" },
+    });
+    expect(pickBridgeWritePayload("create_rule", { scope: "pod" }).ok).toBe(
+      false
+    );
+  });
+
+  it("a rule's scope: the host's space for a space rule, the pod on a page in none, never a space the frame names", () => {
+    expect(createRuleFrameScope(undefined, { workspaceId: SPACE })).toEqual({
+      ok: true,
+      scope: { kind: "workspace", workspaceId: SPACE },
+    });
+    expect(createRuleFrameScope(undefined, { workspaceId: null })).toEqual({
+      ok: true,
+      scope: { kind: "pod" },
+    });
+    expect(createRuleFrameScope("user", { workspaceId: SPACE })).toEqual({
+      ok: true,
+      scope: { kind: "user" },
+    });
+    expect(createRuleFrameScope("workspace", { workspaceId: null })).toEqual({
+      ok: false,
+      error: CREATE_RULE_NEEDS_SPACE,
+    });
+    expect(createRuleFrameScope("everyone", { workspaceId: SPACE }).ok).toBe(
+      false
+    );
+  });
+
+  it("run_command names the command by id and its inputs; each input is text", () => {
+    expect(CELL_BRIDGE_WRITE_OPS.run_command).toEqual({
+      commandId: "uuid!",
+      argumentValues: "object",
+    });
+    expect(
+      pickBridgeWritePayload("run_command", {
+        commandId: ID,
+        argumentValues: { topic: "pricing" },
+        threadId: ID2,
+      })
+    ).toEqual({
+      ok: true,
+      payload: { commandId: ID, argumentValues: { topic: "pricing" } },
+    });
+    expect(
+      pickBridgeWritePayload("run_command", { commandId: "nope" }).ok
+    ).toBe(false);
+    expect(commandArgumentValues({ topic: "pricing" })).toEqual({
+      ok: true,
+      values: { topic: "pricing" },
+    });
+    expect(commandArgumentValues(undefined)).toEqual({ ok: true, values: {} });
+    expect(commandArgumentValues({ count: 3 }).ok).toBe(false);
+    expect(commandArgumentValues({ nested: { a: "b" } }).ok).toBe(false);
+  });
+
+  it("none of them is a person-gesture op: each is governed by the view's trust", () => {
+    for (const op of ["start_session", "create_rule", "run_command"])
       expect(isCellBridgePersonWriteOp(op)).toBe(false);
   });
 });

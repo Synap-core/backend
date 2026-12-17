@@ -113,11 +113,31 @@ export interface VaultProjectRow {
   existingProjectId: string | null;
 }
 
+/**
+ * The rows in the order the person reads them: ticked first, then unticked,
+ * then the ones that cannot be ticked on their own (a view whose project is
+ * left out); the pod's order kept within each (S3 run 6121331d: the three
+ * ticked projects came 5th and behind "Show all 9"). Ranked by the state the
+ * page OPENED with (`opened`), never the live one, so a press never moves a
+ * row from under the pointer.
+ */
+function inReadingOrder<R>(rows: readonly R[], rank: (row: R) => number): R[] {
+  return rows
+    .map((row, i) => ({ row, i, r: rank(row) }))
+    .sort((a, b) => a.r - b.r || a.i - b.i)
+    .map((x) => x.row);
+}
+
 export function vaultProjectRows(
   structure: VaultStructure,
-  dispositions: unknown
+  dispositions: unknown,
+  /** The dispositions the page opened with: what orders the rows. */
+  opened: unknown = dispositions
 ): VaultProjectRow[] {
-  return structure.projects.map((p) => ({
+  const ordered = inReadingOrder(structure.projects, (p) =>
+    vaultItemTicked(structure, p.ref, opened) ? 0 : 1
+  );
+  return ordered.map((p) => ({
     ref: p.ref,
     name: p.name,
     folder: p.folder,
@@ -151,10 +171,19 @@ export interface VaultViewRow {
 
 export function vaultViewRows(
   structure: VaultStructure,
-  dispositions: unknown
+  dispositions: unknown,
+  /** The dispositions the page opened with: what orders the rows. */
+  opened: unknown = dispositions
 ): VaultViewRow[] {
   const projectName = new Map(structure.projects.map((p) => [p.ref, p.name]));
-  return structure.views.map((v) => ({
+  const ordered = inReadingOrder(structure.views, (v) =>
+    v.projectRef && !vaultItemTicked(structure, v.projectRef, opened)
+      ? 2
+      : vaultItemTicked(structure, v.ref, opened)
+        ? 0
+        : 1
+  );
+  return ordered.map((v) => ({
     ref: v.ref,
     name: v.name,
     viewType: v.viewType,

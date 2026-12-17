@@ -493,6 +493,43 @@ describe("graphRecords — a capture graph's new records", () => {
   });
 });
 
+describe("graphRecords — an import's new records (S3 run 6121331d)", () => {
+  it("never shows the import's bookkeeping; its source path stays", () => {
+    const [record] = graphRecords(
+      {
+        operations: [
+          {
+            op: "create_entity",
+            ref: "c0_src0",
+            profileSlug: "note",
+            title: "EEducation",
+            properties: {
+              folder: "3. 2nd Brain",
+              sourcePath: "3. 2nd Brain/EEducation.md",
+              contentHash: "17ff4e00",
+              importSource: "dir:4869616f16285255",
+              importSourceDocumentId: UUID,
+              importFieldHashes: { body: "a", title: "b" },
+            },
+          },
+        ],
+      },
+      () => undefined
+    );
+    const keys = record!.fields.map((f) => f.key);
+    expect(keys).toContain("properties.folder");
+    expect(keys).toContain("properties.sourcePath");
+    for (const hidden of [
+      "properties.contentHash",
+      "properties.importSource",
+      "properties.importSourceDocumentId",
+      "properties.importFieldHashes",
+    ]) {
+      expect(keys).not.toContain(hidden);
+    }
+  });
+});
+
 describe("proposedEntityMedia — the upload a create would make", () => {
   const doc = "44444444-4444-4444-8444-444444444444";
 
