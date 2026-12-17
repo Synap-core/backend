@@ -39962,6 +39962,17 @@
             "description": "lean (default): what choosing who takes work needs. full: every field of the roster (`agentUsers.roster`).",
             "name": "detail",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "For a key that is not itself an agent (the IS naming the persona it runs): the agent whose hand-offs each row's `handOff` previews. Only an agent of the key's person; an agent key's own identity always wins."
+            },
+            "required": false,
+            "description": "For a key that is not itself an agent (the IS naming the persona it runs): the agent whose hand-offs each row's `handOff` previews. Only an agent of the key's person; an agent key's own identity always wins.",
+            "name": "agentUserId",
+            "in": "query"
           }
         ],
         "responses": {
@@ -47414,7 +47425,8 @@
                     "items": { "type": "string", "format": "uuid" },
                     "maxItems": 100
                   },
-                  "forceCreate": { "type": "boolean" }
+                  "forceCreate": { "type": "boolean" },
+                  "agentUserId": { "type": "string", "format": "uuid" }
                 },
                 "required": ["userId", "goal"]
               }
