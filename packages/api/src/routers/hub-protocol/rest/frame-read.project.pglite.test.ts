@@ -50,7 +50,15 @@
  * grant: the binding is the case driven there; the grant goes through the
  * same `callerReadsLens` per space).
  */
-import { describe, it, expect, beforeAll, afterEach, vi } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+  afterEach,
+  vi,
+} from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => {
@@ -802,21 +810,27 @@ describe("a project's maps: one map of what the viewer reads in it", () => {
     }
   });
 
-  it("data.kinds: a key bound to WA counts WA's part of the project only; a granted key its grants only; the person every space", async () => {
-    // D_C and a second deal of WC (A's) are filed in P for this case only:
+  describe("data.kinds on the project, by who asks (finding a9dcbe57)", () => {
+    // D_C and a second deal of WC (A's) are filed in P for these cases only:
     // WA holds 1 deal of P, WC 2, so each floor has its own count.
     const D_C2 = randomUUID();
     const FILED = [randomUUID(), randomUUID()];
-    await q(
-      `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data)
-       values ($1,$2,$3,$4,'deal','Row','{}'::jsonb,'{}'::jsonb)`,
-      [D_C2, A, WC, DEAL]
-    );
-    await q(
-      `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values
-         ($1,$2,$3,$5,'belongs_to_project'), ($4,$2,$6,$5,'belongs_to_project')`,
-      [FILED[0], A, D_C, FILED[1], P, D_C2]
-    );
+    beforeAll(async () => {
+      await q(
+        `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data)
+         values ($1,$2,$3,$4,'deal','Row','{}'::jsonb,'{}'::jsonb)`,
+        [D_C2, A, WC, DEAL]
+      );
+      await q(
+        `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values
+           ($1,$2,$3,$5,'belongs_to_project'), ($4,$2,$6,$5,'belongs_to_project')`,
+        [FILED[0], A, D_C, FILED[1], P, D_C2]
+      );
+    });
+    afterAll(async () => {
+      await q(`delete from relations where id = any($1::uuid[])`, [FILED]);
+      await q(`delete from entities where id = $1`, [D_C2]);
+    });
     const deals = async (res: Response) => {
       expect(res.status).toBe(200);
       return ((await res.json()) as { total: number }).total;
@@ -828,22 +842,23 @@ describe("a project's maps: one map of what the viewer reads in it", () => {
       workspaceId,
       projectId: P,
     });
-    try {
-      // The person: WA's deal and WC's two (B's deal in WB is not A's).
+
+    it("the person counts every space of the project it reads (B's deal is not A's)", async () => {
       expect(await deals(await read(body(WA)))).toBe(3);
-      // A key bound to WA: WA's deal only, never A's whole floor.
+    });
+
+    it("a key bound to WA counts WA's part only, never A's whole floor", async () => {
       expect(await deals(await read(body(WA), A, WA))).toBe(1);
-      // A key granted WC only: WC's two deals, not WA's.
+    });
+
+    it("a key granted WC only counts WC's part, not WA's", async () => {
       const grant: KeyGrant = {
         scopes: [{ permissions: ["*"], workspaceIds: [WC] }],
         clientId: null,
       };
       const granted = await runWithGrant(grant, () => read(body(WC)));
       expect(await deals(granted)).toBe(2);
-    } finally {
-      await q(`delete from relations where id = any($1::uuid[])`, [FILED]);
-      await q(`delete from entities where id = $1`, [D_C2]);
-    }
+    });
   });
 
   it("work.graph: the project's goals and sessions that A reads, through the door", async () => {
