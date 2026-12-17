@@ -1691,17 +1691,18 @@ async function executeAutomationFlow(params: {
                       nodeId: childNode.id,
                       output: childOutput,
                     });
-                    recordDry({
-                      nodeId: childNode.id,
-                      nodeType: childNode.type,
-                      label: nodeLabel(childNode),
-                      status: "ran",
-                      summary: describeReadStep(childNode, childOutput),
-                      output: capPreviewValue(childOutput),
-                      approval: "none",
-                      actType: "unknown",
-                      iteration: i,
-                    });
+                    if (dry)
+                      recordDry({
+                        nodeId: childNode.id,
+                        nodeType: childNode.type,
+                        label: nodeLabel(childNode),
+                        status: "ran",
+                        summary: describeReadStep(childNode, childOutput),
+                        output: capPreviewValue(childOutput),
+                        approval: "none",
+                        actType: "unknown",
+                        iteration: i,
+                      });
 
                     // Store under BOTH the per-iteration key AND the plain id, so
                     // a later node in the SAME iteration can reference it as
@@ -2529,11 +2530,16 @@ export async function previewAutomationRun(input: {
   const report = emptyDryRunReport();
   const runId = randomUUID();
   // The live handler's first refusal (`handleAutomationExecute`): an owner who
-  // left the space runs nothing.
+  // left the space runs nothing. Checked on the space THIS run happens in
+  // (the event's, for a pod-wide automation) as well as the automation's.
   if (
     !(await automationOwnerHasSpaceAccess(db, {
       ownerId: input.automation.createdBy,
       workspaceId: input.automation.workspaceId,
+    })) ||
+    !(await automationOwnerHasSpaceAccess(db, {
+      ownerId: input.automation.createdBy,
+      workspaceId: input.workspaceId,
     }))
   ) {
     report.outcome = "blocked_by_policy";

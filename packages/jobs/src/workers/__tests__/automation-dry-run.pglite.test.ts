@@ -105,6 +105,9 @@ vi.mock("../../utils/notification-creator.js", () => ({
     return randomUUID();
   },
 }));
+vi.mock("../../utils/realtime-broadcast.js", () => ({
+  broadcastNotification: async () => undefined,
+}));
 vi.mock("../../utils/post-run-summary.js", () => ({
   postRunSummary: async () => undefined,
   resolveRunChannel: async () => null,
@@ -184,6 +187,9 @@ const WS = "22222222-2222-4222-8222-222222222222";
 const OWNER = "33333333-3333-4333-8333-333333333333";
 const DEAL = "44444444-4444-4444-8444-444444444444";
 const CHILD = "55555555-5555-4555-8555-555555555555";
+const AGENT = "66666666-6666-4666-8666-666666666666";
+const ELSEWHERE = "77777777-7777-4777-8777-777777777777";
+const FOREIGN = "88888888-8888-4888-8888-888888888888";
 
 type Node = { id: string; type: string; data: Record<string, unknown> };
 
@@ -402,16 +408,20 @@ async function row(id: string) {
   } as unknown as Parameters<typeof previewAutomationRun>[0]["automation"];
 }
 
-const preview = async (automationId: string) =>
+const preview = async (automationId: string, producer?: string) =>
   previewAutomationRun({
     automation: await row(automationId),
     workspaceId: WS,
     triggerPayload: PAYLOAD,
     subjectEntityId: DEAL,
     triggeredBy: OWNER,
+    ...(producer ? { producerAgentUserId: producer } : {}),
   });
 
-async function liveRun(automationId: string): Promise<string> {
+async function liveRun(
+  automationId: string,
+  producer?: string
+): Promise<string> {
   const runId = randomUUID();
   await q(
     `insert into automation_runs (id, automation_id, workspace_id, subject_entity_id, triggered_by, trigger_payload, status, ai_dispatch_count, started_at)
@@ -428,6 +438,7 @@ async function liveRun(automationId: string): Promise<string> {
         automationId,
         chainDepth: 0,
       },
+      ...(producer ? { producerAgentUserId: producer } : {}),
     } as never,
   });
   return runId;
@@ -455,8 +466,17 @@ beforeEach(async () => {
     [randomUUID(), WS, OWNER]
   );
   await q(
+    `insert into users (id, email, user_type, created_by_user_id) values ($1, 'a@x.test', 'agent', $2)`,
+    [AGENT, OWNER]
+  );
+  await q(
     `insert into entities (id, workspace_id, user_id, type, title, properties) values ($1, $2, $3, 'deal', 'Old name', '{}'::jsonb)`,
     [DEAL, WS, OWNER]
+  );
+  // A record in a space this run does not happen in.
+  await q(
+    `insert into entities (id, workspace_id, user_id, type, title, properties) values ($1, $2, $3, 'deal', 'Secret name', '{"price": 9}'::jsonb)`,
+    [FOREIGN, ELSEWHERE, OWNER]
   );
   await q(
     `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, version)
@@ -636,5 +656,121 @@ describe("the preview matches what the live run then does", () => {
 
     await liveRun(a);
     expect(h.calls.fetch).toBe(1);
+  });
+});
+
+describe("what the preview reads and decides, as the run would", () => {
+  it("an agent-produced trigger: the preview's verdict is the run's verdict", async () => {
+    const a = await automation(
+      chain([
+        {
+          id: "rename",
+          type: "output",
+          data: {
+            outputType: "entity_update",
+            config: { entityId: DEAL, title: "By agent" },
+          },
+        },
+      ])
+    );
+
+    const report = await preview(a, AGENT);
+    const step = report.steps.find((st) => st.nodeId === "rename")!;
+    // The producer reached the gate: the confused-deputy verdict, never the
+    // owner's plain grant (an owner write with no producer is "auto").
+    const ownerOnly = (await preview(a)).steps.find(
+      (st) => st.nodeId === "rename"
+    )!;
+    expect(ownerOnly.approval).toBe("auto");
+
+    await liveRun(a, AGENT);
+    const deal = await q<{ title: string }>(
+      "select title from entities where id = $1",
+      [DEAL]
+    );
+    const proposals = await q<{ n: number }>(
+      "select count(*)::int as n from proposals"
+    );
+    if (step.approval === "auto") {
+      expect(deal.rows[0]!.title).toBe("By agent");
+    } else if (step.approval === "needs_approval") {
+      expect(deal.rows[0]!.title).toBe("Old name");
+      expect(proposals.rows[0]!.n).toBeGreaterThan(0);
+    } else {
+      expect(step.approval).toBe("blocked");
+      expect(deal.rows[0]!.title).toBe("Old name");
+      expect(proposals.rows[0]!.n).toBe(0);
+    }
+  });
+
+  it("never shows a record outside the run's space", async () => {
+    const a = await automation(
+      chain([
+        {
+          id: "peek",
+          type: "output",
+          data: {
+            outputType: "entity_update",
+            config: { entityId: FOREIGN, properties: { price: 1 } },
+          },
+        },
+      ])
+    );
+
+    const report = await preview(a);
+    const step = report.steps.find((st) => st.nodeId === "peek")!;
+    expect(JSON.stringify(step)).not.toContain("Secret name");
+    expect(step.write?.before).toEqual({ price: null });
+    expect(step.summary).toMatch(/could not be read/);
+  });
+
+  it("previews each loop item's effect steps, writing nothing", async () => {
+    const a = await automation({
+      nodes: [
+        { id: "t", type: "trigger", data: {} },
+        {
+          id: "each",
+          type: "loop",
+          data: {
+            iteratorExpression: "trigger.payload.data.items",
+            itemVariable: "item",
+          },
+        },
+        {
+          id: "tell",
+          type: "output",
+          data: {
+            outputType: "notification",
+            config: { title: "Item", body: "{{loop.item}}" },
+          },
+        },
+      ],
+      edges: [
+        { id: "e1", source: "t", target: "each" },
+        { id: "e2", source: "each", target: "tell" },
+      ],
+    });
+    const before = await fingerprint();
+
+    const report = await previewAutomationRun({
+      automation: await row(a),
+      workspaceId: WS,
+      triggerPayload: { ...PAYLOAD, data: { items: ["x", "y"] } },
+      subjectEntityId: DEAL,
+      triggeredBy: OWNER,
+    });
+
+    expect(await fingerprint()).toEqual(before);
+    expect(h.calls.notification).toBe(0);
+    expect(report.steps.map((st) => [st.nodeId, st.iteration])).toEqual([
+      ["each", undefined],
+      ["tell", 0],
+      ["tell", 1],
+    ]);
+    expect(
+      report.steps
+        .filter((st) => st.nodeId === "tell")
+        .map((st) => st.write?.after?.body)
+    ).toEqual(["x", "y"]);
   });
 });

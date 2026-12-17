@@ -579,6 +579,32 @@ export async function previewEffectStep(
       }
       const mode = (data.mode as string | undefined) ?? "run";
       const name = String(data.playbookName ?? data.playbookId);
+      // The live step's confused-deputy guard (`steps/playbook-run.ts`): a
+      // propose-mode node launches nothing, so it is skipped for that mode.
+      if (mode !== "propose") {
+        const guard = await guardProducerEffect({
+          producerAgentUserId: env.producerAgentUserId,
+          principalUserId: env.ownerId,
+          workspaceId: env.workspaceId,
+          subjectType: "playbook",
+          action: "run",
+        });
+        if ("block" in guard) {
+          throw withPreview(
+            new PolicyBlockedError(
+              guard.kind,
+              `playbook_run cannot auto-execute: an agent produced this trigger (confused-deputy guard)${guard.reason ? `: ${guard.reason}` : ""}`
+            ),
+            {
+              ...base,
+              status: "failed",
+              summary: `Would not start the playbook "${name}".`,
+              approval: "blocked",
+              ...(guard.reason ? { approvalReason: guard.reason } : {}),
+            }
+          );
+        }
+      }
       const params = resolveInputMapping(
         (data.paramsMapping as Record<string, string> | undefined) ?? {},
         context
@@ -786,6 +812,8 @@ async function previewOutputStep(
         throw new Error("entity_update requires entityId in config");
 
       const createdByNodeId = env.report.placeholders[entityId];
+      // Read only what the run's space can see (the space's rows and
+      // pod-wide ones): the preview never shows a record outside it.
       const [row] = createdByNodeId
         ? []
         : await db
@@ -795,7 +823,16 @@ async function previewOutputStep(
               properties: entities.properties,
             })
             .from(entities)
-            .where(eq(entities.id, entityId))
+            .where(
+              and(
+                eq(entities.id, entityId),
+                or(
+                  eq(entities.workspaceId, env.workspaceId),
+                  isNull(entities.workspaceId)
+                ),
+                isNull(entities.deletedAt)
+              )
+            )
             .limit(1);
 
       // The lifecycle split, as the live step: the status key is MOVED.
@@ -803,9 +840,10 @@ async function previewOutputStep(
       let statusApproval: DryRunApproval = "none";
       let statusReason: string | undefined;
       let statusProposed = false;
-      const lifecycleSlug = createdByNodeId
-        ? null
-        : await lifecycleSlugOf(entityId, env.workspaceId);
+      const lifecycleSlug =
+        createdByNodeId || !row
+          ? null
+          : await lifecycleSlugOf(entityId, env.workspaceId);
       const hadStatus =
         lifecycleSlug !== null &&
         Object.prototype.hasOwnProperty.call(properties, lifecycleSlug);
@@ -975,6 +1013,11 @@ async function previewOutputStep(
         subjectType,
         action: "send",
       });
+      // The outward guard: always for a webhook (it leaves the pod); for a
+      // channel post only when its destination is external, which the live
+      // step decides from the channel it resolves (`steps/output.ts`). The
+      // preview does not resolve the channel, so a channel post that WOULD
+      // be blocked if its channel is external says so, without failing.
       const outward =
         "block" in producer
           ? producer
@@ -984,7 +1027,14 @@ async function previewOutputStep(
               subjectType,
               action: "send",
             });
-      const blocked = "block" in outward ? outward : null;
+      const blocked =
+        "block" in producer
+          ? producer
+          : "block" in outward && outputType === "webhook"
+            ? outward
+            : null;
+      const blockedIfExternal =
+        outputType === "channel_message" && !blocked && "block" in outward;
 
       if (outputType === "webhook") {
         const url = config.url as string;
@@ -1049,7 +1099,13 @@ async function previewOutputStep(
         },
         ...(blocked
           ? { approval: "blocked" as const, approvalReason: blocked.reason }
-          : { approval: "auto" as const }),
+          : blockedIfExternal
+            ? {
+                approval: "unknown" as const,
+                approvalReason:
+                  "Posted if its channel is inside the pod; held if the channel reaches outside, because this automation runs under its agent's rules.",
+              }
+            : { approval: "auto" as const }),
       };
       if (blocked) {
         throw withPreview(

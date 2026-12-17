@@ -838,8 +838,19 @@ export interface AutomationDryRunInput {
 const AUTOMATION_DRY_RUN_CAVEATS = [
   "Nothing was written and nothing outside the pod was called: a step that would call a service says which one instead.",
   "Records are read as they are now, not as they were when each event happened.",
-  "The run's chain limits and daily cap are not replayed: a past event an automation caused is previewed as if a person caused it.",
+  "The run's chain limits, daily cap and AI budget are not replayed: a past event an automation caused is previewed as if a person caused it.",
+  "Each event is previewed on its own: what one run would remember is not carried into the next.",
 ];
+
+/** A sync's role attaches are not marked in history (only their fan-out is). */
+function roleOriginCaveats(eventPattern: string): string[] {
+  return eventPattern.startsWith("entity_facet.") ||
+    eventPattern.startsWith("*")
+    ? [
+        "A role a sync attached is not marked as such in history, so it may be previewed here although it would not start this automation.",
+      ]
+    : [];
+}
 
 const DRY_RUN_UNKNOWN_ACT =
   "The act type of each step is not classified yet; it shows as unknown.";
@@ -931,11 +942,24 @@ export async function runAutomationDryRun(
   }
 
   const since = new Date(Date.now() - windowDays * 86_400_000);
+  // A space's automation answers only its space's events and pod-wide ones
+  // (the matcher's workspace match): read those. A lens elsewhere reads none.
+  if (
+    automation.workspaceId &&
+    input.workspaceId &&
+    input.workspaceId !== automation.workspaceId
+  ) {
+    return {
+      status: "not_replayable",
+      reason:
+        "This automation belongs to another space: events of this space never start it.",
+    };
+  }
   const rows = await readReplayRows({
     userId: input.userId,
     eventPattern,
     since,
-    workspaceId: input.workspaceId,
+    workspaceId: automation.workspaceId ?? input.workspaceId,
   });
   const { matched, unreadableCount, originSkippedCount } =
     await matchStoredRows(rows, config);
@@ -1032,7 +1056,9 @@ export async function runAutomationDryRun(
           data: physical.data,
         }) ?? null,
       triggeredBy: row.userId ?? input.userId,
-      producerAgentUserId: row.agentUserId ?? null,
+      // The event's actor, as the matcher passes it: the governance resolver
+      // reads whether it is an agent (a person's id changes nothing).
+      producerAgentUserId: row.userId ?? null,
     });
     runs.push({ ...base, ...reportFields(report) });
   }
@@ -1056,6 +1082,7 @@ export async function runAutomationDryRun(
       ...scopeReplayCaveats(config, unreadableCount),
       ...audienceReplayCaveats(config),
       ...originReplayCaveats(originSkippedCount),
+      ...roleOriginCaveats(eventPattern),
     ],
   };
 }

@@ -2574,6 +2574,10 @@ export const automationsRouter = router({
       const database = await getDb();
       const agentUserId = await actingAgentUserId(ctx);
       const owner = await ownerAndActor(database, ctx.userId!, agentUserId);
+      // OWNER authority, as `trigger`: the dry run's read steps read as the
+      // owner and hand their output back, so a grant-narrowed person key may
+      // not use it to read past its grant (an agent key keeps its path).
+      await assertKeyMayActAsFlowOwner({ ...ctx, agentUserId });
 
       let row: typeof automations.$inferSelect;
       if (input.id) {
@@ -2607,17 +2611,18 @@ export const automationsRouter = router({
           state: def.state,
           source: "user",
         };
-        await assertWorkspaceWrite(database, ctx.userId, {
-          workspaceId: materialization.workspaceId,
-          ownerId: owner.ownerId,
-        });
         // The create door's own checks (trigger, filters, caps, flow
-        // contract, catalog references), which write nothing.
+        // contract, catalog references), which write nothing. It may adopt
+        // a playbook's home space: the space check below reads the result.
         await prepareAutomationForMaterialization(
           database,
           materialization,
           owner.ownerId
         );
+        await assertWorkspaceWrite(database, ctx.userId, {
+          workspaceId: materialization.workspaceId,
+          ownerId: owner.ownerId,
+        });
         const now = new Date();
         row = {
           id: randomUUID(),
