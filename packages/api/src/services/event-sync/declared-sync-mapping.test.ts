@@ -347,7 +347,7 @@ describe("one chain per item: its own record, then what is extracted from it", (
 });
 
 describe("every skip is counted by its rule or its cause", () => {
-  it("names the author's rule, a missing id or start, and a thread the owner did not write in", () => {
+  it("names the author's rule and a missing id or start; a thread the owner did not write in is still its own record", () => {
     const events = handler("event").mapItems(
       [
         {
@@ -389,10 +389,10 @@ describe("every skip is counted by its rule or its cause", () => {
       ],
       ctxFor("email.thread")
     );
-    expect(threads.skippedBy).toEqual({
-      not_a_participant: 1,
-      "skip_when:error": 1,
-    });
+    expect(threads.skippedBy).toEqual({ "skip_when:error": 1 });
+    // The mail lands as a channel; no one is extracted from it.
+    expect(threads.graph.records?.map((r) => r.externalId)).toEqual(["t-1"]);
+    expect(threads.graph.entities).toEqual([]);
   });
 });
 

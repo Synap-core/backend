@@ -63,6 +63,16 @@ export interface KindSyncState {
    */
   input?: Record<string, unknown> | null;
   /**
+   * A kind whose items land as their own channel records (`writesRecords`):
+   * the earliest time whose records are not stored yet. Set by a run that
+   * cannot write them (the first import, held for review; a steady run under
+   * `propose`); the next run under `auto` reads from it, and clears it (null)
+   * once its read is complete. Absent = no run of this kind ever wrote its
+   * records (a connection synced before mail landed as records): the next
+   * `auto` run reads the first-import window.
+   */
+  recordsSince?: string | null;
+  /**
    * The run the state belongs to (`SyncKindContext.runId`): written with
    * every phase, kept by a read that resumes its page.
    */
