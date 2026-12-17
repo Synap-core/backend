@@ -2628,7 +2628,7 @@ export const automationsRouter = router({
           description: null,
           triggerType: materialization.triggerType,
           triggerConfig:
-            materialization.triggerConfig as typeof automations.$inferSelect.triggerConfig,
+            materialization.triggerConfig as unknown as typeof automations.$inferSelect.triggerConfig,
           flowDefinition:
             materialization.flowDefinition as unknown as typeof automations.$inferSelect.flowDefinition,
           status: "draft",
@@ -2642,9 +2642,9 @@ export const automationsRouter = router({
           successCount: 0,
           failureCount: 0,
           state: (materialization.state ??
-            {}) as typeof automations.$inferSelect.state,
+            {}) as unknown as typeof automations.$inferSelect.state,
           metadata: (materialization.metadata ??
-            {}) as typeof automations.$inferSelect.metadata,
+            {}) as unknown as typeof automations.$inferSelect.metadata,
           createdAt: now,
           updatedAt: now,
         };

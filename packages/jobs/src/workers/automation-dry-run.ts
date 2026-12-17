@@ -82,6 +82,7 @@ import type {
   RunChainContext,
   StepContext,
 } from "./automation-executor-types.js";
+import type { UnresolvedReference } from "./unresolved-references.js";
 
 /**
  * The node types a dry run PREVIEWS instead of executing: every step that
@@ -195,7 +196,7 @@ export interface DryRunStepPreview {
   /** Inside a loop body: the item index. */
   iteration?: number;
   /** `{{…}}` references the step resolved to nothing. */
-  unresolvedRefs?: string[];
+  unresolvedRefs?: UnresolvedReference[];
 }
 
 /** What one dry run of one trigger came to. */
@@ -353,7 +354,7 @@ export async function previewEffectStep(
         action: "execute",
       });
       const cmd = normalizeCommandNodeData(
-        data as Parameters<typeof normalizeCommandNodeData>[0]
+        data as unknown as Parameters<typeof normalizeCommandNodeData>[0]
       );
       const inputs = resolveInputMapping(cmd.inputMapping, context);
       const name =
@@ -791,7 +792,6 @@ async function previewOutputStep(
             .select({
               type: entities.type,
               title: entities.title,
-              description: entities.description,
               properties: entities.properties,
             })
             .from(entities)
@@ -916,14 +916,10 @@ async function previewOutputStep(
           : {
               ...pick(beforeProps, changedKeys),
               ...(title !== undefined ? { title: row?.title ?? null } : {}),
-              ...(description !== undefined
-                ? { description: row?.description ?? null }
-                : {}),
             },
         after: {
           ...properties,
           ...(title !== undefined ? { title } : {}),
-          ...(description !== undefined ? { description } : {}),
         },
       };
       const verdict = approvalOfDecision(decision);
@@ -931,7 +927,7 @@ async function previewOutputStep(
       const preview: DryRunStepPreview = {
         ...withType,
         status: decision.verdict === "denied" ? "failed" : "would_do",
-        summary: `Would ${decision.verdict === "propose" ? "propose changing" : "change"} ${changedKeys.length + (title !== undefined ? 1 : 0) + (description !== undefined ? 1 : 0)} field(s) of "${who}"${statusWrite ? `, and move its status to ${String(statusWrite.after?.[lifecycleSlug as string])}` : ""}.`,
+        summary: `Would ${decision.verdict === "propose" ? "propose changing" : "change"} ${changedKeys.length + (title !== undefined ? 1 : 0)} field(s) of "${who}"${statusWrite ? `, and move its status to ${String(statusWrite.after?.[lifecycleSlug as string])}` : ""}.`,
         write,
         approval,
         ...((verdict.approvalReason ?? statusReason)
