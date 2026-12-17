@@ -3830,7 +3830,6 @@ export async function updateFocusSession(
             : {}),
           // WHY it withdraws (untrusted, bounded): the card shows it; the
           // executor replays `retireOutput` alone and ignores it.
-          ...(retireReason ? { retireReason } : {}),
           // Carried so the PROPOSED path is not a silent no-op: the
           // `focus_session/update` executor re-applies it through the same append
           // door on approval.
