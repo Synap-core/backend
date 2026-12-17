@@ -215,7 +215,7 @@ describe("a key that is not an agent is bounded by its grant", () => {
     // person's scoped key is refused before its grant is even read.
     await expect(
       runWithGrant(g, () => caller().update({ id: ID, name: "x" }))
-    ).rejects.toThrow(/unrestricted full access/);
+    ).rejects.toThrow(/acts on everything you own/);
     await expect(
       runWithGrant(g, () => caller().pause({ id: ID }))
     ).rejects.toThrow(/automation\.update/);
@@ -225,7 +225,7 @@ describe("a key that is not an agent is bounded by its grant", () => {
     h.automation.status = "draft";
     await expect(
       runWithGrant(g, () => caller().activate({ id: ID }))
-    ).rejects.toThrow(/unrestricted full access/);
+    ).rejects.toThrow(/acts on everything you own/);
     expect(h.updates).toEqual([]);
     expect(h.deletes).toBe(0);
   });

@@ -1265,10 +1265,10 @@ Every write returns a `status` field:
 ```
 "approved"  → done, use { id }
 "proposed"  → queued for user approval; response also carries { proposalId, summary, reasoning, reviewPath, reviewUrl } — surface the link
-"denied"    → blocked, explain reason to user
+"denied"    → not done. If it carries `request` (or says "Filed a request"), give the person its link in one line and go on; if it names a permission, ask for it with synap_request_access. Never tell the person to change settings or to give full access
 ```
 
-**`DENIED_BY_RULE` is a person's "Never".** A refusal whose reason opens with `DENIED_BY_RULE` (a write's `reason`, a run's `reasonCode`) means the person said never for this agent and this kind of act. It was not done. Do not retry it or do it another way; ask the person if it is needed. Only a pod admin can take that back, in pod admin Settings.
+**`DENIED_BY_RULE` is a person's "Never".** A refusal whose reason opens with `DENIED_BY_RULE` (a write's `reason`, a run's `reasonCode`) means the person said never for this agent and this kind of act. It was not done. Do not retry it or do it another way, and file no access request for it; ask the person if it is needed. Only a pod admin can take that back.
 
 **`"proposed"` is not an error.** It's the governance system queueing your change. When you get it:
 
@@ -1349,7 +1349,7 @@ Each entry carries:
 - `name` (the `verbId` you pass to `run_capability`), `label`, backing tool
 - `paramsSchema` — the shape `parameters` must satisfy; check it before calling
 - `enabled` — `true` means it will run right now. `false`/DRAFT means it's
-  installed but the user hasn't approved it yet (Settings → Capabilities)
+  installed but the user hasn't approved it yet (hand them its approval link)
 
 ## Run: `run_capability`
 
@@ -1387,10 +1387,10 @@ and do not silently give up. Follow this order:
    wants. Capabilities are added over time; don't assume today's tool list is
    the ceiling.
 2. **Found but blocked?** If the verb exists but is DRAFT (not enabled) or its
-   backing connection is missing, tell the user exactly what to do and where:
-   "This needs Gmail connected — enable it in Settings → Capabilities" (or
-   the equivalent connect deep-link the error hands you). Don't attempt the
-   run again until they've acted.
+   backing connection is missing, tell the user exactly what is missing and
+   hand them the link the error carries (an approval, an access `request`, or
+   a connect link): "This needs Gmail connected: <link>". Never send them to
+   a settings page. Don't attempt the run again until they've acted.
 3. **Still nothing? Search the marketplace.** `market.search({query, kind?})`
    over what could be _installed_ (capabilities, automations, workspace
    templates, cells) — a cache read, not a live fetch, so it's always fast.
@@ -1421,7 +1421,7 @@ fabricate, never silent give-up. Provider 200-with-error-body: always check
 | You see roughly...                          | Meaning                                                                   | Next step                                                                       |
 | ------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | verb/skill "not found" in this workspace    | No capability by that name is registered here                             | `list_capabilities({query})`; if nothing, tell the user what's missing          |
-| capability "not approved" / DRAFT           | It exists but the user hasn't enabled it yet                              | Tell the user to enable it (Settings → Capabilities); don't retry               |
+| capability "not approved" / DRAFT           | It exists but the user hasn't enabled it yet                              | Hand the user its approval link (never a settings page); don't retry            |
 | a required parameter is missing             | Your `parameters` didn't satisfy the verb's `paramsSchema`                | Re-check `paramsSchema` from discovery, fill the gap, retry once                |
 | no connection / credential for this service | The verb needs a connected account (Gmail, Calendar, …) that isn't set up | Hand the user the connect link; don't retry until connected                     |
 | `status: "proposed"`                        | Normal governed outcome — this run needs human approval                   | Share `summary` + `reviewUrl`; don't retry (see `governance.md`)                |
@@ -3016,7 +3016,7 @@ The person asks "what is wrong with my pod", "clean it up", or presses **Analyze
 
 Not this skill: why ONE run, capture or automation did not do what it should → `diagnostics` (the runs door). What the review queue and the governance rules are → `governance`. A roll-up declared on a link → `work-model`. Why links matter → `linking-principle`.
 
-**Who.** Pod health is pod-wide: only the pod's owner and admins read it, and only they (or an agent or the pod's AI acting for one, with full access) file a pack. Anyone else is refused; say so and stop.
+**Who.** Pod health is pod-wide: only the pod's owner and admins read it, and only they (or an agent or the pod's AI acting for one, whose key holds `health.read`) file a pack. Anyone else is refused; say so and stop.
 
 ### 1. Read the marks
 
@@ -3037,7 +3037,7 @@ Read them honestly:
 - `value: null` means **not measured** (nothing to count yet, no owner yet), never 0. A metric with `error` **could not be read**: report it as that, never as healthy.
 - `exact: false` means the count is a floor ("100+").
 - A `neutral` number is context. It is never, on its own, a reason to file anything.
-- A refusal is an answer. `{ status: "withheld", section, reason, allowed }`: your access limit is narrower than full access, so the section is withheld (never read it as "all good"); `reason` tells the person how to give full access, `allowed` lists the sections you may read (none today). An error "only the pod's owner and admins can read it": the person is not one. Post it in the room and stop. **Never estimate a number you could not read.**
+- A refusal is an answer. `{ status: "withheld", section, reason, allowed, permission, request }`: your key does not hold `health.read`, so the section is withheld (never read it as "all good"); `request` is the access request the pod already filed for it: give the person its `url` in one line (one approval) and go on; with no `request`, ask for `health.read` with synap_request_access. Never tell the person to give full access or change settings. `allowed` lists the sections you may read. An error "only the pod's owner and admins can read it": the person is not one. Post it in the room and stop. **Never estimate a number you could not read.**
 
 ### 2. Take the worst first
 
