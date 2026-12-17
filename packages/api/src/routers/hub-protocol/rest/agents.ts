@@ -36,6 +36,7 @@ import {
   type HubHono,
   type HubVariables,
   httpStatusForTrpcError,
+  hubActingAgent,
   refuseStaleDeviceSession,
 } from "./_shared.js";
 import { refusalBody } from "./_presence.js";
@@ -63,7 +64,6 @@ import {
 import { setOrchestrator } from "../../../services/agent-dispatch/orchestrator.js";
 import { isAgentCaller } from "../../../services/library/agent-door.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
-import { actingAgentUserId } from "../utils.js";
 import {
   AgentRosterQuerySchema,
   RosterResponseSchema,
@@ -243,18 +243,14 @@ export function registerAgentsRoutes(app: HubHono): void {
     }
     try {
       // The person's roster; the calling agent decides only `handOff`. That
-      // agent is PATCH /focus-sessions' acting agent (`actingAgentUserId`):
-      // an agent key's own; the IS (an `is_internal` key, which names no
-      // agent) the persona it runs, `?agentUserId=`, only an agent of the
-      // key's person (FORBIDDEN → 403); else none (a person's own view).
-      const callerAgentUserId = await actingAgentUserId(
-        {
-          agentUserId:
-            c.get("keyType") === "is_internal"
-              ? undefined
-              : (c.get("agentUserId") as string | undefined),
-          userId,
-        },
+      // agent is PATCH /focus-sessions' acting agent (`hubActingAgent`): an
+      // agent key's own; the IS (an `is_internal` key, which names no agent)
+      // the persona it runs, `?agentUserId=`, only an agent of the key's
+      // person and, on a pod-signed turn, only the agent the pod signed for
+      // it (FORBIDDEN → 403); else none (a person's own view).
+      const callerAgentUserId = await hubActingAgent(
+        c,
+        userId,
         query.data.agentUserId
       );
       const roster = await readAgentsForHandoff(userId, {

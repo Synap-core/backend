@@ -235,6 +235,7 @@ import {
   errCode,
   hasScope,
   httpStatusForTrpcError,
+  hubActingAgent,
   isUuid,
   logger,
   rejectAgentReviewer,
@@ -255,7 +256,7 @@ import {
   sessionHandOffRefusal,
   type AgentHandOffDecision,
 } from "../../../services/focus-sessions/agent-hand-off.js";
-import { actingAgentUserId, createHubProtocolCallerContext } from "../utils.js";
+import { createHubProtocolCallerContext } from "../utils.js";
 import { revertSession } from "../../../services/focus-sessions/revert-session.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
 import { canUserSeeChannel } from "../../../utils/channel-visibility.js";
@@ -634,8 +635,9 @@ const CreateBodySchema = z
     /**
      * The agent this start is governed as, for a key that is not itself an
      * agent: the first-party IS naming the persona it runs (PATCH's rule,
-     * `actingAgentUserId`). Only an agent of the key's person (403 otherwise);
-     * an agent key's own identity always wins. With it, `agentIds` on the
+     * `hubActingAgent`). Only an agent of the key's person, and on a
+     * pod-signed IS turn only the agent the pod signed for it (403
+     * otherwise); an agent key's own identity always wins. With it, `agentIds` on the
      * create is that agent's hand-off, decided by `gateAgentHandOff`, never
      * the person's ungoverned add.
      */
@@ -2442,15 +2444,15 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // Capture agent so focus_session.create auto-approves; otherwise keep the
       // caller's own agent identity (normal governance).
       const ctxAgentUserId = c.get("agentUserId") as string | undefined;
-      // The acting agent, PATCH's resolution: the IS (an `is_internal` key)
-      // names its persona in the body; any other key's own agent wins, and a
-      // body agent that is not the key's person's is refused (FORBIDDEN →
-      // 403 through the catch below). The session-first flags below stay
-      // keyed on the KEY's agent (`ctxAgentUserId`).
-      const keyAgentUserId =
-        c.get("keyType") === "is_internal" ? undefined : ctxAgentUserId;
-      const resolvedAgentUserId = await actingAgentUserId(
-        { agentUserId: keyAgentUserId, userId },
+      // The acting agent, PATCH's resolution (`hubActingAgent`): the IS (an
+      // `is_internal` key) names its persona in the body; any other key's own
+      // agent wins; a body agent that is not the key's person's, or not the
+      // agent the pod signed this IS turn for, is refused (FORBIDDEN → 403
+      // through the catch below). The session-first flags below stay keyed
+      // on the KEY's agent (`ctxAgentUserId`).
+      const resolvedAgentUserId = await hubActingAgent(
+        c,
+        userId,
         body.agentUserId
       );
       const agentUserId =
@@ -2550,6 +2552,13 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         ...(result.offers ? { offers: result.offers } : {}),
         ...(result.adopted ? { adopted: true } : {}),
         ...(result.targets ? { targets: result.targets } : {}),
+        // The agents this start handed the session to, one decision each, as
+        // PATCH says them: `proposed` (NOT on the roster until a person
+        // approves; its proposalId and reviewUrl), `denied` (its reason),
+        // `granted`. Dropping them hid a held or refused hand-off.
+        ...(result.handOffs ? { handOffs: result.handOffs } : {}),
+        // What the start did not keep as sent: said back, never silent.
+        ...(result.warnings ? { warnings: result.warnings } : {}),
         // Born into a stage that moves the subject: what the move did.
         ...(result.subjectMove ? { subjectMove: result.subjectMove } : {}),
       });
@@ -2794,19 +2803,17 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         : undefined;
 
       // Step 3: governance membrane. The write is governed as the KEY's agent —
-      // `actingAgentUserId`, the ONE resolution the hub tRPC routers use (with
-      // the same `is_internal` carve-out as `getCaller`: the IS names the
-      // persona it runs in the body). A body `agentUserId` is honoured only for
+      // `hubActingAgent` (`actingAgentUserId`, the ONE resolution the hub tRPC
+      // routers use, with the same `is_internal` carve-out as `getCaller`: the
+      // IS names the persona it runs in the body, and a pod-signed IS turn
+      // only the agent the pod signed for it). A body `agentUserId` is honoured only for
       // a key that is not itself an agent, and only for an agent of the key's
       // person; anyone else's agent is refused (FORBIDDEN → 403). With no body
       // agent, the capture path (X-Capture: 1) attributes the write to the
       // seeded Capture agent so focus_session.update auto-approves.
-      const keyAgentUserId =
-        c.get("keyType") === "is_internal"
-          ? undefined
-          : (c.get("agentUserId") as string | undefined);
-      const resolvedAgentUserId = await actingAgentUserId(
-        { agentUserId: keyAgentUserId, userId },
+      const resolvedAgentUserId = await hubActingAgent(
+        c,
+        userId,
         patch.agentUserId
       );
       const agentUserId =
@@ -2828,7 +2835,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // the reply names the card they have. Before the membrane, so a
       // proposal never carries the twin either. A pod-run agent's turn calls
       // with the AI service's internal key, which names no acting agent here
-      // (`keyAgentUserId` above): it is an agent's write all the same — the
+      // (`hubActingAgent` above): it is an agent's write all the same — the
       // live twin (session cf60123c) was filed exactly that way (`update_run`).
       let deduped: DedupedQuestion[] = [];
       if (

@@ -24,6 +24,10 @@ const AGENT = "22222222-2222-4222-8222-222222222222";
 const PERSONA = "33333333-3333-4333-8333-333333333333";
 /** Someone else's agent. */
 const FOREIGN = "44444444-4444-4444-8444-444444444444";
+/** Another agent of HUMAN's, NOT the one the pod signed the IS turn for. */
+const SIBLING = "55555555-5555-4555-8555-555555555555";
+/** The stored IS key's own agent user (the legacy delegated-operator path). */
+const IS_KEY_OWNER = "66666666-6666-4666-8666-666666666666";
 
 const h = vi.hoisted(() => ({
   rosterCalls: [] as Array<{ userId: string; opts: unknown }>,
@@ -86,7 +90,7 @@ vi.mock(
 );
 vi.mock("../agent-belongs-to.js", () => ({
   agentBelongsTo: async (userId: string, agentUserId: string) =>
-    userId === HUMAN && agentUserId === PERSONA,
+    userId === HUMAN && (agentUserId === PERSONA || agentUserId === SIBLING),
 }));
 vi.mock("../../../services/agent-dispatch/orchestrator.js", () => ({
   setOrchestrator: async (p: unknown) => {
@@ -104,15 +108,40 @@ vi.mock("../../../utils/grant-write-check.js", async (importOriginal) => ({
 
 import { registerAgentsRoutes } from "./agents.js";
 import type { HubHono, HubVariables } from "./_shared.js";
+import {
+  runWithActingAgent,
+  runWithDelegatedTurnAgent,
+} from "@synap/database";
 
-/** `true` = an agent key; `"is"` = the IS internal key (no agentUserId). */
-function buildApp(as: "person" | "agent" | "is" = "person"): HubHono {
+/**
+ * `"agent"` = an agent key (the acting-agent scope entered, as the key door
+ * does); `"is"` = the IS internal key (no agentUserId); `"is-turn"` = a
+ * pod-signed IS turn whose `act.sub` is PERSONA (`runWithDelegatedTurnAgent`,
+ * as `authenticateIsDelegation` enters it); `"is-legacy"` = the stored IS key
+ * with a delegated operator (its key owner set AND entered as the acting
+ * agent, as the auth middleware does).
+ */
+function buildApp(
+  as: "person" | "agent" | "is" | "is-turn" | "is-legacy" = "person"
+): HubHono {
   const app: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
   app.use("*", async (c, next) => {
     c.set("scopes", ["hub-protocol.read", "hub-protocol.write"]);
     c.set("userId", HUMAN);
-    if (as === "agent") c.set("agentUserId", AGENT);
-    if (as === "is") c.set("keyType", "is_internal");
+    if (as === "agent") {
+      c.set("agentUserId", AGENT);
+      return runWithActingAgent(AGENT, () => next());
+    }
+    if (as !== "person") c.set("keyType", "is_internal");
+    if (as === "is-turn")
+      return runWithDelegatedTurnAgent(
+        { operatorUserId: HUMAN, agentUserId: PERSONA },
+        () => next()
+      );
+    if (as === "is-legacy") {
+      c.set("agentUserId", IS_KEY_OWNER);
+      return runWithActingAgent(IS_KEY_OWNER, () => next());
+    }
     await next();
   });
   registerAgentsRoutes(app);
@@ -200,6 +229,44 @@ describe("GET /agents/roster", () => {
     expect(res.status).toBe(200);
     expect(h.rosterCalls).toEqual([
       { userId: HUMAN, opts: { callerAgentUserId: AGENT } },
+    ]);
+  });
+
+  it("a pod-signed IS turn names the agent it was signed for: its hand-offs are previewed", async () => {
+    const res = await buildApp("is-turn").request(
+      `/agents/roster?agentUserId=${PERSONA}`
+    );
+    expect(res.status).toBe(200);
+    expect(h.rosterCalls).toEqual([
+      { userId: HUMAN, opts: { callerAgentUserId: PERSONA } },
+    ]);
+  });
+
+  it("a pod-signed IS turn naming ANOTHER agent of the same person is refused 403, nothing read", async () => {
+    const res = await buildApp("is-turn").request(
+      `/agents/roster?agentUserId=${SIBLING}`
+    );
+    expect(res.status).toBe(403);
+    expect(h.rosterCalls).toEqual([]);
+  });
+
+  it("control: with no signed turn, that same agent of the person is accepted", async () => {
+    const res = await buildApp("is").request(
+      `/agents/roster?agentUserId=${SIBLING}`
+    );
+    expect(res.status).toBe(200);
+    expect(h.rosterCalls).toEqual([
+      { userId: HUMAN, opts: { callerAgentUserId: SIBLING } },
+    ]);
+  });
+
+  it("the stored IS key (legacy): its own agent, entered as the acting agent, wins over a named one", async () => {
+    const res = await buildApp("is-legacy").request(
+      `/agents/roster?agentUserId=${PERSONA}`
+    );
+    expect(res.status).toBe(200);
+    expect(h.rosterCalls).toEqual([
+      { userId: HUMAN, opts: { callerAgentUserId: IS_KEY_OWNER } },
     ]);
   });
 
