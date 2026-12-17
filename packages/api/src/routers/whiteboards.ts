@@ -13,6 +13,7 @@ import {
   documents,
   documentVersions,
   documentVersionPreReleaseColumns,
+  documentVersionIsDraft,
 } from "@synap/database/schema";
 import { TRPCError } from "@trpc/server";
 
@@ -303,9 +304,24 @@ export const whiteboardsRouter = router({
         });
       }
 
-      await db
+      // A release is kept for good (0533): refused here, as a person's
+      // error, never a raw check_violation from the trigger. The delete
+      // names drafts only, so a version promoted between the read above and
+      // this write is kept and refused the same way.
+      const releaseRefusal = () =>
+        new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "This version is a release: a release is kept for good and cannot be deleted.",
+        });
+      if (version.kind === "release") throw releaseRefusal();
+      const deleted = await db
         .delete(documentVersions)
-        .where(eq(documentVersions.id, input.versionId));
+        .where(
+          and(eq(documentVersions.id, input.versionId), documentVersionIsDraft())
+        )
+        .returning({ id: documentVersions.id });
+      if (deleted.length === 0) throw releaseRefusal();
 
       if (version.storageKey) {
         const { storage } = await import("@synap/storage");

@@ -58,6 +58,7 @@ import { takeOverEditedSections } from "../services/document-patch/take-over-edi
 
 import { requireUserId } from "../utils/user-scoped.js";
 import { documentExportProcedures } from "./document-export.js";
+import { documentVersionsRouter } from "./document-versions.js";
 import { resolveActorNames } from "../utils/resolve-actor-names.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {
@@ -1442,4 +1443,7 @@ export const documentsRouter = router({
 
   // Export (a page's Export menu): the PDF engine's state and "PDF on the pod".
   ...documentExportProcedures,
+
+  // Versions and releases (versions plan b24e4f1a): list, promote.
+  versions: documentVersionsRouter,
 });

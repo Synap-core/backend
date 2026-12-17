@@ -385,6 +385,21 @@ export const DocumentChangedPayload = z.looseObject({
   title: z.string().optional(),
 });
 
+/**
+ * `document.release.completed`: the version row a person marked as a release
+ * (or moved the document's release pointer back to). `newRelease` is false
+ * when the row was already a release and only the pointer moved.
+ */
+export const DocumentReleasedPayload = z.looseObject({
+  id: id,
+  title: z.string().optional(),
+  versionId: id,
+  releaseNumber: z.number().int().positive(),
+  label: z.string().nullable(),
+  releasedBy: z.string(),
+  newRelease: z.boolean(),
+});
+
 export const ViewPayload = z.looseObject({
   id: id,
   type: z.string().optional(),
