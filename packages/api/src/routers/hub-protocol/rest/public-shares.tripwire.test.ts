@@ -1,8 +1,8 @@
 /**
  * TRIPWIRE — the credentialless public read of a PUBLISHED share.
  *
- * Driven on PGlite through the REAL hub auth middleware, the REAL idempotency
- * middleware and the REAL `GET /public/shares/:token` route, against the REAL
+ * Driven on PGlite through the REAL hub auth middleware, the REAL write wrapper
+ * (`guardHubWrites`) and the REAL `GET /public/shares/:token` route, against the REAL
  * 0276 constraints + revoke-is-permanent trigger. Nothing between the stored
  * row and the served bytes is hand-built.
  *
@@ -57,7 +57,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { hubAuthMiddleware } from "../_middleware/auth.js";
-import { idempotencyMiddleware } from "../_middleware/idempotency.js";
+import { guardHubWrites } from "../_middleware/guarded-write.js";
 import { registerPublicSharesRoutes } from "./public-shares.js";
 import { hashToken } from "../../../utils/share-token.js";
 
@@ -141,9 +141,10 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
 
 function makeApp() {
   const app = new OpenAPIHono();
-  // The REAL hub middleware stack, in the hub's order (auth → idempotency).
+  // The REAL hub middleware stack, in the hub's order (auth → the write wrapper).
   app.use("/*", hubAuthMiddleware as never);
-  app.use("/*", idempotencyMiddleware({ skipPaths: [] }));
+  // The REAL write layer, as the hub installs it (before the routes).
+  guardHubWrites(app);
   registerPublicSharesRoutes(app as never);
   const root = new OpenAPIHono();
   root.route("/api/hub", app);
