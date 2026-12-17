@@ -2451,9 +2451,12 @@ describe("first-import summary is truthful about a truncated read", () => {
     await runConnectionSync({ provider: "google", reason: "connect" });
     const summary = h.submit.mock.calls[0]![0].summary as string;
     expect(summary).toMatch(
-      /^\d+ new and \d+ matching records from events, threads and contacts \(first Google sync, last 90 days\)$/
+      /^\d+ new and \d+ matching records from events, threads and contacts \(first Google sync, last 90 days\)(; .+ are stored after you approve)?$/
     );
     expect(summary).not.toContain("Event, ");
+    // The held records' clause counts in the vocabulary's own number.
+    expect(summary).toContain("1 thread (2 messages)");
+    expect(summary).not.toContain("1 threads");
   });
 });
 

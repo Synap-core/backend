@@ -70,6 +70,7 @@ import { withConnectionFacts } from "./sync-status-facts.js";
 import { dispatchOwed, getBoss, oweEvent, type OwedEvent } from "@synap/events";
 import {
   humanizeToken,
+  resolveObjectNoun,
   resolveObjectNounPlural,
 } from "@synap-core/types/vocabulary";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
@@ -1492,10 +1493,14 @@ function syncProposalSummary(
   // The items' own records this proposal does not carry: what happens to them.
   const held = runs
     .filter((r) => r.heldRecords.channels > 0)
-    .map(
-      (r) =>
-        `${r.heldRecords.channels} ${kindNoun(r)} (${r.heldRecords.messages} messages)`
-    );
+    .map((r) => {
+      const n = r.heldRecords.channels;
+      const m = r.heldRecords.messages;
+      // One thread is "1 thread", not "1 threads": the vocabulary's own singular.
+      const noun =
+        n === 1 ? resolveObjectNoun(r.ctx.kind).toLowerCase() : kindNoun(r);
+      return `${n} ${noun} (${m} ${m === 1 ? "message" : "messages"})`;
+    });
   const records =
     held.length === 0
       ? ""
