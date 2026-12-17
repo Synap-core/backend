@@ -1851,6 +1851,33 @@ export class ImportOrchestrator {
   }
 
   /**
+   * The caller's proposal of the same READ (`importInputKey`: the same files
+   * with the same text, in this space), before any model call. The filing's
+   * own lookup is the same key, read again after placement.
+   */
+  private async priorProposalOfRead(
+    input: ImportAnalyzeInput,
+    workspaceId: string | null
+  ) {
+    const inputKey = importInputKey({
+      workspaceId,
+      projectId: this.ctx.projectId ?? null,
+      source: input.source,
+      items: input.items as ReadonlyArray<{ path?: string; content?: string }>,
+    });
+    return findPriorImportGraphProposal({
+      userId: this.ctx.userId,
+      workspaceId,
+      projectId: this.ctx.projectId ?? null,
+      operations: [],
+      inputKey,
+      ...(input.idempotencyNamespace
+        ? { idempotencyNamespace: input.idempotencyNamespace }
+        : {}),
+    });
+  }
+
+  /**
    * One live proposal per source root (finding d7f3d867, round 16: a re-run
    * after one note was edited filed a second full proposal for the same 12
    * files while the first still waited; approving both doubled every drawn
@@ -2130,24 +2157,7 @@ export class ImportOrchestrator {
     // (`importInputKey`: what is read, in the run's space); a run the
     // placement moves to another space is still caught there, after the read.
     if (input.previewOnly !== true) {
-      const early = await findPriorImportGraphProposal({
-        userId,
-        workspaceId: workspaceId ?? null,
-        projectId: this.ctx.projectId ?? null,
-        operations: [],
-        inputKey: importInputKey({
-          workspaceId: workspaceId ?? null,
-          projectId: this.ctx.projectId ?? null,
-          source: input.source,
-          items: input.items as ReadonlyArray<{
-            path?: string;
-            content?: string;
-          }>,
-        }),
-        ...(input.idempotencyNamespace
-          ? { idempotencyNamespace: input.idempotencyNamespace }
-          : {}),
-      });
+      const early = await this.priorProposalOfRead(input, workspaceId ?? null);
       // Only one still WAITING: an applied one (auto-approved) is the
       // baseline of the re-run below, which says "nothing changed" itself.
       if (early && early.status === ProposalStatus.PENDING) {
