@@ -578,7 +578,7 @@ describe("the pod-wide lens (frame contract 39)", () => {
     ]);
   });
 
-  it("a lens other than \"pod\" is no ask", async () => {
+  it('a lens other than "pod" is no ask', async () => {
     const { read, send } = setup({ podLens: true });
     await send(ask("find.things", { query: "x", lens: "workspace" }));
     expect(read.mock.calls[0]).toHaveLength(3);

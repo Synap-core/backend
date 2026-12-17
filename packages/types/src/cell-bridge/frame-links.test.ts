@@ -146,7 +146,9 @@ describe("parseFrameOpen — a page names an object, never an address", () => {
     expect(FRAME_OPEN_SLUG_KINDS).toEqual(["kind"]);
     expect(FRAME_OPEN_KINDS as readonly string[]).not.toContain("kind");
     expect(
-      parseFrameOpen(open({ kind: "object", objectKind: "kind", objectId: "deal" }))
+      parseFrameOpen(
+        open({ kind: "object", objectKind: "kind", objectId: "deal" })
+      )
     ).toEqual({
       type: "synap:surface:open",
       surface: { kind: "object", objectKind: "kind", objectId: "deal" },

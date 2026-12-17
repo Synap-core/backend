@@ -749,7 +749,8 @@ export const skillsRouter = router({
       const userId = requireUserId(ctx.userId);
       const { createRuleGoverned } =
         await import("../services/rules/create.js");
-      const ruleWorkspaceId = input.scope.workspaceId ?? ctx.workspaceId ?? null;
+      const ruleWorkspaceId =
+        input.scope.workspaceId ?? ctx.workspaceId ?? null;
       // A framed view's rule: its trust from the pod's own rows.
       const issuer = input.viewContext
         ? await (

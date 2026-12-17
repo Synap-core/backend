@@ -1296,7 +1296,10 @@ export function intelligenceCommandsAnswer(answer: unknown): {
       .map((c) => ({
         id: String(c.id),
         title: textOrNull(c.title, 200) ?? "",
-        preview: textOrNull(c.promptTemplate, INTELLIGENCE_COMMAND_PREVIEW_CHARS),
+        preview: textOrNull(
+          c.promptTemplate,
+          INTELLIGENCE_COMMAND_PREVIEW_CHARS
+        ),
         inputs: (Array.isArray(c.derivedInputs) ? c.derivedInputs : [])
           .slice(0, 50)
           .map(recordOf)
