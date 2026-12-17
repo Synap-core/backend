@@ -46,6 +46,10 @@ import { PROPOSAL_STATUS_DECLARATION } from "@synap-core/types/units";
 import { MAX_AUTOMATION_CHAIN_DEPTH } from "@synap-core/types/automations";
 import { sessionStatusesIn } from "@synap-core/types/focus-sessions";
 import { REPEAT_PROPERTY } from "@synap-core/types/repeat";
+import {
+  OperationalEventTypes,
+  type EventDefinition,
+} from "@synap/events/event-types";
 
 /**
  * How many moves deep a chain of reactions may go (Jira caps at 10; D7 keeps
@@ -55,7 +59,9 @@ import { REPEAT_PROPERTY } from "@synap-core/types/repeat";
 export const MAX_REACTION_DEPTH = MAX_AUTOMATION_CHAIN_DEPTH;
 
 /** WHEN: the move a reaction listens to. Empty `to` and `category` = any move. */
-export interface ReactionWhen {
+export interface ReactionMoveWhen {
+  /** A move (the default: absent means a move). */
+  on?: "move";
   subjectType: TransitionSubjectType;
   /** The move lands on one of these statuses. */
   to?: readonly string[];
@@ -87,6 +93,91 @@ export interface ReactionWhen {
 }
 
 /**
+ * WHEN (R4): a DURABLE FACT a reaction listens to: an event owed through the
+ * event outbox and delivered in full (`oweEvent`, `delivery: "full"`), by
+ * its catalog type (`<subjectType>.<action>.completed`). Only a type the
+ * catalog marks a `fact` that reaches the `fan-out` is ever matched
+ * ({@link isReactableFactType}); a logged-only type, a projection signal or
+ * an uncatalogued string matches nothing.
+ *
+ * Its rule's effect acts on the fact's subject (`via: subject`) and must be
+ * an explicit-target act or move that does not read a move's statuses (the
+ * effects with `planFact`): a fact has no `from` or `to`.
+ *
+ * Not here, on purpose: the watcher's hourly signals and "a date is reached"
+ * (the time plan replaces the watcher's dates with owner-zone date Waits, so
+ * date triggers come as Waits).
+ */
+export interface ReactionFactWhen {
+  on: "fact";
+  /** The catalog types it listens to (`proposal.created.completed`). */
+  type: readonly string[];
+}
+
+/** WHEN: a move (the default) or a durable fact (R4). */
+export type ReactionWhen = ReactionMoveWhen | ReactionFactWhen;
+
+/** Does this rule listen to a durable fact (R4)? Pure. */
+export function isFactWhen(w: ReactionWhen): w is ReactionFactWhen {
+  return w.on === "fact";
+}
+
+/**
+ * A durable fact as a rule reads it (R4): the `events` row the outbox
+ * delivered, with the chain its outbox row recorded. `transitionId` is the
+ * fact's id (the events row's): it stands where a move's transition id
+ * stands, as "what fired it" (the cause's link, the log's source), as a born
+ * receipt's own id does.
+ */
+export interface ReactionFact {
+  kind: "fact";
+  transitionId: string;
+  /** Its catalog type. */
+  type: string;
+  subjectType: string;
+  subjectId: string;
+  userId: string;
+  workspaceId: string | null;
+  sessionId: string | null;
+  agentUserId: string | null;
+  /** When it happened (the events row's timestamp, when it was owed). */
+  occurredAt: string;
+  cause?: TransitionCause;
+  data: Record<string, unknown>;
+}
+
+/** What fired a rule: a move, or a durable fact (R4). */
+export type ReactionTrigger = AnyTransitionPayload | ReactionFact;
+
+/**
+ * The fact types a rule may listen to: catalog entries that are a `fact`
+ * (never a projection signal) and reach the `fan-out` (a logged-only type
+ * reaches no reactor). Derived from the catalog, never listed.
+ */
+const REACTABLE_FACT_TYPES: ReadonlySet<string> = new Set(
+  // The fields it reads only: a cast to the whole EventDefinition makes the
+  // checker compare every entry's zod payload schema.
+  Object.values(
+    OperationalEventTypes as Record<
+      string,
+      Pick<EventDefinition, "type" | "class" | "reach">
+    >
+  )
+    .filter((e) => e.class === "fact" && e.reach === "fan-out")
+    .map((e) => e.type)
+);
+
+/** May a rule listen to this fact type (R4)? Pure. */
+export function isReactableFactType(type: string): boolean {
+  return REACTABLE_FACT_TYPES.has(type);
+}
+
+/** Is this trigger a durable fact? Pure. */
+export function isReactionFact(t: ReactionTrigger): t is ReactionFact {
+  return (t as { kind?: unknown }).kind === "fact";
+}
+
+/**
  * VIA: the ONE existing link a reaction walks from what moved to what it
  * moves. A closed union: a declaration names a link, never an expression.
  * The relation arm carries the roll-ups a link declares.
@@ -105,6 +196,14 @@ export type ReactionVia =
   | { link: "run_session" }
   /** A slot → the stage of its session that declares it, and that session's subject. */
   | { link: "slot_stage" }
+  /**
+   * A session → the ONE output of its parent it was spawned FOR (a lane,
+   * work model W7: `spawned_from` with `forOutput`, recorded only when the
+   * spawner may write the parent). The `roll_up` effect meets that output
+   * when the lane closed done with its own output of the same key
+   * delivered (api `focus-sessions/lane-rollup.ts`).
+   */
+  | { link: "spawned_for" }
   /**
    * A thing → the thing(s) a declared relation links it to (a
    * relation's `reactions`, `@synap-core/types/relations`). `parent` names
@@ -131,9 +230,12 @@ export type ReactionDo =
   /** Advance the session to its next stage (the one advance door, W6). */
   | { effect: "advance_stage" }
   /**
-   * Roll the parent up (decision D5): when every non-lost part is done and
-   * at least one is, the parent moves to `to`, else to its next status
-   * (`moveStatus`, the thing's own door).
+   * Roll the parent up. Along a declared relation (decision D5): when every
+   * non-lost part is done and at least one is, the parent moves to `to`,
+   * else to its next status (`moveStatus`, the thing's own door). Along
+   * `spawned_for` (a lane, R5b): the parent's output the lane was spawned
+   * for is met by the lane's delivery (`satisfyStageSlotsFromChild`, the
+   * done door of a child's delivery); `to` is not read.
    */
   | { effect: "roll_up"; to?: string }
   // ── The explicit-target effects (R3): each acts on ONE target its via
@@ -171,7 +273,23 @@ export type ReactionDo =
    * (`createNextOccurrence`, @synap/database), whose unique index (0523)
    * lets exactly one exist. It moves nothing itself.
    */
-  | { effect: "create_next_occurrence" };
+  | { effect: "create_next_occurrence" }
+  // ── The questions (R5c): one registry keyed on the question KIND (api
+  // `answer-router.ts`) asks and routes. Both are acts: each moves nothing
+  // itself, the question kind's own doors do.
+  /**
+   * Ask the target's owner the question of this kind about the target
+   * (`askQuestion`): the kind decides, from the target's rows, whether
+   * there is anything to ask now, and asks through its own ask door.
+   */
+  | { effect: "ask"; question: string }
+  /**
+   * The person answered a question (a `slot_answered` fact): the answer
+   * goes to the code of its question KIND (`routeAnswer`), which acts on it
+   * through its own doors. One router for every kind; a slot no kind
+   * recognizes routes nowhere.
+   */
+  | { effect: "route_answer" };
 
 export type ReactionEffectKey = ReactionDo["effect"];
 
@@ -196,6 +314,14 @@ export interface ReactionDeclaration {
    */
   hearsUnchained?: true;
   /**
+   * `false`: NOT under the chain-depth cap ({@link MAX_REACTION_DEPTH}). Only
+   * for the system finishing a structure something DECLARED (a playbook's
+   * lanes), never for a rule reacting: the cap stops rules from looping, and
+   * such a rule's loop must be bounded by the structure itself. The same
+   * exemption as the stage-child settle (#2004, `moves: false`).
+   */
+  underChainGuard?: false;
+  /**
    * D3: a move into done or lost is PROPOSED unless this says `apply`. The
    * reason it is safe to apply goes in `terminalWhy`.
    */
@@ -205,6 +331,14 @@ export interface ReactionDeclaration {
   source: "built_in" | "declared";
   /** Built-in rules are on unless their owner paused them. */
   enabled: boolean;
+  /**
+   * Core plumbing: the rule cannot be paused. Pausing it would not stop a
+   * feature, it would make a door silently do nothing (an answer recorded and
+   * never acted on, a stuck run nobody is asked about). `why` is the
+   * refusal's reason, as the person reads it; the rule is read on whatever
+   * its row says ({@link listReactions}).
+   */
+  alwaysOn?: { why: string };
   /**
    * A declared rule: who declared it, in the person's words (the relation and
    * the kinds at its two ends), for the Rules list. Absent on a built-in.
@@ -231,8 +365,9 @@ const ENDED_NOT_CANCELLED = sessionStatusesIn(["done", "lost"]).filter(
 
 /**
  * The pod's built-in rules: defaults 3 (an outcome is met wherever it was
- * filed) and 4 (a run that stops early goes to Needs you). A roll-up (default
- * 1) is declared on a link, not built in.
+ * filed) and 4 (a run that stops early goes to Needs you), and the reactors
+ * converted into rules (R5). A thing's roll-up (default 1) is declared on a
+ * relation; a lane's roll-up into its parent session is built in (R5b).
  */
 export const BUILT_IN_REACTIONS: readonly ReactionDeclaration[] = [
   {
@@ -262,6 +397,26 @@ export const BUILT_IN_REACTIONS: readonly ReactionDeclaration[] = [
     order: 20,
     source: "built_in",
     enabled: true,
+  },
+  {
+    // R5c: was the `run-blocked-ask` reactor on the run's move. The run
+    // reaper moves a run nobody claimed to `blocked`; the question kind
+    // re-reads the run (still blocked, no card of its automation open) and
+    // asks through the one run ask door, keyed so a redelivery asks once.
+    id: "builtin:blocked-run-asks-you",
+    title: "A run nobody started asks you who should run it",
+    when: { subjectType: "playbook_run", to: ["blocked"] },
+    via: { link: "subject" },
+    do: { effect: "ask", question: "run_blocked" },
+    order: 25,
+    // The reactor it replaces heard every move to blocked: an act, it
+    // moves no status.
+    hearsUnchained: true,
+    source: "built_in",
+    enabled: true,
+    alwaysOn: {
+      why: "It is how a run nobody started reaches you: paused, such a run would sit blocked with no one asked about it.",
+    },
   },
   {
     // Decision D2, approval signal 1: a stage's `onApproved` is reached when
@@ -337,7 +492,71 @@ export const BUILT_IN_REACTIONS: readonly ReactionDeclaration[] = [
     source: "built_in",
     enabled: true,
   },
+  {
+    // R5b: was the `lane-rollup` reactor on the close door's event. A lane
+    // closed done meets the ONE parent output it was spawned for; the
+    // effect re-reads both sessions (the lane's `closedAs` from its row,
+    // the parent's slot still open), and the done door is a compare-and-set.
+    id: "builtin:lane-delivers-to-parent",
+    title: "A lane that delivers its output meets its parent's",
+    when: { subjectType: "focus_session", to: sessionStatusesIn(["done"]) },
+    via: { link: "spawned_for" },
+    do: { effect: "roll_up" },
+    order: 70,
+    // NOT under the chain-depth cap (lead decision on #2025, the same as the
+    // stage-child settle on #2004). The cap stops a RULE's reactions from
+    // looping; this roll-up is the system finishing a structure the playbook
+    // declared (its lanes, each spawned for one parent output). Under the
+    // cap, a lane whose close came deep in a causal chain would never meet
+    // its parent's output: the parent stuck, which the `lane-rollup` reactor
+    // it replaces never did. Bounded without it: each roll-up goes one step
+    // up the finite spawned-for tree, and a lane closes done once. (The
+    // parent's own next moves stay under the cap: what its met output fires
+    // past it is skipped `chain_depth`, said in the log.)
+    underChainGuard: false,
+    // The met output may complete the parent's step: its move must reach
+    // the step rules (`builtin:approved-output-reaches-status`,
+    // `builtin:stage-met-advances`), as the reactor's uncaused move did.
+    chains: true,
+    terminal: "apply",
+    terminalWhy:
+      "The parent named this output for this lane when it started it: the lane's delivery is the evidence, as a step's child run's is.",
+    source: "built_in",
+    enabled: true,
+  },
+  {
+    // R5c: was four reactors on the answer's event, each matching a slot
+    // kind or a label (`run-blocked-answer`, `agent-choice-redispatch`,
+    // `agent-template-answer`, `pod-care-answer`). One router: the answered
+    // slot's question KIND picks the code that asked it.
+    id: "builtin:answer-reaches-its-question",
+    title: "Your answer reaches what asked the question",
+    when: {
+      on: "fact",
+      type: [OperationalEventTypes.FOCUS_SESSION_SLOT_ANSWERED.type],
+    },
+    via: { link: "subject" },
+    do: { effect: "route_answer" },
+    order: 80,
+    // The reactors it replaces heard every answer, whoever relayed it: an
+    // act, it moves no status itself.
+    hearsUnchained: true,
+    source: "built_in",
+    enabled: true,
+    alwaysOn: {
+      why: "It is how your answers reach what asked them: paused, every answer would be recorded and nothing would act on it.",
+    },
+  },
 ];
+
+/** Pod rule: a run nobody started asks its person who should run it. */
+export const BLOCKED_RUN_ASK_REACTION_ID = "builtin:blocked-run-asks-you";
+
+/** Pod rule: a lane closed done meets the parent output it was spawned for. */
+export const LANE_ROLLUP_REACTION_ID = "builtin:lane-delivers-to-parent";
+
+/** Pod rule: an answer reaches the code of its question kind. */
+export const ANSWER_ROUTER_REACTION_ID = "builtin:answer-reaches-its-question";
 
 /** Pod rule: a repeating item that is closed makes its next one. */
 export const REPEAT_NEXT_REACTION_ID = "builtin:closed-repeat-makes-next";
@@ -361,6 +580,8 @@ export const OUTCOME_MET_REACTION_ID = "builtin:outcome-met-where-filed";
 export interface ReactionSource {
   id: string;
   subjectTypes: readonly TransitionSubjectType[];
+  /** The fact types its declarations listen to (R4), so the reactor queues a job only for those. */
+  factTypes?: readonly string[];
   list(): Promise<readonly ReactionDeclaration[]>;
 }
 
@@ -393,6 +614,16 @@ export function declaredSubjectTypes(): ReadonlySet<TransitionSubjectType> {
   return new Set(sources.flatMap((s) => s.subjectTypes));
 }
 
+/** The fact types some rule listens to: the built-ins' and every source's (R4). */
+export function listenedFactTypes(): ReadonlySet<string> {
+  return new Set([
+    ...BUILT_IN_REACTIONS.flatMap((r) =>
+      isFactWhen(r.when) ? r.when.type : []
+    ),
+    ...sources.flatMap((s) => s.factTypes ?? []),
+  ]);
+}
+
 /**
  * THE ONE READ of every rule the reactor applies, in its fixed order:
  * built-in and declared, each with its enabled flag. The person's Rules list
@@ -406,9 +637,20 @@ export async function listReactions(): Promise<ReactionDeclaration[]> {
   for (const r of [...BUILT_IN_REACTIONS, ...declared]) {
     if (seen.has(r.id)) continue;
     seen.add(r.id);
-    all.push({ ...r, enabled: state.get(r.id) ?? r.enabled });
+    // An always-on rule is on whatever its row says (a pause from before
+    // it was marked, or written past the door's refusal).
+    const enabled = r.alwaysOn ? true : (state.get(r.id) ?? r.enabled);
+    all.push({ ...r, enabled });
   }
   return all.sort(byReactionOrder);
+}
+
+/**
+ * Why this rule cannot be paused, or null when it can. THE one check the
+ * pause door's refusal reads (`setReactionRuleOn`, api).
+ */
+export function reactionAlwaysOnWhy(id: string): string | null {
+  return BUILT_IN_REACTIONS.find((r) => r.id === id)?.alwaysOn?.why ?? null;
 }
 
 /** Is this rule on (its owner did not pause it)? */
@@ -433,25 +675,35 @@ export function reactionMatches(
     fromCategory?: LifecycleCategory | null;
   }
 ): boolean {
-  if (r.when.subjectType !== t.subjectType) return false;
-  const kinds = r.when.profileSlug;
+  if (isFactWhen(r.when)) return false;
+  const w = r.when;
+  if (w.subjectType !== t.subjectType) return false;
+  const kinds = w.profileSlug;
   if (kinds && kinds.length > 0) {
     // A kind's own lifecycle only: a role's move (its facet) is not the kind's.
     if (t.role || !t.profileSlug || !kinds.includes(t.profileSlug)) {
       return false;
     }
   }
-  if (r.when.ownLifecycle && t.role) return false;
-  if (t.fromCategory && r.when.notFromCategory?.includes(t.fromCategory)) {
+  if (w.ownLifecycle && t.role) return false;
+  if (t.fromCategory && w.notFromCategory?.includes(t.fromCategory)) {
     return false;
   }
-  const byTo = r.when.to && r.when.to.length > 0;
-  const byCategory = r.when.category && r.when.category.length > 0;
+  const byTo = w.to && w.to.length > 0;
+  const byCategory = w.category && w.category.length > 0;
   if (!byTo && !byCategory) return true;
   return Boolean(
-    (byTo && r.when.to!.includes(t.to)) ||
-    (byCategory && r.when.category!.includes(t.category))
+    (byTo && w.to!.includes(t.to)) ||
+    (byCategory && w.category!.includes(t.category))
   );
+}
+
+/** Does this rule listen to this durable fact (R4)? Pure. */
+export function factReactionMatches(
+  r: Pick<ReactionDeclaration, "when">,
+  f: Pick<ReactionFact, "type">
+): boolean {
+  return isFactWhen(r.when) && r.when.type.includes(f.type);
 }
 
 // ── The plan and the guards (pure) ────────────────────────────────────────
@@ -656,7 +908,8 @@ export interface SkippedRun<C> {
  * in, decisions out, for both engines. Pure.
  *
  * The gates, in order, are one list:
- *   reactions   paused → not chained → chain depth → conflict / same write
+ *   reactions   paused → not chained → chain depth (unless `underChainGuard:
+ *               false`) → conflict / same write
  *               → done or lost is proposed (D3);
  *   automations chain depth → self-cycle → trigger match.
  * The chain depth is the same gate for both ({@link chainAllowsNextLink}),
@@ -823,7 +1076,10 @@ function decideReactions(input: {
       }
       if (heard.length === 0) continue;
     }
-    if (!chainAllowsNextLink(sourceCause)) {
+    if (
+      reaction.underChainGuard !== false &&
+      !chainAllowsNextLink(sourceCause)
+    ) {
       for (const write of heard) {
         skipped.push({
           reaction,

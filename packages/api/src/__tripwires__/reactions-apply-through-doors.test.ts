@@ -85,6 +85,11 @@ const DOORS = [
   "runPlaybook",
   // A repeating thing's next item: THE next-item door (unique index 0523).
   "createNextOccurrence",
+  // R5c's acts, through THE question kinds (`answer-router.ts`): a question
+  // asked through its kind's own ask door (`askQuestion`), an answer handed
+  // to the kind that asked it (`routeAnswer`), whose own doors act on it.
+  "askQuestion",
+  "routeAnswer",
 ];
 
 const RAW_WRITE = [

@@ -40,4 +40,35 @@ describe("buildProposalSummary — handing a session to an agent", () => {
       })
     ).toBe('Take Claude Code devbox off job "Fix the worker"');
   });
+
+  it("a hand that names a role says it: the role travels with the hand-off", () => {
+    expect(
+      buildProposalSummary("focus_session", "assign_agent", {
+        id: "s",
+        goal: "Fix the worker",
+        addAgentId: "a",
+        agentName: "Claude Code devbox",
+        handedRole: { slug: "reviewer", label: "Reviewer" },
+      })
+    ).toBe('Hand job "Fix the worker" to Claude Code devbox as Reviewer');
+  });
+
+  it("a proposed start that hands its agents a role says it too", () => {
+    expect(
+      buildProposalSummary("focus_session", "create", {
+        goal: "Review the change",
+        agentIds: ["a"],
+        handedRole: { slug: "reviewer", label: "Reviewer" },
+      })
+    ).toBe('Start job "Review the change", its agents handed as Reviewer');
+  });
+
+  it("control: a start with no role reads as before", () => {
+    expect(
+      buildProposalSummary("focus_session", "create", {
+        goal: "Review the change",
+        agentIds: ["a"],
+      })
+    ).toBe('Start job "Review the change"');
+  });
 });

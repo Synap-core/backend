@@ -7637,7 +7637,7 @@
                 "wake": {
                   "type": "object",
                   "properties": {
-                    "state": { "type": "string", "enum": ["can_wake"] }
+                    "state": { "type": "string", "enum": ["can_wake", "awake"] }
                   },
                   "required": ["state"],
                   "additionalProperties": {}
@@ -7649,7 +7649,9 @@
                     "properties": {
                       "id": { "type": "string" },
                       "resume": { "type": "boolean", "enum": [true] },
-                      "running": { "type": "boolean" }
+                      "running": { "type": "boolean" },
+                      "handedAt": { "type": "string" },
+                      "quietSince": { "type": ["string", "null"] }
                     },
                     "required": ["id", "running"]
                   }
@@ -35848,6 +35850,12 @@
                     "format": "uuid",
                     "description": "Hand the run to this agent (an agent user id, as synap_list_agents returns it): it does the work and the playbook's own executor is not started. An unknown, paused or foreign agent is refused by name."
                   },
+                  "role": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "With handToAgentId: the role (a personality slug you can wear, GET /personalities) the agent wears for this run. Unknown: refused (UNKNOWN_ROLE)."
+                  },
                   "runOn": {
                     "type": "string",
                     "enum": ["synap_ai"],
@@ -39924,6 +39932,390 @@
           },
           "404": {
             "description": "No such ask of this agent",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/roster": {
+      "get": {
+        "tags": ["Agents"],
+        "summary": "Who can take the person's work, with their roles",
+        "description": "The person the key acts for: their agents, each with its computer, roles (default and what it can also be), whether it is live, whether it can take their work and what a hand-off from the calling agent would do; the person's computers; who orchestrates their work. `detail=lean` (default) is what choosing who takes work needs; `detail=full` is every field (`agentUsers.roster`). The same read as MCP `synap_list_agents`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["lean", "full"],
+              "description": "lean (default): what choosing who takes work needs. full: every field of the roster (`agentUsers.roster`)."
+            },
+            "required": false,
+            "description": "lean (default): what choosing who takes work needs. full: every field of the roster (`agentUsers.roster`).",
+            "name": "detail",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The roster: lean (default), or full with `detail=full`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "agents": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "agentUserId": { "type": "string" },
+                              "name": { "type": ["string", "null"] },
+                              "agentType": { "type": ["string", "null"] },
+                              "computer": { "type": ["string", "null"] },
+                              "role": {
+                                "type": ["string", "null"],
+                                "description": "Its default role's slug; null = General."
+                              },
+                              "also": {
+                                "type": "array",
+                                "items": { "type": "string" },
+                                "description": "Only when it can also be other roles: their slugs."
+                              },
+                              "live": {
+                                "type": "boolean",
+                                "enum": [true],
+                                "description": "Only when a runner serves it now."
+                              },
+                              "nobodyRuns": {
+                                "type": "boolean",
+                                "description": "Only when measured: true = nothing on its computer runs it now."
+                              },
+                              "wake": {
+                                "type": "string",
+                                "enum": ["awake", "can_wake", "cant_wake"]
+                              },
+                              "wakeWhy": { "type": "string" },
+                              "canTakeYourWork": { "type": "boolean" },
+                              "whyNot": { "type": "string" },
+                              "handOff": {
+                                "type": "string",
+                                "enum": ["direct", "asks_you", "blocked"]
+                              },
+                              "handOffReason": { "type": "string" },
+                              "paused": { "type": "boolean", "enum": [true] },
+                              "orchestrator": {
+                                "type": "boolean",
+                                "enum": [true]
+                              }
+                            },
+                            "required": [
+                              "agentUserId",
+                              "name",
+                              "agentType",
+                              "computer",
+                              "role",
+                              "wake",
+                              "canTakeYourWork",
+                              "handOff"
+                            ]
+                          }
+                        },
+                        "computers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "agentUserId": { "type": ["string", "null"] },
+                              "name": { "type": "string" },
+                              "agents": { "type": "number" }
+                            },
+                            "required": ["agentUserId", "name", "agents"]
+                          }
+                        },
+                        "roles": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "slug": { "type": "string" },
+                              "label": { "type": "string" },
+                              "sentence": { "type": ["string", "null"] }
+                            },
+                            "required": ["slug", "label", "sentence"]
+                          }
+                        },
+                        "orchestrator": {
+                          "type": "object",
+                          "properties": {
+                            "agentUserId": { "type": ["string", "null"] },
+                            "synapAi": { "type": "boolean" }
+                          },
+                          "required": ["agentUserId", "synapAi"],
+                          "description": "Who orchestrates the person's work: the agent they named, or Synap AI (`synapAi: true`)."
+                        }
+                      },
+                      "required": [
+                        "agents",
+                        "computers",
+                        "roles",
+                        "orchestrator"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "agents": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "agentUserId": { "type": "string" },
+                              "name": { "type": ["string", "null"] },
+                              "agentType": { "type": ["string", "null"] },
+                              "duty": {
+                                "type": ["object", "null"],
+                                "properties": {
+                                  "slug": { "type": "string" },
+                                  "label": { "type": "string" },
+                                  "sentence": { "type": ["string", "null"] }
+                                },
+                                "required": ["slug", "label", "sentence"],
+                                "description": "The old field: `roles.default` carries the same."
+                              },
+                              "roles": {
+                                "type": "object",
+                                "properties": {
+                                  "default": {
+                                    "type": ["object", "null"],
+                                    "properties": {
+                                      "slug": { "type": "string" },
+                                      "label": { "type": "string" },
+                                      "sentence": { "type": ["string", "null"] }
+                                    },
+                                    "required": ["slug", "label", "sentence"]
+                                  },
+                                  "also": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "slug": { "type": "string" },
+                                        "label": { "type": "string" },
+                                        "sentence": {
+                                          "type": ["string", "null"]
+                                        }
+                                      },
+                                      "required": ["slug", "label", "sentence"]
+                                    }
+                                  }
+                                },
+                                "required": ["default", "also"]
+                              },
+                              "orchestrator": { "type": "boolean" },
+                              "computer": {
+                                "type": ["object", "null"],
+                                "properties": {
+                                  "agentUserId": { "type": ["string", "null"] },
+                                  "name": { "type": "string" },
+                                  "belongsTo": { "type": ["string", "null"] }
+                                },
+                                "required": ["agentUserId", "name", "belongsTo"]
+                              },
+                              "lastSeenOn": { "type": ["string", "null"] },
+                              "reach": { "type": "string" },
+                              "canTakeYourWork": { "type": "boolean" },
+                              "whyNot": { "type": ["string", "null"] },
+                              "live": { "type": "boolean" },
+                              "paused": { "type": "boolean" },
+                              "lastSeenAt": { "type": ["string", "null"] },
+                              "servedAt": { "type": ["string", "null"] },
+                              "nobodyRuns": {
+                                "type": ["boolean", "null"],
+                                "description": "true = nothing runs it now; null = not measured."
+                              },
+                              "open": {
+                                "type": ["object", "null"],
+                                "additionalProperties": {}
+                              },
+                              "template": {
+                                "type": ["object", "null"],
+                                "additionalProperties": {}
+                              },
+                              "wake": {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["awake", "can_wake", "cant_wake"]
+                                  },
+                                  "how": { "type": ["string", "null"] },
+                                  "why": { "type": ["string", "null"] }
+                                },
+                                "required": ["state", "how", "why"]
+                              },
+                              "allowedWork": {
+                                "type": "array",
+                                "items": { "type": "string" }
+                              },
+                              "handOff": {
+                                "type": "string",
+                                "enum": ["direct", "asks_you", "blocked"]
+                              },
+                              "handOffReason": { "type": ["string", "null"] }
+                            },
+                            "required": [
+                              "agentUserId",
+                              "name",
+                              "agentType",
+                              "duty",
+                              "roles",
+                              "orchestrator",
+                              "computer",
+                              "lastSeenOn",
+                              "reach",
+                              "canTakeYourWork",
+                              "whyNot",
+                              "live",
+                              "paused",
+                              "lastSeenAt",
+                              "servedAt",
+                              "nobodyRuns",
+                              "open",
+                              "template",
+                              "wake",
+                              "allowedWork",
+                              "handOff",
+                              "handOffReason"
+                            ],
+                            "additionalProperties": {}
+                          }
+                        },
+                        "computers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "agentUserId": { "type": ["string", "null"] },
+                              "name": { "type": "string" },
+                              "belongsTo": { "type": ["string", "null"] },
+                              "agents": { "type": "number" }
+                            },
+                            "required": [
+                              "agentUserId",
+                              "name",
+                              "belongsTo",
+                              "agents"
+                            ]
+                          }
+                        },
+                        "orchestrator": {
+                          "type": "object",
+                          "properties": {
+                            "agentUserId": { "type": ["string", "null"] },
+                            "synapAi": { "type": "boolean" }
+                          },
+                          "required": ["agentUserId", "synapAi"],
+                          "description": "Who orchestrates the person's work: the agent they named, or Synap AI (`synapAi: true`)."
+                        }
+                      },
+                      "required": ["agents", "computers", "orchestrator"]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid detail",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/orchestrator": {
+      "put": {
+        "tags": ["Agents"],
+        "summary": "Name the agent that orchestrates your work",
+        "description": "A person's act: any agent they own, not paused, one at a time; `null` = back to Synap AI. An agent credential is refused: an AI never appoints the orchestrator.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "agentUserId": {
+                    "type": ["string", "null"],
+                    "format": "uuid",
+                    "description": "One of your own agents, not paused; null = back to Synap AI (the default)."
+                  }
+                },
+                "required": ["agentUserId"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Who orchestrates now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "orchestratorAgentId": { "type": ["string", "null"] },
+                    "synapAi": { "type": "boolean" }
+                  },
+                  "required": ["orchestratorAgentId", "synapAi"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, a computer, or an app's own agent",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "An agent credential, a key without the grant, or an agent that is not yours",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "No agent has this id",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "The agent is paused",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -44572,6 +44964,23 @@
                           "minLength": 1,
                           "maxLength": 40
                         },
+                        "foldedInto": {
+                          "type": "object",
+                          "properties": {
+                            "key": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
+                            },
+                            "at": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 40
+                            }
+                          },
+                          "required": ["key", "at"],
+                          "additionalProperties": false
+                        },
                         "owedSince": { "type": "string" },
                         "attestedBy": { "type": "string" },
                         "attestedAt": { "type": "string" },
@@ -46974,6 +47383,11 @@
                     "type": "array",
                     "items": { "type": "string" }
                   },
+                  "role": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
                   "subjectEntityId": { "type": "string", "format": "uuid" },
                   "parentSessionId": { "type": "string", "format": "uuid" },
                   "suspendedIntent": {
@@ -48051,6 +48465,11 @@
                     "items": { "type": "string" }
                   },
                   "addAgentId": { "type": "string", "minLength": 1 },
+                  "role": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
                   "removeAgentId": { "type": "string", "minLength": 1 },
                   "outcomes": {
                     "type": "array",
@@ -49105,6 +49524,23 @@
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 40
+                        },
+                        "foldedInto": {
+                          "type": "object",
+                          "properties": {
+                            "key": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
+                            },
+                            "at": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 40
+                            }
+                          },
+                          "required": ["key", "at"],
+                          "additionalProperties": false
                         },
                         "owedSince": { "type": "string" },
                         "attestedBy": { "type": "string" },
@@ -54098,6 +54534,123 @@
                     "answers",
                     "nextSince",
                     "hasMore"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/focus-sessions/{id}/review": {
+      "get": {
+        "tags": ["FocusSessions"],
+        "summary": "The review bundle of one output of a session",
+        "description": "What a person reads before approving ONE result of a session, in one read (the same bundle as tRPC `focusSessions.reviewBundle`). `output`: the declared output (`outputKey`), `reviewKind` `code` (a code change the session recorded) or `pod_data`, and its outcome. `changed`: its work unit with the change state the pod recorded, the records produced for it, and every proposal that claims it (`data.expectedKey`, else `data.expectedLabel`). `checks`: the criteria that check it, with their verdicts, and the session's check jobs. `run`: the newest run (verdict, exit, model, provider), the completion summary and the room's last lines. `decision`: the pending proposals that claim it (each title says what approving it does) and the grades owed on it. A section that failed is `{status: 'unavailable', reason}`, never empty. 404 when the session is not readable or declares no output with that key (an input slot, a playbook param or a criterion's grade, is not one); 400 without `outputKey`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 200 },
+            "required": true,
+            "name": "outputKey",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The review bundle",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": { "type": "number", "enum": [1] },
+                    "sessionId": { "type": "string" },
+                    "output": {
+                      "type": "object",
+                      "properties": {
+                        "key": { "type": "string" },
+                        "label": { "type": "string" },
+                        "kind": { "type": "string" },
+                        "reviewKind": {
+                          "type": "string",
+                          "enum": ["code", "pod_data"]
+                        },
+                        "outcome": {}
+                      },
+                      "required": ["key", "label", "kind", "reviewKind"]
+                    },
+                    "changed": {
+                      "type": "object",
+                      "properties": {
+                        "workUnits": {},
+                        "records": {},
+                        "proposals": {}
+                      }
+                    },
+                    "checks": {
+                      "type": "object",
+                      "properties": { "criteria": {}, "gates": {} }
+                    },
+                    "run": {
+                      "type": "object",
+                      "properties": {
+                        "latest": {},
+                        "completion": {},
+                        "room": {}
+                      }
+                    },
+                    "decision": {
+                      "type": "object",
+                      "properties": { "pending": {}, "owed": {} }
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "sessionId",
+                    "output",
+                    "changed",
+                    "checks",
+                    "run",
+                    "decision"
                   ]
                 }
               }
@@ -60462,7 +61015,7 @@
       "get": {
         "tags": ["Computers"],
         "summary": "Which agents this computer's waker starts now",
-        "description": "A connected computer's own key only (the device-flow key). Each call is the waker's poll and stamps its lease. Answers the agents on this computer that can wake and have work handed to them; an empty list with `wakesAgents: false` while the person's \"Wakes agents\" switch is off.",
+        "description": "A connected computer's own key only (the device-flow key). Each call is the waker's poll and stamps its lease. Answers the agents on this computer that it can start (can wake, or awake through a runner) and that have work handed to them, each session saying whether a run of that agent is on it now; an empty list with `wakesAgents: false` while the person's \"Wakes agents\" switch is off.",
         "security": [{ "bearerAuth": [] }],
         "responses": {
           "200": {

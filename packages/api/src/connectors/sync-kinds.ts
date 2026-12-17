@@ -11,12 +11,15 @@
  */
 
 import { createLogger } from "@synap-core/core";
-import { fetchCPCapabilityTemplate } from "../services/capabilities/cp-template-client.js";
+import {
+  fetchCPCapabilityTemplate,
+  fetchCPCapabilityTemplates,
+} from "../services/capabilities/cp-template-client.js";
 // Registers the Google kinds (side-effect imports) so the registry is populated
 // in any process that reads it, not only where the sync runner was imported.
 import "../services/event-sync/google-sync-kinds.js";
 import { getSyncKinds } from "../services/event-sync/sync-kind-registry.js";
-import { providerTemplateKey } from "./materialize-tools.js";
+import { pickProviderTemplate, toolsForProvider } from "./provider-template.js";
 
 const logger = createLogger({ module: "connector-sync-kinds" });
 
@@ -37,21 +40,16 @@ export function deriveProviderSyncKinds(
   definition: unknown,
   handlers: ReadonlyArray<HandlerLike>
 ): ProviderSyncKind[] {
-  const tools = ((definition as { tools?: unknown })?.tools ?? []) as Array<{
-    credentialRef?: string | null;
-    config?: { providerConfigKey?: string } | null;
-    metadata?: {
-      sync?: {
-        enabled?: boolean;
-        kinds?: Record<string, { enabled?: boolean }>;
-      };
-    } | null;
-  }>;
-  const tool = tools.find(
-    (t) =>
-      t.credentialRef === `nango://${provider}` ||
-      t.config?.providerConfigKey === provider
-  );
+  const tool = toolsForProvider(definition, provider)[0] as
+    | {
+        metadata?: {
+          sync?: {
+            enabled?: boolean;
+            kinds?: Record<string, { enabled?: boolean }>;
+          };
+        } | null;
+      }
+    | undefined;
   const sync = tool?.metadata?.sync;
   if (!sync || sync.enabled !== true) return [];
 
@@ -75,6 +73,8 @@ export async function loadProviderSyncKinds(
   providers: string[]
 ): Promise<Map<string, ProviderSyncKind[] | undefined>> {
   const out = new Map<string, ProviderSyncKind[] | undefined>();
+  let catalog: Awaited<ReturnType<typeof fetchCPCapabilityTemplates>> | null =
+    null;
   for (const provider of new Set(providers)) {
     const handlers = getSyncKinds(provider);
     if (handlers.length === 0) {
@@ -82,9 +82,14 @@ export async function loadProviderSyncKinds(
       continue;
     }
     try {
-      const definition = await fetchCPCapabilityTemplate(
-        providerTemplateKey(provider)
-      );
+      // The provider's capability is the catalog one whose tool connects
+      // through it (one derivation with materialize-tools).
+      catalog ??= await fetchCPCapabilityTemplates();
+      const resolved = pickProviderTemplate(provider, catalog);
+      const definition =
+        resolved.status === "found"
+          ? await fetchCPCapabilityTemplate(resolved.key)
+          : null;
       out.set(
         provider,
         definition

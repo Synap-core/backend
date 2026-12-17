@@ -5,6 +5,7 @@ import {
   gt,
   gte,
   inArray,
+  isNotNull,
   isNull,
   like,
   ne,
@@ -346,6 +347,8 @@ interface GovernanceRuleCandidate {
   principalOwnerId: string | null;
   verdict: GovernanceRuleVerdict;
   createdAt: Date;
+  /** The agent posture that wrote the row (0536), else null. */
+  posture: string | null;
 }
 
 /**
@@ -728,6 +731,11 @@ export interface GovernanceRuleMatch {
  * broader auto. On an EQUAL score the deny wins whatever its age — refusing
  * is the safe side of a tie, and a later "Always" of the same reach does not
  * silently undo a "Never" (revoke the deny to take it back).
+ *
+ * ONE EXCEPTION, for rows a person did not write: an agent POSTURE's
+ * `propose` row (`posture` set, 0536) only tightens, so it never outranks a
+ * deny: when the rows without the posture would refuse, however broad the
+ * deny, the deny decides (`rankGovernanceRuleCandidates`).
  */
 export async function resolveGovernanceRule(
   input: ResolveGovernanceRuleInput
@@ -819,6 +827,7 @@ async function selectGovernanceRuleCandidates(
       principalOwnerId: governanceRules.principalOwnerId,
       verdict: governanceRules.verdict,
       createdAt: governanceRules.createdAt,
+      posture: governanceRules.posture,
     })
     .from(governanceRules)
     .where(
@@ -858,15 +867,55 @@ interface RankGovernanceRuleContext {
 }
 
 /**
+ * A row an agent POSTURE wrote (0536 `posture` marker): it only tightens. The
+ * marker is stamped by the posture writer itself ({@link applyAgentPosture}),
+ * never inferred from `created_by` (whose settings-mirror prefix is also on
+ * the autoApproveFor mirror's rows, and absent when a `system:` author
+ * applies a posture).
+ */
+function isPostureTighteningRow(
+  rule: Pick<GovernanceRuleCandidate, "posture" | "verdict">
+): boolean {
+  return !!rule.posture && rule.verdict === "propose";
+}
+
+/**
  * THE ranking of `resolveGovernanceRule`, pure: which of the candidate rows
  * decides this write. Shared with {@link resolveEffectiveAgentVerdicts}, which
  * ranks one read of the rows for many keys, so the effective view can never
  * rank rows another way than the gate does.
+ *
+ * A POSTURE NEVER OUTRANKS A "NEVER" (finding 84e0854d). A posture writes
+ * agent-principal, exact-key `propose` rows, so on specificity alone it
+ * outranks a person's broader deny (pod-wide, for everyone, a glob or `*`),
+ * and "Never" read as "ask" for an ask-first agent. A posture means "ask me
+ * first where this agent would otherwise act": it only tightens. So when a
+ * posture row wins, the rows WITHOUT the posture are ranked again (the
+ * person's own rules, by today's specificity), and if their winner is a
+ * deny, that deny decides. A person's own rules keep their documented
+ * semantics: a more specific `auto` or `propose` still outranks a broader
+ * deny, and a more specific person rule still outranks the posture.
  */
 function rankGovernanceRuleCandidates(
   candidates: readonly GovernanceRuleCandidate[],
   ctx: RankGovernanceRuleContext
 ): GovernanceRuleMatch | undefined {
+  const best = rankBySpecificity(candidates, ctx);
+  if (!best?.isPostureRow) return best?.match;
+  const withoutPosture = rankBySpecificity(
+    candidates.filter((r) => !isPostureTighteningRow(r)),
+    ctx
+  );
+  return withoutPosture?.match.verdict === "deny"
+    ? withoutPosture.match
+    : best.match;
+}
+
+/** Specificity ranking alone (see {@link rankGovernanceRuleCandidates}). */
+function rankBySpecificity(
+  candidates: readonly GovernanceRuleCandidate[],
+  ctx: RankGovernanceRuleContext
+): { match: GovernanceRuleMatch; isPostureRow: boolean } | undefined {
   const {
     eventKey,
     attributed,
@@ -888,6 +937,7 @@ function rankGovernanceRuleCandidates(
         matchedPattern: string;
         namesWrite: boolean;
         namesSubject: boolean;
+        isPostureRow: boolean;
       }
     | undefined;
   for (const rule of candidates) {
@@ -963,16 +1013,20 @@ function rankGovernanceRuleCandidates(
             : rule.targetPattern,
         namesWrite,
         namesSubject: !!rule.targetSubjectId,
+        isPostureRow: isPostureTighteningRow(rule),
       };
     }
   }
   return best
     ? {
-        ruleId: best.id,
-        verdict: best.verdict,
-        matchedPattern: best.matchedPattern,
-        namesWrite: best.namesWrite,
-        ...(best.namesSubject ? { namesSubject: true as const } : {}),
+        match: {
+          ruleId: best.id,
+          verdict: best.verdict,
+          matchedPattern: best.matchedPattern,
+          namesWrite: best.namesWrite,
+          ...(best.namesSubject ? { namesSubject: true as const } : {}),
+        },
+        isPostureRow: best.isPostureRow,
       }
     : undefined;
 }
@@ -1267,10 +1321,12 @@ export async function syncAutoApproveRules(
  * honoured there and nowhere else. A space posture never touches the pod
  * marker or the dial (both are pod-wide facts), and its REPLACE revokes ONLY
  * that space's settings-mirror rows for this agent (`created_by` under
- * `system:settings-mirror:`) — a rule a person typed into the Rules editor for
- * that space (`user:` prefix) or an earned widening is never touched. The read
- * half derives the space's posture from those rows ({@link readAgentGovernance}),
- * so no second marker exists to drift.
+ * `system:settings-mirror:`) and the rows a posture wrote there (`posture`,
+ * 0536) — a rule a person typed into the Rules editor for that space (`user:`
+ * prefix) or an earned widening is never touched. The read half derives the
+ * space's posture from those rows ({@link readAgentGovernance}); each row's
+ * own `posture` marker names the posture boot re-applies
+ * ({@link reconcileAgentPostures}), so no marker lives apart from the rows.
  */
 export type AgentPostureScope =
   { kind: "pod" } | { kind: "workspace"; workspaceId: string };
@@ -1342,7 +1398,7 @@ export async function applyAgentPosture(input: {
       tx,
       replaced.map((r) => r.id)
     );
-    if (rows.length > 0) {
+    if (posture && rows.length > 0) {
       const written = await tx
         .insert(governanceRules)
         .values(
@@ -1353,6 +1409,9 @@ export async function applyAgentPosture(input: {
             targetKind: "action" as const,
             targetPattern: r.targetPattern,
             verdict: r.verdict,
+            // THE posture marker (0536): what makes this row only tighten
+            // (it never outranks a "Never") and names the posture it encodes.
+            posture: posture.name,
             createdBy: settingsMirrorCreatedBy(createdBy),
           }))
         )
@@ -1410,13 +1469,18 @@ function podPostureRowsWhere(agentUserId: string) {
  * LEFT ALONE (honest under-convergence, counted in `leftAlone`): an agent
  * whose replaceable rows include one not written by a posture or the settings
  * mirror (a person's rule from the Rules editor). The REPLACE would revoke it,
- * and a boot pass never takes back what a person wrote. Space postures are not
- * covered: they have no marker naming the posture they meant.
+ * and a boot pass never takes back what a person wrote. Space postures are
+ * reconciled the same way, keyed on the rows' posture marker (0536):
+ * {@link reconcileSpacePostures}.
  */
 export async function reconcileAgentPostures(input: { db: DbHandle }): Promise<{
   checked: number;
   reapplied: string[];
   leftAlone: string[];
+  /** Space postures, one entry `<agentUserId>:<workspaceId>` each. */
+  spacesChecked: number;
+  spacesReapplied: string[];
+  spacesLeftAlone: string[];
 }> {
   const { db } = input;
   const agents = await db
@@ -1439,23 +1503,13 @@ export async function reconcileAgentPostures(input: { db: DbHandle }): Promise<{
       .select({
         pattern: governanceRules.targetPattern,
         verdict: governanceRules.verdict,
+        posture: governanceRules.posture,
         createdBy: governanceRules.createdBy,
       })
       .from(governanceRules)
       .where(podPostureRowsWhere(agent.id));
-    const key = (v: string, p: string) => `${v} ${p}`;
-    const have = rows.map((r) => key(r.verdict, r.pattern));
-    const want = new Set(
-      postureRuleSet(posture).map((r) => key(r.verdict, r.targetPattern))
-    );
-    if (have.length === want.size && have.every((k) => want.has(k))) {
-      continue;
-    }
-    if (
-      rows.some(
-        (r) => !r.createdBy.startsWith(SETTINGS_MIRROR_CREATED_BY_PREFIX)
-      )
-    ) {
+    if (postureRowsAre(rows, posture)) continue;
+    if (rows.some((r) => !isPostureWriterRow(r))) {
       leftAlone.push(agent.id);
       continue;
     }
@@ -1470,10 +1524,146 @@ export async function reconcileAgentPostures(input: { db: DbHandle }): Promise<{
     });
     reapplied.push(agent.id);
   }
-  return { checked: agents.length, reapplied, leftAlone };
+  const spaces = await reconcileSpacePostures(db);
+  return {
+    checked: agents.length,
+    reapplied,
+    leftAlone,
+    spacesChecked: spaces.checked,
+    spacesReapplied: spaces.reapplied,
+    spacesLeftAlone: spaces.leftAlone,
+  };
 }
 
-/** Rows a SPACE posture owns: this agent's settings-mirror action rules there. */
+/**
+ * Are these stored rows exactly the named posture's rows today, marker
+ * included? The ONE comparator of both reconcile halves (pod and space), over
+ * the writer's own projection ({@link postureRuleSet}). A row without the
+ * marker (written before 0536 and not backfilled) is a difference, so the
+ * re-apply stamps it.
+ */
+function postureRowsAre(
+  rows: ReadonlyArray<{
+    pattern: string;
+    verdict: string;
+    posture: string | null;
+  }>,
+  name: AgentPostureName
+): boolean {
+  const key = (v: string, p: string, m: string | null) => `${v} ${p} ${m}`;
+  const have = rows.map((r) => key(r.verdict, r.pattern, r.posture));
+  const want = new Set(
+    postureRuleSet(name).map((r) => key(r.verdict, r.targetPattern, name))
+  );
+  return have.length === want.size && have.every((k) => want.has(k));
+}
+
+/**
+ * A row a re-apply may take back: one the posture writer stamped (0536), or a
+ * settings-mirror row (the store the posture writer REPLACES). Anything else
+ * (a person's rule from the Rules editor) makes the pass leave the agent
+ * alone: a boot pass never takes back what a person wrote.
+ */
+function isPostureWriterRow(r: {
+  posture: string | null;
+  createdBy: string;
+}): boolean {
+  return (
+    !!r.posture || r.createdBy.startsWith(SETTINGS_MIRROR_CREATED_BY_PREFIX)
+  );
+}
+
+/**
+ * SPACE POSTURES FOLLOW THE CLASS too (finding 84e0854d, second half). A
+ * space posture stores the same snapshot as a pod posture, in one space, and
+ * before 0536 nothing named the posture it meant, so a changed definition
+ * left it reading "Custom" (`matchPostureName`) and deciding by its older
+ * rows. Its rows now carry the posture marker (0536 backfilled the existing
+ * ones), so each (agent, space) whose marked rows are not exactly that
+ * posture's rows today is re-applied through THE writer
+ * ({@link applyAgentPosture} with `scope: workspace`).
+ *
+ * LEFT ALONE (counted): a space whose rows name two postures, or a posture
+ * that no longer exists, or whose owned rows include one the posture writer
+ * did not stamp (a mirrored allow-list entry): re-applying would revoke it.
+ */
+async function reconcileSpacePostures(db: DbHandle): Promise<{
+  checked: number;
+  reapplied: string[];
+  leftAlone: string[];
+}> {
+  const marked = await db
+    .selectDistinct({
+      agentUserId: governanceRules.agentUserId,
+      workspaceId: governanceRules.workspaceId,
+      posture: governanceRules.posture,
+    })
+    .from(governanceRules)
+    .where(
+      and(
+        isNull(governanceRules.revokedAt),
+        isNull(governanceRules.sourceProposalId),
+        isNotNull(governanceRules.posture),
+        eq(governanceRules.targetKind, "action"),
+        eq(governanceRules.principalKind, "agent"),
+        eq(governanceRules.scopeKind, "workspace")
+      )
+    );
+  const spaces = new Map<
+    string,
+    { agentUserId: string; workspaceId: string; names: Set<string> }
+  >();
+  for (const m of marked) {
+    if (!m.agentUserId || !m.workspaceId || !m.posture) continue;
+    const id = `${m.agentUserId}:${m.workspaceId}`;
+    const space = spaces.get(id) ?? {
+      agentUserId: m.agentUserId,
+      workspaceId: m.workspaceId,
+      names: new Set<string>(),
+    };
+    space.names.add(m.posture);
+    spaces.set(id, space);
+  }
+  const reapplied: string[] = [];
+  const leftAlone: string[] = [];
+  for (const [id, space] of spaces) {
+    const [name, ...others] = [...space.names];
+    if (!name || others.length > 0 || !isAgentPostureName(name)) {
+      leftAlone.push(id);
+      continue;
+    }
+    const rows = await db
+      .select({
+        pattern: governanceRules.targetPattern,
+        verdict: governanceRules.verdict,
+        posture: governanceRules.posture,
+        createdBy: governanceRules.createdBy,
+      })
+      .from(governanceRules)
+      .where(spacePostureRowsWhere(space.agentUserId, space.workspaceId));
+    if (postureRowsAre(rows, name)) continue;
+    if (rows.some((r) => !r.posture)) {
+      leftAlone.push(id);
+      continue;
+    }
+    await applyAgentPosture({
+      db,
+      agentUserId: space.agentUserId,
+      posture: name,
+      createdBy: rows[0]!.createdBy,
+      scope: { kind: "workspace", workspaceId: space.workspaceId },
+    });
+    reapplied.push(id);
+  }
+  return { checked: spaces.size, reapplied, leftAlone };
+}
+
+/**
+ * Rows a SPACE posture owns: this agent's settings-mirror action rules there,
+ * and every row a posture wrote there (0536 marker), so a posture applied in a
+ * `system:` author's name (`settingsMirrorCreatedBy` keeps that author as it
+ * is) is still replaced by the next one.
+ */
 function spacePostureRowsWhere(agentUserId: string, workspaceId?: string) {
   return and(
     isNull(governanceRules.revokedAt),
@@ -1482,7 +1672,10 @@ function spacePostureRowsWhere(agentUserId: string, workspaceId?: string) {
     eq(governanceRules.principalKind, "agent"),
     eq(governanceRules.agentUserId, agentUserId),
     eq(governanceRules.scopeKind, "workspace"),
-    like(governanceRules.createdBy, `${SETTINGS_MIRROR_CREATED_BY_PREFIX}%`),
+    or(
+      like(governanceRules.createdBy, `${SETTINGS_MIRROR_CREATED_BY_PREFIX}%`),
+      isNotNull(governanceRules.posture)
+    ),
     ...(workspaceId ? [eq(governanceRules.workspaceId, workspaceId)] : [])
   );
 }
@@ -1511,7 +1704,7 @@ async function applyAgentSpacePosture(input: {
       tx,
       replaced.map((r) => r.id)
     );
-    if (rows.length > 0) {
+    if (posture && rows.length > 0) {
       const written = await tx
         .insert(governanceRules)
         .values(
@@ -1523,6 +1716,9 @@ async function applyAgentSpacePosture(input: {
             targetKind: "action" as const,
             targetPattern: r.targetPattern,
             verdict: r.verdict,
+            // THE posture marker (0536): what makes this row only tighten
+            // (it never outranks a "Never") and names the posture it encodes.
+            posture: posture.name,
             createdBy: settingsMirrorCreatedBy(createdBy),
           }))
         )

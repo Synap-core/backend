@@ -19,7 +19,9 @@ import {
 import {
   listReactions,
   type ReactionDeclaration,
+  isFactWhen,
 } from "@synap/jobs/utils/reactions.js";
+import { readableEventType } from "../event-outbox/parked-events-signal.js";
 import { visibleSkillsWhere } from "../skills/visibility.js";
 import { readReactionRuleRows } from "./reaction-rule-rows.js";
 
@@ -37,6 +39,11 @@ export interface ReactionRuleView {
   /** A move into done or lost: proposed (the default, D3) or applied. */
   terminal: "propose" | "apply";
   terminalWhy: string | null;
+  /**
+   * Core plumbing: it cannot be paused, and the list says "always on" with
+   * this reason instead of offering a pause. Null when it can be paused.
+   */
+  alwaysOnWhy: string | null;
   /**
    * Its row in the pod's rule list (where its pause lives); null until the
    * compile pass seeded it (it then keeps its declared default).
@@ -70,6 +77,15 @@ function parentEnd(r: ReactionDeclaration) {
 
 /** WHEN, in words. Pure. */
 export function reactionWhenWords(r: ReactionDeclaration): string {
+  // A durable fact (R4): its catalog label (THE reader of it,
+  // `readableEventType`; never a cast of the catalog to EventDefinition, whose
+  // zod payload makes the checker compare every entry's schema).
+  if (isFactWhen(r.when)) {
+    return r.when.type
+      .map((t) => `"${readableEventType(t)}" happens`)
+      .join(" or ");
+  }
+  const w = r.when;
   const child =
     r.declaredOn && r.via.link === "relation"
       ? r.via.parent === "target"
@@ -79,13 +95,13 @@ export function reactionWhenWords(r: ReactionDeclaration): string {
   const subject =
     (child
       ? article(child.name.toLowerCase())
-      : (SUBJECT_WORDS[r.when.subjectType] ?? r.when.subjectType)) +
-    (r.when.carries ? ` with a ${r.when.carries}` : "");
-  const to = [...(r.when.to ?? []), ...(r.when.category ?? [])].map((s) =>
+      : (SUBJECT_WORDS[w.subjectType] ?? w.subjectType)) +
+    (w.carries ? ` with a ${w.carries}` : "");
+  const to = [...(w.to ?? []), ...(w.category ?? [])].map((s) =>
     s.replace(/_/g, " ")
   );
-  const from = r.when.notFromCategory?.length
-    ? ` from anything but ${r.when.notFromCategory.join(" or ")}`
+  const from = w.notFromCategory?.length
+    ? ` from anything but ${w.notFromCategory.join(" or ")}`
     : "";
   return to.length > 0
     ? `${subject} moves to ${to.join(" or ")}${from}`
@@ -105,6 +121,8 @@ export function reactionViaWords(r: ReactionDeclaration): string {
       return r.do.effect === "advance_stage"
         ? "the session, once every outcome of the step it stands on is met,"
         : "the stage that owes the outcome, once every outcome it owes is in, and that session's thing";
+    case "spawned_for":
+      return "the outcome of the session it was started for";
     case "relation": {
       const parent = parentEnd(r)?.name.toLowerCase() ?? "thing";
       const rel = (r.declaredOn?.relationName ?? r.via.relation).toLowerCase();
@@ -127,6 +145,9 @@ export function reactionDoWords(r: ReactionDeclaration): string {
     case "advance_stage":
       return "moves on to its next step, unless a person gates that step";
     case "roll_up": {
+      if (r.via.link === "spawned_for") {
+        return "is met, when the session delivered its own outcome of the same name";
+      }
       const to = r.do.to
         ? `moves to ${r.do.to.replace(/_/g, " ")}`
         : "moves to its next status";
@@ -144,6 +165,10 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "has a playbook started on it, unless one already runs on it";
     case "create_next_occurrence":
       return "gets its next occurrence, if it repeats (at most one)";
+    case "ask":
+      return "is asked about: you decide what happens next";
+    case "route_answer":
+      return "hands your answer to what asked the question, which acts on it";
   }
 }
 
@@ -227,6 +252,7 @@ export async function listReactionRules(input: {
       chains: r.chains === true,
       terminal: r.terminal ?? "propose",
       terminalWhy: r.terminalWhy ?? null,
+      alwaysOnWhy: r.alwaysOn?.why ?? null,
       ruleId: row?.id ?? null,
       owner: row
         ? { userId: row.userId, name: names.get(row.userId) ?? null }

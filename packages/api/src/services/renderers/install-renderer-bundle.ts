@@ -39,7 +39,9 @@
  * other source the install is refused FORBIDDEN RENDERER_BUNDLE_ROOM_NOT_SYNAP,
  * nothing written. The room-ticket door checks it again. The same holds for
  * a conversation's READS (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`: `chat.channel`,
- * `chat.messages`, `chat.members` in `requires.bridgeOps`): from any other
+ * `chat.messages`, `chat.members`, `chat.mentionables`, `chat.search` in
+ * `requires.bridgeOps`) and the room's read mark (the live op
+ * `chat.markRead`, frame contract 37): from any other
  * source the install is refused RENDERER_BUNDLE_ROOM_NOT_SYNAP, and the
  * frame read door refuses them again.
  *
@@ -368,7 +370,7 @@ async function installTimed(
   if (roomCells.length > 0 && options.source !== FRAME_ROOM_SOURCE) {
     throw new TRPCError({
       code: "FORBIDDEN",
-      message: `Only a renderer bundle from Synap may join a document's live room, send in a channel or act for the person (${[...CELL_BRIDGE_LIVE_OP_NAMES, ...CELL_BRIDGE_PERSON_WRITE_OPS].join(", ")}): ${roomCells.join(", ")} of "${def._meta.slug}" (source "${options.source}") ${roomCells.length === 1 ? "declares" : "declare"} it. Nothing was installed.`,
+      message: `Only a renderer bundle from Synap may join a document's live room, send or mark read in a channel, or act for the person (${[...CELL_BRIDGE_LIVE_OP_NAMES, ...CELL_BRIDGE_PERSON_WRITE_OPS].join(", ")}): ${roomCells.join(", ")} of "${def._meta.slug}" (source "${options.source}") ${roomCells.length === 1 ? "declares" : "declare"} it. Nothing was installed.`,
       cause: { reasonCode: RENDERER_BUNDLE_ROOM_NOT_SYNAP, cells: roomCells },
     });
   }
@@ -478,8 +480,10 @@ async function installTimed(
                 ? { [CELL_FRAME_INPUTS_CONFIG_KEY]: [...cell.inputs] }
                 : {}),
               // How a host presents it (`cellPresentation`): stored only when
-              // it is not the default, on an update too.
-              ...(cell.presentation === "control"
+              // it is not the default (`control`, and from frame contract 37
+              // `page`), on an update too.
+              ...(cell.presentation !== undefined &&
+              cell.presentation !== "content"
                 ? { [CELL_PRESENTATION_CONFIG_KEY]: cell.presentation }
                 : {}),
             },

@@ -346,4 +346,108 @@ describe("planImportIdentities", () => {
     ).toEqual([]);
     expect(linked({}, { ...keyed, properties: {} as never })).toEqual([]);
   });
+
+  it("the FILE wins the fold: a [[X]] record drawn out earlier folds into file X, never the other way", () => {
+    // S3 (15 Dec 2026): a note mentioning [[Atlas]] made an empty "Atlas"
+    // record before the file Atlas.md was read; the file folded into it and
+    // its 1,200 characters were lost.
+    const plan = planImportIdentities({
+      operations: [
+        {
+          op: "create_entity",
+          profileSlug: "note",
+          ref: "src0",
+          title: "Hub",
+          content: "See [[Atlas]].",
+        },
+        {
+          op: "create_entity",
+          profileSlug: "note",
+          ref: "e0",
+          title: "Atlas",
+          properties: { status: "draft" },
+        },
+        { op: "create_entity", profileSlug: "note", ref: "e1", title: "atlas" },
+        {
+          op: "create_entity",
+          profileSlug: "note",
+          ref: "src1",
+          title: "Atlas",
+          content: "The real body of Atlas.",
+        },
+        {
+          op: "create_relation",
+          type: "references",
+          sourceRef: "src0",
+          targetRef: "e0",
+        },
+        {
+          op: "create_relation",
+          type: "references",
+          sourceRef: "src0",
+          targetRef: "e1",
+        },
+      ],
+      podCandidates: new Map(),
+      signalHits: new Map(),
+      sourceByRef: new Map([
+        ["src0", "Hub.md"],
+        ["src1", "Atlas.md"],
+      ]),
+    });
+    const notes = plan.operations.filter((o) => o.op === "create_entity");
+    expect(notes.map((o) => o.ref)).toEqual(["src0", "src1"]);
+    const atlas = notes.find((o) => o.ref === "src1")!;
+    // The file's body stays, and it gains what the record knew and it lacked.
+    expect(atlas.op === "create_entity" && atlas.content).toBe(
+      "The real body of Atlas."
+    );
+    expect(atlas.op === "create_entity" && atlas.properties).toEqual({
+      status: "draft",
+    });
+    // Every link to the folded records lands on the file's note (through a chain).
+    const rels = plan.operations.filter((o) => o.op === "create_relation");
+    expect(rels.map((r) => r.op === "create_relation" && r.targetRef)).toEqual([
+      "src1",
+      "src1",
+    ]);
+    // The folded rows are named as folded into the file's row.
+    expect(plan.matchedByName.map((d) => [d.ref, d.target]).sort()).toEqual([
+      ["e0", "src1"],
+      ["e1", "src1"],
+    ]);
+  });
+
+  it("a pod note stored with an NFD path is the same file as the run's NFC path", () => {
+    const POD_NOTE = "99999999-9999-4999-8999-999999999999";
+    const path = "Économie/FAC - Science éco.md";
+    const plan = planImportIdentities({
+      operations: [
+        {
+          op: "create_entity",
+          profileSlug: "note",
+          ref: "t1",
+          title: "FAC - Science éco",
+        },
+      ],
+      podCandidates: new Map([
+        [
+          "note|fac - science éco",
+          [
+            {
+              id: POD_NOTE,
+              type: "note",
+              title: "FAC - Science éco".normalize("NFD"),
+              properties: { sourcePath: path.normalize("NFD") },
+            },
+          ],
+        ],
+      ]),
+      signalHits: new Map(),
+      sourceByRef: new Map([["t1", path]]),
+    });
+    // Same file: linked, not "a different file" (rule 4) and not separate.
+    expect(plan.separate).toEqual([]);
+    expect(plan.matchedByName.map((d) => d.target)).toEqual([POD_NOTE]);
+  });
 });

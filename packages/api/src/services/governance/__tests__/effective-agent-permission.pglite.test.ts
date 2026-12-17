@@ -20,7 +20,9 @@
  *      review row names the computer (`askedBy`);
  *   4. posture rows follow the class: rows that fell behind the posture are
  *      re-applied through `applyAgentPosture`, equal rows are left alone, and
- *      a person's own rule is never revoked by it.
+ *      a person's own rule is never revoked by it;
+ *   5. a posture's `propose` never outranks a person's "Never";
+ *   6. a space posture that fell behind is re-applied at boot.
  *
  * Mocked: notifications, events side effects, the audit / read-only
  * middlewares (no realtime stack here). The pending-proposal insert runs for
@@ -429,5 +431,86 @@ describe("4. posture rows follow the class", () => {
       )
     ).rows;
     expect(kept?.revoked_at).toBeNull();
+  });
+});
+
+describe("5. a posture never outranks a person's Never (finding 84e0854d)", () => {
+  it("an ask-first agent with a pod-wide deny on automation.create is refused, through the dry run and the resolver", async () => {
+    await setPosture(LONE_AGENT, "ask-first");
+    // With no deny, the posture asks.
+    expect((await dryRun(LONE_AGENT, "automation.create")).outcome).toBe(
+      "propose"
+    );
+    const denyId = randomUUID();
+    await q(
+      `insert into governance_rules (id, principal_kind, scope_kind,
+          target_kind, target_pattern, verdict, created_by)
+        values ($1, 'any', 'pod', 'action', 'automation.create', 'deny', $2)`,
+      [denyId, `user:${HUMAN}`]
+    );
+    try {
+      expect((await dryRun(LONE_AGENT, "automation.create")).outcome).toBe(
+        "deny"
+      );
+      expect(
+        await resolveAgentGovernanceDecision({
+          db: holder.db as never,
+          userId: HUMAN,
+          agentUserId: LONE_AGENT,
+          workspaceId: null,
+          subjectType: "automation",
+          action: "create",
+          preferAgentMetadataAutoApproveFor: true,
+        })
+      ).toMatchObject({ decision: "deny", reasonCode: "DENIED_BY_RULE" });
+    } finally {
+      await q(
+        `update governance_rules set revoked_at = now()
+          where id = $1`,
+        [denyId]
+      );
+    }
+  });
+});
+
+describe("6. space postures follow the posture too", () => {
+  const liveSpace = async (principal: string, workspaceId: string) =>
+    (
+      await q<{ k: string }>(
+        `select verdict || ' ' || target_pattern || ' ' || coalesce(posture, '-') as k
+           from governance_rules
+          where agent_user_id = $1 and workspace_id = $2 and revoked_at is null`,
+        [principal, workspaceId]
+      )
+    ).rows
+      .map((r) => r.k)
+      .sort();
+
+  it("a space posture whose rows fell behind is re-applied at boot, then left alone", async () => {
+    await applyAgentPosture({
+      db: holder.db as never,
+      agentUserId: AGENT,
+      posture: "ask-first",
+      createdBy: HUMAN,
+      scope: { kind: "workspace", workspaceId: WS },
+    });
+    const want = postureRuleSet("ask-first")
+      .map((r) => `${r.verdict} ${r.targetPattern} ask-first`)
+      .sort();
+    const dropped = want[0]!.split(" ")[1]!;
+    await q(
+      `update governance_rules set revoked_at = now()
+        where agent_user_id = $1 and workspace_id = $2 and target_pattern = $3`,
+      [AGENT, WS, dropped]
+    );
+    expect(await liveSpace(AGENT, WS)).not.toEqual(want);
+
+    const first = await reconcileAgentPostures({ db: holder.db as never });
+    expect(first.spacesReapplied).toContain(`${AGENT}:${WS}`);
+    expect(await liveSpace(AGENT, WS)).toEqual(want);
+
+    const second = await reconcileAgentPostures({ db: holder.db as never });
+    expect(second.spacesReapplied).toEqual([]);
+    expect(second.spacesChecked).toBeGreaterThan(0); // non-vacuity
   });
 });

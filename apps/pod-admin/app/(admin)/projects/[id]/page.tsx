@@ -14,8 +14,12 @@
  * `?layer=` focuses one layer, and an old `?tab=map` link lands on this
  * Home. `/open/project/<id>` lands here for a pod admin (`openRedirect`).
  *
+ * Last, what happened in it (`HappenedSection`, founder answer
+ * "project-activity": its filed records and its sessions), its "Show all"
+ * the project's History page (`/projects/<id>/history`).
+ *
  * States: loading (the page's skeleton), not found (no Retry: the link is
- * stale), failed (Retry), then the name, the Home and the map.
+ * stale), failed (Retry), then the name, the Home, the map and Happened.
  */
 
 import { Suspense } from "react";
@@ -32,6 +36,11 @@ import { EditableIdentityMark } from "../../../_lib/identity-mark/editable-ident
 import { SpaceMap } from "../../../_lib/space-map/space-map";
 import { SPACE_MAP_CATALOGS } from "../../../_lib/space-map/copy";
 import { parseMapLayer } from "../../../_lib/space-map/layer";
+import { HappenedSection } from "../../../_lib/happened/happened-section";
+import {
+  DEFAULT_HAPPENED_RANGE,
+  projectHistoryHref,
+} from "../../../_lib/happened/happened-model";
 import {
   ChangeHomeButton,
   HomePicker,
@@ -135,6 +144,12 @@ function ProjectPageInner() {
             layer={layer}
           />
         </section>
+        <HappenedSection
+          scope={{ projectId: project.id }}
+          showAllHref={(range) =>
+            projectHistoryHref(project.id, range, DEFAULT_HAPPENED_RANGE)
+          }
+        />
       </div>
       <HomePicker scope={homeScope} control={homeControl} />
     </PageShell>

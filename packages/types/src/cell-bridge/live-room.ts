@@ -66,6 +66,14 @@ export const FRAME_ROOM_OP = "document.room" as const;
 export const FRAME_CHAT_SEND_OP = "chat.send" as const;
 
 /**
+ * The op a cell declares (in its `writes`) to mark the channel its host page
+ * shows as read, for the person (frame contract 37, `chat-room.ts`: the
+ * message and the relay's rules): the person's own state, written direct
+ * (`chat.markChannelRead`), never a proposal.
+ */
+export const FRAME_CHAT_MARK_READ_OP = "chat.markRead" as const;
+
+/**
  * The LIVE ops: declared like writes (`CellBridgeDeclaredWrite`), relayed by
  * the host, never sent through `synap:mutate`. The ceiling, like the read and
  * write tables: no op outside it is declared or answered.
@@ -73,6 +81,7 @@ export const FRAME_CHAT_SEND_OP = "chat.send" as const;
 export const CELL_BRIDGE_LIVE_OPS = {
   [FRAME_ROOM_OP]: {},
   [FRAME_CHAT_SEND_OP]: {},
+  [FRAME_CHAT_MARK_READ_OP]: {},
 } as const;
 
 export type CellBridgeLiveOp = keyof typeof CELL_BRIDGE_LIVE_OPS;
@@ -92,7 +101,7 @@ export function isCellBridgeLiveOp(op: unknown): op is CellBridgeLiveOp {
 
 /**
  * The only bundle source whose cells may declare a live op (`document.room`,
- * `chat.send`).
+ * `chat.send`, `chat.markRead`).
  */
 export const FRAME_ROOM_SOURCE = "synap" as const;
 

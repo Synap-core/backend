@@ -50,13 +50,30 @@ export interface OwedEventPayload {
   /** The `events.source` (`api`, `intelligence`, `system`...). */
   source?: string | null;
   /**
+   * The fan-out's top-level `origin` (`side-effects.ts`): `sync` = a bulk
+   * mirror, which webhooks and most reactors skip and the matcher takes only
+   * for a rule that opts in. Absent = an ordinary write.
+   */
+  origin?: "sync" | "merge";
+  /**
    * `shadow` (plan E2): the door's older fire-and-forget emit still runs, so
    * the fan-out reaches the automation matcher alone (it dedupes on this
    * row's id) and every other reactor stays with the older emit. `full`:
    * this row is the only emit. Stored per row, so a row owed in shadow is
    * delivered in shadow whatever a later deploy says.
+   *
+   * `log` (W-b, lead decision 15 Dec): a fact the catalog keeps `reach:
+   * "log"`. Its delivery appends the ONE `events` row, retried like any
+   * other, and reaches NO reactor: no automation, webhook or fan-out.
+   *
+   * `signal` (plan decision E2): a `projection-signal` (sync progress, a
+   * refresh hint). No `events` row; the fan-out only. Merged per subject per
+   * minute: the minute's first signal is delivered inline, every later one
+   * folds into ONE trailing row due at the minute's end that carries the
+   * latest payload (`foldEventOutboxSignal`), so the final state is never
+   * dropped and a subject sees at most two deliveries a minute.
    */
-  delivery: "shadow" | "full";
+  delivery: "shadow" | "full" | "log" | "signal";
   /**
    * The request's write context at owe time that the reactors must act
    * under, recorded so the inline dispatch and a sweep retry act the SAME

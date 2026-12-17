@@ -22,6 +22,8 @@ const h = vi.hoisted(() => ({
   upsert: vi.fn(),
   relCreate: vi.fn(),
   emit: vi.fn(),
+  /** The progress signals owed (`oweEvent`, delivery `signal`). */
+  owe: vi.fn(),
   send: vi.fn(),
   notify: vi.fn(),
   proposalStatus: vi.fn(),
@@ -162,6 +164,13 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...actual,
     emitSideEffects: h.emit,
     getBoss: () => ({ send: h.send }),
+    // The progress SIGNAL is owed through the outbox (W-b); recorded here,
+    // its delivery is the outbox's (owed-events.test.ts).
+    oweEvent: async (_tx: unknown, fact: Record<string, unknown>) => {
+      h.owe(fact);
+      return { id: "owed-1", at: new Date(), type: "", duplicate: false };
+    },
+    dispatchOwed: async () => 0,
   };
 });
 
@@ -174,6 +183,8 @@ vi.mock("@synap/database", async (importOriginal) => {
         entities: { findMany: async () => h.entityRows },
         tools: { findMany: async () => h.toolRows },
       },
+      // The progress signal is owed in its own transaction.
+      transaction: async (fn: (tx: unknown) => unknown) => fn({}),
       // The event kind refreshes a matched event's times through db.update.
       update: (...args: unknown[]) => {
         h.dbUpdate(...args);
@@ -788,12 +799,15 @@ describe("first run of a connection → ONE grouped import proposal", () => {
       });
       expect(typeof h.state[kind]!.cursor).toBe("string");
     }
-    expect(h.emit).toHaveBeenCalledWith(
+    expect(h.owe).toHaveBeenCalledWith(
       expect.objectContaining({
         subjectType: "connection_sync",
         action: "progress",
         subjectId: "conn-1",
         origin: "sync",
+        // Each kind folds apart (F7).
+        signalPart: "event",
+        delivery: "signal",
         data: expect.objectContaining({
           kind: "event",
           phase: "review_ready",
@@ -909,13 +923,8 @@ describe("steady run under an auto rule", () => {
         logData: expect.objectContaining({ type: "attended_by" }),
       })
     );
-    // No bare fan-out for a write — progress events are the only direct emits.
-    expect(
-      h.emit.mock.calls.filter(
-        (c) =>
-          (c[0] as { subjectType: string }).subjectType !== "connection_sync"
-      )
-    ).toEqual([]);
+    // No bare fan-out for a write: progress is an owed signal now (W-b).
+    expect(h.emit.mock.calls).toEqual([]);
   });
 
   it("a synced meeting's attendee edge reaches the interaction reactor (the seam: this producer's fan-out → the REAL reactor)", async () => {

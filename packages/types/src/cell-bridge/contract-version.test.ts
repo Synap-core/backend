@@ -9,10 +9,15 @@ import { describe, expect, it } from "vitest";
 import { BLOCK_ACTION_SLUGS } from "../actions/index.js";
 import {
   CELL_BRIDGE_CONTRACT_VERSION,
+  CELL_BRIDGE_ERROR_CODES,
   CELL_BRIDGE_LIST_PARAMS,
   COMMAND_BAR_CONTEXT_FIELDS,
   FRAME_COMMAND_BAR_MESSAGE_TYPES,
   CELL_FRAME_INPUTS,
+  CELL_FRAME_PAGE_INIT_FIELDS,
+  CHAT_MENTIONABLE_KINDS,
+  FRAME_CHAT_MESSAGE_TYPES,
+  FRAME_CHAT_PROTOCOL_VERSION,
   CELL_FRAME_PROPOSED_CONTENT_FORMATS,
   CELL_FRAME_PROPOSED_OPS,
   CELL_BRIDGE_LIVE_OPS,
@@ -76,6 +81,15 @@ import {
  * `chat.members`, the live op
  * `chat.send` and its turn messages (`turn`), and the two size limits
  * (`maxViewBytes`, `maxPackBytes`).
+ * 35 is backend#2016's (words handed to ⌘K): it records its own shape.
+ * 36 adds `proposals.get`, the block actions `approve-proposal` and
+ * `reject-proposal`, and from 36 also the bridge's error codes
+ * (`CELL_BRIDGE_ERROR_CODES`).
+ * 37 adds `chat.channel`'s `includePlace`, the reads `chat.mentionables`
+ * and `chat.search`, the list param `kinds`, the live op `chat.markRead`,
+ * and from 37 also the page cell's init fields (`pageInit`), the read-mark
+ * messages (`chat`) and the kinds the composer's menus name
+ * (`mentionableKinds`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -111,6 +125,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   32: "eb7601d559a471eb92097e8d0c0c8410f6b90b66bb10d5300c2834034c3af314",
   33: "f55b3459365dfe51b6f77c036d7c107b15474fbaa5581b0b38e94e56400626bd",
   34: "fb860971cad9b05a4d2b0ab0df77d6642a1d7158da6e2aa973e29075c7ca0123",
+  36: "0934c1b004b9bdc0f7022aecfa57c19bd30b06eb48f670febeab27b9dc42f550",
+  37: "cf400c7129077f1515881bb7f2b29282e54c0a295bbb6e0f91107cfd53276b7b",
 };
 
 describe("the frame contract's version", () => {
@@ -145,6 +161,10 @@ describe("the frame contract's version", () => {
             ...COMMAND_BAR_CONTEXT_FIELDS,
           ],
           blockActions: BLOCK_ACTION_SLUGS,
+          errorCodes: CELL_BRIDGE_ERROR_CODES,
+          pageInit: CELL_FRAME_PAGE_INIT_FIELDS,
+          chat: [FRAME_CHAT_PROTOCOL_VERSION, ...FRAME_CHAT_MESSAGE_TYPES],
+          mentionableKinds: CHAT_MENTIONABLE_KINDS,
         })
       )
       .digest("hex");
@@ -210,6 +230,47 @@ describe("the frame contract's version", () => {
       fingerprint: "string!",
     });
     expect(CELL_BRIDGE_READ_OPS["sessions.ask"]).toEqual(["id", "slot"]);
+  });
+
+  it("is at least 36 from the proposal card on (proposals.get, approve and reject in place, the bridge's error codes)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(36);
+    expect(CELL_BRIDGE_READ_OPS["proposals.get"]).toEqual(["id"]);
+    expect(BLOCK_ACTION_SLUGS).toEqual(
+      expect.arrayContaining(["approve-proposal", "reject-proposal"])
+    );
+    expect(CELL_BRIDGE_ERROR_CODES).toEqual([
+      "NOT_FOUND",
+      "FORBIDDEN",
+      "BAD_REQUEST",
+      "FRAME_READ_UNDECLARED",
+    ]);
+  });
+
+  it("is at least 37 from a channel's page on (page cell init, the room's place, @ and #, search, read mark)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(37);
+    expect(CELL_FRAME_PAGE_INIT_FIELDS).toEqual(["placement", "hostInset"]);
+    expect(CELL_BRIDGE_READ_OPS["chat.channel"]).toEqual([
+      "channelId",
+      "includeContext",
+      "includePlace",
+    ]);
+    expect(CELL_BRIDGE_READ_OPS["chat.mentionables"]).toEqual([
+      "channelId",
+      "query",
+      "kinds",
+      "limit",
+    ]);
+    expect(CELL_BRIDGE_READ_OPS["chat.search"]).toEqual([
+      "channelId",
+      "query",
+      "limit",
+    ]);
+    expect(CELL_BRIDGE_LIST_PARAMS.has("kinds")).toBe(true);
+    expect(Object.keys(CELL_BRIDGE_LIVE_OPS)).toContain("chat.markRead");
+    expect(FRAME_CHAT_MESSAGE_TYPES).toEqual([
+      "synap:chat:read",
+      "synap:chat:read:done",
+    ]);
   });
 
   it("is at least 18 from the project filter on (each op classified: narrowed, unaffected or refused)", () => {

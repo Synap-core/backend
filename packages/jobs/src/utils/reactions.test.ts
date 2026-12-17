@@ -6,8 +6,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { causeOfAutomationChain } from "@synap-core/types/lifecycle";
 import {
+  ANSWER_ROUTER_REACTION_ID,
+  BLOCKED_RUN_ASK_REACTION_ID,
   BUILT_IN_REACTIONS,
   CRITERIA_UNMET_REACTION_ID,
+  LANE_ROLLUP_REACTION_ID,
   MAX_REACTION_DEPTH,
   OUTCOME_MET_REACTION_ID,
   REPEAT_NEXT_REACTION_ID,
@@ -17,9 +20,14 @@ import {
   decideDispatch,
   decideReactionWrites,
   declaredSubjectTypes,
+  factReactionMatches,
+  isFactWhen,
+  isReactableFactType,
   isReactionEnabled,
+  listenedFactTypes,
   listReactions,
   nextCause,
+  reactionAlwaysOnWhy,
   reactionMatches,
   reactionReason,
   registerReactionSource,
@@ -72,6 +80,11 @@ describe("the built-in rules", () => {
         20,
       ],
       [
+        BLOCKED_RUN_ASK_REACTION_ID,
+        "A run nobody started asks you who should run it",
+        25,
+      ],
+      [
         "builtin:approved-output-reaches-status",
         "A stage's approved work moves its thing to the stage's result",
         30,
@@ -91,7 +104,73 @@ describe("the built-in rules", () => {
         "A repeating item that is closed makes its next one",
         60,
       ],
+      [
+        LANE_ROLLUP_REACTION_ID,
+        "A lane that delivers its output meets its parent's",
+        70,
+      ],
+      [
+        ANSWER_ROUTER_REACTION_ID,
+        "Your answer reaches what asked the question",
+        80,
+      ],
     ]);
+  });
+
+  it("R5b: a session's close meets the parent output it was spawned for, applied, and its move chains", () => {
+    const lane = BUILT_IN_REACTIONS.find(
+      (r) => r.id === LANE_ROLLUP_REACTION_ID
+    )!;
+    expect(lane).toMatchObject({
+      via: { link: "spawned_for" },
+      do: { effect: "roll_up" },
+      // The met output may complete the parent's step: the step rules hear it.
+      chains: true,
+      terminal: "apply",
+    });
+    expect(lane.terminalWhy).toMatch(/lane/);
+    const move = (to: string, category: "done" | "lost") => ({
+      subjectType: "focus_session" as const,
+      to,
+      category,
+    });
+    expect(reactionMatches(lane, move("closed", "done"))).toBe(true);
+    // A lane that ended lost delivered nothing.
+    expect(reactionMatches(lane, move("cancelled", "lost"))).toBe(false);
+    expect(reactionMatches(lane, move("failed", "lost"))).toBe(false);
+  });
+
+  it("R5c: a run moved to blocked asks its person; every answer is routed; both are acts that hear any cause", () => {
+    const ask = BUILT_IN_REACTIONS.find(
+      (r) => r.id === BLOCKED_RUN_ASK_REACTION_ID
+    )!;
+    expect(ask).toMatchObject({
+      when: { subjectType: "playbook_run", to: ["blocked"] },
+      via: { link: "subject" },
+      do: { effect: "ask", question: "run_blocked" },
+      hearsUnchained: true,
+    });
+    const route = BUILT_IN_REACTIONS.find(
+      (r) => r.id === ANSWER_ROUTER_REACTION_ID
+    )!;
+    expect(route).toMatchObject({
+      when: { on: "fact", type: ["focus_session.slot_answered.completed"] },
+      via: { link: "subject" },
+      do: { effect: "route_answer" },
+      hearsUnchained: true,
+    });
+    // The answer's fact is one a rule may hear, and the reactor listens to it.
+    expect(isReactableFactType("focus_session.slot_answered.completed")).toBe(
+      true
+    );
+    expect(
+      factReactionMatches(route, {
+        type: "focus_session.slot_answered.completed",
+      })
+    ).toBe(true);
+    expect(
+      factReactionMatches(route, { type: "focus_session.slot_asked.completed" })
+    ).toBe(false);
   });
 
   it("recurring items: a thing's own close from an open category makes its next one, nothing else does", () => {
@@ -168,9 +247,19 @@ describe("the built-in rules", () => {
   });
 
   it("the built-ins listen to proposals, runs, slots, sessions and things only", () => {
-    expect(
-      [...new Set(BUILT_IN_REACTIONS.map((r) => r.when.subjectType))].sort()
-    ).toEqual(["entity", "focus_session", "playbook_run", "proposal", "slot"]);
+    // A fact rule (R4) has no subjectType: a built-in that became one shows
+    // here as `fact:<types>`, never silently drops out of the list.
+    const heard = BUILT_IN_REACTIONS.map((r) =>
+      isFactWhen(r.when) ? `fact:${r.when.type.join(",")}` : r.when.subjectType
+    );
+    expect([...new Set(heard)].sort()).toEqual([
+      "entity",
+      "fact:focus_session.slot_answered.completed",
+      "focus_session",
+      "playbook_run",
+      "proposal",
+      "slot",
+    ]);
   });
 });
 
@@ -251,10 +340,13 @@ describe("the one list", () => {
       "declared:b",
       OUTCOME_MET_REACTION_ID,
       "builtin:stopped-run-needs-you",
+      BLOCKED_RUN_ASK_REACTION_ID,
       "builtin:approved-output-reaches-status",
       STAGE_MET_REACTION_ID,
       CRITERIA_UNMET_REACTION_ID,
       REPEAT_NEXT_REACTION_ID,
+      LANE_ROLLUP_REACTION_ID,
+      ANSWER_ROUTER_REACTION_ID,
     ]);
     expect(all.find((r) => r.id === OUTCOME_MET_REACTION_ID)!.enabled).toBe(
       false
@@ -263,6 +355,31 @@ describe("the one list", () => {
     expect(await isReactionEnabled("builtin:stopped-run-needs-you")).toBe(true);
     expect(await isReactionEnabled("nope")).toBe(false);
     expect(declaredSubjectTypes().has("entity")).toBe(true);
+  });
+
+  it("the rules that carry core plumbing are always on, whatever their row says", async () => {
+    // Paused rows (from before they were marked, or written past the pause
+    // door's refusal) change nothing: an answer must always reach its kind.
+    registerReactionStateSource(
+      async () =>
+        new Map([
+          [ANSWER_ROUTER_REACTION_ID, false],
+          [BLOCKED_RUN_ASK_REACTION_ID, false],
+          ["builtin:stopped-run-needs-you", false],
+        ])
+    );
+    expect(await isReactionEnabled(ANSWER_ROUTER_REACTION_ID)).toBe(true);
+    expect(await isReactionEnabled(BLOCKED_RUN_ASK_REACTION_ID)).toBe(true);
+    // Any other rule keeps its owner's pause.
+    expect(await isReactionEnabled("builtin:stopped-run-needs-you")).toBe(
+      false
+    );
+    // Exactly those two, each with the reason a pause is refused.
+    expect(
+      BUILT_IN_REACTIONS.filter((r) => r.alwaysOn).map((r) => r.id)
+    ).toEqual([BLOCKED_RUN_ASK_REACTION_ID, ANSWER_ROUTER_REACTION_ID]);
+    expect(reactionAlwaysOnWhy(ANSWER_ROUTER_REACTION_ID)).toMatch(/answers/);
+    expect(reactionAlwaysOnWhy("builtin:stopped-run-needs-you")).toBeNull();
   });
 });
 
@@ -493,6 +610,46 @@ describe("the guards", () => {
       code: "chain_depth",
       cause: { depth: MAX_REACTION_DEPTH + 1, chainId: "c" },
     });
+  });
+
+  it("a lane whose close sits at the cap still rolls up: the roll-up is not under the chain guard", () => {
+    // As #2004's stage-child settle: the system finishing a structure the
+    // playbook declared, not a rule reacting. Any other rule there stops.
+    const rollUp = BUILT_IN_REACTIONS.find(
+      (r) => r.id === LANE_ROLLUP_REACTION_ID
+    )!;
+    expect(rollUp.underChainGuard).toBe(false);
+    expect(
+      BUILT_IN_REACTIONS.filter((r) => r.underChainGuard === false).map(
+        (r) => r.id
+      )
+    ).toEqual([LANE_ROLLUP_REACTION_ID]);
+    const other = rule("other", { chains: true });
+    const atCap = decideReactionWrites({
+      source: {
+        transitionId: "t-lane-closed",
+        cause: {
+          reactionId: STAGE_MET_REACTION_ID,
+          transitionId: "t-0",
+          chainId: "c",
+          depth: MAX_REACTION_DEPTH,
+        },
+      },
+      planned: [
+        { reaction: rollUp, writes: [write("parent-slot", "done", "done")] },
+        { reaction: other, writes: [write("e2", "x")] },
+      ],
+      causedBy: BUILT_IN_REACTIONS.find((r) => r.id === STAGE_MET_REACTION_ID)!,
+    });
+    expect(atCap.decided.map((d) => d.reaction.id)).toEqual([
+      LANE_ROLLUP_REACTION_ID,
+    ]);
+    expect(atCap.skipped).toEqual([
+      expect.objectContaining({
+        reaction: expect.objectContaining({ id: "other" }),
+        code: "chain_depth",
+      }),
+    ]);
   });
 
   it("two rules writing one target with different values: a logged conflict, nothing applied there", () => {
@@ -795,5 +952,63 @@ describe("THE dispatcher, shared with the automation matcher (R2)", () => {
     });
     expect(out.reactions.decided).toHaveLength(1);
     expect(out.runs).toHaveLength(1);
+  });
+});
+
+describe("R4: a durable fact as a trigger", () => {
+  const onFact = rule("on-closed", {
+    when: { on: "fact", type: ["focus_session.closed.completed"] },
+    via: { link: "subject" },
+    do: { effect: "notify", notification: "n.x" },
+  });
+
+  it("only a catalogued fact that reaches the fan-out may be listened to", () => {
+    expect(isReactableFactType("focus_session.closed.completed")).toBe(true);
+    expect(isReactableFactType("entity.create.completed")).toBe(true);
+    // Logged only: no reactor ever receives it.
+    expect(isReactableFactType("focus_session.update.completed")).toBe(false);
+    // A projection signal is a refresh hint, never a trigger.
+    expect(isReactableFactType("connection_sync.progress.completed")).toBe(
+      false
+    );
+    // Not in the catalog at all.
+    expect(isReactableFactType("made.up.completed")).toBe(false);
+  });
+
+  it("a fact rule matches its types only, and never a move", () => {
+    expect(
+      factReactionMatches(onFact, { type: "focus_session.closed.completed" })
+    ).toBe(true);
+    expect(
+      factReactionMatches(onFact, { type: "proposal.created.completed" })
+    ).toBe(false);
+    expect(
+      reactionMatches(onFact, {
+        subjectType: "focus_session",
+        to: "closed",
+        category: "done",
+      })
+    ).toBe(false);
+    // A move rule never matches a fact.
+    expect(
+      factReactionMatches(BUILT_IN_REACTIONS[0]!, {
+        type: "proposal.created.completed",
+      })
+    ).toBe(false);
+  });
+
+  it("the reactor listens to the fact types its sources declare", () => {
+    expect(listenedFactTypes().has("focus_session.closed.completed")).toBe(
+      false
+    );
+    registerReactionSource({
+      id: "facts",
+      subjectTypes: [],
+      factTypes: ["focus_session.closed.completed"],
+      list: async () => [onFact],
+    });
+    expect(listenedFactTypes().has("focus_session.closed.completed")).toBe(
+      true
+    );
   });
 });

@@ -30,6 +30,11 @@ import {
 } from "../trpc.js";
 import { TRPCError } from "@trpc/server";
 import {
+  assertHandRole,
+  ROLE_WITHOUT_HAND_SENTENCE,
+  type HandedRole,
+} from "../services/focus-sessions/hand-role.js";
+import {
   compactPlaybookMatches,
   MATCH_PLAYBOOKS_MAX_LIMIT,
 } from "./mcp/handlers/match-playbooks-compact.js";
@@ -3435,6 +3440,14 @@ export const playbooksRouter = router({
          */
         handToAgentId: z.string().uuid().optional(),
         /**
+         * With `handToAgentId`: the ROLE the agent wears for this run (a
+         * personality slug the person can wear, `hand-role.ts`), stored on
+         * the run's session with the hand (`handedRole`). Refused
+         * (`UNKNOWN_ROLE`) before anything is proposed or run when nobody can
+         * wear it, and when the run is handed to no agent.
+         */
+        role: z.string().trim().min(1).max(200).optional(),
+        /**
          * RUN CHOICE for this run: `"synap_ai"` = Synap AI runs it, whatever
          * the person remembered (`RunPlaybookInput.runOn`). Never with
          * `handToAgentId`.
@@ -3562,6 +3575,18 @@ export const playbooksRouter = router({
           input.agentType = mapped.agentType;
         }
         input.runner = undefined;
+      }
+      // THE ROLE the run's agent wears (`hand-role.ts`): only with a hand,
+      // checked against what the person can wear, before anything is filed.
+      let handRole: HandedRole | null = null;
+      if (input.role !== undefined) {
+        if (!input.handToAgentId) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: ROLE_WITHOUT_HAND_SENTENCE,
+          });
+        }
+        handRole = await assertHandRole(ctx.userId, input.role);
       }
 
       const database = await getDb();
@@ -3883,6 +3908,9 @@ export const playbooksRouter = router({
           ...(input.handToAgentId
             ? { handToAgentId: input.handToAgentId }
             : {}),
+          // ...in the role it was asked to wear (`handedRole`; the approval
+          // drops one archived since and says so: `roleAtApproval`).
+          ...(input.handToAgentId && handRole ? { handedRole: handRole } : {}),
           ...(input.runOn ? { runOn: input.runOn } : {}),
           ...(input.stageRunners ? { stageRunners: input.stageRunners } : {}),
           // A gated trial stays a trial once approved.
@@ -3949,6 +3977,7 @@ export const playbooksRouter = router({
           : {}),
         ...(input.agentType ? { agentType: input.agentType } : {}),
         ...(input.handToAgentId ? { handToAgentId: input.handToAgentId } : {}),
+        ...(input.handToAgentId && handRole ? { handRole: handRole.slug } : {}),
         ...(input.runOn ? { runOn: input.runOn } : {}),
         ...(input.stageRunners ? { stageRunners: input.stageRunners } : {}),
         ...(input.trial ? { trial: input.trial } : {}),

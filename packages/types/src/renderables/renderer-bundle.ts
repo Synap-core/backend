@@ -272,8 +272,10 @@ export interface RendererBundleCell {
   inputs?: CellFrameInput[];
   /**
    * How a host presents it (`cell-bridge/cell-presentation.ts`): `content`
-   * (the default, the host's card chrome) or `control` (placed by the host,
-   * no layout UI of its own). A pod that does not know it draws `content`.
+   * (the default, the host's card chrome), `control` (placed by the host,
+   * no layout UI of its own) or `page` (the cell IS the object's page: the
+   * host draws no object page around it, only its window controls). A pod
+   * that does not know it draws `content`.
    */
   presentation?: CellPresentation;
 }

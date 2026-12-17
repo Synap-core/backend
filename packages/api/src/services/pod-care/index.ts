@@ -11,7 +11,8 @@
  *     and, for a failure the pod cannot fix itself (a backup, a TimescaleDB
  *     job, the TimescaleDB extension: `notices.ts`), ONE notice card that
  *     says what failed and the steps that fix it, retired when it clears;
- *   the owner's answer (`slot_answered`)
+ *   the owner's answer (`slot_answered`, routed by the answer router,
+ *   {@link podCareQuestion})
  *     → `applyPodCareAnswer`: re-reads the stored answer, runs NOTHING unless
  *       the pod owner tapped it themselves, then asks the host for the
  *       remedy's first action (`requestHostAction`, one request at a time).
@@ -26,7 +27,7 @@
  * never both start a step. The card itself is a slot written through
  * `updateExpectedOutputsLocked` (keys, transitions).
  *
- * Nothing here throws to the tick or the reactor bus.
+ * Nothing here throws to the tick or the answer router.
  */
 
 import { createLogger } from "@synap-core/core";
@@ -39,7 +40,6 @@ import {
   inArray,
 } from "@synap/database";
 import { users } from "@synap/database/schema";
-import { registerReactor, type Reactor } from "@synap/events";
 import type { ExpectedOutput, SlotAnswer } from "@synap/playbooks";
 import { OPEN_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import { isUuid } from "@synap-core/types/property-render";
@@ -65,6 +65,7 @@ import {
   type StorageUsage,
 } from "../pod-health/storage-usage.js";
 import { podCareText, type PodCareCopyKey } from "./copy.js";
+import type { QuestionKind } from "../reactions/answer-router.js";
 import {
   cardSignature,
   diskAsk,
@@ -89,7 +90,7 @@ import {
 
 const logger = createLogger({ module: "pod-care" });
 
-/** The card's kind: the answer reactor matches on it. */
+/** The card's kind: the answer router recognizes its question by it. */
 export const POD_CARE_SLOT_KIND = "pod_care_choice";
 /**
  * A notice card's kind (an `act` ask: steps for the person). The answer
@@ -1053,38 +1054,25 @@ export async function applyPodCareAnswer(
   return res.outcome;
 }
 
-export const podCareAnswerReactor: Reactor = {
-  id: "pod-care-answer",
-  match: (payload) =>
-    payload.subjectType === "focus_session" &&
-    payload.action === "slot_answered" &&
-    payload.data?.kind === POD_CARE_SLOT_KIND,
-  async handler(payload) {
-    const label = payload.data?.expectedLabel;
-    if (typeof label !== "string" || !payload.subjectId) return;
-    try {
-      const outcome = await applyPodCareAnswer({
-        sessionId: payload.subjectId,
-        expectedLabel: label,
-      });
-      logger.info(
-        { sessionId: payload.subjectId, ...outcome },
-        "Pod care answer"
-      );
-    } catch (err) {
-      logger.error(
-        { err, sessionId: payload.subjectId },
-        "Applying the pod care answer FAILED — nothing ran; the answer is recorded"
-      );
-    }
+/**
+ * The question kind of the pod-care card (R5c, the answer router's
+ * registry, `reactions/answer-router.ts`): its card's own slot kind. The
+ * stored answer decides what runs ({@link applyPodCareAnswer}), never the
+ * routed one.
+ */
+export const podCareQuestion: QuestionKind = {
+  key: POD_CARE_SLOT_KIND,
+  recognizes: (answered) =>
+    answered.kind === POD_CARE_SLOT_KIND && !!answered.expectedLabel,
+  async answer(answered) {
+    const outcome = await applyPodCareAnswer({
+      sessionId: answered.sessionId,
+      expectedLabel: answered.expectedLabel,
+    });
+    logger.info(
+      { sessionId: answered.sessionId, ...outcome },
+      "Pod care answer"
+    );
+    return outcome.ran;
   },
 };
-
-let registered = false;
-
-/** Register the answer reactor. Called once at API boot. */
-export function registerPodCareAnswerReactor(): void {
-  if (registered) return;
-  registered = true;
-  registerReactor(podCareAnswerReactor);
-}

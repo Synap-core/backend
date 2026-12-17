@@ -10,6 +10,7 @@
 
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import type { ImportHomesSummary } from "../services/import/structuring.js";
+import { importBodyHash } from "./import-stable-identity.js";
 
 export type QualitySeverity = "info" | "warn" | "blocker";
 
@@ -48,6 +49,20 @@ export type ImportQualityReport = {
     withContent: number;
     /** Non-container entities that carry at least one property. */
     withProperties: number;
+    /**
+     * What the run would lose or blur, counted so a high score cannot hide
+     * it (audit 9b1fb0bb: 95/100 while 5 files lost their body). Present
+     * when the caller measured it (`measureImportIntegrity`).
+     */
+    lostBodies?: number;
+    foldedFiles?: number;
+    pathTwins?: number;
+    /** Records drawn out of notes (not a file's own note). */
+    extracted?: number;
+    /** Of those: no body and no description. */
+    extractedWithoutBody?: number;
+    /** Of those: nothing of their own (no body, description or field). */
+    extractedEmpty?: number;
   };
   hierarchy: {
     containerCount: number;
@@ -88,7 +103,128 @@ export type QualityReportInput = {
    * D4) makes one note per file by design: one kind is no finding then.
    */
   aiStructured?: boolean;
+  /** What the run loses or blurs (`measureImportIntegrity`). */
+  integrity?: ImportIntegrity | null;
+  /**
+   * The op refs of the files' own notes (one per file): every other created
+   * record was drawn out of a note, and is measured as such.
+   */
+  fileRefs?: ReadonlySet<string>;
 };
+
+/** What a run would lose or blur, by name (lists capped, counts complete). */
+export type ImportIntegrity = {
+  /** Files whose text would not land: folded into another row, or linked by name. */
+  lostBodies: string[];
+  /** Files folded into another row of the run. */
+  foldedFiles: string[];
+  /** Paths written in two Unicode forms (NFC / NFD) for one file name. */
+  pathTwins: string[];
+};
+
+/**
+ * Whether the pod record a file's row was linked to by NAME already holds the
+ * file's text (finding 2a73c037: a moved or re-copied vault was refused for
+ * "lost bodies" whose pod copy had the same path and the same hash).
+ *  - The record carries the hash an import stored (`contentHash`, the file's
+ *    whole text): `same` when it equals the file's, else `different`.
+ *  - It carries none (made before stable keys, or by hand): its body decides,
+ *    compared as the pod stores a body (`importBodyHash`). `unknown` until the
+ *    caller has read that body (`pod.body` undefined); a record with no body
+ *    at all does not hold the text.
+ * Pure.
+ */
+export function podHoldsFileText(
+  file: { contentHash?: string; body: string; title: string },
+  pod: {
+    title: string | null;
+    properties: Record<string, unknown>;
+    /** Its body document's text; null when it has none; undefined: not read. */
+    body?: string | null;
+  }
+): "same" | "different" | "unknown" {
+  const stored = pod.properties.contentHash;
+  if (typeof stored === "string" && stored.length > 0) {
+    return file.contentHash !== undefined && stored === file.contentHash
+      ? "same"
+      : "different";
+  }
+  if (pod.body === undefined) return "unknown";
+  const inline = pod.properties.content;
+  const podBody =
+    pod.body ?? (typeof inline === "string" ? inline : null) ?? "";
+  if (!podBody.trim()) return "different";
+  return importBodyHash(podBody, pod.title) ===
+    importBodyHash(file.body, file.title)
+    ? "same"
+    : "different";
+}
+
+/**
+ * Measure what a run loses or blurs. `refOfItem(i)` is item i's own row; a
+ * row folded into another (`foldedInto`) or linked by name to an older pod
+ * record (`linkedByName`) does not write that file's text, unless that record
+ * already holds it (`linkedSameText`, `podHoldsFileText`): nothing is lost
+ * then. `knownPaths` are the paths the source root stored before (as stored).
+ * Pure.
+ */
+export function measureImportIntegrity(args: {
+  items: ReadonlyArray<{ body?: string; sourceFile?: string; title: string }>;
+  refOfItem: (i: number) => string | undefined;
+  foldedInto?: ReadonlyMap<string, string>;
+  linkedByName?: ReadonlySet<string>;
+  /** Rows linked by name to a pod record that holds the same text. */
+  linkedSameText?: ReadonlySet<string>;
+  /** The run's paths as the caller sent them (before NFC). */
+  rawPaths: ReadonlyArray<string>;
+  knownPaths?: Iterable<string>;
+}): ImportIntegrity {
+  const foldedFiles: string[] = [];
+  const lostBodies: string[] = [];
+  args.items.forEach((item, i) => {
+    if (!item.sourceFile || !item.body?.trim()) return;
+    const ref = args.refOfItem(i);
+    if (!ref) return;
+    const folded = args.foldedInto?.has(ref) ?? false;
+    if (folded) foldedFiles.push(item.sourceFile);
+    const linkedAway =
+      (args.linkedByName?.has(ref) ?? false) &&
+      !(args.linkedSameText?.has(ref) ?? false);
+    if (folded || linkedAway) lostBodies.push(item.sourceFile);
+  });
+  // Two spellings of one path inside the run (two files would be one), or
+  // among the root's stored keys (an earlier run made the same file twice).
+  // A run in one form against keys stored in the other is matched: no twin.
+  const twinsOf = (paths: Iterable<string>): string[] => {
+    const spellings = new Map<string, Set<string>>();
+    for (const p of paths) {
+      const key = p.normalize("NFC");
+      const set = spellings.get(key) ?? new Set<string>();
+      set.add(p);
+      spellings.set(key, set);
+    }
+    return [...spellings].filter(([, set]) => set.size > 1).map(([k]) => k);
+  };
+  const pathTwins = [
+    ...new Set([...twinsOf(args.rawPaths), ...twinsOf(args.knownPaths ?? [])]),
+  ].sort();
+  return { lostBodies, foldedFiles, pathTwins };
+}
+
+/** Bookkeeping fields: a record holding only these has nothing of its own. */
+const isBookkeepingKey = (k: string): boolean =>
+  [
+    "title",
+    "provenance",
+    "tags",
+    "folder",
+    "source",
+    "status",
+    "importSourceDocumentId",
+    "importSource",
+  ].includes(k) ||
+  /status$/i.test(k) ||
+  /confidence$/i.test(k);
 
 function isCreate(
   op: CompositeProposalOperation
@@ -116,8 +252,38 @@ export function buildImportQualityReport(
   let withContent = 0;
   let withProperties = 0;
 
+  let extracted = 0;
+  let extractedWithoutBody = 0;
+  let extractedEmpty = 0;
   for (const op of creates) {
     byProfile[op.profileSlug] = (byProfile[op.profileSlug] ?? 0) + 1;
+    if (input.fileRefs && op.ref && !op.existingEntityId) {
+      const isFileNote =
+        input.fileRefs.has(op.ref) ||
+        op.properties?.isContainer === true ||
+        typeof op.properties?.corpusIntent === "string";
+      if (!isFileNote) {
+        extracted++;
+        const body =
+          (typeof op.content === "string" && op.content.trim()) ||
+          (typeof op.properties?.content === "string" &&
+            op.properties.content.trim());
+        const description =
+          typeof op.description === "string" && op.description.trim();
+        if (!body && !description) {
+          extractedWithoutBody++;
+          const fields = Object.entries(op.properties ?? {}).some(
+            ([k, v]) =>
+              !isBookkeepingKey(k) &&
+              v !== null &&
+              v !== undefined &&
+              v !== "" &&
+              !(Array.isArray(v) && v.length === 0)
+          );
+          if (!fields) extractedEmpty++;
+        }
+      }
+    }
     const isCont =
       op.properties?.isContainer === true ||
       typeof op.properties?.corpusIntent === "string";
@@ -298,6 +464,43 @@ export function buildImportQualityReport(
     );
   }
 
+  const integrity = input.integrity ?? null;
+  const listed = (names: string[]) =>
+    `${names.slice(0, 20).join(", ")}${names.length > 20 ? ` and ${names.length - 20} more` : ""}`;
+  if (integrity && integrity.lostBodies.length > 0) {
+    findings.push({
+      id: "lost-bodies",
+      severity: "blocker",
+      message: `${integrity.lostBodies.length} file(s) would not keep their text (folded into another record, or linked by name to an older one): ${listed(integrity.lostBodies)}.`,
+      metric: integrity.lostBodies.length,
+    });
+  }
+  if (integrity && integrity.foldedFiles.length > 0) {
+    findings.push({
+      id: "folded-files",
+      severity: "warn",
+      message: `${integrity.foldedFiles.length} file(s) folded into another record of this import: ${listed(integrity.foldedFiles)}.`,
+      metric: integrity.foldedFiles.length,
+    });
+  }
+  if (integrity && integrity.pathTwins.length > 0) {
+    findings.push({
+      id: "path-twins",
+      severity: "warn",
+      message: `${integrity.pathTwins.length} path(s) written in two Unicode forms (matched as one file): ${listed(integrity.pathTwins)}.`,
+      metric: integrity.pathTwins.length,
+    });
+  }
+  const emptyShare = extracted > 0 ? extractedEmpty / extracted : 0;
+  if (extractedEmpty > 0) {
+    findings.push({
+      id: "empty-extracted",
+      severity: emptyShare > 0.2 ? "warn" : "info",
+      message: `${extractedEmpty} of ${extracted} record(s) drawn out of notes have nothing of their own (no body, description or field); ${extractedWithoutBody} have no body or description.`,
+      metric: extractedEmpty,
+    });
+  }
+
   if (linkedExisting > 0) {
     findings.push({
       id: "linked-existing",
@@ -319,6 +522,13 @@ export function buildImportQualityReport(
   if (filesFailed && filesFailed > 0) score -= Math.min(20, filesFailed * 2);
   if (notStructured && notStructured.length > 0)
     score -= Math.min(10, notStructured.length);
+  // What the run loses or blurs weighs on the score, so 95 cannot hide it.
+  if (integrity) {
+    score -= Math.min(40, integrity.lostBodies.length * 8);
+    score -= Math.min(15, integrity.foldedFiles.length * 3);
+    score -= Math.min(10, integrity.pathTwins.length * 2);
+  }
+  if (extracted > 0) score -= Math.round(Math.min(20, emptyShare * 40));
   if (creates.length === 0) score = Math.min(score, 15);
   score = Math.max(0, Math.min(100, score));
 
@@ -364,6 +574,16 @@ export function buildImportQualityReport(
       ...(degradedToNote !== undefined ? { degradedToNote } : {}),
       withContent,
       withProperties,
+      ...(integrity
+        ? {
+            lostBodies: integrity.lostBodies.length,
+            foldedFiles: integrity.foldedFiles.length,
+            pathTwins: integrity.pathTwins.length,
+          }
+        : {}),
+      ...(input.fileRefs
+        ? { extracted, extractedWithoutBody, extractedEmpty }
+        : {}),
     },
     hierarchy: {
       containerCount: containers,

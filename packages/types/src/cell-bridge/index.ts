@@ -441,11 +441,18 @@ export {
   cellBridgeAnswer,
   cellBridgeContextAnswer,
   cellBridgeErrorText,
+  cellBridgeFailure,
   createCellBridgeHost,
   type CellBridgeEventLike,
   type CellBridgeHostOptions,
   type CellBridgeTarget,
 } from "./host.js";
+export {
+  CELL_BRIDGE_ERROR_CODES,
+  cellBridgeErrorCode,
+  isCellBridgeErrorCode,
+  type CellBridgeErrorCode,
+} from "./error-codes.js";
 export {
   CELL_BRIDGE_DEFAULT_READ_BUDGET,
   FRAME_READ_LOAD_ID_MAX_CHARS,
@@ -519,6 +526,16 @@ export {
   parseCellPresentation,
   type CellPresentation,
 } from "./cell-presentation.js";
+export {
+  CELL_FRAME_HOST_INSET_MAX_PX,
+  CELL_FRAME_PAGE_INIT_FIELDS,
+  CELL_FRAME_PLACEMENTS,
+  pageCellInitFields,
+  parseCellFrameHostInset,
+  parseCellFramePlacement,
+  type CellFrameHostInset,
+  type CellFramePlacement,
+} from "./page-cell.js";
 export {
   CELL_FRAME_INPUTS,
   CELL_FRAME_INPUTS_CONFIG_KEY,
@@ -660,3 +677,29 @@ export {
   type FrameTurnHostMessage,
   type FrameTurnParse,
 } from "./chat-turn.js";
+export {
+  CHAT_MENTIONABLES_DEFAULT_LIMIT,
+  CHAT_MENTIONABLES_MAX_LIMIT,
+  CHAT_MENTIONABLES_MAX_QUERY_CHARS,
+  CHAT_MENTIONABLE_KINDS,
+  CHAT_MENTION_KINDS,
+  CHAT_REFERENCE_KINDS,
+  CHAT_SEARCH_FRAME_MAX_LIMIT,
+  FRAME_CHAT_MARK_READ_OP,
+  FRAME_CHAT_MESSAGE_TYPES,
+  FRAME_CHAT_PROTOCOL_VERSION,
+  FRAME_CHAT_READ_DONE_TYPE,
+  FRAME_CHAT_READ_TYPE,
+  cellMayMarkRead,
+  declaresChatMarkRead,
+  parseFrameChatMessage,
+  parseHostChatMessage,
+  type ChatChannelPlace,
+  type ChatChannelPlacePart,
+  type ChatMentionable,
+  type ChatMentionableKind,
+  type ChatMentionablesAnswer,
+  type FrameChatFrameMessage,
+  type FrameChatHostMessage,
+  type FrameChatParse,
+} from "./chat-room.js";

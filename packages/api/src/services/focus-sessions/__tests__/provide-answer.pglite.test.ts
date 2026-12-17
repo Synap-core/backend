@@ -83,7 +83,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db: h.db,
     eventRepository: { append: async () => undefined },
-    emitMessageEvent: async () => undefined,
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
     encryptServerSide: () => ({ encryptedData: "x", iv: "x", authTag: "x" }),
   };
 });

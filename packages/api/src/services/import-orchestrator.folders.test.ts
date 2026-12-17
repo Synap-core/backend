@@ -23,6 +23,24 @@ const h = vi.hoisted(() => ({
   deep: vi.fn(),
   resolveIS: vi.fn(),
   identityCandidates: vi.fn(),
+  readChanged: vi.fn(),
+}));
+
+// The bodies of pod records linked by name (read only for a record with no
+// stored hash): none unless a test says so.
+vi.mock("./import/import-source-links.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  readChangedEntities: h.readChanged,
+}));
+
+// The vault import's pod reads (projects, held view keys): none here.
+vi.mock("./import/vault-structure-context.js", () => ({
+  readProjectsForModel: async () => [],
+  readVaultStructureContext: async () => ({
+    existingProjects: [],
+    heldViewKeys: new Set<string>(),
+    withheld: { projects: null, views: null },
+  }),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => ({
@@ -58,6 +76,7 @@ vi.mock("../utils/intelligence-routing.js", () => ({
 
 import { ImportOrchestrator } from "./import-orchestrator.js";
 import { normalizeLinkTargetName } from "../import/import-items.js";
+import { importContentHash } from "../import/import-stable-identity.js";
 
 const WS = "11111111-1111-4111-8111-111111111111";
 const orchestrator = () =>
@@ -151,6 +170,7 @@ beforeEach(() => {
     podCandidates: new Map(),
     signalHits: new Map(),
   });
+  h.readChanged.mockReset().mockResolvedValue(new Map());
   h.resolveIS.mockReset().mockResolvedValue({ client: {} });
   h.deep
     .mockReset()
@@ -175,6 +195,9 @@ beforeEach(() => {
           documentCount: 0,
           degradedToNote: 0,
           degradedByProfile: {},
+          extractedDropped: { "section-copy": 0, "no-own-content": 0 },
+          sectionCopiesRemoved: 0,
+          kindCorrected: {},
           sourceDocCount: items.length,
           itemsProcessed: items.length,
           itemsFailed: 0,
@@ -186,6 +209,7 @@ beforeEach(() => {
           homesByWorkspace: {},
         },
         structureMeta: null,
+        recordSourceFileByRef: new Map(),
       })
     );
 });
@@ -227,10 +251,11 @@ describe("a folder is path data, a folder note is the parent", () => {
     expectFolderGraph(out.operations, corpusMapOf(out.stats));
   });
 
-  it("default path: a folder note linked by NAME to an older pod note parents nothing", async () => {
-    // An older import's "WineSafe" note: the identity step links this vault's
-    // WineSafe.md to it on the name alone. Parenting the folder from it would
-    // hang this folder's notes under an unrelated entity.
+  it("a folder note named like its folder, linked by NAME to the pod's record of that name, stays the folder's note", async () => {
+    // Finding 8f4a7a2c (real vault, proposal de0ca41c): Hashguard/Hashguard.md
+    // and Smart live revolution/Smart live revolution.md matched records the
+    // pod already held by name; refused as folder notes, their folders lost
+    // their confirmation (one was not proposed, one folded into its parent).
     const older = {
       id: "22222222-2222-4222-8222-222222222222",
       type: "note",
@@ -243,19 +268,192 @@ describe("a folder is path data, a folder note is the parent", () => {
       ]),
       signalHits: new Map(),
     });
+    for (const out of [
+      await orchestrator().analyze({
+        source: "obsidian",
+        items: vault,
+        previewOnly: true,
+      }),
+      await orchestrator().analyzeLarge(
+        {
+          source: "obsidian",
+          items: vault,
+          aiStructure: true,
+          previewOnly: true,
+        },
+        { analyzeChunkSize: 2 }
+      ),
+    ]) {
+      const hub = creates(out.operations).find((o) => o.title === "WineSafe");
+      expect(hub?.existingEntityId).toBe(older.id);
+      expect(
+        parentOf(out.operations)
+          .map((r) => [r.sourceRef, r.targetRef])
+          .sort()
+      ).toEqual(
+        [
+          [hub!.ref, refOf(out.operations, "notes")],
+          [hub!.ref, refOf(out.operations, "todo")],
+        ].sort()
+      );
+      expect(
+        corpusMapOf(out.stats).folderHandling.find(
+          (f) => f.path === "Projects/WineSafe"
+        )
+      ).toEqual({
+        path: "Projects/WineSafe",
+        items: 3,
+        handling: "folder-note",
+        folderNoteRef: hub!.ref,
+      });
+    }
+  });
+
+  const indexVault = [
+    { path: "Projects/WineSafe/index.md", content: "Hub body" },
+    { path: "Projects/WineSafe/notes.md", content: "Notes body" },
+    { path: "Projects/WineSafe/todo.md", content: "Todo body" },
+  ];
+  const olderIndex = (properties: Record<string, unknown>) => ({
+    id: "33333333-3333-4333-8333-333333333333",
+    type: "note",
+    title: "index",
+    properties,
+  });
+
+  it("an index note linked by NAME alone to an older pod note parents nothing", async () => {
+    // Another folder's "index" in the pod is unrelated: this folder's notes
+    // would hang under it. The folder stays `tag`.
+    h.identityCandidates.mockResolvedValue({
+      podCandidates: new Map([
+        [`note|${normalizeLinkTargetName("index")}`, [olderIndex({})]],
+      ]),
+      signalHits: new Map(),
+    });
     const out = await orchestrator().analyze({
       source: "obsidian",
-      items: vault,
+      items: indexVault,
       previewOnly: true,
     });
-    const hub = creates(out.operations).find((o) => o.title === "WineSafe");
-    expect(hub?.existingEntityId).toBe(older.id);
+    const hub = creates(out.operations).find((o) => o.title === "index");
+    expect(hub?.existingEntityId).toBe(olderIndex({}).id);
     expect(parentOf(out.operations)).toEqual([]);
-    expect(
-      corpusMapOf(out.stats).folderHandling.find(
-        (f) => f.path === "Projects/WineSafe"
-      )
-    ).toEqual({ path: "Projects/WineSafe", items: 3, handling: "tag" });
     expect(corpusMapOf(out.stats).folderNotes).toBe(0);
   });
+
+  it("an index note linked to the pod record of the SAME file stays the folder's note", async () => {
+    // A vault moved or copied elsewhere: the pod record was imported from
+    // this very file (its `sourcePath`).
+    h.identityCandidates.mockResolvedValue({
+      podCandidates: new Map([
+        [
+          `note|${normalizeLinkTargetName("index")}`,
+          [olderIndex({ sourcePath: "Projects/WineSafe/index.md" })],
+        ],
+      ]),
+      signalHits: new Map(),
+    });
+    const out = await orchestrator().analyze({
+      source: "obsidian",
+      items: indexVault,
+      previewOnly: true,
+    });
+    const hub = creates(out.operations).find((o) => o.title === "index");
+    expect(hub?.existingEntityId).toBe(olderIndex({}).id);
+    expect(parentOf(out.operations)).toHaveLength(2);
+    expect(corpusMapOf(out.stats).folderNotes).toBe(1);
+  });
+});
+
+describe("lost bodies: only a body the pod does not hold (finding 2a73c037)", () => {
+  type Integrity = { lostBodies: string[] };
+  const integrityOf = (stats: unknown): Integrity =>
+    (stats as { integrity: Integrity }).integrity;
+  const hub = vault[1]!;
+  const linkedTo = (properties: Record<string, unknown>) => {
+    const older = {
+      id: "44444444-4444-4444-8444-444444444444",
+      type: "note",
+      title: "WineSafe",
+      properties,
+    };
+    h.identityCandidates.mockResolvedValue({
+      podCandidates: new Map([
+        [`note|${normalizeLinkTargetName("WineSafe")}`, [older]],
+      ]),
+      signalHits: new Map(),
+    });
+    return older;
+  };
+  const run = async (large: boolean) =>
+    large
+      ? orchestrator().analyzeLarge(
+          {
+            source: "obsidian",
+            items: vault,
+            aiStructure: true,
+            previewOnly: true,
+          },
+          { analyzeChunkSize: 2 }
+        )
+      : orchestrator().analyze({
+          source: "obsidian",
+          items: vault,
+          previewOnly: true,
+        });
+
+  for (const large of [false, true]) {
+    const path = large ? "chunked AI path" : "default path";
+
+    it(`${path}: the pod copy of the same path and hash loses nothing`, async () => {
+      // A re-import of a moved folder (proposal 3e1c8eff): same sourcePath,
+      // same contentHash on the pod record.
+      linkedTo({
+        sourcePath: hub.path,
+        contentHash: importContentHash(hub.content),
+      });
+      const out = await run(large);
+      expect(integrityOf(out.stats).lostBodies).toEqual([]);
+      // No body read: the hash decides.
+      expect(h.readChanged).not.toHaveBeenCalled();
+    });
+
+    it(`${path}: a pod copy with another hash does lose the file's text`, async () => {
+      linkedTo({ contentHash: importContentHash("an older text") });
+      const out = await run(large);
+      expect(integrityOf(out.stats).lostBodies).toEqual([hub.path]);
+    });
+
+    it(`${path}: a pod copy with no hash is compared by its body`, async () => {
+      const older = linkedTo({});
+      h.readChanged.mockResolvedValue(
+        new Map([
+          [
+            older.id,
+            {
+              title: "WineSafe",
+              properties: {},
+              body: { documentId: "d1", revision: 1, content: "Hub body\n" },
+            },
+          ],
+        ])
+      );
+      expect(integrityOf((await run(large)).stats).lostBodies).toEqual([]);
+      h.readChanged.mockResolvedValue(
+        new Map([
+          [
+            older.id,
+            {
+              title: "WineSafe",
+              properties: {},
+              body: { documentId: "d1", revision: 1, content: "A summary" },
+            },
+          ],
+        ])
+      );
+      expect(integrityOf((await run(large)).stats).lostBodies).toEqual([
+        hub.path,
+      ]);
+    });
+  }
 });

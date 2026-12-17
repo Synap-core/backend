@@ -60,7 +60,7 @@ import {
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { withConnectionFacts } from "./sync-status-facts.js";
-import { emitSideEffects, getBoss } from "@synap/events";
+import { dispatchOwed, getBoss, oweEvent } from "@synap/events";
 import {
   humanizeToken,
   resolveObjectNounPlural,
@@ -360,24 +360,45 @@ async function reportSyncFailure(
   }
 }
 
+/**
+ * The progress SIGNAL (a projection signal, plan decision E2): owed through
+ * the event outbox, merged per connection and kind per minute (the minute's first
+ * inline, the rest folded into ONE trailing row with the latest counts), no
+ * `events` row. The signal is this transaction's only write. Never throws: a
+ * sync never fails for its progress hint.
+ */
 async function emitProgress(run: KindRun): Promise<void> {
-  await emitSideEffects({
-    subjectType: "connection_sync",
-    action: "progress",
-    subjectId: run.ctx.connectionId,
-    userId: run.ctx.owner,
-    workspaceId: run.ctx.workspaceId,
-    data: {
-      provider: run.ctx.provider,
-      kind: run.ctx.kind,
-      phase: run.phase,
-      counts: run.counts,
-      ...(run.proposalId ? { proposalId: run.proposalId } : {}),
-      ...(run.error ? { error: run.error } : {}),
-      ...(run.failure ? { failure: run.failure } : {}),
-    },
-    origin: "sync",
-  });
+  try {
+    const owed = await db.transaction((tx) =>
+      oweEvent(tx, {
+        subjectType: "connection_sync",
+        action: "progress",
+        subjectId: run.ctx.connectionId,
+        userId: run.ctx.owner,
+        workspaceId: run.ctx.workspaceId,
+        data: {
+          provider: run.ctx.provider,
+          kind: run.ctx.kind,
+          phase: run.phase,
+          counts: run.counts,
+          ...(run.proposalId ? { proposalId: run.proposalId } : {}),
+          ...(run.error ? { error: run.error } : {}),
+          ...(run.failure ? { failure: run.failure } : {}),
+        },
+        origin: "sync",
+        // One connection syncs several kinds: each kind's minute folds apart,
+        // so one kind's latest counts never overwrite another's.
+        signalPart: run.ctx.kind,
+        delivery: "signal",
+      })
+    );
+    await dispatchOwed(owed);
+  } catch (err) {
+    logger.warn(
+      { err, provider: run.ctx.provider, kind: run.ctx.kind },
+      "connection sync: progress signal not owed"
+    );
+  }
 }
 
 // ── Reading ──────────────────────────────────────────────────────────────────────
@@ -423,7 +444,7 @@ async function readAll(
     const items = page.items.slice(0, remaining);
     fetched += items.length;
     run.counts.fetched += items.length;
-    const mapped = run.handler.mapItems(items);
+    const mapped = run.handler.mapItems(items, run.ctx);
     run.counts.skipped += mapped.skipped;
     mergeSyncGraph(graph, mapped.graph);
     pageToken = page.nextPageToken;
@@ -845,7 +866,7 @@ async function runAuto(run: KindRun): Promise<void> {
     const items = page.items.slice(0, remaining);
     fetched += items.length;
     run.counts.fetched += items.length;
-    const mapped = run.handler.mapItems(items);
+    const mapped = run.handler.mapItems(items, run.ctx);
     run.counts.skipped += mapped.skipped;
     await run.advance("mapping");
     const landed = await upsertSyncGraph(

@@ -30,7 +30,10 @@ import {
   withEffectiveProperties,
   type AccessibleProfileLike,
 } from "../../routers/capture.js";
-import { completeKnowledgeProperties } from "@synap/database";
+import {
+  completeKnowledgeProperties,
+  PROJECT_PLACEMENT_EXPLICIT_ONLY,
+} from "@synap/database";
 import {
   parseCsvTable,
   type CsvTablePlan,
@@ -52,6 +55,8 @@ import { entityWriteVisibleWhere } from "../../routers/entities/helpers.js";
 import type { ImportAnalysisPlan } from "@synap/intelligence-client";
 import { buildImportTitle } from "../../import/import-title.js";
 import { reachableImportWorkspaces } from "./item-homes.js";
+import { relationTypesForStructurer } from "../../utils/relation-types.js";
+import type { StructureRelationType } from "../../import/import-deep.js";
 
 const logger = createLogger({ module: "import-orchestrator/structuring" });
 
@@ -204,12 +209,25 @@ export function buildImportGraphProposalData(input: {
    * backed by a different strong signal). See `applyProposalApproval`.
    */
   proposedIdentityResolutionByRef?: Record<string, { verb: "separate" }>;
+  /**
+   * A vault import's projects and views (`planVaultStructure`), for the
+   * review's Projects and Views steps.
+   */
+  vaultStructure?: unknown;
+  /**
+   * What is filed UNTICKED (`not_confirmed`): the review ticks it with
+   * `restoreItem`. Read by the approval like a reviewer's dispositions.
+   */
+  dispositions?: Record<string, unknown>;
 }): Record<string, unknown> {
   const idempotencyKey = importGraphIdempotencyKey(input);
   return {
     operations: input.operations,
     source: input.source,
     sourceId: input.sourceId,
+    // An import files into a project only when its caller named one
+    // (`projectId`), never into the project of the session that ran it.
+    ...PROJECT_PLACEMENT_EXPLICIT_ONLY,
     ...(idempotencyKey ? { idempotencyKey } : {}),
     ...(input.sourceDocumentIds?.length
       ? { sourceDocumentIds: input.sourceDocumentIds }
@@ -226,6 +244,10 @@ export function buildImportGraphProposalData(input: {
           proposedIdentityResolutionByRef:
             input.proposedIdentityResolutionByRef,
         }
+      : {}),
+    ...(input.vaultStructure ? { vaultStructure: input.vaultStructure } : {}),
+    ...(input.dispositions && Object.keys(input.dispositions).length > 0
+      ? { dispositions: input.dispositions }
       : {}),
   };
 }
@@ -339,6 +361,11 @@ export type ProfileHints = {
    * this is `getEffectiveProperties` through the same door the materializer uses.
    */
   validateEntity: EntitySchemaValidator;
+  /**
+   * The relation types offered to the structuring model
+   * (`relationTypesForStructurer`); absent when the read failed.
+   */
+  availableRelationTypes?: StructureRelationType[];
   /**
    * Every accessible profile with its kind/role nature, the kinds a role may
    * sit on, and its effective property slugs — what the deterministic CSV
@@ -544,11 +571,19 @@ export async function resolveProfileHints(
   // by an item's own `workspaceId`. Filtered by the calling key's grant, with
   // no cap: the old `limit(8)` dropped spaces silently and offered spaces
   // outside the grant, whose pick then refused the whole import.
-  const wsRows = await reachableImportWorkspaces(db2, userId);
+  // The relation types a write in this space accepts, offered to the model so
+  // a link names what it is (finding 122ebfc3 round: 87% of an import's links
+  // were the generic `references`; the import sent no relation types, so the
+  // model saw only the IS defaults). A failed read omits it (logged).
+  const [wsRows, availableRelationTypes] = await Promise.all([
+    reachableImportWorkspaces(db2, userId),
+    relationTypesForStructurer(db2, workspaceId ?? null, "import"),
+  ]);
   return {
     availableProfiles,
     validSlugs: new Set(availableProfiles.map((p) => p.slug)),
     availableWorkspaces: wsRows,
+    ...(availableRelationTypes ? { availableRelationTypes } : {}),
     validateEntity: makeEntitySchemaValidator(
       profileService,
       new PropertyValidationService(profileService),

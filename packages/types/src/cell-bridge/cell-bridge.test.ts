@@ -471,7 +471,7 @@ describe("the themed base: the host owns the frame, the author owns the content"
 });
 
 describe("the read allowlist", () => {
-  it("is the desktop's view-frame reads (with the lens page), documents.get, flow.of, the work reads, one question of a session, a view adapter's reads, what a space runs and what it connects to, what the pod forecasts, the pod's maps, what it holds by kind, the whole graph, the work graph, what a command bar reads, the links leaving some things, what happened and what is dated in a window, a channel's room, nothing more", () => {
+  it("is the desktop's view-frame reads (with the lens page), documents.get, flow.of, the work reads, one question of a session, one request, a view adapter's reads, what a space runs and what it connects to, what the pod forecasts, the pod's maps, what it holds by kind, the whole graph, the work graph, what a command bar reads, the links leaving some things, what happened and what is dated in a window, a channel's room, nothing more", () => {
     expect([...CELL_BRIDGE_READ_OP_NAMES].sort()).toEqual(
       [
         "entities.list",
@@ -491,6 +491,7 @@ describe("the read allowlist", () => {
         "flow.of",
         "sessions.get",
         "sessions.ask",
+        "proposals.get",
         "playbook.process",
         "playbook.scorecard",
         "project.pillars",
@@ -530,6 +531,8 @@ describe("the read allowlist", () => {
         "chat.channel",
         "chat.messages",
         "chat.members",
+        "chat.mentionables",
+        "chat.search",
       ].sort()
     );
   });

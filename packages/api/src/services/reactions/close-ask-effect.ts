@@ -21,6 +21,7 @@ import {
   targetedReactionEffect,
   type TargetedEffect,
 } from "@synap/jobs/utils/reaction-effects.js";
+import { isReactionFact } from "@synap/jobs/utils/reactions.js";
 import { isOwedByYouIn } from "@synap-core/types/units";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { closeAsk, questionWords } from "../focus-sessions/close-ask.js";
@@ -76,7 +77,8 @@ export const closeAskEffect: TargetedEffect<"close_ask"> = {
             ref: `${t.subjectType}:${t.subjectId}`,
             eventId: t.transitionId,
             at: t.occurredAt,
-            to: t.to,
+            // Where a move landed; a durable fact (R4) has no status.
+            ...(isReactionFact(t) ? {} : { to: t.to }),
           },
         },
         cause: ctx.cause,

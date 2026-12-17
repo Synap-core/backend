@@ -38,6 +38,8 @@ export interface ReactionRuleWire {
   chains: boolean;
   terminal: "propose" | "apply";
   terminalWhy: string | null;
+  /** Core plumbing: never paused; the reason. Absent from an older pod. */
+  alwaysOnWhy?: string | null;
   ruleId: string | null;
   owner: { userId: string; name: string | null } | null;
   recent: ReactionOutcomeWire[];
@@ -78,8 +80,14 @@ export function reactionRuleHealth(r: ReactionRuleWire): RuleHealth {
   };
 }
 
-/** Its one act: pause a rule that is on, turn on a paused one. */
-export function reactionRuleAction(r: ReactionRuleWire): "pause" | "turn_on" {
+/**
+ * Its one act: pause a rule that is on, turn on a paused one. None for a
+ * rule that is always on (the pod refuses its pause).
+ */
+export function reactionRuleAction(
+  r: ReactionRuleWire
+): "pause" | "turn_on" | null {
+  if (r.alwaysOnWhy) return null;
   return r.enabled ? "pause" : "turn_on";
 }
 
@@ -96,8 +104,9 @@ export function reactionActivityPhrase(r: ReactionRuleWire): string {
   return `${parts.join(" · ")} lately`;
 }
 
-/** Who declared it, in words. */
+/** Who declared it, in words; an always-on rule says so, and why. */
 export function reactionOriginLine(r: ReactionRuleWire): string {
+  if (r.alwaysOnWhy) return `Built into the pod, always on. ${r.alwaysOnWhy}`;
   if (!r.declaredOn) return "Built into the pod";
   const d = r.declaredOn;
   return `Declared on the link “${d.source.name} ${d.relationName.toLowerCase()} ${d.target.name}”`;

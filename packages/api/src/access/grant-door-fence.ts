@@ -1237,6 +1237,12 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // space holds, so it is a PERSON door: the app asks for `agent.read` and the
   // person ticks it. `agent` is the subject `agent_configs` reads under.
   [/^\/agent-users\/?$/, PERSON("agent")],
+  // The same roster with roles and the designated orchestrator (0534),
+  // lean by default (`rest/agents.ts`, `readAgentsForHandoff`): what an
+  // orchestrator (the intelligence service, an agent) reads to choose who
+  // takes work. The person's own roster, which no space holds: the same
+  // PERSON door on `agent`, as GET /agent-users and the run-choice read.
+  [/^\/agents\/roster\/?$/, PERSON("agent")],
   // The personalities Synap AI can wear on a chat turn (0471, design
   // 880e6ec7): the pod-wide ones and the person's own (registry rule on
   // `personalities`). The person's roster, which no space holds: a PERSON door
@@ -1343,6 +1349,10 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   [route("/runs/:id"), NARROWED("playbook", RUN_DETAIL_SUBJECTS)],
   // The row + its `session_evaluations` (subject `session`, grant-read.ts).
   [route("/focus-sessions/:id/evaluations"), READS("session")],
+  // The review bundle of one output (`readSessionReviewBundle`): a subset of
+  // the packet (outcomes and their records, the proposals that claim the
+  // output, the room, runners, PR and devbox facts), so the packet's floor.
+  [route("/focus-sessions/:id/review"), READS(...SESSION_PACKET_SUBJECTS)],
   // `listSessionAnswers`: the row (sessionReadableWhere) + the room's messages.
   [route("/focus-sessions/:id/answers"), READS("session", "channel")],
   // `waitForSessionAnswers` / `listSessionChanges`: answers + room messages +

@@ -20,7 +20,10 @@ import type {
   StatusOfReaction,
   StatusOfReactionOutcome,
 } from "@synap-core/types/units";
-import type { ReactionDeclaration } from "@synap/jobs/utils/reactions.js";
+import {
+  isFactWhen,
+  type ReactionDeclaration,
+} from "@synap/jobs/utils/reactions.js";
 import {
   listReactionRules,
   type ReactionRuleView,
@@ -72,6 +75,9 @@ const EFFECT_TARGET: Record<
   start_playbook: null,
   // Makes a new item; it moves no status.
   create_next_occurrence: null,
+  // R5c's acts: a question asked, an answer routed. Neither moves a status.
+  ask: null,
+  route_answer: null,
 };
 
 /** Does this rule fire when this subject moves? Pure. */
@@ -79,17 +85,25 @@ export function ruleFiresOn(
   r: ReactionDeclaration,
   s: ReactionSubject
 ): boolean {
-  if (r.when.subjectType !== SUBJECT_TYPE[s.type]) return false;
-  if (r.when.carries && !s.propertyKeys?.includes(r.when.carries)) {
+  // A durable fact (R4) fires on what its type is about
+  // (`<subjectType>.<action>.completed`).
+  if (isFactWhen(r.when)) {
+    return r.when.type.some((t) => t.split(".")[0] === SUBJECT_TYPE[s.type]);
+  }
+  const w = r.when;
+  if (w.subjectType !== SUBJECT_TYPE[s.type]) return false;
+  if (w.carries && !s.propertyKeys?.includes(w.carries)) {
     return false;
   }
-  const kinds = r.when.profileSlug;
+  const kinds = w.profileSlug;
   return !kinds?.length || (!!s.profileSlug && kinds.includes(s.profileSlug));
 }
 
 /** Does this rule move this subject (when what it is linked to moves)? Pure. */
 export function ruleMoves(r: ReactionDeclaration, s: ReactionSubject): boolean {
-  const moved = EFFECT_TARGET[r.do.effect];
+  // A lane's roll-up (R5b) meets its parent's outcome, a slot.
+  const moved =
+    r.via.link === "spawned_for" ? "slot" : EFFECT_TARGET[r.do.effect];
   if (!moved || moved !== SUBJECT_TYPE[s.type]) return false;
   // A rule on the thing itself fires on it; it is not listed twice.
   if (r.via.link === "subject") return false;
@@ -110,9 +124,12 @@ function sourceOf(r: ReactionDeclaration): StatusOfReaction["source"] {
 }
 
 function whenOf(r: ReactionDeclaration): StatusOfReaction["when"] {
+  // A fact names no status (its words say which fact).
+  if (isFactWhen(r.when)) return {};
+  const w = r.when;
   return {
-    ...(r.when.to?.[0] ? { to: r.when.to[0] } : {}),
-    ...(r.when.category?.[0] ? { category: r.when.category[0] } : {}),
+    ...(w.to?.[0] ? { to: w.to[0] } : {}),
+    ...(w.category?.[0] ? { category: w.category[0] } : {}),
   };
 }
 

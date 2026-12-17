@@ -440,28 +440,19 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // `focus_session.closed`, this reactor derives whether the last open
       // blocker just went away and files ONE `session.unblocked` notification.
       api.registerSessionUnblockReactor();
-      // Same close event: a child run working a step of another run (a stage
-      // that `uses` a playbook) hands its outputs to that step and moves the
-      // run on (`stage-child.ts`).
-      api.registerStageChildReactor();
-      // Same close event: a lane closed done hands its delivered outputs to
-      // its parent's slots of the same key, as refs; the parent never closes
-      // by it (`lane-rollup.ts`).
-      api.registerLaneRollupReactor();
+      // (A child run working a step of another run settles that step on its
+      // own Wait now, `settle_stage_child`, registered with the Waits'
+      // effects below: W5a.)
+      // (A lane closed done meets its parent's output on a built-in rule
+      // now, `builtin:lane-delivers-to-parent`, its effect registered with
+      // the reactions' effects below: R5b.)
       // Same seam, entity writes: a `proposed` decision opens ONE owed ask
       // slot for the person; a decision resolved elsewhere retires it.
       api.registerDecisionAskReactor();
-      // "Choose an agent" answered ⇒ the run that owed it is re-dispatched
-      // through the same executor path, idempotently.
-      api.registerAgentChoiceRedispatchReactor();
-      // A run nobody claimed was blocked by the run reaper ⇒ its person is
-      // asked; their answer starts it again, keeps waiting, or stops it.
-      api.registerRunBlockedReactors();
-      // The self-healing card's answer links each agent to its program (D10).
-      api.registerAgentTemplateAnswerReactor();
-      // The pod-care card's answer runs the fix the pod owner picked, one
-      // host action at a time (decision 9c39c3b4).
-      api.registerPodCareAnswerReactor();
+      // (A blocked run's question, and the answers to "Choose an agent",
+      // "Nobody started this run", the self-healing card and the pod-care
+      // card, go through the question kinds on built-in rules now, their
+      // effects registered with the reactions' effects below: R5c.)
       // Same two events (a run closed, a goal moved or its loop switched on):
       // the goal proposes its next run while a required criterion is unmet.
       api.registerGoalLoopReactor();
@@ -897,6 +888,13 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // settles it through the same door the hourly sweep uses (only the
         // person's default decides; anything else reminds).
         registerWaitEffect("settle_arms", api.decisionTimeoutWaitEffect);
+        // A child run that works a step of another run settles that step when
+        // it ends (W5a: its Wait, bound when it starts; it replaced the close
+        // reactor): outputs handed back, the run moved on, or `onFail` taken.
+        registerWaitEffect(
+          "settle_stage_child",
+          api.settleStageChildWaitEffect
+        );
         // A question's Wait (A7) closes it through THE slot door, in the
         // Wait's own transaction: its `resolvesWhen` happened (retired
         // `resolved`, never an answer written), or it lapsed back to the
@@ -939,6 +937,14 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // ONE next item (`builtin:closed-repeat-makes-next`, time plan slice
         // 11), through the next-item door.
         registerReactionEffect(api.createNextOccurrenceReactionEffect);
+        // The question kinds (R5c): a run nobody started asks its person
+        // (`builtin:blocked-run-asks-you`), and every answer reaches the
+        // kind that asked it (`builtin:answer-reaches-its-question`): the
+        // agent chosen re-dispatches the run, a blocked run's choice starts,
+        // keeps or stops it, the self-healing card links each agent, the
+        // pod-care card runs the fix the pod owner picked.
+        registerReactionEffect(api.askReactionEffect);
+        registerReactionEffect(api.routeAnswerReactionEffect);
         // The words of the notices built-in rules send (R5d): a session that
         // ENDED with required criteria still unmet is news its owner is told
         // once, on the phone (`builtin:ended-with-criteria-unmet-told`). The
@@ -1120,6 +1126,28 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
     phase: "listening",
     why: "once per boot of the background side: a split pod must not notify twice",
     async start({ boss, log }) {
+      // 0530: the agent identity index without the role replaces 0395's once
+      // no place holds two agents (the migration kept 0395's on a pod that
+      // had some; each is shown to its person as a roster cleanup item).
+      // Non-fatal and needs no pg-boss: the code works with either index.
+      void import("@synap/database")
+        .then(({ db, ensureAgentPlaceIndex }) => ensureAgentPlaceIndex(db))
+        .then((r) => {
+          if (r.state === "held")
+            log.warn(
+              { places: r.groups.length },
+              "0530: places still hold several agents of one program; the place index waits until one agent per place is kept"
+            );
+          else if (r.state === "busy")
+            log.warn(
+              "0530: the users table stayed locked; the agent place index swap tries again at the next boot"
+            );
+          else if (r.state === "swapped")
+            log.info("0530: the agent place index replaced 0395's");
+        })
+        .catch((err) =>
+          log.warn({ err }, "0530: the agent place index check failed")
+        );
       if (!boss.started) return;
       const { getBoss } = await import("@synap/jobs");
       const { MESSAGING_WEBHOOK_ENSURE_QUEUE } =

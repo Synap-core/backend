@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   changeInViewOf,
   changedParts,
+  createsDocument,
   decidesOnObject,
+  proposedDocumentTitle,
+  uncreatedDocument,
   oldestFirst,
   overlapping,
   pendingChangesInput,
@@ -166,5 +169,138 @@ describe("which object view draws a waiting change inside it", () => {
   it("anything else stays the request's own body", () => {
     expect(ask()).toBeNull();
     expect(ask({ boardChange: false })).toBeNull();
+  });
+});
+
+describe("a document not created yet (a waiting create opens on its reserved id)", () => {
+  const DOC = "66666666-6666-4666-8666-666666666666";
+  const OTHER = "77777777-7777-4777-8777-777777777777";
+  const create = (
+    over: Partial<PendingChange> & { status?: string } = {}
+  ): PendingChange & { status?: string } => ({
+    id: "c1",
+    proposalType: "create",
+    targetType: "document",
+    targetId: DOC,
+    data: {
+      data: { id: DOC, title: "Launch brief" },
+      changeType: "create",
+      targetType: "document",
+    },
+    request: { data: { id: DOC, title: "Launch brief" } },
+    ...over,
+  });
+  const update: PendingChange = {
+    id: "u1",
+    proposalType: "update",
+    targetType: "document",
+    targetId: DOC,
+    data: { data: { id: DOC }, changeType: "update" },
+  };
+  const ok = (items: PendingChange[]) => ({ status: "ok" as const, items });
+  const base = {
+    documentId: DOC,
+    missing: true,
+    documentFetching: false,
+    named: { status: "off" as const },
+  };
+
+  it("reads a create of THIS document with the open-target rule", () => {
+    expect(createsDocument(DOC, create())).toBe(true);
+    expect(
+      createsDocument(DOC, create({ proposalType: "document.create" }))
+    ).toBe(true);
+    // Negative controls: another id, an update, another kind, no id.
+    expect(createsDocument(OTHER, create())).toBe(false);
+    expect(createsDocument(DOC, update)).toBe(false);
+    expect(createsDocument(DOC, create({ targetType: "entity" }))).toBe(false);
+    expect(createsDocument(DOC, create({ targetId: null }))).toBe(false);
+  });
+
+  it("names it as the request does: its target name, else its title", () => {
+    expect(proposedDocumentTitle(create())).toBe("Launch brief");
+    expect(proposedDocumentTitle(create({ targetName: " Brief v1 " }))).toBe(
+      "Brief v1"
+    );
+    expect(
+      proposedDocumentTitle(create({ request: { data: {} }, data: {} }))
+    ).toBeNull();
+  });
+
+  it("a create of it waits: the page is the document not created yet", () => {
+    const c = create();
+    expect(uncreatedDocument({ ...base, waiting: ok([update, c]) })).toEqual({
+      kind: "uncreated",
+      change: c,
+      waiting: true,
+    });
+  });
+
+  it("the document exists: the page's own states, whatever waits", () => {
+    expect(
+      uncreatedDocument({ ...base, missing: false, waiting: ok([create()]) })
+    ).toEqual({ kind: "none" });
+  });
+
+  it("nothing would create it (another id, an update only): the page's own states", () => {
+    expect(
+      uncreatedDocument({
+        ...base,
+        waiting: ok([create({ targetId: OTHER }), update]),
+      })
+    ).toEqual({ kind: "none" });
+  });
+
+  it("while the reads that say which answer: nothing guessed, no not-found", () => {
+    expect(
+      uncreatedDocument({ ...base, waiting: { status: "loading" } })
+    ).toEqual({ kind: "loading" });
+    expect(
+      uncreatedDocument({
+        ...base,
+        waiting: ok([]),
+        named: { status: "loading" },
+      })
+    ).toEqual({ kind: "loading" });
+  });
+
+  it("the list has not caught up (or failed): the request the address names says it", () => {
+    const c = create({ status: "pending" });
+    expect(
+      uncreatedDocument({
+        ...base,
+        waiting: { status: "failed" },
+        named: { status: "ok", change: c },
+      })
+    ).toEqual({ kind: "uncreated", change: c, waiting: true });
+  });
+
+  it("refused (or undone): its decided line, the document still absent", () => {
+    for (const status of ["rejected", "reverted", "withdrawn"]) {
+      const c = create({ status });
+      expect(
+        uncreatedDocument({
+          ...base,
+          waiting: ok([]),
+          named: { status: "ok", change: c },
+        })
+      ).toEqual({ kind: "uncreated", change: c, waiting: false });
+    }
+  });
+
+  it("approved here: wait for the document while it is read again, then its own page", () => {
+    const c = create({ status: "approved" });
+    const named = { status: "ok" as const, change: c };
+    expect(
+      uncreatedDocument({
+        ...base,
+        documentFetching: true,
+        waiting: ok([]),
+        named,
+      })
+    ).toEqual({ kind: "loading" });
+    expect(uncreatedDocument({ ...base, waiting: ok([]), named })).toEqual({
+      kind: "none",
+    });
   });
 });
