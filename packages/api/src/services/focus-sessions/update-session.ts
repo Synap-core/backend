@@ -3744,7 +3744,7 @@ export async function updateFocusSession(
         }
       })
     );
-    retiresHumanSlot = own.some((o) => !o);
+    retiresHumanSlot = own.some((o) => !o) && !retireReason;
     if (!retiresHumanSlot) {
       ownAskRetired = namedHumanSlots[0]!.label;
       ownAskSignatures = namedHumanSlots.map(ownAskSignature);
