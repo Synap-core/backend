@@ -763,6 +763,35 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     ).toEqual([]);
   });
 
+  // P2b (the owe door REFUSES an uncatalogued type, events
+  // `owed-events.ts` `uncataloguedFactRefusal`): the proof that no site in
+  // the source is refused at run time. Every fact given to `oweEvent`,
+  // `oweEvents` or `oweAndDispatch` names a catalogued type, and no owe site
+  // passes one this scan cannot read (bar the door's own delegations,
+  // `EXEMPT_SITES`): a variable type would reach the refusal unproven.
+  it("P2b: every type owed at the durable door is catalogued, and every owe site is read", () => {
+    // Non-vacuous: today's owe sites name well over 15 types (sessions,
+    // links, goals, messages, sync progress); a broken owe pass finds none.
+    expect(result.owed.size).toBeGreaterThan(15);
+    expect(result.owed.has("link.release.completed")).toBe(true);
+    expect(result.owed.has("message.sent")).toBe(true);
+    const uncatalogued = [...result.owed.entries()]
+      .filter(([t]) => !CATALOG_BY_TYPE.has(t))
+      .map(([t, sites]) => `${t} (${sites.map((s) => s.where).join(", ")})`);
+    expect(
+      uncatalogued,
+      "the owe door refuses these at run time: catalogue each in packages/events/src/event-types.ts (or logged-event-types.ts) before owing it"
+    ).toEqual([]);
+    const unread = [
+      ...(result.unresolved.get("oweEvent") ?? []),
+      ...(result.unresolved.get("oweEvent(log)") ?? []),
+    ];
+    expect(
+      unread,
+      "an owe site whose type this scan cannot read is a type the door may refuse unproven: name its subjectType and action (or type) as literals or UPPER_CASE constants"
+    ).toEqual([]);
+  });
+
   // MATCHER REACH. `automation-trigger-match` takes a workspace-scoped event, a
   // pod-wide external message and a pod-wide role attach, nothing else: a
   // fan-out type every door emits with no workspace never fires a trigger, so

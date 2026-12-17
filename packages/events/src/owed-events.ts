@@ -19,9 +19,12 @@
  * claim, backoff and parking are the one outbox engine's
  * (`@synap/database` services/outbox/engine.ts).
  *
- * THE CATALOG: the type (`<subjectType>.<action>.completed`) is checked
- * against the fact catalog (`OperationalEventTypes`). An uncatalogued type is
- * logged, NOT refused yet: the door refuses it from plan step P2b.
+ * THE CATALOG (plan step P2b): the type (`<subjectType>.<action>.completed`)
+ * must be in the fact catalog (`OperationalEventTypes`). An uncatalogued type
+ * is REFUSED before anything is written ({@link uncataloguedFactRefusal}
+ * names it and how to catalogue it). Every owe site in the source passes a
+ * catalogued literal or constant: the tripwire `emitted-types-catalogued`
+ * proves it at build time, so the refusal is the run-time floor of that proof.
  *
  * SHADOW (plan E2): a door whose older fire-and-forget emit still runs owes
  * its fact with `delivery: "shadow"`. The owed fan-out then reaches the
@@ -182,11 +185,20 @@ const CATALOGUED: ReadonlySet<string> = new Set(
     (e) => e.type
   )
 );
-const warnedUncatalogued = new Set<string>();
 
-/** Is this type in the fact catalog? (Not refused yet when it is not: P2b.) */
+/** Is this type in the fact catalog? (An owe of one that is not is refused: P2b.) */
 function isCataloguedFactType(type: string): boolean {
   return CATALOGUED.has(type);
+}
+
+/**
+ * Why the door refuses an uncatalogued type (P2b), or null: names the type
+ * and how to catalogue it. The fact and its catalog entry ship together.
+ */
+export function uncataloguedFactRefusal(type: string): string | null {
+  return isCataloguedFactType(type)
+    ? null
+    : `"${type}" is not in the fact catalog. Catalogue it before owing it: add its entry to OperationalEventTypes (packages/events/src/event-types.ts; a logged-only type in logged-event-types.ts) with its subject, payload schema, class and reach. See system/synap/backbone.`;
 }
 
 /** The delivery the catalog binds a type to, or null (a fan-out fact: full or shadow). */
@@ -209,7 +221,7 @@ const CATALOG_DELIVERY: ReadonlyMap<string, "log" | "signal"> = new Map(
  * Why a fact may not be owed with this delivery, or null. The catalog
  * decides: a `reach: "log"` type is owed `log`, a projection signal
  * `signal`, a fan-out fact `full` or `shadow`. An uncatalogued type is not
- * judged (it is refused whole from P2b).
+ * judged here: the door refuses it whole first ({@link uncataloguedFactRefusal}).
  */
 export function deliveryMismatch(
   type: string,
@@ -249,6 +261,8 @@ export async function oweEvents(
 ): Promise<OwedEvent[]> {
   if (facts.length === 0) return [];
   for (const fact of facts) {
+    const uncatalogued = uncataloguedFactRefusal(owedEventType(fact));
+    if (uncatalogued) throw new Error(`oweEvent refused: ${uncatalogued}`);
     const mismatch = deliveryMismatch(owedEventType(fact), fact.delivery);
     if (mismatch) throw new Error(`oweEvent refused: ${mismatch}`);
     if (fact.delivery === "signal" && fact.dedupeKey) {
@@ -272,13 +286,6 @@ export async function oweEvents(
             dedupeKey: `signal:${type}:${fact.subjectId}${fact.signalPart ? `:${fact.signalPart}` : ""}:${signalMinute(createdAt).minute}`,
           }
         : null;
-    if (!isCataloguedFactType(type) && !warnedUncatalogued.has(type)) {
-      warnedUncatalogued.add(type);
-      logger.warn(
-        { type },
-        "owed an event type the fact catalog does not declare (refused from plan step P2b)"
-      );
-    }
     return {
       id: fact.id ?? randomUUID(),
       type,
