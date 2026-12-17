@@ -108,6 +108,27 @@ describe("sessionUpdateView", () => {
     expect(v.withdraws).toEqual(["Screenshots of the page"]);
   });
 
+  it("reads the agent's reason for a withdrawal, and only beside a withdrawal", () => {
+    const v = sessionUpdateView(
+      {
+        retireOutput: "screenshots",
+        retireReason: "  Superseded by the video  ",
+      },
+      null
+    )!;
+    expect(v.withdrawReason).toBe("Superseded by the video");
+    // A reason with nothing withdrawn says nothing: no orphan line.
+    expect(
+      sessionUpdateView({ retireReason: "why", progress: 10 }, null)
+    ).not.toHaveProperty("withdrawReason");
+    // No reason, no key: the card has nothing to draw.
+    expect(
+      sessionUpdateView({ retireOutput: "screenshots" }, null)
+    ).not.toHaveProperty("withdrawReason");
+    // The reading owns the key, so it is never drawn as a raw field too.
+    expect(SESSION_UPDATE_KEYS.has("retireReason")).toBe(true);
+  });
+
   it("carries the step's and the outputs' KEYS, so a surface places them on the session by key (D1)", () => {
     const v = sessionUpdateView(
       {

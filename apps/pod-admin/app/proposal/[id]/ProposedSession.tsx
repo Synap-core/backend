@@ -42,7 +42,7 @@ import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { toneMarkClass } from "../../_lib/tone";
 import { ProposedFrame } from "./ProposedFrame";
 import { DEL_CLASS, INS_CLASS } from "./ProposedObject";
-import { SessionUpdateView } from "./SessionUpdateView";
+import { SessionUpdateView, WithdrawReason } from "./SessionUpdateView";
 import { proposalPageT } from "./copy";
 import {
   foldUnchangedRows,
@@ -484,6 +484,9 @@ export function ProposedSession({
           />
         )}
         {layer && <SessionLayer layer={layer} />}
+        {layer && view.withdrawReason && (
+          <WithdrawReason reason={view.withdrawReason} />
+        )}
       </div>
     </ProposedFrame>
   );

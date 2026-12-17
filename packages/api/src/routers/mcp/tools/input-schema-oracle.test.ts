@@ -101,10 +101,15 @@ const BAR_KIND =
 const HAND_ROLE =
   "the role travels with the hand-off (orchestration, founder 15 Dec 2026, backend#1987): a hand-off names the role the agent wears, after the manifest was frozen";
 
+const RETIRE_REASON =
+  "a withdrawal says why (finding dd9a711d): `reason` beside `retireOutput`, which now names it, after the manifest was frozen";
+
 const CHILD_ACTS =
   "why an agent comes off a session (`removeAs`: stop ends its run, take_over makes the work the person's; migration 0538, orchestration wave L7), after the manifest was frozen";
 
 const ACCEPTED: Record<string, string> = {
+  "synap_update_session.properties.reason": RETIRE_REASON,
+  "synap_update_session.properties.retireOutput.description": RETIRE_REASON,
   "synap_create_cell.properties.contentKind.enum": BAR_KIND,
   "synap_create_cell.properties.contentKind.description": BAR_KIND,
   "synap_start_session.properties.role": HAND_ROLE,

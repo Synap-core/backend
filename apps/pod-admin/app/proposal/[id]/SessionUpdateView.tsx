@@ -81,6 +81,20 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** What the agent said about withdrawing: its words, as plain text. */
+export function WithdrawReason({ reason }: { reason: string }) {
+  const t = proposalPageT();
+  return (
+    <div data-withdraw-reason="">
+      <Line label={t("session.withdrawReason")}>
+        <span className="break-words text-[13px] text-foreground/85">
+          {reason}
+        </span>
+      </Line>
+    </div>
+  );
+}
+
 export function SessionUpdateView({ view }: { view: View }) {
   const t = proposalPageT();
   return (
@@ -108,6 +122,9 @@ export function SessionUpdateView({ view }: { view: View }) {
             </Tag>
           ))}
         </Line>
+      )}
+      {view.withdraws.length > 0 && view.withdrawReason && (
+        <WithdrawReason reason={view.withdrawReason} />
       )}
       {view.goal && (
         <Line label={t("session.goal")}>
