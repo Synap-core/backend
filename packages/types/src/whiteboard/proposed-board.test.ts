@@ -6,7 +6,13 @@
  * carried, each field named by its request.
  */
 import { describe, expect, it } from "vitest";
-import { boardChangeOf, proposedBoardState } from "./proposed-board.js";
+import {
+  boardChangeOf,
+  proposalItemRefs,
+  proposedBoardState,
+} from "./proposed-board.js";
+import { isPartiallyApprovedData } from "../proposals/index.js";
+import { tallyItemPack } from "../proposals/item-pack.js";
 
 const VIEW = "11111111-1111-4111-8111-111111111111";
 const DOC = "22222222-2222-4222-8222-222222222222";
@@ -139,5 +145,113 @@ describe("proposedBoardState: every request waiting on the board", () => {
     expect(
       proposedBoardState(stored("p", "place", { viewId: VIEW }), [update])
     ).toBeNull();
+  });
+});
+
+/** A request with the reviewer's per-shape decisions on its envelope. */
+const leaving = <T extends { data: Record<string, unknown> }>(
+  row: T,
+  ...refs: string[]
+): T => ({
+  ...row,
+  data: {
+    ...row.data,
+    dispositions: Object.fromEntries(
+      refs.map((ref) => [ref, { status: "reject" }])
+    ),
+  },
+});
+
+describe("proposalItemRefs: what the per-item doors may leave out", () => {
+  it("a board change's shapes, by their ids", () => {
+    expect(proposalItemRefs(update)).toEqual(["shape:a", "shape:b"]);
+    expect(proposalItemRefs(removal)).toEqual(["shape:c"]);
+  });
+
+  it("a shape the change does not touch is not one (a stale or foreign id)", () => {
+    expect(proposalItemRefs(update)).not.toContain("shape:c");
+    expect(proposalItemRefs(update)).not.toContain("a");
+  });
+
+  it("an item pack keeps its own refs; a composite has none (unchecked)", () => {
+    expect(
+      proposalItemRefs({
+        proposalType: "update_pack",
+        targetType: "entity",
+        data: { data: { schema: 1, batchId: "b", items: [{ ref: "e1" }] } },
+      })
+    ).toEqual(["e1"]);
+    expect(
+      proposalItemRefs({
+        proposalType: "cleanup_pack",
+        targetType: "pod_hygiene",
+        data: { items: [{ ref: "c1" }, { ref: "c2" }] },
+      })
+    ).toEqual(["c1", "c2"]);
+    expect(
+      proposalItemRefs({
+        proposalType: "create",
+        targetType: "entity",
+        data: { operations: [{ op: "create_entity" }] },
+      })
+    ).toEqual([]);
+  });
+
+  it("a placement is not a board change: no shape refs", () => {
+    expect(
+      proposalItemRefs(
+        stored("p", "place", { viewId: VIEW, resources: [{ kind: "note" }] })
+      )
+    ).toEqual([]);
+  });
+});
+
+describe("a shape left out (slice 2)", () => {
+  it("is not drawn for its request; the rest of it is", () => {
+    const state = proposedBoardState(leaving(update, "shape:a"));
+    expect(state?.fields.map((f) => f.path)).toEqual(["shape:b"]);
+  });
+
+  it("every shape left out: the state draws none of it", () => {
+    expect(proposedBoardState(leaving(removal, "shape:c"))?.fields).toEqual(
+      []
+    );
+  });
+
+  it("two requests on one board: leaving a shape out of one keeps the other's", () => {
+    const alsoA = stored("r5", "update_shapes", {
+      viewId: VIEW,
+      update: [{ shapeId: "shape:a", x: 1 }],
+    });
+    const state = proposedBoardState(leaving(update, "shape:a"), [alsoA]);
+    expect(state?.fields.map((f) => [f.path, f.requestId])).toEqual([
+      ["shape:b", "r1"],
+      ["shape:a", "r5"],
+    ]);
+  });
+
+  it("a put-back shape (its disposition removed) is drawn again", () => {
+    const back = { ...update, data: { ...update.data, dispositions: {} } };
+    expect(proposedBoardState(back)?.fields.map((f) => f.path)).toEqual([
+      "shape:a",
+      "shape:b",
+    ]);
+  });
+
+  it("the scorecard reads it as a partial approval, not an endorsement", () => {
+    expect(isPartiallyApprovedData(leaving(update, "shape:a").data)).toBe(true);
+    expect(isPartiallyApprovedData(update.data)).toBe(false);
+  });
+
+  it("its tally: kept N of M once the outcomes are recorded", () => {
+    const approved = {
+      ...leaving(update, "shape:a").data,
+      outcomes: {
+        "shape:a": { outcome: "skipped_by_reviewer", at: "t" },
+        "shape:b": { outcome: "applied", at: "t" },
+      },
+    };
+    const tally = tallyItemPack(approved, proposalItemRefs(update));
+    expect([tally.applied, tally.total, tally.rejected]).toEqual([1, 2, 1]);
   });
 });

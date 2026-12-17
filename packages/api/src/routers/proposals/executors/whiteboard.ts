@@ -10,6 +10,14 @@
  *  - `whiteboard/update_shapes` / `whiteboard/delete_shapes`:
  *    `applyShapeChanges`. A shape that is gone since the proposal refuses the
  *    approval (nothing half-applied); the proposal stays pending.
+ *    Each shape is an item the reviewer may leave out (`proposals.rejectItem`,
+ *    ref = the shape id, `proposalItemRefs`): the left-out shapes are taken
+ *    out BEFORE the one write, so the kept ones still land atomically (a
+ *    stale shape left out no longer refuses the rest). With a shape left
+ *    out, each shape's outcome is recorded (`data.outcomes[ref]`: `applied`
+ *    or `skipped_by_reviewer`, the item pack's model). Every shape left out:
+ *    nothing is written, the request is approved with no effect (as an
+ *    update pack whose items were all rejected).
  *
  * Floor: the approver's own `edit` on the board's room
  * (`resolveBoardForApprover`). Replays are idempotent (records replace
@@ -20,6 +28,10 @@
 import { TRPCError } from "@trpc/server";
 import { db, eq, and, proposals, transitionProposal } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
+import {
+  isItemRejected,
+  type StoredItemOutcome,
+} from "@synap-core/types/proposals/item-pack";
 import {
   BoardResourceRefSchema,
   BoardPlacementOptionsSchema,
@@ -42,6 +54,7 @@ import {
   writeLanded,
 } from "../../../services/whiteboards/place-on-board.js";
 import type { ResolvedBoard } from "../../../services/whiteboards/read-board-scene.js";
+import { recordItemOutcomes } from "../../../services/proposals/item-pack.js";
 
 type Row = ProposalRow;
 
@@ -89,17 +102,66 @@ async function markApproved(
 }
 
 /**
+ * A board change's shapes, split by the reviewer's per-shape decisions
+ * (`data.dispositions[shapeId]`). `outcomes` is set only when a shape was
+ * left out: a change approved whole records nothing more than before.
+ */
+export function splitLeftOut<T>(
+  proposal: Pick<Row, "data">,
+  items: readonly T[],
+  shapeIdOf: (item: T) => string
+): {
+  kept: T[];
+  outcomes: Record<string, StoredItemOutcome> | null;
+} {
+  const kept = items.filter(
+    (item) => !isItemRejected(proposal.data, shapeIdOf(item))
+  );
+  if (kept.length === items.length) return { kept, outcomes: null };
+  const at = new Date().toISOString();
+  const outcomes: Record<string, StoredItemOutcome> = {};
+  for (const item of items) {
+    const ref = shapeIdOf(item);
+    outcomes[ref] = {
+      outcome: isItemRejected(proposal.data, ref)
+        ? "skipped_by_reviewer"
+        : "applied",
+      at,
+    };
+  }
+  return { kept, outcomes };
+}
+
+/** Every shape was left out: approved, nothing written (the update pack's answer). */
+const EVERY_SHAPE_LEFT_OUT = {
+  applied: "none" as const,
+  reason: "Every shape was left out by the reviewer.",
+};
+
+/**
  * The tail every whiteboard executor shares. Claim FIRST, write second is not
  * possible here (a failed write must leave the proposal pending), so: write,
  * then flip to APPROVED only when it landed. A write whose answer was lost
  * (`timeout`) is reconciled against the board (`landed`): when it is there,
  * the approval completes; else the proposal stays pending and a retry is safe.
+ * `outcomes` (a shape left out) is recorded once the write landed, before
+ * the flip.
  */
 async function finish(
   { proposal, userId, input, deps }: ProposalExecutorArgs,
   work: () => Promise<unknown>,
-  landed?: (board: ResolvedBoard) => Promise<boolean>,
-  board?: () => ResolvedBoard | undefined
+  {
+    landed,
+    board,
+    outcomes = null,
+    nothingKept = false,
+  }: {
+    landed?: (board: ResolvedBoard) => Promise<boolean>;
+    board?: () => ResolvedBoard | undefined;
+    outcomes?: Record<string, StoredItemOutcome> | null;
+    /** Every shape was left out: no write ran. */
+    nothingKept?: boolean;
+  } = {}
 ) {
   try {
     await work();
@@ -115,6 +177,7 @@ async function finish(
       throw err instanceof BoardPlaceError ? boardPlaceErrorToTrpc(err) : err;
     }
   }
+  if (outcomes) await recordItemOutcomes(input.proposalId, outcomes);
   if (!(await markApproved(input.proposalId, userId))) {
     return { success: true, alreadyApproved: true };
   }
@@ -125,7 +188,9 @@ async function finish(
     "approved",
     userId
   );
-  return { success: true };
+  return nothingKept
+    ? { success: true, effect: EVERY_SHAPE_LEFT_OUT }
+    : { success: true };
 }
 
 /** Register the whiteboard/* approve executors. */
@@ -177,11 +242,13 @@ export function registerWhiteboardExecutors(): void {
             pending: false,
           });
         },
-        (b) =>
-          writeLanded(b, {
-            present: predictedShapeIds(placementKey, resources.data),
-          }),
-        () => board
+        {
+          landed: (b) =>
+            writeLanded(b, {
+              present: predictedShapeIds(placementKey, resources.data),
+            }),
+          board: () => board,
+        }
       );
     },
   });
@@ -196,14 +263,25 @@ export function registerWhiteboardExecutors(): void {
       if (!update.success || update.data.length === 0) {
         throw bad("Whiteboard change proposal is missing its shape changes.");
       }
-      return finish(args, async () => {
-        const board = await resolveBoardForApprover(viewId, userId);
-        await applyShapeChanges({
-          board,
-          update: update.data,
-          actor: placedByOf(proposal, userId),
-        });
-      });
+      const { kept, outcomes } = splitLeftOut(
+        proposal,
+        update.data,
+        (u) => u.shapeId
+      );
+      return finish(
+        args,
+        async () => {
+          // The approver's floor holds even when nothing is written.
+          const board = await resolveBoardForApprover(viewId, userId);
+          if (kept.length === 0) return;
+          await applyShapeChanges({
+            board,
+            update: kept,
+            actor: placedByOf(proposal, userId),
+          });
+        },
+        { outcomes, nothingKept: kept.length === 0 }
+      );
     },
   });
 
@@ -222,19 +300,26 @@ export function registerWhiteboardExecutors(): void {
       if (shapeIds.length === 0) {
         throw bad("Whiteboard removal proposal is missing its shape ids.");
       }
+      const { kept, outcomes } = splitLeftOut(proposal, shapeIds, (id) => id);
       let board: ResolvedBoard | undefined;
       return finish(
         args,
         async () => {
+          // The approver's floor holds even when nothing is written.
           board = await resolveBoardForApprover(viewId, userId);
+          if (kept.length === 0) return;
           await applyShapeChanges({
             board,
-            remove: shapeIds,
+            remove: kept,
             actor: placedByOf(proposal, userId),
           });
         },
-        (b) => writeLanded(b, { absent: shapeIds }),
-        () => board
+        {
+          landed: (b) => writeLanded(b, { absent: kept }),
+          board: () => board,
+          outcomes,
+          nothingKept: kept.length === 0,
+        }
       );
     },
   });
