@@ -30,10 +30,7 @@ import {
   type DiagnosticsOutcome,
 } from "./apply-document-patch.js";
 import { htmlReadableText } from "./html-blocks.js";
-import {
-  servedRevision,
-  type DocumentAtResolution,
-} from "./document-at.js";
+import { servedRevision, type DocumentAtResolution } from "./document-at.js";
 
 export const DOCUMENT_READ_FORMATS = ["raw", "readable"] as const;
 

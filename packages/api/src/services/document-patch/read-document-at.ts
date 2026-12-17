@@ -211,10 +211,7 @@ async function readVersionBody(
       cause: { reasonCode: DOCUMENT_AT_MISS.versionNotReadable },
     });
   }
-  if (
-    row.storageKey &&
-    (document.type === "pdf" || document.type === "docx")
-  ) {
+  if (row.storageKey && (document.type === "pdf" || document.type === "docx")) {
     return {
       content: (await readDocumentVersionBuffer(row)).toString("base64"),
       omitted: false,

@@ -62,9 +62,8 @@ vi.mock("../../utils/document-edit-access.js", async (importOriginal) => {
   return {
     ...actual,
     loadReadableDocument: vi.fn(async (_userId: string, id: string) => {
-      const { documents, documentReadColumns, eq } = await import(
-        "@synap/database"
-      );
+      const { documents, documentReadColumns, eq } =
+        await import("@synap/database");
       const { TRPCError } = await import("@trpc/server");
       const db = h.db as {
         select: (c: unknown) => {
