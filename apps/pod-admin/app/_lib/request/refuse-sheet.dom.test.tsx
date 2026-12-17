@@ -3,13 +3,16 @@
  * The Reject sheet takes the place of the verb that opened it (dogfood, 17
  * Dec 2026: the focus fell to the page when it opened, and Esc did nothing).
  * Opened, it holds the focus; Esc keeps the request open, as "Keep it open"
- * does, but never while the refusal is being sent.
+ * does, but never while the refusal is being sent. Closed, the trigger takes
+ * the focus back; and Approve's named confirm holds it on Cancel, as it
+ * always said (HeroUI's Button never focused on `autoFocus`).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
-import { RefuseSheet } from "./refuse-sheet";
+import { RefuseSheet, RefuseTrigger } from "./refuse-sheet";
+import { ApproveConfirm } from "../../proposal/[id]/ApproveConfirm";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -69,5 +72,47 @@ describe("the Reject sheet and the keyboard", () => {
     const sheet = mount(true, onCancel);
     escape(sheet);
     expect(onCancel).not.toHaveBeenCalled();
+  });
+});
+
+describe("the focus comes back, and an irreversible approve holds it on Cancel", () => {
+  it("a trigger drawn with autoFocus takes the focus (Keep it open, Esc)", () => {
+    act(() =>
+      root!.render(
+        <RefuseTrigger kind="proposal" autoFocus onPress={() => {}} />
+      )
+    );
+    expect(document.activeElement?.getAttribute("data-refuse-trigger")).toBe(
+      "refuse"
+    );
+  });
+
+  it("without it, it takes nothing", () => {
+    act(() =>
+      root!.render(<RefuseTrigger kind="proposal" onPress={() => {}} />)
+    );
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("Approve's named confirm: Cancel holds the focus, Enter never confirms by accident", () => {
+    act(() =>
+      root!.render(
+        <ApproveConfirm
+          verb="Approve"
+          undo={{
+            tone: "warning" as never,
+            label: "Can't be undone",
+            sentence: "It sends an email.",
+          }}
+          loading={false}
+          disabled={false}
+          onConfirm={() => {}}
+          onCancel={() => {}}
+        />
+      )
+    );
+    expect(document.activeElement?.hasAttribute("data-approve-cancel")).toBe(
+      true
+    );
   });
 });

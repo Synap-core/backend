@@ -101,6 +101,11 @@ export function RefuseTrigger({
   onPress: () => void;
 }) {
   const quiet = tone === "quiet";
+  // Moved by hand: HeroUI's Button never focuses on `autoFocus` (2.8).
+  const self = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (autoFocus) self.current?.focus();
+  }, [autoFocus]);
   return (
     <Button
       variant="bordered"
@@ -110,8 +115,8 @@ export function RefuseTrigger({
           <X aria-hidden size={16} className="rq-lead hidden sm:block" />
         )
       }
+      ref={self}
       isDisabled={isDisabled}
-      autoFocus={autoFocus}
       onPress={onPress}
       data-refuse-trigger={tone}
     >
