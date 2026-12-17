@@ -20,7 +20,6 @@ import {
   getDb,
   getWorkspaceMembership,
   getRequestGrant,
-  eventRepository,
   EntityRepository,
   extractIdentitySignals,
   registerIdentitySignals,
@@ -60,13 +59,18 @@ import {
   isDoNotContactSetWrite,
   replacesDoNotContactEvidence,
 } from "../../services/channels/do-not-contact-fields.js";
-import { recordDomainMutation } from "../../utils/domain-mutation.js";
+import { resolveFanOutOrigin } from "../../utils/domain-mutation.js";
+import {
+  commitEntityWrite,
+  entityFactReceipt,
+  owedOfReceipt,
+} from "../../services/entities/entity-fact.js";
 import {
   emitAiCorrection,
   emitRouteMoveFeedback,
 } from "../../utils/ai-feedback-events.js";
 import { AI_KIND } from "../../lib/ai-events.js";
-import { getBoss } from "@synap/events";
+import { dispatchOwed, getBoss, oweEvent } from "@synap/events";
 import { randomUUID } from "crypto";
 import { syncPropertyToRelations } from "../../utils/property-relation-sync.js";
 import { dispatchWebhooksForEvent } from "../../utils/webhook-delivery.js";
@@ -690,11 +694,9 @@ export const mutateProcs = {
 
       // 3. Materialize — inline DB write (auto-approved)
       const database = await getDb();
-      // Must be the shared singleton, not `new EventRepository(sql)` — a fresh
-      // instance has no registered hooks, so emitCompleted()'s append silently
-      // never reaches the realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
-      const entityRepo = new EntityRepository(database, eventRepo);
+      // The repository's echo goes through the shared singleton (its hooks
+      // are the realtime, SSE and peer-sync push), held to the commit by
+      // `commitEntityWrite` below.
 
       // Snapshot old properties for relation sync (before update)
       let oldEntity:
@@ -718,20 +720,126 @@ export const mutateProcs = {
         ? await readEntityUndoSnapshot(database, input.id)
         : null;
 
-      const written = await entityRepo.update(
-        input.id,
-        {
-          title: input.title || undefined,
-          preview: input.description || undefined,
-          documentId: input.documentId,
-          properties: input.properties || undefined,
-          deleteProperties: input.deleteProperties,
-          profileSlug: input.profileSlug || undefined,
-          // Thread the workspace lens so overlay props validate/index correctly
-          workspaceId: overlayWorkspaceId,
-        },
-        ctx.userId
-      );
+      // Compute changed properties before emit so automation triggers can filter on them
+      const changedProperties: Record<string, unknown> = {};
+      // The value each changed key held BEFORE this write — `null` when the
+      // key did not exist. Emitted as flat `previous.<k>` keys beside the
+      // `changed.<k>` flags, so a rule can say "status became X" exactly and
+      // "status left Y" at all (the matcher sees one payload, never the row).
+      const previousProperties: Record<string, unknown> = {};
+      if ((input.properties || input.deleteProperties?.length) && oldEntity) {
+        const oldProps =
+          (oldEntity.properties as Record<string, unknown>) ?? {};
+        // Apply deletions then merge new values, mirroring EntityRepository.update
+        const afterDeletions = { ...oldProps };
+        for (const key of input.deleteProperties ?? []) {
+          delete afterDeletions[key];
+        }
+        const mergedProps = { ...afterDeletions, ...(input.properties ?? {}) };
+        for (const key of new Set([
+          ...Object.keys(oldProps),
+          ...Object.keys(mergedProps),
+        ])) {
+          if (
+            JSON.stringify(oldProps[key]) !== JSON.stringify(mergedProps[key])
+          ) {
+            changedProperties[key] = mergedProps[key];
+            previousProperties[key] = oldProps[key] ?? null;
+          }
+        }
+      }
+
+      // THE FACT (durable events E-gamma): owed in the update's own
+      // transaction, its echo the one `events` row (`entityFactReceipt`).
+      // Session-scoped (a lifecycle update inside a session fires the
+      // playbook's `member_of` automations); governed by the auto-approve
+      // receipt, else the composite caller's proposal, as entities.create.
+      // The fan-out data is the automation-visible shape (changed keys,
+      // `changed.<k>` flags, `previous.<k>` values); the row keeps the
+      // record, as the audit row kept none of it.
+      const factProposalId =
+        ("granted" in perm ? perm.autoApprovedProposalId : undefined) ??
+        ctx.governanceProposalId;
+      const factOrigin = await resolveFanOutOrigin({
+        origin: ctx.origin,
+        proposalId: factProposalId,
+        subjectType: "entity",
+      });
+      const fact = entityFactReceipt({
+        workspaceId: governanceWorkspaceId,
+        sessionId: ctx.sessionId ?? null,
+        agentUserId: input.agentUserId,
+        proposalId: factProposalId,
+        correlationId,
+      });
+      const updateFactData: Record<string, unknown> = {
+        ...(homeChange
+          ? {
+              homeWorkspaceId: input.homeWorkspaceId,
+              "previous.homeWorkspaceId": existing.homeWorkspaceId ?? null,
+            }
+          : {}),
+        ...(Object.keys(changedProperties).length > 0
+          ? {
+              changedKeys: Object.keys(changedProperties),
+              ...Object.fromEntries(
+                Object.keys(changedProperties).map((k) => [
+                  `changed.${k}`,
+                  true,
+                ])
+              ),
+              ...Object.fromEntries(
+                Object.keys(changedProperties).map((k) => [
+                  `previous.${k}`,
+                  previousProperties[k],
+                ])
+              ),
+              ...changedProperties,
+            }
+          : {}),
+      };
+
+      const {
+        result: { written, owedUpdate },
+        afterCommit: updatedEcho,
+      } = await commitEntityWrite(database, async (tx, events) => {
+        const row = await new EntityRepository(
+          tx as unknown as typeof database,
+          events
+        ).update(
+          input.id,
+          {
+            title: input.title || undefined,
+            preview: input.description || undefined,
+            documentId: input.documentId,
+            properties: input.properties || undefined,
+            deleteProperties: input.deleteProperties,
+            profileSlug: input.profileSlug || undefined,
+            // Thread the workspace lens so overlay props validate/index correctly
+            workspaceId: overlayWorkspaceId,
+          },
+          ctx.userId,
+          fact
+        );
+        const owed = await oweEvent(tx, {
+          ...owedOfReceipt(fact),
+          subjectType: "entity",
+          action: "update",
+          subjectId: input.id,
+          userId: ctx.userId,
+          workspaceId: governanceWorkspaceId ?? null,
+          ...(factOrigin ? { origin: factOrigin } : {}),
+          data: {
+            profileSlug: input.profileSlug ?? oldEntity?.type ?? undefined,
+            ...updateFactData,
+          },
+          delivery: "full",
+        });
+        return { written: row, owedUpdate: owed };
+      });
+      // Committed: the held echo (the fact's one `events` row, and the
+      // Socket.IO / SSE / peer-sync push) goes out now.
+      await updatedEcho();
 
       const unmodeled = unmodeledOfPatch(written.unmodeled, input.properties);
 
@@ -834,85 +942,10 @@ export const mutateProcs = {
         }
       }
 
-      // Compute changed properties before emit so automation triggers can filter on them
-      const changedProperties: Record<string, unknown> = {};
-      // The value each changed key held BEFORE this write — `null` when the
-      // key did not exist. Emitted as flat `previous.<k>` keys beside the
-      // `changed.<k>` flags, so a rule can say "status became X" exactly and
-      // "status left Y" at all (the matcher sees one payload, never the row).
-      const previousProperties: Record<string, unknown> = {};
-      if ((input.properties || input.deleteProperties?.length) && oldEntity) {
-        const oldProps =
-          (oldEntity.properties as Record<string, unknown>) ?? {};
-        // Apply deletions then merge new values, mirroring EntityRepository.update
-        const afterDeletions = { ...oldProps };
-        for (const key of input.deleteProperties ?? []) {
-          delete afterDeletions[key];
-        }
-        const mergedProps = { ...afterDeletions, ...(input.properties ?? {}) };
-        for (const key of new Set([
-          ...Object.keys(oldProps),
-          ...Object.keys(mergedProps),
-        ])) {
-          if (
-            JSON.stringify(oldProps[key]) !== JSON.stringify(mergedProps[key])
-          ) {
-            changedProperties[key] = mergedProps[key];
-            previousProperties[key] = oldProps[key] ?? null;
-          }
-        }
-      }
-
-      // 4. Emit .completed event + side-effects — ONE door (recordDomainMutation).
-      // Session-scope lifecycle updates (e.g. dealStage lead→client inside a
-      // session) so playbook `member_of` automations fire. Null otherwise.
-      // `logData: {}` keeps the audit row payload as it was (no changed-prop
-      // detail on the log — that shape belongs only to the automation fan-out).
-      await recordDomainMutation({
-        subjectType: "entity",
-        action: "update",
-        subjectId: input.id,
-        userId: ctx.userId,
-        agentUserId: input.agentUserId,
-        // Governance linkage (0231): auto-approve receipt (perm is granted here).
-        // Falls back to the composite caller's proposal, like entities.create.
-        proposalId:
-          ("granted" in perm ? perm.autoApprovedProposalId : undefined) ??
-          ctx.governanceProposalId,
-        workspaceId: governanceWorkspaceId,
-        correlationId,
-        sessionId: ctx.sessionId ?? null,
-        // Sync-origin fan-out — see entities.create.
-        origin: ctx.origin,
-        data: {
-          profileSlug: input.profileSlug ?? oldEntity?.type ?? undefined,
-          ...(homeChange
-            ? {
-                homeWorkspaceId: input.homeWorkspaceId,
-                "previous.homeWorkspaceId": existing.homeWorkspaceId ?? null,
-              }
-            : {}),
-          ...(Object.keys(changedProperties).length > 0
-            ? {
-                changedKeys: Object.keys(changedProperties),
-                ...Object.fromEntries(
-                  Object.keys(changedProperties).map((k) => [
-                    `changed.${k}`,
-                    true,
-                  ])
-                ),
-                ...Object.fromEntries(
-                  Object.keys(changedProperties).map((k) => [
-                    `previous.${k}`,
-                    previousProperties[k],
-                  ])
-                ),
-                ...changedProperties,
-              }
-            : {}),
-        },
-        logData: {},
-      });
+      // 4. Deliver the fact owed with the update (its one `events` row is the
+      // echo flushed above), where the older emit ran. A throw before this
+      // line leaves it owed: the outbox sweeper delivers it.
+      await dispatchOwed(owedUpdate);
 
       // Dispatch webhooks for entity property updates (fire-and-forget, non-blocking)
       if (input.properties && oldEntity) {
@@ -1128,30 +1161,54 @@ export const mutateProcs = {
       // filter. entityRepo.delete() restricts to creator (user_id=$userId) which
       // would silently no-op for workspace admins deleting others' entities.
       // Keeping deleted rows preserves audit/proposal reversibility.
-      await database
-        .update(entities)
-        .set({ deletedAt: new Date(), updatedAt: new Date() })
-        .where(eq(entities.id, input.id));
+      //
+      // THE FACT (durable events E-gamma) is owed in the delete's own
+      // transaction: the two commit together or not at all. Session-scoped
+      // so playbook automations fire; the composite caller's proposal and
+      // the sync origin as entities.create. `profileSlug` is fan-out only.
+      const deleteOrigin = await resolveFanOutOrigin({
+        origin: ctx.origin,
+        proposalId: ctx.governanceProposalId,
+        subjectType: "entity",
+      });
+      const owedDelete = await database.transaction(async (tx) => {
+        await tx
+          .update(entities)
+          .set({ deletedAt: new Date(), updatedAt: new Date() })
+          .where(eq(entities.id, input.id));
+        return oweEvent(tx, {
+          subjectType: "entity",
+          action: "delete",
+          subjectId: input.id,
+          userId: ctx.userId,
+          workspaceId: governanceWorkspaceId ?? null,
+          agentUserId: input.agentUserId ?? null,
+          sessionId: ctx.sessionId ?? null,
+          ...(deleteOrigin ? { origin: deleteOrigin } : {}),
+          data: { profileSlug: deletedEntityRow?.type ?? undefined },
+          delivery: "full",
+        });
+      });
 
-      // 4. Emit .completed event + side-effects — ONE door (recordDomainMutation).
-      // Fire-and-forget (delete already committed); symmetric with create/update,
-      // session-scope deletes so playbook automations fire. `logData: {}` keeps
-      // the audit row payload unchanged (profileSlug is fan-out-only).
-      void recordDomainMutation({
+      // 4. The fact's one `events` row: the audit row, under the owed id (the
+      // delivery adopts it), with the governance columns only it carries.
+      // Its payload is unchanged (`profileSlug` stays on the fan-out).
+      await auditLog({
         subjectType: "entity",
         action: "delete",
+        phase: "completed",
         subjectId: input.id,
         userId: ctx.userId,
         agentUserId: input.agentUserId,
         workspaceId: governanceWorkspaceId,
         correlationId,
         sessionId: ctx.sessionId ?? null,
-        // Composite caller's proposal + sync origin — see entities.create.
         proposalId: ctx.governanceProposalId,
-        origin: ctx.origin,
-        data: { profileSlug: deletedEntityRow?.type ?? undefined },
-        logData: {},
+        data: {},
+        id: owedDelete.id,
+        timestamp: owedDelete.at,
       });
+      await dispatchOwed(owedDelete);
 
       // Feedback signal — a human deleted an entity the AI created (carries a
       // correlationId back to the decision that produced it). Best-effort:
@@ -1292,14 +1349,43 @@ export const mutateProcs = {
       }
 
       // Compare-and-set on `deletedAt`: a concurrent restore that won leaves
-      // this one with 0 rows, refused like any restore of a live row.
+      // this one with 0 rows, refused like any restore of a live row. The
+      // fact (durable events E-gamma) is owed in the same transaction, only
+      // when a row was restored.
       const database = await getDb();
-      const restored = await database
-        .update(entities)
-        .set({ deletedAt: null, updatedAt: new Date() })
-        .where(and(eq(entities.id, input.id), isNotNull(entities.deletedAt)))
-        .returning({ id: entities.id });
-      if (restored.length === 0) {
+      const restoreOrigin = await resolveFanOutOrigin({
+        origin: ctx.origin,
+        proposalId: ctx.governanceProposalId,
+        subjectType: "entity",
+      });
+      const { restored, owedRestore } = await database.transaction(
+        async (tx) => {
+          const rows = await tx
+            .update(entities)
+            .set({ deletedAt: null, updatedAt: new Date() })
+            .where(
+              and(eq(entities.id, input.id), isNotNull(entities.deletedAt))
+            )
+            .returning({ id: entities.id });
+          if (rows.length === 0) return { restored: rows, owedRestore: null };
+          // The search reactor reads any action other than "delete" as an
+          // upsert, so the row is indexed again.
+          const owed = await oweEvent(tx, {
+            subjectType: "entity",
+            action: "restore",
+            subjectId: input.id,
+            userId: ctx.userId,
+            workspaceId: governanceWorkspaceId ?? null,
+            agentUserId: input.agentUserId ?? null,
+            sessionId: ctx.sessionId ?? null,
+            ...(restoreOrigin ? { origin: restoreOrigin } : {}),
+            data: { profileSlug: existing.type ?? undefined },
+            delivery: "full",
+          });
+          return { restored: rows, owedRestore: owed };
+        }
+      );
+      if (!owedRestore) {
         throw new TRPCError({
           code: "CONFLICT",
           message: "This entity is not deleted: there is nothing to restore.",
@@ -1307,12 +1393,12 @@ export const mutateProcs = {
         });
       }
 
-      // `.completed` + fan-out through the ONE door, as delete. The search
-      // reactor reads any action other than "delete" as an upsert, so the row
-      // is indexed again.
-      void recordDomainMutation({
+      // The fact's one `events` row: the audit row under the owed id, as
+      // delete.
+      await auditLog({
         subjectType: "entity",
         action: "restore",
+        phase: "completed",
         subjectId: input.id,
         userId: ctx.userId,
         agentUserId: input.agentUserId,
@@ -1320,10 +1406,11 @@ export const mutateProcs = {
         correlationId,
         sessionId: ctx.sessionId ?? null,
         proposalId: ctx.governanceProposalId,
-        origin: ctx.origin,
-        data: { profileSlug: existing.type ?? undefined },
-        logData: {},
+        data: {},
+        id: owedRestore.id,
+        timestamp: owedRestore.at,
       });
+      await dispatchOwed(owedRestore);
 
       return {
         status: "restored",

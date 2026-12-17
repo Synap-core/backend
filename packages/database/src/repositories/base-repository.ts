@@ -37,6 +37,33 @@ export interface RepositoryConfig {
 export interface EchoReceipt {
   id: string;
   at: Date;
+  /**
+   * The row's columns only the CALLER knows, when the echo is the fact's ONE
+   * `events` row (the owed delivery adopts it, so no second row carries
+   * them): its space (the `workspace_id` column; the entity's own field stays
+   * in `data`), the session the write belongs to, the agent that made it
+   * (over the request's acting agent), the request's correlation and the app
+   * whose key wrote it. Absent = left as the echo derives it.
+   */
+  workspaceId?: string | null;
+  sessionId?: string | null;
+  agentUserId?: string | null;
+  correlationId?: string | null;
+  appId?: string | null;
+  /**
+   * The governance columns the door's own log row carried before its echo
+   * became the fact's one row (durable events E-gamma, the entity doors):
+   * the proposal the write went through (0231) and the agent flag. A door
+   * that names them knows its write's governance; the echo alone never
+   * claims `is_agent` (see `emitCompleted`).
+   */
+  proposalId?: string | null;
+  isAgent?: boolean;
+  /**
+   * The keys the door's log row carried beside the record (`profileSlug`,
+   * `global`...), kept on the one row. The record's own fields win.
+   */
+  data?: Record<string, unknown>;
 }
 
 export abstract class BaseRepository<TEntity, TCreateInput, TUpdateInput> {
@@ -80,6 +107,18 @@ export abstract class BaseRepository<TEntity, TCreateInput, TUpdateInput> {
     if (echo) {
       synapEvent.id = echo.id;
       synapEvent.timestamp = echo.at;
+      if (echo.workspaceId) synapEvent.workspaceId = echo.workspaceId;
+      if (echo.sessionId) synapEvent.sessionId = echo.sessionId;
+      if (echo.correlationId) synapEvent.correlationId = echo.correlationId;
+      if (echo.appId) synapEvent.appId = echo.appId;
+      if (echo.proposalId) synapEvent.proposalId = echo.proposalId;
+      if (echo.isAgent !== undefined) synapEvent.isAgent = echo.isAgent;
+      if (echo.data) {
+        synapEvent.data = {
+          ...echo.data,
+          ...(synapEvent.data as Record<string, unknown>),
+        };
+      }
     }
 
     // WHO wrote it. Inside an agent key's request (`runWithActingAgent`, the
@@ -92,7 +131,7 @@ export abstract class BaseRepository<TEntity, TCreateInput, TUpdateInput> {
     // `agentUserId` only, never `isAgent`: `is_agent AND proposal_id IS NULL`
     // is the "ungoverned AI write" the daily ceiling counts, and this echo
     // cannot know the proposal its write went through.
-    const actingAgentUserId = getActingAgentUserId();
+    const actingAgentUserId = echo?.agentUserId || getActingAgentUserId();
     if (actingAgentUserId) synapEvent.agentUserId = actingAgentUserId;
 
     // Store in event repository (database).
