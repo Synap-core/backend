@@ -1,6 +1,6 @@
 /**
  * TEST SUPPORT — the tables and columns `foldAnchorsIntoAttachments` (Surfaces
- * P3, `p3.surfaces.*`; lane H3, `h3.surfaces.scope-home` and `h3.surfaces.scope-home-link`) reads and writes, for the conversion PGlite harnesses
+ * P3, `p3.surfaces.*`; lane H3, `h3.surfaces.scope-home` and `h3.surfaces.scope-home-link`) and `declareCellReads` (`d1.surfaces.cell-reads`) read and write, for the conversion PGlite harnesses
  * that hand-write their schema and run those ops. Additive and idempotent, like
  * `LIFECYCLE_PROJECTION_TEST_SCHEMA`: append it; a table or column the harness
  * already has is left as it is.
@@ -84,6 +84,20 @@ ALTER TABLE documents ADD COLUMN IF NOT EXISTS metadata jsonb;
 CREATE TABLE IF NOT EXISTS widget_definitions (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
 ALTER TABLE widget_definitions ADD COLUMN IF NOT EXISTS type_key text;
 ALTER TABLE widget_definitions ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT true;
+ALTER TABLE widget_definitions ADD COLUMN IF NOT EXISTS workspace_id uuid;
+ALTER TABLE widget_definitions ADD COLUMN IF NOT EXISTS renderer_type text NOT NULL DEFAULT 'builtin';
+ALTER TABLE widget_definitions ADD COLUMN IF NOT EXISTS renderer_source text;
+ALTER TABLE widget_definitions ADD COLUMN IF NOT EXISTS reads jsonb;
+CREATE TABLE IF NOT EXISTS frame_read_log (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  at timestamptz NOT NULL DEFAULT now(),
+  workspace_id uuid,
+  surface_kind text NOT NULL,
+  surface_key text NOT NULL,
+  op text NOT NULL,
+  allowed boolean NOT NULL,
+  declared boolean NOT NULL
+);
 CREATE TABLE IF NOT EXISTS events (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   "timestamp" timestamptz NOT NULL DEFAULT now(),
