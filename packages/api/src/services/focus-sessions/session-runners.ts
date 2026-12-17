@@ -274,6 +274,9 @@ export async function stampSessionRunner(p: {
               runEpoch: drizzleSql`(SELECT max(sr.run_epoch) ${ofThisRun})`,
               fencedAt: drizzleSql`(SELECT max(sr.fenced_at) ${ofThisRun})`,
               fencedBy: drizzleSql`(SELECT sr.fenced_by ${ofThisRun} AND sr.fenced_at IS NOT NULL ORDER BY sr.fenced_at LIMIT 1)`,
+              // Who fenced it (0538) travels with what fenced it: the same row.
+              fencedByUserId: drizzleSql`(SELECT sr.fenced_by_user_id ${ofThisRun} AND sr.fenced_at IS NOT NULL ORDER BY sr.fenced_at LIMIT 1)`,
+              fencedByAgentId: drizzleSql`(SELECT sr.fenced_by_agent_id ${ofThisRun} AND sr.fenced_at IS NOT NULL ORDER BY sr.fenced_at LIMIT 1)`,
             }
           : {}),
       })
@@ -294,6 +297,11 @@ export async function stampSessionRunner(p: {
           runEpoch: drizzleSql`coalesce(${sessionRunners.runEpoch}, excluded.run_epoch)`,
           fencedAt: drizzleSql`coalesce(${sessionRunners.fencedAt}, excluded.fenced_at)`,
           fencedBy: drizzleSql`coalesce(${sessionRunners.fencedBy}, excluded.fenced_by)`,
+          // Who fenced it (0538) moves only with the fence itself: a row
+          // already fenced keeps its own (NULL is a fact there: the person
+          // acted directly, or a newer run's claim).
+          fencedByUserId: drizzleSql`CASE WHEN ${sessionRunners.fencedAt} IS NULL THEN excluded.fenced_by_user_id ELSE ${sessionRunners.fencedByUserId} END`,
+          fencedByAgentId: drizzleSql`CASE WHEN ${sessionRunners.fencedAt} IS NULL THEN excluded.fenced_by_agent_id ELSE ${sessionRunners.fencedByAgentId} END`,
           // A runner that came back is no longer ended: its old end is history.
           exitCode: drizzleSql`CASE WHEN ${revived} THEN NULL ELSE coalesce(excluded.exit_code, ${sessionRunners.exitCode}) END`,
           verdict: drizzleSql`CASE WHEN ${revived} THEN NULL ELSE coalesce(excluded.verdict, ${sessionRunners.verdict}) END`,

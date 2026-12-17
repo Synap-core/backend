@@ -55,6 +55,7 @@ import {
 } from "../agent-dispatch/work-fit.js";
 import type { SessionWorkShape } from "@synap-core/types/agents";
 import type { HandedRole } from "./hand-role.js";
+import { removalCause, type RemoveAs } from "./child-run-acts.js";
 import {
   resolveRouteRefusalLine,
   type RouteRefusalReason,
@@ -229,9 +230,23 @@ export async function gateAgentHandOff(p: {
    * `focus_session/assign_agent` executor).
    */
   slot?: { expectedLabel: string; agentType: string };
+  /**
+   * A REASSIGN (plan 50e1ee8e W2): the same act takes this agent off the
+   * session. Filed as ONE proposal carrying both halves (`removeAgentId`
+   * beside `addAgentId`, approved through `reassignSessionAgent` in one
+   * transaction), and ALWAYS proposed (`forcePropose`): a rule that lets an
+   * agent hand work on without asking never also takes an agent off
+   * (security review of #1761; lead's default, 16 Dec 2026). Session
+   * hand-offs only.
+   */
+  replacesAgentId?: string;
 }): Promise<AgentHandOffDecision> {
   // The reviewer approves a hand-off to a NAMED agent, never to a bare id.
-  const agentName = await agentNameOf(p.agentId);
+  const replaces = p.track ? undefined : p.replacesAgentId?.trim() || undefined;
+  const [agentName, removedAgentName] = await Promise.all([
+    agentNameOf(p.agentId),
+    replaces ? agentNameOf(replaces) : Promise.resolve(null),
+  ]);
   // A session hand-off is matched against the session's work; a goal's is not.
   const refused = await sessionHandOffRefusal({
     ownerId: p.userId,
@@ -270,6 +285,8 @@ export async function gateAgentHandOff(p: {
         action: "assign_agent",
         source: "intelligence",
         ...(p.reasoning ? { reasoning: p.reasoning } : {}),
+        // A reassign is never auto-granted (`replacesAgentId`).
+        ...(replaces ? { forcePropose: true } : {}),
         // Filed on the session it hands over, so it shows there as waiting on you.
         sessionId: p.sessionId ?? undefined,
         sessionSource: "explicit",
@@ -279,6 +296,7 @@ export async function gateAgentHandOff(p: {
           ...sessionNameField({ title: p.title, goal: p.goal }),
           addAgentId: p.agentId,
           agentName,
+          ...(replaces ? { removeAgentId: replaces, removedAgentName } : {}),
           ...(p.handedRole ? { handedRole: p.handedRole } : {}),
           ...(p.slot ?? {}),
         },
@@ -320,6 +338,8 @@ export async function gateAgentRemoval(p: {
   title?: string | null;
   agentId: string;
   reasoning?: string;
+  /** What the removal is (a child act): carried so approving it fences with that cause. */
+  removeAs?: RemoveAs;
 }): Promise<AgentHandOffDecision> {
   const agentName = await agentNameOf(p.agentId);
   const perm = await checkPermissionOrPropose({
@@ -338,6 +358,7 @@ export async function gateAgentRemoval(p: {
       ...sessionNameField({ title: p.title, goal: p.goal }),
       removeAgentId: p.agentId,
       agentName,
+      ...(p.removeAs ? { removeAs: p.removeAs } : {}),
     },
   });
   if ("denied" in perm && perm.denied) {
@@ -364,6 +385,11 @@ export async function gateAgentRemoval(p: {
  * detaches at once; an agent removing ANOTHER agent asks `gateAgentRemoval`
  * and detaches only when granted. Answers the decision (absent when nothing
  * was asked) and the roster as it now stands.
+ *
+ * The child acts (plan 50e1ee8e W2): `removeAs` says a stop or a take over;
+ * `handedToAgentId` (an agent the SAME act put on the session) makes it a
+ * reassign. Either way the old run is fenced with that cause and who did it
+ * (0538), and the room hears it (`tellRoomOfChildAct`).
  */
 export async function removeSessionAgent(p: {
   userId: string;
@@ -377,6 +403,9 @@ export async function removeSessionAgent(p: {
   };
   agentId: string;
   reasoning?: string;
+  removeAs?: RemoveAs;
+  /** The agent the same act put on the session: the removal is a reassign. */
+  handedToAgentId?: string;
 }): Promise<{ removal?: AgentHandOffDecision; agentIds: string[] }> {
   const removing = p.agentId.trim();
   const agentIds = Array.isArray(p.session.agentIds) ? p.session.agentIds : [];
@@ -391,14 +420,26 @@ export async function removeSessionAgent(p: {
       title: p.session.title,
       agentId: removing,
       ...(p.reasoning ? { reasoning: p.reasoning } : {}),
+      ...(p.removeAs ? { removeAs: p.removeAs } : {}),
     });
     if (removal.status !== "granted") return { removal, agentIds };
   }
   const { detachSessionAgent } = await import("./attach-session-agent.js");
+  const handedTo = p.handedToAgentId?.trim() || null;
   const detached = await detachSessionAgent({
     sessionId: p.session.id,
     agentId: removing,
     userId: p.userId,
+    fence: {
+      cause: removalCause({
+        removeAs: p.removeAs,
+        reassign: handedTo !== null && handedTo !== removing,
+      }),
+      actor: { userId: p.userId, agentUserId: p.agentUserId ?? null },
+      // The line names who acted: the agent when it acted itself.
+      lineByUserId: p.agentUserId ?? p.userId,
+      handedToAgentId: handedTo,
+    },
   });
   return {
     ...(removal ? { removal } : {}),

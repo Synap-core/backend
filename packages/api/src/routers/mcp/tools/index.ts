@@ -187,6 +187,7 @@ import {
 import { SESSION_CHANGE_KINDS } from "../../../services/focus-sessions/session-changes.js";
 import { REVIEW_PACKAGES } from "@synap-core/types/proposals/review-package";
 import { TRACK_PARTICIPANT_ACTIONS } from "../handlers/track-participants.js";
+import { REMOVE_AS } from "../../../services/focus-sessions/child-run-acts.js";
 import {
   MOVE_HOLD_INPUT,
   SESSION_MOVE_HOLD_INPUT,
@@ -3217,9 +3218,12 @@ export function toolDefinitions() {
             .string()
             .optional()
             .describe(
-              "Take ONE agent off the session roster (optional); the others stay. Yourself: applies at once (you will not work this session). Another agent: a proposal unless a rule allows it, like handing work on. Idempotent."
+              "One agent off. Yourself: at once. Another: proposed unless a rule allows; with addAgentId (reassign) always proposed. removeAs: stop ends its run, take_over makes it yours."
             )
         ),
+        // Its words ride `removeAgentId`'s (the token budget: one field, no
+        // second description).
+        removeAs: groupedInput("sessions", z.enum(REMOVE_AS).optional()),
         followPlaybookId: groupedInput(
           "sessions",
           z

@@ -2,9 +2,10 @@
  * THE run fence's write (0510, plan d8d386c6 item 1): mark a session's worker
  * runs REPLACED, so their writes are refused and they are never live again
  * (`runnerLiveSql`). One door for every act that replaces a run that is not a
- * newer claim: its agent taken off the session (`handoff`, the roster doors)
- * and the session ending (`closed`, `setSessionStatus`). A newer claim fences
- * through the claim itself (`services/focus-sessions/run-fence.ts`), which
+ * newer claim: its agent taken off the session (`handoff`, the roster doors;
+ * `stop`, `takeover` or `reassign` when the act says why) and the session
+ * ending (`closed`, `setSessionStatus`), with who did it (0538). A newer
+ * claim fences through the claim itself (`services/focus-sessions/run-fence.ts`), which
  * names the process that took over.
  *
  * Lives here so the session status write, which cannot import @synap/api,
@@ -39,14 +40,41 @@ import {
 type Db = PostgresJsDatabase<typeof schema>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
-/** What replaced a run, when it was not a newer run's claim (that one names its process). */
-export const RUN_FENCE_CAUSES = ["handoff", "closed"] as const;
+/**
+ * What replaced a run, when it was not a newer run's claim (that one names its
+ * process):
+ *   - `handoff`  its agent was taken off the session (no reason named);
+ *   - `closed`   the session ended;
+ *   - `stop`     a person (or their agent, approved) stopped the run;
+ *   - `takeover` a person took the session over from the agent;
+ *   - `reassign` the session was handed to another agent in the same act.
+ * The child acts (plan 50e1ee8e W2) write the last three.
+ */
+export const RUN_FENCE_CAUSES = [
+  "handoff",
+  "closed",
+  "stop",
+  "takeover",
+  "reassign",
+] as const;
 export type RunFenceCause = (typeof RUN_FENCE_CAUSES)[number];
 
 /**
+ * Who fenced a run (0538): the person the act was for (who acted, or who
+ * approved the agent's proposal) and the agent that acted or proposed it
+ * (absent when the person acted directly). The `WorkUnitActor` shape.
+ */
+export interface RunFenceActor {
+  userId?: string | null;
+  agentUserId?: string | null;
+}
+
+/**
  * Fence every unfenced worker run of `sessionIds` (of `agentUserIds` only,
- * when given), except the calling request's own run. Throws on a failed
- * write: the caller's act and the fence land together or not at all.
+ * when given), except the calling request's own run, recording what replaced
+ * it and who. Answers how many runner rows it fenced (0: no worker run was
+ * live there). Throws on a failed write: the caller's act and the fence land
+ * together or not at all.
  */
 export async function fenceSessionRuns(
   db: Db | Tx,
@@ -54,13 +82,19 @@ export async function fenceSessionRuns(
     sessionIds: readonly string[];
     agentUserIds?: readonly string[];
     by: RunFenceCause;
+    actor?: RunFenceActor;
   }
-): Promise<void> {
-  if (p.sessionIds.length === 0) return;
-  if (p.agentUserIds && p.agentUserIds.length === 0) return;
-  await db
+): Promise<number> {
+  if (p.sessionIds.length === 0) return 0;
+  if (p.agentUserIds && p.agentUserIds.length === 0) return 0;
+  const fenced = await db
     .update(sessionRunners)
-    .set({ fencedAt: sql`now()`, fencedBy: p.by })
+    .set({
+      fencedAt: sql`now()`,
+      fencedBy: p.by,
+      fencedByUserId: p.actor?.userId ?? null,
+      fencedByAgentId: p.actor?.agentUserId ?? null,
+    })
     .where(
       and(
         inArray(sessionRunners.sessionId, [...p.sessionIds]),
@@ -72,7 +106,9 @@ export async function fenceSessionRuns(
           : undefined,
         notTheCallersRun()
       )
-    );
+    )
+    .returning({ sessionId: sessionRunners.sessionId });
+  return fenced.length;
 }
 
 /**

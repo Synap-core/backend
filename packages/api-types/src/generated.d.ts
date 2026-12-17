@@ -54103,6 +54103,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				agentId: string;
 				id: string;
+				removeAs?: "stop" | "take_over" | undefined;
 			};
 			meta: object;
 			output: {

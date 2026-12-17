@@ -140,8 +140,27 @@ async function approveAgentRemoval({
     .limit(1);
   const { detachSessionAgent } =
     await import("../../../services/focus-sessions/attach-session-agent.js");
+  const { removalCause, REMOVE_AS } =
+    await import("../../../services/focus-sessions/child-run-acts.js");
+  // What the removal is (a child act the agent asked for), as filed.
+  const removeAs = (REMOVE_AS as readonly unknown[]).includes(
+    innerData.removeAs
+  )
+    ? (innerData.removeAs as (typeof REMOVE_AS)[number])
+    : undefined;
   const detached = owner
-    ? await detachSessionAgent({ sessionId, agentId, userId: owner.userId })
+    ? await detachSessionAgent({
+        sessionId,
+        agentId,
+        userId: owner.userId,
+        // The person who approved it, and the agent that asked (0538).
+        fence: {
+          cause: removalCause({ removeAs }),
+          actor: { userId, agentUserId: proposal.agentUserId ?? null },
+          lineByUserId: userId,
+          key: input.proposalId,
+        },
+      })
     : ({ status: "not_found" } as const);
   if (detached.status === "not_found") {
     throw new TRPCError({
@@ -1548,8 +1567,14 @@ export function registerFocusSessionExecutors(): void {
       const sessionId = proposal.targetId;
 
       // A removal filed under this door before it had its own
-      // (`focus_session/remove_agent`): approved the same way.
-      if (typeof innerData.removeAgentId === "string") {
+      // (`focus_session/remove_agent`): approved the same way. A REASSIGN
+      // carries both halves (`addAgentId` too) and is applied below.
+      const reassignFrom =
+        typeof innerData.removeAgentId === "string" &&
+        typeof innerData.addAgentId === "string"
+          ? innerData.removeAgentId
+          : null;
+      if (typeof innerData.removeAgentId === "string" && !reassignFrom) {
         return approveAgentRemoval({ proposal, userId, input, deps });
       }
 
@@ -1598,15 +1623,31 @@ export function registerFocusSessionExecutors(): void {
         await import("../../../services/focus-sessions/hand-role.js");
       const role = await roleAtApproval(session.userId, innerData, refusals);
 
-      const { attachSessionAgent } =
+      const { attachSessionAgent, reassignSessionAgent } =
         await import("../../../services/focus-sessions/attach-session-agent.js");
-      const attached = await attachSessionAgent({
-        sessionId,
-        agentId,
-        userId: session.userId,
-        viaProposalId: input.proposalId,
-        role,
-      });
+      // A REASSIGN (plan 50e1ee8e W2): the new agent on and the old one off
+      // in ONE transaction, the old run fenced `reassign`, the person who
+      // approved and the agent that asked recorded (0538).
+      const reassigned = reassignFrom
+        ? await reassignSessionAgent({
+            sessionId,
+            agentId,
+            removeAgentId: reassignFrom,
+            userId: session.userId,
+            viaProposalId: input.proposalId,
+            role,
+            actor: { userId, agentUserId: proposal.agentUserId ?? null },
+          })
+        : null;
+      const attached = reassigned
+        ? reassigned.attached
+        : await attachSessionAgent({
+            sessionId,
+            agentId,
+            userId: session.userId,
+            viaProposalId: input.proposalId,
+            role,
+          });
       if (attached.status === "not_found") {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -1651,7 +1692,10 @@ export function registerFocusSessionExecutors(): void {
       );
       return {
         success: true,
-        agentIds: attached.agentIds,
+        agentIds:
+          reassigned?.detached.status === "detached"
+            ? reassigned.detached.agentIds
+            : attached.agentIds,
         ...(refusals.length > 0 ? { refusals } : {}),
       };
     },

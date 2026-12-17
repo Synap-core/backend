@@ -59,6 +59,19 @@ describe("focus_session.assign_agent — an agent handing work to another agent"
     expect(nonWidenableFloorFor("focus_session.assign_agent")).toBeNull();
   });
 
+  it("a REASSIGN (the door forces a proposal: the hand-off also takes an agent off) is never executed by that rule", () => {
+    // plan 50e1ee8e W2: `gateAgentHandOff` with `replacesAgentId` passes
+    // `forcePropose`; rung 2.1 sits above every governance rule.
+    expect(
+      decideAgentPolicy({
+        ...pair,
+        governanceRuleVerdict: "auto",
+        governanceRuleId: "rule-hand-off",
+        forcePropose: true,
+      }).verdict
+    ).toBe("propose");
+  });
+
   it("is GRANTED as a session update: a key that may update a session may ask to hand it on", () => {
     expect(grantRequestKey("focus_session", "assign_agent")).toEqual({
       subject: "session",

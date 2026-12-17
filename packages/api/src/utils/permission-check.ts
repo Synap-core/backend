@@ -3694,10 +3694,29 @@ export function buildProposalSummary(
         ? data.agentName
         : "another agent";
     const noun = resolveObjectNoun("session").toLowerCase();
-    if (action === "remove_agent" || typeof data.removeAgentId === "string") {
+    // A REASSIGN (plan 50e1ee8e W2): one hand-off carrying both halves.
+    const reassign =
+      action === "assign_agent" &&
+      typeof data.removeAgentId === "string" &&
+      typeof data.addAgentId === "string";
+    if (
+      !reassign &&
+      (action === "remove_agent" || typeof data.removeAgentId === "string")
+    ) {
       return name
         ? `Take ${agent} off ${noun} "${name}"`
         : `Take ${agent} off a ${noun}`;
+    }
+    if (reassign) {
+      const replaced =
+        typeof data.removedAgentName === "string" &&
+        data.removedAgentName.trim()
+          ? data.removedAgentName
+          : "another agent";
+      const asRole = handedRoleClause(data);
+      return name
+        ? `Hand ${noun} "${name}" to ${agent}${asRole} in place of ${replaced}`
+        : `Hand a ${noun} to ${agent}${asRole} in place of ${replaced}`;
     }
     // The role it wears for this work travels with the hand (`handedRole`).
     const as = handedRoleClause(data);

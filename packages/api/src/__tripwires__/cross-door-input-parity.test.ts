@@ -789,6 +789,9 @@ const ASK_PERSON_WITHHELD = [
   // The role an added agent wears: rides with `addAgentId`, withheld too.
   "role",
   "removeAgentId",
+  // Why the agent comes off (stop / take over): rides with `removeAgentId`,
+  // withheld too.
+  "removeAs",
   "subjectEntityId",
   "targets",
   "projectId",

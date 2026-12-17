@@ -64,6 +64,8 @@ export const SESSION_UPDATE_KEYS: ReadonlySet<string> = new Set([
   "addAgentId",
   "removeAgentId",
   "agentName",
+  // A reassign: the agent the hand-off takes off in the same act.
+  "removedAgentName",
 ]);
 
 /** Who the request puts on the session or takes off it. */
@@ -72,6 +74,11 @@ export interface SessionRosterChange {
   agentId: string;
   /** The agent's name as the request carries it; null = not named. */
   agentName: string | null;
+  /**
+   * A REASSIGN (plan 50e1ee8e W2): the agent the same request takes off
+   * (`removeAgentId` beside `addAgentId`). Absent on a plain add or removal.
+   */
+  replaces?: { agentId: string; agentName: string | null };
 }
 
 export interface SessionOutputRow {
@@ -230,14 +237,25 @@ export function sessionUpdateView(
     typeof payload.progress === "number" && Number.isFinite(payload.progress)
       ? Math.max(0, Math.min(100, Math.round(payload.progress)))
       : null;
-  const removed = str(payload.removeAgentId);
-  const added = removed ? null : str(payload.addAgentId);
+  const toRemove = str(payload.removeAgentId);
+  const toAdd = str(payload.addAgentId);
+  // Both: a reassign, read as the hand-off it is, naming who it replaces.
+  const removed = toAdd ? null : toRemove;
+  const added = removed ? null : toAdd;
   const roster: SessionRosterChange | null =
     removed || added
       ? {
           change: removed ? "removed" : "added",
           agentId: (removed ?? added)!,
           agentName: str(payload.agentName),
+          ...(added && toRemove
+            ? {
+                replaces: {
+                  agentId: toRemove,
+                  agentName: str(payload.removedAgentName),
+                },
+              }
+            : {}),
         }
       : null;
   const view: SessionUpdateView = {
