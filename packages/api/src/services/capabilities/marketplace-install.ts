@@ -2464,6 +2464,33 @@ export async function assertApproverMayInstall(input: {
   });
 }
 
+/** Longest description a request card carries (one line, said whole). */
+const CARD_DESCRIPTION_MAX = 280;
+
+/**
+ * The words a `capability.install` request card names its package with: the
+ * catalog row's `name` and `description` (one line, clamped), each only when
+ * the row has it. From the catalog, never from the caller. Additive keys on
+ * `data`: every existing key keeps its meaning (`slug`, `kind`, …).
+ */
+export function marketInstallCardWords(
+  entry: Pick<CatalogCacheRowFull, "name" | "description"> | null
+): { name?: string; description?: string } {
+  const name = entry?.name?.trim();
+  const description = entry?.description?.replace(/\s+/g, " ").trim();
+  return {
+    ...(name ? { name } : {}),
+    ...(description
+      ? {
+          description:
+            description.length > CARD_DESCRIPTION_MAX
+              ? `${description.slice(0, CARD_DESCRIPTION_MAX - 1).trimEnd()}…`
+              : description,
+        }
+      : {}),
+  };
+}
+
 /**
  * Entry point for the `market.install` builtin verb and the console's
  * `marketplace.install`. The source's trust level decides first
@@ -2612,6 +2639,14 @@ export async function runMarketInstall(
         // against revision; the executor re-derives it from the package.
         installReach: reach ?? "pod",
         params: input.params ?? {},
+        // What the card names: the package's catalog name and its one-line
+        // description, read here from the catalog row (never from the
+        // caller), so a template install reads "Install the Finance space"
+        // with what it is (`describeMarketInstallProposal`,
+        // `@synap-core/types/proposals`) instead of "Install Tool". Pinned
+        // against revision with the slug (`PROTECTED_FIELDS_BY_TYPE`): the
+        // card's words cannot be moved off the package it installs.
+        ...marketInstallCardWords(entry),
         ...(notices.length > 0 ? { risks: notices } : {}),
         ...(input.projectId ? { projectId: input.projectId } : {}),
         ...(input.projectName ? { projectName: input.projectName } : {}),

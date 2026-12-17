@@ -66,6 +66,11 @@ export {
 } from "./session-update.js";
 export { dutyRequestView, type DutyRequestView } from "./duty.js";
 export {
+  MARKET_INSTALL_PROPOSAL_TYPE,
+  describeMarketInstallProposal,
+  type MarketInstallReading,
+} from "./market-install.js";
+export {
   OUTBOUND_TYPES,
   outboundFlowView,
   outboundTypeOf,

@@ -15,6 +15,8 @@
  * server · Hetzner cloud", the pod's `review.toolRun`) — it read "Run Tool";
  * a deploy approval names the step, commit and repo it lets ship
  * (`describeDevDeployProposal`) — it read "Approve deploy Session …"; a
+ * workspace template's install names the space it makes ("Install the
+ * Finance space", `./market-install.ts`) — it read "Install Tool"; a
  * capture says what it saves ("Save 3 decisions", `./capture.ts`) — it read
  * "Import"; an import says how many files it brings in ("Import 239 files",
  * `./import.ts`) — it read "Capture"; every other proposal is its imperative verb + noun
@@ -37,6 +39,7 @@ import {
 import { describeHeldWritesProposal } from "../deferred-writes.js";
 import { describeDevDeployProposal } from "../dev-deploy.js";
 import { describeVerbRunProposal, reviewToolRun } from "../capability-run.js";
+import { describeMarketInstallProposal } from "./market-install.js";
 import { proposalsT } from "../copy.js";
 import {
   buildObjectActionTitle,
@@ -123,6 +126,12 @@ export function proposalHeading(
     // a524c103"), before the generic "<action> · <tool>" of a tool run.
     describeVerbRunProposal({ proposalType: p.proposalType, data: payload })
       ?.title ??
+    // A workspace template's install names the space it makes ("Install the
+    // Finance space"), never "Install Tool" (report 7aed31fc).
+    describeMarketInstallProposal({
+      proposalType: p.proposalType,
+      data: payload,
+    })?.title ??
     toolRunTitle ??
     describeDevDeployProposal({ proposalType: p.proposalType, data: payload })
       ?.title ??

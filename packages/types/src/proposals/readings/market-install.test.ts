@@ -1,0 +1,88 @@
+import { describe, expect, it } from "vitest";
+import { describeMarketInstallProposal } from "./market-install.js";
+import { proposalHeading } from "./title.js";
+import { proposalsT } from "../copy.js";
+
+/**
+ * A workspace template's install request reads as the space it makes
+ * (report 7aed31fc): it read "Install Tool", then listed raw fields.
+ */
+const row = {
+  targetType: "capability",
+  targetId: "market:template:finance",
+  targetName: null,
+  proposalType: "capability.install",
+};
+const data = {
+  slug: "finance",
+  kind: "template",
+  version: "1.4.0",
+  source: "synap",
+  listingSha256: null,
+  installReach: "pod",
+  params: {},
+  name: "Finance",
+  description: "Revenue, invoices and cash flow, in one space.",
+};
+
+describe("describeMarketInstallProposal", () => {
+  it("names the space by the template's catalog name, with its one line", () => {
+    expect(describeMarketInstallProposal({ ...row, data })).toEqual({
+      title: "Install the Finance space",
+      name: "Finance",
+      description: "Revenue, invoices and cash flow, in one space.",
+    });
+  });
+
+  it("a request filed before the pod stamped the name: its slug, humanized", () => {
+    const { name: _name, description: _description, ...older } = data;
+    expect(describeMarketInstallProposal({ ...row, data: older })).toEqual({
+      title: "Install the Finance space",
+      name: "Finance",
+      description: null,
+    });
+  });
+
+  it("reads only a template install", () => {
+    expect(
+      describeMarketInstallProposal({
+        ...row,
+        data: { ...data, kind: "capability" },
+      })
+    ).toBeNull();
+    expect(
+      describeMarketInstallProposal({ proposalType: "capability.run", data })
+    ).toBeNull();
+    expect(
+      describeMarketInstallProposal({ ...row, data: { kind: "template" } })
+    ).toBeNull();
+    expect(describeMarketInstallProposal({ ...row, data: null })).toBeNull();
+  });
+
+  it("French says the space too", () => {
+    expect(
+      proposalsT("fr")("proposals.reading.install.space", { name: "Finance" })
+    ).toBe("Installer l’espace Finance");
+  });
+});
+
+describe("the ONE title reader", () => {
+  it("titles a template install by its space, never 'Install Tool'", () => {
+    const heading = proposalHeading(row, data);
+    expect(heading.heading).toBe("Install the Finance space");
+    expect(heading.title).toBe("Install the Finance space");
+    expect(heading.generic).toBe(false);
+  });
+
+  it("a tool install keeps the generic title, now naming the package", () => {
+    const heading = proposalHeading(row, {
+      ...data,
+      kind: "capability",
+      slug: "gmail",
+      name: "Gmail",
+    });
+    expect(heading.generic).toBe(true);
+    expect(heading.heading).not.toMatch(/space/);
+    expect(heading.heading).toContain("Gmail");
+  });
+});
