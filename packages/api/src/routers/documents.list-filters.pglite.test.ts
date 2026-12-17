@@ -221,6 +221,11 @@ beforeAll(async () => {
 const caller = (userId: string) =>
   documentsRouter.createCaller({ authenticated: true, userId } as never);
 type Listed = Awaited<ReturnType<ReturnType<typeof caller>["list"]>>;
+/** The next page's cursor, as the page builds it: the last row drawn. */
+const cursorOf = (res: Listed): string => {
+  const last = res.documents[res.documents.length - 1]!;
+  return `${new Date(last.updatedAt).toISOString()}|${last.id}`;
+};
 const titles = (res: Listed) =>
   res.documents.map((d: { title: string }) => d.title);
 
@@ -310,16 +315,19 @@ describe("documents.list: filters", () => {
   });
 
   it("pages through rows changed at the same moment without repeating one", async () => {
+    // Three rows share one `updated_at`: the keyset's `id` tells them apart.
     const seen: string[] = [];
-    for (let offset = 0; offset < 3; offset++) {
+    let cursor: string | undefined;
+    for (let i = 0; i < 3; i++) {
       const res = await caller(OWNER).list({
         search: "same moment",
         limit: 1,
-        offset,
         withTotal: true,
+        ...(cursor ? { cursor } : {}),
       });
-      expect(res.pagination.total).toBe(3);
+      if (i === 0) expect(res.pagination.total).toBe(3);
       seen.push(...titles(res));
+      cursor = cursorOf(res);
     }
     expect(seen.sort()).toEqual([
       "Same moment 1",
@@ -329,7 +337,7 @@ describe("documents.list: filters", () => {
   });
 });
 
-describe("documents.list: an infinite list pages by cursor", () => {
+describe("documents.list: an infinite list pages by keyset cursor", () => {
   it("counts on the first page only, and reaches every row once by cursor", async () => {
     const first = await caller(OWNER).list({ limit: 4, withTotal: true });
     expect(first.pagination).toEqual({
@@ -339,7 +347,7 @@ describe("documents.list: an infinite list pages by cursor", () => {
       total: DOCS.length,
     });
     const seen = titles(first);
-    let cursor = first.pagination.offset + first.pagination.limit;
+    let cursor = cursorOf(first);
     let more = first.pagination.hasMore;
     while (more) {
       const next = await caller(OWNER).list({
@@ -349,12 +357,24 @@ describe("documents.list: an infinite list pages by cursor", () => {
       });
       // A later page never counts again.
       expect("total" in next.pagination).toBe(false);
-      expect(next.pagination.offset).toBe(cursor);
       seen.push(...titles(next));
-      cursor = next.pagination.offset + next.pagination.limit;
+      cursor = cursorOf(next);
       more = next.pagination.hasMore;
     }
     expect([...seen].sort()).toEqual(DOCS.map((d) => d.title).sort());
+  });
+
+  it("refuses a cursor that is not a row of the list", async () => {
+    for (const cursor of [
+      "4",
+      "2026-13-45T00:00:00.000Z|" + WS_A,
+      "2026-12-17T10:00:00.000Z|not-a-uuid-not-a-uuid-not-a-uuid-xx",
+    ]) {
+      await expect(
+        caller(OWNER).list({ limit: 4, cursor }),
+        cursor
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
   });
 });
 
@@ -406,5 +426,36 @@ describe("documents.list: the floor stays the caller's own", () => {
       expect(titles(res), JSON.stringify(input)).toEqual([]);
       expect(res.pagination.total, JSON.stringify(input)).toBe(0);
     }
+  });
+});
+
+// Runs last: it edits a row, which reorders the list.
+describe("documents.list: a document edited between two pages", () => {
+  it("is never listed twice, and pushes no unchanged row out of the list", async () => {
+    const first = await caller(OWNER).list({ limit: 4 });
+    const shown = titles(first);
+    // A row further down is edited now: it moves to the top of the list.
+    const edited = "Same moment 3";
+    expect(shown).not.toContain(edited);
+    await q(`update documents set updated_at = now() where title = $1`, [
+      edited,
+    ]);
+    const seen = [...shown];
+    let cursor = cursorOf(first);
+    let more = first.pagination.hasMore;
+    while (more) {
+      const next = await caller(OWNER).list({ limit: 4, cursor });
+      seen.push(...titles(next));
+      cursor = cursorOf(next);
+      more = next.pagination.hasMore;
+    }
+    // Every unchanged row once; nothing twice (an offset page would repeat
+    // the first page's last row). The edited one waits for the next first
+    // page, where it now leads.
+    expect(seen.filter((t, i) => seen.indexOf(t) !== i)).toEqual([]);
+    const unchanged = DOCS.map((d) => d.title).filter((t) => t !== edited);
+    for (const t of unchanged) expect(seen, t).toContain(t);
+    const fresh = await caller(OWNER).list({ limit: 4 });
+    expect(titles(fresh)[0]).toBe(edited);
   });
 });

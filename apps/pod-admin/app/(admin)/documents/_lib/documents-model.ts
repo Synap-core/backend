@@ -12,6 +12,7 @@
 import type { AppRouter } from "@synap-core/api-types";
 import type { inferRouterInputs } from "@trpc/server";
 import { isUuid } from "@synap-core/types/property-render";
+import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 
 /** Rows per page. */
 export const DOCUMENTS_LIMIT = 25;
@@ -65,10 +66,10 @@ type ListInput = inferRouterInputs<AppRouter>["documents"]["list"];
 
 /**
  * The one read of the page: `documents.list` with the filters set and the
- * count, which the door reads on the first page only. The page's offset is
- * the infinite list's cursor (`nextDocumentsCursor`), never part of it.
+ * count, which the door reads on the first page only. The next page is the
+ * infinite list's cursor (`nextDocumentsCursor`), never part of it.
  */
-export function documentsListInput(
+export function documentsPageQuery(
   filters: DocumentsFilters
 ): Omit<ListInput, "cursor" | "offset"> {
   return {
@@ -80,12 +81,26 @@ export function documentsListInput(
   };
 }
 
-/** Where the next page starts, from the last page's `pagination`; none at the end. */
+/**
+ * The next page's cursor: the last row this page drew, as the door reads it
+ * (`<updatedAt ISO>|<id>`, a keyset); none at the end. A row edited between
+ * two pages then moves to the top instead of shifting the rest.
+ */
 export function nextDocumentsCursor(last: {
-  pagination: { hasMore: boolean; offset: number; limit: number };
-}): number | undefined {
-  const p = last.pagination;
-  return p.hasMore ? p.offset + p.limit : undefined;
+  pagination: { hasMore: boolean };
+  documents: ReadonlyArray<{ id: string; updatedAt: Date | string }>;
+}): string | undefined {
+  const row = last.documents[last.documents.length - 1];
+  if (!last.pagination.hasMore || !row) return undefined;
+  return `${new Date(row.updatedAt).toISOString()}|${row.id}`;
+}
+
+/** The rows of every page drawn, each once (a key appears once in the list). */
+export function distinctById<T extends { id: string }>(
+  rows: readonly T[]
+): T[] {
+  const seen = new Set<string>();
+  return rows.filter((r) => (seen.has(r.id) ? false : (seen.add(r.id), true)));
 }
 
 export type DocumentsListState =
@@ -115,24 +130,45 @@ export function documentsListState(input: {
   return "rows";
 }
 
-/** The spaces read, as the row needs it. */
+/** The spaces read (`workspaces.list`, the person's memberships). */
 export type SpacesRead =
   | { state: "loading" }
   | { state: "failed" }
-  | { state: "ready"; names: ReadonlyMap<string, string> };
+  | {
+      state: "ready";
+      names: ReadonlyMap<string, string>;
+      /** The person's role in each space they are a member of. */
+      roles: ReadonlyMap<string, string | null>;
+    };
 
 /**
- * Where a document lives, in words: its space's name, "Pod-wide" for none,
- * and, when the name is not known, why (the spaces read failed, or the
- * space is one this person does not belong to). Never a raw id.
+ * Where a document lives, in words: its space's name, "Not in a space" for
+ * none (a document outside every space is its owner's), and, when the name
+ * is not known, why (the spaces read failed, or the space is one this
+ * person does not belong to). Never a raw id.
  */
 export function documentSpaceWord(
   workspaceId: string | null,
   spaces: SpacesRead,
-  words: { podWide: string; unknown: string; failed: string }
+  words: { noSpace: string; unknown: string; failed: string }
 ): string | null {
-  if (!workspaceId) return words.podWide;
+  if (!workspaceId) return words.noSpace;
   if (spaces.state === "loading") return null;
   if (spaces.state === "failed") return words.failed;
   return spaces.names.get(workspaceId) ?? words.unknown;
+}
+
+/**
+ * Whether New document may write where it would: outside every space (the
+ * person's own), or in the chosen space only when they may write there
+ * (`isSpaceWriteRole`: owner, admin, editor). A viewer, a space they only
+ * see, or roles not read yet: no button, never one that fails.
+ */
+export function canCreateDocumentIn(
+  space: string | null,
+  spaces: SpacesRead
+): boolean {
+  if (space === null) return true;
+  if (spaces.state !== "ready") return false;
+  return isSpaceWriteRole(spaces.roles.get(space) ?? null);
 }

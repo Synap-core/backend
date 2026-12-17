@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const SPACE = "aaaaaaaa-0000-4000-8000-000000000001";
 const DOC_A = "11111111-0000-4000-8000-000000000001";
 const DOC_B = "22222222-0000-4000-8000-000000000002";
+const VIEWED = "bbbbbbbb-0000-4000-8000-000000000002";
 
 type Read = {
   isLoading: boolean;
@@ -99,7 +100,8 @@ const answered = (rows: unknown[]): Read => ({
 const failedFirst: Read = {
   isLoading: false,
   isError: true,
-  error: new Error("pod down"),
+  // An opaque failure: no reason a person could read.
+  error: new Error("ECONNRESET"),
   data: undefined,
 };
 const draw = () => renderToStaticMarkup(<DocumentsPage />);
@@ -114,7 +116,10 @@ beforeEach(() => {
     isLoading: false,
     isError: false,
     error: null,
-    data: [{ id: SPACE, name: "Sales" }],
+    data: [
+      { id: SPACE, name: "Sales", role: "editor" },
+      { id: VIEWED, name: "Board", role: "viewer" },
+    ],
   };
 });
 
@@ -202,7 +207,9 @@ describe("DocumentsPage", () => {
     expect(count(html, `href="/open/document/${DOC_A}"`)).toBe(1);
     expect(count(html, `href="/open/document/${DOC_B}"`)).toBe(1);
     expect(html).toContain("Sales");
-    expect(html).toContain(en["row.podWide"]);
+    // A document outside every space is its owner's: never "pod-wide".
+    expect(html).toContain(">Not in a space<");
+    expect(html).not.toContain("Pod-wide");
     // The vocabulary's words for the formats.
     expect(html).toContain(">Text<");
     expect(html).toContain(">HTML artifact<");
@@ -239,5 +246,54 @@ describe("DocumentsPage", () => {
       expect(count(html, `>${en["new.label"]}<`)).toBe(1);
       expect(count(html, "bg-primary")).toBeLessThanOrEqual(1);
     }
+  });
+
+  it("draws each row once, even when two pages answer the same one", () => {
+    h.list = {
+      isLoading: false,
+      isError: false,
+      error: null,
+      data: { pages: [page(ROWS), page([ROWS[1]])], pageParams: [null, "x"] },
+    };
+    expect(count(draw(), `href="/open/document/${DOC_B}"`)).toBe(1);
+  });
+
+  it("draws no New document in a space the person only views", () => {
+    h.search = `space=${VIEWED}`;
+    h.list = answered([]);
+    const html = draw();
+    expect(html).not.toContain(`>${en["new.label"]}<`);
+    expect(html).not.toContain(`>${en["list.emptyAct"]}<`);
+    // In a space they edit, it is there.
+    h.search = `space=${SPACE}`;
+    expect(draw()).toContain(`>${en["new.label"]}<`);
+  });
+
+  it("says why a read failed when the pod said, never that it did not answer", () => {
+    h.list = {
+      ...failedFirst,
+      error: new Error("You cannot read documents in this space"),
+    };
+    const html = draw();
+    expect(html).toContain(
+      "Couldn’t read your documents (You cannot read documents in this space). Nothing was changed."
+    );
+    expect(html).not.toContain("did not answer");
+  });
+
+  it("says the spaces could not be read, with Retry, never an empty Space chip", () => {
+    h.spaces = {
+      isLoading: false,
+      isError: true,
+      error: new Error("x"),
+      data: undefined,
+    };
+    const html = draw();
+    expect(html).toContain(
+      `${en["filter.space.failed"]} · ${en["filter.space.retry"]}`
+    );
+    expect(html).not.toContain(
+      `${en["filter.space"]}: ${en["filter.space.all"]}`
+    );
   });
 });

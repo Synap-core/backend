@@ -9,9 +9,11 @@ import { catalogProblems } from "@synap-core/types/i18n";
 import { en, fr } from "./copy";
 import {
   DOCUMENTS_LIMIT,
+  canCreateDocumentIn,
+  distinctById,
   documentSpaceWord,
   documentsFiltersFrom,
-  documentsListInput,
+  documentsPageQuery,
   documentsListState,
   hasDocumentsFilters,
   nextDocumentsCursor,
@@ -80,9 +82,9 @@ describe("documentsFiltersFrom", () => {
   });
 });
 
-describe("documentsListInput", () => {
+describe("documentsPageQuery", () => {
   it("asks a page and its count, with no filter when none is set", () => {
-    expect(documentsListInput(NONE)).toEqual({
+    expect(documentsPageQuery(NONE)).toEqual({
       limit: DOCUMENTS_LIMIT,
       withTotal: true,
     });
@@ -95,7 +97,7 @@ describe("documentsListInput", () => {
       space: SPACE,
       type: "markdown" as const,
     };
-    expect(documentsListInput(filters)).toEqual({
+    expect(documentsPageQuery(filters)).toEqual({
       limit: DOCUMENTS_LIMIT,
       withTotal: true,
       search: "brief",
@@ -108,30 +110,72 @@ describe("documentsListInput", () => {
 });
 
 describe("nextDocumentsCursor", () => {
-  it("starts the next page where the last ended, and stops at the end", () => {
+  const last = {
+    id: "dddddddd-0000-4000-8000-000000000004",
+    updatedAt: new Date("2026-12-16T10:00:00.123Z"),
+  };
+  it("names the last row drawn (a keyset), and stops at the end", () => {
     expect(
       nextDocumentsCursor({
-        pagination: { hasMore: true, offset: 25, limit: 25 },
+        pagination: { hasMore: true },
+        documents: [{ id: "x", updatedAt: new Date() }, last],
       })
-    ).toBe(50);
+    ).toBe(`2026-12-16T10:00:00.123Z|${last.id}`);
     expect(
-      nextDocumentsCursor({
-        pagination: { hasMore: false, offset: 25, limit: 25 },
-      })
+      nextDocumentsCursor({ pagination: { hasMore: false }, documents: [last] })
+    ).toBeUndefined();
+    expect(
+      nextDocumentsCursor({ pagination: { hasMore: true }, documents: [] })
     ).toBeUndefined();
   });
 });
 
-describe("a row's words", () => {
-  const words = { podWide: "Pod-wide", unknown: "Unknown", failed: "Failed" };
+describe("distinctById", () => {
+  it("keeps each row once, in its first place", () => {
+    expect(
+      distinctById([{ id: "a" }, { id: "b" }, { id: "a" }]).map((r) => r.id)
+    ).toEqual(["a", "b"]);
+  });
+});
 
-  it("names the space, says pod-wide, and says why a name is missing", () => {
+describe("canCreateDocumentIn", () => {
+  const ready = {
+    state: "ready" as const,
+    names: new Map<string, string>(),
+    roles: new Map<string, string | null>([
+      ["edit", "editor"],
+      ["view", "viewer"],
+      ["seen", null],
+    ]),
+  };
+  it("writes outside every space, or where the role writes", () => {
+    expect(canCreateDocumentIn(null, ready)).toBe(true);
+    expect(canCreateDocumentIn("edit", ready)).toBe(true);
+  });
+  it("draws no button for a viewer, a space only seen, or roles not read", () => {
+    expect(canCreateDocumentIn("view", ready)).toBe(false);
+    expect(canCreateDocumentIn("seen", ready)).toBe(false);
+    expect(canCreateDocumentIn("other", ready)).toBe(false);
+    expect(canCreateDocumentIn("edit", { state: "loading" })).toBe(false);
+    expect(canCreateDocumentIn("edit", { state: "failed" })).toBe(false);
+  });
+});
+
+describe("a row's words", () => {
+  const words = {
+    noSpace: "Not in a space",
+    unknown: "Unknown",
+    failed: "Failed",
+  };
+
+  it("names the space, says not in a space, and says why a name is missing", () => {
     const ready = {
       state: "ready" as const,
       names: new Map([[SPACE, "Sales"]]),
+      roles: new Map<string, string | null>(),
     };
     expect(documentSpaceWord(SPACE, ready, words)).toBe("Sales");
-    expect(documentSpaceWord(null, ready, words)).toBe("Pod-wide");
+    expect(documentSpaceWord(null, ready, words)).toBe("Not in a space");
     expect(documentSpaceWord("other", ready, words)).toBe("Unknown");
     expect(documentSpaceWord(SPACE, { state: "failed" }, words)).toBe("Failed");
     expect(documentSpaceWord(SPACE, { state: "loading" }, words)).toBeNull();

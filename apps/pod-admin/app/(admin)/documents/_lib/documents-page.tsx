@@ -16,7 +16,9 @@
  *
  * "New document" writes through the existing door (`documents.create`: a
  * text document named "Untitled document", since the door requires a
- * title; in the chosen space when one is chosen) and opens it. No "HTML
+ * title; in the chosen space when one is chosen) and opens it. It is drawn
+ * only where the person may write: outside every space, or a space where
+ * their role writes (`canCreateDocumentIn`). No "HTML
  * artifact" or "From a template" yet: a blank HTML page has nothing to edit
  * it here, and document templates do not exist yet.
  *
@@ -61,10 +63,12 @@ import {
   DOCUMENT_TYPE_FILTERS,
   SPACE_PARAM,
   TYPE_PARAM,
+  canCreateDocumentIn,
+  distinctById,
   documentSpaceWord,
   documentsFiltersFrom,
-  documentsListInput,
   documentsListState,
+  documentsPageQuery,
   hasDocumentsFilters,
   nextDocumentsCursor,
   type DocumentTypeFilter,
@@ -100,7 +104,7 @@ export function DocumentsPage() {
   // One list per set of filters: no placeholder, so a new filter never
   // draws the old filter's rows as its own (loading, then its answer).
   const list = trpc.documents.list.useInfiniteQuery(
-    documentsListInput(filters),
+    documentsPageQuery(filters),
     {
       getNextPageParam: nextDocumentsCursor,
       staleTime: 15_000,
@@ -140,7 +144,8 @@ export function DocumentsPage() {
     });
 
   const pages = list.data?.pages ?? [];
-  const rows = pages.flatMap((p) => p.documents) as DocumentRow[];
+  // Each row once, even if two pages ever answered the same one.
+  const rows = distinctById(pages.flatMap((p) => p.documents) as DocumentRow[]);
   const total = pages[0]?.pagination.total ?? null;
   const state = documentsListState({
     isError: list.isError,
@@ -155,11 +160,15 @@ export function DocumentsPage() {
       ? {
           state: "ready",
           names: new Map(spaces.data.map((s) => [s.id, s.name])),
+          roles: new Map(spaces.data.map((s) => [s.id, s.role ?? null])),
         }
       : { state: "loading" };
+  // New document only where it can write: never a button that fails.
+  const canCreate = canCreateDocumentIn(filters.space, spacesRead);
+  const why = readableError(list.error?.message);
   const spaceWord = (workspaceId: string | null) =>
     documentSpaceWord(workspaceId, spacesRead, {
-      podWide: t("row.podWide"),
+      noSpace: t("row.noSpace"),
       unknown: t("row.spaceUnknown"),
       failed: t("row.spaceFailed"),
     });
@@ -202,17 +211,32 @@ export function DocumentsPage() {
         }
         filters={
           <>
-            <FilterChip
-              label={t("filter.space")}
-              allLabel={t("filter.space.all")}
-              param={SPACE_PARAM}
-              value={filters.space}
-              showCount={false}
-              options={(spaces.data ?? []).map((s) => ({
-                id: s.id,
-                label: s.name,
-              }))}
-            />
+            {spaces.isError ? (
+              // A failed read is said, with its way back: never an empty
+              // list of spaces.
+              <Button
+                size="sm"
+                variant="flat"
+                radius="md"
+                className="h-8 shrink-0"
+                aria-label={`${t("filter.space.failed")}: ${t("filter.space.retry")}`}
+                onPress={() => void spaces.refetch()}
+              >
+                {t("filter.space.failed")} · {t("filter.space.retry")}
+              </Button>
+            ) : spaces.data ? (
+              <FilterChip
+                label={t("filter.space")}
+                allLabel={t("filter.space.all")}
+                param={SPACE_PARAM}
+                value={filters.space}
+                showCount={false}
+                options={spaces.data.map((s) => ({
+                  id: s.id,
+                  label: s.name,
+                }))}
+              />
+            ) : null}
             <FilterChip<DocumentTypeFilter>
               label={t("filter.type")}
               allLabel={t("filter.type.all")}
@@ -227,16 +251,18 @@ export function DocumentsPage() {
           </>
         }
         primary={
-          <Button
-            color="primary"
-            size="sm"
-            radius="md"
-            startContent={<Plus className="h-3.5 w-3.5" aria-hidden />}
-            isLoading={create.isPending}
-            onPress={newDocument}
-          >
-            {t("new.label")}
-          </Button>
+          canCreate && (
+            <Button
+              color="primary"
+              size="sm"
+              radius="md"
+              startContent={<Plus className="h-3.5 w-3.5" aria-hidden />}
+              isLoading={create.isPending}
+              onPress={newDocument}
+            >
+              {t("new.label")}
+            </Button>
+          )
         }
       />
 
@@ -246,14 +272,15 @@ export function DocumentsPage() {
         loading={state === "loading"}
         isError={state === "failed"}
         onRetry={() => void list.refetch()}
-        errorMessage={t("list.failed")}
+        errorMessage={why ? t("list.failedWhy", { why }) : t("list.failed")}
         rowCount={rows.length}
         emptyMessage={
           <span className="flex flex-col items-center gap-2">
             <span>{filtered ? t("list.noMatch") : t("list.empty")}</span>
             {filtered
               ? quiet(t("list.clear"), clearFilters)
-              : quiet(t("list.emptyAct"), newDocument, create.isPending)}
+              : canCreate &&
+                quiet(t("list.emptyAct"), newDocument, create.isPending)}
           </span>
         }
         skeletonRows={6}

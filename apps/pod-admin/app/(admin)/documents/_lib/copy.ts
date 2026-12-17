@@ -16,10 +16,13 @@ export const en = {
   "search.label": "Search titles",
   "filter.space": "Space",
   "filter.space.all": "All spaces",
+  "filter.space.failed": "Couldn’t read your spaces",
+  "filter.space.retry": "Retry",
   "filter.type": "Type",
   "filter.type.all": "All types",
-  "list.failed":
-    "Couldn’t read your documents. The pod did not answer. Your documents are not gone, and nothing was changed.",
+  "list.failed": "Couldn’t read your documents. Nothing was changed.",
+  "list.failedWhy":
+    "Couldn’t read your documents ({why}). Nothing was changed.",
   "list.partial":
     "Couldn’t refresh the list: these are the documents read last time.",
   "list.moreFailed": "Couldn’t read more documents.",
@@ -30,7 +33,7 @@ export const en = {
     "No documents yet. A document is text you write and read: a brief, a memo, meeting notes.",
   "list.emptyAct": "Write the first one",
   "row.untitled": "Untitled document",
-  "row.podWide": "Pod-wide",
+  "row.noSpace": "Not in a space",
   "row.spaceUnknown": "A space you cannot see",
   "row.spaceFailed": "Couldn’t read its space",
   "row.changed": "changed {when}",
@@ -46,10 +49,13 @@ export const fr: Catalog<typeof en> = {
   "search.label": "Rechercher dans les titres",
   "filter.space": "Espace",
   "filter.space.all": "Tous les espaces",
+  "filter.space.failed": "Impossible de lire vos espaces",
+  "filter.space.retry": "Réessayer",
   "filter.type": "Type",
   "filter.type.all": "Tous les types",
-  "list.failed":
-    "Impossible de lire vos documents. Le pod n’a pas répondu. Vos documents ne sont pas perdus, et rien n’a été modifié.",
+  "list.failed": "Impossible de lire vos documents. Rien n’a été modifié.",
+  "list.failedWhy":
+    "Impossible de lire vos documents ({why}). Rien n’a été modifié.",
   "list.partial":
     "Impossible d’actualiser la liste : voici les documents lus la dernière fois.",
   "list.moreFailed": "Impossible de lire plus de documents.",
@@ -60,7 +66,7 @@ export const fr: Catalog<typeof en> = {
     "Aucun document pour l’instant. Un document est un texte que vous écrivez et lisez : un brief, un mémo, des notes de réunion.",
   "list.emptyAct": "Écrire le premier",
   "row.untitled": "Document sans titre",
-  "row.podWide": "Tout le pod",
+  "row.noSpace": "Hors espace",
   "row.spaceUnknown": "Un espace que vous ne voyez pas",
   "row.spaceFailed": "Impossible de lire son espace",
   "row.changed": "modifié {when}",
