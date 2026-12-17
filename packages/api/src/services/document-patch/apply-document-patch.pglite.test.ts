@@ -1942,6 +1942,36 @@ describe("applyDocumentPatch — an agent's question DEFINITION is materialized"
     expect(h.askSlots).toEqual([]);
   });
 
+  it("a whole-text resend that leaves the stored bare asks byte-identical goes through (filed, then approved); one that adds or changes one is refused", async () => {
+    const stored = `${BODY}\n${BARE}\n`;
+    const id = await newDocument(stored);
+    const resend = stored.replace("on Friday", "on Monday");
+    const whole = async (content: string) =>
+      asAgent(id, {
+        baseRevision: (await row(id)).content_revision,
+        ops: [{ op: "replace_all", content }],
+      });
+    // An agent's replace_all is always a proposal: filed, not refused.
+    const res = await whole(resend);
+    expect(res.status).toBe("proposed");
+    const data = h.gate[h.gate.length - 1]!.data;
+    // …and its approval writes it, the unchanged block kept (the approval guard).
+    await applyApprovedDocumentPatch(
+      { targetId: id, agentUserId: AGENT, data } as never,
+      USER
+    );
+    expect((await row(id)).content).toBe(resend);
+    // Adds a second copy: refused before anything is filed.
+    await expect(whole(`${resend}\n${BARE}\n`)).rejects.toThrow(
+      /not in a ```json block/
+    );
+    // Changes the stored one: refused.
+    await expect(whole(resend.replace("A1: where?", "A1?"))).rejects.toThrow(
+      /not in a ```json block/
+    );
+    expect(h.askSlots).toEqual([]);
+  });
+
   it("a person's write of the same bare ask is stored as written", async () => {
     const id = await newDocument();
     const res = await applyDocumentPatch({

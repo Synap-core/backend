@@ -17,12 +17,22 @@
  * A person's or the pod's write keeps its bytes.
  */
 
-import { scanAskDefinitions } from "@synap-core/markdown-core/embeds";
+import {
+  scanAskDefinitions,
+  type AskScanOptions,
+} from "@synap-core/markdown-core/embeds";
 
-/** True when one of `texts` holds a question definition (or a block that tried to be one). */
-export function holdsAskDefinition(texts: readonly string[]): boolean {
+/**
+ * True when one of `texts` holds a question definition (or a block that tried
+ * to be one). `options.unchanged`: blocks a whole-text write carries back
+ * byte-identical (`unchangedAskBlocks`) are left alone.
+ */
+export function holdsAskDefinition(
+  texts: readonly string[],
+  options?: AskScanOptions
+): boolean {
   return texts.some((t) => {
-    const scan = scanAskDefinitions(t);
+    const scan = scanAskDefinitions(t, options);
     return scan.definitions.length > 0 || scan.problems.length > 0;
   });
 }
@@ -96,13 +106,14 @@ export function unfiledAskDefinitionRefusal(
   texts: readonly string[],
   agentUserId: string | null | undefined,
   at: "write" | "approval" = "write",
-  door: AskRefusalDoor = "document"
+  door: AskRefusalDoor = "document",
+  options?: AskScanOptions
 ): string | null {
   if (!agentUserId) return null;
   let problem: string | null = null;
   let found = false;
   for (const text of texts) {
-    const scan = scanAskDefinitions(text);
+    const scan = scanAskDefinitions(text, options);
     if (scan.definitions.length > 0) found = true;
     if (scan.problems.length > 0) {
       found = true;
@@ -151,8 +162,15 @@ export function assertNoUnfiledAskDefinition(
   texts: readonly string[],
   agentUserId: string | null | undefined,
   at: "write" | "approval" = "write",
-  door: AskRefusalDoor = "document"
+  door: AskRefusalDoor = "document",
+  options?: AskScanOptions
 ): void {
-  const refusal = unfiledAskDefinitionRefusal(texts, agentUserId, at, door);
+  const refusal = unfiledAskDefinitionRefusal(
+    texts,
+    agentUserId,
+    at,
+    door,
+    options
+  );
   if (refusal) throw new UnfiledAskDefinitionError(refusal);
 }
