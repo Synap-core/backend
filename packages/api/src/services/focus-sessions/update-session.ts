@@ -2390,7 +2390,7 @@ export function boundRetireReason(value: unknown): string | undefined {
     .replace(/\s+/g, " ")
     .trim();
   if (!t) return undefined;
-  return t.length > RETIRE_REASON_MAX ? t.slice(0, RETIRE_REASON_MAX) : t;
+  return t;
 }
 
 /**
