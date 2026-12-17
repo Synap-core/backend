@@ -40,10 +40,15 @@
  *    not read; a space whose health read fails is `unavailable`, never a
  *    space with no issues; with no project, one space's report.
  *
+ *  - `data.kinds` on the project: a key bound to WA counts WA's part only, a
+ *    key granted WC counts WC's part only, the person every space it reads
+ *    (rules out "a bound or granted key counts the person's whole floor
+ *    narrowed to the project", finding a9dcbe57).
+ *
  * NOT COVERED: the tRPC twin `surfaces.frameRead` (a thin wrapper over the
- * same `frameRead`), and a key's grant (`canRead` with the grant: the
- * binding is the case driven here; the grant goes through the same
- * `callerReadsLens` per space).
+ * same `frameRead`), and a key's grant on the other ops (`canRead` with the
+ * grant: the binding is the case driven there; the grant goes through the
+ * same `callerReadsLens` per space).
  */
 import { describe, it, expect, beforeAll, afterEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -142,6 +147,7 @@ import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import { registerFrameReadRoutes } from "./frame-read.js";
 import { clearCallerProjectSpaces } from "../../../services/surfaces/frame-read.js";
+import { runWithGrant, type KeyGrant } from "@synap/database";
 import type { HubHono, HubVariables } from "./_shared.js";
 
 const A = randomUUID(); // the viewer
@@ -793,6 +799,50 @@ describe("a project's maps: one map of what the viewer reads in it", () => {
       expect(text).not.toContain(D_C);
     } finally {
       await q(`delete from relations where id = $1`, [FILE_C]);
+    }
+  });
+
+  it("data.kinds: a key bound to WA counts WA's part of the project only; a granted key its grants only; the person every space", async () => {
+    // D_C and a second deal of WC (A's) are filed in P for this case only:
+    // WA holds 1 deal of P, WC 2, so each floor has its own count.
+    const D_C2 = randomUUID();
+    const FILED = [randomUUID(), randomUUID()];
+    await q(
+      `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data)
+       values ($1,$2,$3,$4,'deal','Row','{}'::jsonb,'{}'::jsonb)`,
+      [D_C2, A, WC, DEAL]
+    );
+    await q(
+      `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values
+         ($1,$2,$3,$5,'belongs_to_project'), ($4,$2,$6,$5,'belongs_to_project')`,
+      [FILED[0], A, D_C, FILED[1], P, D_C2]
+    );
+    const deals = async (res: Response) => {
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { total: number }).total;
+    };
+    const body = (workspaceId: string | null) => ({
+      surface,
+      op: "data.kinds",
+      params: {},
+      workspaceId,
+      projectId: P,
+    });
+    try {
+      // The person: WA's deal and WC's two (B's deal in WB is not A's).
+      expect(await deals(await read(body(WA)))).toBe(3);
+      // A key bound to WA: WA's deal only, never A's whole floor.
+      expect(await deals(await read(body(WA), A, WA))).toBe(1);
+      // A key granted WC only: WC's two deals, not WA's.
+      const grant: KeyGrant = {
+        scopes: [{ permissions: ["*"], workspaceIds: [WC] }],
+        clientId: null,
+      };
+      const granted = await runWithGrant(grant, () => read(body(WC)));
+      expect(await deals(granted)).toBe(2);
+    } finally {
+      await q(`delete from relations where id = any($1::uuid[])`, [FILED]);
+      await q(`delete from entities where id = $1`, [D_C2]);
     }
   });
 
