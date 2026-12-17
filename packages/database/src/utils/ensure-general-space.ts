@@ -23,7 +23,7 @@ import { randomUUID } from "crypto";
 import { eq } from "drizzle-orm";
 import { users } from "../schema/users.js";
 import { workspaces, workspaceMembers } from "../schema/workspaces.js";
-import { isDomainHomeWorkspace } from "../services/workspace-resolution-service.js";
+import { isDomainHomeWorkspace } from "./workspace-home.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
 type Executor = any;
