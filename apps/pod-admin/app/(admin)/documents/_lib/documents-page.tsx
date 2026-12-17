@@ -10,9 +10,10 @@
  * and "Load more" (an infinite list, page-grammar §1). Each row is ONE door
  * to the document's page (`/open/document/<id>`). The read is
  * `documents.list`, the person's own floor (the documents of their spaces
- * and their own), never a pod-wide admin read, so a member opens it too
- * (plan v4 D5); the Space chip lists the spaces they belong to
- * (`workspaces.list`), the same floor.
+ * and their own), never a pod-wide admin read, so a member could open it
+ * once the console-nav tripwire's audited list takes it (plan v4 D5); the
+ * Space chip lists the spaces they belong to (`workspaces.list`), the same
+ * floor.
  *
  * "New document" writes through the existing door (`documents.create`: a
  * text document named "Untitled document", since the door requires a

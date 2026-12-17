@@ -340,14 +340,15 @@ export const NAV_PAGES = [
   {
     // Every document the person can read, in one list (founder, 17 Dec
     // 2026, plan v4: documents are a first-class part of the pod, under
-    // Data). A member's too (D5): its read is the person's own floor
-    // (`documents.list`, route-policy MEMBER_CONSOLE_PATHS).
+    // Data). Its read is the person's own floor (`documents.list`); a
+    // member's page waits on the audited list of the console-nav tripwire
+    // (plan v4 D5, asked of the founder).
     id: "documents",
     href: "/documents",
     label: "Documents",
     icon: "FileText",
     kind: "document",
-    audience: "member",
+    audience: "admin",
     spaceFilter: true,
   },
   {

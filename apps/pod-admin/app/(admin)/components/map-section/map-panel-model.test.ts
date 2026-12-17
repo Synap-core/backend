@@ -502,11 +502,9 @@ describe("the panel at rest", () => {
       "automations",
     ]);
     expect(engine.earlier).toBeNull();
-    // Kinds and Entities are admin pages: a member's Data holds the one
-    // page they open, Documents (their own floor, plan v4 D5).
-    expect(restFor("data", "member").cards.map((c) => c.page.id)).toEqual([
-      "documents",
-    ]);
+    // Kinds, Entities and Documents are admin pages: a member's Data holds
+    // no card.
+    expect(restFor("data", "member").cards).toEqual([]);
   });
 
   it("an owner who keeps operations off: every card of Data, no Earlier door", () => {
