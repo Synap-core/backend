@@ -252,9 +252,7 @@ describe("held exactly when the reader renders an ask it cannot draw", () => {
         UnfiledAskDefinitionError
       );
     } else {
-      expect(() =>
-        assertNoUnfiledAskDefinition([md], "agent-1")
-      ).not.toThrow();
+      expect(() => assertNoUnfiledAskDefinition([md], "agent-1")).not.toThrow();
     }
     // A person's write keeps its bytes either way.
     expect(() => assertNoUnfiledAskDefinition([md], null)).not.toThrow();

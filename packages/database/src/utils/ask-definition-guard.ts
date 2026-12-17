@@ -46,9 +46,7 @@ export type AskWriter = "agent" | "unattributed" | "person";
  * personal token (MCP clients on it too), an inbound hook key, a service
  * key, an AI-service delegation that names no agent.
  */
-export function askWriterOf(
-  agentUserId: string | null | undefined
-): AskWriter {
+export function askWriterOf(agentUserId: string | null | undefined): AskWriter {
   if (agentUserId) return "agent";
   if (getActingAgentUserId()) return "person";
   const grant = getRequestGrant();
@@ -59,10 +57,7 @@ export function askWriterOf(
  * The refusal an UNATTRIBUTED key's question gets, naming the block's line.
  * True for every such key: starting a session does not make it an agent.
  */
-export function unattributedAskMessage(
-  line: number,
-  problem?: string
-): string {
+export function unattributedAskMessage(line: number, problem?: string): string {
   return `This write holds a question (\`:::synap-ask\`, line ${line}), and the key it came with acts as no agent. A question is filed on an agent's session, so only an agent key can write one: nothing was written. Send it with an agent key, or remove the block (or write the question as plain text).${problem ? ` (Line ${line}: ${problem})` : ""}`;
 }
 

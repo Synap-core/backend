@@ -384,4 +384,3 @@ describe("scanAskDefinitions: what a reader would draw decides what is an ask (o
     expect(ms).toBeLessThan(20_000);
   });
 });
-
