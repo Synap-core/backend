@@ -79,6 +79,7 @@
     "synap_start_track": "next-pr",
     "synap_store_file": "next-pr",
     "synap_trigger_automation": "next-pr",
+    "synap_update_automation": "next-pr",
     "synap_update_document": "next-pr",
     "synap_update_entities": "next-pr",
     "synap_update_entity": "next-pr",

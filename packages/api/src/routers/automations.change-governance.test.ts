@@ -238,3 +238,32 @@ describe("a key that is not an agent is bounded by its grant", () => {
     expect(h.deletes).toBe(1);
   });
 });
+
+describe("an agent's edit says why (synap_update_automation, Hub PATCH)", () => {
+  it("the reason reaches the gate and stays out of the replayed change", async () => {
+    h.gateResult = {
+      granted: false,
+      proposalId: "proposal-2",
+      proposalType: "automation.update",
+    };
+    const result = await runWithActingAgent(AGENT, () =>
+      caller().update({
+        id: ID,
+        name: "Renamed",
+        reasoning: "The founder asked for a shorter name.",
+      })
+    );
+    expect(result).toMatchObject({
+      status: "proposed",
+      proposalId: "proposal-2",
+    });
+    expect(h.gateCalls[0]).toMatchObject({
+      action: "update",
+      reasoning: "The founder asked for a shorter name.",
+    });
+    const replayed = (
+      h.gateCalls[0]!.data as { update: Record<string, unknown> }
+    ).update;
+    expect(replayed).toEqual({ id: ID, name: "Renamed" });
+  });
+});
