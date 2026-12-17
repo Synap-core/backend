@@ -24596,6 +24596,17 @@ export interface TimeWindowResult {
 	/** How many (kind or role, date field) pairs were looked at. 0 = nothing declares a date. */
 	temporalFields: number;
 }
+/** What filing one more question costs, said back on every result (§11.4 Friction). */
+export interface AskCost {
+	/** Open questions in the session, this one included. */
+	openInSession: number;
+	/** The soft cap of open questions per session. */
+	openPerSessionCap: number;
+	/** Questions this agent filed today, this one included. */
+	askedTodayByAgent: number;
+	/** The soft cap of questions per agent per day. */
+	perAgentPerDayCap: number;
+}
 /**
  * Acknowledgment integrity for the single-write MCP doors (C1).
  *
@@ -24660,6 +24671,8 @@ export interface PostChannelMessageResult {
 	 * label (`ask-text.ts`): filed anyway, said back.
 	 */
 	slot?: {
+		/** What asking cost (A9): open questions and asks today, against the soft caps. */
+		askCost?: AskCost;
 		/** ONE CARD PER QUESTION: the open card this question was filed on instead. */
 		deduped?: {
 			asked: string;
