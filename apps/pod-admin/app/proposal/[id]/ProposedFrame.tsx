@@ -176,6 +176,12 @@ export function DecidedLine({
         strokeWidth={2.4}
       />
       <span className="font-medium text-foreground">{view.words}</span>
+      {view.kept && (
+        <>
+          <Dot />
+          <span data-decided-kept="">{view.kept}</span>
+        </>
+      )}
       {when && (
         <>
           <Dot />

@@ -275,6 +275,8 @@ export const en = {
   "decided.approvedBy": "Approved by {who}",
   "decided.approvedByRule": "Approved by a standing rule",
   "decided.approvedByYourRule": "Approved by your rule “{rule}”",
+  // Approved with some of its items left out (a board change's shapes).
+  "decided.kept": "Kept {kept} of {of}",
   "decided.undoRule": "Undo rule",
   "decided.editRule": "Edit rule",
   "decided.ruleUndone": "Rule taken back",
@@ -621,6 +623,7 @@ export const fr: Catalog<typeof en> = {
   "decided.approvedBy": "Approuvé par {who}",
   "decided.approvedByRule": "Approuvé par une règle permanente",
   "decided.approvedByYourRule": "Approuvé par votre règle «\u00a0{rule}\u00a0»",
+  "decided.kept": "{kept} sur {of} gardées",
   "decided.undoRule": "Annuler la règle",
   "decided.editRule": "Modifier la règle",
   "decided.ruleUndone": "Règle retirée",

@@ -56,7 +56,7 @@ import {
   UNDECIDED_PROPOSAL_STATUSES,
 } from "@synap/database";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
-import { readItemPackRefs } from "@synap-core/types/proposals/item-pack";
+import { proposalItemRefs } from "@synap-core/types/whiteboard";
 import type { PlanStepOutcome } from "@synap-core/types/proposals";
 import { ProposalStatus } from "@synap/database/schema";
 import type {
@@ -391,12 +391,19 @@ async function returnRejectedSlot(
  * The per-item doors (`rejectItem` / `restoreItem`) act on a PENDING proposal
  * only — a disposition written after approval is a decision nobody reads. And
  * when the proposal carries an item list whose entries name a `ref` (an item
- * pack: the cleanup pack, the update pack), the ref must be one of them: a typo would otherwise
- * persist a disposition that silently matches nothing. A composite graph has no
- * `items[].ref` and keeps its existing `$opN` / op-ref keys unchecked here.
+ * pack: the cleanup pack, the update pack; a board change's shapes), the ref
+ * must be one of them (`proposalItemRefs`): a typo or a shape the change does
+ * not touch would otherwise persist a disposition that silently matches
+ * nothing. A composite graph has no `items[].ref` and keeps its existing
+ * `$opN` / op-ref keys unchecked here.
  */
 function assertItemDoorWritable(
-  proposal: { status: string; data: unknown },
+  proposal: {
+    status: string;
+    data: unknown;
+    proposalType: string | null;
+    targetType: string | null;
+  },
   itemRef: string
 ): void {
   if (proposal.status !== ProposalStatus.PENDING) {
@@ -405,7 +412,7 @@ function assertItemDoorWritable(
       message: `Items can only be reviewed on a pending proposal (this one is ${proposal.status}).`,
     });
   }
-  const refs = readItemPackRefs(proposal.data);
+  const refs = proposalItemRefs(proposal);
   if (refs.length > 0 && !refs.includes(itemRef)) {
     throw new TRPCError({
       code: "BAD_REQUEST",
