@@ -212,6 +212,15 @@ export const EXTERNAL_HUB_WRITE_ROUTES: readonly string[] = [
   "POST /capabilities/execute",
 ];
 
+/**
+ * POSTs the grant fence classes a read (`GRANT_REST_POST_READS`: its own
+ * gate decides what the key may do) that run a write all the same: guarded
+ * like any write route (`POST /capabilities/execute` runs a capability).
+ */
+export const GUARDED_FENCE_READ_ROUTES: readonly string[] = [
+  "POST /capabilities/execute",
+];
+
 const PARAM_ID = "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8";
 
 /** `/files/:entityId/url` → a path the fence's patterns can be asked about. */
@@ -233,7 +242,11 @@ export function unguardedHubRoute(
   const m = method.toUpperCase();
   if (!WRITE_METHODS.has(m)) return "not-a-write";
   const concrete = concreteHubPath(path);
-  if (hubRouteClass(m, concrete) === "read") return "not-a-write";
+  if (
+    hubRouteClass(m, concrete) === "read" &&
+    !GUARDED_FENCE_READ_ROUTES.includes(`${m} ${path}`)
+  )
+    return "not-a-write";
   if (
     SECRET_HUB_WRITE_PATHS.includes(path) ||
     hubAuthSkipped(`/api/hub${concrete}`)

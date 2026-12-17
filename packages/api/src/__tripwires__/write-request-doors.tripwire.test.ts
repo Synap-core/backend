@@ -38,6 +38,7 @@ import { hubRouteClass } from "../access/grant-door-fence.js";
 import { hubProtocolRestApp } from "../routers/hub-protocol-rest.js";
 import {
   EXTERNAL_HUB_WRITE_ROUTES,
+  GUARDED_FENCE_READ_ROUTES,
   GUARDED_HUB_WRITE,
   SECRET_HUB_WRITE_PATHS,
   unguardedHubRoute,
@@ -226,9 +227,11 @@ describe("tripwire: every write door is guarded or allowlisted", () => {
   });
 
   it("the external routes and the secret paths name served routes (no stale entry)", () => {
+    // Served and guarded (`/capabilities/execute` is a fence read: it is in
+    // the served set, not the write-class one).
     expect(
-      EXTERNAL_HUB_WRITE_ROUTES.filter(
-        (d) => !hubDoors.some((h) => h.door === d) || !hubGuarded(d)
+      [...EXTERNAL_HUB_WRITE_ROUTES, ...GUARDED_FENCE_READ_ROUTES].filter(
+        (d) => !hubServed.some((h) => h.door === d) || !hubGuarded(d)
       )
     ).toEqual([]);
     expect(
