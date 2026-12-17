@@ -60,12 +60,10 @@
  *   2.5 DESTRUCTIVE_ACTIONS hard floor → always propose (delete/archive/purge/
  *                                    merge), regardless of ANY override rung
  *                                    below (ownership, rules, DEFAULT_AUTO_APPROVE,
- *                                     capability governance). EXCEPTION: caller
- *                                     opts in via `allowDestructiveAutoApprove`
- *                                     (the future "Crazy" mode; no production
- *                                     caller sets it today) — see below. The
- *                                     optimistic pod (`@internal`) yields it
- *                                     for a soft delete / archive ONLY.
+ *                                     capability governance). Its ONE yield:
+ *                                     the optimistic pod (`@internal`,
+ *                                     `floorsYield.internal`) for a soft
+ *                                     delete / archive (`isSoftDestroyWrite`).
  *   2.55 UNTRUSTED ORIGIN         → propose (tighten-only): a write whose acting
  *                                    channel origin is not owner-trusted
  *                                    (EXTERNAL / bridge / `source`-produced) is
@@ -504,21 +502,6 @@ export function classifySettingSensitivity(input: {
       // Unknown store at runtime — err toward the human (propose).
       return "loosening";
   }
-}
-
-/**
- * The ONE canonical reader of `workspaces.settings.governanceMode`, for
- * display (`getEffectiveGovernance`); no rung of the ladder reads the mode.
- * Structurally typed (not `WorkspaceSettings`) so this dependency-free package
- * never has to import a database schema type. Unrecognized/absent values
- * normalize to "standard" (the canonical default).
- */
-export function getWorkspaceGovernanceMode(
-  settings: { governanceMode?: unknown } | null | undefined
-): "standard" | "agent-owned" {
-  return settings?.governanceMode === "agent-owned"
-    ? "agent-owned"
-    : "standard";
 }
 
 /**
@@ -1764,17 +1747,6 @@ export interface AgentPolicyInput {
     internal?: boolean;
   };
   /**
-   * Explicit opt-in that lets a DESTRUCTIVE action (delete/archive/purge/merge)
-   * be resolved to "execute" by a downstream override rung (ownership, a
-   * governance rule, DEFAULT_AUTO_APPROVE, capability governance). Absent/false
-   * (the default) → destructive actions ALWAYS propose, mirroring the
-   * ADMIN_ACTIONS hard floor. This is the raw escape hatch for a future
-   * "Crazy" mode, which is not yet first-class on the agent/workspace record.
-   * TODO: wire to a first-class Crazy mode instead of a raw boolean once one
-   * becomes a persisted, resolvable setting.
-   */
-  allowDestructiveAutoApprove?: boolean;
-  /**
    * The resolved `governance_rules` store verdict for this
    * (principal, scope, target) tuple — rung 2.8. Resolved by the caller
    * (`resolveGovernanceRule` in @synap/database, which has `db`; this engine
@@ -2345,15 +2317,13 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
   // capability governance (rung 2.7), or DEFAULT_AUTO_APPROVE (rung 8).
   // Without this floor, an operator rule on a broad pattern like "entity.*"
   // or "*" would silently auto-approve deletes/merges.
-  // EXCEPTION: `allowDestructiveAutoApprove` is the raw opt-in for the future
-  // "Crazy" mode. Default (absent/false) → always propose.
-  // TODO: wire to a first-class Crazy mode instead of a raw boolean.
-  // The optimistic pod (`floorsYield.internal`) yields this floor for a soft
-  // delete or an archive ONLY (typed reach `destroy-soft`: the row stays and
-  // is restored). A purge, a merge and a hard delete keep it in every mode.
+  // ITS ONE YIELD (the archive split, founder 17 Dec 2026): the optimistic
+  // pod (`floorsYield.internal`) yields it for a soft delete or an archive
+  // ONLY (typed reach `destroy-soft`: the row stays and is restored). A purge,
+  // a merge and a hard delete keep it in every mode. It replaced the raw
+  // "Crazy mode" opt-in no caller ever set.
   if (
     isDestructiveAction(action) &&
-    input.allowDestructiveAutoApprove !== true &&
     !(input.floorsYield?.internal === true && isSoftDestroyWrite(eventKey))
   ) {
     return {
