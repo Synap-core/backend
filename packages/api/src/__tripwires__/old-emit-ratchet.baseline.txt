@@ -1,46 +1,64 @@
 # Old-style emits still in source (non-test), per file: <count> <path>.
-# Read by old-emit-ratchet.test.ts. Counts emitSideEffects(, logEvent( and
-# eventRepository.append( (comments stripped, definitions skipped).
+# Read by old-emit-ratchet.test.ts. Counts emitSideEffects(, recordDomainMutation(,
+# fanOutSideEffects(, logEvent( and its event-helpers wrappers (EntityEvents.x( …),
+# <event…>.append(, .insert(events) and createSynapEvent( (comments stripped,
+# definitions skipped).
 # EXACT and SHRINK-ONLY: when you retire an emit, lower its line (delete it at 0).
 # Never raise a line or add a file: owe the fact instead (oweEvent in the
 # write's transaction, skills/synap/backbone.md).
 1 apps/api/src/webhooks/intelligence.ts
-31 packages/api/src/lib/event-helpers.ts
+1 apps/api/src/webhooks/kratos.ts
+1 packages/api/src/connectors/external-dispatch.ts
+32 packages/api/src/lib/event-helpers.ts
 2 packages/api/src/notifications/NotificationService.ts
 1 packages/api/src/notifications/notify-proposal-created-ordered.ts
 1 packages/api/src/notifications/push-devices.ts
 6 packages/api/src/routers/api-keys.ts
 8 packages/api/src/routers/capture.ts
+4 packages/api/src/routers/content.ts
 2 packages/api/src/routers/documents.ts
-2 packages/api/src/routers/entities/create.ts
+3 packages/api/src/routers/entities/create.ts
 2 packages/api/src/routers/entities/helpers.ts
+3 packages/api/src/routers/entities/mutate.ts
+2 packages/api/src/routers/events.ts
 2 packages/api/src/routers/hub-protocol/documents.ts
 1 packages/api/src/routers/hub-protocol/rest/commands.ts
-1 packages/api/src/routers/hub-protocol/rest/events.ts
+2 packages/api/src/routers/hub-protocol/rest/events.ts
 1 packages/api/src/routers/hub-protocol/rest/proactive.ts
 2 packages/api/src/routers/hub-protocol/rest/projects.ts
 1 packages/api/src/routers/hub-protocol/rest/unknown-issuer.ts
 2 packages/api/src/routers/hub-protocol/rest/workspaces.ts
+1 packages/api/src/routers/hub-transform.ts
+2 packages/api/src/routers/hub-utils.ts
+1 packages/api/src/routers/hub.ts
 1 packages/api/src/routers/projects.ts
 2 packages/api/src/routers/proposals.ts
 2 packages/api/src/routers/proposals/apply-approval.ts
 1 packages/api/src/routers/proposals/executors/project.ts
 1 packages/api/src/routers/proposals/executors/tool.ts
+3 packages/api/src/routers/relations.ts
+3 packages/api/src/routers/roles.ts
 4 packages/api/src/routers/skills.ts
-1 packages/api/src/routers/system.ts
+2 packages/api/src/routers/system.ts
 3 packages/api/src/routers/templates.ts
 2 packages/api/src/routers/tools.ts
-3 packages/api/src/routers/views.ts
+4 packages/api/src/routers/views.ts
 9 packages/api/src/routers/workspaces.ts
+1 packages/api/src/routers/workspaces/template-door.ts
 1 packages/api/src/services/DeliveryService.ts
 1 packages/api/src/services/capabilities/file-parameters.ts
 1 packages/api/src/services/capabilities/notify-capability-updates.ts
 1 packages/api/src/services/connection-health/notify-connector-unhealthy.ts
 2 packages/api/src/services/document-patch/apply-document-patch.ts
 4 packages/api/src/services/entities/entity-merge.ts
+1 packages/api/src/services/entity-body/promote-property-to-body.ts
+2 packages/api/src/services/event-sync/connection-sync.ts
 1 packages/api/src/services/guidelines/guideline-versions.ts
 1 packages/api/src/services/intake/deprecated-intake-path.ts
 1 packages/api/src/services/key-grant-change.ts
+1 packages/api/src/services/libraries/add.ts
+1 packages/api/src/services/links/links-service.ts
+2 packages/api/src/services/observations/record-observation.ts
 2 packages/api/src/services/package-updates/receipts.ts
 1 packages/api/src/services/person-key-mint.ts
 1 packages/api/src/services/pod-hygiene/cleanup-pack.ts
@@ -48,20 +66,34 @@
 1 packages/api/src/services/projects/create-project.ts
 1 packages/api/src/services/projects/delete-project.ts
 1 packages/api/src/services/projects/update-project.ts
+1 packages/api/src/services/proposals/auto-apply-failed.ts
+1 packages/api/src/services/proposals/hand-back-failure.ts
+6 packages/api/src/services/proposals/revert-creations.ts
 1 packages/api/src/services/renderers/renderer-bundle-updates.ts
 1 packages/api/src/services/status/watcher.ts
+1 packages/api/src/utils/audit-log.ts
 1 packages/api/src/utils/domain-mutation.ts
 1 packages/api/src/utils/permission-check.ts
-1 packages/database/src/utils/emit-message-event.ts
-1 packages/events/src/lifecycle-transition.ts
-1 packages/events/src/owed-events.ts
+1 packages/database/src/repositories/base-repository.ts
+1 packages/database/src/repositories/channel-repository.ts
+1 packages/database/src/repositories/message-repository.ts
+3 packages/database/src/repositories/project-member-repository.ts
+3 packages/database/src/repositories/workspace-member-repository.ts
+1 packages/database/src/services/lifecycle/reaction-log.ts
+5 packages/database/src/services/waits/waits-service.ts
+2 packages/database/src/utils/emit-message-event.ts
+1 packages/database/src/utils/sync-materializer.ts
+2 packages/events/src/inbound-delivery.ts
+2 packages/events/src/lifecycle-transition.ts
+2 packages/events/src/owed-events.ts
+1 packages/events/src/side-effects.ts
 1 packages/jobs/src/utils/automation-governance.ts
 2 packages/jobs/src/utils/proactive-post.ts
 1 packages/jobs/src/workers/blocked-slot-recurrence-scanner.ts
-1 packages/jobs/src/workers/entity-extract-worker.ts
+3 packages/jobs/src/workers/entity-extract-worker.ts
 1 packages/jobs/src/workers/librarian-archiver.ts
 2 packages/jobs/src/workers/linkedin-bulk-import.ts
-2 packages/jobs/src/workers/materializer.ts
+3 packages/jobs/src/workers/materializer.ts
 1 packages/jobs/src/workers/playbook-lessons-scanner.ts
 1 packages/jobs/src/workers/pod-hygiene-near-dup.ts
 1 packages/jobs/src/workers/repeat-next.ts

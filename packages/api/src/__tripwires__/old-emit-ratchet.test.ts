@@ -11,10 +11,16 @@ import { stripComments } from "../../../../scripts/strip-comments.mjs";
  *
  * A fact is OWED now: `oweEvent(tx, fact)` in the write's own transaction,
  * delivered exactly once from `event_outbox` (events `owed-events.ts`). The
- * three older forms still run where nobody has moved them yet:
- *   - `emitSideEffects(` (fire-and-forget fan-out),
- *   - `logEvent(` (an events row written beside the write),
- *   - `eventRepository.append(` (an events row with no fan-out guarantee).
+ * older forms, and every alias that reaches them, still run where nobody
+ * has moved them yet (the same doors `emitted-types-catalogued` reads):
+ *   - `emitSideEffects(` (fire-and-forget fan-out) and its aliases
+ *     `recordDomainMutation(` (logEvent + emitSideEffects,
+ *     `domain-mutation.ts`) and `fanOutSideEffects(` (a fan-out by hand);
+ *   - `logEvent(` (an events row written beside the write) and its wrappers
+ *     in `lib/event-helpers.ts` (`EntityEvents.created(`, `ViewEvents.…(`);
+ *   - an events row appended or inserted with no fan-out guarantee:
+ *     `<event…>.append(` (`eventRepository`, `eventRepo`, …),
+ *     `.insert(events)`, `createSynapEvent(`.
  * New features must not add one. This test counts them per file in non-test
  * source (every `.ts` under `apps/` and `packages/`, tests, fixtures and
  * tripwires skipped, comments stripped, a function's own definition skipped)
@@ -46,11 +52,21 @@ const BASELINE_PATH = relative(
   .split("\\")
   .join("/");
 
-/** The three older call forms, by name. */
+/** The older call forms and their aliases, by name. */
 const FORMS: ReadonlyArray<[string, RegExp]> = [
   ["emitSideEffects", /\bemitSideEffects\s*\(/g],
+  ["recordDomainMutation", /\brecordDomainMutation\s*\(/g],
+  ["fanOutSideEffects", /\bfanOutSideEffects\s*\(/g],
   ["logEvent", /\blogEvent\s*\(/g],
-  ["eventRepository.append", /\beventRepository\s*\.\s*append\s*\(/g],
+  // The `logEvent` wrappers of `lib/event-helpers.ts`, called by method.
+  [
+    "eventHelpers",
+    /\b(?:Workspace|WorkspaceMember|View|UserPreferences|Entity|Relation)Events\s*\.\s*\w+\s*\(/g,
+  ],
+  // `emitted-types-catalogued`'s `[eE]vent\w*.append(` door: any repository.
+  ["event.append", /\b[eE]vent\w*\s*\.\s*append\s*\(/g],
+  ["insert(events)", /\.insert\(\s*events\s*\)/g],
+  ["createSynapEvent", /\bcreateSynapEvent\s*\(/g],
 ];
 
 const SKIP_DIRS = new Set([
@@ -239,13 +255,20 @@ describe("old-style emits only go down (owe the fact instead)", () => {
   it("the scan and the baseline are read (non-vacuous)", () => {
     expect(BASELINE, `${BASELINE_PATH} must parse`).not.toBeNull();
     // Floors well under main's counts on 17 Dec 2026 (emitSideEffects 88,
-    // logEvent 36, eventRepository.append 16, in 64 files).
+    // recordDomainMutation 23, fanOutSideEffects 6, logEvent 36, its
+    // wrappers 1, event.append 35, insert(events) 10, createSynapEvent 9,
+    // in 94 files): a renamed door or a broken walk fails here.
     const byForm = (name: string) =>
       [...found.values()].reduce((a, f) => a + (f[name] ?? 0), 0);
     expect(byForm("emitSideEffects")).toBeGreaterThan(40);
+    expect(byForm("recordDomainMutation")).toBeGreaterThan(10);
+    expect(byForm("fanOutSideEffects")).toBeGreaterThan(2);
     expect(byForm("logEvent")).toBeGreaterThan(10);
-    expect(byForm("eventRepository.append")).toBeGreaterThan(3);
-    expect(BASELINE!.size).toBeGreaterThan(20);
+    expect(byForm("eventHelpers")).toBeGreaterThan(0);
+    expect(byForm("event.append")).toBeGreaterThan(15);
+    expect(byForm("insert(events)")).toBeGreaterThan(4);
+    expect(byForm("createSynapEvent")).toBeGreaterThan(4);
+    expect(BASELINE!.size).toBeGreaterThan(40);
   });
 
   it("counts each form, never a comment or a definition (non-vacuous)", () => {
@@ -259,14 +282,28 @@ describe("old-style emits only go down (owe the fact instead)", () => {
         "void logEvent(userId, 'entity.create.completed', {});",
         "await this.eventRepository.append(event);",
         "await eventRepository .append(event);",
+        "await ctx.eventRepo.append(event);",
+        "await recordDomainMutation({ subjectType: 'entity' });",
+        "export async function recordDomainMutation(p) {}",
+        "await fanOutSideEffects(payload, skip);",
+        "await ViewEvents.createRequested(userId, {});",
+        "void EntityEvents.created(userId, {});",
+        "await tx.insert(events).values(row);",
+        "const event = createSynapEvent({ type: 'x' });",
         "await oweEvent(tx, fact);",
+        "await oweAndDispatch(fact);",
       ].join("\n"),
       "ts"
     );
     expect(countForms(code)).toEqual({
       emitSideEffects: 1,
+      recordDomainMutation: 1,
+      fanOutSideEffects: 1,
       logEvent: 1,
-      "eventRepository.append": 2,
+      eventHelpers: 2,
+      "event.append": 3,
+      "insert(events)": 1,
+      createSynapEvent: 1,
     });
   });
 
