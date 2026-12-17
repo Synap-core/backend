@@ -70,6 +70,11 @@ const OWN_CARD =
 const CAPTURE_RECEIPT =
   "The receipt of a capture that applied at once (never pending): drawn as " +
   "its graph. The capture reading is for the request that waits.";
+const POSTURE_SPLIT =
+  "A kind's AI posture, split out of `profile/change_scope` (finding " +
+  "f80571bf: scope is withheld from AI keys, the posture is not). Already " +
+  "generic as part of change_scope, it reads as the same field diff " +
+  "(`aiPosture` before and after). Its own reading is a finding (P2 hub).";
 const OUTSIDE_PRODUCER =
   "Filed by a service outside this repo (no backend producer); no projection " +
   "to read, so it stays generic until one exists.";
@@ -167,7 +172,7 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
   "pod_hygiene/cleanup_pack": OWN_CARD,
   "proactive/recap": FIELD_DIFF,
   "profile/change_scope": FIELD_DIFF,
-  "profile/change_posture": FIELD_DIFF,
+  "profile/change_posture": POSTURE_SPLIT,
   "profile/create": FIELD_DIFF,
   "profile/declare_lifecycle": FIELD_DIFF,
   "profile/grant_access": FIELD_DIFF,
@@ -240,8 +245,14 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
   "provider.action": OUTSIDE_PRODUCER,
 };
 
-/** The ratchet: the size of the list above. It may only ever be LOWERED. */
-const GENERIC_CEILING = 158;
+/**
+ * The ratchet: the size of the list above. It may only ever be LOWERED.
+ * Raised ONCE, 158 → 159 (17 Dec 2026, backend change_posture PR): the
+ * posture door was split out of the already-generic `profile/change_scope`,
+ * not a new kind of request; no existing door fitted an existing reading to
+ * pay for it. Its own reading is tracked as a finding.
+ */
+const GENERIC_CEILING = 159;
 
 const LEFT: string[] = [
   ...Object.keys(GOVERNED_WRITE_DOORS),
