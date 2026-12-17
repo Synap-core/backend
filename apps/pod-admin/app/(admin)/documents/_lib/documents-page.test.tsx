@@ -178,7 +178,12 @@ describe("DocumentsPage", () => {
     for (const list of [
       answered(page(ROWS)),
       answered(page([])),
-      { isLoading: false, isError: true, error: new Error("x"), data: undefined },
+      {
+        isLoading: false,
+        isError: true,
+        error: new Error("x"),
+        data: undefined,
+      },
     ]) {
       h.list = list;
       const html = draw();

@@ -79,16 +79,86 @@ type Doc = {
 
 // Ten documents; "Same moment" ones share one `updated_at` to test the tie.
 const DOCS: Doc[] = [
-  { key: "brief", title: "Launch brief", type: "markdown", ws: WS_A, owner: OWNER, ago: 1 },
-  { key: "deck", title: "Launch deck", type: "html", ws: WS_A, owner: OWNER, ago: 2 },
-  { key: "pct", title: "Margin 50% plan", type: "markdown", ws: WS_A, owner: OWNER, ago: 3 },
-  { key: "pctDecoy", title: "Margin 500 plan", type: "markdown", ws: WS_A, owner: OWNER, ago: 4 },
-  { key: "under", title: "a_b notes", type: "markdown", ws: WS_B, owner: OWNER, ago: 5 },
-  { key: "underDecoy", title: "axb notes", type: "markdown", ws: WS_B, owner: OWNER, ago: 6 },
-  { key: "same1", title: "Same moment 1", type: "pdf", ws: WS_B, owner: OWNER, ago: 7 },
-  { key: "same2", title: "Same moment 2", type: "pdf", ws: WS_B, owner: OWNER, ago: 7 },
-  { key: "same3", title: "Same moment 3", type: "pdf", ws: WS_B, owner: OWNER, ago: 7 },
-  { key: "personal", title: "Owner's own diary", type: "markdown", ws: null, owner: OWNER, ago: 8 },
+  {
+    key: "brief",
+    title: "Launch brief",
+    type: "markdown",
+    ws: WS_A,
+    owner: OWNER,
+    ago: 1,
+  },
+  {
+    key: "deck",
+    title: "Launch deck",
+    type: "html",
+    ws: WS_A,
+    owner: OWNER,
+    ago: 2,
+  },
+  {
+    key: "pct",
+    title: "Margin 50% plan",
+    type: "markdown",
+    ws: WS_A,
+    owner: OWNER,
+    ago: 3,
+  },
+  {
+    key: "pctDecoy",
+    title: "Margin 500 plan",
+    type: "markdown",
+    ws: WS_A,
+    owner: OWNER,
+    ago: 4,
+  },
+  {
+    key: "under",
+    title: "a_b notes",
+    type: "markdown",
+    ws: WS_B,
+    owner: OWNER,
+    ago: 5,
+  },
+  {
+    key: "underDecoy",
+    title: "axb notes",
+    type: "markdown",
+    ws: WS_B,
+    owner: OWNER,
+    ago: 6,
+  },
+  {
+    key: "same1",
+    title: "Same moment 1",
+    type: "pdf",
+    ws: WS_B,
+    owner: OWNER,
+    ago: 7,
+  },
+  {
+    key: "same2",
+    title: "Same moment 2",
+    type: "pdf",
+    ws: WS_B,
+    owner: OWNER,
+    ago: 7,
+  },
+  {
+    key: "same3",
+    title: "Same moment 3",
+    type: "pdf",
+    ws: WS_B,
+    owner: OWNER,
+    ago: 7,
+  },
+  {
+    key: "personal",
+    title: "Owner's own diary",
+    type: "markdown",
+    ws: null,
+    owner: OWNER,
+    ago: 8,
+  },
 ];
 // What the viewer reads: space A (they are its viewer), not B, not the
 // owner's pod-wide diary.
@@ -122,7 +192,15 @@ beforeAll(async () => {
     await q(
       `insert into documents (id, title, type, workspace_id, user_id, storage_key, current_version, created_at, updated_at)
        values ($1, $2, $3, $4, $5, $6, 1, now(), now() - ($7 || ' minutes')::interval)`,
-      [randomUUID(), d.title, d.type, d.ws, d.owner, `key-${d.key}`, String(d.ago)]
+      [
+        randomUUID(),
+        d.title,
+        d.type,
+        d.ws,
+        d.owner,
+        `key-${d.key}`,
+        String(d.ago),
+      ]
     );
   }
 });
@@ -147,14 +225,22 @@ describe("documents.list: the default call answers as before", () => {
     ]);
     expect(listed[9]).toBe("Owner's own diary");
     expect(listed).toHaveLength(DOCS.length);
-    expect(Object.keys(res).sort()).toEqual(["documents", "pagination", "total"]);
+    expect(Object.keys(res).sort()).toEqual([
+      "documents",
+      "pagination",
+      "total",
+    ]);
     expect(res.total).toBe(DOCS.length);
     expect(res.pagination).toEqual({ hasMore: false, limit: 50, offset: 0 });
     expect("total" in res.pagination).toBe(false);
   });
 
   it("keeps the type filter Home's picker sends", async () => {
-    const res = await caller(OWNER).list({ type: "html", limit: 50, offset: 0 });
+    const res = await caller(OWNER).list({
+      type: "html",
+      limit: 50,
+      offset: 0,
+    });
     expect(titles(res)).toEqual(["Launch deck"]);
     expect(res.total).toBe(1);
   });
@@ -167,18 +253,20 @@ describe("documents.list: filters", () => {
   });
 
   it("matches a typed % or _ as itself, never as a wildcard", async () => {
-    expect(titles(await caller(OWNER).list({ search: "50%" } as never))).toEqual([
-      "Margin 50% plan",
-    ]);
-    expect(titles(await caller(OWNER).list({ search: "a_b" } as never))).toEqual([
-      "a_b notes",
-    ]);
+    expect(
+      titles(await caller(OWNER).list({ search: "50%" } as never))
+    ).toEqual(["Margin 50% plan"]);
+    expect(
+      titles(await caller(OWNER).list({ search: "a_b" } as never))
+    ).toEqual(["a_b notes"]);
   });
 
   it("narrows to one space", async () => {
     const res = await caller(OWNER).list({ workspaceId: WS_B } as never);
     expect(titles(res).sort()).toEqual(
-      DOCS.filter((d) => d.ws === WS_B).map((d) => d.title).sort()
+      DOCS.filter((d) => d.ws === WS_B)
+        .map((d) => d.title)
+        .sort()
     );
   });
 
@@ -251,7 +339,10 @@ describe("documents.list: the floor stays the caller's own", () => {
       { workspaceId: WS_A },
       { withTotal: true },
     ]) {
-      const res = await caller(STRANGER).list({ withTotal: true, ...input } as never);
+      const res = await caller(STRANGER).list({
+        withTotal: true,
+        ...input,
+      } as never);
       expect(titles(res), JSON.stringify(input)).toEqual([]);
       expect(res.pagination.total, JSON.stringify(input)).toBe(0);
     }

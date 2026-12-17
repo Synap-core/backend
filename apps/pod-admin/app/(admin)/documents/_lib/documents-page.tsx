@@ -32,10 +32,7 @@ import { useEffect, useState } from "react";
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { formatRelative, readableError } from "../../../../lib/format";
-import {
-  useConsoleLocale,
-  useT,
-} from "../../../../lib/i18n/locale-provider";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { openIn } from "../../../../lib/open-in";
 import { trpc } from "../../../../lib/trpc";
 import { useReplaceParams } from "../../../../lib/use-replace-params";

@@ -1124,9 +1124,7 @@ export const documentsRouter = router({
       // narrow the floor above, never widen it.
       const term = input.search?.trim();
       if (term) {
-        conditions.push(
-          ilike(documents.title, `%${escapeLikePattern(term)}%`)
-        );
+        conditions.push(ilike(documents.title, `%${escapeLikePattern(term)}%`));
       }
       if (input.workspaceId) {
         conditions.push(eq(documents.workspaceId, input.workspaceId));

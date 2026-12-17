@@ -32,8 +32,7 @@ const DOCUMENT_TYPES = [
   "docx",
 ] as const;
 export type DocumentTypeKey =
-  | `type.${(typeof DOCUMENT_TYPES)[number]}`
-  | "type.other";
+  `type.${(typeof DOCUMENT_TYPES)[number]}` | "type.other";
 
 export interface DocumentsFilters {
   /** Words in the title, already debounced and trimmed. */
@@ -43,8 +42,7 @@ export interface DocumentsFilters {
   type: DocumentTypeFilter | null;
 }
 
-const UUID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * The filters a link may open the list on: `?space=<id>` (a space's own
@@ -66,7 +64,9 @@ export function documentsFiltersFrom(
 
 /** Whether any filter narrows the list (the "no match" state, Clear filters). */
 export function hasDocumentsFilters(filters: DocumentsFilters): boolean {
-  return filters.search !== "" || filters.space !== null || filters.type !== null;
+  return (
+    filters.search !== "" || filters.space !== null || filters.type !== null
+  );
 }
 
 /** The one read of the page: `documents.list`, with its count. */
@@ -92,12 +92,7 @@ export function documentsListInput(
 }
 
 export type DocumentsListState =
-  | "loading"
-  | "failed"
-  | "partial"
-  | "noMatch"
-  | "empty"
-  | "rows";
+  "loading" | "failed" | "partial" | "noMatch" | "empty" | "rows";
 
 /**
  * Which state the list draws. `hasData` = the pod answered this list at

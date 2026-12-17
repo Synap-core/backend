@@ -48,7 +48,12 @@ describe("documentsListState", () => {
 
   it("waits while nothing was answered yet", () => {
     expect(
-      documentsListState({ ...base, isLoading: true, hasData: false, rowCount: 0 })
+      documentsListState({
+        ...base,
+        isLoading: true,
+        hasData: false,
+        rowCount: 0,
+      })
     ).toBe("loading");
   });
 
@@ -87,7 +92,11 @@ describe("documentsListInput", () => {
   });
 
   it("passes each filter set, as the door names it", () => {
-    const filters = { search: "brief", space: SPACE, type: "markdown" as const };
+    const filters = {
+      search: "brief",
+      space: SPACE,
+      type: "markdown" as const,
+    };
     expect(documentsListInput(filters, 50)).toEqual({
       limit: DOCUMENTS_LIMIT,
       offset: 50,
@@ -105,7 +114,10 @@ describe("a row's words", () => {
   const words = { podWide: "Pod-wide", unknown: "Unknown", failed: "Failed" };
 
   it("names the space, says pod-wide, and says why a name is missing", () => {
-    const ready = { state: "ready" as const, names: new Map([[SPACE, "Sales"]]) };
+    const ready = {
+      state: "ready" as const,
+      names: new Map([[SPACE, "Sales"]]),
+    };
     expect(documentSpaceWord(SPACE, ready, words)).toBe("Sales");
     expect(documentSpaceWord(null, ready, words)).toBe("Pod-wide");
     expect(documentSpaceWord("other", ready, words)).toBe("Unknown");
@@ -114,7 +126,15 @@ describe("a row's words", () => {
   });
 
   it("has a word for every format, and one for a format it does not know", () => {
-    for (const type of ["markdown", "text", "code", "html", "pdf", "docx", "x"]) {
+    for (const type of [
+      "markdown",
+      "text",
+      "code",
+      "html",
+      "pdf",
+      "docx",
+      "x",
+    ]) {
       expect(en[documentTypeKey(type)], type).toBeTruthy();
     }
     expect(documentTypeKey("x")).toBe("type.other");
