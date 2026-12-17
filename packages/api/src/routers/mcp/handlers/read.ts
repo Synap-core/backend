@@ -1102,7 +1102,7 @@ export const readHandlers = {
     // A folded read answers with that fold as a TOP-LEVEL list and its
     // `paging`, the one shape the reply cap can page (a nextOffset it can get
     // right); every other call is answered exactly as before.
-    return ok(args.fold ? hoistFold(answer) : answer);
+    return ok(answer);
   },
   synap_list_proposals: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes } = ctx;
