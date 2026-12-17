@@ -31,7 +31,14 @@
  * pages are whole, known and live are in `document-update-model.ts`.
  */
 
-import { useContext, useMemo, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { Button, Tab, Tabs } from "@heroui/react";
 import { AlertTriangle, Check, Maximize2, X } from "lucide-react";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
@@ -88,6 +95,7 @@ export function DocumentUpdateChanges({
   fill = false,
   pageOnly = false,
   hunks = null,
+  onHunks,
 }: {
   /** The request's own data (`p.request.data ?? p.data`): the op lives here. */
   payload: unknown;
@@ -116,6 +124,12 @@ export function DocumentUpdateChanges({
   pageOnly?: boolean;
   /** Each change decided on its own (`useDocumentHunks`), else null. */
   hunks?: DocumentHunkReview | null;
+  /**
+   * Given when this reader decides the edit change by change here
+   * (`useDocumentHunks`): told the changes this read of the document cuts,
+   * so the bar decides the same ones.
+   */
+  onHunks?: (source: DocumentHunkSource | null) => void;
 }) {
   const t = proposalPageT();
   const candidate = htmlReplaceCandidate(payload);
@@ -127,9 +141,32 @@ export function DocumentUpdateChanges({
     { enabled: id !== null, retry: false }
   );
   useReauthOnUnauthorized(query.error);
+  const live = liveDocument(query);
+  // The changes a reader decides one by one, cut from this same read: only
+  // asked for a document edit decided here, so no other request reads it.
+  const content =
+    onHunks && id !== null && live.kind === "ready" && live.type !== "html"
+      ? live.content
+      : null;
+  const revision = live.kind === "ready" ? live.revision : null;
+  const source = useMemo((): DocumentHunkSource | null => {
+    const regions = content === null ? null : documentChanges(payload);
+    if (content === null || !regions) return null;
+    const review = hunkReviewOf({
+      payload,
+      status,
+      live: { content, revision },
+      regions,
+    });
+    return review.kind === "hunks" ? { content, hunks: review.hunks } : null;
+  }, [payload, status, content, revision]);
+  useEffect(() => {
+    if (!onHunks) return;
+    onHunks(source);
+    return () => onHunks(null);
+  }, [onHunks, source]);
 
   if (!id) return <>{fallback}</>;
-  const live = liveDocument(query);
   if (live.kind === "loading") {
     return (
       <p
@@ -213,54 +250,61 @@ export interface DocumentHunkReview {
   plan: HunkPlan;
 }
 
+/** The changes of a document edit as the document reads now. */
+export interface DocumentHunkSource {
+  /** The live text they were cut from: the plan is made on it. */
+  content: string;
+  hunks: DocumentHunk[];
+}
+
+const sameSource = (
+  a: DocumentHunkSource | null,
+  b: DocumentHunkSource | null
+) =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    a.content === b.content &&
+    a.hunks.length === b.hunks.length &&
+    a.hunks.every((h, i) => h.id === b.hunks[i]!.id));
+
 /**
  * Whether a document edit is decided change by change here, and the reader's
  * decisions (kept until the request is decided or the page is left). Reads
- * the live document through the same read `DocumentUpdateChanges` makes (one
- * cache entry), asked only when enabled: every request body calls this, and
- * no other kind of request reads a document. Null when the request is
- * decided whole (`hunkReviewOf`).
+ * nothing itself: every request body calls this, and no other kind of
+ * request reads a document. `DocumentUpdateChanges`, which reads the live
+ * document anyway, cuts the changes from its read and hands them back
+ * (`onHunks`, given only when enabled). Null when the request is decided
+ * whole (`hunkReviewOf`) or the document is not read yet.
  */
-export function useDocumentHunks({
-  payload,
-  documentId,
-  status,
-  enabled,
-}: {
-  payload: unknown;
-  documentId: string | null | undefined;
-  status: string;
-  /** The edit is drawn inside the document, still to decide, by this reader. */
-  enabled: boolean;
-}): DocumentHunkReview | null {
-  const id = enabled && documentId && isUuid(documentId) ? documentId : null;
-  // The same input as `DocumentUpdateChanges`' own read, so one cache entry.
-  const read = trpc.documents.get.useQuery(
-    { documentId: id ?? "", format: "raw" },
-    { enabled: id !== null, retry: false }
-  );
+export function useDocumentHunks(enabled: boolean): {
+  review: DocumentHunkReview | null;
+  /** For `DocumentUpdateChanges`' `onHunks`; undefined when not enabled. */
+  onHunks: ((source: DocumentHunkSource | null) => void) | undefined;
+} {
+  const [source, setSource] = useState<DocumentHunkSource | null>(null);
   const [decisions, setDecisions] = useState<Record<string, HunkDecision>>({});
-  const live = id !== null ? liveDocument(read) : null;
-  const content =
-    live?.kind === "ready" && live.type !== "html" ? live.content : null;
-  const revision = live?.kind === "ready" ? live.revision : null;
-  const review = useMemo(() => {
-    const regions = content === null ? null : documentChanges(payload);
-    return content === null || !regions
-      ? null
-      : hunkReviewOf({ payload, status, live: { content, revision }, regions });
-  }, [payload, status, content, revision]);
-  if (content === null || !review || review.kind !== "hunks") return null;
+  // A read that cuts the same changes keeps the one already held.
+  const onHunks = useCallback(
+    (next: DocumentHunkSource | null) =>
+      setSource((was) => (sameSource(was, next) ? was : next)),
+    []
+  );
+  if (!enabled) return { review: null, onHunks: undefined };
+  if (source === null) return { review: null, onHunks };
   return {
-    hunks: review.hunks,
-    decisions,
-    decide: (hunkId, decision) =>
-      setDecisions((d) => {
-        const { [hunkId]: was, ...rest } = d;
-        return was === decision ? rest : { ...rest, [hunkId]: decision };
-      }),
-    counts: hunkCounts(review.hunks, decisions),
-    plan: planHunkDecisions(content, review.hunks, decisions),
+    onHunks,
+    review: {
+      hunks: source.hunks,
+      decisions,
+      decide: (hunkId, decision) =>
+        setDecisions((d) => {
+          const { [hunkId]: was, ...rest } = d;
+          return was === decision ? rest : { ...rest, [hunkId]: decision };
+        }),
+      counts: hunkCounts(source.hunks, decisions),
+      plan: planHunkDecisions(source.content, source.hunks, decisions),
+    },
   };
 }
 

@@ -865,19 +865,15 @@ export function ProposalReviewBody({
      while it waits (`changeInViewOf` "document"): each change decided on
      its own when its hunks are exact (`document-hunks-model.ts`), the
      reader's decisions kept here, sent by the bar. */
-  const hunks = useDocumentHunks({
-    payload,
-    documentId: p.targetType === "document" ? p.targetId : null,
-    status,
-    enabled:
-      place === "object" &&
+  const { review: hunks, onHunks } = useDocumentHunks(
+    place === "object" &&
       status === "pending" &&
       !!docChanges &&
       p.targetType === "document" &&
       htmlReplaceCandidate(payload) === null &&
       // A partial approval revises the revision this page drew.
-      renderedRevision(p) !== undefined,
-  });
+      renderedRevision(p) !== undefined
+  );
   const edges = graphItems.flatMap((item) =>
     item.shape === "edge" ? [item.edge] : []
   );
@@ -1481,6 +1477,7 @@ export function ProposalReviewBody({
             pageOnly={place === "object" && !decided}
             // Each change decided on its own, where this reader decides it.
             hunks={decidesHere ? hunks : null}
+            onHunks={decidesHere ? onHunks : undefined}
           />
         )
       ) : move && entityFramed ? (
