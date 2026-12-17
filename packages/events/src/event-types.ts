@@ -1672,8 +1672,6 @@ export type OperationalEventType =
  */
 export const CHAT_WEBHOOK_OPT_IN_TYPES = [
   "chat:message",
-  "chat:stream",
-  "ai:step",
 ] as const;
 
 /**
