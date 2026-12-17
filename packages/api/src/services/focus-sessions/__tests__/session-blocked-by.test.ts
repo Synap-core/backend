@@ -81,6 +81,21 @@ vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
   recordDomainMutation: async () => null,
 }));
 
+// A drop RELEASES the row (L5): the release write runs for real in
+// links/__tests__/blocked-by-release.pglite; here it answers the queued rows.
+const releases: Array<{ reason: unknown }> = [];
+vi.mock("../../links/links-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  releaseLinks: async (
+    _tx: unknown,
+    _selector: unknown,
+    opts: { reason: unknown }
+  ) => {
+    releases.push({ reason: opts.reason });
+    return { rows: queue.shift() ?? [], afterCommit: async () => {} };
+  },
+}));
+
 import {
   addSessionBlocker,
   removeSessionBlocker,
@@ -95,6 +110,7 @@ const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 beforeEach(() => {
   queue.length = 0;
   calls.length = 0;
+  releases.length = 0;
 });
 
 describe("addSessionBlocker (producer)", () => {
@@ -244,7 +260,7 @@ describe("addSessionBlocker — no cycles (a cycle is a deadlock)", () => {
 describe("removeSessionBlocker (producer)", () => {
   it("reports no_edge rather than pretending it removed one", async () => {
     queue.push([{ id: A }, { id: B }]);
-    queue.push([]); // returning() → nothing deleted
+    queue.push([]); // nothing released: no live edge
     expect(
       await removeSessionBlocker({
         sessionId: A,
@@ -269,6 +285,9 @@ describe("removeSessionBlocker (producer)", () => {
     ).toEqual({
       removed: true,
     });
+    // Released with the default words, never deleted.
+    expect(releases).toEqual([{ reason: "Removed (no reason given)" }]);
+    expect(calls.filter((c) => c.method === "delete")).toHaveLength(0);
   });
 });
 

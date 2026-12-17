@@ -121,6 +121,7 @@ import {
   focusSessions,
   lifecycleTransitionOutbox,
   links,
+  liveLinkWhere,
   messages,
   proposals,
   users,
@@ -1083,6 +1084,7 @@ export async function listSessionChanges(p: {
         .from(links)
         .where(
           and(
+            liveLinkWhere(),
             eq(links.fromType, "session" as never),
             eq(links.fromId, session.id),
             eq(links.linkType, DEPENDENCY_LINK_TYPE),

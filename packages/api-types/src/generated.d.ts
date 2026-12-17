@@ -57514,6 +57514,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				removed: number;
 				status: "absent" | "removed";
+				warning?: string;
 			} | {
 				proposalId: string;
 				reviewPath?: string;
@@ -57728,6 +57729,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				removed: number;
 				status: "absent" | "removed";
+				warning?: string;
 			} | {
 				proposalId: string;
 				reviewPath?: string;

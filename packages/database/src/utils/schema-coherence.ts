@@ -3818,8 +3818,8 @@ const REQUIRED_INDEX_TABLES = [
   // baseline or a numbered migration (`migrations-0427.pglite.test.ts` checks
   // every declared name has a CREATE statement).
   focusSessions,
-  // Links (0495): `idx_links_unique_edge` IS "one edge per pair"; every
-  // idempotent link insert conflicts on it. Partial from L2; see
+  // Links (0495): `idx_links_unique_edge` IS "one active edge per pair";
+  // every idempotent link insert conflicts on it. Partial since 0535; see
   // `LINK_UNIQUE_EDGE_CONFLICT`.
   links,
   // Waits (0499): `uq_waits_waiting` IS "one waiting Wait per subject, part

@@ -46,6 +46,7 @@ import {
   events,
   focusSessions,
   links,
+  liveLinkWhere,
   profileSlugScopeCondition,
   supersedeWait,
   waits,
@@ -686,6 +687,7 @@ async function countWaitingSteps(decisionId: string): Promise<number> {
     )
     .where(
       and(
+        liveLinkWhere(),
         eq(links.linkType, DEPENDENCY_LINK_TYPE),
         eq(links.fromType, "session"),
         eq(links.toType, "entity"),
