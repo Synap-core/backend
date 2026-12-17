@@ -368,8 +368,13 @@ describe("a folder is path data, a folder note is the parent", () => {
 describe("lost bodies: only a body the pod does not hold (finding 2a73c037)", () => {
   type Integrity = { lostBodies: string[]; proposedUpdates?: string[] };
   type UpdateOp = Extract<CompositeProposalOperation, { op: "update_entity" }>;
+  // The text update of a name-matched record (`<ref>~text`), never the fill
+  // of its empty fields (`<ref>-fill`) a name link always files.
   const updatesOf = (ops: CompositeProposalOperation[]): UpdateOp[] =>
-    ops.filter((o): o is UpdateOp => o.op === "update_entity");
+    ops.filter(
+      (o): o is UpdateOp =>
+        o.op === "update_entity" && o.ref.endsWith("~text")
+    );
   const integrityOf = (stats: unknown): Integrity =>
     (stats as { integrity: Integrity }).integrity;
   const hub = vault[1]!;
