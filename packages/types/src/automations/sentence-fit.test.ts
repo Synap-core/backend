@@ -272,6 +272,8 @@ describe("flowToSentenceActions — marks, never flattens", () => {
 describe("toFlowDefinition(actions, base) — the sentence saved onto the stored steps", () => {
   it("saving with no change returns the stored steps themselves", () => {
     for (const flow of [
+      // stored with no steps at all (seen live: a manual dogfood automation)
+      { nodes: [], edges: [] },
       guardedFlow(),
       branchedFlow(),
       toFlowDefinition([{ type: "notify", config: { m: 1 } }]),

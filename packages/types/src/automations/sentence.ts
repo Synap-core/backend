@@ -1464,8 +1464,11 @@ export function toFlowDefinition(
   actions: SentenceAction[],
   base?: RuleFlowDefinition | null
 ): RuleFlowDefinition {
-  if (base && Array.isArray(base.nodes) && base.nodes.length > 0) {
-    return applySentenceToSteps(actions, base);
+  if (base && Array.isArray(base.nodes)) {
+    if (base.nodes.length > 0) return applySentenceToSteps(actions, base);
+    // Stored with no steps at all (not even a trigger step) and nothing
+    // added: saving changes nothing, it never invents a trigger step.
+    if (!actions.some((a) => a.beyond || isActionConfigured(a))) return base;
   }
   const placeholder = actions.find((a) => a.beyond);
   if (placeholder) {
