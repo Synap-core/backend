@@ -187,6 +187,12 @@ describe("setSkillApproved reads the skill's scope (finding 1f9dedf5)", () => {
     expect(await isOn()).toBe(true);
   });
 
+  it("refuses a pod admin who does not own the space a workspace-scoped skill of it (no pod-admin widening)", async () => {
+    await skillAt("workspace");
+    await expect(turnOn(POD_ADMIN)).rejects.toThrow(/workspace owners/);
+    expect(await isOn()).toBe(false);
+  });
+
   it("lets a pod admin turn on a pod-scoped skill whatever space it names", async () => {
     await skillAt("pod");
     await turnOn(POD_ADMIN);
