@@ -44,7 +44,7 @@ Name `subjectType` and `action` as literals or UPPER_CASE constants, so the trip
 
 ### Wait for something: a Wait and its effect
 
-One `until` grammar for every wait: `{ moves: "<subjectType>:<id>", to?: "<status>" }`, a dev fact (`pr:<owner/name>#<n>`, `main:<owner/name>`), an answer (`answer:<session>/<slot>`), or `{ moves: "date:<ISO>" }`.
+One `until` grammar for every wait: `{ moves: "<subjectType>:<id>", to?: "<status>" }`, a dev fact (`pr:<owner/name>#<n>`, `main:<owner/name>`), an answer (`answer:<session>/<slot>`), or a date (`{ date: "<ISO>" }`, read as `date:<ISO>`).
 
 ```ts
 const made = await createWait(tx, {
@@ -76,19 +76,19 @@ Return `lost` for every permanent refusal. Throw ONLY for a transient fault (a l
 
 ```ts
 {
-  id: "builtin:invoice-sent-moves-deal",
-  title: "A sent invoice moves its deal to invoiced",
+  id: "builtin:invoice-sent-tells-owner",
+  title: "A sent invoice tells its owner",
   when: { on: "fact", type: ["invoice.sent.completed"] }, // or a move:
   // when: { subjectType: "entity", to: ["signed"], profileSlug: ["contract"] },
   via: { link: "subject" },
-  do: { effect: "move_status" },
+  do: { effect: "notify", notification: "invoice.sent" }, // its notice: registerReactionNotice
   order: 40,
   source: "built_in",
   enabled: true,
 }
 ```
 
-A fact rule hears only a catalogued `fact` that reaches the fan-out, owed `"full"`. A rule's move fires further rules only when it says `chains: true`, and never deeper than the chain cap (`MAX_REACTION_DEPTH`, the same cap as automations): a person's loop stops there. A STRUCTURAL follow-up (a stage's work moving its thing, a roll-up closing its parent) is heard with `hearsUnchained: true`, for acts only; never raise the cap to reach it. A move into done or lost is proposed unless `terminal: "apply"` says why it is safe.
+`do` is one `ReactionDo` (packages/jobs/src/utils/reactions.ts). A fact rule hears only a catalogued `fact` that reaches the fan-out, owed `"full"`, acts on the fact's subject (`via: { link: "subject" }`) and takes an explicit-target effect (`notify`, `resume`, `close_ask`, `run_flow`, `start_playbook`, `create_next_occurrence`): a fact has no `from` or `to`. A rule's move fires further rules only when it says `chains: true`, and never deeper than the chain cap (`MAX_REACTION_DEPTH`, the same cap as automations): a person's loop stops there. A STRUCTURAL follow-up (a stage's work moving its thing, a roll-up closing its parent) is heard with `hearsUnchained: true`, for acts only; never raise the cap to reach it. A move into done or lost is proposed unless `terminal: "apply"` says why it is safe.
 
 ### Ask the person: the one question door
 
