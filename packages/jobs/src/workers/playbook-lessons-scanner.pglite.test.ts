@@ -292,7 +292,11 @@ describe("lessons scanner — the real DB tier", () => {
       subject_user_id: OWNER,
     });
     const data = rows[0].data as {
-      data: { id: string; stages: Array<{ lessons?: string[] }> };
+      data: {
+        id: string;
+        expectedVersion: number;
+        stages: Array<{ lessons?: string[] }>;
+      };
       sourceSessionIds: string[];
       rationale: string;
       lessonsRevision: boolean;
