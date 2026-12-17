@@ -23,9 +23,14 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// ONE router for every render, as Next.js gives: a new object per render
+// would re-create the form's callbacks, re-run its mount effect and loop.
+const nav = vi.hoisted(() => ({
+  router: { replace() {}, push() {}, refresh() {} },
+}));
 vi.mock("next/navigation", () => ({
   usePathname: () => "/login",
-  useRouter: () => ({ replace() {}, push() {}, refresh() {} }),
+  useRouter: () => nav.router,
   useSearchParams: () => new URLSearchParams(),
 }));
 
