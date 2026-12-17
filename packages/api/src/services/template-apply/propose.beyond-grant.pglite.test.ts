@@ -607,7 +607,7 @@ describe("only the decided doors ask to propose beyond the grant", () => {
 
 describe("an agent's space-pack install asks on an optimistic pod", () => {
   afterAll(async () => {
-    await setPodGovernanceMode(await h.init(), {
+    await setPodGovernanceMode((await h.init()) as never, {
       mode: "careful",
       userId: OWNER,
     });
@@ -617,10 +617,10 @@ describe("an agent's space-pack install asks on an optimistic pod", () => {
     // The key holds workspace.create (the inside class) and the optimistic
     // pod yields rung 2.09 and opens workspace.create at 2.8: without the
     // install's own force, this fresh install would come back `granted`.
-    expect(
-      AI_PRESET.scopes[0]!.permissions.includes("workspace.create")
-    ).toBe(true);
-    const mode = await setPodGovernanceMode(await h.init(), {
+    expect(AI_PRESET.scopes[0]!.permissions.includes("workspace.create")).toBe(
+      true
+    );
+    const mode = await setPodGovernanceMode((await h.init()) as never, {
       mode: "optimistic",
       userId: OWNER,
     });

@@ -25,10 +25,7 @@ import {
   type ProposalPartReach,
 } from "@synap-core/types/proposals";
 import { isUuid } from "@synap-core/types/property-render";
-import {
-  flowReach,
-  readFlowStepSkillLookup,
-} from "../proposals/part-reach.js";
+import { flowReach, readFlowStepSkillLookup } from "../proposals/part-reach.js";
 
 export interface OutwardFlow {
   outward: boolean;

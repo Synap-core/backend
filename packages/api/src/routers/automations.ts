@@ -981,8 +981,10 @@ async function gateAgentAutomationChange(
     userId: Parameters<typeof checkPermissionOrPropose>[0]["userId"];
     agentUserId?: string | null;
   },
-  automation: { id: string; workspaceId: string | null } &
-    Partial<AutomationDefinitionRow>,
+  automation: {
+    id: string;
+    workspaceId: string | null;
+  } & Partial<AutomationDefinitionRow>,
   action: "update" | "delete" | "archive",
   update?: Record<string, unknown>,
   /** WHY, in the agent's words: shown to the person reviewing the change. */

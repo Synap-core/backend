@@ -79,7 +79,6 @@ const refusedDoor = (d: { subject: string; action: string; verb: string }) =>
 const grantedDoors = doors.filter((d) => !refusedDoor(d));
 const excluded = (key: string) => key in AI_PRESET_EXCLUSIONS;
 
-
 /** The key grant's answer for a gate door (the gate's own grant rung). */
 async function grantAllows(subjectType: string, action: string) {
   const denial = await grantWriteDenial(
