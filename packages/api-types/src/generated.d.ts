@@ -5144,6 +5144,49 @@ export interface AiPosture {
 	openAfterCreate?: boolean;
 	attachOutputs?: boolean;
 	directives?: string[];
+	/**
+	 * An AI's new record that says what an existing one of this kind already
+	 * says, in other words, is a near-twin (founder decision a74280cf, "refuse
+	 * twins"). Absent: the kind has no near-twin check. Read through
+	 * {@link readNearTwinPosture}; the duplicate door
+	 * (`services/duplicates/near-twin.ts`) acts on it.
+	 */
+	nearTwin?: NearTwinPosture;
+}
+/**
+ * How a kind treats a near-twin. Similarity is the cosine (0-1) of the new
+ * record's text (title + the start of its body) to an existing record's
+ * stored embedding.
+ */
+export interface NearTwinPosture {
+	/**
+	 * At or above: a TWIN. An agent's capture onto one in `refuseOntoCategories`
+	 * is linked onto it, not filed. (Findings, calibrated 15 Dec 2026 on 162
+	 * confirmed twin pairs and 155 distinct pairs: 0.75 caught 71% of twins,
+	 * no false positive.)
+	 */
+	refuseAt: number;
+	/** At or above (under `refuseAt`): POSSIBLY the same. Said, never refused. */
+	adviseAt: number;
+	/** Scores from here up are logged for recalibration. Default `adviseAt`. */
+	logFrom?: number;
+	/**
+	 * Lifecycle categories of the existing record a twin is refused onto.
+	 * Default open and active: a twin of a done or lost record is advice (a
+	 * possible regression).
+	 */
+	refuseOntoCategories?: string[];
+	/** Characters of the body that join the title in the compared text. Default 500. */
+	bodyChars?: number;
+	/**
+	 * The property the refused record's evidence is appended to on the twin,
+	 * and the most characters it may hold. Absent: nothing is appended (the
+	 * caller is told to add it by hand).
+	 */
+	appendTo?: {
+		maxChars: number;
+		property: string;
+	};
 }
 /**
  * A VISUAL IDENTITY — a colour slot and a mark, the project model, shared.
@@ -13035,9 +13078,13 @@ export type DuplicateSubjectType = "entity" | "kind" | "playbook" | "project";
  *  - `same_identity` — a strong identity atom (email, phone, url, handle,
  *                      external id) the door could not merge onto;
  *  - `same_name`     — the same normalized name, same kind;
- *  - `similar_name`  — near-identical name tokens (projects only, today).
+ *  - `similar_name`  — near-identical name tokens (projects only, today);
+ *  - `similar_claim` — the same claim in other words: the item's text is
+ *                      close to the record's stored embedding (kinds with a
+ *                      near-twin posture only: `aiPosture.nearTwin`, api
+ *                      `services/duplicates/near-twin.ts`).
  */
-export type DuplicateMatchReason = "same_identity" | "same_name" | "similar_name";
+export type DuplicateMatchReason = "same_identity" | "same_name" | "similar_claim" | "similar_name";
 export interface DuplicateCandidate {
 	/** A live record, or a pending proposal that would create one. */
 	ref: "proposal" | "record";
@@ -13059,6 +13106,8 @@ export interface DuplicateCandidate {
 	 * a row every list hides.
 	 */
 	sample?: true;
+	/** `similar_claim` only: the cosine similarity (0-1) that matched. */
+	similarity?: number;
 }
 export interface DuplicateCheck {
 	status: DuplicateCheckStatus;
@@ -24352,7 +24401,12 @@ export interface SubmitCaptureGraphResult {
 	 * refused (D3.2). Omitted when nothing is missing (`clear`).
 	 */
 	requiredLinks?: RequiredLinkCheck;
-	/** One sentence per missing required link (`requiredLinkWarnings`). */
+	/**
+	 * One sentence per item refused onto an open near-twin (`nearTwinWarnings`,
+	 * founder decision a74280cf), one per record an item may be the same as
+	 * (`nearTwinAdviceWarnings`, never refused), then one per missing required
+	 * link (`requiredLinkWarnings`).
+	 */
 	warnings?: string[];
 	/**
 	 * Per-coordinate PROJECT outcome — `linked` when a real pin stamped
@@ -35657,7 +35711,46 @@ export type SyncCounts = {
 	fetched: number;
 	merged: number;
 	skipped: number;
+	/**
+	 * Of `skipped`, the records each intake rule skipped, by rule key (the
+	 * person's rules, applied before anything is written). Absent when no rule
+	 * skipped anything.
+	 */
+	skippedByRule?: Record<string, number>;
 };
+declare const intakeRuleSchema: z.ZodObject<{
+	description: z.ZodOptional<z.ZodString>;
+	key: z.ZodString;
+	label: z.ZodString;
+	when: z.ZodArray<z.ZodObject<{
+		any: z.ZodOptional<z.ZodString>;
+		contains: z.ZodOptional<z.ZodString>;
+		equals: z.ZodOptional<z.ZodString>;
+		matches: z.ZodOptional<z.ZodUnion<readonly [
+			z.ZodString,
+			z.ZodArray<z.ZodString>
+		]>>;
+		path: z.ZodString;
+	}, z.core.$strict>>;
+}, z.core.$strict>;
+export type IntakeRule = z.infer<typeof intakeRuleSchema>;
+/** One record of a dry run: its id in the provider and what it would become. */
+export interface IntakeTrialItem {
+	externalId: string | null;
+	outcome: "in" | "mapping" | "rule";
+	ruleKey?: string;
+}
+export interface KindIntake {
+	kind: string;
+	/** The person's rules for this connection, in the order they apply. */
+	exclude: IntakeRule[];
+	/** The rules the tool's author suggests: offered, never applied until accepted. */
+	suggested: IntakeRule[];
+	/** Why the kind's mapping or stored rules cannot be read (the kind's sync fails on it). */
+	error?: string;
+	/** Why the author's suggestions cannot be read (only the offer fails). */
+	suggestedError?: string;
+}
 declare const PUSH_CATEGORIES: readonly [
 	"blocking-ask",
 	"decision-blocking",
@@ -49836,6 +49929,33 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				host: string | null;
 			};
 		}>;
+		intakeDryRun: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				connectionId: string;
+				exclude?: unknown[] | undefined;
+				kind: string;
+				limit?: number | undefined;
+			};
+			meta: object;
+			output: {
+				comeIn: number;
+				items: IntakeTrialItem[];
+				kind: string;
+				read: number;
+				skippedByMapping: number;
+				skippedByRule: Record<string, number>;
+			};
+		}>;
+		intakeRules: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				connectionId: string;
+			};
+			meta: object;
+			output: {
+				kinds: KindIntake[];
+				provider: string;
+			};
+		}>;
 		migrateNangoToVault: import("@trpc/server").TRPCMutationProcedure<{
 			input: void;
 			meta: object;
@@ -49932,6 +50052,29 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				token: string;
 			};
 		}>;
+		setIntakeRules: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				connectionId: string;
+				exclude: unknown[];
+				kind: string;
+			};
+			meta: object;
+			output: {
+				exclude: {
+					description?: string | undefined;
+					key: string;
+					label: string;
+					when: {
+						any?: string | undefined;
+						contains?: string | undefined;
+						equals?: string | undefined;
+						matches?: string | string[] | undefined;
+						path: string;
+					}[];
+				}[];
+				kind: string;
+			};
+		}>;
 		setKeepSyncing: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				connectionId: string;
@@ -50015,6 +50158,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					fetched: number;
 					merged: number;
 					skipped: number;
+					skippedByRule?: Record<string, number> | undefined;
 				} & SyncCounts) | undefined;
 				enabled: boolean;
 				entityCount: number;
@@ -67885,6 +68029,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					attachOutputs?: boolean | undefined;
 					directives?: string[] | undefined;
 					explainWhy?: boolean | undefined;
+					nearTwin?: {
+						adviseAt: number;
+						appendTo?: {
+							maxChars: number;
+							property: string;
+						} | undefined;
+						bodyChars?: number | undefined;
+						logFrom?: number | undefined;
+						refuseAt: number;
+						refuseOntoCategories?: string[] | undefined;
+					} | undefined;
 					openAfterCreate?: boolean | undefined;
 				} | null | undefined;
 				allowedWorkspaceIds?: string[] | undefined;

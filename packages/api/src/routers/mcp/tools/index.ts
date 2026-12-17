@@ -5022,6 +5022,10 @@ export function toolDefinitions() {
                 .describe(
                   "UUID of an entity that already exists: this LINKS it, its fields untouched (the properties you send are dropped)."
                 ),
+              distinctFrom: z
+                .array(z.string())
+                .optional()
+                .describe("Ids this is NOT a twin of (see `warnings`)."),
               updateExisting: z
                 .boolean()
                 .optional()
@@ -6789,7 +6793,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        'Change which Spaces see a kind (profile) and where its NEW records live. scope "shared" (+ allowedWorkspaceIds) makes the kind resolve in those spaces; "workspace" pins it to its home and revokes grants. entityScope "pod" makes NEW records pod-wide (existing records keep their space). Use it when another space needs a kind — never define a twin kind. Always a proposal for an agent; the kind\'s owner (or a pod admin for a system kind) approves. To add one space to an already-shared kind, use synap_grant_profile_access.',
+        'Change which Spaces see a kind (profile) and where its NEW records live. scope "shared" (+ allowedWorkspaceIds) makes the kind resolve in those spaces; "workspace" pins it to its home and revokes grants. entityScope "pod" makes NEW records pod-wide (existing records keep their space). Use it when another space needs a kind — never define a twin kind. Always a proposal for an agent; its owner approves. To add one space to an already-shared kind, use synap_grant_profile_access.',
       input: z.object({
         profileId: z.string().describe("Profile UUID."),
         scope: z
@@ -6806,6 +6810,10 @@ export function toolDefinitions() {
           .describe(
             "Whether NEW records of this kind are pod-wide or stay in one space."
           ),
+        aiPosture: z
+          .object({ nearTwin: z.unknown() })
+          .optional()
+          .describe("{nearTwin: {refuseAt, adviseAt, …} | null}: AI twins."),
         workspaceId: z
           .string()
           .optional()
