@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { AGENT_ACCEPTS } from "../agent-template/index.js";
 import * as rule from "./work-protocol.js";
 import {
-  CODE_DELIVERABLE_KINDS,
   DEFAULT_PLAYBOOK_WORK,
   WORK_PROTOCOLS,
   allowedWorkProtocols,
@@ -53,14 +52,8 @@ describe("sessionWorkProtocol: what is declared for the session (decision 6b4012
         declaresCode: true,
       })
     ).toBe("code");
-    // The kinds that declare it: the 0501 backfill's (a design included: the
-    // worker runs a design in the code protocol).
-    expect([...CODE_DELIVERABLE_KINDS]).toEqual([
-      "pull_request",
-      "branch",
-      "code",
-      "design",
-    ]);
+    // Which kinds declare it is the pod's read (`work-fit.ts`, pinned in its
+    // pglite test): this rule only reads the answer.
   });
 
   it("a stored value that is not a work type reads as the column default, work-folder", () => {
@@ -88,7 +81,6 @@ describe("sessionWorkProtocol: what is declared for the session (decision 6b4012
       } as Parameters<typeof sessionWorkProtocol>[0])
     ).toBe("work-folder");
     expect(Object.keys(rule).sort()).toEqual([
-      "CODE_DELIVERABLE_KINDS",
       "DEFAULT_PLAYBOOK_WORK",
       "TRUSTED_FOLDERS_MAX",
       "WORK_PROTOCOLS",

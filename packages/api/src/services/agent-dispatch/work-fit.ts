@@ -28,7 +28,6 @@ import {
 } from "@synap/database/schema";
 import {
   allowedWorkProtocols,
-  CODE_DELIVERABLE_KINDS,
   computerTakesOf,
   sessionWorkProtocol,
   type SessionWorkShape,
@@ -107,13 +106,32 @@ export async function readAllowedWork(
 }
 
 /**
+ * The expected-output kinds that make a session with no playbook code work,
+ * the kinds the 0501 backfill read as code on a playbook:
+ *  - a code work unit: the slot kinds the work-units rule already names
+ *    (`WORK_UNIT_KINDS`, its one list), and `code` (the computer's worker
+ *    reads the same, synap-cli `CODE_OUTPUT_KINDS`);
+ *  - a design: the worker runs a design in the code protocol (`claude --bg`,
+ *    the one mode with the Artifact tool), with no GitHub at all
+ *    (`needsAgentGithub` exempts it), so only a computer that takes code work
+ *    is handed one.
+ * The work-unit list is read where it lives, never restated here (the
+ * generic backend names no dev flow, rules/agnostic-backend); imported on
+ * demand, as the session doors do, because that module reaches this one.
+ */
+async function codeDeliverableKinds(): Promise<string[]> {
+  const { WORK_UNIT_KINDS } =
+    await import("../focus-sessions/continuation-packet.js");
+  return [...WORK_UNIT_KINDS, "code", "design"];
+}
+
+/**
  * Each session's shape for the rule (one read of the sessions, one of their
  * runs, together): the work type DECLARED for it (decision 6b4012f0).
  *  - No playbook on the session (an ad-hoc hand-off, or one released): code
  *    only when the session itself declares a code deliverable
- *    (`declaresCode`: an expected output of a `CODE_DELIVERABLE_KINDS` kind:
- *    a pull request, a branch, code, a design),
- *    else general work (founder, 17 Dec 2026).
+ *    (`declaresCode`: an expected output of a code kind, `codeDeliverableKinds`
+ *    below), else general work (founder, 17 Dec 2026).
  *  - Its latest run of that playbook carries the version it was launched
  *    with (`definitionSnapshot.work`, `buildDefinitionSnapshot`): a run in
  *    flight is worked as that version says, whatever the playbook says now.
@@ -128,6 +146,7 @@ export async function readAllowedWork(
 async function readShapes(
   ids: readonly string[]
 ): Promise<Map<string, SessionWorkShape>> {
+  const codeKinds = await codeDeliverableKinds();
   const [sessions, runs] = await Promise.all([
     db
       .select({
@@ -140,7 +159,7 @@ async function readShapes(
               THEN ${focusSessions.expectedOutputs} ELSE '[]'::jsonb END
           ) AS o(value)
           WHERE coalesce(o.value ->> 'kind', o.value ->> 'type') IN (${drizzleSql.join(
-            CODE_DELIVERABLE_KINDS.map((k) => drizzleSql`${k}`),
+            codeKinds.map((k) => drizzleSql`${k}`),
             drizzleSql`, `
           )})
         )`,

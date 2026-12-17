@@ -45,27 +45,11 @@ function declaredWorkOf(value: unknown): WorkProtocol | null {
 }
 
 /**
- * The deliverable kinds that make a session with no playbook code work, the
- * kinds the 0501 backfill read as code on a playbook:
- *  - a repository change: a pull request, a branch, code (the computer's
- *    worker reads the same three, synap-cli `CODE_OUTPUT_KINDS`);
- *  - a design: the worker runs a design in the code protocol (`claude --bg`,
- *    the one mode with the Artifact tool), with no GitHub at all
- *    (`needsAgentGithub` exempts it), so only a computer that takes code work
- *    is handed one.
- */
-export const CODE_DELIVERABLE_KINDS = [
-  "pull_request",
-  "branch",
-  "code",
-  "design",
-] as const;
-
-/**
  * The slice of a session this rule reads: the playbook it runs, when that
  * playbook is known (its row, or the version its run is pinned to), the work
  * type that declaration holds, and whether the session ITSELF declares a code
- * deliverable (an outcome of one of {@link CODE_DELIVERABLE_KINDS}). Every key
+ * deliverable (an expected output of a code kind; the pod reads it,
+ * `readSessionWorkShape` in `work-fit.ts`, which names the kinds). Every key
  * is required, so a session row (which carries none of them) cannot be passed
  * by mistake: read it with the pod's one read (`readSessionWorkShape`,
  * `work-fit.ts`).
@@ -83,7 +67,7 @@ export interface SessionWorkShape {
  *    that is not a protocol reads as {@link DEFAULT_PLAYBOOK_WORK};
  *  - no known playbook: code only when the session itself declares a code
  *    deliverable (the pull request or the design the person or agent named:
- *    {@link CODE_DELIVERABLE_KINDS}, decision 8c4193a7 amending 6b4012f0);
+ *    `declaresCode`, decision 8c4193a7 amending 6b4012f0);
  *    otherwise general work, `work-folder` (founder, 17 Dec 2026: the default is not
  *    code, so an agent with no GitHub access is not refused work that needs
  *    none).

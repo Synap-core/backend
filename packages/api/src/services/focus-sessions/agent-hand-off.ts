@@ -141,17 +141,23 @@ async function agentNameOf(agentId: string): Promise<string | null> {
  * own door (tRPC `attachAgent`, Hub `PATCH addAgentId`) and the AI's gate
  * ({@link gateAgentHandOff}) ask it before the append: one rule, not a
  * second check. `sessionId: null` = a GOAL hand-off: no session's work to
- * match.
+ * match. `session`: the shape the caller already read for `sessionId`
+ * (the AI's gate reads it once, to also say the work type it hands).
  */
 export async function sessionHandOffRefusal(p: {
   ownerId: string;
   sessionId: string | null;
   agentId: string;
   agentName?: string | null;
+  session?: SessionWorkShape | null;
 }): Promise<{ reason: RouteRefusalReason; line: string } | null> {
   const [agentName, session] = await Promise.all([
     p.agentName !== undefined ? p.agentName : agentNameOf(p.agentId),
-    p.sessionId ? readSessionWorkShape(p.sessionId) : null,
+    !p.sessionId
+      ? null
+      : p.session !== undefined
+        ? p.session
+        : readSessionWorkShape(p.sessionId),
   ]);
   return handOffRefusalOf({
     ownerId: p.ownerId,
@@ -268,8 +274,9 @@ export async function gateAgentHandOff(p: {
       ? readSessionWorkShape(p.sessionId)
       : Promise.resolve(null),
   ]);
-  const refused = await handOffRefusalOf({
+  const refused = await sessionHandOffRefusal({
     ownerId: p.userId,
+    sessionId: p.track ? null : p.sessionId,
     agentId: p.agentId,
     agentName,
     session: shape,
