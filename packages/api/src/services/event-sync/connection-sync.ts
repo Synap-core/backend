@@ -670,7 +670,7 @@ export interface UpsertSyncGraphResult {
  * event log. `externalProvider` + `externalId` name the record as its external
  * link does (a correspondent's provider is `email`, not the connection's).
  */
-export function syncWriteSource(
+function syncWriteSource(
   ctx: SyncKindContext,
   identity?: { source: string; externalId: string },
   match?: "link" | "identity"
