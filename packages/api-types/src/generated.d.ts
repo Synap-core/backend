@@ -6847,7 +6847,7 @@ export interface OutputNodeDef extends AutomationNodeBase {
 	data: {
 		config: Record<string, unknown>;
 		label: string;
-		outputType: "channel_message" | "complete_outcome" | "entity_create" | "entity_update" | "facet_attach" | "facet_detach" | "facet_update" | "notification" | "post_evidence" | "record_observation" | "reevaluate_criterion" | "relation_create" | "session_update" | "set_state" | "webhook";
+		outputType: "channel_message" | "complete_outcome" | "entity_create" | "entity_update" | "facet_attach" | "facet_detach" | "facet_update" | "move_named" | "notification" | "post_evidence" | "record_observation" | "reevaluate_criterion" | "relation_create" | "session_update" | "set_state" | "webhook";
 	};
 }
 export interface LoopNodeDef extends AutomationNodeBase {
@@ -27752,6 +27752,50 @@ export interface DocumentOwner {
 	entityId: string;
 	/** The owning entity's kind (its profile slug; the legacy `type` without one). */
 	profileSlug: string;
+}
+declare const DOCUMENT_AT_CONTRACT: 1;
+/** What an `at` asks for, parsed. */
+export type DocumentAtRef = {
+	kind: "latest";
+} | {
+	kind: "released";
+} | {
+	kind: "release";
+	releaseNumber: number;
+} | {
+	kind: "version";
+	versionId: string;
+} | {
+	kind: "label";
+	label: string;
+};
+/** The release a version row is, when it is one. */
+export interface DocumentAtRelease {
+	number: number;
+	label: string | null;
+	releasedAt: Date;
+	releasedBy: string;
+}
+/**
+ * Which ref resolved, carried by every `at` answer (the versioned read
+ * contract): what was asked, how it was read, and the version row served.
+ */
+export interface DocumentAtResolution {
+	contract: typeof DOCUMENT_AT_CONTRACT;
+	/** The `at` the caller sent, trimmed (`latest` when absent). */
+	asked: string;
+	/** How it was read: the grammar's form. */
+	ref: DocumentAtRef["kind"];
+	/** True only for `latest`: the one state an edit may start from. */
+	isLatest: boolean;
+	/** The version row served; null for `latest` (the live body is no row). */
+	versionId: string | null;
+	/** That row's `version` (informational: version numbers repeat). */
+	version: number | null;
+	/** When that row was written. */
+	createdAt: Date | null;
+	/** The release that row is, or null for a draft and for `latest`. */
+	release: DocumentAtRelease | null;
 }
 declare const CAPTURE_STATUSES: readonly [
 	"structured",
@@ -50798,6 +50842,34 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				owner?: DocumentOwner | null;
 			};
 		}>;
+		getAt: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				at?: string | undefined;
+				documentId: string;
+				format?: "raw" | "readable" | undefined;
+			};
+			meta: object;
+			output: {
+				at: DocumentAtResolution;
+				content: string;
+				contentOmitted?: "binary" | undefined;
+				document: {
+					createdAt: Date;
+					currentVersion: number;
+					id: string;
+					language: string | null;
+					mimeType: string | null;
+					releasedVersionId: string | null;
+					title: string;
+					type: string;
+					updatedAt: Date;
+					workspaceId: string | null;
+				};
+				fileUrlPath?: string | null | undefined;
+				format: "raw" | "readable";
+				revision?: number | undefined;
+			};
+		}>;
 		getGlobal: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				documentId: string;
@@ -57514,6 +57586,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				removed: number;
 				status: "absent" | "removed";
+				warning?: string;
 			} | {
 				proposalId: string;
 				reviewPath?: string;
@@ -57728,6 +57801,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				removed: number;
 				status: "absent" | "removed";
+				warning?: string;
 			} | {
 				proposalId: string;
 				reviewPath?: string;
