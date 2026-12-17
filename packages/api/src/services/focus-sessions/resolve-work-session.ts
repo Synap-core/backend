@@ -73,11 +73,7 @@ import { parseRunnerClientKey } from "./session-runners.js";
 const logger = createLogger({ module: "focus-sessions/resolve-work-session" });
 
 export type WorkSessionSource =
-  | "explicit"
-  | "run"
-  | "client"
-  | "unclaimed"
-  | "none";
+  "explicit" | "run" | "client" | "unclaimed" | "none";
 
 export interface WorkSessionResolution {
   sessionId?: string;
