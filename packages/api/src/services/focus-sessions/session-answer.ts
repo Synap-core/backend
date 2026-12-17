@@ -107,7 +107,6 @@ import {
   ASK_CHANGED_PREFIX,
   ASK_INVALID_PREFIX,
   SLOT_MOVED_ON_PHRASES,
-  type Ask,
   type AskAnswerValue,
   type AskAnswerRefusalCode,
   type AskStakes,

@@ -466,7 +466,7 @@ const visibleOpen = (o: ExpectedOutput, slots: readonly ExpectedOutput[]) =>
   !o.retiredAt &&
   o.status !== "done" &&
   !o.parkedAt &&
-  !isFoldedHidden(o, slots as ReadonlyArray<Record<string, unknown>>);
+  !isFoldedHidden(o, slots as never);
 
 export { withMoreLine } from "@synap-core/types/needs-you";
 

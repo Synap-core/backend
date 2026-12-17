@@ -2958,7 +2958,7 @@ function posingItems(
 function withoutStoppedItems(
   params: UpdateFocusSessionParams,
   items: ReadonlySet<object>,
-  labels: ReadonlySet<string | null>
+  labels: ReadonlySet<string | undefined>
 ): UpdateFocusSessionParams {
   const {
     expectedOutputs: listed,

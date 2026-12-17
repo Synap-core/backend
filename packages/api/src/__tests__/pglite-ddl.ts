@@ -181,12 +181,17 @@ export function pgliteSchemaDdl(tables: readonly PgTable[]): string {
  * creates `events` or `proposals` itself keeps its own.
  */
 export function pgliteWaitsDdl(): string {
-  return [...WAIT_TABLES, ...ASK_READ_TABLES].map((t) =>
-    tableWithIndexDdl(
-      t,
-      pgliteTableDdl(t).replace(/^create table /, "create table if not exists ")
+  return [...WAIT_TABLES, ...ASK_READ_TABLES]
+    .map((t) =>
+      tableWithIndexDdl(
+        t,
+        pgliteTableDdl(t).replace(
+          /^create table /,
+          "create table if not exists "
+        )
+      )
     )
-  ).join("\n");
+    .join("\n");
 }
 
 /**
