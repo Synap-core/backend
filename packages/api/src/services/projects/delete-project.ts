@@ -32,8 +32,10 @@ import {
   EventRepository,
   sql,
   ProjectRepository,
+  holdEchoes,
 } from "@synap/database";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
+import { randomUUID } from "node:crypto";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { auditLog } from "../../utils/audit-log.js";
 import { loadVisibleProject } from "./load-visible-project.js";
@@ -84,8 +86,30 @@ export async function deleteProjectGoverned(
     };
   }
 
-  const repo = new ProjectRepository(db, new EventRepository(sql));
-  await repo.delete(input.id, input.userId);
+  // The delete and its fact commit together (durable events W-d2). The
+  // fact's id and time are shared by the repository's echo and the owed
+  // fact: the delivery adopts the echo as the ONE events row of that type.
+  const fact = { id: randomUUID(), at: new Date() };
+  const echoes = holdEchoes(new EventRepository(sql));
+  const owed = await db.transaction(async (tx) => {
+    await new ProjectRepository(tx, echoes.repo).delete(
+      input.id,
+      input.userId,
+      fact
+    );
+    return oweEvent(tx, {
+      id: fact.id,
+      at: fact.at,
+      subjectType: "project",
+      action: "delete",
+      subjectId: input.id,
+      userId: input.userId,
+      workspaceId: workspaceId ?? null,
+      data: {},
+      delivery: "full",
+    });
+  });
+  await echoes.flush();
 
   auditLog({
     subjectType: "project",
@@ -95,13 +119,7 @@ export async function deleteProjectGoverned(
     userId: input.userId,
     workspaceId,
   });
-  emitSideEffects({
-    subjectType: "project",
-    action: "delete",
-    subjectId: input.id,
-    userId: input.userId,
-    workspaceId,
-  });
+  await dispatchOwed(owed);
 
   return { status: "deleted" };
 }

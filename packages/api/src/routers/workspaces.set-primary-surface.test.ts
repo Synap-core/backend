@@ -38,9 +38,18 @@ vi.mock("@synap/database", async (importOriginal) => {
 vi.mock("@synap/storage", () => ({
   storage: { buildPath: vi.fn(), upload: vi.fn() },
 }));
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: vi.fn(),
   getBoss: vi.fn(),
+  // Durable events: a door owes its fact in its write; not under test here.
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(),
+    type: "x",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 1,
 }));
 vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("../utils/split-brain-service.js", () => ({

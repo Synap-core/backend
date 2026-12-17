@@ -50,6 +50,9 @@ vi.mock("@synap/database", async (importOriginal) => {
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: vi.fn(async () => undefined),
+  // The filed proposal owes its fact for real (`event_outbox`); the
+  // after-commit delivery is not run.
+  dispatchOwed: async () => 0,
 }));
 vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -65,6 +68,7 @@ import {
   workspaceMembers,
   apiKeys,
   users,
+  eventOutbox,
 } from "@synap/database/schema";
 import { guidelinesRouter } from "./guidelines.js";
 import { applyStructureGuidelineApproval } from "../services/guidelines/guideline-versions.js";
@@ -90,6 +94,11 @@ function defaultFor(c: ColumnLike, type: string): string {
   const d = c.default;
   if (typeof d === "number" || typeof d === "boolean") return ` default ${d}`;
   if (typeof d === "string") return ` default '${d.replace(/'/g, "''")}'`;
+  // A `text[]` column (event_outbox.delivered) takes a Postgres array, not jsonb.
+  if (Array.isArray(d) && type.endsWith("[]")) {
+    const items = d.map((v) => `'${String(v).replace(/'/g, "''")}'`);
+    return ` default array[${items.join(", ")}]::${type}`;
+  }
   if (d && typeof d === "object" && !("queryChunks" in d)) {
     return ` default '${JSON.stringify(d).replace(/'/g, "''")}'::jsonb`;
   }
@@ -183,6 +192,7 @@ describe("guidelines.recordCorrection — make a correction a rule", () => {
       workspaceMembers,
       apiKeys,
       users,
+      eventOutbox,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
