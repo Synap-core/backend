@@ -380,9 +380,7 @@ export function LoginForm({
           title="You don't have access to this pod yet."
           onAction={backToSignIn}
         >
-          <p>
-            The pod owner has to let you in. Ask the owner to invite you.
-          </p>
+          <p>The pod owner has to let you in. Ask the owner to invite you.</p>
           {signIn.email ? (
             <p className="text-foreground/65">
               Synap Cloud account:{" "}
@@ -429,10 +427,7 @@ export function LoginForm({
             const hidden: Record<string, string> = {};
             for (const n of flow?.ui.nodes ?? []) {
               const nm = n.attributes?.name;
-              if (
-                typeof nm === "string" &&
-                n.attributes?.type === "hidden"
-              ) {
+              if (typeof nm === "string" && n.attributes?.type === "hidden") {
                 const v = n.attributes.value;
                 hidden[nm] = typeof v === "string" ? v : "";
               }

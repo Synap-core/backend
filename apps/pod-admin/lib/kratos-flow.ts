@@ -270,9 +270,7 @@ export function loginFlowReturnTo(args: {
   returnTo: string;
   refresh: boolean;
 }): string {
-  return args.refresh
-    ? new URL(args.returnTo, args.origin).href
-    : args.href;
+  return args.refresh ? new URL(args.returnTo, args.origin).href : args.href;
 }
 
 export function createLoginFlow(
