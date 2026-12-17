@@ -98,6 +98,7 @@ import {
 import {
   materializeAskDefinitionsInOps,
   opsHoldAskDefinition,
+  opsMarkdown,
 } from "./materialize-asks.js";
 import { askNudgeFor, patchOpTexts } from "./ask-nudge.js";
 import {
@@ -1020,6 +1021,18 @@ export async function applyDocumentPatch(
   const askOptions = {
     unchanged: unchangedAskBlocks(baseContent, rendered.markdown),
   };
+  // Anyone else who cannot file a question (an unattributed key) is refused
+  // here, before the gate; a person's write and the pod's own keep their
+  // bytes (`askWriterOf` in `ask-definition-guard.ts`).
+  if (!agentUserId && !systemAuthor) {
+    assertNoUnfiledAskDefinition(
+      opsMarkdown(ops),
+      null,
+      "write",
+      "document",
+      askOptions
+    );
+  }
   if (agentUserId && !systemAuthor && opsHoldAskDefinition(ops, askOptions)) {
     await assertQuestionMayBeFiled(
       {

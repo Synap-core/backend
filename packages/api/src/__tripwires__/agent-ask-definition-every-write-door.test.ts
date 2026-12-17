@@ -344,47 +344,92 @@ describe("an agent's question definition is filed or refused at every write door
 });
 
 /**
- * The CALLER CLASS the scan above cannot see: a hub key that acts as NO agent
- * (not a person's app sign-in) is AI on the gate's ladder, yet the
- * materializer files only for an agent and the shared writers refuse only an
- * agent, so its definition was stored raw as "a person's" write. Derived: every
- * hub-protocol mutation that reaches a markdown write door must refuse that
- * class (`refuseUnattributedAskDefinition(`) before it calls the door.
+ * The CALLER CLASS. Who writes is derived ONCE, inside the one guard
+ * (`askWriterOf` in `ask-definition-guard.ts`: an agent, an unattributed key
+ * with no agent, or a person), so every door that calls it inherits every
+ * class and none can be forgotten door by door. What is left to pin by
+ * reachability, derived from the scan above:
+ *  - the guard derives the class itself (it reads the request's grant);
+ *  - a door that FILES questions (calls the materializer, which files only an
+ *    agent's) also calls the guard, for the classes it does not file;
+ *  - in every guarded caller, the guard runs BEFORE its governance gate and
+ *    before its first write (text order in the file; a caller whose only mark
+ *    is handing the approval writer the drafting agent is the writer's guard).
+ * CANNOT SEE: a door that only PROPOSES a body (no writer call in its file)
+ * and is approved later in a person's request; the behavioural rows
+ * (Hub create, the patch door, the guard unit rows) drive the classes.
  */
-describe("an unattributed hub key's question definition is refused at every hub markdown door", () => {
-  const HUB = join(PACKAGES, "api/src/routers/hub-protocol");
-  const DOORS =
-    /\b(?:applyDocumentPatch|upsertSessionDocumentSection|materializeAskDefinitions|createDocumentWithContent)\s*\(/;
-  const chunks = readdirSync(HUB)
-    .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))
-    .flatMap((f) => {
-      const src = readFileSync(join(HUB, f), "utf8");
-      const starts = [...src.matchAll(/\n {2}(\w+): scopedProcedure\(/g)];
-      return starts.map((m, i) => ({
-        id: `${f}:${m[1]}`,
-        body: src.slice(m.index ?? 0, starts[i + 1]?.index ?? src.length),
-      }));
-    })
-    .filter((c) => c.body.includes(".mutation(") && DOORS.test(c.body));
+describe("every caller class is judged by the one guard, before the door", () => {
+  const GUARD = "packages/database/src/utils/ask-definition-guard.ts";
+  const GUARD_CALL =
+    /\bassertNoUnfiledAskDefinition\s*\(|\bunfiledAskDefinitionRefusal\s*\(|\bholdsAskDefinition\s*\(|\bmaterializeAskDefinitions\s*\(/;
+  const MATERIALIZE =
+    /(?<!function\s)\bmaterializeAskDefinitions(?:InOps)?\s*\(/;
+  const DEFINES_MATERIALIZER =
+    "packages/api/src/services/document-patch/materialize-asks.ts";
 
-  it("non-vacuity: the create, patch, proposal and section doors are found", () => {
-    expect(chunks.map((c) => c.id).sort()).toEqual(
-      expect.arrayContaining([
-        "documents.ts:createDocument",
-        "documents.ts:patchDocument",
-        "documents.ts:createDocumentProposal",
-        "documents.ts:upsertSessionSection",
-      ])
+  it("the guard derives the class from the request itself", () => {
+    const src = readFileSync(join(BACKEND, GUARD), "utf8");
+    const refusal = bodyOf(
+      src,
+      "export function unfiledAskDefinitionRefusal(",
+      "\n}\n"
     );
+    expect(refusal).toMatch(/\baskWriterOf\s*\(/);
+    const writer = bodyOf(src, "export function askWriterOf(", "\n}\n");
+    expect(writer).toMatch(/\bgetRequestGrant\s*\(/);
+    expect(writer).toMatch(/\bisAppPublicId\s*\(/);
   });
 
-  it("each refuses the unattributed class before its door", () => {
-    const missing = chunks
-      .filter((c) => {
-        const guard = c.body.search(/\brefuseUnattributedAskDefinition\s*\(/);
-        return guard === -1 || guard > c.body.search(DOORS);
-      })
-      .map((c) => c.id);
+  it("a door that files questions also refuses the classes it does not file", () => {
+    const filing: string[] = [];
+    const missing: string[] = [];
+    for (const pkg of readdirSync(PACKAGES)) {
+      const src = join(PACKAGES, pkg, "src");
+      if (!existsSync(src)) continue;
+      for (const file of walk(src)) {
+        const rel = relative(BACKEND, file);
+        if (rel.includes("__tripwires__") || rel === DEFINES_MATERIALIZER)
+          continue;
+        const text = readFileSync(file, "utf8");
+        if (!MATERIALIZE.test(text)) continue;
+        filing.push(rel);
+        if (!/\bassertNoUnfiledAskDefinition\s*\(/.test(text))
+          missing.push(rel);
+      }
+    }
+    expect(filing).toEqual(
+      expect.arrayContaining([
+        "packages/api/src/routers/hub-protocol/documents.ts",
+        "packages/api/src/services/document-patch/apply-document-patch.ts",
+      ])
+    );
     expect(missing).toEqual([]);
+  });
+
+  it("in every guarded caller the guard runs before the gate and the first write", () => {
+    const late: string[] = [];
+    let judged = 0;
+    for (const [file] of scan()) {
+      const text = readFileSync(join(BACKEND, file), "utf8");
+      const guard = text.search(GUARD_CALL);
+      if (guard === -1) continue;
+      judged++;
+      const writes = Object.entries(WRITER_CALLS).flatMap(([name, re]) =>
+        [...text.matchAll(re)]
+          .filter(
+            (m) =>
+              name !== "setBody(text)" ||
+              /\btext\b/.test(callArgs(text, m.index! + m[0].length - 1))
+          )
+          .map((m) => m.index!)
+      );
+      const gate = text.indexOf("checkPermissionOrPropose(");
+      if (guard > Math.min(...writes))
+        late.push(`${file}: after its first write`);
+      if (gate !== -1 && guard > gate) late.push(`${file}: after its gate`);
+    }
+    expect(judged).toBeGreaterThanOrEqual(4);
+    expect(late).toEqual([]);
   });
 });

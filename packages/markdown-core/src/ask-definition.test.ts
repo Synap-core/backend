@@ -49,7 +49,9 @@ describe("scanAskDefinitions", () => {
     const half = scanAskDefinitions(md);
     expect(half.definitions).toEqual([]);
     expect(half.problems[0]?.message).toMatch(/both `sessionId` and `slot`/);
-    const empty = scanAskDefinitions(':::synap-ask{sessionId="" slot=""}\nQ?\n:::');
+    const empty = scanAskDefinitions(
+      ':::synap-ask{sessionId="" slot=""}\nQ?\n:::'
+    );
     expect(empty.problems[0]?.message).toMatch(/both `sessionId` and `slot`/);
   });
 
@@ -345,8 +347,9 @@ describe("scanAskDefinitions: the reader decides what is an ask", () => {
     // A second copy of the same block is ADDED: judged.
     const twice = `${edited}\n\n${BARE}\n`;
     expect(
-      scanAskDefinitions(twice, { unchanged: unchangedAskBlocks(stored, twice) })
-        .problems
+      scanAskDefinitions(twice, {
+        unchanged: unchangedAskBlocks(stored, twice),
+      }).problems
     ).toHaveLength(2);
     // A changed block is judged.
     const changed = stored.replace("Go?", "Go now?");
@@ -367,7 +370,8 @@ describe("scanAskDefinitions: the reader decides what is an ask", () => {
   it("scans a 1M-character body holding 400 asks in one linear pass (bounded time)", () => {
     const filler = "Some prose that goes on for a while. ".repeat(70);
     const parts: string[] = [];
-    for (let i = 0; i < 400; i++) parts.push(filler, i % 2 ? BARE : definition());
+    for (let i = 0; i < 400; i++)
+      parts.push(filler, i % 2 ? BARE : definition());
     const md = parts.join("\n\n");
     expect(md.length).toBeGreaterThan(1_000_000);
     const t0 = performance.now();

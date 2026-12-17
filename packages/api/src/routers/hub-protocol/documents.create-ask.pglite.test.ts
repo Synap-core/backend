@@ -23,8 +23,6 @@ const h = vi.hoisted(() => ({
   deny: false,
   atCap: false,
   gate: [] as Array<Record<string, unknown>>,
-  /** A person's own app sign-in (`hubWriteSource` "user"), else an unattributed key. */
-  appSignIn: null as string | null,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -96,11 +94,6 @@ vi.mock("../../middleware/api-key-auth.js", async (importOriginal) => {
     await vi.importActual<typeof import("../../trpc.js")>("../../trpc.js");
   return { ...actual, scopedProcedure: () => t.procedure };
 });
-// Who the key is when no agent acts: a person's app sign-in, or an unattributed key.
-vi.mock("../../services/app-sign-in-policy.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  appSignInPublicId: () => h.appSignIn,
-}));
 vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   auditLog: vi.fn(async () => undefined),
@@ -135,6 +128,8 @@ vi.mock("@synap/events", async (importOriginal) => ({
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { documents, documentVersions } from "@synap/database/schema";
 import { documentsRouter as hubDocumentsRouter } from "./documents.js";
+import { runWithGrant } from "@synap/database";
+import { auditLog } from "../../utils/audit-log.js";
 
 const USER = randomUUID();
 
@@ -226,7 +221,6 @@ beforeEach(async () => {
   h.gate = [];
   h.askSlots = [];
   h.askSession = "active";
-  h.appSignIn = null;
 });
 
 const documentCount = async () =>
@@ -300,8 +294,7 @@ describe("hub documents.createDocument — an agent's question definition", () =
     expect(h.askSlots).toEqual([]);
   });
 
-  it("a person's create (their own app sign-in) is stored as written", async () => {
-    h.appSignIn = "app_person";
+  it("a person's create is stored as written", async () => {
     const res = await create({});
     expect(await stored(res.documentId!)).toContain("```json");
     expect(h.askSlots).toEqual([]);
@@ -353,63 +346,54 @@ describe("hub documents.createDocument — an agent's question definition", () =
   });
 
   it("a person's write of the same bare ask is stored as written", async () => {
-    h.appSignIn = "app_person";
     const res = await create({}, `Plan.\n\n${BARE}\n`);
     expect(await stored(res.documentId!)).toContain(BARE);
     expect(h.askSlots).toEqual([]);
   });
 });
 
-// An unattributed hub key (no agent, not a person's app sign-in) is AI on the
-// gate's ladder, and has no agent session to file a question on: refused,
-// never stored raw (it was: the "person" branch above stored it as written).
-describe("hub document doors — an unattributed key's question definition", () => {
-  it("createDocument refuses a well-formed definition with the fix: no row, no slot", async () => {
-    await expect(create({})).rejects.toThrow(
-      /acts as no agent.*synap_start_session/
-    );
+// WHO writes is derived by the one guard (`askWriterOf`): a key that acts as
+// NO agent and is not a person's app sign-in has no agent session to file a
+// question on, so its question is refused, before anything is recorded or
+// proposed. It took the person's branch before, and was stored raw.
+describe("hub documents.createDocument — who writes the question", () => {
+  // Full access (no fence in the way): only WHO the key is differs.
+  const FULL = [{ permissions: ["*"] }];
+  const KEY = { scopes: FULL, clientId: null } as never;
+  const APP = { scopes: FULL, clientId: "app_test" } as never;
+
+  it("an unattributed key: refused with the line and a true fix, no audit, no row, no slot", async () => {
+    vi.mocked(auditLog).mockClear();
+    const err = await runWithGrant(KEY, () => create({})).catch((e) => e);
+    expect(String(err?.message)).toMatch(/line 3\b.*acts as no agent/);
+    expect(String(err?.message)).toMatch(/only an agent key/);
+    expect(String(err?.message)).not.toMatch(/synap_start_session/);
+    expect(vi.mocked(auditLog)).not.toHaveBeenCalled();
     expect(await documentCount()).toBe(0);
     expect(h.askSlots).toEqual([]);
   });
 
-  it("createDocument refuses a bare-JSON ask too", async () => {
+  it("an unattributed key's bare-JSON ask is refused too, naming the fence", async () => {
     const bare = [":::synap-ask", '{"mode":"confirm","prompt":"Go?"}', ":::"];
-    await expect(create({}, `Plan.\n\n${bare.join("\n")}\n`)).rejects.toThrow(
-      /acts as no agent/
+    const err = await runWithGrant(KEY, () =>
+      create({}, `Plan.\n\n${bare.join("\n")}\n`)
+    ).catch((e) => e);
+    expect(String(err?.message)).toMatch(
+      /acts as no agent.*not in a ```json block/
     );
     expect(await documentCount()).toBe(0);
   });
 
-  it("the patch, proposal and section doors refuse it before anything is read or written", async () => {
-    const ctx = { userId: USER, scopes: [] } as never;
-    const caller = hubDocumentsRouter.createCaller(ctx);
-    const missing = randomUUID();
-    await expect(
-      caller.patchDocument({
-        documentId: missing,
-        ops: [{ op: "append", body: DEFINITION }],
-      })
-    ).rejects.toThrow(/acts as no agent/);
-    await expect(
-      caller.createDocumentProposal({
-        documentId: missing,
-        userId: USER,
-        proposedContent: DEFINITION,
-      })
-    ).rejects.toThrow(/acts as no agent/);
-    await expect(
-      caller.upsertSessionSection({
-        sessionId: missing,
-        sectionId: "q",
-        title: "Q",
-        body: DEFINITION,
-        baseVersion: null,
-      })
-    ).rejects.toThrow(/acts as no agent/);
+  it("a person's own app sign-in keeps its bytes", async () => {
+    const res = await runWithGrant(APP, () => create({}));
+    expect(await stored(res.documentId!)).toContain("```json");
+    expect(h.askSlots).toEqual([]);
   });
 
   it("an unattributed key's write with no question is not refused by it", async () => {
-    const res = await create({}, "Plan, no question.\n");
+    const res = await runWithGrant(KEY, () =>
+      create({}, "Plan, no question.\n")
+    );
     expect(res.status).toBe("created");
   });
 });

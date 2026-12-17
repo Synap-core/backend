@@ -15,12 +15,56 @@
  *     `EntityBodyService.setBody` text mode), so a door that forgets, and an
  *     approval of a proposal filed before this guard, is refused, never stored.
  * A person's or the pod's write keeps its bytes.
+ *
+ * WHO is writing is derived HERE, once, so every door inherits it
+ * (`askWriterOf`): an agent (named, or acting in the request), a key that
+ * acts as NO agent and is not a person's app sign-in (an unattributed key: AI
+ * on the gate's ladder, with no agent session a question could be filed on,
+ * so its question is refused too), or a person (their app session, their
+ * app sign-in, the pod's own work), whose bytes are kept.
  */
 
 import {
   scanAskDefinitions,
   type AskScanOptions,
 } from "@synap-core/markdown-core/embeds";
+import { isAppPublicId } from "@synap-core/types/membrane";
+import {
+  getActingAgentUserId,
+  getRequestGrant,
+} from "./request-write-context.js";
+
+/** Who writes, as the ask guard judges it. */
+export type AskWriter = "agent" | "unattributed" | "person";
+
+/**
+ * The writer of a request's words. `agentUserId`: the agent the door NAMES as
+ * the words' author (null when it says they are not an agent's: a person's,
+ * or the pod's own, even inside an agent's request). With none named, a
+ * request authenticated by a KEY (a grant is in force) that acts as no agent
+ * and is not a person's app sign-in (`app_` client) is `unattributed`: a bare
+ * personal token (MCP clients on it too), an inbound hook key, a service
+ * key, an AI-service delegation that names no agent.
+ */
+export function askWriterOf(
+  agentUserId: string | null | undefined
+): AskWriter {
+  if (agentUserId) return "agent";
+  if (getActingAgentUserId()) return "person";
+  const grant = getRequestGrant();
+  return grant && !isAppPublicId(grant.clientId) ? "unattributed" : "person";
+}
+
+/**
+ * The refusal an UNATTRIBUTED key's question gets, naming the block's line.
+ * True for every such key: starting a session does not make it an agent.
+ */
+export function unattributedAskMessage(
+  line: number,
+  problem?: string
+): string {
+  return `This write holds a question (\`:::synap-ask\`, line ${line}), and the key it came with acts as no agent. A question is filed on an agent's session, so only an agent key can write one: nothing was written. Send it with an agent key, or remove the block (or write the question as plain text).${problem ? ` (Line ${line}: ${problem})` : ""}`;
+}
 
 /**
  * True when one of `texts` holds a question definition (or a block that tried
@@ -107,20 +151,32 @@ export function unfiledAskDefinitionRefusal(
   agentUserId: string | null | undefined,
   at: "write" | "approval" = "write",
   door: AskRefusalDoor = "document",
-  options?: AskScanOptions
+  options?: AskScanOptions & { writer?: AskWriter }
 ): string | null {
-  if (!agentUserId) return null;
+  const writer = options?.writer ?? askWriterOf(agentUserId);
+  if (writer === "person") return null;
   let problem: string | null = null;
+  let firstLine: number | null = null;
+  let firstProblem: string | undefined;
   let found = false;
   for (const text of texts) {
     const scan = scanAskDefinitions(text, options);
-    if (scan.definitions.length > 0) found = true;
+    if (scan.definitions.length > 0) {
+      found = true;
+      firstLine ??= scan.definitions[0]!.line;
+    }
     if (scan.problems.length > 0) {
       found = true;
       problem ??= `Line ${scan.problems[0]!.line}: ${scan.problems[0]!.message}`;
+      if (firstLine === null || scan.problems[0]!.line < firstLine) {
+        firstLine = scan.problems[0]!.line;
+        firstProblem = scan.problems[0]!.message;
+      }
     }
   }
   if (!found) return null;
+  if (writer === "unattributed")
+    return unattributedAskMessage(firstLine ?? 1, firstProblem);
   const message = unfiledAskDefinitionMessage(at, door);
   return problem ? `${message} (${problem})` : message;
 }
@@ -154,16 +210,16 @@ export function isUnfiledAskDefinitionError(
 }
 
 /**
- * The guard every door and shared writer calls: throws when an AGENT's words
- * (`agentUserId` present) hold a definition. A person's or the pod's write
- * (no agent) passes.
+ * The guard every door and shared writer calls: throws when an agent's words,
+ * or an unattributed key's (`askWriterOf`), hold a definition. A person's or
+ * the pod's write passes.
  */
 export function assertNoUnfiledAskDefinition(
   texts: readonly string[],
   agentUserId: string | null | undefined,
   at: "write" | "approval" = "write",
   door: AskRefusalDoor = "document",
-  options?: AskScanOptions
+  options?: AskScanOptions & { writer?: AskWriter }
 ): void {
   const refusal = unfiledAskDefinitionRefusal(
     texts,

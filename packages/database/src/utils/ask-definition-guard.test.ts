@@ -39,6 +39,7 @@ import { storage } from "@synap/storage";
 import { DocumentRepository } from "../repositories/document-repository.js";
 import type { EventRepository } from "../repositories/event-repository.js";
 import {
+  askWriterOf,
   assertNoUnfiledAskDefinition,
   holdsAskDefinition,
   unfiledAskAfterApprovalSentence,
@@ -48,6 +49,7 @@ import {
   UnfiledAskDefinitionError,
 } from "./ask-definition-guard.js";
 import { createDocumentWithContent } from "./claim-document-revision.js";
+import { runWithActingAgent, runWithGrant } from "./request-write-context.js";
 import { collectDiagnostics } from "@synap-core/markdown-core/diagnostics";
 
 const DEFINITION = [
@@ -190,6 +192,7 @@ describe("held exactly when the reader renders an ask it cannot draw", () => {
       "Ship?",
     ],
   };
+  const FILLED = 'sessionId="6f1c2b0e-0a52-4c4e-9d33-2d6c0f6d9a11" slot="pick"';
   const OPENERS: Record<string, string> = {
     plain: ":::synap-ask",
     labelled: ":::synap-ask[Pick one]",
@@ -197,20 +200,17 @@ describe("held exactly when the reader renders an ask it cannot draw", () => {
     "indented 2": "  :::synap-ask",
     "half reference": ':::synap-ask{slot="pick"}',
     "empty reference": ':::synap-ask{sessionId="" slot=""}',
-    "filled reference": ':::synap-ask{sessionId="6f1c2b0e-0a52-4c4e-9d33-2d6c0f6d9a11" slot="pick"}',
+    "filled reference": `:::synap-ask{${FILLED}}`,
   };
-  const prefix = (b: string, p: string) =>
-    b
-      .split("\n")
-      .map((l) => p + l)
-      .join("\n");
+  const prefix = (b: string, p: string) => p + b.split("\n").join(`\n${p}`);
   const WRAPS: Record<string, (block: string) => string> = {
     alone: (b) => b,
     "after prose": (b) => `# Plan\n\nWe ship Friday.\n\n${b}\n\nAfter.`,
     "in a section": (b) => `::::synap-section{id="d" owner="ai"}\n${b}\n::::`,
     "in a quote": (b) => prefix(b, "> "),
     "in a list item": (b) => `- item\n\n${prefix(b, "  ")}`,
-    "after a code span holding <!--": (b) => `Write \`<!--\` to comment.\n\n${b}`,
+    "after a code span holding <!--": (b) =>
+      `Write \`<!--\` to comment.\n\n${b}`,
     "in an HTML comment": (b) => `<!--\n${b}\n-->`,
     "in a code fence": (b) => `\`\`\`\`md\n${b}\n\`\`\`\``,
     "an indented code block": (b) => `Before.\n\n${prefix(b, "    ")}`,
@@ -231,10 +231,7 @@ describe("held exactly when the reader renders an ask it cannot draw", () => {
     ),
     { name: "a leaf ask", md: '::synap-ask{mode="confirm"}' },
     { name: "an inline ask", md: "Answer :synap-ask[this] please." },
-    {
-      name: "a filled leaf reference",
-      md: '::synap-ask{sessionId="6f1c2b0e-0a52-4c4e-9d33-2d6c0f6d9a11" slot="pick"}',
-    },
+    { name: "a filled leaf reference", md: `::synap-ask{${FILLED}}` },
   ];
   const drawsNothing = (md: string) =>
     collectDiagnostics(md).some(
@@ -255,10 +252,72 @@ describe("held exactly when the reader renders an ask it cannot draw", () => {
         UnfiledAskDefinitionError
       );
     } else {
-      expect(() => assertNoUnfiledAskDefinition([md], "agent-1")).not.toThrow();
+      expect(() =>
+        assertNoUnfiledAskDefinition([md], "agent-1")
+      ).not.toThrow();
     }
     // A person's write keeps its bytes either way.
     expect(() => assertNoUnfiledAskDefinition([md], null)).not.toThrow();
+  });
+});
+
+// WHO writes is derived by the guard itself, so every door inherits it.
+describe("askWriterOf: the caller class every door inherits", () => {
+  const FULL = [{ permissions: ["*"] }];
+  const KEY = { scopes: FULL, clientId: null } as never;
+  const APP = { scopes: FULL, clientId: "app_test" } as never;
+  const BODY = `Plan.\n\n${DEFINITION}\n`;
+
+  it("names each class", () => {
+    expect(askWriterOf("agent-1")).toBe("agent");
+    expect(askWriterOf(null)).toBe("person");
+    expect(runWithGrant(KEY, () => askWriterOf(null))).toBe("unattributed");
+    expect(runWithGrant(APP, () => askWriterOf(null))).toBe("person");
+    // A door that names no agent inside an agent's request says the words
+    // are not the agent's (the pod's own): kept.
+    expect(
+      runWithGrant(KEY, () =>
+        runWithActingAgent("agent-1", () => askWriterOf(null))
+      )
+    ).toBe("person");
+  });
+
+  it("an unattributed key's question is refused with its line and a fix that is true for it", () => {
+    let caught: unknown;
+    try {
+      runWithGrant(KEY, () => assertNoUnfiledAskDefinition([BODY], null));
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(UnfiledAskDefinitionError);
+    const message = (caught as Error).message;
+    expect(message).toMatch(/line 3\b/);
+    expect(message).toMatch(/acts as no agent.*only an agent key/);
+    expect(message).not.toMatch(/synap_start_session|synap_create_document/);
+    // A broken block says what to change.
+    expect(() =>
+      runWithGrant(KEY, () =>
+        assertNoUnfiledAskDefinition(
+          [':::synap-ask\n{"mode":"confirm"}\n:::'],
+          null
+        )
+      )
+    ).toThrow(/Line 1: the JSON of this/);
+  });
+
+  it("a person, a person's app sign-in and the pod keep their bytes; the shared writer too", async () => {
+    expect(() => assertNoUnfiledAskDefinition([BODY], null)).not.toThrow();
+    expect(() =>
+      runWithGrant(APP, () => assertNoUnfiledAskDefinition([BODY], null))
+    ).not.toThrow();
+    // The last guard in the shared create door refuses the unattributed key.
+    await expect(
+      runWithGrant(KEY, () =>
+        create({ provenance: { createdByKind: "human" } })
+      )
+    ).rejects.toThrow(/acts as no agent/);
+    expect(storage.upload).not.toHaveBeenCalled();
+    expect(createSpy).not.toHaveBeenCalled();
   });
 });
 

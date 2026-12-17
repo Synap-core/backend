@@ -246,7 +246,7 @@ import {
   suggestDocumentPatch,
 } from "./apply-document-patch.js";
 import { undoDocumentEdit } from "./undo-document-edit.js";
-import { claimDocumentRevision, db } from "@synap/database";
+import { claimDocumentRevision, db, runWithGrant } from "@synap/database";
 
 const USER = "user-1";
 const AGENT = "agent-1";
@@ -1969,6 +1969,33 @@ describe("applyDocumentPatch — an agent's question DEFINITION is materialized"
     await expect(whole(resend.replace("A1: where?", "A1?"))).rejects.toThrow(
       /not in a ```json block/
     );
+    expect(h.askSlots).toEqual([]);
+  });
+
+  it("an unattributed key (no agent, not an app sign-in): its bare op and its definition are refused before the gate; an app sign-in keeps its bytes", async () => {
+    const FULL = [{ permissions: ["*"] }];
+    const asKey = (clientId: string | null, body: string, id: string) =>
+      runWithGrant({ scopes: FULL, clientId } as never, () =>
+        applyDocumentPatch({
+          userId: USER,
+          documentId: id,
+          baseRevision: 1,
+          ops: [{ op: "append", body }],
+        })
+      );
+    const id = await newDocument();
+    const gateCalls = h.gate.length;
+    await expect(asKey(null, BARE, id)).rejects.toThrow(
+      /acts as no agent.*not in a ```json block/
+    );
+    await expect(asKey(null, DEFINITION, id)).rejects.toThrow(
+      /only an agent key/
+    );
+    expect(h.gate.length).toBe(gateCalls);
+    expect((await row(id)).content).toBe(BODY);
+    const res = await asKey("app_test", BARE, id);
+    expect(res.status).toBe("applied");
+    expect((await row(id)).content).toContain(BARE);
     expect(h.askSlots).toEqual([]);
   });
 
