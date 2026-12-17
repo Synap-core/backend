@@ -314,7 +314,7 @@ describe("handleFrameOpen — a page asks to open an object, the console decides
       }
     });
 
-    it("a frame cannot name a room yet: nothing opens, beside or here", () => {
+    it("a room a frame names (frame contract 39: the palette's channel hits) opens beside", () => {
       const { e, calls } = env();
       e.beside = host(true, calls);
       const done = handleFrameOpen(
@@ -322,8 +322,8 @@ describe("handleFrameOpen — a page asks to open an object, the console decides
         FRAME,
         e
       );
-      expect(done).toBeNull();
-      expect(calls).toEqual([]);
+      expect(done?.action).toBe("beside");
+      expect(calls).toEqual([`beside channel:${ID}`]);
     });
 
     it("a document, a view or a space still opens as its page", () => {
