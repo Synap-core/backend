@@ -69,7 +69,9 @@ vi.mock("../../../utils/domain-mutation.js", () => ({
 vi.mock("../../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ...(await import("../../../__tests__/owed-facts.js")).stubOwedFacts(),
   emitSideEffects: async () => {},
   getBoss: () => ({ send: async () => null }),
 }));
