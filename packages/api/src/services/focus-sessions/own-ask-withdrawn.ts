@@ -76,7 +76,12 @@ export async function oweOwnAskWithdrawn(
     data: {
       sessionId: p.sessionId,
       expectedLabel: p.label,
+      // The declared field names one question (the relay withdraw closes
+      // exactly one); this door can close several on the slot, so every id
+      // rides too. The payload is loose (`QuestionWithdrawnPayload`): the
+      // extra key needs no catalog change.
       questionId: closedQuestionIds[0] ?? null,
+      questionIds: closedQuestionIds,
       withdrawnBy: p.agentUserId,
       note: OWN_ASK_RETIRED_NOTE,
       handedBack: false,

@@ -628,7 +628,10 @@ describe("M6: an agent may only PROPOSE withdrawing a slot handed to the person"
 
   it("its OWN question withdrawn closes its room question and its pointer, and is recorded (live 17 Dec 2026)", async () => {
     const channelId = randomUUID();
-    const roomQuestion = async (slotLabel: string) => {
+    const roomQuestion = async (
+      slotLabel: string,
+      o: { by?: string; answer?: Record<string, unknown> } = {}
+    ) => {
       const id = randomUUID();
       await q(
         `insert into messages (id, channel_id, content, author_type, metadata, routed_teammate_id, timestamp)
@@ -636,8 +639,14 @@ describe("M6: an agent may only PROPOSE withdrawing a slot handed to the person"
         [
           id,
           channelId,
-          JSON.stringify({ roomPost: { kind: "question", slotLabel } }),
-          AGENT,
+          JSON.stringify({
+            roomPost: {
+              kind: "question",
+              slotLabel,
+              ...(o.answer ? { answer: o.answer } : {}),
+            },
+          }),
+          o.by ?? AGENT,
         ]
       );
       return id;
@@ -646,6 +655,16 @@ describe("M6: an agent may only PROPOSE withdrawing a slot handed to the person"
     const onSlot = await roomQuestion("pick the release NAME");
     // CONTROL: a question on another slot stays open.
     const other = await roomQuestion("Something else");
+    // CONTROL: the same slot, but the person already ANSWERED it: the answer
+    // got there first and stands (never re-stamped withdrawn).
+    const answered = await roomQuestion("Pick the release name", {
+      answer: { text: "Aurora", answeredAt: "2026-12-17T10:00:00.000Z" },
+    });
+    // CONTROL: the same slot, asked by ANOTHER agent: not this agent's to
+    // withdraw.
+    const othersOnSlot = await roomQuestion("Pick the release name", {
+      by: randomUUID(),
+    });
     const sessionId = await seedQuestion({ askedBy: AGENT }, channelId);
     await q(
       `insert into notifications (id, user_id, type, category, priority, title, body, source_type, source_id, actions, status, created_at)
@@ -679,6 +698,8 @@ describe("M6: an agent may only PROPOSE withdrawing a slot handed to the person"
     // The other question still waits, so the session still waits on the
     // person: its pointer stays.
     expect(await disposition(other)).toBeNull();
+    expect(await disposition(answered)).toBeNull();
+    expect(await disposition(othersOnSlot)).toBeNull();
     expect(await pointer()).toBe("unread");
     // The withdrawal is in the session's history, naming the question.
     const facts = (
@@ -691,6 +712,9 @@ describe("M6: an agent may only PROPOSE withdrawing a slot handed to the person"
       expect.objectContaining({
         expectedLabel: QUESTION.label,
         questionId: onSlot,
+        // Every question it closed, and only those (the answered one and
+        // the other agent's stay out).
+        questionIds: [onSlot],
         withdrawnBy: AGENT,
         handedBack: false,
       }),

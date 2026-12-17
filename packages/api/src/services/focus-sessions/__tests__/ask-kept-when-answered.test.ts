@@ -182,6 +182,26 @@ describe("newlyAskedSlots — one history row per POSED ask", () => {
     ];
     expect(newQuestionIds(owed)).toEqual(["n"]);
   });
+  it("a re-pose that changes the blockedReason re-notifies the person: it COUNTS as a new question", () => {
+    // The same open question, re-worded AND re-blocked for another reason:
+    // a new block declaration (`newlyBlockedSlots`), which reaches the
+    // person again, so it is a new ask (the day cap, the fold, the metric).
+    const reblocked: ExpectedOutput = {
+      ...human,
+      blockedReason: "credential",
+      ask: { mode: "confirm", prompt: "Paste the key?" },
+    };
+    const [posed] = newlyAskedSlots([human], [reblocked]);
+    expect(posed).toBeDefined();
+    expect(reposedIn([human])(posed!)).toBe(false);
+    // CONTROL, the same write with the reason kept: a pure re-wording,
+    // nothing new reaches the person, so it stays free.
+    const reworded = { ...reblocked, blockedReason: human.blockedReason };
+    expect(reposedIn([human])(reworded)).toBe(true);
+    // A re-wording that drops the reason declares no new block: still free.
+    const { blockedReason: _r, ...noReason } = reworded;
+    expect(reposedIn([human])(noReason as ExpectedOutput)).toBe(true);
+  });
   it("CONTROL: a slot the person did not owe is a new question, not a re-pose", () => {
     const agentSlot: ExpectedOutput = { kind: "document", label: "Pick" };
     expect(reposedIn([agentSlot])(human)).toBe(false);

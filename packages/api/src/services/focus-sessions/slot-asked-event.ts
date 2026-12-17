@@ -13,8 +13,9 @@
  *
  * A RE-POSE is not a new question either (live 17 Dec 2026: the same slot
  * asked again with the same `dedupeKey` folded into one card, yet the day
- * count went 50 → 51): the slot was already the person's open question and
- * only its wording changed. Its fact is still owed (the record says who posed
+ * count went 50 → 51): the slot was already the person's open question,
+ * only its wording changed, and no new notification reaches them
+ * (`reposedIn`: a changed `blockedReason` is a new block, and counts). Its fact is still owed (the record says who posed
  * each wording, which the escalation stop reads), stamped `repose: true`, and
  * nothing that counts QUESTIONS (the day cap, `work.asks_per_day`) counts it.
  */
@@ -61,10 +62,18 @@ export function newlyAskedSlots(
 }
 
 /**
- * "Was this slot already the person's open question before the write?" —
- * its stored twin (`storedTwins`: key first, then label) was owed with an ask.
- * Then a posed ask on it is a RE-POSE (new words, same question), never a new
- * question: the day cap and `work.asks_per_day` do not count it. Pure.
+ * "Was this slot already the person's open question before the write, and
+ * does the new wording reach them without a new notification?" — its stored
+ * twin (`storedTwins`: key first, then label) was owed with an ask, and the
+ * write declares no new block on it. Then a posed ask on it is a RE-POSE (new
+ * words, same question), never a new question: the day cap, the fold and
+ * `work.asks_per_day` do not count it.
+ *
+ * A re-pose that CHANGES the slot's `blockedReason` is a new block
+ * declaration (the rule `newlyBlockedSlots` reads: human-owned, a reason, not
+ * the same reason before), which reaches the person again, so it COUNTS
+ * (lead decision, 17 Dec 2026): only a re-wording that sends nothing new is
+ * free. Pure.
  */
 export function reposedIn(
   before: readonly ExpectedOutput[]
@@ -72,7 +81,12 @@ export function reposedIn(
   const priorOf = storedTwins(before).twinOf;
   return (o) => {
     const was = priorOf(o);
-    return !!was && !!was.ask && isOwedSlot(was, before);
+    if (!was || !was.ask || !isOwedSlot(was, before)) return false;
+    const reblocked =
+      o.owner === "human" &&
+      !!o.blockedReason &&
+      !(was.owner === "human" && was.blockedReason === o.blockedReason);
+    return !reblocked;
   };
 }
 
