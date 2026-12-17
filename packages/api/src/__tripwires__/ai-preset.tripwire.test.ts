@@ -23,8 +23,9 @@
  * pod"; finding af8320f0). The preset holds every door `INTERNAL_CLASS_EVENT_KEYS`
  * names, so the KEY never refuses what the pod's mode would apply: governance
  * decides apply vs ask. The preset cannot be derived from the reach table (a
- * build cycle), so this guard pins them equal. The only inside doors it
- * withholds are named in INSIDE_WITHHELD.
+ * build cycle), so this guard pins them equal, with no exception: a door the
+ * AI must not hold is not an inside door (the RBAC `role/*` doors are an
+ * admin act, reach `scope`).
  *
  * NOT COVERED (stated): a write path that does not pass
  * `checkPermissionOrPropose` (posting a channel message) is outside both
@@ -78,14 +79,6 @@ const refusedDoor = (d: { subject: string; action: string; verb: string }) =>
 const grantedDoors = doors.filter((d) => !refusedDoor(d));
 const excluded = (key: string) => key in AI_PRESET_EXCLUSIONS;
 
-/**
- * Inside-class doors the preset withholds on purpose (event-key spelling).
- * `role/*` sits in the `schema` reach, but its doors write the RBAC roles of
- * `routers/roles.ts`: who may do what, an admin act that asks in every mode
- * (founder, 17 Dec 2026). Adding a door here needs a reason in
- * AI_PRESET_EXCLUSIONS too.
- */
-const INSIDE_WITHHELD = ["role.create", "role.update"] as const;
 
 /** The key grant's answer for a gate door (the gate's own grant rung). */
 async function grantAllows(subjectType: string, action: string) {
@@ -271,15 +264,13 @@ describe("the inside class: the key never refuses what the pod's mode applies", 
       "entity.delete",
       "workspace.create",
       "automation.activate",
-      "role.create",
     ])
       expect(keys, k).toContain(k);
   });
 
-  it("holds every door the @internal row opens at BOTH layers, apart from INSIDE_WITHHELD", async () => {
+  it("holds every door the @internal row opens at BOTH layers", async () => {
     const missing: string[] = [];
-    for (const { key, subject, action } of inside) {
-      if ((INSIDE_WITHHELD as readonly string[]).includes(key)) continue;
+    for (const { subject, action, key } of inside) {
       if (!(await grantAllows(subject, action)))
         missing.push(`${key} (key grant)`);
       if (!capabilityAllows(subject, action))
@@ -287,13 +278,13 @@ describe("the inside class: the key never refuses what the pod's mode applies", 
     }
     expect(
       missing,
-      "Add the verb to AI_INSIDE_VERBS (types/grants/presets.ts), or withhold it in INSIDE_WITHHELD with a reason."
+      "Add the verb to AI_INSIDE_VERBS (types/grants/presets.ts). A door the AI must not hold is not an inside door: give it its real reach in GATE_DOOR_REACH."
     ).toEqual([]);
   });
 
-  it("withholds only inside doors, each excluded with a reason and refused at both layers", async () => {
-    for (const key of INSIDE_WITHHELD) {
-      expect(insideKeys.has(key), key).toBe(true);
+  it("the RBAC role doors are an admin act: outside the class, excluded and refused at both layers", async () => {
+    for (const key of ["role.create", "role.update"]) {
+      expect(insideKeys.has(key), key).toBe(false);
       expect(excluded(key), key).toBe(true);
       const [subject, action] = key.split(".") as [string, string];
       expect(await grantAllows(subject, action), key).toBe(false);
