@@ -58,8 +58,11 @@ import {
 import { proposalHeading } from "@synap-core/types/proposals/readings";
 import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 import { trpc } from "../../../../lib/trpc";
-import { formatRelative } from "../../../../lib/format";
-import { useT } from "../../../../lib/i18n/locale-provider";
+import { formatRelative } from "@synap-core/types/value-format";
+import {
+  useConsoleLocale,
+  useT,
+} from "../../../../lib/i18n/locale-provider";
 import { useReceiverIdentity } from "../../receiver-shell";
 import {
   ProposalReviewBody,
@@ -446,7 +449,11 @@ function PickerLine({ change }: { change: PendingChange }) {
   const who =
     proposalRequesterParts(change as ProposalRequesterFacts).actor?.name ??
     null;
-  const when = formatRelative(change.createdAt);
+  // In the reader's language, as the change line under it says its age.
+  const locale = useConsoleLocale();
+  const when = change.createdAt
+    ? formatRelative(change.createdAt, Date.now(), { locale })
+    : "—";
   return (
     <>
       {who
