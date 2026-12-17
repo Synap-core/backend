@@ -281,8 +281,11 @@ export async function moveObjectsDoor(
     input.workspaceId
   );
   const moved: string[] = [];
-  const proposed: Array<{ id: string; proposalId: string; reviewUrl?: string }> =
-    [];
+  const proposed: Array<{
+    id: string;
+    proposalId: string;
+    reviewUrl?: string;
+  }> = [];
   const errors: Array<{ id: string; error: string }> = [];
   const warnings: string[] = [];
   for (const id of input.objectIds) {

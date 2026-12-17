@@ -276,7 +276,11 @@ describe("MCP tools call the doors", () => {
     ).toEqual({
       moved: [],
       proposed: [
-        { id: AUTOMATION, proposalId: "p", reviewUrl: "https://pod.test/open/p" },
+        {
+          id: AUTOMATION,
+          proposalId: "p",
+          reviewUrl: "https://pod.test/open/p",
+        },
       ],
       errors: [],
       warnings: [],

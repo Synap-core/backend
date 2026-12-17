@@ -238,7 +238,7 @@ export function registerWorkspaceOpsRoutes(app: HubHono): void {
     tags: ["Automations"],
     summary: "Move an automation to another space",
     description:
-      "Moves the automation into the destination space. Refused, naming each, when its webhook source is not in that space or its trigger watches a project, record or channel kept in another space. An agent key gets 202 `{status: \"proposed\"}`. `warnings` says what lapsed (an owner's approval that covered the old space).",
+      'Moves the automation into the destination space. Refused, naming each, when its webhook source is not in that space or its trigger watches a project, record or channel kept in another space. An agent key gets 202 `{status: "proposed"}`. `warnings` says what lapsed (an owner\'s approval that covered the old space).',
     request: {
       params: oz.object({ automationId: oz.string().uuid() }),
       body: moveBody,
@@ -266,8 +266,14 @@ export function registerWorkspaceOpsRoutes(app: HubHono): void {
       400: { description: "Bad request", schema: ErrorSchema },
       403: { description: "Forbidden", schema: ErrorSchema },
       404: { description: "Automation not found", schema: ErrorSchema },
-      409: { description: "The space has one by that name", schema: ErrorSchema },
-      412: { description: "The move would break something", schema: ErrorSchema },
+      409: {
+        description: "The space has one by that name",
+        schema: ErrorSchema,
+      },
+      412: {
+        description: "The move would break something",
+        schema: ErrorSchema,
+      },
       500: { description: "Internal error", schema: ErrorSchema },
     },
   });

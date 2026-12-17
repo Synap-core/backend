@@ -5011,7 +5011,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "The person answered your question HERE, in this chat, instead of in Synap: relay their answer to the question you asked (a room question you posted, or a slot you handed them). Name the EXACT question — `messageId` (the id synap_post_message returned) and/or `slotLabel`; never guess the newest. `quote` = their words VERBATIM, never your paraphrase or summary; `value` = the pick you read in them, for a confirm/choose ask. A routine question is answered and marked relayed by you. A commitment (a plan/deploy gate, a human-only status move, an approval card, a grade, handing over a secret/connection/file, or an ask you marked stakes 'commitment' — mark deploy, spend, publish, delete) is NOT answered: it returns status 'awaiting_tap' and waits for the person's own tap — do not act on it yet. When your question is overtaken (you no longer need it), disposition 'withdrawn' + `note` closes it and hands its slot back to you.",
+      "description": "The person answered a pod question HERE, in this chat, instead of in Synap: relay their answer to it, yours or another agent's (a room question, or a slot handed to them). Name the EXACT question: `messageId` (its id, or `Q-<id8>`) and/or `slotLabel`; never guess the newest. `quote` = their words VERBATIM, never your paraphrase or summary; `value` = the pick you read in them, for a confirm/choose ask. A routine question is answered and marked relayed by you. A commitment (a plan/deploy gate, a human-only status move, an approval card, a grade, handing over a secret/connection/file, or an ask marked stakes 'commitment': deploy, spend, publish, delete) is NOT answered: it returns status 'awaiting_tap' and waits for the person's own tap; do not act on it yet. When YOUR question is overtaken, disposition 'withdrawn' + `note` closes it and hands its slot back to you.",
       "parameters": [
         {
           "name": "sessionId",
@@ -5030,7 +5030,7 @@
           "name": "messageId",
           "type": "string",
           "required": false,
-          "description": "Your room question's message id (from synap_post_message)."
+          "description": "The room question's id (from synap_post_message), or `Q-<id8>`."
         },
         {
           "name": "slotLabel",
@@ -5082,7 +5082,7 @@
             "description": "'answered' = the person answered in this chat (needs quote). 'withdrawn' = you no longer need the answer (needs note)."
           },
           "messageId": {
-            "description": "Your room question's message id (from synap_post_message).",
+            "description": "The room question's id (from synap_post_message), or `Q-<id8>`.",
             "type": "string"
           },
           "slotLabel": {
@@ -8798,6 +8798,11 @@
                   "description": "UUID of an entity that already exists: this LINKS it, its fields untouched (the properties you send are dropped).",
                   "type": "string"
                 },
+                "distinctFrom": {
+                  "description": "Ids this is NOT a twin of (see `warnings`).",
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
                 "updateExisting": {
                   "description": "REFUSED here: this lane only creates or links. To patch, send `text` or call synap_update_entity.",
                   "type": "boolean"
@@ -11959,7 +11964,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Move entities into another Space (workspace; e.g. a mis-routed lead), or playbooks (`playbookIds`: each takes its automations; refused when something left behind uses it). You must be able to write both spaces. Returns { moved, proposed, errors } per item — a proposed move is success.",
+      "description": "Move entities into another Space (workspace; e.g. a mis-routed lead), playbooks (`playbookIds`: each takes its automations; refused when something left behind uses it) or automations (`automationIds`: refused when its webhook source or trigger scope is not in that space). You must be able to write both spaces. Returns { moved, proposed, errors, warnings } per item — a proposed move is success.",
       "parameters": [
         {
           "name": "entityIds",
@@ -11968,6 +11973,7 @@
           "description": "Entity UUIDs to move (1-500)."
         },
         { "name": "playbookIds", "type": "array<string>", "required": false },
+        { "name": "automationIds", "type": "array<string>", "required": false },
         {
           "name": "workspaceId",
           "type": "string",
@@ -11996,6 +12002,7 @@
             "items": { "type": "string" }
           },
           "playbookIds": { "type": "array", "items": { "type": "string" } },
+          "automationIds": { "type": "array", "items": { "type": "string" } },
           "workspaceId": {
             "type": "string",
             "description": "Destination workspace UUID."
@@ -12342,7 +12349,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Change which Spaces see a kind (profile) and where its NEW records live. scope \"shared\" (+ allowedWorkspaceIds) makes the kind resolve in those spaces; \"workspace\" pins it to its home and revokes grants. entityScope \"pod\" makes NEW records pod-wide (existing records keep their space). Use it when another space needs a kind — never define a twin kind. Always a proposal for an agent; the kind's owner (or a pod admin for a system kind) approves. To add one space to an already-shared kind, use synap_grant_profile_access.",
+      "description": "Change which Spaces see a kind (profile) and where its NEW records live. scope \"shared\" (+ allowedWorkspaceIds) makes the kind resolve in those spaces; \"workspace\" pins it to its home and revokes grants. entityScope \"pod\" makes NEW records pod-wide (existing records keep their space). Use it when another space needs a kind — never define a twin kind. Always a proposal for an agent; its owner approves. To add one space to an already-shared kind, use synap_grant_profile_access.",
       "parameters": [
         {
           "name": "profileId",
@@ -12369,6 +12376,12 @@
           "required": false,
           "description": "Whether NEW records of this kind are pod-wide or stay in one space.",
           "enum": ["pod", "workspace"]
+        },
+        {
+          "name": "aiPosture",
+          "type": "object",
+          "required": false,
+          "description": "{nearTwin: {refuseAt, adviseAt, …} | null}: AI twins."
         },
         {
           "name": "workspaceId",
@@ -12407,6 +12420,12 @@
             "description": "Whether NEW records of this kind are pod-wide or stay in one space.",
             "type": "string",
             "enum": ["pod", "workspace"]
+          },
+          "aiPosture": {
+            "description": "{nearTwin: {refuseAt, adviseAt, …} | null}: AI twins.",
+            "type": "object",
+            "properties": { "nearTwin": {} },
+            "required": ["nearTwin"]
           },
           "workspaceId": {
             "description": "Acting workspace UUID; omit to use the kind's home workspace.",
