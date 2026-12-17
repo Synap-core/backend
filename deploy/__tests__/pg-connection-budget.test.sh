@@ -40,11 +40,15 @@
 #   H. the postgres command sets no parameter but PG_COMMAND_PARAMS
 #      (max_connections, shared_preload_libraries, and
 #      pg_stat_statements.track_planning: a statistic, no memory and no plan
-#      change, so it may reach every pod on its next update): a `-c` there
+#      change, so it may reach every pod on its next update; and
+#      pg_stat_statements.max: ~8 MB of shared memory at 20000, a statistic's
+#      capacity, not the pod's sizing): a `-c` there
 #      changes every RUNNING pod on its next update, while sizing must change
 #      a pod only at initdb or through `synap tune-postgres` (the opt-in).
 #      A new `-c` is a decision: add it to PG_COMMAND_PARAMS with its reason.
 #   J. the postgres command sets pg_stat_statements.track_planning=on.
+#   K. the postgres command sets pg_stat_statements.max to at least 20000
+#      (the default 5000 was full on the founder's pod, 17 Dec 2026).
 #   I. the postgres command preloads `pg_stat_statements` (without it no pod
 #      can say which query costs: a read of the view fails) AND keeps
 #      `timescaledb`, since `-c shared_preload_libraries` replaces the list the
@@ -174,8 +178,10 @@ for i, c in enumerate(cmd):
 # H: each one changes running pods on update, on purpose:
 #   max_connections — the pools' worst case must fit (D);
 #   shared_preload_libraries — pg_stat_statements on every pod (I); it sizes
-#     nothing (its shared memory is fixed, pg_stat_statements.max 5000).
-PG_COMMAND_PARAMS = {"max_connections", "shared_preload_libraries", "pg_stat_statements.track_planning"}
+#     nothing but its own fixed table (pg_stat_statements.max, K).
+#   pg_stat_statements.max — how many statements it keeps (K): ~0.4 KB of
+#     shared memory each, ~8 MB at 20000, not the pod's sizing.
+PG_COMMAND_PARAMS = {"max_connections", "shared_preload_libraries", "pg_stat_statements.track_planning", "pg_stat_statements.max"}
 raw_env = pg.get("environment") or {}
 raw_cmd = pg.get("command") or []
 raw_cmd = raw_cmd if isinstance(raw_cmd, list) else str(raw_cmd).split()
@@ -205,6 +211,15 @@ if preload and "timescaledb" not in libs:
 #    appears in no pg_stat_statements total.
 if "pg_stat_statements.track_planning=on" not in [c for i, c in enumerate(cmd) if i > 0 and cmd[i - 1] == "-c"]:
     fails.append("J: postgres command does not set -c pg_stat_statements.track_planning=on: planning time stays invisible in pg_stat_statements")
+
+# K. pg_stat_statements keeps enough statements to measure the rare ones: at
+#    the default 5000 the founder's pod evicted ~5% of them 763 times in 10
+#    days, and an hourly statement was gone before a window closed.
+PGSS_MAX_FLOOR = 20000
+pgss_max = [c.split("=", 1)[1] for i, c in enumerate(cmd)
+            if i > 0 and cmd[i - 1] == "-c" and c.startswith("pg_stat_statements.max=")]
+if not pgss_max or not pgss_max[-1].isdigit() or int(pgss_max[-1]) < PGSS_MAX_FLOOR:
+    fails.append(f"K: postgres command sets pg_stat_statements.max={pgss_max[-1] if pgss_max else '<absent: 5000>'}, under {PGSS_MAX_FLOOR}: the table fills and evicts the rare statements before they can be measured")
 
 total = sum(n for _, _, n in rows)
 print(f"  budget (shipped defaults) vs postgres max_connections={pg_max}:")
