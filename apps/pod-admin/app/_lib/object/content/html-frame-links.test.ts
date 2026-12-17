@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { FRAME_OPEN_KINDS } from "@synap-core/types/cell-bridge";
+import {
+  FRAME_OPEN_KINDS,
+  FRAME_OPEN_SLUG_KINDS,
+} from "@synap-core/types/cell-bridge";
 import {
   handleFrameLink,
   handleFrameOpen,
@@ -201,6 +204,40 @@ describe("handleFrameOpen — a page asks to open an object, the console decides
         expect.stringMatching(/^here \/(open\/[a-z]+|proposal)\//),
       ]);
     }
+  });
+
+  it("a kind's page opens by its slug on the Kinds page (frame contract 39)", () => {
+    expect(FRAME_OPEN_SLUG_KINDS).toEqual(["kind"]);
+    const { e, calls } = env();
+    const done = handleFrameOpen(
+      {
+        source: FRAME,
+        data: {
+          type: "synap:surface:open",
+          surface: { kind: "object", objectKind: "kind", objectId: "deal" },
+        },
+      },
+      FRAME,
+      e
+    );
+    expect(done?.action).toBe("here");
+    expect(calls).toEqual(["here /kinds/deal"]);
+    // A slug that is not one opens nothing.
+    const bad = env();
+    expect(
+      handleFrameOpen(
+        {
+          source: FRAME,
+          data: {
+            type: "synap:surface:open",
+            surface: { kind: "object", objectKind: "kind", objectId: "../x" },
+          },
+        },
+        FRAME,
+        bad.e
+      )
+    ).toBeNull();
+    expect(bad.calls).toEqual([]);
   });
 
   it("the page names the object, never the address: a url it adds is not followed", () => {

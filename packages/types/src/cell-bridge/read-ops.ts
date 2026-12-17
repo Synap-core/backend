@@ -242,11 +242,32 @@ export const CELL_BRIDGE_READ_OPS = {
   // (`projectRunnableActions` over the registry, the projection Hub
   // `GET /capabilities/actions` and MCP answer), lean
   // (`commandsListAnswer`). A playbook's params ride `playbooks.list` with
-  // `params: true`.
+  // `params: true`. Frame contract 39 (the palette brain, wave 6f5b924c):
+  // `search.records` narrows the views it reads by their type (`viewTypes`,
+  // a list of view types, as `entityTypes` narrows the entities).
   "find.things": ["query", "catalogs", "limit"],
-  "search.records": ["query", "collections", "entityTypes", "limit", "prefix"],
+  "search.records": [
+    "query",
+    "collections",
+    "entityTypes",
+    "viewTypes",
+    "limit",
+    "prefix",
+  ],
   "entities.recent": ["profileSlug", "limit"],
   "commands.list": ["limit"],
+  // What the pod UNDERSTANDS of some words (frame contract 39): the query
+  // understanding `knowledge.search` answers with `parseOnly` (the kinds the
+  // words name, how sure it is, and the words left once the kind words are
+  // taken out), no retrieval, lean (`queryUnderstandAnswer`). The bar routes
+  // "people at acme" to the people with it; it never parses words itself.
+  "query.understand": ["query"],
+  // The person's AI commands (frame contract 39): `intelligence.listCommands`
+  // (the commands the viewer may see in the lens, newest first), lean
+  // (`intelligenceCommandsAnswer`: each its id, title, a short preview and
+  // the inputs it asks for, never its whole prompt or its permissions). A
+  // bar runs one with the write `run_command`.
+  "intelligence.commands": ["limit"],
   // ONE ANSWER from the pod (frame contract 24): the recall door
   // (`knowledge.answer`, what `synap_ask` answers), brief, with the sources it
   // drew from (`askAnswerAnswer`). It runs a model: a bar asks it when the
@@ -445,6 +466,23 @@ export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
 export const CELL_BRIDGE_PROJECT_REFUSED_OPS: ReadonlySet<CellBridgeReadOp> =
   new Set<CellBridgeReadOp>(["events.window"]);
 
+/**
+ * The reads a host may stamp POD-WIDE (frame contract 39, the palette brain:
+ * the browser's "Elsewhere in your pod"), on the frame read door's
+ * `podWide: true` beside `workspaceId`: the viewer's whole floor instead of
+ * the page's space. A frame never picks its lens (founder default): only
+ * the HOST of the command bar slot (`COMMAND_BAR_SLOT`) stamps it, and the
+ * pod refuses it for any other surface, any other op, a project lens or
+ * filter, and a key bound to one space (`FRAME_POD_LENS_REFUSED`).
+ */
+export const CELL_BRIDGE_POD_LENS_OPS: ReadonlySet<CellBridgeReadOp> =
+  new Set<CellBridgeReadOp>(["find.things", "search.records"]);
+
+/** True only for a read a command bar's host may stamp pod-wide. */
+export function isCellBridgePodLensOp(op: unknown): boolean {
+  return (CELL_BRIDGE_POD_LENS_OPS as ReadonlySet<unknown>).has(op);
+}
+
 /** The most spaces one project read runs in; the rest are counted in `omitted`. */
 export const CELL_BRIDGE_PROJECT_MAX_SPACES = 20;
 
@@ -545,6 +583,10 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "commands.list": "unaffected",
   "find.things": "refused",
   "search.records": "refused",
+  // Frame contract 39: what the words name is the vocabulary's, not a set of
+  // records; the AI commands are what the space runs.
+  "query.understand": "unaffected",
+  "intelligence.commands": "unaffected",
   // One answer over the whole space's recall (frame contract 24).
   "ask.answer": "refused",
   // The links leaving things the frame names by id (frame contract 32): not
@@ -1122,6 +1164,139 @@ export function commandsListAnswer(
         };
       }),
     lens: { workspaceId: lens.workspaceId, podOnly: lens.workspaceId === null },
+  };
+}
+
+// ── The palette brain's reads (frame contract 39) ───────────────────────────
+
+/** What the pod understands of some words (`query.understand`). */
+export interface QueryUnderstandingFrame {
+  /** The kinds the words name, most likely first (may be empty). */
+  profileTypes: string[];
+  /** 0..1: how sure the pod is of `profileTypes`. */
+  confidence: number;
+  /** The words left once the kind words are taken out ("" when none are). */
+  cleanedQuery: string;
+}
+
+/** The most kinds one understanding names. */
+export const QUERY_UNDERSTAND_MAX_TYPES = 10;
+
+/**
+ * The `query.understand` answer: the words asked and what the pod
+ * understood of them (`knowledge.search` with `parseOnly`): the kinds they
+ * name, how sure it is, and the words left. Never its routing, its property
+ * hints or its lens. An answer with no `understanding` was not that read: it
+ * throws.
+ */
+export function queryUnderstandAnswer(answer: unknown): {
+  query: string;
+  understanding: QueryUnderstandingFrame;
+} {
+  const read = recordOf(answer);
+  const u = read.understanding;
+  if (!u || typeof u !== "object" || Array.isArray(u)) {
+    throw new Error("The understanding could not be read.");
+  }
+  const understanding = recordOf(u);
+  const confidence = numberOr0(understanding.confidence);
+  return {
+    query: textOrNull(read.query, 2000) ?? "",
+    understanding: {
+      profileTypes: Array.isArray(understanding.profileTypes)
+        ? understanding.profileTypes
+            .filter(
+              (t): t is string =>
+                typeof t === "string" && t.length > 0 && t.length <= 120
+            )
+            .slice(0, QUERY_UNDERSTAND_MAX_TYPES)
+        : [],
+      confidence: Math.min(1, Math.max(0, confidence)),
+      cleanedQuery:
+        typeof understanding.cleanedQuery === "string"
+          ? understanding.cleanedQuery.slice(0, 2000)
+          : "",
+    },
+  };
+}
+
+/** One input an AI command asks for when it runs (`DerivedInput`), lean. */
+export interface IntelligenceCommandInputFrame {
+  name: string;
+  label: string | null;
+  /** `text` | `number` | `entity` | `view` | `choice`; null when it does not say. */
+  type: string | null;
+  options: string[];
+  default: string | null;
+}
+
+/** One AI command the viewer may run, lean. */
+export interface IntelligenceCommandFrame {
+  id: string;
+  title: string;
+  /** The start of its prompt, as a row's subtitle; never the whole prompt. */
+  preview: string | null;
+  /** The inputs it asks for; none: it runs as is (`run_command`). */
+  inputs: IntelligenceCommandInputFrame[];
+  /** `text` | `proposal` | `view`. */
+  outputMode: string | null;
+  workspaceId: string | null;
+  updatedAt: string | null;
+}
+
+/** The most commands one `intelligence.commands` answers (its door's own cap). */
+export const INTELLIGENCE_COMMANDS_FRAME_MAX = 100;
+/** How much of a command's prompt its row previews. */
+export const INTELLIGENCE_COMMAND_PREVIEW_CHARS = 80;
+const COMMAND_INPUT_TYPES = new Set([
+  "text",
+  "number",
+  "entity",
+  "view",
+  "choice",
+]);
+
+/**
+ * The `intelligence.commands` answer: each command its id, title, the start
+ * of its prompt, the inputs it asks for, its output mode, its space and when
+ * it changed; never its whole prompt, its allowed tools or its permissions.
+ * An answer with no `commands` list was not that read: it throws.
+ */
+export function intelligenceCommandsAnswer(answer: unknown): {
+  commands: IntelligenceCommandFrame[];
+} {
+  return {
+    commands: listOf(answer, "commands", "The commands")
+      .slice(0, INTELLIGENCE_COMMANDS_FRAME_MAX)
+      .map(recordOf)
+      .filter((c) => typeof c.id === "string")
+      .map((c) => ({
+        id: String(c.id),
+        title: textOrNull(c.title, 200) ?? "",
+        preview: textOrNull(c.promptTemplate, INTELLIGENCE_COMMAND_PREVIEW_CHARS),
+        inputs: (Array.isArray(c.derivedInputs) ? c.derivedInputs : [])
+          .slice(0, 50)
+          .map(recordOf)
+          .filter((i) => typeof i.name === "string" && i.name.length > 0)
+          .map((i) => ({
+            name: String(i.name).slice(0, 120),
+            label: textOrNull(i.label, 200),
+            type:
+              typeof i.type === "string" && COMMAND_INPUT_TYPES.has(i.type)
+                ? i.type
+                : null,
+            options: Array.isArray(i.options)
+              ? i.options
+                  .filter((o): o is string => typeof o === "string")
+                  .slice(0, 50)
+                  .map((o) => o.slice(0, 200))
+              : [],
+            default: textOrNull(i.default, 500),
+          })),
+        outputMode: textOrNull(c.outputMode, 32),
+        workspaceId: textOrNull(c.workspaceId, 64),
+        updatedAt: isoOrNull(c.updatedAt),
+      })),
   };
 }
 
@@ -2336,6 +2511,8 @@ export const CELL_BRIDGE_LIST_PARAMS: ReadonlySet<string> = new Set([
   "catalogs",
   "collections",
   "entityTypes",
+  // Frame contract 39: the view types a record search reads.
+  "viewTypes",
   // A narrowing list (frame contract 29): the lifecycle keys or categories
   // `entities.count` counts.
   "statuses",

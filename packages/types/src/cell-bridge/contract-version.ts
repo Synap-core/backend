@@ -253,5 +253,29 @@
  *      bundle that declares `presentation: page` needs 37 too (a pod on 36
  *      refuses the value as invalid, so it holds the bundle). An older cell
  *      ignores the two init fields.
+ *  38  taken by backend#2016 (words handed to ⌘K, `synap:command-bar`
+ *      `query`): recorded by that change, never by this one.
+ *  39  the palette brain (wave 6f5b924c, lane W1b: what the browser's
+ *      palette reads and writes directly, through the bridge): the read
+ *      `search.records` takes `viewTypes` (a list param, the views it reads
+ *      by type); the reads `query.understand` (`query`: what the pod
+ *      understands of the words, `knowledge.search` `parseOnly`, lean through
+ *      `queryUnderstandAnswer`) and `intelligence.commands` (`limit`: the
+ *      viewer's AI commands, `intelligence.listCommands`, lean through
+ *      `intelligenceCommandsAnswer`); the write ops `start_session`
+ *      (`focusSessions.create`), `create_rule` (`skills.createRule`, its
+ *      scope `createRuleFrameScope`) and `run_command`
+ *      (`intelligence.runCommand`, `commandArgumentValues`), each with the
+ *      frame's identity, its trust resolved by the pod (an untrusted cell's
+ *      session or rule proposes; its command is refused), and the field rule
+ *      `text!`; a frame may open a `channel` or a `project`
+ *      (`FRAME_OPEN_KINDS`) and a kind's page by its slug
+ *      (`FRAME_OPEN_SLUG_KINDS`, `kind`); and the host-stamped POD-WIDE lens
+ *      (`podWide` on the frame read door): the command bar's host may stamp
+ *      it on `find.things` and `search.records` (`CELL_BRIDGE_POD_LENS_OPS`),
+ *      and the pod refuses it for any other surface or op. A bundle that
+ *      reads or writes any of these needs 39; a pod on 37 refuses them, so
+ *      it holds the bundle. From 39 the shape also holds the pod lens ops and
+ *      the slug kinds.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 37;
+export const CELL_BRIDGE_CONTRACT_VERSION = 39;

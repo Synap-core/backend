@@ -12,6 +12,14 @@
  *                     `resolveRunChoice`, the view as the gate's issuer)
  *   run_capability  → capabilities.execute (the view's trust resolved by
  *                     the service: an untrusted cell's run proposes)
+ *   start_session   → focusSessions.create (frame contract 39: the goal, in
+ *                     the page's space and project; an untrusted cell's
+ *                     start proposes)
+ *   create_rule     → skills.createRule (frame contract 39: the words as
+ *                     its intent, the scope `createRuleFrameScope` names;
+ *                     an untrusted cell's rule proposes)
+ *   run_command     → intelligence.runCommand (frame contract 39: in the
+ *                     page's space; an untrusted cell is refused)
  *   act             → the ONE door its action names (`BLOCK_ACTIONS`,
  *                     `@synap-core/types/actions`): `answer-ask` →
  *                     focusSessions.answerOutput, as the person, only while
@@ -55,6 +63,10 @@
  *                     contract 36); never thrown on
  *   run_playbook    → `{ sessionId, runId }` of the run that started
  *   run_capability  → `{ result }`, what the run answered
+ *   start_session   → `{ sessionId }` (`deduped: true` when an open session
+ *                     of the same goal was there and was returned)
+ *   create_rule     → `{ ruleId }`
+ *   run_command     → `{ threadId, runId }`: the conversation it started
  *
  * A run that waits for the person (a proposal, an agent's held draft, a
  * one-shot's draft filed for review) is `proposed`; a run that did not start
@@ -68,6 +80,9 @@ import {
 } from "@synap-core/types/actions";
 import {
   cellBridgeErrorCode,
+  commandArgumentValues,
+  createRuleFrameScope,
+  SESSION_START_PROPOSED,
   type CellBridgeMutateResult,
   type CellFrameWriteRequest,
 } from "@synap-core/types/cell-bridge";
@@ -213,7 +228,100 @@ export function readCapabilityRunAnswer(
 }
 
 /** A thrown tRPC error, as the client hands it. */
-type WriteError = { message?: string; data?: { code?: string | null } | null };
+type WriteError = {
+  message?: string;
+  data?: {
+    code?: string | null;
+    reasonCode?: string | null;
+    pendingProposalId?: string | null;
+  } | null;
+};
+
+/** What a frame reads when it runs a command on a page that is in no space. */
+export const COMMAND_RUN_NEEDS_SPACE =
+  "This command runs in a space: open one, or run it from its own page.";
+
+/**
+ * `focusSessions.create`'s answer, as the frame reads it: the session it
+ * started (or the open one of the same goal it returned, `deduped`).
+ * Anything without its id did not start.
+ */
+export function readSessionStartAnswer(answer: unknown): CellBridgeMutateResult {
+  const a = (answer ?? {}) as { id?: unknown; deduped?: unknown };
+  if (typeof a.id !== "string") {
+    return { status: "denied", error: UNREAD_WRITE_ANSWER };
+  }
+  return {
+    status: "approved",
+    data: { sessionId: a.id, ...(a.deduped === true ? { deduped: true } : {}) },
+  };
+}
+
+/**
+ * A start `focusSessions.create` sent for review: the door throws on it (its
+ * answer is a session) with `SESSION_START_PROPOSED` and the request it
+ * filed, so the frame reads `proposed` with that request. Null for any other
+ * error (refused or failed, read as before).
+ */
+export function sessionStartProposal(
+  err: unknown
+): CellBridgeMutateResult | null {
+  const data = (err as WriteError)?.data;
+  if (data?.reasonCode !== SESSION_START_PROPOSED) return null;
+  return typeof data.pendingProposalId === "string"
+    ? { status: "proposed", proposalId: data.pendingProposalId }
+    : { status: "proposed" };
+}
+
+/**
+ * `skills.createRule`'s verdict (it RETURNS a refusal, never throws one), as
+ * the frame reads it: `created` with the rule's id, `proposed` with its
+ * request, `denied` with the pod's sentence (a compile refusal names its
+ * clause there). Anything else did not make a rule.
+ */
+export function readRuleCreateAnswer(answer: unknown): CellBridgeMutateResult {
+  const a = (answer ?? {}) as {
+    status?: unknown;
+    ruleId?: unknown;
+    proposalId?: unknown;
+    reason?: unknown;
+  };
+  switch (a.status) {
+    case "created":
+      return typeof a.ruleId === "string"
+        ? { status: "approved", data: { ruleId: a.ruleId } }
+        : { status: "denied", error: UNREAD_WRITE_ANSWER };
+    case "proposed":
+      return typeof a.proposalId === "string"
+        ? { status: "proposed", proposalId: a.proposalId }
+        : { status: "proposed" };
+    case "denied":
+      return {
+        status: "denied",
+        error: typeof a.reason === "string" ? a.reason : REFUSED_WRITE_ANSWER,
+      };
+    default:
+      return { status: "denied", error: UNREAD_WRITE_ANSWER };
+  }
+}
+
+/**
+ * `intelligence.runCommand`'s answer, as the frame reads it: the
+ * conversation the run started. Anything without its thread did not run.
+ */
+export function readCommandRunAnswer(answer: unknown): CellBridgeMutateResult {
+  const a = (answer ?? {}) as { threadId?: unknown; runId?: unknown };
+  if (typeof a.threadId !== "string") {
+    return { status: "denied", error: UNREAD_WRITE_ANSWER };
+  }
+  return {
+    status: "approved",
+    data: {
+      threadId: a.threadId,
+      ...(typeof a.runId === "string" ? { runId: a.runId } : {}),
+    },
+  };
+}
 
 /**
  * A refusal the pod TYPED as one (FORBIDDEN) is a denial with its sentence;
@@ -516,6 +624,57 @@ export async function writeForFrame(
             ...(p.params !== undefined ? { parameters: p.params } : {}),
             viewContext,
           })
+        );
+      }
+      case "start_session": {
+        const p = request.payload;
+        const { workspaceId, projectId } = request.lens;
+        try {
+          return readSessionStartAnswer(
+            await client.focusSessions.create.mutate({
+              goal: p.goal,
+              // The page's space and project, never the frame's.
+              ...(workspaceId ? { workspaceId } : {}),
+              ...(projectId ? { projectId } : {}),
+              viewContext,
+            })
+          );
+        } catch (err) {
+          const proposed = sessionStartProposal(err);
+          if (proposed) return proposed;
+          throw err;
+        }
+      }
+      case "create_rule": {
+        const p = request.payload;
+        // The scope kind is the frame's; the space is the page's, never one
+        // the frame names.
+        const scoped = createRuleFrameScope(p.scope, request.lens);
+        if (!scoped.ok) return { status: "denied", error: scoped.error };
+        return readRuleCreateAnswer(
+          await client.skills.createRule.mutate(
+            { intent: p.text, scope: scoped.scope, viewContext },
+            lensContext(request)
+          )
+        );
+      }
+      case "run_command": {
+        const p = request.payload;
+        // The run door runs in a space: on a pod-wide page the command opens
+        // its own page instead (the frame's choice), never a guess.
+        if (!request.lens.workspaceId)
+          return { status: "denied", error: COMMAND_RUN_NEEDS_SPACE };
+        const values = commandArgumentValues(p.argumentValues);
+        if (!values.ok) return { status: "denied", error: values.error };
+        return readCommandRunAnswer(
+          await client.intelligence.runCommand.mutate(
+            {
+              commandId: p.commandId,
+              argumentValues: values.values,
+              viewContext,
+            },
+            lensContext(request)
+          )
         );
       }
       case "act":

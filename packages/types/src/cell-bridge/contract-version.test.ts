@@ -21,12 +21,14 @@ import {
   CELL_FRAME_PROPOSED_CONTENT_FORMATS,
   CELL_FRAME_PROPOSED_OPS,
   CELL_BRIDGE_LIVE_OPS,
+  CELL_BRIDGE_POD_LENS_OPS,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_WRITE_OPS,
   FRAME_CONTEXT_RESULT_TYPE,
   FRAME_OPEN_KINDS,
+  FRAME_OPEN_SLUG_KINDS,
   FRAME_CONTEXT_TYPE,
   FRAME_KIT_LAYER_EMBEDDING,
   FRAME_MODULE_MESSAGE_TYPES,
@@ -90,6 +92,13 @@ import {
  * and from 37 also the page cell's init fields (`pageInit`), the read-mark
  * messages (`chat`) and the kinds the composer's menus name
  * (`mentionableKinds`).
+ * 38 is backend#2016's (words handed to ⌘K): it records its own shape.
+ * 39 adds the palette brain's reads (`search.records` `viewTypes` and its
+ * list param, `query.understand`, `intelligence.commands`), its writes
+ * (`start_session`, `create_rule`, `run_command`) and the open kinds
+ * `channel` and `project`; from 39 also the reads a command bar's host may
+ * stamp pod-wide (`podLensOps`) and the kinds a frame opens by slug
+ * (`openSlugKinds`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -127,6 +136,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   34: "fb860971cad9b05a4d2b0ab0df77d6642a1d7158da6e2aa973e29075c7ca0123",
   36: "0934c1b004b9bdc0f7022aecfa57c19bd30b06eb48f670febeab27b9dc42f550",
   37: "cf400c7129077f1515881bb7f2b29282e54c0a295bbb6e0f91107cfd53276b7b",
+  39: "0000000000000000000000000000000000000000000000000000000000000000",
 };
 
 describe("the frame contract's version", () => {
@@ -165,6 +175,8 @@ describe("the frame contract's version", () => {
           pageInit: CELL_FRAME_PAGE_INIT_FIELDS,
           chat: [FRAME_CHAT_PROTOCOL_VERSION, ...FRAME_CHAT_MESSAGE_TYPES],
           mentionableKinds: CHAT_MENTIONABLE_KINDS,
+          podLensOps: [...CELL_BRIDGE_POD_LENS_OPS].sort(),
+          openSlugKinds: FRAME_OPEN_SLUG_KINDS,
         })
       )
       .digest("hex");
@@ -270,6 +282,31 @@ describe("the frame contract's version", () => {
     expect(FRAME_CHAT_MESSAGE_TYPES).toEqual([
       "synap:chat:read",
       "synap:chat:read:done",
+    ]);
+  });
+
+  it("is at least 39 from the palette brain on (view types, understanding, AI commands, three writes, pod-wide searches)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(39);
+    expect(CELL_BRIDGE_READ_OPS["search.records"]).toContain("viewTypes");
+    expect(CELL_BRIDGE_LIST_PARAMS.has("viewTypes")).toBe(true);
+    expect(CELL_BRIDGE_READ_OPS["query.understand"]).toEqual(["query"]);
+    expect(CELL_BRIDGE_READ_OPS["intelligence.commands"]).toEqual(["limit"]);
+    expect(CELL_BRIDGE_WRITE_OPS.start_session).toEqual({ goal: "text!" });
+    expect(CELL_BRIDGE_WRITE_OPS.create_rule).toEqual({
+      text: "text!",
+      scope: "string",
+    });
+    expect(CELL_BRIDGE_WRITE_OPS.run_command).toEqual({
+      commandId: "uuid!",
+      argumentValues: "object",
+    });
+    expect(FRAME_OPEN_KINDS).toEqual(
+      expect.arrayContaining(["channel", "project"])
+    );
+    expect(FRAME_OPEN_SLUG_KINDS).toEqual(["kind"]);
+    expect([...CELL_BRIDGE_POD_LENS_OPS].sort()).toEqual([
+      "find.things",
+      "search.records",
     ]);
   });
 

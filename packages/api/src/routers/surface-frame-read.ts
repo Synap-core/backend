@@ -67,6 +67,14 @@ export const frameReadInput = z.object({
    */
   projectFilter: z.string().uuid().nullable().optional(),
   /**
+   * The host's POD-WIDE lens (frame contract 39): the command bar's host
+   * stamps it on `find.things` or `search.records` to read the viewer's whole
+   * floor instead of the page's space. Only `true` counts; any other surface
+   * or op, or with a project lens or filter, is refused (`cause.reasonCode:
+   * "FRAME_POD_LENS_REFUSED"`). A frame never sends it: its host does.
+   */
+  podWide: z.boolean().optional(),
+  /**
    * A review surface only (a proposal, a cell version): the viewer chose
    * "Run with my data" after the permissions card. Absent or false: the pod
    * serves no real row to a review frame (403, `cause.reasonCode:

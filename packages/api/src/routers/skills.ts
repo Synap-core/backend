@@ -721,16 +721,37 @@ export const skillsRouter = router({
         strength: z.enum(RULE_STRENGTHS).optional(),
         /** WHY — shown to the reviewer when an agent's create is proposed. */
         reasoning: z.string().max(2000).optional(),
+        /**
+         * The FRAMED VIEW asking (frame contract 39: a command bar drawn by a
+         * renderer cell makes a rule), as pod admin's frame host stamps it:
+         * an IDENTITY, never a trust claim. Its trust is resolved below from
+         * the pod's own rows (`resolveViewTrust`) and handed to the gate as
+         * the issuer: a view that cannot be proven trusted proposes.
+         */
+        viewContext: z
+          .object({
+            viewId: z.string().uuid().optional(),
+            typeKey: z.string().max(200).optional(),
+          })
+          .optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
       const { createRuleGoverned } =
         await import("../services/rules/create.js");
+      const ruleWorkspaceId = input.scope.workspaceId ?? ctx.workspaceId ?? null;
+      // A framed view's rule: its trust from the pod's own rows.
+      const issuer = input.viewContext
+        ? await (
+            await import("../services/view-trust-service.js")
+          ).resolveViewTrust(input.viewContext, userId, ruleWorkspaceId)
+        : undefined;
       const result = await createRuleGoverned({
         userId,
         ...(ctx.agentUserId ? { agentUserId: ctx.agentUserId } : {}),
-        workspaceId: input.scope.workspaceId ?? ctx.workspaceId ?? null,
+        ...(issuer ? { issuer } : {}),
+        workspaceId: ruleWorkspaceId,
         intent: input.intent,
         scope: input.scope,
         ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
