@@ -3816,7 +3816,7 @@ export function toolDefinitions() {
       group: "sessions",
       access: fence.READS(...fence.NEEDS_YOU_SUBJECTS),
       narrow:
-        "Read one fold at a time: `fold` (needs_you first) with `detail: 'lean'`, then `offset: paging.nextOffset`; or only one session with `sessionId`.",
+        "Narrow the call: a smaller `limit`.",
       annotations: {
         title: "What needs the person",
         readOnlyHint: true,
