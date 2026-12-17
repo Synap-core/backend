@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   captureFileMedia,
   IMAGE_FORMAT_NOT_READ,
+  unreadImageKeptSentence,
 } from "./capture-file-media.js";
 import { classifyDegradedReason } from "./capture-degraded-guidance.js";
 import { png } from "../media-copy/__tests__/fixtures.js";
@@ -68,5 +69,36 @@ describe("captureFileMedia", () => {
         encoding: "utf8",
       })
     ).toEqual({ mimeType: "text/markdown" });
+  });
+});
+
+describe("what the person is told about an unread image's file (finding be596c79, round 16)", () => {
+  it("the format sentence claims nothing about the file being kept", () => {
+    const media = captureFileMedia({
+      content: b64(avif()),
+      mimeType: "image/png",
+      filename: "winesafeTech.png",
+      encoding: "base64",
+    });
+    // Round 16: it said "kept as this import's source" and nothing was kept.
+    expect(media.notReadByVision?.message).not.toMatch(/kept/i);
+    expect(media.notReadByVision?.message).toMatch(/no record is made/);
+  });
+
+  it("says the file is kept only when the run's intake kept it", () => {
+    expect(
+      unreadImageKeptSentence({
+        degradedSourceKept: true,
+        sourceDocumentIds: ["doc-1"],
+      })
+    ).toBe("The file itself is kept as this run's source (document doc-1).");
+    expect(
+      unreadImageKeptSentence({
+        degradedSourceKept: false,
+        sourceDocumentIds: [],
+      })
+    ).toBe("The file itself could not be kept: send it again.");
+    expect(unreadImageKeptSentence(undefined)).toBeNull();
+    expect(unreadImageKeptSentence({ sourceDocumentIds: [] })).toBeNull();
   });
 });

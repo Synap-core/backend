@@ -58,7 +58,7 @@ import {
   type TemporalRole,
 } from "@synap/database";
 import { entities } from "@synap/database/schema";
-import { isTimeZone } from "@synap-core/types/time";
+import { DURATIONS, isTimeZone } from "@synap-core/types/time";
 import type { SQL } from "drizzle-orm";
 import {
   entityLensWhere,
@@ -416,7 +416,7 @@ function timeWindowKindQuery(
 }
 
 /** The longest start → end span the window looks back for: a year. */
-export const TIME_WINDOW_MAX_SPAN_DAYS = 366;
+export const TIME_WINDOW_MAX_SPAN_DAYS = DURATIONS.readCapYear.days;
 
 interface SpanPair {
   profileId: string;

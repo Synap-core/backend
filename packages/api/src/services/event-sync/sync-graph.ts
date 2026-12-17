@@ -50,6 +50,36 @@ export interface SyncGraphEntity {
    * linked to it on write, so a later sync of any of them finds it.
    */
   alsoIdentities?: SyncIdentity[];
+  /**
+   * The raw item this entity was EXTRACTED from (an event's attendee, a
+   * thread's correspondent, a contact's company). Absent = the entity IS an
+   * item's own record (founder rule, 17 Dec 2026: every imported item lands
+   * first as its own record, and what is extracted from it links back to it).
+   */
+  extractedFrom?: SyncItemKey;
+}
+
+/** An upstream item, as its record's identity names it. */
+export interface SyncItemKey {
+  source: string;
+  externalId: string;
+}
+
+/**
+ * Mark every entity of ONE item's graph as extracted from that item, except
+ * the item's own record (`ownRef`; none when the item has no record yet).
+ */
+export function markExtracted(
+  graph: SyncGraph,
+  item: SyncItemKey,
+  ownRef?: string
+): SyncGraph {
+  for (const e of graph.entities) {
+    if (e.ref !== ownRef && !e.extractedFrom) {
+      e.extractedFrom = { source: item.source, externalId: item.externalId };
+    }
+  }
+  return graph;
 }
 
 export interface SyncGraphRelation {
@@ -106,6 +136,8 @@ export function mergeSyncGraph(into: SyncGraph, next: SyncGraph): SyncGraph {
     if (isDerivedIdentity(prior.identity) && !isDerivedIdentity(e.identity)) {
       prior.identity = e.identity;
     }
+    // An item's own record wins over the same entity extracted elsewhere.
+    if (prior.extractedFrom && !e.extractedFrom) delete prior.extractedFrom;
   }
   const seen = new Set(into.relations.map(relationKey));
   for (const r of next.relations) {

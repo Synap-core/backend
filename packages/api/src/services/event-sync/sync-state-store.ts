@@ -62,6 +62,11 @@ export interface KindSyncState {
    * never reads or clears it.
    */
   input?: Record<string, unknown> | null;
+  /**
+   * The run the state belongs to (`SyncKindContext.runId`): written with
+   * every phase, kept by a read that resumes its page.
+   */
+  runId?: string | null;
 }
 
 export interface KindStateKey {

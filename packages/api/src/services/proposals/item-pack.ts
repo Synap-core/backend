@@ -76,13 +76,15 @@ async function recordItemOutcome(
  * Write SEVERAL items' outcomes in ONE statement: a pack whose kept items
  * applied together, in one write (a board change), records them together.
  * Merged into the row's current `data.outcomes` (a legacy array is replaced).
+ * `database`: the transaction that holds the row, when one does.
  */
 export async function recordItemOutcomes(
   packId: string,
-  outcomes: Readonly<Record<string, StoredItemOutcome>>
+  outcomes: Readonly<Record<string, StoredItemOutcome>>,
+  database: Pick<typeof db, "update"> = db
 ): Promise<void> {
   if (Object.keys(outcomes).length === 0) return;
-  await db
+  await database
     .update(proposals)
     .set({
       data: drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || jsonb_build_object(
@@ -93,6 +95,34 @@ export async function recordItemOutcomes(
       )`,
     })
     .where(eq(proposals.id, packId));
+}
+
+/**
+ * HOLD a proposal's row (`SELECT ... FOR UPDATE`, in a transaction) for an
+ * approval that applies its kept items in ONE write (a board change), from
+ * the read of the reviewer's decisions to the flip. `fn` reads the row as it
+ * is now (`null`: gone), never as the approval loaded it, and a per-item door
+ * (`rejectItem` / `restoreItem`: one pending-only UPDATE) that comes
+ * meanwhile waits, then finds the proposal decided. Every write of the row
+ * inside `fn` goes through `tx`: another connection's write of it would wait
+ * on this very hold. A throw rolls everything back.
+ */
+export async function withItemDecisionsHeld<R>(
+  proposalId: string,
+  fn: (
+    row: { status: string; data: unknown } | null,
+    tx: typeof db
+  ) => Promise<R>
+): Promise<R> {
+  return db.transaction(async (transaction) => {
+    const tx = transaction as unknown as typeof db;
+    const [row] = await tx
+      .select({ status: proposals.status, data: proposals.data })
+      .from(proposals)
+      .where(eq(proposals.id, proposalId))
+      .for("update");
+    return fn(row ?? null, tx);
+  });
 }
 
 /** What one item's apply may hand back. */

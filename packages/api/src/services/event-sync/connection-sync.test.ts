@@ -22,8 +22,17 @@ const h = vi.hoisted(() => ({
   upsert: vi.fn(),
   relCreate: vi.fn(),
   emit: vi.fn(),
-  /** The progress signals owed (`oweEvent`, delivery `signal`). */
+  /** Every fact owed (`oweEvent`): progress signals and each sync write's. */
   owe: vi.fn(),
+  /** What happened, in order: a write's transaction, its owe, the log, the dispatch. */
+  steps: [] as string[],
+  /** The handle each owe ran on, and each upsert / edge write. */
+  oweTx: [] as unknown[],
+  upsertTx: [] as unknown[],
+  relTx: [] as unknown[],
+  dispatched: [] as string[],
+  /** Make the next owe of a write throw (the write's transaction then fails). */
+  failOwe: null as null | string,
   send: vi.fn(),
   notify: vi.fn(),
   proposalStatus: vi.fn(),
@@ -166,11 +175,28 @@ vi.mock("@synap/events", async (importOriginal) => {
     getBoss: () => ({ send: h.send }),
     // The progress SIGNAL is owed through the outbox (W-b); recorded here,
     // its delivery is the outbox's (owed-events.test.ts).
-    oweEvent: async (_tx: unknown, fact: Record<string, unknown>) => {
+    oweEvent: async (tx: unknown, fact: Record<string, unknown>) => {
+      if (h.failOwe && fact.action === h.failOwe) {
+        throw new Error("outbox insert failed");
+      }
       h.owe(fact);
-      return { id: "owed-1", at: new Date(), type: "", duplicate: false };
+      h.oweTx.push(tx);
+      const id = `owed-${h.owe.mock.calls.length}`;
+      h.steps.push(`owe:${fact.subjectType}.${fact.action}:${id}`);
+      return {
+        id,
+        at: new Date("2026-09-12T08:00:00.000Z"),
+        type: "",
+        duplicate: false,
+      };
     },
-    dispatchOwed: async () => 0,
+    dispatchOwed: async (owed: { id: string } | Array<{ id: string }>) => {
+      for (const o of ([] as Array<{ id: string }>).concat(owed)) {
+        h.dispatched.push(o.id);
+        h.steps.push(`dispatch:${o.id}`);
+      }
+      return 0;
+    },
   };
 });
 
@@ -191,14 +217,39 @@ vi.mock("@synap/database", async (importOriginal) => {
         return { set: () => ({ where: async () => undefined }) };
       },
     },
-    getDb: async () => ({}),
+    // Each sync write runs in its own transaction: a fresh handle per
+    // transaction, so a test can tell which write each owe ran with.
+    getDb: async () => ({
+      transaction: async (fn: (tx: unknown) => unknown) => {
+        const tx = {
+          id: `tx-${h.steps.filter((x) => x.startsWith("tx:")).length}`,
+          // A matched event's refresh writes through the transaction.
+          update: (...args: unknown[]) => {
+            h.dbUpdate(...args);
+            return { set: () => ({ where: async () => undefined }) };
+          },
+        };
+        h.steps.push(`tx:${tx.id}`);
+        const out = await fn(tx);
+        h.steps.push(`commit:${tx.id}`);
+        return out;
+      },
+    }),
     resolveIdentity: async () => ({ match: null }),
     resolveConnectionSyncDecision: h.decision,
     EntityUpsertService: class {
-      upsert = h.upsert;
+      constructor(private readonly tx: unknown) {}
+      upsert = (input: unknown) => {
+        h.upsertTx.push(this.tx);
+        return h.upsert(input);
+      };
     },
     RelationRepository: class {
-      create = h.relCreate;
+      constructor(private readonly tx: unknown) {}
+      create = (...args: unknown[]) => {
+        h.relTx.push(this.tx);
+        return h.relCreate(...args);
+      };
     },
   };
 });
@@ -331,6 +382,16 @@ function callsOf(verbId: string): Record<string, unknown>[] {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  h.steps = [];
+  h.oweTx = [];
+  h.upsertTx = [];
+  h.relTx = [];
+  h.dispatched = [];
+  h.failOwe = null;
+  h.record.mockImplementation(async (o: { owed?: { id: string } }) => {
+    h.steps.push(`record:${o.owed?.id ?? "unowed"}`);
+    return null;
+  });
   h.sync = { enabled: true, kinds: {} };
   h.state = {};
   h.submit.mockResolvedValue({ proposalId: "prop-1", deduplicated: false });
@@ -899,8 +960,138 @@ describe("steady run under an auto rule", () => {
     );
   });
 
-  it("records every write through recordDomainMutation with origin:'sync' (event log + fan-out)", async () => {
+  it("each write OWES its fact in its own transaction, carrying where it came from", async () => {
     await runConnectionSync({ provider: "google" });
+    const owed = h.owe.mock.calls.map((c) => c[0] as Record<string, unknown>);
+    const writes = owed
+      .map((fact, i) => ({ fact, tx: h.oweTx[i] }))
+      .filter(({ fact }) => fact.subjectType !== "connection_sync");
+    // ev1, the attendee person, its company, and their two edges.
+    expect(writes.length).toBe(
+      h.upsert.mock.calls.length + h.relCreate.mock.calls.length
+    );
+
+    // The SAME transaction as the write, one transaction per write.
+    const entityFacts = writes.filter(
+      ({ fact }) => fact.subjectType === "entity"
+    );
+    expect(entityFacts.map(({ tx }) => tx)).toEqual(h.upsertTx);
+    const edgeFacts = writes.filter(
+      ({ fact }) => fact.subjectType === "relation"
+    );
+    expect(edgeFacts.map(({ tx }) => tx)).toEqual(h.relTx);
+    expect(new Set(writes.map(({ tx }) => tx)).size).toBe(writes.length);
+
+    const runId = (h.state.event as { runId?: string }).runId;
+    expect(typeof runId).toBe("string");
+    expect(owed).toContainEqual({
+      subjectType: "entity",
+      action: "create",
+      subjectId: "id:google:ev1",
+      userId: "u1",
+      workspaceId: "ws-1",
+      source: "sync",
+      origin: "sync",
+      data: {
+        profileSlug: "event",
+        source: "google",
+        sync: {
+          connectionId: "conn-1",
+          kind: "event",
+          runId,
+          externalId: "ev1",
+          externalProvider: "google",
+        },
+      },
+      delivery: "shadow",
+    });
+    // ONE CHAIN per item: the event is the item's own record, its fact's id
+    // heads the chain; the attendee extracted from it joins that chain.
+    const ev1Fact = `owed-${owed.findIndex((f) => f.subjectId === "id:google:ev1") + 1}`;
+    expect(owed).toContainEqual(
+      expect.objectContaining({
+        subjectId: "id:email:jelle@acme-corp.io",
+        data: expect.objectContaining({
+          sync: {
+            connectionId: "conn-1",
+            kind: "event",
+            runId,
+            // Named as its link names it (provider `email`).
+            externalId: "jelle@acme-corp.io",
+            externalProvider: "email",
+            extractedFrom: { externalProvider: "google", externalId: "ev1" },
+            chainId: ev1Fact,
+          },
+        }),
+      })
+    );
+    expect(owed).toContainEqual(
+      expect.objectContaining({
+        subjectType: "relation",
+        action: "create",
+        origin: "sync",
+        delivery: "shadow",
+        // The fan-out keys the matcher reads, plus where it came from: the
+        // edge joins its source entity's chain.
+        data: expect.objectContaining({
+          relationType: "attended_by",
+          fromEntityId: "id:google:ev1",
+          sync: {
+            connectionId: "conn-1",
+            kind: "event",
+            runId,
+            chainId: ev1Fact,
+          },
+        }),
+      })
+    );
+    // Each page's records land before what is extracted from them.
+    const firstExtracted = h.upsert.mock.calls.findIndex(
+      (c) => (c[0] as { profileSlug: string }).profileSlug !== "event"
+    );
+    expect(
+      (h.upsert.mock.calls[0]![0] as { externalId: string }).externalId
+    ).toBe("ev1");
+    expect(firstExtracted).toBeGreaterThan(0);
+  });
+
+  it("a Gmail thread has no record yet: its correspondents name the thread and no chain (the mail-as-records gap)", async () => {
+    h.sync.kinds = {
+      event: { enabled: false },
+      "email.thread": { enabled: true },
+      contact: { enabled: false },
+    };
+    h.state = { "email.thread": { phase: "synced", cursor: CURSOR } };
+    await runConnectionSync({ provider: "google" });
+    const ana = h.owe.mock.calls
+      .map((c) => c[0] as { subjectId?: string; data?: { sync?: unknown } })
+      .find((f) => f.subjectId === "id:email:ana@acme-corp.io");
+    expect(ana?.data?.sync).toMatchObject({
+      kind: "email.thread",
+      extractedFrom: {
+        externalProvider: "google",
+        externalId: "18f2a1b3c4d5e6f7",
+      },
+      chainId: null,
+    });
+  });
+
+  it("logs each write under its owed id AFTER the commit, then dispatches it", async () => {
+    await runConnectionSync({ provider: "google" });
+    const ev1 = h.owe.mock.calls.findIndex(
+      (c) => (c[0] as { subjectId?: string }).subjectId === "id:google:ev1"
+    );
+    const id = `owed-${ev1 + 1}`;
+    const at = h.steps.indexOf(`owe:entity.create:${id}`);
+    expect(at).toBeGreaterThan(0);
+    const tx = h.steps[at - 1]!.slice("tx:".length);
+    expect(h.steps.slice(at - 1, at + 4)).toEqual([
+      `tx:${tx}`,
+      `owe:entity.create:${id}`,
+      `commit:${tx}`,
+      `record:${id}`,
+      `dispatch:${id}`,
+    ]);
     expect(h.record).toHaveBeenCalledWith({
       subjectType: "entity",
       action: "create",
@@ -908,8 +1099,9 @@ describe("steady run under an auto rule", () => {
       userId: "u1",
       workspaceId: "ws-1",
       source: "sync",
-      data: { profileSlug: "event", source: "google" },
+      data: expect.objectContaining({ profileSlug: "event", source: "google" }),
       origin: "sync",
+      owed: { id, at: new Date("2026-09-12T08:00:00.000Z") },
     });
     expect(h.record).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -920,11 +1112,79 @@ describe("steady run under an auto rule", () => {
         // reactor (@synap/events) reads `relationType` to see a synced
         // meeting's attendee.
         data: expect.objectContaining({ relationType: "attended_by" }),
-        logData: expect.objectContaining({ type: "attended_by" }),
+        logData: expect.objectContaining({
+          type: "attended_by",
+          sync: expect.objectContaining({ connectionId: "conn-1" }),
+        }),
+        owed: expect.objectContaining({ id: expect.stringMatching(/^owed-/) }),
       })
     );
-    // No bare fan-out for a write: progress is an owed signal now (W-b).
+    // Every write's fact is dispatched; no bare fan-out (progress is a signal).
+    for (const c of h.owe.mock.calls.filter(
+      (c) => (c[0] as { delivery: string }).delivery !== "signal"
+    )) {
+      const i = h.owe.mock.calls.indexOf(c);
+      expect(h.dispatched).toContain(`owed-${i + 1}`);
+    }
     expect(h.emit.mock.calls).toEqual([]);
+  });
+
+  it("a write whose fact cannot be owed fails the run: never a write without its event", async () => {
+    h.failOwe = "create";
+    const res = await runConnectionSync({ provider: "google" });
+    expect(res.connections?.[0]?.kinds.event).toMatchObject({
+      phase: "failed",
+      error: "outbox insert failed",
+    });
+    expect(h.record).not.toHaveBeenCalledWith(
+      expect.objectContaining({ subjectType: "entity" })
+    );
+  });
+
+  it("a write's repository notices (event bus, realtime, the attach fan-out) wait for its commit: one that rolls back announces nothing", async () => {
+    // The upserter's and the relation repository's own announcements go
+    // through the held-notice door (`emitCompleted`, `notifyFacetAttached`).
+    const { sendOrHoldNotice } =
+      await vi.importActual<typeof import("@synap/database")>(
+        "@synap/database"
+      );
+    h.upsert.mockImplementation(
+      async (input: { source: string; externalId: string }) => {
+        await sendOrHoldNotice(async () => {
+          h.steps.push(`notice:entity:${input.externalId}`);
+        });
+        return {
+          entity: { id: `id:${input.source}:${input.externalId}` },
+          action: "created",
+        };
+      }
+    );
+    h.relCreate.mockImplementation(async () => {
+      await sendOrHoldNotice(async () => {
+        h.steps.push("notice:relation");
+      });
+      return { id: "rel" };
+    });
+
+    await runConnectionSync({ provider: "google" });
+    const notices = h.steps.filter((s) => s.startsWith("notice:"));
+    expect(notices).toContain("notice:entity:ev1");
+    expect(notices).toContain("notice:relation");
+    // Never while a write's transaction is open: each after its commit.
+    let open: string | null = null;
+    for (const step of h.steps) {
+      if (step.startsWith("tx:")) open = step.slice(3);
+      else if (step === `commit:${open}`) open = null;
+      else if (step.startsWith("notice:"))
+        expect({ step, open }).toEqual({ step, open: null });
+    }
+
+    // The same write whose event cannot be owed rolls back: no notice.
+    h.steps = [];
+    h.failOwe = "create";
+    await runConnectionSync({ provider: "google" });
+    expect(h.steps.some((s) => s.startsWith("tx:"))).toBe(true);
+    expect(h.steps.filter((s) => s.startsWith("notice:"))).toEqual([]);
   });
 
   it("a synced meeting's attendee edge reaches the interaction reactor (the seam: this producer's fan-out → the REAL reactor)", async () => {
@@ -1008,10 +1268,98 @@ describe("steady run under an auto rule", () => {
     expect(res.connections?.[0]?.kinds.event).toMatchObject({
       phase: "synced",
     });
-    expect(
-      (res.connections![0]!.kinds.event as { counts: { skipped: number } })
-        .counts.skipped
-    ).toBeGreaterThanOrEqual(1);
+    const counts = (
+      res.connections![0]!.kinds.event as {
+        counts: { skipped: number; skippedBy?: Record<string, number> };
+      }
+    ).counts;
+    expect(counts.skipped).toBeGreaterThanOrEqual(1);
+    // Counted under its cause (founder decision "Skipped items in the feed").
+    expect(counts.skippedBy).toMatchObject({ refresh_not_approved: 1 });
+
+    // The merge is RECORDED: a logged fact, owed in the upsert's transaction,
+    // never logged or fanned out beside it (no field changed).
+    const i = h.owe.mock.calls.findIndex(
+      (c) => (c[0] as { subjectId?: string }).subjectId === "existing-ev1"
+    );
+    expect(h.owe.mock.calls[i]![0]).toEqual({
+      subjectType: "entity",
+      action: "match",
+      subjectId: "existing-ev1",
+      userId: "u1",
+      workspaceId: "ws-1",
+      source: "sync",
+      origin: "sync",
+      data: {
+        profileSlug: "event",
+        source: "google",
+        sync: expect.objectContaining({
+          connectionId: "conn-1",
+          kind: "event",
+          externalId: "ev1",
+          externalProvider: "google",
+          match: "link",
+        }),
+      },
+      delivery: "log",
+    });
+    expect(h.oweTx[i]).toBe(
+      h.upsertTx[
+        h.upsert.mock.calls.findIndex(
+          (c) => (c[0] as { externalId: string }).externalId === "ev1"
+        )
+      ]
+    );
+    expect(h.record).not.toHaveBeenCalledWith(
+      expect.objectContaining({ subjectId: "existing-ev1" })
+    );
+    expect(h.dispatched).toContain(`owed-${i + 1}`);
+  });
+
+  it("a refresh the rule allows writes through the upsert's transaction and owes the update there", async () => {
+    h.decision.mockResolvedValue({
+      verdict: "auto",
+      source: "rule",
+      ruleId: "r1",
+    });
+    h.upsert.mockImplementation(
+      async (input: { source: string; externalId: string }) =>
+        input.externalId === "ev1"
+          ? { entity: { id: "existing-ev1" }, action: "matched" }
+          : {
+              entity: { id: `id:${input.source}:${input.externalId}` },
+              action: "created",
+            }
+    );
+
+    await runConnectionSync({ provider: "google" });
+
+    const u = h.upsert.mock.calls.findIndex(
+      (c) => (c[0] as { externalId: string }).externalId === "ev1"
+    );
+    const tx = h.upsertTx[u] as { id: string };
+    expect(h.dbUpdate).toHaveBeenCalledTimes(1);
+    const i = h.owe.mock.calls.findIndex(
+      (c) => (c[0] as { subjectId?: string }).subjectId === "existing-ev1"
+    );
+    expect(h.owe.mock.calls[i]![0]).toMatchObject({
+      subjectType: "entity",
+      action: "update",
+      origin: "sync",
+      delivery: "shadow",
+      data: {
+        sync: expect.objectContaining({ externalId: "ev1", match: "identity" }),
+      },
+    });
+    expect(h.oweTx[i]).toBe(tx);
+    expect(h.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subjectType: "entity",
+        action: "update",
+        subjectId: "existing-ev1",
+        owed: expect.objectContaining({ id: `owed-${i + 1}` }),
+      })
+    );
   });
 
   it("a CREATE the rule does not auto-approve is filed for review, never written", async () => {
@@ -1068,6 +1416,7 @@ describe("steady run under an auto rule", () => {
       runStartedAt: STARTED,
       pageToken: JSON.stringify({ calendar: 0, token: "cal-p2" }),
       counts: { fetched: 1, created: 3, merged: 0, skipped: 0 },
+      runId: "run-earlier",
     };
     await runConnectionSync({ provider: "google" });
     const cal = callsOf("calendar_list");
@@ -1078,7 +1427,23 @@ describe("steady run under an auto rule", () => {
       phase: "synced",
       cursor: STARTED,
       counts: { fetched: 2 },
+      // The resumed read is the same run: its writes carry its id.
+      runId: "run-earlier",
     });
+    const runIds = h.owe.mock.calls
+      .map((c) => (c[0] as { data?: { sync?: { runId?: string } } }).data)
+      .filter((d) => d?.sync)
+      .map((d) => d!.sync!.runId);
+    expect(runIds.length).toBeGreaterThan(0);
+    expect(new Set(runIds)).toEqual(new Set(["run-earlier"]));
+  });
+
+  it("a run that does not resume a page is a new run, with a new id", async () => {
+    h.state.event = { phase: "synced", cursor: CURSOR, runId: "run-earlier" };
+    await runConnectionSync({ provider: "google" });
+    const runId = (h.state.event as { runId?: string }).runId;
+    expect(runId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(runId).not.toBe("run-earlier");
   });
 
   it("a mid-run failure records the error and checkpoints the next page", async () => {

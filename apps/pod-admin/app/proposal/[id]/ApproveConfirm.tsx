@@ -11,6 +11,7 @@
  * approves in one press, as before; its receipt offers Undo.
  */
 
+import { useEffect, useRef } from "react";
 import { Button } from "@heroui/react";
 import { TriangleAlert } from "lucide-react";
 import { proposalPageT } from "./copy";
@@ -41,6 +42,11 @@ export function ApproveConfirm({
   onCancel: () => void;
 }) {
   const t = proposalPageT();
+  // Cancel holds the focus: Enter never confirms by accident. Moved by hand:
+  // HeroUI's Button takes `autoFocus` only for its focus ring and never
+  // focuses (2.8; dogfood, 17 Dec 2026: the focus fell to the page).
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => cancel.current?.focus(), []);
   return (
     <div data-approve-confirm="" className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-2">
@@ -57,10 +63,9 @@ export function ApproveConfirm({
           {t("decide.confirmIrreversible", { verb })}
         </Button>
         <Button
+          ref={cancel}
           variant="bordered"
           className="min-h-11 px-3 sm:px-4"
-          // Cancel holds the focus: Enter never confirms by accident.
-          autoFocus
           isDisabled={loading}
           onPress={onCancel}
           data-approve-cancel=""

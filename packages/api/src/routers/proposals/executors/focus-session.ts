@@ -1611,6 +1611,9 @@ export function registerFocusSessionExecutors(): void {
         agentName:
           typeof innerData.agentName === "string" ? innerData.agentName : null,
         session: await readSessionWorkShape(sessionId),
+        // A session's roster hand-off refuses a pod agent (1342696f); a
+        // delegated slot admits it (the pod starts its turn).
+        refusePodAgent: typeof innerData.expectedLabel !== "string",
       });
       if (refused) {
         throw new TRPCError({ code: "BAD_REQUEST", message: refused });

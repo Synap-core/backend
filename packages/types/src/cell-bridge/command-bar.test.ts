@@ -149,6 +149,8 @@ describe("what a command bar reads (the table)", () => {
       "query",
       "collections",
       "entityTypes",
+      // Frame contract 39: the view sub-filter.
+      "viewTypes",
       "limit",
       "prefix",
     ]);

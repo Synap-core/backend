@@ -101,6 +101,8 @@ describe("synap_governance — the calling agent's proposal budget", () => {
 
     expect(mockGetEffectiveGovernance).toHaveBeenCalledWith(WS, {
       agentUserId: "agent-1",
+      // The person reading: their orchestrator switch counts in the lens.
+      userId: "user-1",
     });
   });
 

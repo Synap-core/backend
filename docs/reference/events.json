@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 181,
+  "eventCount": 182,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -29,6 +29,29 @@
           "createdProperties": {
             "type": "array",
             "items": { "type": "string" }
+          },
+          "sync": {
+            "type": "object",
+            "properties": {
+              "connectionId": { "type": "string" },
+              "kind": { "type": "string" },
+              "runId": { "type": ["string", "null"] },
+              "externalId": { "type": "string" },
+              "externalProvider": { "type": "string" },
+              "match": { "type": "string", "enum": ["link", "identity"] },
+              "extractedFrom": {
+                "type": "object",
+                "properties": {
+                  "externalProvider": { "type": "string" },
+                  "externalId": { "type": "string" }
+                },
+                "required": ["externalProvider", "externalId"],
+                "additionalProperties": {}
+              },
+              "chainId": { "type": ["string", "null"] }
+            },
+            "required": ["connectionId", "kind", "runId"],
+            "additionalProperties": {}
           }
         },
         "additionalProperties": {}
@@ -69,7 +92,30 @@
             "type": "array",
             "items": { "type": "string" }
           },
-          "titleChanged": { "type": "boolean" }
+          "titleChanged": { "type": "boolean" },
+          "sync": {
+            "type": "object",
+            "properties": {
+              "connectionId": { "type": "string" },
+              "kind": { "type": "string" },
+              "runId": { "type": ["string", "null"] },
+              "externalId": { "type": "string" },
+              "externalProvider": { "type": "string" },
+              "match": { "type": "string", "enum": ["link", "identity"] },
+              "extractedFrom": {
+                "type": "object",
+                "properties": {
+                  "externalProvider": { "type": "string" },
+                  "externalId": { "type": "string" }
+                },
+                "required": ["externalProvider", "externalId"],
+                "additionalProperties": {}
+              },
+              "chainId": { "type": ["string", "null"] }
+            },
+            "required": ["connectionId", "kind", "runId"],
+            "additionalProperties": {}
+          }
         },
         "additionalProperties": {}
       }
@@ -1238,7 +1284,30 @@
           "relationType": { "type": "string" },
           "fromEntityId": { "type": "string" },
           "toEntityId": { "type": "string" },
-          "reason": { "type": "string" }
+          "reason": { "type": "string" },
+          "sync": {
+            "type": "object",
+            "properties": {
+              "connectionId": { "type": "string" },
+              "kind": { "type": "string" },
+              "runId": { "type": ["string", "null"] },
+              "externalId": { "type": "string" },
+              "externalProvider": { "type": "string" },
+              "match": { "type": "string", "enum": ["link", "identity"] },
+              "extractedFrom": {
+                "type": "object",
+                "properties": {
+                  "externalProvider": { "type": "string" },
+                  "externalId": { "type": "string" }
+                },
+                "required": ["externalProvider", "externalId"],
+                "additionalProperties": {}
+              },
+              "chainId": { "type": ["string", "null"] }
+            },
+            "required": ["connectionId", "kind", "runId"],
+            "additionalProperties": {}
+          }
         },
         "additionalProperties": {}
       }
@@ -1262,7 +1331,30 @@
           "relationType": { "type": "string" },
           "fromEntityId": { "type": "string" },
           "toEntityId": { "type": "string" },
-          "reason": { "type": "string" }
+          "reason": { "type": "string" },
+          "sync": {
+            "type": "object",
+            "properties": {
+              "connectionId": { "type": "string" },
+              "kind": { "type": "string" },
+              "runId": { "type": ["string", "null"] },
+              "externalId": { "type": "string" },
+              "externalProvider": { "type": "string" },
+              "match": { "type": "string", "enum": ["link", "identity"] },
+              "extractedFrom": {
+                "type": "object",
+                "properties": {
+                  "externalProvider": { "type": "string" },
+                  "externalId": { "type": "string" }
+                },
+                "required": ["externalProvider", "externalId"],
+                "additionalProperties": {}
+              },
+              "chainId": { "type": ["string", "null"] }
+            },
+            "required": ["connectionId", "kind", "runId"],
+            "additionalProperties": {}
+          }
         },
         "additionalProperties": {}
       }
@@ -2532,7 +2624,30 @@
           "relationType": { "type": "string" },
           "fromEntityId": { "type": "string" },
           "toEntityId": { "type": "string" },
-          "reason": { "type": "string" }
+          "reason": { "type": "string" },
+          "sync": {
+            "type": "object",
+            "properties": {
+              "connectionId": { "type": "string" },
+              "kind": { "type": "string" },
+              "runId": { "type": ["string", "null"] },
+              "externalId": { "type": "string" },
+              "externalProvider": { "type": "string" },
+              "match": { "type": "string", "enum": ["link", "identity"] },
+              "extractedFrom": {
+                "type": "object",
+                "properties": {
+                  "externalProvider": { "type": "string" },
+                  "externalId": { "type": "string" }
+                },
+                "required": ["externalProvider", "externalId"],
+                "additionalProperties": {}
+              },
+              "chainId": { "type": ["string", "null"] }
+            },
+            "required": ["connectionId", "kind", "runId"],
+            "additionalProperties": {}
+          }
         },
         "additionalProperties": {}
       }
@@ -3495,6 +3610,52 @@
       "payloadSchema": {
         "type": "object",
         "properties": {},
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "ENTITY_SYNC_MATCHED",
+      "type": "entity.match.completed",
+      "label": "Synced record matched",
+      "domain": "Entity",
+      "description": "A record a connection brought in matched this entity and was merged into it (its link and identity signals; no field changed).",
+      "subject": { "type": "entity", "id": "the entity it was merged into" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": ["profileSlug", "source"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "profileSlug": { "type": "string" },
+          "source": { "type": "string" },
+          "sync": {
+            "type": "object",
+            "properties": {
+              "connectionId": { "type": "string" },
+              "kind": { "type": "string" },
+              "runId": { "type": ["string", "null"] },
+              "externalId": { "type": "string" },
+              "externalProvider": { "type": "string" },
+              "match": { "type": "string", "enum": ["link", "identity"] },
+              "extractedFrom": {
+                "type": "object",
+                "properties": {
+                  "externalProvider": { "type": "string" },
+                  "externalId": { "type": "string" }
+                },
+                "required": ["externalProvider", "externalId"],
+                "additionalProperties": {}
+              },
+              "chainId": { "type": ["string", "null"] }
+            },
+            "required": ["connectionId", "kind", "runId"],
+            "additionalProperties": {}
+          }
+        },
+        "required": ["profileSlug", "source", "sync"],
         "additionalProperties": {}
       }
     },

@@ -182,6 +182,8 @@ export function DocumentView({
         id={id}
         failure={fail ?? couldNotLoad("Document")}
         breadcrumb={breadcrumb}
+        onRetry={() => void query.refetch()}
+        retrying={query.isFetching}
       />
     );
   }
