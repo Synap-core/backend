@@ -35,12 +35,20 @@
  * and every skill, automation or playbook, created or changed (founder
  * default, 14 Dec 2026, decision proposal 95ba16f9): its instructions, flow or
  * stages run later AS the person, and what they do is not checked against the
- * key's spaces. A graph with no space after placement is refused: pod-wide is
- * outside every space grant. Unfenced keys never reach this module.
+ * key's spaces. A graph with no space after placement lands in the person's
+ * default space (`fencedCaptureDefaultSpace`: on a fresh pod, its general
+ * space); with none, it is refused: pod-wide is outside every space grant.
+ * Unfenced keys never reach this module.
  */
 
 import { TRPCError } from "@trpc/server";
-import { db, eq, getRequestGrant, type KeyGrant } from "@synap/database";
+import {
+  db,
+  eq,
+  findUserDefaultWorkspaceId,
+  getRequestGrant,
+  type KeyGrant,
+} from "@synap/database";
 import {
   entities,
   focusSessions,
@@ -162,6 +170,24 @@ async function storedRowSpace(
           .limit(1)
       );
   }
+}
+
+/**
+ * Where a fenced key's graph lands when placement left it pod-wide: the
+ * person's default space (`findUserDefaultWorkspaceId`, the ONE ordered
+ * default: never a system space, never archived), which a fresh pod has from
+ * install (its general space; finding 86b0b2c3). Before, every such capture
+ * was refused ("captures into one of its spaces") on a pod that had no space
+ * to name. Null for an unfenced caller (pod-wide is fine there) or a person
+ * with no space; the fence below still checks each step in that space at
+ * rung 0, so a key whose grant does not reach it is refused as before.
+ */
+export async function fencedCaptureDefaultSpace(
+  userId: string,
+  grant: KeyGrant | undefined = getRequestGrant()
+): Promise<string | null> {
+  if (!isFencedGrant(grant)) return null;
+  return findUserDefaultWorkspaceId(db, userId);
 }
 
 /**

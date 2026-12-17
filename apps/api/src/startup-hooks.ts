@@ -942,6 +942,22 @@ async function runStartupHooksInner(): Promise<void> {
     );
   }
 
+  // A FRESH POD'S GENERAL SPACE (founder, 17 Dec 2026; finding 86b0b2c3):
+  // the owner's seed makes it at install; a pod seeded before that gets it
+  // here, only while it has never held a domain space. Non-fatal.
+  try {
+    const { ensurePodGeneralSpace } = await import("@synap/api");
+    const general = await ensurePodGeneralSpace();
+    if (general.created) {
+      logger.info(general, "Made the pod's general space");
+    }
+  } catch (err) {
+    logger.warn(
+      { err },
+      "Failed to make the pod's general space (non-fatal; retried at the next boot)"
+    );
+  }
+
   // ONE-STORE BACKFILL (Governance Convergence Plan, Phase B) — seed
   // governance_rules from every existing workspace/agent autoApproveFor JSONB
   // list. Idempotent + standalone (NOT a pg-boss job); must run BEFORE the
