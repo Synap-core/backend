@@ -664,10 +664,7 @@ export const governanceRulesRouter = router({
         door: input.door ?? "chat",
         channelId: input.channelId,
         // The preview reads the person's orchestrator switch as the gate does.
-        orchestratorOf: await orchestratorProof(
-          ctx.userId,
-          input.agentUserId
-        ),
+        orchestratorOf: await orchestratorProof(ctx.userId, input.agentUserId),
       });
 
       // Enrich the rung-2.8 winner into a full chip the editor can open.
