@@ -555,8 +555,11 @@ function directiveTail(text: string, from: number): DirectiveTail | null {
     at += close + 1;
   }
   if (text[at] !== "{") return { end: at, attributes: {} };
-  const parsed = parseAttributeBlock(part(at), 0);
-  if (!parsed) return cut(at) ? unbounded : null;
+  // Past the bound only when the block was still going when the slice ended;
+  // an invalid one (micromark: plain text) is not a directive at all.
+  const ranOut = { value: false };
+  const parsed = parseAttributeBlock(part(at), 0, ranOut);
+  if (!parsed) return ranOut.value && cut(at) ? unbounded : null;
   return { end: at + parsed.end, attributes: parsed.attributes };
 }
 

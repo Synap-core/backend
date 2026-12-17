@@ -171,6 +171,8 @@ export function unfiledAskDefinitionRefusal(
     const detail = isProblem ? problem!.message : undefined;
     if (writer === "unattributed") return unattributedAskMessage(where, detail);
     const message = unfiledAskDefinitionMessage(at, door);
+    // A step's refusal is read by a person on a run: plain words, no lines.
+    if (door === "step") return message;
     return `${message} (${detail ? `${where}: ${detail}` : where})`;
   }
   return null;

@@ -367,15 +367,16 @@ describe("scanAskDefinitions: what a reader would draw decides what is an ask (o
     ).toEqual([]);
   });
 
-  // The best of three runs, in ms (at least 1, so a ratio never divides by ~0).
+  // The best of five runs, in ms, floored at 5 ms: a ratio of two times is
+  // read on inputs large enough that a scheduler blip cannot dominate it.
   const timed = (run: () => void) => {
     let best = Infinity;
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 5; i++) {
       const t0 = performance.now();
       run();
       best = Math.min(best, performance.now() - t0);
     }
-    return Math.max(best, 1);
+    return Math.max(best, 5);
   };
 
   it("scans in linear time: 4x the body (and its asks) costs well under 9x (quadratic is 16x)", () => {
@@ -386,23 +387,25 @@ describe("scanAskDefinitions: what a reader would draw decides what is an ask (o
         parts.push(filler, i % 2 ? BARE : definition());
       return parts.join("\n\n");
     };
-    const small = body(200);
-    const big = body(800);
-    expect(big.length).toBeGreaterThan(2_000_000);
+    const small = body(400);
+    const big = body(1_600);
+    expect(big.length).toBeGreaterThan(4_000_000);
     const scan = scanAskDefinitions(big);
-    expect(scan.definitions).toHaveLength(400);
-    expect(scan.problems).toHaveLength(400);
+    expect(scan.definitions).toHaveLength(800);
+    expect(scan.problems).toHaveLength(800);
     const ratio =
       timed(() => scanAskDefinitions(big)) /
       timed(() => scanAskDefinitions(small));
     expect(ratio).toBeLessThan(9);
   });
 
-  it('one long line of unclosed `:synap-ask{"` mentions reads in linear time (each mention is bounded)', () => {
-    const line = (n: number) => ':synap-ask{"'.repeat(n);
+  it('one long line of `:synap-ask{a="` mentions reads in linear time (each mention is bounded)', () => {
+    const line = (n: number) => ':synap-ask{a="'.repeat(n);
     const small = line(2_500);
     const big = line(10_000);
-    expect(scanAskDefinitions(big).problems.length).toBe(10_000);
+    // Each attribute block is invalid (its quoted value runs into the next
+    // mention): plain text to micromark, so nothing is held.
+    expect(scanAskDefinitions(big).problems).toEqual([]);
     const ratio =
       timed(() => scanAskDefinitions(big)) /
       timed(() => scanAskDefinitions(small));

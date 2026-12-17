@@ -156,12 +156,19 @@ const isUnquotedChar = (c: string | undefined) =>
  * decoded attributes and the index just past `}`, or null when the block is not
  * valid directive syntax (then the whole line is prose, as in micromark).
  * Work is bounded by `src`: pass a bounded slice when `src` is untrusted.
+ * `ranOut.value` is set when it failed only because `src` ended (on a slice:
+ * the block may go on past it), not because the block is invalid.
  */
 export function parseAttributeBlock(
   src: string,
-  start: number
+  start: number,
+  ranOut?: { value: boolean }
 ): { attributes: Record<string, string>; end: number } | null {
   if (src[start] !== "{") return null;
+  const ended = (at: number) => {
+    if (ranOut && at >= src.length) ranOut.value = true;
+    return null;
+  };
   const attributes: Record<string, string> = {};
   const classes: string[] = [];
   let i = start + 1;
@@ -179,7 +186,7 @@ export function parseAttributeBlock(
       sawWs = true;
     }
     const c = src[i];
-    if (c === undefined) return null;
+    if (c === undefined) return ended(i);
     if (c === "}") {
       if (classes.length) attributes.class = classes.join(" ");
       return { attributes, end: i + 1 };
@@ -187,7 +194,7 @@ export function parseAttributeBlock(
     if (c === "#" || c === ".") {
       let j = i + 1;
       while (isShortcutChar(src[j])) j++;
-      if (j === i + 1) return null;
+      if (j === i + 1) return ended(j);
       set(
         c === "#" ? "id" : "class",
         decodeCharacterReferences(src.slice(i + 1, j))
@@ -215,16 +222,16 @@ export function parseAttributeBlock(
     const q = src[k];
     if (q === '"' || q === "'") {
       const close = src.indexOf(q, k + 1);
-      if (close === -1) return null;
+      if (close === -1) return ended(src.length);
       set(name, decodeCharacterReferences(src.slice(k + 1, close)));
       i = close + 1;
       // A quoted value must be followed by whitespace or `}` — the apostrophe
       // inside `'…Team's…'` ends the value and leaves `s` here: not a directive.
-      if (!isWs(src[i]) && src[i] !== "}") return null;
+      if (!isWs(src[i]) && src[i] !== "}") return ended(i);
     } else {
       let e = k;
       while (isUnquotedChar(src[e])) e++;
-      if (e === k) return null;
+      if (e === k) return ended(e);
       set(name, decodeCharacterReferences(src.slice(k, e)));
       i = e;
     }
