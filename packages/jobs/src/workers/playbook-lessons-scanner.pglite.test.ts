@@ -298,6 +298,7 @@ describe("lessons scanner — the real DB tier", () => {
       lessonsRevision: boolean;
     };
     expect(data.data.id).toBe(pb);
+    expect(typeof data.data.expectedVersion).toBe("number");
     // REPLACED, not appended — the stored stage no longer carries the old line.
     expect(data.data.stages[0].lessons).toEqual([
       "NEVER close without a green typecheck",

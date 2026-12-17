@@ -7,6 +7,7 @@
 import { describe, it, expect } from "vitest";
 import {
   findRunToolsMissing,
+  offeredNotAllowedSentence,
   refuseRunMissingTools,
   runToolsSaveWarnings,
   type RunToolsPlaybook,
@@ -208,6 +209,29 @@ describe("runToolsSaveWarnings", () => {
         deps
       )
     ).toEqual([]);
+  });
+
+  it("says a stageless playbook's declared tools are offered, never allowed", async () => {
+    const stageless = playbook(["github.pr_checks"], [], { stages: [] });
+    const w = await runToolsSaveWarnings(
+      { playbook: stageless, ...lens },
+      deps
+    );
+    expect(w).toHaveLength(1);
+    expect(w[0]).toMatch(/has no steps, so a run works on the 6 read tools/);
+    expect(w[0]).toMatch(/offered to the run, never allowed by it/);
+    expect(w[0]).toContain("github.pr_checks");
+  });
+
+  it("says nothing of the kind when it has steps, or declares only run tools", () => {
+    expect(
+      offeredNotAllowedSentence(
+        playbook(["github.pr_checks"], ["github.pr_checks"])
+      )
+    ).toBeNull();
+    expect(
+      offeredNotAllowedSentence(playbook(["get_session"], [], { stages: [] }))
+    ).toBeNull();
   });
 
   it("says the check could not run when the registry cannot be read", async () => {

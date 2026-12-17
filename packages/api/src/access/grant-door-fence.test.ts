@@ -734,6 +734,19 @@ describe("the intent actions doors admit a key that runs an intent", () => {
     expect(restDoorAllowed("GET", "/capabilities", POSTER)).toBe(false);
     expect(restDoorAllowed("POST", "/diagnose", POSTER)).toBe(false);
   });
+  it("a refused run names the run it needs, not a read", () => {
+    const r = restDoorRefusal("POST", "/capabilities/execute", AI);
+    expect(r.missing).toEqual(["capability.run"]);
+    expect(r.error).toContain("does not let it run this");
+    expect(r.error).toContain("'capability.run'");
+    expect(r.error).toContain("Nothing was attempted");
+    expect(r.error).not.toMatch(/read/);
+  });
+  it("a refused read still says read", () => {
+    expect(restDoorRefusal("GET", "/skills", DOC_ONLY).error).toContain(
+      "does not let it read this"
+    );
+  });
 });
 
 describe("trpcProcedureAllowed (S7: the Bearer tRPC door fences mutations)", () => {
