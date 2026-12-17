@@ -484,9 +484,6 @@ export function ProposedSession({
           />
         )}
         {layer && <SessionLayer layer={layer} />}
-        {layer && view.withdrawReason && (
-          <WithdrawReason reason={view.withdrawReason} />
-        )}
       </div>
     </ProposedFrame>
   );
