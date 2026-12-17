@@ -35551,7 +35551,46 @@ export type SyncCounts = {
 	fetched: number;
 	merged: number;
 	skipped: number;
+	/**
+	 * Of `skipped`, the records each intake rule skipped, by rule key (the
+	 * person's rules, applied before anything is written). Absent when no rule
+	 * skipped anything.
+	 */
+	skippedByRule?: Record<string, number>;
 };
+declare const intakeRuleSchema: z.ZodObject<{
+	description: z.ZodOptional<z.ZodString>;
+	key: z.ZodString;
+	label: z.ZodString;
+	when: z.ZodArray<z.ZodObject<{
+		any: z.ZodOptional<z.ZodString>;
+		contains: z.ZodOptional<z.ZodString>;
+		equals: z.ZodOptional<z.ZodString>;
+		matches: z.ZodOptional<z.ZodUnion<readonly [
+			z.ZodString,
+			z.ZodArray<z.ZodString>
+		]>>;
+		path: z.ZodString;
+	}, z.core.$strict>>;
+}, z.core.$strict>;
+export type IntakeRule = z.infer<typeof intakeRuleSchema>;
+/** One record of a dry run: its id in the provider and what it would become. */
+export interface IntakeTrialItem {
+	externalId: string | null;
+	outcome: "in" | "mapping" | "rule";
+	ruleKey?: string;
+}
+export interface KindIntake {
+	kind: string;
+	/** The person's rules for this connection, in the order they apply. */
+	exclude: IntakeRule[];
+	/** The rules the tool's author suggests: offered, never applied until accepted. */
+	suggested: IntakeRule[];
+	/** Why the kind's mapping or stored rules cannot be read (the kind's sync fails on it). */
+	error?: string;
+	/** Why the author's suggestions cannot be read (only the offer fails). */
+	suggestedError?: string;
+}
 declare const PUSH_CATEGORIES: readonly [
 	"blocking-ask",
 	"decision-blocking",
@@ -49730,6 +49769,33 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				host: string | null;
 			};
 		}>;
+		intakeDryRun: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				connectionId: string;
+				exclude?: unknown[] | undefined;
+				kind: string;
+				limit?: number | undefined;
+			};
+			meta: object;
+			output: {
+				comeIn: number;
+				items: IntakeTrialItem[];
+				kind: string;
+				read: number;
+				skippedByMapping: number;
+				skippedByRule: Record<string, number>;
+			};
+		}>;
+		intakeRules: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				connectionId: string;
+			};
+			meta: object;
+			output: {
+				kinds: KindIntake[];
+				provider: string;
+			};
+		}>;
 		migrateNangoToVault: import("@trpc/server").TRPCMutationProcedure<{
 			input: void;
 			meta: object;
@@ -49826,6 +49892,29 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				token: string;
 			};
 		}>;
+		setIntakeRules: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				connectionId: string;
+				exclude: unknown[];
+				kind: string;
+			};
+			meta: object;
+			output: {
+				exclude: {
+					description?: string | undefined;
+					key: string;
+					label: string;
+					when: {
+						any?: string | undefined;
+						contains?: string | undefined;
+						equals?: string | undefined;
+						matches?: string | string[] | undefined;
+						path: string;
+					}[];
+				}[];
+				kind: string;
+			};
+		}>;
 		setKeepSyncing: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				connectionId: string;
@@ -49909,6 +49998,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					fetched: number;
 					merged: number;
 					skipped: number;
+					skippedByRule?: Record<string, number> | undefined;
 				} & SyncCounts) | undefined;
 				enabled: boolean;
 				entityCount: number;
