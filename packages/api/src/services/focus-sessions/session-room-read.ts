@@ -1,7 +1,7 @@
 /**
  * WHAT A SESSION'S ROOM SHOWS OF ITS WORK (lane E of the channel wave,
  * founder 16 Dec 2026, plan b70cb81c; tRPC `focusSessions.room`, frame read
- * `sessions.room`, frame contract 39): the cards the ONE room (`RoomView`)
+ * `sessions.room`, frame contract 40): the cards the ONE room (`RoomView`)
  * draws beside its messages, for the session the channel belongs to.
  *
  * It assembles the session's `RoomFacts` and hands them to the ONE
