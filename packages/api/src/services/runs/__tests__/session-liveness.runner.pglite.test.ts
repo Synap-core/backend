@@ -17,6 +17,9 @@
  *   - "a tie on the last word is arbitrary"    → TIE reads the fenced run
  *   - "an end is final"                        → REVIVED reads ended
  *   - "any agent event after the end revives"  → ASKED reads working
+ *   - "the run's own closing write revives"    → CLOSING reads working
+ *   - "only the ending agent's work revives"   → OTHER reads ended
+ *   - "another session's work revives"         → ELSEWHERE reads working
  *   - "delivered = stamped done only"          → DECIDED reads no result
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
@@ -115,10 +118,12 @@ async function runner(
     fencedAgo?: number;
     harness?: string;
     epoch?: number;
+    /** The run's agent (`agent_user_id`). */
+    agent?: string;
   }
 ) {
   await q(
-    `insert into session_runners (session_id, client_key, user_id, harness, conversation_id, process_key, state, state_since, verdict, exit_code, fenced_at, fenced_by, first_seen_at, last_seen_at, run_epoch)
+    `insert into session_runners (session_id, client_key, user_id, harness, conversation_id, process_key, state, state_since, verdict, exit_code, fenced_at, fenced_by, first_seen_at, last_seen_at, run_epoch, agent_user_id)
      values ($1, $2, $3, $4, '', $5, $6,
              case when $7::int is null then null else now() - ($7::int * interval '1 minute') end,
              $8, $9,
@@ -126,7 +131,7 @@ async function runner(
              case when $10::int is null then null else 'person' end,
              now() - interval '1 hour',
              now() - ($11::int * interval '1 minute'),
-             $12)`,
+             $12, $13)`,
     [
       sessionId,
       `key:${randomUUID()}`,
@@ -140,23 +145,27 @@ async function runner(
       over.fencedAgo ?? null,
       over.seenAgo,
       over.epoch ?? null,
+      over.agent ?? null,
     ]
   );
 }
 
-/** An event on the session `minutesAgo` ago; `agent` = an agent's. */
+/**
+ * An event on the session `minutesAgo` ago (fractions allowed); `agent` =
+ * whose (default "agent-1"), `false` = a person's.
+ */
 async function event(
   sessionId: string,
   minutesAgo: number,
-  opts: { agent?: boolean; type?: string } = {}
+  opts: { agent?: string | false; type?: string } = {}
 ) {
   await q(
     `insert into events (id, session_id, agent_user_id, user_id, subject_type, subject_id, type, timestamp, data)
-     values ($1, $2, $3, $4, 'entity', $5, $6, now() - ($7::int * interval '1 minute'), '{}'::jsonb)`,
+     values ($1, $2, $3, $4, 'entity', $5, $6, now() - ($7::float8 * interval '1 minute'), '{}'::jsonb)`,
     [
       randomUUID(),
       sessionId,
-      opts.agent === false ? null : "agent-1",
+      opts.agent === false ? null : (opts.agent ?? "agent-1"),
       OWNER,
       randomUUID(),
       opts.type ?? "entity.update.completed",
@@ -337,10 +346,16 @@ describe("loadSessionLiveness reads the runners: a run that ended wins (finding 
     expect(sessionRunEnded(await read(s))?.verdict).toBe("blocked");
   });
 
-  it("REVIVED: an agent's work event newer than the end → not ended, the window decides", async () => {
+  it("REVIVED: the run's own agent works again past the closing grace → not ended, the window decides", async () => {
     const s = await session();
-    await runner(s.id, { state: "ended", seenAgo: 4, endedAgo: 4 });
-    await event(s.id, 1);
+    await runner(s.id, {
+      state: "ended",
+      seenAgo: 4,
+      endedAgo: 4,
+      agent: "agent-1",
+    });
+    // 3 minutes after the end: past RUN_END_OWN_WRITES_GRACE_MS (2 min).
+    await event(s.id, 1, { agent: "agent-1" });
 
     const live = await read(s);
     expect(live.runner).toEqual({ live: false, ended: null });
@@ -357,6 +372,61 @@ describe("loadSessionLiveness reads the runners: a run that ended wins (finding 
     const live = await read(s);
     expect(live.runner?.ended).not.toBeNull();
     expect(isSessionWorkingNow(live, Date.now())).toBe(false);
+  });
+
+  it("CLOSING: the end is reported on a request that also writes → its own writes after the end keep it ended", async () => {
+    const s = await session();
+    // The runner's `ended` is dated at its request's START; that request's
+    // update_session and post land a few seconds later, by the same agent.
+    await runner(s.id, {
+      state: "ended",
+      seenAgo: 4,
+      endedAgo: 4,
+      exitCode: "0",
+      agent: "agent-1",
+    });
+    await event(s.id, 4 - 5 / 60, { agent: "agent-1" });
+    await event(s.id, 4 - 20 / 60, {
+      agent: "agent-1",
+      type: "focus_session.completed",
+    });
+
+    const live = await read(s);
+    expect(live.runner?.ended).not.toBeNull();
+    expect(isSessionWorkingNow(live, Date.now())).toBe(false);
+    expect(sessionLiveState(live, Date.now())).toBe("ended");
+  });
+
+  it("OTHER: a later write by another actor (a connector, an MCP client with no runner row) → working", async () => {
+    const s = await session();
+    await runner(s.id, {
+      state: "ended",
+      seenAgo: 4,
+      endedAgo: 4,
+      agent: "agent-1",
+    });
+    await event(s.id, 4 - 5 / 60, { agent: "agent-1" });
+    // Inside the closing grace, but another agent: it is back at the work.
+    await event(s.id, 3, { agent: "agent-cp" });
+
+    const live = await read(s);
+    expect(live.runner).toEqual({ live: false, ended: null });
+    expect(isSessionWorkingNow(live, Date.now())).toBe(true);
+  });
+
+  it("ELSEWHERE: another agent's work on ANOTHER session never revives this one", async () => {
+    const s = await session();
+    const other = await session();
+    await runner(s.id, {
+      state: "ended",
+      seenAgo: 4,
+      endedAgo: 4,
+      agent: "agent-1",
+    });
+    await runner(other.id, { state: "ended", seenAgo: 10, endedAgo: 10 });
+    await event(other.id, 1, { agent: "agent-cp" });
+
+    expect((await read(s)).runner?.ended).not.toBeNull();
   });
 
   it("DECIDED: an output the person's answer decided is delivered", async () => {

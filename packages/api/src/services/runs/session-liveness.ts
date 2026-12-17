@@ -145,6 +145,20 @@ function toTime(value: Date | string | null | undefined): number | null {
 export const SESSION_ACTIVITY_LEAD_MS = 24 * 60 * 60 * 1000;
 
 /**
+ * How long after its end a run's OWN agent's writes are still its closing
+ * writes, not a return. A runner's `ended` is dated when its request STARTED
+ * (`runWithClientKey` stamps `reportedAt` on entry), so the writes of the
+ * request that says `ended` (a last update_session, post, complete) are
+ * recorded after that end. Events carry no request id (`correlation_id` is
+ * per domain action), so the only fact that tells them apart from a return is
+ * who wrote them and when: the ending run's agent within this grace is its
+ * closing; another agent at any time, or the same agent after it, is back at
+ * the work. Two minutes outlasts any one tool call; a same-agent return
+ * inside it that reports its state moves the runner row itself.
+ */
+export const RUN_END_OWN_WRITES_GRACE_MS = 2 * 60 * 1000;
+
+/**
  * The time floor of the events read when the caller gives no `since`: the
  * earliest `created_at` of the sessions, less {@link SESSION_ACTIVITY_LEAD_MS}.
  * A constant, so the planner excludes the `events` chunks before it instead of
@@ -237,6 +251,8 @@ interface RunnerRow {
   stateSince: Date | string | null;
   fencedAt: Date | string | null;
   anyLive: boolean | null;
+  /** The newest run's agent: its writes just after the end are its closing. */
+  agentUserId: string | null;
 }
 
 /** The session's runner facts from its one row (none = no runner ever). */
@@ -262,19 +278,32 @@ function runnerFactsOf(
   };
 }
 
+/** A session whose newest run ended: when, and which agent ran it. */
+interface RunEnd {
+  at: number;
+  agentUserId: string | null;
+}
+
 /**
- * The newest agent WORK event on each session that ended, read from the
- * earliest end of the page: a constant lower bound, so the `events`
- * hypertable plans only the chunks since then. The work clock's own events
- * term (`sessionLastAgentWorkSql`): an agent-attributed event that is not the
- * asking itself. THROWS on a failed read: the caller says what it means.
+ * The sessions whose end an agent's WORK undid: an event on THAT session
+ * (never another's), by an agent, that is not the asking itself (the work
+ * clock's own events term, `sessionLastAgentWorkSql`), newer than the end,
+ * and not the ending run's own closing writes (its agent within
+ * {@link RUN_END_OWN_WRITES_GRACE_MS} of the end). Read from the earliest end
+ * of the page: a constant lower bound, so the `events` hypertable plans only
+ * the chunks since then. THROWS on a failed read: the caller says what it
+ * means.
  */
-async function readAgentWorkSince(
-  ended: ReadonlyMap<string, number>
-): Promise<Map<string, number | null>> {
-  const floor = Math.min(...ended.values());
+async function readWorkAfterEnd(
+  ended: ReadonlyMap<string, RunEnd>
+): Promise<Set<string>> {
+  const floor = Math.min(...[...ended.values()].map((e) => e.at));
   const rows = await db
-    .select({ sessionId: events.sessionId, at: max(events.timestamp) })
+    .select({
+      sessionId: events.sessionId,
+      agentUserId: events.agentUserId,
+      at: max(events.timestamp),
+    })
     .from(events)
     .where(
       and(
@@ -284,12 +313,18 @@ async function readAgentWorkSince(
         notInArray(events.type, [...NEEDS_YOU_ASKING_EVENT_TYPES])
       )
     )
-    .groupBy(events.sessionId);
-  return new Map(
-    rows
-      .filter((r): r is typeof r & { sessionId: string } => !!r.sessionId)
-      .map((r) => [r.sessionId, toTime(r.at)])
-  );
+    .groupBy(events.sessionId, events.agentUserId);
+  const back = new Set<string>();
+  for (const r of rows) {
+    const end = r.sessionId ? ended.get(r.sessionId) : undefined;
+    const at = toTime(r.at);
+    if (!end || at === null || at <= end.at) continue;
+    const own = end.agentUserId !== null && r.agentUserId === end.agentUserId;
+    if (!own || at > end.at + RUN_END_OWN_WRITES_GRACE_MS) {
+      back.add(r.sessionId!);
+    }
+  }
+  return back;
 }
 
 /**
@@ -444,6 +479,7 @@ export async function loadSessionLiveness(
           exitCode: sessionRunners.exitCode,
           stateSince: sessionRunners.stateSince,
           fencedAt: sessionRunners.fencedAt,
+          agentUserId: sessionRunners.agentUserId,
           anyLive: sql<boolean>`bool_or(${runnerLiveSql()}) OVER (PARTITION BY ${sessionRunners.sessionId})`,
         })
         .from(sessionRunners)
@@ -498,16 +534,22 @@ export async function loadSessionLiveness(
       );
     }
     // An agent's work event newer than the end undoes it (the agent is back
-    // at it through another door). Read only for the sessions that ended,
-    // from the earliest end. A failed read claims no end: `runner: null` on
-    // those sessions, the activity facts stand.
-    const endedAt = new Map<string, number>();
+    // at it through another door), except the ending run's own closing writes
+    // (`readWorkAfterEnd`). Read only for the sessions that ended, from the
+    // earliest end. A failed read claims no end: `runner: null` on those
+    // sessions, the activity facts stand.
+    const endedAt = new Map<string, RunEnd>();
     for (const [id, f] of runnerFacts) {
       const at = f?.ended ? toTime(f.ended.at) : null;
-      if (at !== null) endedAt.set(id, at);
+      if (at !== null) {
+        endedAt.set(id, {
+          at,
+          agentUserId: runnerOf?.get(id)?.agentUserId ?? null,
+        });
+      }
     }
     if (endedAt.size > 0) {
-      const workAt = await readAgentWorkSince(endedAt).catch(
+      const back = await readWorkAfterEnd(endedAt).catch(
         (err: unknown): null => {
           logger.warn(
             { err, sessions: endedAt.size },
@@ -516,10 +558,10 @@ export async function loadSessionLiveness(
           return null;
         }
       );
-      for (const [id, at] of endedAt) {
+      for (const id of endedAt.keys()) {
         const f = runnerFacts.get(id)!;
-        if (workAt === null) runnerFacts.set(id, null);
-        else if ((workAt.get(id) ?? -Infinity) > at) {
+        if (back === null) runnerFacts.set(id, null);
+        else if (back.has(id)) {
           runnerFacts.set(id, { live: f.live, ended: null });
         }
       }
