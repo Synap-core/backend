@@ -153,7 +153,10 @@ export async function readEngineMap(
   // narrow-only space filter of `playbooks.listAllPage` and
   // `automations.list` (pod-wide rows stay in a space), projected to what
   // the map and its panel read: an automation's steps, each to its type,
-  // its label, the keys naming what it calls and the kind an output writes;
+  // its label, the keys naming what it calls, the kind an output writes and
+  // the three keys its place in the river reads (`classifyEngineFlow`, frame
+  // contract 41: a process run's `mode`, a tool run's `execMode`, whether a
+  // process is handed to an agent, never which agent);
   // its trigger to its event pattern, the filters a person reads, its
   // schedule and its webhook source; a process's stages to their name and
   // the kind of their gate (a process's schedule is an activator: the
@@ -172,6 +175,10 @@ export async function readEngineMap(
         'toolName', step->'data'->>'toolName',
         'label', step->'data'->>'label',
         'outputType', step->'data'->>'outputType',
+        'mode', step->'data'->>'mode',
+        'execMode', step->'data'->>'execMode',
+        'handToAgentId', case when step->'data'->>'handToAgentId' is not null
+          then 'set' end,
         'config', jsonb_build_object(
           'profileSlug', step->'data'->'config'->>'profileSlug',
           'facetSlug', step->'data'->'config'->>'facetSlug'

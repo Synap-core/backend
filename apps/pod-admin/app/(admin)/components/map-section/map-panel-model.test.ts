@@ -39,6 +39,7 @@ import {
   panelRest,
   panelStateOf,
   restCards,
+  riverDetail,
   selectionFits,
 } from "./map-panel-model";
 
@@ -633,5 +634,74 @@ describe("the scope reaches the map's read", () => {
       params: {},
       workspaceId: null,
     });
+  });
+});
+
+describe("a pick of the Engine's river (frame contract 41)", () => {
+  const auto = (id: string, name: string, more: Partial<EngineMapNode>) =>
+    node(id, "automation", name, {
+      status: "active",
+      trigger: { ...EVENT_TRIGGER, type: "schedule", event: null, kind: null },
+      autonomy: "run",
+      produces: "written",
+      creates: ["report"],
+      runs: { total: 10, failed: 0, lastAt: null },
+      ...more,
+    });
+  const RIVER: EngineMapAnswer = {
+    nodes: [
+      auto("r1", "Generate report", {}),
+      auto("r2", "Generate report", {
+        runs: { total: 40, failed: 0, lastAt: null },
+      }),
+      auto("r3", "Daily brief", {
+        status: "error",
+        health: "error",
+        autonomy: "alone",
+      }),
+      auto("r4", "Old one", { status: "archived" }),
+      node("p9", "playbook", "By hand", { startedBy: "person" }),
+    ],
+    edges: [],
+    cut: false,
+  };
+
+  it("belongs to the Engine's map", () => {
+    expect(selectionFits("engine", { type: "river", id: "box:1:run" })).toBe(
+      true
+    );
+    expect(selectionFits("data", { type: "river", id: "box:1:run" })).toBe(
+      false
+    );
+  });
+
+  it("lists a box's live automations, copies as one line led by the busiest", () => {
+    const d = riverDetail(RIVER, "box:2:written")!;
+    expect(d.total).toBe(3);
+    expect(d.rows.map((r) => [r.lead.id, r.copies])).toEqual([
+      ["r3", 1],
+      ["r2", 2],
+    ]);
+    expect(d.errors).toBe(1);
+    expect(d.person).toBe(0);
+  });
+
+  it("a band holds what both its ends hold; a process run box and the ribbon hold the person's processes", () => {
+    expect(riverDetail(RIVER, "band:1:run:written")!.total).toBe(2);
+    expect(riverDetail(RIVER, "skip")).toMatchObject({ total: 0, person: 1 });
+    expect(riverDetail(RIVER, "box:0:person")).toMatchObject({ person: 1 });
+  });
+
+  it("is missing, never blank, for a pick that names nothing", () => {
+    const state = panelStateOf({
+      section: "engine",
+      selection: { type: "river", id: "box:1:agent" },
+      map: ready({ section: "engine" as const, answer: RIVER }),
+    });
+    expect(state).toMatchObject({
+      mode: "selected",
+      detail: { state: "missing" },
+    });
+    expect(riverDetail(RIVER, "lane:9")).toBeNull();
   });
 });

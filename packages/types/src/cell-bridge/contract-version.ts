@@ -287,5 +287,18 @@
  *      reads or writes any of these needs 39; a pod on 38 refuses them, so
  *      it holds the bundle. From 39 the shape also holds the pod lens ops and
  *      the slug kinds.
+ *  40  reserved for backend#2106 (the Data map's bubbles, `data.spaces`).
+ *  41  the Engine's river (founder, 17 Dec 2026, direction C and its
+ *      categories "Set 2", document 9adbdc3e): each automation of
+ *      `engine.map` carries `autonomy` (how far it goes alone: `run`,
+ *      `tell`, `propose`, `alone`, `agent`), `produces` (`process`,
+ *      `written`, `message`, `outside`, `created`, `changed`, `nothing`) and
+ *      `creates` (the kinds it creates), each from its stored flow by ONE
+ *      rule (`classifyEngineFlow`, `engine-river.ts`); a map selection may
+ *      name a `river` pick (a box, a band or the person's ribbon,
+ *      `engineRiverPickId`, `MAP_SELECTION_TYPES`). A bundle that draws the
+ *      river needs 41: a pod on 40 sends no categories (the frame says so
+ *      and keeps its pill map). The op tables are unchanged: the recorded
+ *      shape is the previous version's.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 39;
+export const CELL_BRIDGE_CONTRACT_VERSION = 41;

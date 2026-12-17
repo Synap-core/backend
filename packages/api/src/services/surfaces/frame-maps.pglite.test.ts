@@ -171,7 +171,11 @@ beforeAll(async () => {
       W,
       JSON.stringify({
         nodes: [
-          { id: "n1", type: "playbook_run", data: { playbookId: PB } },
+          {
+            id: "n1",
+            type: "playbook_run",
+            data: { playbookId: PB, handToAgentId: "agent-secret" },
+          },
           {
             id: "n2",
             type: "capability",
@@ -345,6 +349,24 @@ describe("engine.map", () => {
     const text = JSON.stringify(map);
     for (const secret of ["k-secret", "e-secret", "b-secret", "goal-secret"])
       expect(text).not.toContain(secret);
+  });
+
+  it("places each automation in the river from its stored flow, never naming the agent (contract 41)", async () => {
+    const map = (await read("engine.map")) as EngineMapAnswer;
+    const by = (id: string) => map.nodes.find((n) => n.id === id)!;
+    // A process handed to a named agent: the projection reads that it is handed, not to whom.
+    expect(by(AU)).toMatchObject({
+      autonomy: "agent",
+      produces: "process",
+      creates: [],
+    });
+    expect(by(AU_EV)).toMatchObject({
+      autonomy: "alone",
+      produces: "created",
+      creates: ["note"],
+    });
+    expect(by(PB)).toMatchObject({ autonomy: null, produces: null });
+    expect(JSON.stringify(map)).not.toContain("agent-secret");
   });
 });
 

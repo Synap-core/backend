@@ -31,11 +31,14 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { cloneElement, isValidElement, type ReactNode } from "react";
+import { cloneElement, isValidElement, useState, type ReactNode } from "react";
 import { formatNumber, formatRelative } from "@synap-core/types/value-format";
 import {
+  engineAttentionOf,
   engineMapFamilyColor,
   engineMapWhenWords,
+  engineRiverBoxWords,
+  engineRiverCreatedKinds,
   type EngineMapNode,
   type MapSelection,
 } from "@synap-core/types/cell-bridge";
@@ -71,6 +74,8 @@ import {
   type AutomationFlow,
   type EngineDetail,
   type KindDetail,
+  RIVER_ROWS_CAP,
+  type RiverDetail,
   type MapScope,
   type MapSectionId,
   type PanelState,
@@ -978,6 +983,148 @@ function EnginePanel({
   );
 }
 
+/**
+ * A box, a band or the person's ribbon of the Engine's river (frame contract
+ * 41): its words, how many it holds and how many need a look, then its
+ * automations (copies of one as one line), each a row that selects the
+ * automation (its read top to bottom is the story of one automation), and
+ * the processes a person starts when it holds them.
+ */
+function RiverPanel({
+  detail,
+  onSelect,
+  onClose,
+  closeLabel,
+}: {
+  detail: RiverDetail;
+  onSelect: (s: MapSelection) => void;
+  onClose: () => void;
+  closeLabel: string;
+}) {
+  const t = useT(CATALOGS);
+  const locale = useConsoleLocale();
+  const [all, setAll] = useState(false);
+  const { pick } = detail;
+  const kinds = (slugs: string[]) =>
+    slugs.map((k) => resolveObjectNoun(k, locale) || humanizeToken(k));
+  const created = kinds(
+    engineRiverCreatedKinds(detail.rows.map((r) => r.lead))
+  );
+  const words =
+    pick.kind === "box"
+      ? engineRiverBoxWords(pick.column, pick.key, locale, created)
+      : pick.kind === "band"
+        ? {
+            name: `${engineRiverBoxWords(pick.column, pick.source, locale).name} → ${
+              engineRiverBoxWords(
+                (pick.column + 1) as 1 | 2,
+                pick.target,
+                locale
+              ).name
+            }`,
+            sub: "",
+          }
+        : { name: t("river.skip"), sub: "" };
+  const rows = all ? detail.rows : detail.rows.slice(0, RIVER_ROWS_CAP);
+  return (
+    <div className="flex flex-col gap-6" data-panel="river">
+      <DetailHead
+        title={words.name}
+        meta={
+          <>
+            {words.sub && <span className="w-full">{words.sub}</span>}
+            <span>
+              {t("river.count", { n: detail.total })}
+              {detail.person > 0
+                ? ` · ${t("river.person", { n: detail.person })}`
+                : ""}
+            </span>
+            {detail.errors > 0 && (
+              <StateMark
+                state={{
+                  mark: "error",
+                  words: t("river.errors", { n: detail.errors }),
+                }}
+              />
+            )}
+            {detail.warnings > 0 && (
+              <StateMark
+                state={{
+                  mark: "warning",
+                  words: t("river.warnings", { n: detail.warnings }),
+                }}
+              />
+            )}
+          </>
+        }
+        closeLabel={closeLabel}
+        onClose={onClose}
+      />
+      {detail.rows.length > 0 && (
+        <Section title={t("river.automations")} count={detail.rows.length}>
+          <div className="-mx-2 flex flex-col">
+            {rows.map(({ lead, copies }) => {
+              const attention = engineAttentionOf(lead);
+              return (
+                <SelectRow
+                  key={lead.id}
+                  onSelect={() => onSelect({ type: "automation", id: lead.id })}
+                >
+                  {attention && (
+                    <StateMark
+                      state={{
+                        mark: attention,
+                        words: t(
+                          attention === "error"
+                            ? "state.error"
+                            : "state.warning"
+                        ),
+                      }}
+                    />
+                  )}
+                  <span className="min-w-0 flex-1 truncate">
+                    {lead.name || t("part.automation")}
+                  </span>
+                  {copies > 1 && (
+                    <span className="shrink-0 text-foreground/55">
+                      {t("river.copies", { n: copies })}
+                    </span>
+                  )}
+                </SelectRow>
+              );
+            })}
+          </div>
+          {detail.rows.length > RIVER_ROWS_CAP && (
+            <Button
+              size="sm"
+              variant="light"
+              radius="md"
+              className="self-start"
+              onPress={() => setAll((v) => !v)}
+            >
+              {all
+                ? t("river.showFewer")
+                : t("river.showAll", { n: detail.rows.length })}
+            </Button>
+          )}
+        </Section>
+      )}
+      {detail.person > 0 && (
+        <Section title={t("river.personTitle")} count={detail.person}>
+          <p className="text-[12px] text-foreground/65">
+            {t("river.personBody")}
+          </p>
+          <div className="-mx-2 flex flex-col">
+            <DoorRow href={navHref("processes")}>
+              {t("river.personDoor")}
+            </DoorRow>
+          </div>
+        </Section>
+      )}
+    </div>
+  );
+}
+
 /** An automation's or a process's last runs, each a door to its page. */
 function RecentRuns({ node, href }: { node: EngineMapNode; href: string }) {
   const t = useT(CATALOGS);
@@ -1090,6 +1237,15 @@ export function PanelSelected({
       </div>
     );
   }
+  if (detail.detail.type === "river")
+    return (
+      <RiverPanel
+        detail={detail.detail}
+        onSelect={onSelect}
+        onClose={onClose}
+        closeLabel={closeLabel}
+      />
+    );
   return detail.detail.type === "kind" ? (
     <KindPanel
       detail={detail.detail}
