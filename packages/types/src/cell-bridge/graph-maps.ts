@@ -763,6 +763,14 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
       const config = recordOf(data.config);
       const out =
         textOrNull(data.outputType, 40) ?? textOrNull(s.outputType, 40);
+      // A `move_named` step moves records of the kinds it lists.
+      if (out === "move_named" && Array.isArray(config.kinds)) {
+        for (const k of config.kinds) {
+          const kind = textOrNull(k, 100);
+          if (kind) writes.add(kind);
+        }
+        continue;
+      }
       if (!out || !WRITE_OUTPUT_TYPES.has(out)) continue;
       // A facet step names its role (`facetSlug`); a create naming no kind writes a note (the executor's default).
       const kind =
