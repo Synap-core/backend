@@ -355,14 +355,12 @@ export const hubViewsRouter = router({
         };
       }
 
-      // The session handle rides along as on create, so the view's fact
-      // names the session the write belongs to (`viewFactReceipt`).
       const callerContext = await createHubProtocolCallerContext(
         userId,
         ctx.scopes || [],
         workspaceId,
         ctx.sourceMessageId ?? undefined,
-        ctx.sessionId ?? undefined,
+        undefined,
         agentUserId
       );
       const caller = regularViewsRouter.createCaller(callerContext);

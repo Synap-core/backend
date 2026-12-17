@@ -269,8 +269,6 @@ export const SlotAskedPayload = z.looseObject({
   askFingerprint: z.string().nullable(),
   askedByAgentUserId: id.nullable(),
   decisionId: id.optional(),
-  /** New words on a question already open: not a new question (day cap). */
-  repose: z.literal(true).optional(),
 });
 
 /** `focus_session.question_withdrawn`: an agent took its question back. */

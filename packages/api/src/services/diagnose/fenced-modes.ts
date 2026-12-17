@@ -124,18 +124,6 @@ export function refusalForFlowType(flowType: unknown): string | null {
     ? null
     : diagnoseModeRefusal(`flowType "${flowType}"`, m.reads);
 }
-/**
- * What a fenced key is told for a bare id that is not a space its grant
- * names. A scoped key diagnoses by id ONLY such a space (`diagnoseGrantedSpace`):
- * the object explainer reads on the person's whole floor, which no grant
- * bounds. Live 17 Dec 2026: a session id and a view id the key could read
- * answered "No diagnosable object found", a lie about a permission. One
- * answer for every such id, whatever is behind it (or nothing): it says the
- * key may not, never whether the object exists.
- */
-export function fencedIdRefusal(id: string): string {
-  return `Not allowed by id: a scoped key diagnoses by id only a space its grant names, and ${JSON.stringify(id.slice(0, 40))} is not one. A session, view, proposal or other object is not diagnosed by id through a scoped key (that read reaches the whole pod, which no grant bounds): read it with its own tool (synap_get_session, synap_list_views, synap_get_proposal). Your key can diagnose: ${fencedAvailable().join(", ")}.`;
-}
 export const REFUSAL_AGENT_ID = diagnoseModeRefusal(
   "agentId",
   "an agent's whole record across the pod (a partial scorecard would read as the agent's quality)"

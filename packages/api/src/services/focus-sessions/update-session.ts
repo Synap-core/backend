@@ -22,7 +22,6 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import { dispatchOwed, type OwedEvent } from "@synap/events";
-import { oweOwnAskWithdrawn } from "./own-ask-withdrawn.js";
 import {
   db,
   focusSessions,
@@ -171,10 +170,7 @@ import {
   type BlockGuidance,
   type BlockedSlotRef,
 } from "./block-guidelines.js";
-import {
-  notifySessionNeedsYou,
-  settleSessionNeedsYou,
-} from "./notify-needs-you.js";
+import { notifySessionNeedsYou } from "./notify-needs-you.js";
 import {
   gateAgentHandOff,
   handedOffAgentIds,
@@ -196,7 +192,6 @@ import {
 } from "./hand-role.js";
 import {
   oweSlotsAsked,
-  newQuestionIds,
   posedBy,
   newlyAskedSlots,
   slotsMissingUnblocks,
@@ -4098,9 +4093,6 @@ export async function updateFocusSession(
   let outputsAfter: OutputItem[] = [];
   // The `slot_asked` facts this patch (and its grade slots) owed.
   let askedOwed: OwedEvent[] = [];
-  // The agent's own question withdrawn (`retireOutput`): its fact, owed with
-  // the slot write, its room question closed in the same transaction.
-  let ownAskWithdrawnOwed: OwedEvent | undefined;
 
   // UNDO RECORD for an AUTO-APPROVED write: its receipt was minted by the gate
   // above, so the before-state is only knowable here. Stamped only when every
@@ -4193,26 +4185,6 @@ export async function updateFocusSession(
           changedMeanwhile && typeof params.retireOutput === "string"
             ? retireChangedMeanwhile(params.retireOutput)
             : applied.retireOutput;
-        // Its own question withdrawn: the room question on that slot closes
-        // and the withdrawal is recorded, with the slot or not at all.
-        if (
-          ownAskRetired &&
-          agentUserId &&
-          !changedMeanwhile &&
-          applied.retireOutput?.result === "retired"
-        ) {
-          ownAskWithdrawnOwed = (
-            await oweOwnAskWithdrawn(tx, {
-              sessionId,
-              userId,
-              workspaceId: existing.workspaceId ?? null,
-              channelId: existing.channelId ?? null,
-              agentUserId,
-              label: ownAskRetired,
-              now: new Date(),
-            })
-          ).event;
-        }
         dedupedQuestions = applied.deduped ?? [];
         blockedByThisPatch = newlyBlockedSlots(current, applied.outputs);
         outputsBefore = current;
@@ -4341,14 +4313,6 @@ export async function updateFocusSession(
         await dropPendingRelayStamps(existing.channelId, label);
       }
     }
-  }
-
-  // Its record, owed with the withdrawal: delivered now (never throws; the
-  // sweeper retries what fails). The session's pointer rows leave the bell
-  // once nothing waits on the person any more (its room question closed).
-  if (ownAskWithdrawnOwed) {
-    await dispatchOwed(ownAskWithdrawnOwed);
-    await settleSessionNeedsYou(sessionId);
   }
 
   // The agent took back its own question (applied, not proposed): the room
@@ -4643,7 +4607,7 @@ export async function updateFocusSession(
       ? await readAskCost({
           agentUserId,
           outputs: outputsAfter,
-          owedAskIds: newQuestionIds(askedOwed),
+          owedAskIds: askedOwed.map((o) => o.id),
           // Read once per asking write (F6): the count the fold read before
           // the lock, plus this write's own asks.
           askedTodayBefore: askContext?.askedTodayByAgent,

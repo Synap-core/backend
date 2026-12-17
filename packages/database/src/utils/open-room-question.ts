@@ -64,9 +64,7 @@ type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
  * order `questionDisposition` (`@synap-core/types/ask`) reads.
  *
  * `messageIds` narrows it to those questions; `askedBy` to the questions that
- * agent asked (`routed_teammate_id`, stamped by the post door); `slotLabel` to
- * the questions filed on that slot (`roomPost.slotLabel`, trimmed and
- * case-folded like `normalizeExpectedLabel`). Returns the ids
+ * agent asked (`routed_teammate_id`, stamped by the post door). Returns the ids
  * it closed; empty = nothing named was still open. Hash-safe:
  * `computeMessageHash` covers (id, content) only.
  */
@@ -76,14 +74,10 @@ export async function closeOpenRoomQuestions(
     channelId: string;
     messageIds?: readonly string[];
     askedBy?: string;
-    slotLabel?: string;
     closed: QuestionClosed;
   }
 ): Promise<string[]> {
   if (p.messageIds && p.messageIds.length === 0) return [];
-  const slotLabel =
-    p.slotLabel !== undefined ? p.slotLabel.trim().toLowerCase() : undefined;
-  if (slotLabel === "") return [];
   const rows = await executor
     .update(messages)
     .set({
@@ -94,11 +88,6 @@ export async function closeOpenRoomQuestions(
         eq(messages.channelId, p.channelId),
         ...(p.messageIds ? [inArray(messages.id, [...p.messageIds])] : []),
         ...(p.askedBy ? [eq(messages.routedTeammateId, p.askedBy)] : []),
-        ...(slotLabel !== undefined
-          ? [
-              drizzleSql`lower(btrim(${messages.metadata}->${ROOM_POST_META_KEY}->>'slotLabel')) = ${slotLabel}`,
-            ]
-          : []),
         ...openRoomQuestionConditions()
       )
     )
