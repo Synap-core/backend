@@ -59,11 +59,15 @@ const PAUSED = "44444444-4444-4444-8444-444444444444";
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params).then((r) => r.rows);
 
-const caller = (userId: string) =>
+/** A person signed in (the default), or an agent's key acting for them. */
+const caller = (userId: string, signedIn = true) =>
   focusSessionsRouter.createCaller({
     db,
     authenticated: true,
     userId,
+    ...(signedIn
+      ? { session: { id: "s" } }
+      : { keyType: "hub_inbound", agentUserId: ON_MAC }),
   } as never);
 
 const roster = async (id: string): Promise<string[]> =>
@@ -210,6 +214,19 @@ describe("focusSessions.attachAgent — THE route's refusal on a person's door",
     await expect(
       caller(USER).attachAgent({ id, agentId: NEW })
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(await roster(id)).toEqual([OLD]);
+  });
+});
+
+describe("focusSessions.attachAgent — a person's act, signed in", () => {
+  it("an agent's key is refused, nothing written: it asks through its own door", async () => {
+    const id = await session();
+    await expect(
+      caller(USER, false).attachAgent({ id, agentId: NEW, removeAgentId: OLD })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      caller(USER, false).attachAgent({ id, agentId: NEW })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(await roster(id)).toEqual([OLD]);
   });
 });

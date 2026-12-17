@@ -6121,14 +6121,6 @@ export interface WorkspaceSettings {
 	 */
 	linkedAgentId?: string;
 	/**
-	 * Workspace governance mode, set only by the workspace's person (never
-	 * stamped by provisioning; absent = "standard"). An agent never owns a
-	 * space. "agent-owned" makes every destructive agent action propose, which
-	 * the destructive floor already does unless destructive auto-approval is
-	 * turned on.
-	 */
-	governanceMode?: "agent-owned" | "standard";
-	/**
 	 * Package enabled overrides for this workspace.
 	 * Maps SynapPackage id → enabled boolean.
 	 * Only entries that differ from the package's `defaultEnabled` flag are stored.
@@ -6151,7 +6143,6 @@ export interface WorkspaceSettings {
 	 */
 	deliveryPreferences?: DeliveryPreferences;
 	aiGovernance?: {
-		allowAgentCreation?: boolean;
 		/** When true, any workspace member can create their own twin agent without admin approval. Default: false */
 		allowSelfServiceTwin?: boolean;
 		/** @deprecated Use autoApproveFor instead. */
@@ -6175,7 +6166,6 @@ export interface WorkspaceSettings {
 		 * at boot. Never read it to make a decision; never write it.
 		 */
 		autoApproveFor?: string[];
-		maxAgentsPerUser?: number;
 		/**
 		 * Controls whether AI navigation commands (e.g. [[open:side|view:UUID]])
 		 * execute automatically or require user confirmation.
@@ -6191,8 +6181,6 @@ export interface WorkspaceSettings {
 		};
 		/** Who can approve AI proposals. Default: "owner_and_admins" */
 		proposalApprovalPolicy?: "admins_only" | "any_editor" | "owner_and_admins";
-		/** @deprecated Use autoApproveFor instead. Kept for migration reference only. */
-		requireReviewFor?: string[];
 	};
 	/** Settings for the DevPlane app embedded in this workspace */
 	devplane?: {
@@ -16923,6 +16911,20 @@ export interface ReversibleDefaultState {
 	enabled: boolean;
 	/** The active row, so a surface can open it; null when off. */
 	ruleId: string | null;
+}
+declare const OPTIMISTIC_MODE_PATTERNS: readonly [
+	"@reversible",
+	"@own-organise",
+	"@internal",
+	"@agent-defines-kinds",
+	"@agent-builds-structure"
+];
+/** The two modes a person picks; `custom` = the switches under Advanced say otherwise. */
+export type PodGovernanceMode = "careful" | "custom" | "optimistic";
+export interface PodGovernanceModeState {
+	mode: PodGovernanceMode;
+	/** Each switch the mode is made of: on or off. */
+	switches: Record<(typeof OPTIMISTIC_MODE_PATTERNS)[number], boolean>;
 }
 declare const POD_NUMBER_SETTINGS: {
 	readonly "governance.own_work_fresh_hours": {
@@ -32366,6 +32368,7 @@ export interface CreateCapabilityResult {
 }
 declare const INBOUND_WEBHOOK_PROVIDERS: {
 	readonly calcom: {
+		readonly lands: "records";
 		readonly metadataKey: "calcom";
 		readonly requiredConfig: readonly [
 			"secretVaultRef"
@@ -32375,6 +32378,7 @@ declare const INBOUND_WEBHOOK_PROVIDERS: {
 		readonly toolName: "cal_com";
 	};
 	readonly fireflies: {
+		readonly lands: "records";
 		readonly metadataKey: "fireflies";
 		readonly requiredConfig: readonly [
 		];
@@ -32383,6 +32387,7 @@ declare const INBOUND_WEBHOOK_PROVIDERS: {
 		readonly toolName: "fireflies";
 	};
 	readonly mailgun: {
+		readonly lands: "records";
 		readonly metadataKey: "mailgun";
 		readonly requiredConfig: readonly [
 			"secretVaultRef"
@@ -32392,6 +32397,7 @@ declare const INBOUND_WEBHOOK_PROVIDERS: {
 		readonly toolName: "mailgun";
 	};
 	readonly postiz: {
+		readonly lands: "status";
 		readonly metadataKey: "postiz";
 		readonly requiredConfig: readonly [
 		];
@@ -35305,6 +35311,52 @@ export interface CsvTablePlan {
 		relationType: string;
 	};
 }
+export interface ReimportRow {
+	path: string;
+	entityId: string;
+	title: string | null;
+}
+export interface ReimportFieldChange {
+	field: string;
+	/** The pod's value now (excerpt). */
+	before: string | null;
+	/** The file's value now (excerpt). */
+	after: string | null;
+	status: "body_pending" | "conflict" | "update";
+}
+export interface ReimportChangedRow extends ReimportRow {
+	/** True when this proposal carries an update of this entity. */
+	applied: boolean;
+	fields: ReimportFieldChange[];
+	/** Why some or all of it is not written. */
+	reason?: string;
+}
+/** What the reviewer is shown about a re-run (proposal `data.reimport`). */
+export interface ReimportSummary {
+	provider: string;
+	/** Keyed files in this run. */
+	files: number;
+	new: number;
+	unchanged: number;
+	/** Changed files, applied or not. */
+	changed: number;
+	/** Changed files this proposal updates. */
+	updated: number;
+	/** Fields left alone because the person changed them too. */
+	conflicts: number;
+	moved: number;
+	deletedInPod: number;
+	/** Imported before under this root, absent from this run: never deleted. */
+	missing: number;
+	rows: {
+		changed: ReimportChangedRow[];
+		deletedInPod: ReimportRow[];
+		missing: ReimportRow[];
+		moved: Array<ReimportRow & {
+			from: string;
+		}>;
+	};
+}
 export interface ImportIdentityDecision {
 	ref: string;
 	title: string;
@@ -35326,11 +35378,24 @@ export interface ImportIdentitiesSummary {
 	foldedInFile: number;
 	/** Created as distinct subjects despite a same-name entity. */
 	separate: number;
+	/**
+	 * Records linked by name whose text differs from their file's: the file's
+	 * text proposed as an update (`planNameMatchedTextUpdates`), with the
+	 * record's text and the file's, as the re-import lists a changed file.
+	 */
+	textUpdates?: NameMatchTextRow[];
 	rows: {
 		linkedBySignal: ImportIdentityDecision[];
 		matchedByName: ImportIdentityDecision[];
 		separate: ImportIdentityDecision[];
 	};
+}
+/** A name-matched record whose text the import proposes to replace. */
+export interface NameMatchTextRow extends ReimportChangedRow {
+	/** The update's op ref (`<row ref>~text`): its tick in review. */
+	updateRef: string;
+	/** False when the record holds text of its own: the reviewer opts in. */
+	tickedByDefault: boolean;
 }
 /**
  * Per-op homes summary for an import graph — how create_entity ops are
@@ -35406,6 +35471,8 @@ export type ImportQualityReport = {
 		 */
 		lostBodies?: number;
 		pathTwins?: number;
+		/** Files whose text is proposed as an update of a name-matched record. */
+		proposedUpdates?: number;
 		/** Entities that carry a long-form body (a linked document on materialize). */
 		withContent: number;
 		/** Non-container entities that carry at least one property. */
@@ -35431,52 +35498,6 @@ export type ImportQualityReport = {
 	score: number;
 	summary: string;
 };
-export interface ReimportRow {
-	path: string;
-	entityId: string;
-	title: string | null;
-}
-export interface ReimportFieldChange {
-	field: string;
-	/** The pod's value now (excerpt). */
-	before: string | null;
-	/** The file's value now (excerpt). */
-	after: string | null;
-	status: "body_pending" | "conflict" | "update";
-}
-export interface ReimportChangedRow extends ReimportRow {
-	/** True when this proposal carries an update of this entity. */
-	applied: boolean;
-	fields: ReimportFieldChange[];
-	/** Why some or all of it is not written. */
-	reason?: string;
-}
-/** What the reviewer is shown about a re-run (proposal `data.reimport`). */
-export interface ReimportSummary {
-	provider: string;
-	/** Keyed files in this run. */
-	files: number;
-	new: number;
-	unchanged: number;
-	/** Changed files, applied or not. */
-	changed: number;
-	/** Changed files this proposal updates. */
-	updated: number;
-	/** Fields left alone because the person changed them too. */
-	conflicts: number;
-	moved: number;
-	deletedInPod: number;
-	/** Imported before under this root, absent from this run: never deleted. */
-	missing: number;
-	rows: {
-		changed: ReimportChangedRow[];
-		deletedInPod: ReimportRow[];
-		missing: ReimportRow[];
-		moved: Array<ReimportRow & {
-			from: string;
-		}>;
-	};
-}
 export type ImportRevealSource = "bookmark" | "connector_sync" | "csv" | "json" | "markdown" | "obsidian";
 export interface ProviderSyncKind {
 	kind: string;
@@ -49556,6 +49577,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				accountEmail: null;
+				capabilityId: string | null;
+				capabilityName: string | null;
 				connectionId: string;
 				createdAt: Date;
 				lastSyncedAt: Date | null;
@@ -54097,6 +54120,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				agentId: string;
 				id: string;
+				removeAs?: "stop" | "take_over" | undefined;
 			};
 			meta: object;
 			output: {
@@ -56608,6 +56632,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[];
 			};
 		}>;
+		podMode: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				canManage: boolean;
+				mode: PodGovernanceMode;
+				switches: Record<(typeof OPTIMISTIC_MODE_PATTERNS)[number], boolean>;
+			};
+		}>;
 		proposeNextRung: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				itemRef: {
@@ -56792,6 +56825,43 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: ReversibleDefaultState;
+		}>;
+		setPodMode: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				mode: "careful" | "optimistic";
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+			};
+			meta: object;
+			output: PodGovernanceModeState;
 		}>;
 		setPodSetting: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -66054,7 +66124,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				action: {
 					input: unknown;
-					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
+					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodMode" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
 				};
 			} | {
 				oauthConsent: {

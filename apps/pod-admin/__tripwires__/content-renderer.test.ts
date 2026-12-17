@@ -504,6 +504,10 @@ describe("content is drawn, never injected", () => {
         // an approved one landed, drawn as its page draws it:
         // `proposed-document.test.tsx`, `rendered-object.test.tsx`.
         join("app", "proposal", "[id]", "ProposedDocumentRendered.tsx"),
+        // A pending change of a whiteboard, drawn on the board by its own
+        // cell with the change as the proposed state (frame contract v9),
+        // the same way: `view-view-change.test.tsx`, `proposed-board.test.ts`.
+        join("app", "proposal", "[id]", "ProposedBoardRendered.tsx"),
         join("app", "proposal", "[id]", "LiveObject.tsx"),
         // Display's open look, its "Real data" view only: the kind's latest
         // record drawn as its card and its detail, mounted only when the

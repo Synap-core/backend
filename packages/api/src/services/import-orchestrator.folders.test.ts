@@ -366,7 +366,14 @@ describe("a folder is path data, a folder note is the parent", () => {
 });
 
 describe("lost bodies: only a body the pod does not hold (finding 2a73c037)", () => {
-  type Integrity = { lostBodies: string[] };
+  type Integrity = { lostBodies: string[]; proposedUpdates?: string[] };
+  type UpdateOp = Extract<CompositeProposalOperation, { op: "update_entity" }>;
+  // The text update of a name-matched record (`<ref>~text`), never the fill
+  // of its empty fields (`<ref>-fill`) a name link always files.
+  const updatesOf = (ops: CompositeProposalOperation[]): UpdateOp[] =>
+    ops.filter(
+      (o): o is UpdateOp => o.op === "update_entity" && o.ref.endsWith("~text")
+    );
   const integrityOf = (stats: unknown): Integrity =>
     (stats as { integrity: Integrity }).integrity;
   const hub = vault[1]!;
@@ -418,10 +425,53 @@ describe("lost bodies: only a body the pod does not hold (finding 2a73c037)", ()
       expect(h.readChanged).not.toHaveBeenCalled();
     });
 
-    it(`${path}: a pod copy with another hash does lose the file's text`, async () => {
+    it(`${path}: a pod copy with another hash it cannot read stays a lost body`, async () => {
       linkedTo({ contentHash: importContentHash("an older text") });
       const out = await run(large);
       expect(integrityOf(out.stats).lostBodies).toEqual([hub.path]);
+      expect(updatesOf(out.operations)).toEqual([]);
+    });
+
+    it(`${path}: a pod copy with other text gets the file's text as an update, unticked (finding 58fee15d)`, async () => {
+      const older = linkedTo({ contentHash: importContentHash("older") });
+      h.readChanged.mockResolvedValue(
+        new Map([
+          [
+            older.id,
+            {
+              title: "WineSafe",
+              properties: { contentHash: importContentHash("older") },
+              body: { documentId: "d1", revision: 7, content: "A summary" },
+            },
+          ],
+        ])
+      );
+      const out = await run(large);
+      const integrity = integrityOf(out.stats);
+      // Not lost: proposed, the reviewer decides.
+      expect(integrity.lostBodies).toEqual([]);
+      expect(integrity.proposedUpdates).toEqual([hub.path]);
+      // The record's body document gets a new version, compare-and-set on
+      // the revision read now; the record stays linked, never twinned.
+      const [update] = updatesOf(out.operations);
+      expect(update?.entityId).toBe(older.id);
+      expect(update?.patch.body).toEqual({
+        content: expect.stringContaining("Hub body"),
+        baseRevision: 7,
+      });
+      expect(
+        creates(out.operations).find((o) => o.title === "WineSafe")
+          ?.existingEntityId
+      ).toBe(older.id);
+      const quality = out.quality as {
+        counts: { lostBodies?: number; proposedUpdates?: number };
+        findings: Array<{ id: string; severity: string }>;
+      };
+      expect(quality.counts.lostBodies).toBe(0);
+      expect(quality.counts.proposedUpdates).toBe(1);
+      expect(quality.findings.find((f) => f.id === "lost-bodies")).toBe(
+        undefined
+      );
     });
 
     it(`${path}: a pod copy with no hash is compared by its body`, async () => {
@@ -451,9 +501,10 @@ describe("lost bodies: only a body the pod does not hold (finding 2a73c037)", ()
           ],
         ])
       );
-      expect(integrityOf((await run(large)).stats).lostBodies).toEqual([
-        hub.path,
-      ]);
+      const out = await run(large);
+      expect(integrityOf(out.stats).lostBodies).toEqual([]);
+      expect(integrityOf(out.stats).proposedUpdates).toEqual([hub.path]);
+      expect(updatesOf(out.operations)).toHaveLength(1);
     });
   }
 });

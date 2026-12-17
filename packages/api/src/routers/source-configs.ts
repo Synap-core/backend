@@ -6,7 +6,7 @@
  * other Pod-administration tooling (raw DB, tool execution, event injection).
  *
  * Procedures:
- *   list             — all source_configs owned by this user
+ *   list             — the sources owned by this user (never the relay credential)
  *   listProviders    — metadata for every registered ISourceProvider
  *   create           — insert a new source_config
  *   update           — patch an existing source_config
@@ -28,6 +28,8 @@ import {
   isNull,
   inArray,
   like,
+  not,
+  cpRelayCredentialRows,
   sql as drizzleSql,
 } from "@synap/database";
 import { sourceConfigs, secrets } from "@synap/database/schema";
@@ -146,12 +148,18 @@ const updateInputSchema = z.object({
 export const sourceConfigsRouter = router({
   /**
    * List every source_config owned by the caller. Admin-scope only.
+   *
+   * The control plane's relay credential rows are not sources (they hold the
+   * pod's key to the control plane, rotated every 20 days), so they are never
+   * listed here; the relay's archetype feeds are.
    */
   list: podAdminProcedure.query(async ({ ctx }) => {
     const rows = await db
       .select()
       .from(sourceConfigs)
-      .where(eq(sourceConfigs.userId, ctx.userId));
+      .where(
+        and(eq(sourceConfigs.userId, ctx.userId), not(cpRelayCredentialRows()))
+      );
     return rows;
   }),
 

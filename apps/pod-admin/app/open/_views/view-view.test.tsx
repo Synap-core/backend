@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
 let answer: unknown = null;
+/** Whether each `proposals.list` read was enabled (a non-board view reads none). */
+const proposalReads: boolean[] = [];
 /** What `flow.of` answers: the flow, a failure, or still loading. */
 let flowRead: { data?: unknown; error?: unknown; isLoading?: boolean } = {};
 /** The pod's renderer bundle: none installed unless a test installs it. */
@@ -53,6 +55,15 @@ vi.mock("../../../lib/trpc", () => ({
           isLoading: false,
           refetch: () => {},
         }),
+      },
+    },
+    // The board's waiting changes (`useProposedChanges`): none here.
+    proposals: {
+      list: {
+        useQuery: (_input: unknown, opts?: { enabled?: boolean }) => {
+          proposalReads.push(opts?.enabled !== false);
+          return { data: { items: [] }, isError: false, refetch: () => {} };
+        },
       },
     },
     flow: {
@@ -353,6 +364,28 @@ describe("describeView: only what the row carries", () => {
     expect(describeView({ type: null, config: "not an object" }, t())).toBe(
       "A saved view."
     );
+  });
+});
+
+describe("/open/view: the changes waiting on a board", () => {
+  beforeEach(() => {
+    setAmbientCatalogLocale("en");
+    proposalReads.length = 0;
+  });
+
+  it("a whiteboard reads the changes waiting on its board's document", () => {
+    answer = view({ type: "whiteboard", documentId: "d1" });
+    renderToStaticMarkup(<ViewView id="v1" />);
+    expect(proposalReads).toContain(true);
+  });
+
+  it("any other view, or a board with no document, reads none", () => {
+    answer = view({ type: "pipeline", documentId: "d1" });
+    renderToStaticMarkup(<ViewView id="v1" />);
+    answer = view({ type: "whiteboard", documentId: null });
+    renderToStaticMarkup(<ViewView id="v1" />);
+    expect(proposalReads.length).toBeGreaterThan(0);
+    expect(proposalReads).not.toContain(true);
   });
 });
 

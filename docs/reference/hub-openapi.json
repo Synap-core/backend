@@ -48471,6 +48471,10 @@
                     "maxLength": 200
                   },
                   "removeAgentId": { "type": "string", "minLength": 1 },
+                  "removeAs": {
+                    "type": "string",
+                    "enum": ["stop", "take_over"]
+                  },
                   "outcomes": {
                     "type": "array",
                     "items": {

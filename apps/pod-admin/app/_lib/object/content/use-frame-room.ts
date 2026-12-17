@@ -153,6 +153,7 @@ export function useFrameRoom(input: {
   const documentId = target?.documentId ?? null;
   const forCell = target?.forCell ?? null;
   const editorSchema = target?.editorSchema;
+  const readOnly = target?.readOnly === true;
   useEffect(() => {
     if (!active || documentId === null || forCell === null) return;
     let stopped = false;
@@ -182,6 +183,7 @@ export function useFrameRoom(input: {
             documentId,
             forCell,
             ...(editorSchema !== undefined ? { editorSchema } : {}),
+            ...(readOnly ? { readOnly } : {}),
           },
           frame: () => frameRef.current(),
           url: podUrl(),
@@ -201,7 +203,7 @@ export function useFrameRoom(input: {
       relayRef.current?.destroy();
       relayRef.current = null;
     };
-  }, [active, documentId, forCell, editorSchema, run, client]);
+  }, [active, documentId, forCell, editorSchema, readOnly, run, client]);
 
   return {
     gate: target ? gate : null,

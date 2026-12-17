@@ -589,6 +589,7 @@ export {
   sessionStageIs,
   setSessionStatus,
   writeSessionPatch,
+  type RosterReplaced,
   type SetSessionStatusInput,
   type SetSessionStatusResult,
 } from "./services/lifecycle/session-status.js";

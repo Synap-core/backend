@@ -34,9 +34,13 @@ import {
 import { refineCsvTablePlan } from "../import/csv-table-refine.js";
 import {
   planImportIdentities,
+  planNameMatchedTextUpdates,
   summarizeIdentities,
   type ImportIdentitiesSummary,
+  type NameMatchedFile,
+  type NameMatchTextPlan,
   type PodIdentityCandidate,
+  withTextUpdates,
 } from "../import/import-identities.js";
 import {
   addLinkTargetItems,
@@ -208,12 +212,14 @@ async function planRunIdentities(
 }
 
 /**
- * The rows linked by name to a pod record that already holds their file's
- * text (`podHoldsFileText`): the record's stored hash against the file's,
- * else (a record with no hash) its body, read here for those rows only. A
- * body that cannot be read leaves its row counted as lost. Finding 2a73c037.
+ * The rows linked by name to a pod record, against that record's text now
+ * (`planNameMatchedTextUpdates`): the ones whose record already holds the
+ * file's text (`same`, finding 2a73c037), and an update of the record for
+ * the others, unticked when the record holds text of its own (finding
+ * 58fee15d). The records are read here for those rows only, unless the
+ * record's stored hash already says it holds the file's text.
  */
-async function linkedWithSameText(
+async function readNameMatchedText(
   userId: string,
   args: {
     items: ReadonlyArray<{ body?: string; sourceFile?: string; title: string }>;
@@ -222,45 +228,41 @@ async function linkedWithSameText(
     /** The run's files: path → `importContentHash` of the text sent. */
     fileHashByPath: ReadonlyMap<string, string>;
   }
-): Promise<Set<string>> {
-  const same = new Set<string>();
-  const pending: Array<{
-    ref: string;
-    file: { contentHash?: string; body: string; title: string };
-    podId: string;
-  }> = [];
+): Promise<NameMatchTextPlan> {
+  const files: NameMatchedFile[] = [];
+  const toRead = new Set<string>();
   args.items.forEach((item, i) => {
     const ref = args.refOfItem(i);
     const pod = ref ? args.linkedByNameTo.get(ref) : undefined;
-    if (!ref || !pod || !item.body?.trim()) return;
-    const contentHash = item.sourceFile
-      ? args.fileHashByPath.get(item.sourceFile)
-      : undefined;
-    const file = {
-      ...(contentHash ? { contentHash } : {}),
-      body: item.body,
+    if (!ref || !pod || !item.sourceFile || !item.body?.trim()) return;
+    const contentHash = args.fileHashByPath.get(item.sourceFile);
+    const file: NameMatchedFile = {
+      ref,
+      path: item.sourceFile,
       title: item.title,
+      body: item.body,
+      ...(contentHash ? { contentHash } : {}),
     };
-    const verdict = podHoldsFileText(file, pod);
-    if (verdict === "same") same.add(ref);
-    else if (verdict === "unknown") pending.push({ ref, file, podId: pod.id });
+    files.push(file);
+    if (podHoldsFileText(file, pod) !== "same") toRead.add(pod.id);
   });
-  if (pending.length === 0) return same;
-  const now = await readChangedEntities({
-    userId,
-    entityIds: [...new Set(pending.map((p) => p.podId))],
+  const current =
+    toRead.size > 0
+      ? await readChangedEntities({ userId, entityIds: [...toRead] })
+      : new Map();
+  return planNameMatchedTextUpdates({
+    files,
+    linkedTo: args.linkedByNameTo,
+    current,
   });
-  for (const p of pending) {
-    const current = now.get(p.podId);
-    if (!current) continue;
-    const verdict = podHoldsFileText(p.file, {
-      title: current.title,
-      properties: current.properties,
-      body: current.body?.content ?? null,
-    });
-    if (verdict === "same") same.add(p.ref);
-  }
-  return same;
+}
+
+/** The run's line for name-matched records whose text it proposes to update. */
+function describeNameMatchedText(plan: NameMatchTextPlan): string {
+  const n = plan.proposed.size;
+  if (n === 0) return "";
+  const unticked = Object.keys(plan.dispositions).length;
+  return `${n} older ${n === 1 ? "record" : "records"} matched by name with other text (update proposed${unticked > 0 ? `, ${unticked} unticked` : ""})`;
 }
 
 /** Each file of the run (`input.items`) → the hash of the text it sent. */
@@ -868,6 +870,7 @@ export class ImportOrchestrator {
       profileCatalog,
       csvPlannerProfiles,
       availableRelationTypes,
+      kindShapes,
     } = await this.resolveProfileHints();
     refuseItemWorkspacesOutsideReach(input.items, availableWorkspaces);
 
@@ -1057,6 +1060,7 @@ export class ImportOrchestrator {
           {
             availableProfiles,
             validSlugs,
+            ...(kindShapes ? { kindShapes } : {}),
             availableWorkspaces,
             availableProjects,
             ...(availableRelationTypes ? { availableRelationTypes } : {}),
@@ -1289,6 +1293,29 @@ export class ImportOrchestrator {
       }
     );
     operations = vault.operations;
+    // A note linked by name to an older record with other text: its text is
+    // proposed as an update of that record (unticked when the record holds
+    // text of its own), never dropped (finding 58fee15d).
+    const nameText = runFolds
+      ? await readNameMatchedText(userId, {
+          items,
+          refOfItem: (i) => itemRefs[i],
+          linkedByNameTo: runFolds.linkedByNameTo,
+          fileHashByPath: fileHashesOf(input.items),
+        })
+      : null;
+    if (nameText && nameText.operations.length > 0) {
+      operations = [...(operations ?? []), ...nameText.operations];
+      const line = describeNameMatchedText(nameText);
+      if (line) summary = `${summary}, ${line}`;
+    }
+    if (identities && nameText) {
+      identities = withTextUpdates(identities, nameText.rows);
+    }
+    const dispositions = {
+      ...vault.dispositions,
+      ...(nameText?.dispositions ?? {}),
+    };
     // A re-run in which every file is unchanged, or changed only where it
     // cannot be written (a conflict, a document body), has nothing to file:
     // like a preview, no proposal, no session, nothing staged, no operation.
@@ -1404,12 +1431,12 @@ export class ImportOrchestrator {
         ? {
             foldedInto: runFolds.foldedInto,
             linkedByName: runFolds.linkedByName,
-            linkedSameText: await linkedWithSameText(userId, {
-              items,
-              refOfItem: (i) => itemRefs[i],
-              linkedByNameTo: runFolds.linkedByNameTo,
-              fileHashByPath: fileHashesOf(input.items),
-            }),
+            ...(nameText
+              ? {
+                  linkedSameText: nameText.same,
+                  proposedUpdates: nameText.proposed,
+                }
+              : {}),
           }
         : {}),
       rawPaths: input.rawPaths ?? input.items.map((it) => it.path),
@@ -1578,12 +1605,8 @@ export class ImportOrchestrator {
           quality,
           homes,
           corpusMap: corpusMapSummary,
-          ...(vault.structure
-            ? {
-                vaultStructure: vault.structure,
-                dispositions: vault.dispositions,
-              }
-            : {}),
+          ...(vault.structure ? { vaultStructure: vault.structure } : {}),
+          ...(Object.keys(dispositions).length > 0 ? { dispositions } : {}),
           ...(identities ? { identities } : {}),
           ...(reimport ? { reimport: reimport.summary } : {}),
           ...(Object.keys(proposedIdentityResolutionByRef).length > 0
@@ -2026,6 +2049,7 @@ export class ImportOrchestrator {
       availableWorkspaces,
       validateEntity,
       availableRelationTypes,
+      kindShapes,
     } = await this.resolveProfileHints();
     refuseItemWorkspacesOutsideReach(input.items, availableWorkspaces);
     let items = withNamedHomes(
@@ -2106,7 +2130,11 @@ export class ImportOrchestrator {
     const homesByWorkspace: Record<string, number> = {};
     // Each note and each record drawn out of one → the file it came from.
     const recordFileByRef = new Map<string, string>();
-    const extractedDropped = { "section-copy": 0, "no-own-content": 0 };
+    const extractedDropped = {
+      "section-copy": 0,
+      "no-own-content": 0,
+      "over-note-cap": 0,
+    };
     let sectionCopiesRemoved = 0;
     const kindCorrected: Record<string, number> = {};
 
@@ -2133,6 +2161,7 @@ export class ImportOrchestrator {
         {
           availableProfiles,
           validSlugs,
+          ...(kindShapes ? { kindShapes } : {}),
           availableWorkspaces,
           availableProjects,
           ...(availableRelationTypes ? { availableRelationTypes } : {}),
@@ -2257,7 +2286,7 @@ export class ImportOrchestrator {
         )
       )
     );
-    const identities = summarizeIdentities(ids.plan);
+    const baseIdentities = summarizeIdentities(ids.plan);
     const proposedIdentityResolutionByRef = ids.plan.identityResolutionByRef;
     operations.length = 0;
     operations.push(...ids.plan.operations);
@@ -2316,6 +2345,19 @@ export class ImportOrchestrator {
     });
     operations.length = 0;
     for (const op of vault.operations) operations.push(op);
+    const refOfLargeItem = (i: number) =>
+      `c${Math.floor(i / chunkSize)}_src${i % chunkSize}`;
+    // Name-matched notes with other text: an update of their record (see
+    // analyze(), finding 58fee15d).
+    const nameText = await readNameMatchedText(userId, {
+      items,
+      refOfItem: refOfLargeItem,
+      linkedByNameTo: ids.linkedByNameTo,
+      fileHashByPath: fileHashesOf(input.items),
+    });
+    for (const op of nameText.operations) operations.push(op);
+    const identities = withTextUpdates(baseIdentities, nameText.rows);
+    const dispositions = { ...vault.dispositions, ...nameText.dispositions };
     const nothingChanged =
       reimport !== null &&
       !reimport.filesSomething &&
@@ -2327,19 +2369,14 @@ export class ImportOrchestrator {
     if (nothingChanged) operations.length = 0;
     const filesNothing = input.previewOnly === true || nothingChanged;
     const reimportLine = reimport ? describeReimport(reimport.summary) : "";
-    const refOfLargeItem = (i: number) =>
-      `c${Math.floor(i / chunkSize)}_src${i % chunkSize}`;
+    const nameTextLine = describeNameMatchedText(nameText);
     const integrity = measureImportIntegrity({
       items,
       refOfItem: refOfLargeItem,
       foldedInto: ids.foldedInto,
       linkedByName: ids.linkedByName,
-      linkedSameText: await linkedWithSameText(userId, {
-        items,
-        refOfItem: refOfLargeItem,
-        linkedByNameTo: ids.linkedByNameTo,
-        fileHashByPath: fileHashesOf(input.items),
-      }),
+      linkedSameText: nameText.same,
+      proposedUpdates: nameText.proposed,
       rawPaths: input.rawPaths ?? input.items.map((it) => it.path),
       knownPaths: [...(root?.known.values() ?? [])].map((k) => k.path),
     });
@@ -2348,7 +2385,9 @@ export class ImportOrchestrator {
         operations,
         input.items.map((i) => i.path),
         { matchedByName: identities.matchedByName }
-      ) + (reimportLine ? `, ${reimportLine}` : "");
+      ) +
+      (reimportLine ? `, ${reimportLine}` : "") +
+      (nameTextLine ? `, ${nameTextLine}` : "");
 
     const stats = {
       itemsProcessed,
@@ -2572,12 +2611,8 @@ export class ImportOrchestrator {
           quality,
           homes,
           corpusMap: stats.corpusMap,
-          ...(vault.structure
-            ? {
-                vaultStructure: vault.structure,
-                dispositions: vault.dispositions,
-              }
-            : {}),
+          ...(vault.structure ? { vaultStructure: vault.structure } : {}),
+          ...(Object.keys(dispositions).length > 0 ? { dispositions } : {}),
           identities,
           ...(reimport ? { reimport: reimport.summary } : {}),
           ...(Object.keys(proposedIdentityResolutionByRef).length > 0

@@ -104,6 +104,9 @@ const HAND_ROLE =
 const RETIRE_REASON =
   "a withdrawal says why (finding dd9a711d): `reason` beside `retireOutput`, which now names it, after the manifest was frozen";
 
+const CHILD_ACTS =
+  "why an agent comes off a session (`removeAs`: stop ends its run, take_over makes the work the person's; migration 0538, orchestration wave L7), after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
   "synap_update_session.properties.reason": RETIRE_REASON,
   "synap_update_session.properties.retireOutput.description": RETIRE_REASON,
@@ -157,6 +160,7 @@ const ACCEPTED: Record<string, string> = {
   "synap_update_session.properties.params.description": E3_PARAMS,
   "synap_update_session.properties.addAgentId.description": WORK_FIT,
   "synap_update_session.properties.removeAgentId": WORK_FIT,
+  "synap_update_session.properties.removeAs": CHILD_ACTS,
   "synap_set_start_page.properties.documentId": HOME_ANY_SURFACE,
   "synap_set_start_page.properties.projectId": HOME_ANY_SURFACE,
   "synap_set_start_page.properties.workspaceId.description": HOME_ANY_SURFACE,

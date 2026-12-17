@@ -27,6 +27,7 @@ import {
   inArray,
   getActingAgentUserId,
   ownerAndActor,
+  readPodInternalDefault,
   userVisibleWhere,
   type OwnerAndActor,
   type SQL,
@@ -461,6 +462,10 @@ export async function insertSkillGoverned(
     // No door through here declares `requires` tools (the `skill/create`
     // executor writes them after, and re-decides with them).
     requiredTools: [],
+    // Rule 4 (the optimistic pod): read only for an agent's skill.
+    podInternalDefaultOn: authorAgentUserId
+      ? (await readPodInternalDefault(db)).enabled
+      : false,
   });
   // A person's door creating a skill ON: only with a proof (or report mode).
   const approved =
@@ -1628,6 +1633,10 @@ export const skillsRouter = router({
               metadata,
               // Declared now, linked just below: the rule must see them.
               requiredTools: requiredToolIds,
+              // Rule 4 (the optimistic pod): read only for an agent's skill.
+              podInternalDefaultOn: input.agentUserId
+                ? (await readPodInternalDefault(db)).enabled
+                : false,
             }),
             input.agentUserId,
             {

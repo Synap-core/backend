@@ -18,6 +18,10 @@
  *     The filer reserves it (`data.id`, read first as the request's target)
  *     and the approval writes the row under exactly `targetId`, so the page
  *     is the document's own; it draws "not created yet" until then.
+ *   - a whiteboard change (`update_shapes`, `delete_shapes`): its board's
+ *     page, `/open/view/<viewId>`. The request targets the board's DOCUMENT
+ *     (`targetId`); the page is its view, named by the payload
+ *     (`boardChangeOf`). The board draws the change on itself.
  * It stays on the request page (null) for everything with no such object:
  *   - any other create still waiting, a create refused (no object, nor ever
  *     one), a create with no readable target id; a delete or removal (the
@@ -26,6 +30,7 @@
  *     reviewed item by item; its target is the pack's own id, no object);
  *   - a failed or stopped approval, a withdrawn or expired request (the
  *     request page owns their next step);
+ *   - a whiteboard placement (`place`): it has no preview on the board yet;
  *   - a target no object page draws a change on (outside-world actions, tool
  *     runs, installs, grants, keys, ...);
  *   - `?details=1`, the full request card for anyone who asks for it.
@@ -35,6 +40,7 @@ import { resolveProposalAction } from "./action.js";
 import { isItemPackProposal, isProposalGraph } from "./landed.js";
 import { isLikelyUUID } from "./proposal-utils.js";
 import { normalizeObjectKind } from "../vocabulary/object-kinds.js";
+import { boardChangeOf } from "../whiteboard/proposed-board.js";
 
 /**
  * The object pages that draw a change on their object (`/open/<page>/<id>`),
@@ -50,6 +56,9 @@ export const PROPOSAL_OBJECT_PAGES = {
   skill: "skill",
   // A rule is a `skills` row (`services/rules`), drawn on the skill's page.
   rule: "skill",
+  // A board's change is drawn on the board's view, named by its payload
+  // (`boardChangeOf`), never by the target (the board's document).
+  whiteboard: "view",
 } as const satisfies Readonly<Record<string, string>>;
 
 export type ProposalObjectPage =
@@ -163,7 +172,15 @@ export function proposalOpenTarget(
     return made ? { ...made, change: p.id } : null;
   }
   const page = proposalObjectPageOf(p.targetType);
-  if (!page || !p.targetId || !isLikelyUUID(p.targetId)) return null;
+  if (!page) return null;
+  if (normalizeObjectKind(p.targetType) === "whiteboard") {
+    // Only a change the board draws; a placement stays on the request page.
+    const board = boardChangeOf(p);
+    return board && isLikelyUUID(board.viewId)
+      ? { page, id: board.viewId, change: p.id }
+      : null;
+  }
+  if (!p.targetId || !isLikelyUUID(p.targetId)) return null;
   return { page, id: p.targetId, change: p.id };
 }
 

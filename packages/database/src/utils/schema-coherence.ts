@@ -2703,6 +2703,18 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "fenced_by",
     addedBy: "0510_session_runners_fence.sql",
   },
+  // Who fenced a run (0538). Absence means every fence write 42703s: a
+  // person's stop, take over or reassign, a hand-off and a close all name it.
+  {
+    table: "session_runners",
+    column: "fenced_by_user_id",
+    addedBy: "0538_session_runners_fence_actor.sql",
+  },
+  {
+    table: "session_runners",
+    column: "fenced_by_agent_id",
+    addedBy: "0538_session_runners_fence_actor.sql",
+  },
   // Presets per agent (0390). Absence means every preset read and write
   // 42703s (the preset door names `preset_key`).
   {

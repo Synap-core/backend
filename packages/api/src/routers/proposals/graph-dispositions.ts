@@ -76,6 +76,9 @@ export function applyEntityEdits(
  *    CASCADE: an entity filed into a dropped project (`projectRef`) is filed
  *    into none; a view pinned to it is dropped; a project whose subject was
  *    rejected keeps no subject; a fixed list loses its rejected members.
+ *  - an `update_entity` op (keyed by its `ref`) `status:'reject'` → DROPPED:
+ *    the record is left as it is (an import's name-matched text update is
+ *    filed unticked, finding 58fee15d).
  *
  * Pure/DB-free. Entity/relation item refs are computed IDENTICALLY to
  * `buildProposalGraph` so a `$relN`/`$opN`/`ref` disposition maps to the same op.
@@ -165,6 +168,14 @@ export function applyGraphDispositions(
         });
         return;
       }
+      filtered.push(op);
+      return;
+    }
+    if (op.op === "update_entity") {
+      // An import's update of an existing record (a name-matched note's text,
+      // filed unticked, finding 58fee15d; a re-import's changed file) that
+      // the reviewer left out, or that was filed unticked: not written.
+      if (dispositions[op.ref]?.status === "reject") return;
       filtered.push(op);
       return;
     }

@@ -501,6 +501,27 @@ describe("a capture's items", () => {
       ...leaveOutRefs({ pending: true, operations: ops, items }),
     ]).toEqual(["e0", "e1"]);
   });
+  it("an update of an existing record may be left out too, never another kind's", () => {
+    // Finding 58fee15d: an import's name-matched text update is filed left
+    // out; the person puts it back from its card.
+    const withUpdates = [
+      ...items,
+      { ref: "src3~text", op: "update", source: "updates" },
+      { ref: "u-skill", op: "update", source: "updates" },
+    ];
+    const updateOps = [
+      ...ops,
+      { op: "update_entity", ref: "src3~text", entityId: "x", patch: {} },
+      { op: "update_skill", ref: "u-skill", skillId: "y", patch: {} },
+    ];
+    expect([
+      ...leaveOutRefs({
+        pending: true,
+        operations: updateOps,
+        items: withUpdates,
+      }),
+    ]).toEqual(["e0", "e1", "src3~text"]);
+  });
   it("never once decided, in a connected plan, or when it is the only item", () => {
     expect(leaveOutRefs({ pending: false, operations: ops, items }).size).toBe(
       0
