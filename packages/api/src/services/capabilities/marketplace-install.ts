@@ -172,6 +172,7 @@ import {
   type InstalledToolWebhook,
 } from "../webhooks/provision-inbound-webhook.js";
 import { requireUserId } from "../../utils/user-scoped.js";
+import { attachTemplateInstallContext } from "../../utils/template-install-failure.js";
 import {
   capabilityDependenciesOf,
   capabilityElementOf,
@@ -1678,6 +1679,18 @@ export async function applyMarketInstall(
       // (runMarketInstall), so every path that reaches here acts on a human's
       // authority — the operator's own call, or the approver's.
       const { applyTemplate } = await import("../template-apply/index.js");
+      // A layer-1 failure (dependencies, compose, the create door) throws
+      // before any space exists. It is marked with the template it was
+      // installing, so an approval that fails says which template, step and
+      // kind (`utils/template-install-failure.ts`, report 7aed31fc) instead of
+      // "an internal error occurred". The error is otherwise untouched (same
+      // object, class and message): every door that maps it keeps its answer.
+      // The catalog's name only from Synap's own catalog: a source a person
+      // added names itself, and its words never reach that sentence.
+      const installing = {
+        slug: input.slug,
+        name: source.official ? (entry?.name ?? null) : null,
+      };
       const applied = await applyTemplate({
         definition,
         layerTwoBody: postBody,
@@ -1748,6 +1761,8 @@ export async function applyMarketInstall(
           }
           return { projectId: resolved.projectId };
         },
+      }).catch((err: unknown) => {
+        throw attachTemplateInstallContext(err, installing);
       });
 
       // ONE SHAPE ACROSS THE INSTALL DOORS: `layers[]` is the same
