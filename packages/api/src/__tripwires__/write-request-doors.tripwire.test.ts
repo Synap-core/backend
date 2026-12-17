@@ -138,9 +138,13 @@ describe("tripwire: every write door is guarded or allowlisted", () => {
   });
 
   it("the check goes red on a door outside the wrapper (it can fire)", () => {
-    expect(unguardedDoors([...mcpDoors, "synap_new_write"], ALLOW.mcp)).toEqual(
-      ["synap_new_write"]
-    );
+    expect(
+      unguardedDoors(
+        [...mcpDoors, "synap_new_write"],
+        isGuardedMcpWriteTool,
+        ALLOW.mcp
+      )
+    ).toEqual(["synap_new_write"]);
     expect(
       unguardedDoors(["POST /capture/graph", "POST /new-write"], hubGuarded, {})
     ).toEqual(["POST /new-write"]);
