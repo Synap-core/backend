@@ -69828,6 +69828,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				classifyNeedsYou?: boolean | undefined;
 				correlationId?: string | undefined;
 				cursor?: string | undefined;
+				detail?: "full" | "lean" | undefined;
 				excludeBookkeeping?: boolean | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
@@ -69883,6 +69884,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					id: string;
 					landed?: ProposalLandedObject[];
 					lifetimeHours: number | null;
+					listDetail?: "lean";
+					listOmitted?: {
+						operations?: number;
+						relations?: number;
+					};
 					needsYouClass?: "changes_to_review" | "needs_you" | "review_later" | "working" | undefined;
 					nodeId: string | null;
 					objectRefs?: Record<string, ProposalObjectRef>;
@@ -69978,6 +69984,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					id: string;
 					landed?: ProposalLandedObject[];
 					lifetimeHours: number | null;
+					listDetail?: "lean";
+					listOmitted?: {
+						operations?: number;
+						relations?: number;
+					};
 					needsYouClass?: "changes_to_review" | "needs_you" | "review_later" | "working" | undefined;
 					nodeId: string | null;
 					objectRefs?: Record<string, ProposalObjectRef>;
