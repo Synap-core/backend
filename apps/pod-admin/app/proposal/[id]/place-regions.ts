@@ -126,7 +126,13 @@ export function wholeHasChanges(placed: PlacedRegions): boolean {
 /** The live document as the viewer could read it. */
 export type LiveDocument =
   | { kind: "loading" }
-  | { kind: "ready"; content: string; type: string | null }
+  | {
+      kind: "ready";
+      content: string;
+      type: string | null;
+      /** Its `contentRevision`: what an edit's `baseRevision` names. */
+      revision: number | null;
+    }
   /** The pod would not show it to this viewer (NOT_FOUND, FORBIDDEN). */
   | { kind: "hidden" }
   /** The read failed for another reason: say so, offer to read again. */
@@ -151,14 +157,19 @@ export function liveDocument(read: {
   }
   if (read.isLoading) return { kind: "loading" };
   const data = read.data as
-    | { document?: { type?: unknown } | null; content?: unknown }
+    | {
+        document?: { type?: unknown; contentRevision?: unknown } | null;
+        content?: unknown;
+      }
     | null
     | undefined;
   if (!data || typeof data.content !== "string") return { kind: "error" };
   const type = data.document?.type;
+  const revision = data.document?.contentRevision;
   return {
     kind: "ready",
     content: data.content,
     type: typeof type === "string" ? type : null,
+    revision: typeof revision === "number" ? revision : null,
   };
 }

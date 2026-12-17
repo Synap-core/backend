@@ -211,8 +211,8 @@
  *      (`RENDERER_BUNDLE_MAX_PACK_BYTES`, 256 MB), where 33 held the whole
  *      bundle to 16 MB. A pod on 33 would refuse a pack past 16 MB, so it
  *      holds it; from 34 the shape also holds both limits.
- *  35  taken by backend#2016 (words handed to ⌘K, `synap:command-bar`
- *      `query`): recorded by that change, never by this one.
+ *  35  never released: reserved for backend#2016 (words handed to ⌘K),
+ *      which landed after 37 and is 38.
  *  36  a proposal card (`proposals/card.ts`, founder 16 Dec 2026: the ask
  *      card's in-place answer, for requests): the read `proposals.get`
  *      (`id`: the viewer's own `proposals.get`, lean through
@@ -253,5 +253,14 @@
  *      bundle that declares `presentation: page` needs 37 too (a pod on 36
  *      refuses the value as invalid, so it holds the bundle). An older cell
  *      ignores the two init fields.
+ *  38  words handed to ⌘K (founder, 16 Dec 2026, finding 8ecd9ad8): the
+ *      command bar's show message `synap:command-bar` gains `query`, the
+ *      words an opening was handed (Home's pill), at most
+ *      `COMMAND_BAR_QUERY_MAX` characters (`parseCommandBarMessage`); the
+ *      cell opens with them typed instead of empty, so pod admin opens the
+ *      cell for a handed opening too. A bundle built for 38 reads it; a pod
+ *      on 37 would never send it (the cell would open empty and drop the
+ *      words), so it holds the bundle. From 38 the shape also holds the
+ *      message's fields (`COMMAND_BAR_MESSAGE_FIELDS`).
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 37;
+export const CELL_BRIDGE_CONTRACT_VERSION = 38;

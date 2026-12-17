@@ -6,7 +6,9 @@
  * hidden as soon as the bar exists), else pod admin's own bar
  * (`SearchModal`). Pod admin's bar is also what opens while the cell is not
  * ready yet (⌘K never waits for a boot) and once it failed (a failed boot is
- * never an empty bar).
+ * never an empty bar). Words handed to an opening (Home's pill) go to
+ * whichever bar it shows: the cell as its show message's `query`, pod
+ * admin's bar as `initialQuery`.
  */
 
 import {
@@ -137,7 +139,6 @@ export function ResolvedCommandBar({
     isOpen,
     cellReady: cellKey !== null && frameState === "ready",
     cellFailed: cellKey === null || frameState === "failed",
-    handed: initialQuery !== "",
     current: opening.current,
   });
   const shows = opening.current;
@@ -149,6 +150,7 @@ export function ResolvedCommandBar({
           key={cellKey}
           cellKey={cellKey}
           open={shows === "cell"}
+          query={initialQuery}
           context={context}
           onClose={onClose}
           onState={onState}

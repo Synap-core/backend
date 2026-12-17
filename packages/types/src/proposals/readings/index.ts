@@ -116,6 +116,8 @@ export {
 } from "./object.js";
 export {
   changeRuns,
+  changeRunSpans,
+  type ChangeRunSpan,
   fenceFrontMatter,
   objectTextPath,
   recordTextLayer,

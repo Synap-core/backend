@@ -46,6 +46,7 @@ import {
   focusSessions,
   proposals,
   links,
+  liveLinkWhere,
   artifacts,
   and,
   eq,
@@ -349,6 +350,7 @@ async function readEdges(
         eq(links.fromType, "session"),
         eq(links.toType, "session"),
         inArray(links.linkType, ["blocked_by", "spawned_from"]),
+        liveLinkWhere(),
         inArray(anchor, ids),
         eq(focusSessions.userId, userId)
       )

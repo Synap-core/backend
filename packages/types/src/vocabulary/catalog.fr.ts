@@ -623,6 +623,9 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "status.moving": "En mouvement",
   "status.unvalidated_bet": "Non validé",
   "status.validated": "Validé",
+  "status.run_delivered": "Terminé : livré",
+  "status.run_blocked": "Terminé : bloqué",
+  "status.run_no_result": "Terminé : sans résultat",
   // ── Runner states: `runner.<state>` (what a session's agent says it does) ──
   "runner.busy": "Au travail",
   "runner.idle": "Inactif",

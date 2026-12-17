@@ -62,6 +62,7 @@ import {
   projects,
   projectTracks,
   links,
+  liveLinkWhere,
   drizzleSql,
   classifyLifecycleMove,
   workUnitActorOf,
@@ -1460,7 +1461,10 @@ function assertNameHeldBySameMethod(
   });
 }
 
-/** The tracks that already replace `trackId` (newer versions of it). */
+/**
+ * The tracks that already replace `trackId` (newer versions of it), by LIVE
+ * `replaces` edges only: a released one no longer makes a newer version.
+ */
 async function replacingTrackIds(trackId: string): Promise<string[]> {
   const db = await getDb();
   const rows = await db
@@ -1471,7 +1475,8 @@ async function replacingTrackIds(trackId: string): Promise<string[]> {
         eq(links.fromType, "track"),
         eq(links.toType, "track"),
         eq(links.toId, trackId),
-        eq(links.linkType, REPLACES_LINK_TYPE)
+        eq(links.linkType, REPLACES_LINK_TYPE),
+        liveLinkWhere()
       )
     );
   return rows.map((r) => r.fromId);

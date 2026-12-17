@@ -71,8 +71,10 @@ import {
 } from "./block-guidelines.js";
 import { notifySessionNeedsYou } from "./notify-needs-you.js";
 import { archivedAnswerHistory } from "./answer-history.js";
+import { escalationStop } from "./ask-escalation-stop.js";
 import {
   oweSlotsAsked,
+  posedBy,
   slotsMissingUnblocks,
   unblocksAdvisedMessage,
 } from "./slot-asked-event.js";
@@ -86,6 +88,12 @@ import {
   foldedMessage,
 } from "./file-ask-list.js";
 import { restatedAskHints } from "./ask-text.js";
+import {
+  askCostWarning,
+  readAskCost,
+  readBlockAskContext,
+} from "./file-ask-context.js";
+import type { AskCost } from "@synap-core/types/ask/envelope";
 import {
   DECLINED_REASK_MESSAGE,
   isIdenticalReaskOfDecline,
@@ -243,6 +251,12 @@ export type BlockExpectedOutputResult =
       parked?: true;
       /** Block only: folded under the agent's head question (A5): not told. */
       folded?: true;
+      /**
+       * Block only, an agent's question (A9: every result says its cost):
+       * the session's open questions and this agent's asks today, against
+       * the soft caps. Absent when it could not be read.
+       */
+      askCost?: AskCost;
     };
 
 /**
@@ -255,7 +269,12 @@ async function loadSlot(
   expectedLabel: string
 ): Promise<
   | { ok: false; result: BlockExpectedOutputResult }
-  | { ok: true; slot: ExpectedOutput; workspaceId: string | null }
+  | {
+      ok: true;
+      slot: ExpectedOutput;
+      outputs: ExpectedOutput[];
+      workspaceId: string | null;
+    }
 > {
   const session = await db.query.focusSessions.findFirst({
     where: and(
@@ -276,7 +295,12 @@ async function loadSlot(
   if (slot.status === "done") {
     return { ok: false, result: { status: "already_done" } };
   }
-  return { ok: true, slot, workspaceId: session.workspaceId ?? null };
+  return {
+    ok: true,
+    slot,
+    outputs,
+    workspaceId: session.workspaceId ?? null,
+  };
 }
 
 export async function blockExpectedOutput(
@@ -314,6 +338,25 @@ export async function blockExpectedOutput(
     )
   ) {
     return { status: "ask_refused", reason: DECLINED_REASK_MESSAGE };
+  }
+
+  // THE ESCALATION STOP (P11): an agent whose questions in this session were
+  // declined or lapsed `ASK_ESCALATION_STOP_AFTER` times asks no new one
+  // here, unless it is a commitment (`isCommitmentSlot`). Only a question
+  // this hand-over newly poses; nothing is written.
+  if (params.agentUserId && !params.askCause && handOverPoses(slot, params)) {
+    const stop = await escalationStop({
+      sessionId: params.sessionId,
+      agentUserId: params.agentUserId,
+      outputs: loaded.outputs,
+      posing: [handOverStamped(slot, params)],
+    });
+    if (stop) {
+      return {
+        status: "ask_refused",
+        reason: `${stop.reason} Nothing was changed: your outputs and the session stay as they are.`,
+      };
+    }
   }
 
   // ONE door for the ref floor — the same `isOutputRefVisible` the attach-output
@@ -383,6 +426,28 @@ export async function blockExpectedOutput(
     }
   }
 
+  // What the checks under the lock read (F5, F6), ONCE, before it: the pod's
+  // facts that make this question a commitment (never parked or folded), and
+  // the asking agent's asks today (the fold's day cap holds here too).
+  const askContext = await readBlockAskContext({
+    sessionId: params.sessionId,
+    agentUserId: params.agentUserId ?? null,
+    slot: {
+      ...stampBlocked(
+        [slot],
+        slot.label,
+        params.blockedReason,
+        params.why,
+        undefined,
+        params.ref,
+        params.ask,
+        params.unblocks
+      )[0]!,
+      // A gate's ask is a commitment whatever it declares.
+      ...(params.askCause ? { askCause: params.askCause } : {}),
+    },
+  });
+
   // Re-derived INSIDE the lock from the REQUESTED label, never from the array
   // this call read before it — the TOCTOU the delegation door documents.
   // The locked base and result (the deduped twin and the push read them).
@@ -438,9 +503,10 @@ export async function blockExpectedOutput(
           askedBy: params.agentUserId,
           askCause: params.askCause,
         },
-        // The checks that need no read (A4 check 3: parked on a machine
-        // fact); the ones that read the pod run on the list doors.
-        context: { now: new Date() },
+        // Check 3 (parked on a machine fact) and the fold, with what was
+        // read above; the checks that read other questions run on the list
+        // doors.
+        context: askContext,
       });
       return lockedAfter;
     },
@@ -480,6 +546,19 @@ export async function blockExpectedOutput(
   // Its record, owed with the stamp: delivered now (never throws; the
   // sweeper retries what fails).
   await dispatchOwed(askedOwed);
+
+  // WHAT ASKING COSTS (A9: every result says it): counted from the door's
+  // one read before the lock plus this write's own ask (F6).
+  const askCost =
+    params.agentUserId && askedOwed.length > 0
+      ? await readAskCost({
+          agentUserId: params.agentUserId,
+          outputs: lockedAfter,
+          owedAskIds: askedOwed.map((o) => o.id),
+          askedTodayBefore: askContext.askedTodayByAgent,
+        })
+      : null;
+  const costLine = askCost ? askCostWarning(askCost) : null;
 
   // Filed parked (A4 check 3): owed, but no push until its fact.
   const parkedAdvice = parkedBeforeFiling(lockedBefore, lockedAfter).map(
@@ -554,11 +633,13 @@ export async function blockExpectedOutput(
     // `lifeWarning`: a derived proposal already decided, handed over anyway.
     ...(parkedAdvice.length > 0 ? { parked: true as const } : {}),
     ...(foldedAdvice.length > 0 ? { folded: true as const } : {}),
+    ...(askCost ? { askCost } : {}),
     ...(unblocksAdvice ||
     lifeWarning ||
     envelopeAdvice.length > 0 ||
     parkedAdvice.length > 0 ||
-    foldedAdvice.length > 0
+    foldedAdvice.length > 0 ||
+    costLine
       ? {
           warnings: [
             ...(unblocksAdvice ? [unblocksAdvice] : []),
@@ -566,6 +647,7 @@ export async function blockExpectedOutput(
             ...parkedAdvice,
             ...foldedAdvice,
             ...envelopeAdvice,
+            ...(costLine ? [costLine] : []),
           ],
         }
       : {}),
@@ -650,6 +732,46 @@ function handOverMissingUnblocks(
     params.unblocks
   );
   return slotsMissingUnblocks([slot], stamped);
+}
+
+/**
+ * Does an agent's hand-over of `slot` newly pose a question (handed to the
+ * person anew, or re-posed with a changed ask: `posedBy`, the provenance
+ * stamp's own rule)? Pure: it writes nothing, so a door that only CHECKS a
+ * question (the room's, `checkRoomQuestionSlot`) asks it here instead of
+ * stamping a slot itself.
+ */
+export function handOverPoses(
+  slot: ExpectedOutput,
+  params: HandOverFields
+): boolean {
+  const stamped = [handOverStamped(slot, params)];
+  return stamped.some(posedBy([slot], stamped));
+}
+
+type HandOverFields = Pick<
+  BlockExpectedOutputParams,
+  "blockedReason" | "why" | "ref" | "ask" | "unblocks"
+>;
+
+/**
+ * The slot as an agent's hand-over would stamp it (`stampBlocked`): what the
+ * question checks read its stakes on. Pure.
+ */
+export function handOverStamped(
+  slot: ExpectedOutput,
+  params: HandOverFields
+): ExpectedOutput {
+  return stampBlocked(
+    [slot],
+    slot.label,
+    params.blockedReason,
+    params.why,
+    undefined,
+    params.ref,
+    params.ask,
+    params.unblocks
+  )[0]!;
 }
 
 /**

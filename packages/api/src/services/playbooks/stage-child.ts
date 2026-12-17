@@ -678,6 +678,7 @@ async function settleStageChildUnsafe(
         sessionId: parent.id,
         blockerSessionId: child.id,
         userId: parent.userId,
+        reason: `The step's run was ${endedText}`,
       }).catch((err: unknown) =>
         logger.warn({ err }, "stage child: dropping the blocker failed")
       );

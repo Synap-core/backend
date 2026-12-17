@@ -53,6 +53,12 @@ const config: Config = {
           "monospace",
         ],
       },
+      // Motion is part of a theme file's look (--pa-ease, --pa-dur-fast): every
+      // bare `transition-*` follows it; the fallbacks are Tailwind's own defaults.
+      transitionTimingFunction: {
+        DEFAULT: "var(--pa-ease, cubic-bezier(0.4, 0, 0.2, 1))",
+      },
+      transitionDuration: { DEFAULT: "var(--pa-dur-fast, 150ms)" },
       letterSpacing: {
         tightest: "-0.025em",
       },

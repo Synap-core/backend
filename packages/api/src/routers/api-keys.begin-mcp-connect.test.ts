@@ -38,7 +38,18 @@ vi.mock("../utils/split-brain-service.js", () => ({
 
 vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: vi.fn(),
+  // Durable events: a door owes its fact in its write; not under test here.
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(),
+    type: "x",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 1,
+}));
 
 // Import AFTER mocks.
 import { apiKeysRouter } from "./api-keys.js";
