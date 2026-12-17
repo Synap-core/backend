@@ -1,12 +1,15 @@
 /**
  * `agentUsers.setBinding` REPLACES an agent's binding as ONE transaction
- * (S7): drop the old `dispatched_via` edge, write the new one. A create that
- * fails must roll the delete back — the agent keeps its old binding instead
- * of silently ending up with none.
+ * (S7): RELEASE the old `dispatched_via` edge (links plan L7a: the row stays,
+ * with who, when and why), write the new one. A create that fails must roll
+ * the release back — the agent keeps its old binding instead of silently
+ * ending up with none.
  *
- * Real: the router, the owner check, the transaction, `links` rows on PGlite,
- * the links write door. Stubbed: the tool read (`scopedDb` — the access
- * layer's own suite) and, for the failure case, the link insert.
+ * Real: the router, the owner check, the transaction, `links` rows on PGlite
+ * (every schema table, with the partial unique edge of 0535), the links write
+ * door and the facts it owes. Stubbed: the tool read (`scopedDb` — the access
+ * layer's own suite), the log writer and the owed dispatch, and, for the
+ * failure case, the link insert.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -27,16 +30,19 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
-  const db = drizzle(client, {
-    schema: {
-      users: actual.users as never,
-      links: actual.links as never,
-      apiKeys: actual.apiKeys as never,
-      tools: actual.tools as never,
-    },
-  });
+  const schema = await import("@synap/database/schema");
+  const db = drizzle(client, { schema });
   return { ...actual, db, getDb: async () => db };
 });
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  // The owed delivery: not run (its suite: events owed-events.test.ts).
+  dispatchOwed: async () => 0,
+}));
+vi.mock("../utils/domain-mutation.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  recordDomainMutation: async () => null,
+}));
 vi.mock("../middleware/read-only-guard.js", async () => {
   const { t } = await import("../init-trpc.js");
   return { readOnlyGuardMiddleware: t.middleware(({ next }) => next()) };
@@ -63,30 +69,17 @@ vi.mock("../services/links/links-service.js", async (importOriginal) => {
     await importOriginal<typeof import("../services/links/links-service.js")>();
   return {
     ...actual,
-    createLink: async (...a: Parameters<typeof actual.createLink>) => {
+    insertLinks: async (...a: Parameters<typeof actual.insertLinks>) => {
       if (h.failCreate) throw new Error("insert failed");
-      return actual.createLink(...a);
+      return actual.insertLinks(...a);
     },
   };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { users, links, apiKeys, tools } from "@synap/database/schema";
 import { agentUsersRouter } from "./agent-users.js";
 import type { Context } from "../types/context.js";
+import { allSchemaTables, pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const raw = c.getSQLType();
-    const base = raw.replace(/\[\]$/, "").replace(/\(.*\)/, "");
-    const type = BASIC.test(base) ? base : "text";
-    return `"${c.name}" ${type}${raw.endsWith("[]") ? "[]" : ""}${c.primary ? " primary key default gen_random_uuid()" : ""}${c.name === "created_at" ? " default now()" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -103,17 +96,16 @@ const caller = () =>
 const boundTo = async () =>
   (
     await q<{ to_id: string }>(
-      `select to_id from links where from_id = $1 and link_type = 'dispatched_via'`,
+      `select to_id from links where from_id = $1 and link_type = 'dispatched_via' and state = 'active'`,
       [AGENT]
     )
   ).rows.map((r) => r.to_id);
 
 beforeAll(async () => {
-  for (const t of [users, links, apiKeys, tools]) {
-    await h.client!.exec(ddlFor(t as unknown as PgTable));
-  }
+  for (const t of allSchemaTables()) await h.client!.exec(pgliteTableDdl(t));
+  // The partial unique edge (0535): a released pair can be linked again.
   await h.client!.exec(
-    `create unique index links_edge on links (from_type, from_id, to_type, to_id, link_type)`
+    `create unique index idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type) where state = 'active'`
   );
   await q(
     `insert into users (id, email, user_type, created_by_user_id) values ($1, 'o@x', 'human', null), ($2, 'a@x', 'agent', $1)`,
@@ -126,7 +118,7 @@ beforeEach(async () => {
   h.redispatchedFor.length = 0;
   await q(`delete from links`);
   await q(
-    `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata) values ($1, 'participant', $2, 'tool', $3, 'dispatched_via', '{}'::jsonb)`,
+    `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, state) values ($1, 'participant', $2, 'tool', $3, 'dispatched_via', '{}'::jsonb, 'active')`,
     [randomUUID(), AGENT, OLD_TOOL]
   );
   h.tool = {
@@ -152,7 +144,41 @@ describe("agentUsers.setBinding — replace is one transaction", () => {
     expect(await boundTo()).toEqual([NEW_TOOL]);
   });
 
-  it("a create that FAILS keeps the old binding (the delete rolls back)", async () => {
+  it("the old binding is RELEASED, not deleted: its row stays with who and why (L7a)", async () => {
+    await caller().setBinding({ agentUserId: AGENT, toolId: NEW_TOOL });
+    const old = await q<{
+      state: string;
+      released_by: string | null;
+      release_reason: string | null;
+    }>(
+      `select state, released_by, release_reason from links where from_id = $1 and to_id = $2`,
+      [AGENT, OLD_TOOL]
+    );
+    expect(old.rows).toEqual([
+      {
+        state: "released",
+        released_by: OWNER,
+        release_reason: "Bound to another tool",
+      },
+    ]);
+    // Unbinding releases the new one too; binding the old tool again is a
+    // NEW active row beside its released history.
+    await caller().setBinding({ agentUserId: AGENT, toolId: null });
+    expect(await boundTo()).toEqual([]);
+    await caller().setBinding({ agentUserId: AGENT, toolId: OLD_TOOL });
+    expect(await boundTo()).toEqual([OLD_TOOL]);
+    const all = await q<{ to_id: string; state: string }>(
+      `select to_id, state from links where from_id = $1 order by created_at`,
+      [AGENT]
+    );
+    expect(all.rows.map((r) => r.state).sort()).toEqual([
+      "active",
+      "released",
+      "released",
+    ]);
+  });
+
+  it("a create that FAILS keeps the old binding (the release rolls back)", async () => {
     h.failCreate = true;
     await expect(
       caller().setBinding({ agentUserId: AGENT, toolId: NEW_TOOL })

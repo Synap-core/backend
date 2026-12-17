@@ -26,11 +26,29 @@
  * `writeAck: "duplicate-ignored"` (the first id stays in it). A twin sent while
  * the first still runs gets a non-error `{ outcome: "in_progress" }`. An error
  * reply or a throw drops the claim, so the agent can retry after a real failure.
+ *
+ * THE GUARDED WRITE TOOLS (`guardedWrite` on the tool's definition: capture
+ * and capability runs, plan 7684aee5 A) go through `services/write-receipts/write-requests.ts`
+ * instead: "no answer delivered means not done yet" (no 10-minute content
+ * window: a delivered write is never collapsed), a call still running at the
+ * end of its request's budget answers `{ outcome: "pending", operationId }`
+ * (read it with `synap_get_operation`), and its retry replays the stored
+ * answer. The `idempotencyKey` every write tool takes undeclared
+ * (`DOOR_WRITE_KEY_ARG`, define-tool.ts) is honoured here for 24 hours on
+ * every write tool.
  */
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { stableStringify } from "../../utils/stable-stringify.js";
-import { toolRepeatable } from "./define-tool.js";
+import {
+  DOOR_WRITE_KEY_ARG,
+  toolGuardedWrite,
+  toolRepeatable,
+} from "./define-tool.js";
+import {
+  runWriteRequest,
+  type WriteAnswerCodec,
+} from "../../services/write-receipts/write-requests.js";
 import {
   computeWriteContentHash,
   idempotencyWindowSeconds,
@@ -218,9 +236,66 @@ export function inProgressToolResult(key: string): CallToolResult {
   };
 }
 
+/** `{ ...payload }` as the one text block of a non-error tool reply. */
+function textResult(payload: Record<string, unknown>): CallToolResult {
+  return { content: [{ type: "text", text: JSON.stringify(payload) }] };
+}
+
+/**
+ * The answers of a guarded write tool (`write-requests.ts`). `key` names the
+ * caller's explicit key in a replay, else null (keyed by its content).
+ */
+export function mcpWriteCodec(
+  toolName: string,
+  key: string | null
+): WriteAnswerCodec<CallToolResult> {
+  return {
+    async store(result) {
+      return {
+        ok: result.isError !== true,
+        status: result.isError === true ? 500 : 200,
+        body: JSON.stringify(result),
+        contentType: "application/json",
+      };
+    },
+    replay: (stored) => replayedToolResult(stored.body, key ?? "content"),
+    pending: (operationId) =>
+      textResult({
+        outcome: "pending",
+        writeAck: "pending",
+        operationId,
+        message: `${toolName} is still running; it will not run twice. Read its answer with synap_get_operation {operationId}, or send the same call again.`,
+      }),
+    inProgress: (operationId) =>
+      textResult({
+        outcome: "in_progress",
+        ...(operationId ? { operationId } : {}),
+        ...(key ? { idempotencyKey: key } : {}),
+        message:
+          "The same call is still running; nothing was written twice. Send it again in a few seconds" +
+          (operationId
+            ? ", or read it with synap_get_operation {operationId}."
+            : "."),
+      }),
+    refused: (reason) => ({
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text:
+            reason === "key_reused"
+              ? `${toolName}: this ${DOOR_WRITE_KEY_ARG} was already used for a different call — NOTHING WAS CHANGED. Use a new key for a new write.`
+              : `${toolName}: the pod could not check whether this call already ran — NOTHING WAS SENT. Retry in a moment.`,
+        },
+      ],
+    }),
+  };
+}
+
 /**
  * Run one tool call under its write receipt (when `mcpWriteReceiptPlan` gives
- * one). Fails open: a store failure runs the call unguarded.
+ * one). Fails open: a store failure runs the call unguarded. A guarded write
+ * tool runs under `runWriteRequest` instead (module header).
  */
 export async function runToolWithWriteReceipt(
   call: {
@@ -233,6 +308,30 @@ export async function runToolWithWriteReceipt(
   run: () => Promise<CallToolResult>,
   opts: { inFlightWaitMs?: number } = {}
 ): Promise<CallToolResult> {
+  const guarded = toolGuardedWrite(call.toolName);
+  if (
+    guarded !== null &&
+    !call.readOnly &&
+    call.args.validate !== true &&
+    call.args.dryRun !== true
+  ) {
+    const { [DOOR_WRITE_KEY_ARG]: idempotencyKey, ...rest } = call.args;
+    const key =
+      typeof idempotencyKey === "string" && idempotencyKey.trim()
+        ? idempotencyKey.trim()
+        : null;
+    return runWriteRequest(
+      {
+        principal: mcpReceiptPrincipal(call.userId, call.agentUserId),
+        door: `mcp:${call.toolName}`,
+        requestHash: hashWriteRequest(stableStringify(rest)),
+        explicitKey: key,
+        external: guarded === "external",
+      },
+      run,
+      mcpWriteCodec(call.toolName, key)
+    );
+  }
   const plan = mcpWriteReceiptPlan(call.toolName, call.args, call.readOnly);
   if (!plan) return run();
   const claim = await claimWriteReceipt(

@@ -16,6 +16,14 @@
  *                    viewer: the runnable "Analyze pod health" playbook, the
  *                    viewer's live run of it, and their newest pending
  *                    cleanup pack (`services/pod-health/analysis.ts`).
+ *   holdResumeEvaluation    — the owner's ask to switch hold-resume's
+ *                    evaluation off, and whether it IS off (the worker's
+ *                    own judgement: the ask AND 7 days with no paused thing
+ *                    lacking a Wait, read from the pod health metric).
+ *   setHoldResumeEvaluation — THE write door of that ask (`on` | `off`): a
+ *                    signed-in pod admin person only, never a key or an
+ *                    agent; who and when land with the value
+ *                    (`services/waits/hold-resume-evaluation.ts`).
  *   requestAction  — ask the host to trim the build cache, remove old release
  *                    images, or restart one service (never Postgres). Writes
  *                    a request file the host engine takes; never runs a host
@@ -46,6 +54,11 @@ import {
 import { podForecasts } from "../services/pod-health/forecast.js";
 import { readStorageUsage } from "../services/pod-health/storage-usage.js";
 import { readPodHealthAnalysis } from "../services/pod-health/analysis.js";
+import {
+  readHoldResumeEvaluationState,
+  setHoldResumeEvaluation,
+} from "../services/waits/hold-resume-evaluation.js";
+import { assertSignedInPerson } from "../utils/signed-in-person.js";
 
 const logger = createLogger({ module: "pod-health-router" });
 
@@ -122,6 +135,25 @@ export const podHealthRouter = router({
       }
       await writePodSettingsKey(RESOURCE_ALERTS_SETTING, next.thresholds);
       return { thresholds: next.thresholds };
+    }),
+
+  holdResumeEvaluation: podAdminProcedure.query(() =>
+    readHoldResumeEvaluationState()
+  ),
+
+  setHoldResumeEvaluation: podAdminProcedure
+    .input(z.object({ choice: z.enum(["on", "off"]) }))
+    .mutation(async ({ ctx, input }) => {
+      // How paused things resume is the pod owner's call, made in person:
+      // an agent, a key or a Hub call never flips it.
+      assertSignedInPerson(
+        ctx,
+        "Only a pod admin signed in to pod admin can change how paused work resumes."
+      );
+      return setHoldResumeEvaluation({
+        userId: requireUserId(ctx.userId),
+        choice: input.choice,
+      });
     }),
 
   requestAction: podAdminProcedure

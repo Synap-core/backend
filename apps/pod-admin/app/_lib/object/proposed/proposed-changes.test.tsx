@@ -991,6 +991,22 @@ describe("decided here: ONE line where the bar was, no toast", () => {
   });
 });
 
+describe("undone here: the request waits again, the keyboard is not lost", () => {
+  it("the panel drawn again takes the focus the Undo had (it unmounted)", () => {
+    // Decided on this page, then undone: its own read says it waits again.
+    state.proposals[ids.OLD] = { ...approvedOwner(), status: "pending" };
+    const html = render(changes([], { justDecidedId: ids.OLD }));
+    expect(html).toContain("data-took-focus");
+    expect(html).toMatch(/data-proposed-change="[^"]+"[^>]*tabindex="-1"/);
+  });
+
+  it("reached by a link and still waiting: it takes nothing (the reader did not just act)", () => {
+    state.proposals[ids.OLD] = { ...approvedOwner(), status: "pending" };
+    const html = render(changes([], { decidedChangeId: ids.OLD }));
+    expect(html).not.toContain("data-took-focus");
+  });
+});
+
 describe("decided earlier, reached by a link", () => {
   it("a page with a history line: nothing above the object (the line holds it)", () => {
     state.proposals[ids.OLD] = approvedOwner();

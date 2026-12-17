@@ -12,8 +12,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
-const { calls } = vi.hoisted(() => ({
+const { calls, mutation } = vi.hoisted(() => ({
   calls: { reject: [] as unknown[], restore: [] as unknown[] },
+  /** The per-item doors still answering (the pod has not answered yet). */
+  mutation: { pending: false },
 }));
 
 const loaded = (data: unknown) => ({
@@ -39,7 +41,7 @@ vi.mock("../../../lib/trpc", () => ({
             calls.reject.push(input);
             o?.onSuccess?.();
           },
-          isPending: false,
+          isPending: mutation.pending,
         }),
       },
       restoreItem: {
@@ -48,7 +50,7 @@ vi.mock("../../../lib/trpc", () => ({
             calls.restore.push(input);
             o?.onSuccess?.();
           },
-          isPending: false,
+          isPending: mutation.pending,
         }),
       },
     },
@@ -95,6 +97,7 @@ beforeEach(() => {
   setAmbientCatalogLocale("en");
   calls.reject.length = 0;
   calls.restore.length = 0;
+  mutation.pending = false;
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -175,6 +178,23 @@ describe("Choose shapes: leave a shape out of a board change", () => {
     expect(host.querySelector("[data-board-shapes-none]")?.textContent).toBe(
       "Every shape is left out: approving changes nothing on the board."
     );
+  });
+
+  it("while the pod answers, the pressed verb stays focusable: the keyboard keeps its place", () => {
+    mount(request(TWO));
+    act(() => toggle()!.click());
+    verb("shape:b")!.focus();
+    act(() => verb("shape:b")!.click());
+    // The pod has not answered yet: the row's verb is busy, never disabled
+    // (a disabled button under the focus drops it to the page).
+    mutation.pending = true;
+    mount(request(TWO)); // drawn again, the list still open
+    expect(verb("shape:b")?.hasAttribute("disabled")).toBe(false);
+    expect(verb("shape:b")?.getAttribute("aria-busy")).toBe("true");
+    // A second press while it answers sends nothing.
+    act(() => verb("shape:b")!.click());
+    expect(calls.reject).toHaveLength(1);
+    expect(calls.restore).toHaveLength(0);
   });
 
   it("not offered: one shape (decide it whole), or a reader who cannot decide", () => {

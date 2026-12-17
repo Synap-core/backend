@@ -231,6 +231,22 @@ export const LoggedEventTypes = {
     reach: "log",
     waitable: false,
   },
+  // Owed `delivery: "log"` by the connection sync (`landSyncEntity`,
+  // `connection-sync.ts`), in the upsert's transaction: no field changed, so
+  // no reaction; the feed of what a source brought reads it.
+  ENTITY_SYNC_MATCHED: {
+    type: "entity.match.completed",
+    label: "Synced record matched",
+    domain: "Entity",
+    description:
+      "A record a connection brought in matched this entity and was merged into it (its link and identity signals; no field changed).",
+    subject: { type: "entity", id: "the entity it was merged into" },
+    payload: P.EntitySyncMatchedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
   // TODO(E-wave W-c, entities, relations, links): read its doors, replace UnreadPayload.
   ENTITY_MOVED: {
     type: "entity.move.completed",

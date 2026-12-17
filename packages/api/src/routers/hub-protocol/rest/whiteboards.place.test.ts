@@ -102,32 +102,41 @@ const m = vi.hoisted(() => ({
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
+  const db = {
+    // A board change's approval holds its proposal's row (pending, nothing
+    // left out) in a transaction: the same stub answers inside it.
+    transaction: async (fn: (tx: unknown) => unknown) => fn(db),
+    query: {
+      views: { findFirst: async () => m.view },
+      documents: { findFirst: async () => m.doc },
+    },
+    select: () => ({
+      from: (table: unknown) => ({
+        where: () => {
+          const rows =
+            table === actual.entities
+              ? m.entityRows
+              : table === actual.views
+                ? m.viewRows
+                : table === actual.automations
+                  ? m.automationRows
+                  : m.existingCells;
+          // Awaited as is (references), `.limit(1)` (ensureCell) or
+          // `.for("update")` (the held proposal row).
+          return Object.assign(Promise.resolve(rows), {
+            limit: async () => rows,
+            for: async () =>
+              table === actual.proposals
+                ? [{ status: "pending", data: {} }]
+                : rows,
+          });
+        },
+      }),
+    }),
+  };
   return {
     ...actual,
-    db: {
-      query: {
-        views: { findFirst: async () => m.view },
-        documents: { findFirst: async () => m.doc },
-      },
-      select: () => ({
-        from: (table: unknown) => ({
-          where: () => {
-            const rows =
-              table === actual.entities
-                ? m.entityRows
-                : table === actual.views
-                  ? m.viewRows
-                  : table === actual.automations
-                    ? m.automationRows
-                    : m.existingCells;
-            // Awaited as is (references) or `.limit(1)` (ensureCell).
-            return Object.assign(Promise.resolve(rows), {
-              limit: async () => rows,
-            });
-          },
-        }),
-      }),
-    },
+    db,
     getActingAgentUserId: () => m.acting,
     transitionProposal: () => ({
       returning: async () => {

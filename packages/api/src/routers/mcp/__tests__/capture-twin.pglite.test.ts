@@ -32,6 +32,10 @@
  * spine, audit, realtime and side-effect bus (as
  * `composite-twin-approval.pglite.test.ts`).
  *
+ * Since plan 7684aee5 A, capture is a guarded write (`write-requests.ts`):
+ * the twin is held by the running marker (`operationId`), and a capture whose
+ * answer was delivered is a new call (step 4).
+ *
  * EXPECTED RED on `negctl/fix/durable-write-receipts` (adapter and middleware
  * at main, so no receipt is claimed): the twin is not held, runs the capture
  * itself and answers `applied` (or `duplicate`), never
@@ -388,7 +392,8 @@ describe("synap_capture: a twin sent while the first still writes", () => {
     const twin = await capture();
     expect(twin.result.isError).toBeFalsy();
     expect(twin.payload.outcome).toBe("in_progress");
-    expect(typeof twin.payload.idempotencyKey).toBe("string");
+    // A guarded write (write-requests.ts): the twin is told which operation.
+    expect(typeof twin.payload.operationId).toBe("string");
     expect(await entityIdsByTitle()).toEqual([]);
 
     // 3. Release the first: exactly ONE set of entities.
@@ -399,11 +404,13 @@ describe("synap_capture: a twin sent while the first still writes", () => {
     expect(ids).toHaveLength(TITLES.length);
     expect(landedIds(first.payload)).toEqual([...ids].sort());
 
-    // 4. A retry: the first call's ids, marked duplicate-ignored, nothing new.
+    // 4. The first answer was delivered: the same capture again is a new
+    // call ("no answer delivered means not done yet", plan 7684aee5 A), and
+    // the capture door's own dedup (kept until that plan's PR 4) still files
+    // nothing new.
     const retry = await capture();
     expect(retry.result.isError).toBeFalsy();
-    expect(retry.payload.writeAck).toBe("duplicate-ignored");
-    expect(landedIds(retry.payload)).toEqual(landedIds(first.payload));
+    expect(retry.payload.writeAck).not.toBe("duplicate-ignored");
     expect(await entityIdsByTitle()).toEqual(ids);
   }, 60_000);
 });

@@ -94,7 +94,10 @@ export const HANDED_STALE_RESUME_DAYS = workClockIn("stuck", "days");
  * it (plan v2 S8). One rule, `sessionHandedToAgentSql`, the one "nobody is
  * running it" reads too. Each item says when the agent was last put on
  * the session's roster (`handedAt`, `sessionHandedAtSql`): a worker compares
- * it with its run's claim to tell a session handed back to it, and the role
+ * it with its run's claim to tell a session handed back to it, when the
+ * newest input for the agent reached it (`signalAt`, `session-signal-at.ts`:
+ * an answer, the owner's words, a hand-off post, a decided proposal; a run
+ * that ended before it is restarted), and the role
  * it was handed the work in (`role: {slug, label}`; each role's instructions
  * and skills ONCE in the section's `roles`, keyed by slug: `hand-role.ts`,
  * one read for the page). A failed role read marks each such item's role
@@ -175,9 +178,13 @@ export async function readHandedToYou(
       .orderBy(asc(drizzleSql`(${stale})`), desc(focusSessions.startedAt))
       .limit(HANDED_TO_YOU_READ_CAP);
     // The roles the agent was handed these sessions in, ONE read for all
-    // (`readHandedRoles`, never throws), beside the quiet times.
+    // (`readHandedRoles`, never throws), beside the quiet times and the
+    // newest input for the agent on each (`readSessionSignalAt`, throws: the
+    // section is then unavailable, never "nothing new").
     const { readHandedRoles } = await import("../focus-sessions/hand-role.js");
-    const [quietSince, { refs, roles }] = await Promise.all([
+    const { readSessionSignalAt } =
+      await import("../focus-sessions/session-signal-at.js");
+    const [quietSince, { refs, roles }, signalAt] = await Promise.all([
       readQuietSince(
         userId,
         rows.filter((r) => r.status === "stale")
@@ -186,6 +193,7 @@ export async function readHandedToYou(
         userId,
         rows.map((r) => r.handedRole)
       ),
+      readSessionSignalAt({ ownerId: userId, agentUserId, sessions: rows }),
     ]);
     return {
       count: rows.length,
@@ -197,6 +205,10 @@ export async function readHandedToYou(
         startedAt: r.startedAt ? new Date(r.startedAt).toISOString() : null,
         // When THIS agent was last put on the roster (`sessionHandedAtSql`).
         handedAt: new Date(r.handedAt).toISOString(),
+        // The newest input for this agent on it (an answer, the owner's
+        // words, a hand-off post, a decided proposal), null when none: a
+        // worker restarts a run that ended before it (finding f426e7ef).
+        signalAt: signalAt.get(r.id) ?? null,
         // The role it was handed this work in (`handedRole`): its words are
         // in `roles`, once per slug.
         ...(r.handedRole && refs.get(r.handedRole)

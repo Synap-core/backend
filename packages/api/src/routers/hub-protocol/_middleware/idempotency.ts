@@ -48,6 +48,8 @@
 
 import type { MiddlewareHandler } from "hono";
 import { isPublicDoorPath } from "../../../public-doors.js";
+import { hubRelativePath } from "../../../middleware/hub-request-guard.js";
+import { guardedHubWriteRoute } from "../../../services/write-receipts/write-requests.js";
 import {
   claimWriteReceipt,
   completeWriteReceipt,
@@ -90,7 +92,7 @@ const MAX_ENTRIES = 5_000;
  * device and key-request tokens, the IS delegation, the GitHub pass). Add new
  * field names here if a new endpoint starts returning a one-shot secret.
  */
-const DEFAULT_SECRET_BODY_PATTERN =
+export const DEFAULT_SECRET_BODY_PATTERN =
   /\b(hubApiKey|subToken|apiKey|provisioningToken|sessionToken|secret|privateKey|kratosSecret)\b|"token"\s*:/i;
 
 /**
@@ -301,6 +303,12 @@ export function idempotencyMiddleware(
 
     // Pass-through for read-only methods OR when the header is absent.
     if (!IDEMPOTENT_METHODS.has(method) || !key) {
+      return next();
+    }
+
+    // A guarded write route claims its own record (`guarded-write.ts`, which
+    // reads this header too): one claim per request.
+    if (guardedHubWriteRoute(method, hubRelativePath(c.req.path))) {
       return next();
     }
 

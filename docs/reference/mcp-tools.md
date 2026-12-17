@@ -2,7 +2,7 @@
 
 # MCP tools
 
-The pod's MCP server lists 137 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
+The pod's MCP server lists 138 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
 
 | Tool                                                                      | Title                             | Group        | Read-only |
 | ------------------------------------------------------------------------- | --------------------------------- | ------------ | --------- |
@@ -13,6 +13,7 @@ The pod's MCP server lists 137 tools. A new agent key lists the `entry` tools; t
 | [`synap_get_thread_context`](#synap_get_thread_context)                   | Get thread context                | read         | yes       |
 | [`synap_list_proposals`](#synap_list_proposals)                           | List proposals                    | governance   | yes       |
 | [`synap_get_proposal`](#synap_get_proposal)                               | Get proposal                      | governance   | yes       |
+| [`synap_get_operation`](#synap_get_operation)                             | Get operation                     | read         | yes       |
 | [`synap_template_health`](#synap_template_health)                         | Template health                   | read         | yes       |
 | [`synap_diagnose`](#synap_diagnose)                                       | Diagnose                          | read         | yes       |
 | [`synap_get_entity`](#synap_get_entity)                                   | Get entity                        | read         | yes       |
@@ -253,6 +254,16 @@ Read ONE proposal in full — the door for "why did my write not land?". Returns
 | ------------ | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `proposalId` | string | yes      | Proposal UUID, as returned verbatim by synap_list_proposals or by the `proposalId` of a `proposed` write. A leading fragment of one also resolves, but pass the full id you were given.                            |
 | `detail`     | enum   | no       | 'lean' (default) = one copy of the payload (`data`), `review`, provenance, status; `request.data` and revision before/patch bodies are left out. 'full' = the whole row (about 3x larger). One of: `lean`, `full`. |
+
+## synap_get_operation
+
+**Get operation** · Group: `read` · readOnlyHint: true · openWorldHint: false
+
+Read a write that answered `pending` (it was still running when its request's time ran out) by its `operationId`: `running`, `lost` (its request died first), or the write's own reply once it is done or failed. Sending the same call again also returns that reply, and never runs the write twice.
+
+| Parameter     | Type   | Required | Description                                        |
+| ------------- | ------ | -------- | -------------------------------------------------- |
+| `operationId` | string | yes      | The `operationId` of a `pending` answer, verbatim. |
 
 ## synap_template_health
 
@@ -855,7 +866,7 @@ The person answered a pod question HERE, in this chat, instead of in Synap: rela
 
 **Ask the person** · Group: `entry` · readOnlyHint: false · destructiveHint: false · openWorldHint: false
 
-Put ONE thing in front of the PERSON: a question only they can answer, a choice, a form, something to do or to hand over. It lands in their Needs you, where they answer it. (synap_ask asks the POD, not the person.) Works with or without a session: it files on the session this conversation works in (or `sessionId`), else on your one standing "Asks from <you>" session — you never need a goal or criteria. It is the same owed ask `synap_update_session` writes with owner 'human' + `ask`, so inside a session either door is fine. Send `question` (one line) and `ask` (confirm / choose with ONE recommended / form / act / provide). Add `why`, `unblocks`, `consequence` (what the answer DOES) and `reversible` when you know them. PRIORITY is the pod's, not yours: it derives P0-P3 to RANK what the person sees (P0 = due within the hour by `answerBy`; P1 = waiting on them; P2 = an agent still working, or `urgency` 'whenever'; P3 = stale or from the system). `urgency` is a hint that can only LOWER it. An ask due within the hour also breaks through the person's Focus, once a day per agent (your next due-soon ask that day is a normal push, counted against the person's daily push budget); any other ask is a normal push. An answerBy already in the past is refused. `dedupeKey`: asking again with the same key UPDATES your open ask instead of adding a second card. Then read their answer with `synap_get_session` on the returned sessionId; if they answer you in this chat instead, `synap_relay_answer` with their words.
+Put ONE thing in front of the PERSON: a question only they can answer, a choice, a form, something to do or to hand over. It lands in their Needs you. (synap_ask asks the POD, not the person.) Works with or without a session: it files on the session this conversation works in (or `sessionId`), else on your one standing "Asks from <you>" session. It is the same owed ask `synap_update_session` writes with owner 'human' + `ask`: one door, so inside a session use either. Send `question` (one line) and `ask` (confirm / choose with ONE recommended / form / act / provide). Add `why`, `unblocks`, `consequence` (what the answer DOES) and `reversible` when you know them. PRIORITY is the pod's: it derives P0-P3 to RANK what the person sees. `urgency` is a hint that can only LOWER it. An ask due within the hour also breaks through the person's Focus, once a day per agent; any other ask is a normal push. An answerBy already in the past is refused. `dedupeKey`: asking again with the same key UPDATES your open ask instead of adding a second card. If an event answers it (a PR merged, a proposal decided), name it in `resolvesWhen`: it closes by itself (a routine one is parked: no card). Each reply says its `askCost`; past a soft cap a routine one is folded; 3 of yours declined or lapsed in a session stop your asking there, a commitment excepted (`system/synap/asks`). Then read their answer with `synap_get_session` on the returned sessionId; if they answer you in this chat instead, `synap_relay_answer` with their words.
 
 | Parameter       | Type             | Required | Description                                                                                                                                                                                                                                                    |
 | --------------- | ---------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -7410,7 +7410,11 @@ CREATE TABLE IF NOT EXISTS "write_receipts" (
   "response_body"   text,
   "content_type"    text,
   "created_at"      timestamptz NOT NULL DEFAULT now(),
-  "completed_at"    timestamptz
+  "completed_at"    timestamptz,
+  -- 0543: the operation a `pending` answer names, and when a content-keyed
+  -- write's stored answer reached its caller.
+  "operation_id"    uuid,
+  "delivered_at"    timestamptz
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS "write_receipts_claim_uq"
@@ -7418,3 +7422,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS "write_receipts_claim_uq"
 
 CREATE INDEX IF NOT EXISTS "write_receipts_created_at_idx"
   ON "write_receipts" ("created_at");
+
+CREATE UNIQUE INDEX IF NOT EXISTS "write_receipts_operation_uq"
+  ON "write_receipts" ("operation_id")
+  WHERE "operation_id" IS NOT NULL;

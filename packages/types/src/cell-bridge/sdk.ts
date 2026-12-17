@@ -40,7 +40,11 @@
  */
 
 import { CELL_BRIDGE_READ_OP_NAMES } from "./read-ops.js";
-import { FRAME_OPEN_KINDS, FRAME_SURFACE_OPEN_TYPE } from "./frame-links.js";
+import {
+  FRAME_OPEN_KINDS,
+  FRAME_OPEN_SLUG_KINDS,
+  FRAME_SURFACE_OPEN_TYPE,
+} from "./frame-links.js";
 import {
   FRAME_SLIDE_ATTRIBUTE,
   FRAME_SLIDE_CHANGED_TYPE,
@@ -218,7 +222,7 @@ export const CELL_BRIDGE_SDK = `(function () {
     context: function () {
       return ask("synap:context", "context");
     },
-    opens: Object.freeze(${JSON.stringify(FRAME_OPEN_KINDS)}),
+    opens: Object.freeze(${JSON.stringify([...FRAME_OPEN_KINDS, ...FRAME_OPEN_SLUG_KINDS])}),
     open: function (kind, id) {
       parentWindow.postMessage(
         {

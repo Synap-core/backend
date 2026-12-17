@@ -658,6 +658,19 @@ const EmittedEventTypes = {
     reach: "fan-out",
     waitable: true,
   },
+  DOCUMENT_RELEASED: {
+    type: "document.release.completed",
+    label: "Document version released",
+    domain: "Documents",
+    description:
+      "A person marked a version of a document as a release (release 1, 2, 3…), or moved the document back to an earlier release. The version itself is not changed.",
+    subject: { type: "document", id: "the document" },
+    payload: P.DocumentReleasedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
 
   // ── Quick capture ────────────────────────────────────────────────────────
   CAPTURE_COMPLETE: {

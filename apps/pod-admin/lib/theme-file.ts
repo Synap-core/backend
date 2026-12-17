@@ -44,6 +44,11 @@ export const MAX_THEME_BYTES = 32 * 1024;
  * `tailwind.config.ts`; none is free-form.
  */
 export const PA_TOKENS = {
+  /**
+   * ONE dial for every other corner: Tailwind's fixed `rounded-sm|md|lg|xl|2xl|3xl`
+   * (580 uses) are multiplied by it. 1 = the console's own corners, 1.75 = Menteo's.
+   */
+  "pa-radius-scale": "scale",
   /** HeroUI's three radii (pane / card / inner): `rounded-small|medium|large`. */
   "pa-radius-small": "radius",
   "pa-radius-medium": "radius",
@@ -59,6 +64,10 @@ export const PA_TOKENS = {
   "pa-dur-base": "any",
   "pa-dur-slow": "any",
   "pa-press-scale": "any",
+  /** The page's background field: any css background-image (gradients), per mode. */
+  "pa-bloom": "any",
+  /** The fill of the top bar and the side nav (`.pa-chrome`); they blur like glass. */
+  "pa-chrome-fill": "any",
   /** Glass: the `.pa-glass` backdrop (globals.css) reads these. */
   "pa-glass-blur": "any",
   "pa-glass-saturate": "any",
@@ -92,6 +101,7 @@ const FORBIDDEN_VALUE =
 const ALLOWED_CHARS = /^[\w\s#%.,()"'/+*:-]*$/;
 const FONT_STACK =
   /^\s*(?:"[^"]+"|'[^']+'|[A-Za-z0-9 _-]+)(?:\s*,\s*(?:"[^"]+"|'[^']+'|[A-Za-z0-9 _-]+))*\s*$/;
+const SCALE = /^\d+(?:\.\d+)?$/;
 const RADIUS = /^\d+(?:\.\d+)?(?:px|rem|em)$/;
 
 function stripComments(css: string): string {
@@ -136,6 +146,8 @@ function checkValue(name: string, value: string): string | null {
     : "any";
   if (kind === "radius" && !RADIUS.test(value))
     return "a radius is a length such as 12px or 0.75rem";
+  if (kind === "scale" && !(SCALE.test(value) && +value >= 0.5 && +value <= 3))
+    return "a corner scale is a number from 0.5 to 3 (1 = the console's own corners)";
   if (kind === "font" && !FONT_STACK.test(value))
     return 'a font stack lists family names only, e.g. "SF Pro Text", system-ui, sans-serif';
   return null;

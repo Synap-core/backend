@@ -8,7 +8,8 @@
  *   - the caller's own connection row is preferred over an unstamped import row;
  *   - re-stamping an unstamped row to the connection that already holds its own
  *     row for the record does not throw: that row stays the connection's link
- *     and the unstamped row is left as is;
+ *     and the unstamped row is left as is, also inside a caller's transaction
+ *     (a connection sync owes each write's event in one);
  *   - a member with no copy of their own creates one with their own link row.
  *
  * ENGINE: PGlite, ONE instance for the file; `entities` and
@@ -61,7 +62,7 @@ vi.mock("../repositories/facet-repository.js", () => ({
 
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { SQL } from "drizzle-orm";
+import { SQL, sql } from "drizzle-orm";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { entities, entityExternalLinks } from "../schema/index.js";
 import { EntityUpsertService } from "./entity-upsert-service.js";
@@ -91,6 +92,7 @@ function ddlFor(table: PgTable): string {
 }
 
 let pg: PGlite;
+let db: ReturnType<typeof drizzle>;
 let service: EntityUpsertService;
 
 beforeAll(async () => {
@@ -102,7 +104,7 @@ beforeAll(async () => {
     `create unique index entity_external_links_provider_external_id_connection_idx
        on entity_external_links (provider, external_id, nango_connection_id);`
   );
-  const db = drizzle(pg, { schema: { entities, entityExternalLinks } });
+  db = drizzle(pg, { schema: { entities, entityExternalLinks } });
   service = new EntityUpsertService(db as never, {} as never);
 }, 120_000);
 
@@ -138,8 +140,12 @@ async function linkRows() {
   return rows;
 }
 
-function upsertAs(userId: string, connectionId: string) {
-  return service.upsert({
+function upsertAs(
+  userId: string,
+  connectionId: string,
+  upserter: EntityUpsertService = service
+) {
+  return upserter.upsert({
     profileSlug: "event",
     title: "Acme sync",
     properties: {},
@@ -192,6 +198,32 @@ describe("EntityUpsertService Step 1 — one link row per connection", () => {
     await seedLink(concurrent, "conn-M2");
 
     const res = await upsertAs("M2", "conn-M2");
+
+    expect(res.action).toBe("updated");
+    expect(res.entity.id).toBe(imported);
+    expect(await linkRows()).toEqual([
+      { entity_id: concurrent, nango_connection_id: "conn-M2" },
+      { entity_id: imported, nango_connection_id: "direct-import" },
+    ]);
+  });
+
+  it("the colliding re-stamp recovers inside a caller's transaction too, which then commits", async () => {
+    const imported = await seedEntity("M2");
+    await seedLink(imported, "direct-import");
+    const concurrent = randomUUID(); // entity not visible to this read
+    await seedLink(concurrent, "conn-M2");
+
+    // A connection sync upserts in the transaction it owes the write's event
+    // in: the failed re-stamp must not abort that transaction.
+    const res = await db.transaction(async (tx) => {
+      const out = await upsertAs(
+        "M2",
+        "conn-M2",
+        new EntityUpsertService(tx as never, {} as never)
+      );
+      await tx.execute(sql`select 1`);
+      return out;
+    });
 
     expect(res.action).toBe("updated");
     expect(res.entity.id).toBe(imported);

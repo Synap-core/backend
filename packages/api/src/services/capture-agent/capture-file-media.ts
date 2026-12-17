@@ -74,7 +74,30 @@ export function captureFileMedia(file: {
     mimeType: sniffed,
     notReadByVision: {
       format,
-      message: `${name} is an ${format} image${misnamed}, a format the image model does not read: kept as this import's source, its picture is not described. Save it as PNG or JPEG to have it read.`,
+      // What happened to the file itself is said once the run has tried to
+      // keep it (`unreadImageKeptSentence`), never assumed here: this sentence
+      // used to say "kept as this import's source" before anything was kept,
+      // and no record is made from it (finding be596c79, round 16).
+      message: `${name} is an ${format} image${misnamed}, a format the image model does not read: its picture is not described and no record is made from it. Save it as PNG or JPEG to have it read.`,
     },
   };
+}
+
+/**
+ * The sentence that follows `notReadByVision.message`, from what the run's
+ * intake reports (`intake.degradedSourceKept`, `intake.sourceDocumentIds`):
+ * the bytes kept as the run's source document (a re-send of a PNG or JPEG is
+ * read), or not kept, said as such. Absent report: nothing is claimed. Pure.
+ */
+export function unreadImageKeptSentence(
+  intake:
+    | { degradedSourceKept?: boolean; sourceDocumentIds?: readonly string[] }
+    | undefined
+): string | null {
+  if (!intake || intake.degradedSourceKept === undefined) return null;
+  if (intake.degradedSourceKept) {
+    const id = intake.sourceDocumentIds?.[0];
+    return `The file itself is kept as this run's source${id ? ` (document ${id})` : ""}.`;
+  }
+  return "The file itself could not be kept: send it again.";
 }

@@ -47,6 +47,10 @@ import { describe, expect, it } from "vitest";
  *   reactor, decision arms and timeout, the continuation packet, path
  *   sections, session changes, needs-you context, pathway re-plan, plan
  *   callers, the relation read): 108 -> 98 files.
+ * - L7a/L7b/L8 (L-β): `assigned_to`, `dispatched_via`, `feeds` and
+ *   `activates` are released, never deleted, so their readers filter live
+ *   (agent-assignment, route, agent-binding, stage-run-waiting, the feeds
+ *   seam and pod-config, rule lineage, workers): 98 -> 90 files.
  */
 const PACKAGES = join(__dirname, "..", "..", "..");
 
@@ -59,12 +63,8 @@ const UNFILTERED_READ_ALLOWANCE: Record<string, number> = {
   "api/src/routers/capability-containers.ts": 2,
   "api/src/routers/captures.ts": 2,
   "api/src/routers/documents.ts": 2,
-  "api/src/routers/hub-protocol/rest/pod-config.ts": 1,
   "api/src/routers/tools.ts": 1,
-  "api/src/services/agent-dispatch/agent-assignment.ts": 3,
-  "api/src/services/agent-dispatch/agent-binding.ts": 3,
   "api/src/services/agent-dispatch/hand-off-playbook.ts": 2,
-  "api/src/services/agent-dispatch/route.ts": 1,
   "api/src/services/capabilities/addon.ts": 5,
   "api/src/services/capabilities/backfill-capability-emits.ts": 1,
   "api/src/services/capabilities/capability-catalog.ts": 3,
@@ -107,14 +107,12 @@ const UNFILTERED_READ_ALLOWANCE: Record<string, number> = {
   "api/src/services/package-updates/capability-actions.ts": 1,
   "api/src/services/playbooks/playbook-method.ts": 1,
   "api/src/services/playbooks/playbook-skills.ts": 1,
-  "api/src/services/playbooks/workers.ts": 1,
   "api/src/services/projects/admin-list.ts": 1,
   "api/src/services/projects/pillar-health.ts": 3,
   "api/src/services/proposals/outbound.ts": 1,
   "api/src/services/proposals/part-reach.ts": 1,
   "api/src/services/reversibility/safe-revert.ts": 3,
   "api/src/services/routing/match-sessions-for-entity.ts": 1,
-  "api/src/services/rules/lineage.ts": 4,
   "api/src/services/runs/index.ts": 1,
   "api/src/services/runs/tool-lens.ts": 1,
   "api/src/services/sharing/published-page.ts": 1,
@@ -139,11 +137,9 @@ const UNFILTERED_READ_ALLOWANCE: Record<string, number> = {
   "database/scripts/repair-duplicate-config-rows.ts": 8,
   "database/src/conversions/engine.ts": 8,
   "database/src/services/entity-merge-service.ts": 3,
-  "database/src/services/workspace-resolution-service.ts": 1,
   "database/src/utils/listable-entity.ts": 3,
   "database/src/utils/resolve-agent-governance-decision.ts": 1,
   "database/src/utils/session-spawn.ts": 3,
-  "database/src/utils/stage-run-waiting.ts": 2,
   "database/src/utils/worker-enablement.ts": 1,
   "database/src/utils/worker-target-result.ts": 2,
   "jobs/src/utils/orchestrator-hold.ts": 1,

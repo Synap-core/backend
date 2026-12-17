@@ -126,18 +126,28 @@ function emittedPatterns(): string[] {
           ...call.matchAll(/subjectType:\s*["'`]([A-Za-z_]+)["'`]/g),
         ];
         const ACTION = /\baction:\s*["'`]([A-Za-z_]+)["'`]/;
+        // A fact owed `delivery: "log"` reaches no reactor (owed-events.ts:
+        // its one row is the whole delivery): it is catalogued `reach: "log"`,
+        // never offered as a trigger (logged-event-types.ts), so it is not
+        // part of "what fires".
+        const LOGGED = /\bdelivery:\s*["'`]log["'`]/;
         if (sts.length === 1) {
           // One fact: its `action` may sit either side of `subjectType`.
           const ac = call.match(ACTION);
-          if (ac) pairs.add(`${sts[0]![1]}.${ac[1]}.completed`);
+          if (ac && !LOGGED.test(call)) {
+            pairs.add(`${sts[0]![1]}.${ac[1]}.completed`);
+          }
         } else {
           // `oweEvents(tx, [{…}, {…}])`: each fact's action is read between
           // its own subjectType and the next one, never a neighbour's.
           sts.forEach((st, k) => {
             const from = st.index! + st[0].length;
             const to = sts[k + 1]?.index ?? call.length;
-            const ac = call.slice(from, to).match(ACTION);
-            if (ac) pairs.add(`${st[1]}.${ac[1]}.completed`);
+            const fact = call.slice(from, to);
+            const ac = fact.match(ACTION);
+            if (ac && !LOGGED.test(fact)) {
+              pairs.add(`${st[1]}.${ac[1]}.completed`);
+            }
           });
         }
       }
