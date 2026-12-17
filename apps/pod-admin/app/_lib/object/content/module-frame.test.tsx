@@ -52,6 +52,7 @@ import {
   readsToRefresh,
   writeErrorReceipt,
   writeReceipt,
+  type CellFramePageInit,
 } from "./module-frame";
 import type { FrameSurface } from "./frame-read-door";
 import { REFUSED_WRITE_ANSWER, UNREAD_WRITE_ANSWER } from "./bridge-writes";
@@ -197,6 +198,8 @@ function harness(
     readOnly?: boolean;
     /** The surface its reads are checked as. */
     readSurface?: FrameSurface;
+    /** A page cell's place (frame contract 37). */
+    pageInit?: CellFramePageInit;
   } = {}
 ) {
   const posted: Posted[] = [];
@@ -249,6 +252,7 @@ function harness(
     ...(opts.proposed ? { proposed: opts.proposed } : {}),
     ...(opts.readOnly ? { readOnly: true } : {}),
     ...(opts.readSurface ? { readSurface: opts.readSurface } : {}),
+    ...(opts.pageInit ? { pageInit: opts.pageInit } : {}),
     onWriteAnswer: (r) => answers.push(r),
     onStatus: (s) => statuses.push(s),
   });
@@ -321,6 +325,31 @@ describe("createModuleFrameHost — which messages count", () => {
       theme: "dark",
       sdkVersion: "2",
     });
+  });
+
+  it("a page cell's init carries where it is placed and the host's inset; any other none", async () => {
+    // Frame contract 37: the host tells a page cell (and only it,
+    // `cellPageInit`) where it sits and how much of its top row the host's
+    // window controls take.
+    const page = harness({
+      pageInit: { placement: "side", hostInset: { start: 0, end: 84 } },
+    });
+    await page.send({ type: "synap:ready" });
+    expect(
+      (page.posted[0]!.message as { context: Record<string, unknown> }).context
+    ).toMatchObject({
+      placement: "side",
+      hostInset: { start: 0, end: 84 },
+      theme: "dark",
+    });
+
+    const plain = harness();
+    await plain.send({ type: "synap:ready" });
+    const context = (
+      plain.posted[0]!.message as { context: Record<string, unknown> }
+    ).context;
+    expect(context).not.toHaveProperty("placement");
+    expect(context).not.toHaveProperty("hostInset");
   });
 
   it("init carries the console's language when the host knows it, and none otherwise", async () => {

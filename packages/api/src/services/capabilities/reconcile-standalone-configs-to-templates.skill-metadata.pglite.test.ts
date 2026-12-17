@@ -59,6 +59,9 @@ vi.mock("../skills/skill-write-authority.js", async (importOriginal) => ({
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: async () => {},
+  // A door owes its fact for real (`event_outbox`); the after-commit
+  // delivery is not run.
+  dispatchOwed: async () => 0,
 }));
 vi.mock("./marketplace-install.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

@@ -568,7 +568,7 @@ async function supersedeStaleConnections(
  * (the same join the sync door runs). With `wanted`, only that provider is
  * considered. `null` = the row has no sync tool for any (or that) provider.
  */
-async function resolveRowSyncProvider(
+export async function resolveRowSyncProvider(
   capabilityId: string,
   connectionId: string,
   wanted?: string

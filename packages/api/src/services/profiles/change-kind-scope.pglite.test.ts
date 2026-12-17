@@ -327,3 +327,99 @@ describe("an agent shares a workspace-scoped kind with a third space", () => {
     expect(permSpy).not.toHaveBeenCalled();
   });
 });
+
+describe("a kind's near-twin posture rides the same door (decision a74280cf)", () => {
+  const NEAR_TWIN = {
+    refuseAt: 0.75,
+    adviseAt: 0.7,
+    logFrom: 0.65,
+    appendTo: { property: "evidence", maxChars: 2000 },
+  };
+  const posture = async (profileId: string) =>
+    (
+      await q<{ ai_posture: Record<string, unknown> | null }>(
+        `select ai_posture from profiles where id = $1`,
+        [profileId]
+      )
+    ).rows[0]!.ai_posture;
+
+  it("an agent's change is a proposal; its approval merges nearTwin and keeps the other keys", async () => {
+    const profileId = await seedKind();
+    await q(`update profiles set ai_posture = $2::jsonb where id = $1`, [
+      profileId,
+      JSON.stringify({ explainWhy: true }),
+    ]);
+    const res = await changeKindScope(
+      { userId: USER, scopes: [], agentUserId: AGENT },
+      { profileId, aiPosture: { nearTwin: NEAR_TWIN } }
+    );
+    expect(res).toMatchObject({
+      status: "proposed",
+      message: expect.stringContaining("how AI treats this kind"),
+    });
+    const gate = permSpy.mock.calls[0]![0] as Record<string, unknown>;
+    expect(gate).toMatchObject({
+      action: "change_scope",
+      forcePropose: true,
+      data: {
+        aiPosture: { nearTwin: NEAR_TWIN },
+        fromAiPosture: { nearTwin: null },
+      },
+    });
+    // Nothing changed before approval.
+    expect(await posture(profileId)).toEqual({ explainWhy: true });
+    // Another key changes while the proposal waits: the approval keeps it.
+    await q(`update profiles set ai_posture = $2::jsonb where id = $1`, [
+      profileId,
+      JSON.stringify({ explainWhy: true, openAfterCreate: true }),
+    ]);
+    await approve(gate.data as Record<string, unknown>);
+    expect(await posture(profileId)).toEqual({
+      explainWhy: true,
+      openAfterCreate: true,
+      nearTwin: NEAR_TWIN,
+    });
+  });
+
+  it("a person's change applies at once; null removes it; the same value files nothing", async () => {
+    const profileId = await seedKind();
+    const set = await changeKindScope(
+      { userId: USER, scopes: [] },
+      { profileId, aiPosture: { nearTwin: NEAR_TWIN } }
+    );
+    expect(set.status).toBe("updated");
+    expect(await posture(profileId)).toEqual({ nearTwin: NEAR_TWIN });
+    permSpy.mockClear();
+    const same = await changeKindScope(
+      { userId: USER, scopes: [], agentUserId: AGENT },
+      { profileId, aiPosture: { nearTwin: NEAR_TWIN } }
+    );
+    expect(same.status).toBe("unchanged");
+    expect(permSpy).not.toHaveBeenCalled();
+    await changeKindScope(
+      { userId: USER, scopes: [] },
+      { profileId, aiPosture: { nearTwin: null } }
+    );
+    expect(await posture(profileId)).toEqual({});
+  });
+
+  it("refuses an unreadable posture or another posture key before the gate", async () => {
+    const profileId = await seedKind();
+    await expect(
+      changeKindScope(
+        { userId: USER, scopes: [], agentUserId: AGENT },
+        { profileId, aiPosture: { nearTwin: { refuseAt: 0.6, adviseAt: 0.7 } } }
+      )
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      changeKindScope(
+        { userId: USER, scopes: [], agentUserId: AGENT },
+        {
+          profileId,
+          aiPosture: { directives: ["x"] } as never,
+        }
+      )
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(permSpy).not.toHaveBeenCalled();
+  });
+});

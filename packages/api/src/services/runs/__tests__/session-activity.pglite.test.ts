@@ -577,7 +577,13 @@ describe("loadSessionLiveness — the facts behind 'working right now' (D1)", ()
         `select id, channel_id as "channelId", expected_outputs as "expectedOutputs", started_at as "startedAt", created_at as "createdAt" from focus_sessions where id = $1`,
         [BORROWED]
       )
-    ).rows as Array<{ id: string; channelId: string | null }>;
+    ).rows as Array<{
+      id: string;
+      channelId: string | null;
+      expectedOutputs: unknown;
+      startedAt: string;
+      createdAt: string;
+    }>;
     expect(rows).toHaveLength(1);
     const live = await loadSessionLiveness(
       { userId: OWNER, roster: true },
@@ -600,6 +606,7 @@ describe("loadSessionLiveness — the facts behind 'working right now' (D1)", ()
       since: null,
       lastAt: null,
       lastAgentWorkAt: null,
+      runner: { live: false, ended: null },
     });
   });
 

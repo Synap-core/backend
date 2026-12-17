@@ -17,6 +17,12 @@ const BUILD_ID = randomUUID();
  */
 const nextConfig: NextConfig = {
   output: "standalone",
+  // The theme compiler (lib/theme-source.ts) reads the token SSOT mirror and the
+  // bundled example themes at request time; the standalone trace would otherwise
+  // leave them out of the image.
+  outputFileTracingIncludes: {
+    "/**": ["./app/synap-tokens.css", "./themes/*.theme.css"],
+  },
   env: { POD_ADMIN_BUILD_ID: BUILD_ID },
   experimental: {
     // How long (seconds) the client router reuses a page it already rendered.
