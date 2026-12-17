@@ -158,13 +158,14 @@ describe("holdsAskDefinition / assertNoUnfiledAskDefinition", () => {
   });
 });
 
-// DERIVED from the reader, not from a list of shapes the guard knows: every
-// reference-less `:::synap-ask` the READER draws nothing for (its
-// `missing-ref` error) must be held, or an agent's write of it is neither
-// filed nor refused and lands as a card nobody can answer. Document 7684aee5
-// (15 Dec 2026): eleven asks with their JSON bare (no ```json fence) slipped
-// through every door this way.
-describe("every reference-less ask the reader cannot draw is held", () => {
+// DERIVED from the reader, not from a list of shapes the guard knows, and
+// BOTH ways: a `synap-ask` the READER renders as a directive but draws nothing
+// for (its `missing-ref` error) must be held, or an agent's write of it is
+// neither filed nor refused and lands as a card nobody can answer (document
+// 7684aee5, 15 Dec 2026: eleven bare-JSON asks); one the reader never renders
+// as a directive (an HTML comment, a code fence, an indented code block) or
+// draws (a filled reference) must NOT be held, or a harmless edit is refused.
+describe("held exactly when the reader renders an ask it cannot draw", () => {
   const BODIES: Record<string, string[]> = {
     "prose only": ["Which database?"],
     empty: [],
@@ -194,45 +195,69 @@ describe("every reference-less ask the reader cannot draw is held", () => {
     labelled: ":::synap-ask[Pick one]",
     "legacy props attribute": `:::synap-ask{cellProps='{"ask":{"mode":"confirm"}}'}`,
     "indented 2": "  :::synap-ask",
+    "half reference": ':::synap-ask{slot="pick"}',
+    "empty reference": ':::synap-ask{sessionId="" slot=""}',
+    "filled reference": ':::synap-ask{sessionId="6f1c2b0e-0a52-4c4e-9d33-2d6c0f6d9a11" slot="pick"}',
   };
+  const prefix = (b: string, p: string) =>
+    b
+      .split("\n")
+      .map((l) => p + l)
+      .join("\n");
   const WRAPS: Record<string, (block: string) => string> = {
     alone: (b) => b,
     "after prose": (b) => `# Plan\n\nWe ship Friday.\n\n${b}\n\nAfter.`,
     "in a section": (b) => `::::synap-section{id="d" owner="ai"}\n${b}\n::::`,
-    "in an HTML comment (renderer hides it)": (b) => `<!--\n${b}\n-->`,
-    "in a code fence (an example)": (b) => `\`\`\`\`md\n${b}\n\`\`\`\``,
+    "in a quote": (b) => prefix(b, "> "),
+    "in a list item": (b) => `- item\n\n${prefix(b, "  ")}`,
+    "after a code span holding <!--": (b) => `Write \`<!--\` to comment.\n\n${b}`,
+    "in an HTML comment": (b) => `<!--\n${b}\n-->`,
+    "in a code fence": (b) => `\`\`\`\`md\n${b}\n\`\`\`\``,
+    "an indented code block": (b) => `Before.\n\n${prefix(b, "    ")}`,
   };
-  const corpus = Object.entries(BODIES).flatMap(([bn, body]) =>
-    Object.entries(OPENERS).flatMap(([on, opener]) =>
-      Object.entries(WRAPS).map(([wn, wrap]) => {
-        const indent = opener.match(/^ */)![0];
-        const block = [
-          opener,
-          ...body.map((l) => (l ? indent + l : l)),
-          `${indent}:::`,
-        ].join("\n");
-        return { name: `${bn} / ${on} / ${wn}`, md: wrap(block) };
-      })
-    )
-  );
+  const corpus = [
+    ...Object.entries(BODIES).flatMap(([bn, body]) =>
+      Object.entries(OPENERS).flatMap(([on, opener]) =>
+        Object.entries(WRAPS).map(([wn, wrap]) => {
+          const indent = opener.match(/^ */)![0];
+          const block = [
+            opener,
+            ...body.map((l) => (l ? indent + l : l)),
+            `${indent}:::`,
+          ].join("\n");
+          return { name: `${bn} / ${on} / ${wn}`, md: wrap(block) };
+        })
+      )
+    ),
+    { name: "a leaf ask", md: '::synap-ask{mode="confirm"}' },
+    { name: "an inline ask", md: "Answer :synap-ask[this] please." },
+    {
+      name: "a filled leaf reference",
+      md: '::synap-ask{sessionId="6f1c2b0e-0a52-4c4e-9d33-2d6c0f6d9a11" slot="pick"}',
+    },
+  ];
   const drawsNothing = (md: string) =>
     collectDiagnostics(md).some(
       (d) => d.directive === "synap-ask" && d.code === "missing-ref"
     );
 
-  it("the corpus holds both kinds: blocks the reader cannot draw, and blocks it never reads", () => {
+  it("the corpus holds both kinds, in number", () => {
     const blind = corpus.filter((c) => drawsNothing(c.md));
-    expect(blind.length).toBeGreaterThan(50);
-    expect(corpus.length - blind.length).toBeGreaterThan(40);
+    expect(blind.length).toBeGreaterThan(150);
+    expect(corpus.length - blind.length).toBeGreaterThan(150);
   });
 
   it.each(corpus)("$name", ({ md }) => {
-    if (!drawsNothing(md)) return;
-    expect(holdsAskDefinition([md])).toBe(true);
-    // …and an agent's write of it is refused, a person's kept.
-    expect(() => assertNoUnfiledAskDefinition([md], "agent-1")).toThrow(
-      UnfiledAskDefinitionError
-    );
+    const held = drawsNothing(md);
+    expect(holdsAskDefinition([md])).toBe(held);
+    if (held) {
+      expect(() => assertNoUnfiledAskDefinition([md], "agent-1")).toThrow(
+        UnfiledAskDefinitionError
+      );
+    } else {
+      expect(() => assertNoUnfiledAskDefinition([md], "agent-1")).not.toThrow();
+    }
+    // A person's write keeps its bytes either way.
     expect(() => assertNoUnfiledAskDefinition([md], null)).not.toThrow();
   });
 });

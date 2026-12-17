@@ -213,9 +213,11 @@ describe("planAskDefinitions", () => {
     expect(!r.ok && r.message).toMatch(/names no question/);
   });
 
-  it("a definition inside an HTML comment is refused (the renderer hides it)", () => {
-    const r = planAskDefinitions([`<!--\n${DB}\n-->`]);
-    expect(!r.ok && r.message).toMatch(/HTML comment/);
+  it("a definition inside an HTML comment is not an ask (the reader draws nothing there): no plan, no refusal", () => {
+    expect(planAskDefinitions([`<!--\n${DB}\n-->`])).toEqual({
+      ok: true,
+      plans: [],
+    });
   });
 });
 

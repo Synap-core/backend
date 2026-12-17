@@ -4,6 +4,7 @@ import {
   readEmbed,
   rewriteAskDefinitions,
   scanAskDefinitions,
+  unchangedAskBlocks,
   serializeEmbed,
   ASK_DEFINITION_UNMATERIALIZED,
 } from "./embeds.js";
@@ -43,16 +44,24 @@ describe("scanAskDefinitions", () => {
     expect(scanAskDefinitions(ref)).toEqual({ definitions: [], problems: [] });
   });
 
-  it("a half reference (one attribute) is left alone", () => {
+  it("a half or empty reference is no definition, and a problem: it names no question", () => {
     const md = `:::synap-ask{slot="x"}\n\`\`\`json\n${ASK}\n\`\`\`\n:::`;
-    expect(scanAskDefinitions(md).definitions).toEqual([]);
+    const half = scanAskDefinitions(md);
+    expect(half.definitions).toEqual([]);
+    expect(half.problems[0]?.message).toMatch(/both `sessionId` and `slot`/);
+    const empty = scanAskDefinitions(':::synap-ask{sessionId="" slot=""}\nQ?\n:::');
+    expect(empty.problems[0]?.message).toMatch(/both `sessionId` and `slot`/);
   });
 
   it("no props block and no reference: a problem (it names nothing), never a definition", () => {
     const prose = scanAskDefinitions(":::synap-ask\nJust prose.\n:::");
     expect(prose.definitions).toEqual([]);
     expect(prose.problems).toEqual([
-      { line: 1, message: expect.stringMatching(/names no question/) },
+      {
+        line: 1,
+        message: expect.stringMatching(/names no question/),
+        text: ":::synap-ask\nJust prose.\n:::",
+      },
     ]);
     expect(scanAskDefinitions(":::synap-ask\n:::").problems).toHaveLength(1);
   });
@@ -159,10 +168,11 @@ describe("scanAskDefinitions", () => {
     ).toHaveLength(1);
   });
 
-  it("a definition inside an HTML comment is a problem (the renderer hides it, this scanner would not)", () => {
-    const scan = scanAskDefinitions(`<!--\n${definition()}\n-->`);
-    expect(scan.definitions).toEqual([]);
-    expect(scan.problems[0]?.message).toMatch(/HTML comment/);
+  it("a definition inside an HTML comment is not an ask: the reader draws nothing there, so it is neither filed nor refused", () => {
+    expect(scanAskDefinitions(`<!--\n${definition()}\n-->`)).toEqual({
+      definitions: [],
+      problems: [],
+    });
     // …and after the comment closes it is a definition again.
     expect(
       scanAskDefinitions(`<!-- note -->\n${definition()}`).definitions
@@ -279,3 +289,95 @@ describe("readEmbed on an unmaterialized definition", () => {
     ).toMatch(/sessionId and slot/);
   });
 });
+
+describe("scanAskDefinitions: the reader decides what is an ask", () => {
+  const BARE = ':::synap-ask\n{"mode":"confirm","prompt":"Go?"}\n:::';
+
+  it("a `<!--` in a code span or a code fence before a bare ask does not hide it", () => {
+    for (const before of [
+      "Write `<!--` to open a comment.",
+      "```html\n<!-- an example -->\n<!--\n```",
+    ]) {
+      const scan = scanAskDefinitions(`${before}\n\n${BARE}\n`);
+      expect(scan.problems, before).toHaveLength(1);
+      expect(scan.problems[0]!.message).toMatch(/not in a ```json block/);
+    }
+  });
+
+  it("an ask in a quote or a list item is a problem: the reader draws it, and no question is filed there", () => {
+    const quoted = scanAskDefinitions(
+      `> ${definition().split("\n").join("\n> ")}`
+    );
+    expect(quoted.definitions).toEqual([]);
+    expect(quoted.problems[0]?.message).toMatch(/inside a quote or a list/);
+    const listed = scanAskDefinitions(
+      `- item\n\n  ${definition().split("\n").join("\n  ")}`
+    );
+    expect(listed.definitions).toEqual([]);
+    expect(listed.problems[0]?.message).toMatch(/inside a quote or a list/);
+  });
+
+  it("a leaf or inline synap-ask is a problem (it draws nothing)", () => {
+    expect(
+      scanAskDefinitions('::synap-ask{mode="confirm"}').problems[0]?.message
+    ).toMatch(/not a leaf or inline/);
+    expect(
+      scanAskDefinitions("Answer :synap-ask[this] please.").problems[0]?.message
+    ).toMatch(/not a leaf or inline/);
+  });
+
+  it("a reference with both attributes filled is neither, in a quote too", () => {
+    const ref = `:::synap-ask{sessionId="${SESSION}" slot="x"}\nQ?\n:::`;
+    expect(scanAskDefinitions(`> ${ref.split("\n").join("\n> ")}`)).toEqual({
+      definitions: [],
+      problems: [],
+    });
+  });
+
+  it("`unchanged` leaves alone a block carried back byte-identical, and judges one added or changed", () => {
+    const stored = `# Plan\n\n${BARE}\n\nText.`;
+    const edited = stored.replace("Text.", "Text, edited.");
+    const keep = unchangedAskBlocks(stored, edited);
+    expect(scanAskDefinitions(edited, { unchanged: keep })).toEqual({
+      definitions: [],
+      problems: [],
+    });
+    // A second copy of the same block is ADDED: judged.
+    const twice = `${edited}\n\n${BARE}\n`;
+    expect(
+      scanAskDefinitions(twice, { unchanged: unchangedAskBlocks(stored, twice) })
+        .problems
+    ).toHaveLength(2);
+    // A changed block is judged.
+    const changed = stored.replace("Go?", "Go now?");
+    expect(
+      scanAskDefinitions(changed, {
+        unchanged: unchangedAskBlocks(stored, changed),
+      }).problems
+    ).toHaveLength(1);
+    // An unchanged DEFINITION is not filed again either.
+    const withDef = `${stored}\n\n${definition()}\n`;
+    expect(
+      scanAskDefinitions(withDef, {
+        unchanged: unchangedAskBlocks(withDef, withDef),
+      }).definitions
+    ).toEqual([]);
+  });
+
+  it("scans a 1M-character body holding 400 asks in one linear pass (bounded time)", () => {
+    const filler = "Some prose that goes on for a while. ".repeat(70);
+    const parts: string[] = [];
+    for (let i = 0; i < 400; i++) parts.push(filler, i % 2 ? BARE : definition());
+    const md = parts.join("\n\n");
+    expect(md.length).toBeGreaterThan(1_000_000);
+    const t0 = performance.now();
+    const scan = scanAskDefinitions(md);
+    const ms = performance.now() - t0;
+    expect(scan.definitions).toHaveLength(200);
+    expect(scan.problems).toHaveLength(200);
+    // Measured well under this on the devbox; a per-ask re-join of the text
+    // before it (the old comment check) is O(asks x size).
+    expect(ms).toBeLessThan(20_000);
+  });
+});
+
