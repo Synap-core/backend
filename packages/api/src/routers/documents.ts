@@ -240,6 +240,24 @@ const CreateDocumentSchema = z.object({
 // and a non-canonical one casts to NULL, and one NULL in a NOT IN list makes
 // the predicate NULL for every row (an empty "not attached" answer).
 
+// ── `documents.list`: the caller's own documents ────────────────────────────
+//
+// The one list of documents a person can read (their floor,
+// `accessScopeWhere`; filed documents only, `filedDocumentWhere`). Pod admin
+// › Data › Documents reads it with its filters; Home's page picker and the
+// chat's mentions read it with none, and get the same answer as before the
+// filters existed (`total` stays the page's row count, `pagination.total`
+// is added only for `withTotal`).
+export const documentsListInput = paginatedInput.extend({
+  type: DocumentTypeSchema.optional(),
+  /** Words in the document's title (wildcards matched as typed). */
+  search: z.string().trim().max(200).optional(),
+  /** One space the caller can read; omitted = every document they can read. */
+  workspaceId: z.string().uuid().optional(),
+  /** Also count every match (`pagination.total`): one more read, no rows. */
+  withTotal: z.boolean().optional(),
+});
+
 export const DOCUMENTS_ADMIN_PAGES_MAX_LIMIT = 100;
 
 /** A page's type: an HTML artifact, or any other document (attached). */
@@ -1068,14 +1086,13 @@ export const documentsRouter = router({
     }),
 
   /**
-   * List user's documents
+   * The documents the caller can read (their own floor), newest change
+   * first. Filters narrow it (`documentsListInput`); `withTotal` adds how
+   * many match in all (`pagination.total`). Called with none of them it
+   * answers exactly as before (Home's page picker, the chat's mentions).
    */
   list: protectedProcedure
-    .input(
-      paginatedInput.extend({
-        type: DocumentTypeSchema.optional(),
-      })
-    )
+    .input(documentsListInput)
     .query(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
 
@@ -1103,16 +1120,43 @@ export const documentsRouter = router({
       if (input.type) {
         conditions.push(eq(documents.type, input.type));
       }
+      // Pod admin › Data › Documents: words in the title, one space. Both
+      // narrow the floor above, never widen it.
+      const term = input.search?.trim();
+      if (term) {
+        conditions.push(
+          ilike(documents.title, `%${escapeLikePattern(term)}%`)
+        );
+      }
+      if (input.workspaceId) {
+        conditions.push(eq(documents.workspaceId, input.workspaceId));
+      }
+      const where = and(...conditions);
 
-      const docs = await db
-        .select(documentReadColumns)
-        .from(documents)
-        .where(and(...conditions))
-        .orderBy(desc(documents.updatedAt))
-        .limit(input.limit + 1)
-        .offset(input.offset);
+      // The page and, only when asked, its count run together: the count
+      // reads no row (read-performance "count without rows"). `id` breaks a
+      // tie in `updatedAt`, so offset pages never repeat or skip a row.
+      const [docs, counted] = await Promise.all([
+        db
+          .select(documentReadColumns)
+          .from(documents)
+          .where(where)
+          .orderBy(desc(documents.updatedAt), desc(documents.id))
+          .limit(input.limit + 1)
+          .offset(input.offset),
+        input.withTotal
+          ? db
+              .select({ count: drizzleSql<number>`count(*)::int` })
+              .from(documents)
+              .where(where)
+          : Promise.resolve(null),
+      ]);
 
-      const { items, pagination } = buildPaginatedResponse(docs, input);
+      const { items, pagination } = buildPaginatedResponse(
+        docs,
+        input,
+        counted ? Number(counted[0]?.count ?? 0) : undefined
+      );
 
       return {
         // The release pointer (0533) stays out, as in `get`.

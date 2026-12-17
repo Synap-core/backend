@@ -53,6 +53,7 @@ export type NavIconName =
   | "LayoutDashboard"
   | "Cog"
   | "BookOpen"
+  | "FileText"
   | "GraduationCap"
   | "VenetianMask";
 
@@ -333,6 +334,18 @@ export const NAV_PAGES = [
     label: "Entities",
     icon: "Database",
     kind: "entity",
+    audience: "admin",
+    spaceFilter: true,
+  },
+  {
+    // Every document the person can read, in one list (founder, 17 Dec
+    // 2026, plan v4: documents are a first-class part of the pod, under
+    // Data). Its read is the person's own floor (`documents.list`).
+    id: "documents",
+    href: "/documents",
+    label: "Documents",
+    icon: "FileText",
+    kind: "document",
     audience: "admin",
     spaceFilter: true,
   },
@@ -833,7 +846,7 @@ export const NAV_GROUPS = [
         label: "Data",
         icon: "Database",
         href: "/data",
-        pages: ["kinds", "entities"],
+        pages: ["kinds", "entities", "documents"],
       },
       {
         id: "engine",

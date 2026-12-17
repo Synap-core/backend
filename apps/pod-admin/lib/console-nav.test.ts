@@ -200,6 +200,7 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
 describe("activeSectionId", () => {
   it("names the section of a page it lists, and of its own page", () => {
     expect(activeSectionId("/kinds")).toBe("data");
+    expect(activeSectionId("/documents")).toBe("data");
     expect(activeSectionId("/data")).toBe("data");
     expect(activeSectionId("/automations/a1")).toBe("engine");
     expect(activeSectionId("/knowhow/rules")).toBe("knowhow");

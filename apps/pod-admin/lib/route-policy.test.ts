@@ -181,6 +181,7 @@ describe("member console", () => {
     "/data",
     "/kinds",
     "/entities",
+    "/documents",
     "/engine",
     "/applications",
     "/devices",

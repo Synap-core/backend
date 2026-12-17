@@ -10,7 +10,7 @@ import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
   "about.data":
-    "What your pod holds: the kinds of things and the things themselves.",
+    "What your pod holds: the kinds of things, the things themselves and your documents.",
   "about.engine":
     "What runs by itself: the event, the automation that reacts, the process it starts, and the tools they use.",
   "about.knowhow":
@@ -22,6 +22,8 @@ export const en = {
   "page.kinds":
     "The kinds of things your pod knows, their fields and how each one moves.",
   "page.entities": "Every record in your pod, across spaces.",
+  "page.documents":
+    "Every document you can read: briefs, notes, reports and web pages.",
   "page.processes":
     "Playbooks seen whole: their steps, what they need, who may run them.",
   "page.automations":
@@ -85,7 +87,7 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   "about.data":
-    "Ce que contient votre pod : les types de choses et les choses elles-mêmes.",
+    "Ce que contient votre pod : les types de choses, les choses elles-mêmes et vos documents.",
   "about.engine":
     "Ce qui tourne tout seul : l’évènement, l’automatisation qui réagit, le processus qu’elle lance et les outils qu’ils utilisent.",
   "about.knowhow":
@@ -97,6 +99,8 @@ export const fr: Catalog<typeof en> = {
   "page.kinds":
     "Les types de choses que connaît votre pod, leurs champs et leur cycle de vie.",
   "page.entities": "Chaque fiche de votre pod, dans tous les espaces.",
+  "page.documents":
+    "Tous les documents que vous pouvez lire : notes, comptes rendus, rapports et pages web.",
   "page.processes":
     "Les playbooks vus en entier : leurs étapes, leurs besoins, qui peut les lancer.",
   "page.automations":

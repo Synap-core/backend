@@ -1,0 +1,189 @@
+/**
+ * Data › Documents as drawn: each state says what it is (a FAILED read is
+ * the error with Retry, never "No documents yet"; a failed refresh keeps
+ * the rows), each row is one door to the document's page, the page asks
+ * `documents.list` with the filters of its address, and the default state
+ * holds ONE filled act, "New document".
+ */
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const SPACE = "aaaaaaaa-0000-4000-8000-000000000001";
+const DOC_A = "11111111-0000-4000-8000-000000000001";
+const DOC_B = "22222222-0000-4000-8000-000000000002";
+
+type Read = {
+  isLoading: boolean;
+  isError: boolean;
+  error: unknown;
+  data: unknown;
+};
+const answered = (data: unknown): Read => ({
+  isLoading: false,
+  isError: false,
+  error: null,
+  data,
+});
+
+const h = vi.hoisted(() => ({
+  search: "",
+  list: null as unknown as Read,
+  spaces: null as unknown as Read,
+  asked: [] as unknown[],
+}));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => "/documents",
+  useSearchParams: () => new URLSearchParams(h.search),
+}));
+vi.mock("../../../../lib/trpc", () => ({
+  trpc: {
+    documents: {
+      list: {
+        useQuery: (input: unknown) => {
+          h.asked.push(input);
+          return { ...h.list, refetch: () => {} };
+        },
+      },
+      create: {
+        useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+      },
+    },
+    workspaces: {
+      list: { useQuery: () => ({ ...h.spaces, refetch: () => {} }) },
+    },
+  },
+}));
+
+import { en } from "./copy";
+import { DocumentsPage } from "./documents-page";
+
+const ROWS = [
+  {
+    id: DOC_A,
+    title: "Launch brief",
+    type: "markdown",
+    workspaceId: SPACE,
+    updatedAt: new Date("2026-12-16T10:00:00Z"),
+  },
+  {
+    id: DOC_B,
+    title: "Launch deck",
+    type: "html",
+    workspaceId: null,
+    updatedAt: new Date("2026-12-15T10:00:00Z"),
+  },
+];
+const page = (rows: unknown[], total = rows.length) => ({
+  documents: rows,
+  total: rows.length,
+  pagination: { hasMore: false, limit: 25, offset: 0, total },
+});
+const draw = () => renderToStaticMarkup(<DocumentsPage />);
+const count = (html: string, text: string) => html.split(text).length - 1;
+
+beforeEach(() => {
+  h.search = "";
+  h.asked = [];
+  h.list = answered(page(ROWS));
+  h.spaces = answered([{ id: SPACE, name: "Sales" }]);
+});
+
+describe("DocumentsPage", () => {
+  it("draws a failed read as the error with Retry, never as an empty list", () => {
+    h.list = {
+      isLoading: false,
+      isError: true,
+      error: new Error("pod down"),
+      data: undefined,
+    };
+    const html = draw();
+    expect(html).toContain(en["list.failed"]);
+    expect(html).toContain('role="alert"');
+    expect(html).toContain(">Retry<");
+    expect(html).not.toContain(en["list.empty"]);
+    expect(html).not.toContain(en["list.noMatch"]);
+  });
+
+  it("keeps the rows read last time when a refresh fails, and says so", () => {
+    h.list = { ...answered(page(ROWS)), isError: true, error: new Error("x") };
+    const html = draw();
+    expect(html).toContain("Launch brief");
+    expect(html).toContain(en["list.partial"]);
+    expect(html).toContain(en["list.retry"]);
+    expect(html).not.toContain(en["list.failed"]);
+  });
+
+  it("draws no state word while the first read is on its way", () => {
+    h.list = { isLoading: true, isError: false, error: null, data: undefined };
+    const html = draw();
+    for (const k of ["list.failed", "list.empty", "list.noMatch"] as const) {
+      expect(html).not.toContain(en[k]);
+    }
+  });
+
+  it("invites to write the first document when there is none", () => {
+    h.list = answered(page([]));
+    const html = draw();
+    expect(html).toContain(en["list.empty"]);
+    expect(html).toContain(en["list.emptyAct"]);
+    expect(html).not.toContain(en["list.clear"]);
+  });
+
+  it("offers Clear filters when the filters match nothing", () => {
+    h.search = "type=html";
+    h.list = answered(page([]));
+    const html = draw();
+    expect(html).toContain(en["list.noMatch"]);
+    expect(html).toContain(en["list.clear"]);
+    expect(html).not.toContain(en["list.empty"]);
+  });
+
+  it("makes each row one door to its document's page, with its space, type and change", () => {
+    const html = draw();
+    expect(count(html, `href="/open/document/${DOC_A}"`)).toBe(1);
+    expect(count(html, `href="/open/document/${DOC_B}"`)).toBe(1);
+    expect(html).toContain("Sales");
+    expect(html).toContain(en["row.podWide"]);
+    expect(html).toContain(en["type.markdown"]);
+    expect(html).toContain(en["type.html"]);
+  });
+
+  it("says a space's name could not be read, never a raw id", () => {
+    h.spaces = {
+      isLoading: false,
+      isError: true,
+      error: new Error("x"),
+      data: undefined,
+    };
+    const html = draw();
+    expect(html).toContain(en["row.spaceFailed"]);
+    expect(html).not.toContain(`>${SPACE}<`);
+  });
+
+  it("asks the list with its count and the filters of its address", () => {
+    h.search = `space=${SPACE}&type=html`;
+    draw();
+    expect(h.asked.at(-1)).toEqual({
+      limit: 25,
+      offset: 0,
+      withTotal: true,
+      workspaceId: SPACE,
+      type: "html",
+    });
+  });
+
+  it("holds one filled act, New document, in every state", () => {
+    for (const list of [
+      answered(page(ROWS)),
+      answered(page([])),
+      { isLoading: false, isError: true, error: new Error("x"), data: undefined },
+    ]) {
+      h.list = list;
+      const html = draw();
+      expect(count(html, `>${en["new.label"]}<`)).toBe(1);
+      expect(count(html, "bg-primary")).toBeLessThanOrEqual(1);
+    }
+  });
+});
