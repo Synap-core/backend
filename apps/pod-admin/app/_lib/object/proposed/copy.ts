@@ -38,6 +38,8 @@ export const en = {
   // A board change decided shape by shape: each shape can be left out.
   "board.shapes.toggle": "Choose shapes · {kept} of {n} will change",
   "board.shapes.label": "The shapes this change touches",
+  "board.shapes.none":
+    "Every shape is left out: approving changes nothing on the board.",
   "board.shape.name": "Shape {n}",
   "board.shape.text": "“{text}”",
   "board.shape.line": "{name}: {what}",
@@ -78,6 +80,8 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {Retire # forme du tableau} other {Retire # formes du tableau}}",
   "board.shapes.toggle": "Choisir les formes · {kept} sur {n} changeront",
   "board.shapes.label": "Les formes que touche cette modification",
+  "board.shapes.none":
+    "Toutes les formes sont laissées de côté\u00a0: approuver ne change rien au tableau.",
   "board.shape.name": "Forme {n}",
   "board.shape.text": "«\u00a0{text}\u00a0»",
   "board.shape.line": "{name} : {what}",

@@ -159,7 +159,8 @@ export function ProposedBoardRendered({
 /**
  * "Choose shapes · 2 of 3 will change": folded until opened, then one row
  * per shape of this request, each with Leave out / Put back. A left-out row
- * is struck AND says so in words. What was just pressed holds until the
+ * is struck AND says so in words. Every shape left out: a line says that
+ * approving changes nothing on the board. What was just pressed holds until the
  * request is read again (`ItemLeaveOut` invalidates it).
  */
 function BoardShapes({
@@ -203,6 +204,18 @@ function BoardShapes({
       >
         {t("board.shapes.toggle", { kept, n: rows.length })}
       </Button>
+      {/* Approving then writes nothing (approved with no effect, as an
+          update pack whose items were all rejected): said before the bar,
+          folded or not, never a surprise. */}
+      {kept === 0 && (
+        <p
+          role="status"
+          data-board-shapes-none=""
+          className="text-[12.5px] text-foreground/80"
+        >
+          {t("board.shapes.none")}
+        </p>
+      )}
       {open && (
         <ul
           id={listId}

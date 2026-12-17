@@ -162,6 +162,21 @@ describe("Choose shapes: leave a shape out of a board change", () => {
     expect(row("shape:a")?.hasAttribute("data-left-out")).toBe(false);
   });
 
+  it("every shape left out: says, before the bar, that approving changes nothing", () => {
+    mount(request(TWO));
+    expect(host.querySelector("[data-board-shapes-none]")).toBeNull();
+    mount(
+      request(TWO, {
+        "shape:a": { status: "reject" },
+        "shape:b": { status: "reject" },
+      })
+    );
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector("[data-board-shapes-none]")?.textContent).toBe(
+      "Every shape is left out: approving changes nothing on the board."
+    );
+  });
+
   it("not offered: one shape (decide it whole), or a reader who cannot decide", () => {
     mount(request([TWO[0]!]));
     expect(toggle()).toBeNull();
