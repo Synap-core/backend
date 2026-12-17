@@ -585,7 +585,10 @@ describe("M6: the card reads the needs-you rule's Working clock, not any-actor l
     // One fact away each: a live runner beside it, a failed runners read
     // (nothing claimed), the D1 reading of an older pod.
     expect(
-      stateOf({ ...owed, live: { ...ended, runner: { ...runner, live: true } } })
+      stateOf({
+        ...owed,
+        live: { ...ended, runner: { ...runner, live: true } },
+      })
     ).toBe("working");
     expect(stateOf({ ...owed, live: { ...ended, runner: null } })).toBe(
       "working"
@@ -594,9 +597,9 @@ describe("M6: the card reads the needs-you rule's Working clock, not any-actor l
       stateOf({ ...owed, live: { ...ended, lastAgentWorkAt: undefined } })
     ).toBe("needs_you");
     // A turn in flight is still an agent at work.
-    expect(
-      stateOf({ ...owed, live: { ...ended, turnInFlight: true } })
-    ).toBe("working");
+    expect(stateOf({ ...owed, live: { ...ended, turnInFlight: true } })).toBe(
+      "working"
+    );
   });
 });
 

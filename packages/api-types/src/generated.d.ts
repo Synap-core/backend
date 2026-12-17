@@ -87,6 +87,11 @@ declare const RUN_END_RESULTS: readonly [
 ];
 export type RunEndResult = (typeof RUN_END_RESULTS)[number];
 /**
+ * The status key of an ended run's words (`resolveStatusLabel`, en and fr):
+ * a door hands the key, the reader resolves it in its own language.
+ */
+export type RunEndLabelKey = `run_${RunEndResult}`;
+/**
  * The session's live state in ONE word, for the doors that print it (the
  * continuation packet's `live.state`, the status read): `working` by THE rule
  * above; else `ended` when its newest run ended (`sessionRunEnded`, how:
@@ -4222,9 +4227,12 @@ export interface StatusOfWorkItem {
 	 * run ended and none is live, how in `ended`: `sessionLiveState`).
 	 */
 	live: {
-		/** How the newest run ended, when `state` is `ended`. Absent = an older pod. */
+		/**
+		 * How the newest run ended, when `state` is `ended`; its words by key
+		 * (`labelKey`, `resolveStatusLabel`). Absent = an older pod.
+		 */
 		ended?: (SessionLiveEnd & {
-			label: string;
+			labelKey: RunEndLabelKey;
 		}) | null;
 		lastActivityAt: string | null;
 		state: SessionLiveState;
@@ -29721,12 +29729,13 @@ export interface ContinuationPacket {
 	live: {
 		/**
 		 * How the newest run ended, when `state` is `ended` (else null): what
-		 * it left behind (`delivered` / `blocked` / `no_result`), its words
-		 * (`label`, status `run_<result>`), its verdict and exit code as the
-		 * run said them, and when.
+		 * it left behind (`delivered` / `blocked` / `no_result`), the key
+		 * of its words (`labelKey`, status `run_<result>`: the reader
+		 * resolves it with `resolveStatusLabel`), its verdict and exit code
+		 * as the run said them, and when.
 		 */
 		ended: (SessionLiveEnd & {
-			label: string;
+			labelKey: RunEndLabelKey;
 		}) | null;
 		lastActivityAt: string | null;
 		measuredAt: string;
@@ -29940,9 +29949,12 @@ export interface StatusOf {
 	 * = its newest run ended and none is live: `sessionLiveState`).
 	 */
 	live?: {
-		/** How the newest run ended, when `state` is `ended`; else null. */
+		/**
+		 * How the newest run ended, when `state` is `ended`; else null. Its
+		 * words by key (`labelKey`, `resolveStatusLabel`).
+		 */
 		ended?: (SessionLiveEnd & {
-			label: string;
+			labelKey: RunEndLabelKey;
 		}) | null;
 		lastActivityAt: string | null;
 		state: SessionLiveState;
