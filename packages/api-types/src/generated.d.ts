@@ -1052,6 +1052,138 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 	}, z.core.$strip>
 ], "mode">;
 export type Ask = z.infer<typeof AskSchema>;
+declare const AskAnswerValueSchema: z.ZodDiscriminatedUnion<[
+	z.ZodObject<{
+		type: z.ZodLiteral<"text">;
+	}, z.core.$strip>,
+	z.ZodObject<{
+		confirmed: z.ZodBoolean;
+		type: z.ZodLiteral<"confirm">;
+	}, z.core.$strip>,
+	z.ZodObject<{
+		chip: z.ZodObject<{
+			caution: z.ZodOptional<z.ZodString>;
+			description: z.ZodOptional<z.ZodString>;
+			icon: z.ZodOptional<z.ZodString>;
+			label: z.ZodString;
+			media: z.ZodOptional<z.ZodObject<{
+				alt: z.ZodOptional<z.ZodString>;
+				kind: z.ZodEnum<{
+					audio: "audio";
+					image: "image";
+					video: "video";
+				}>;
+				ref: z.ZodUnion<readonly [
+					z.ZodObject<{
+						url: z.ZodString;
+					}, z.core.$strict>,
+					z.ZodObject<{
+						assetId: z.ZodString;
+					}, z.core.$strict>,
+					z.ZodObject<{
+						entityId: z.ZodString;
+					}, z.core.$strict>
+				]>;
+			}, z.core.$strip>>;
+			recommended: z.ZodOptional<z.ZodBoolean>;
+			value: z.ZodOptional<z.ZodString>;
+		}, z.core.$strip>;
+		then: z.ZodOptional<z.ZodObject<{
+			caution: z.ZodOptional<z.ZodString>;
+			description: z.ZodOptional<z.ZodString>;
+			icon: z.ZodOptional<z.ZodString>;
+			label: z.ZodString;
+			media: z.ZodOptional<z.ZodObject<{
+				alt: z.ZodOptional<z.ZodString>;
+				kind: z.ZodEnum<{
+					audio: "audio";
+					image: "image";
+					video: "video";
+				}>;
+				ref: z.ZodUnion<readonly [
+					z.ZodObject<{
+						url: z.ZodString;
+					}, z.core.$strict>,
+					z.ZodObject<{
+						assetId: z.ZodString;
+					}, z.core.$strict>,
+					z.ZodObject<{
+						entityId: z.ZodString;
+					}, z.core.$strict>
+				]>;
+			}, z.core.$strip>>;
+			recommended: z.ZodOptional<z.ZodBoolean>;
+			value: z.ZodOptional<z.ZodString>;
+		}, z.core.$strip>>;
+		type: z.ZodLiteral<"chip">;
+	}, z.core.$strip>,
+	z.ZodObject<{
+		type: z.ZodLiteral<"form">;
+		values: z.ZodPipe<z.ZodRecord<z.ZodString, z.ZodUnknown>, z.ZodTransform<Record<string, unknown>, Record<string, unknown>>>;
+	}, z.core.$strip>,
+	z.ZodObject<{
+		ref: z.ZodDiscriminatedUnion<[
+			z.ZodObject<{
+				kind: z.ZodLiteral<"secret">;
+				vaultRef: z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>;
+			}, z.core.$strip>,
+			z.ZodObject<{
+				connectionId: z.ZodString;
+				kind: z.ZodLiteral<"connection">;
+			}, z.core.$strip>,
+			z.ZodObject<{
+				fileId: z.ZodString;
+				kind: z.ZodLiteral<"file">;
+			}, z.core.$strip>
+		], "kind">;
+		type: z.ZodLiteral<"provide">;
+	}, z.core.$strip>,
+	z.ZodObject<{
+		reason: z.ZodOptional<z.ZodString>;
+		type: z.ZodLiteral<"declined">;
+	}, z.core.$strip>
+], "type">;
+export type AskAnswerValue = z.infer<typeof AskAnswerValueSchema>;
+/** The slot fields the fate and the card read — structural, off `ExpectedOutput`. */
+export interface AskCardSlot {
+	label: string;
+	kind?: string | null;
+	owner?: string | null;
+	blockedReason?: string | null;
+	why?: string | null;
+	ask?: Ask | null;
+	owedSince?: string | null;
+	askCause?: AskCause | null;
+	criterionKey?: string | null;
+	paramName?: string | null;
+	/** What moves on the answer (`ExpectedOutput.unblocks`). */
+	unblocks?: string | null;
+	/** A relayed answer waiting for the person's tap — its own clock. */
+	pendingRelay?: AskCardPendingRelay | null;
+	/** The closing agent kept it owed past its session: it no longer ends with it. */
+	keptOwedAt?: string | null;
+	/** The person set it aside until then ("Later", `../needs-you/set-aside.ts`). */
+	laterUntil?: string | null;
+	/** The asking agent's user id (`ExpectedOutput.askedBy`). */
+	askedBy?: string | null;
+	/**
+	 * Its display name, resolved by the pod (`askedByName`). `askCardView`
+	 * names the asker from it when the caller passes no `askerName`.
+	 */
+	askedByName?: string | null;
+}
+/**
+ * A slot's `pendingRelay` as the card reads it: `PendingRelayedAnswer`,
+ * every field optional, so a wire row that parsed only part of it still
+ * draws what it has.
+ */
+export interface AskCardPendingRelay {
+	text?: string | null;
+	value?: AskAnswerValue | null;
+	relayedBy?: string | null;
+	quote?: string | null;
+	relayedAt?: string | null;
+}
 /**
  *   `expires`          — an ephemeral ask with a lifetime: lapses at
  *                        `expiresAt`. `orSessionEnd` when it is bound to a
@@ -8304,6 +8436,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"status",
 		"kind",
 		"limit"
+	];
+	readonly "sessions.room": readonly [
+		"channelId"
 	];
 	readonly "space.health": readonly [
 	];
@@ -38221,6 +38356,303 @@ export type LeanOutcomesSection = {
 	reason: string;
 	status: "unavailable";
 };
+/** A slot as the pod ships it on focus_sessions.expectedOutputs (only the fields the room reads). */
+export interface RoomSlot {
+	key?: string;
+	label: string;
+	/** 'human' = the person owes it. */
+	owner?: string | null;
+	/** 'done' = met. */
+	status?: string | null;
+	/** Set (any value, `""` included) = retired. */
+	retiredAt?: string | null;
+	/** Only a real `true` makes it optional. */
+	optional?: boolean | null;
+	/** The slot's kind (`criterion` = a grade slot, never decided by an answer). */
+	kind?: string | null;
+	criterionKey?: string | null;
+	/** The decision the person's answer filed. */
+	decisionId?: string | null;
+	why?: string | null;
+	ask?: ({
+		mode?: string;
+		options?: Array<{
+			label: string;
+			recommended?: boolean;
+			value?: string;
+		}>;
+		prompt?: string;
+	} & Record<string, unknown>) | null;
+	/** ISO. */
+	owedSince?: string | null;
+	answer?: ({
+		answeredAt?: string | null;
+		answeredBy?: string | null;
+		askSnapshot?: {
+			mode?: string;
+		} | null;
+		messageId?: string | null;
+		text?: string | null;
+		value?: unknown;
+	} & Record<string, unknown>) | null;
+}
+/** Who works the session, from GET /focus-sessions/:id `holder` (SessionHolder) and `runners`. */
+export type AgentLine = 
+/** A live runner busy / a pod agent mid-turn. */
+{
+	computer: string | null;
+	name: string;
+	since: string | null;
+	state: "working";
+}
+/** Live, idle: it will get messages. */
+ | {
+	computer: string | null;
+	lastSeenAt: string | null;
+	name: string;
+	state: "reachable";
+}
+/** A known agent, not live (e.g. Claude Code closed). */
+ | {
+	computer: string | null;
+	lastSeenAt: string | null;
+	name: string;
+	state: "unreachable";
+}
+/** Nothing runs it: messages wait. */
+ | {
+	computer: null;
+	name: null;
+	state: "nobody";
+}
+/** The read did not say (never folded into 'nobody'). */
+ | {
+	state: "unknown";
+};
+/**
+ * A section as a session read ships it: a bare list, an `{status:'ok', items}`
+ * section, or `{status:'unavailable', reason}`. Absent (`undefined`) = the
+ * read did not carry it: no cards, and not a failure.
+ */
+export type RoomSection<T> = readonly T[] | {
+	items: readonly T[];
+	status: "ok";
+	total?: number;
+} | {
+	reason: string;
+	status: "unavailable";
+};
+/** A role (a personality slug) an agent wears on a session (`metadata.handedRole`). */
+export interface RoomRole {
+	slug: string;
+	/** The role's name, when the read resolved it; `null` = only the slug is known. */
+	label: string | null;
+}
+/** A proposal filed on the session (`PacketProposalItem`, plus its review graph when read). */
+export interface RoomProposalFacts {
+	id: string;
+	/** Imperative: what approving it will do. */
+	title?: string | null;
+	proposalType?: string | null;
+	/** ISO. */
+	createdAt?: string | null;
+	/** Absent = pending (the packet lists pending ones only); any other word = decided. */
+	status?: string | null;
+	/** Its review graph: a plan's sessions and the links between them. */
+	graph?: ProposalReviewGraph | null;
+}
+/** A child session (`PacketChildItem`, plus what the room read adds per child). */
+export interface RoomChildFacts {
+	id: string;
+	title?: string | null;
+	status?: string | null;
+	statusLabel?: string | null;
+	/** ISO: when it was spawned; orders the card. */
+	createdAt?: string | null;
+	/** SessionHolder (bare or its section): who works it. */
+	holder?: unknown;
+	/** Its session_runners (bare list or section): live state and run count. */
+	runners?: unknown;
+	/** Its `metadata.handedRole` (`{[agentUserId]: slug}`, lane L1). */
+	handedRole?: unknown;
+	/** Its room's newest message. */
+	lastMessage?: {
+		at?: string | null;
+		author?: string | null;
+		text?: string | null;
+	} | null;
+	/** Its declared outputs (`expected_outputs`): its open question comes from them. */
+	slots?: RoomSection<RoomSlot> | null;
+}
+/** A recorded work unit (`PacketWorkUnitItem`): a PR or branch outcome. */
+export interface RoomWorkUnitFacts {
+	key?: string | null;
+	label?: string | null;
+	url?: string | null;
+	state?: string | null;
+	/**
+	 * The state the pod recorded for the change (`{status: 'ok', label}`; the
+	 * packet carries it as `prState`, the frame read passes it on here).
+	 */
+	changeState?: unknown;
+}
+/** Everything `roomCards` reads about ONE session. */
+export interface RoomFacts {
+	/** This session: a plan's steps name it as their parent. */
+	sessionId: string;
+	/** Pending proposals filed on it (`userMustDecide.proposals`), each with its graph when read. */
+	proposals?: RoomSection<RoomProposalFacts>;
+	/** Its children (`children`), each with holder, runners, last line, slots. */
+	children?: RoomSection<RoomChildFacts>;
+	/** Its outcomes, as `projectSessionOutcomes` made them (`outcomes.outcomes`). */
+	outcomes?: RoomSection<SessionOutcome>;
+	/** Its recorded work units (`workUnits`). */
+	workUnits?: RoomSection<RoomWorkUnitFacts>;
+}
+/**
+ * One step of a plan: a child session the plan will create. The agent and
+ * role it is handed to come with lane L6 (the plan op names them); until the
+ * review graph carries them, the card shows none.
+ */
+export interface RoomPlanStep {
+	/** The step's handle inside the plan: a key, never shown. */
+	ref: string;
+	/** `displayTitle`, computed by the pod (`resolveSessionTitle`). */
+	title: string;
+	goal: string;
+	/** Refs of the plan steps it waits on. */
+	after: string[];
+	/** Run order: 1 starts first; steps with the same number run side by side. */
+	order: number;
+}
+/** A plan waiting on the person: a pending proposal that creates child sessions. */
+export interface RoomPlanCard {
+	proposalId: string;
+	title: string | null;
+	/** In run order, then plan order. */
+	steps: RoomPlanStep[];
+}
+/** A child session: who works it, as what, where it stands, what it asks. */
+export interface RoomChildCard {
+	sessionId: string;
+	title: string | null;
+	status: string | null;
+	statusLabel: string | null;
+	/** Who works it and whether it is live (`agentLineOf`). */
+	agent: AgentLine;
+	/**
+	 * The user id of the agent that holds it (the holder's agent), so an act
+	 * on its run (Stop, `stop-session`) names the agent the person was shown;
+	 * `null` = no agent holds it, or the read did not name one.
+	 */
+	agentUserId: string | null;
+	role: RoomRole | null;
+	/** Its agent's computer; `null` = none known. */
+	computer: string | null;
+	lastLine: {
+		at: string | null;
+		author: string | null;
+		text: string;
+	} | null;
+	/**
+	 * Its first open question for the person (`isOpenQuestion`): the slot, for
+	 * the ask card, and its heading, from `askCardView` (never re-derived).
+	 * `null` = none open, or its slots unread (see `openQuestions`).
+	 */
+	question: {
+		heading: string;
+		slot: AskCardSlot;
+	} | null;
+	/**
+	 * How many questions it has open for the person; `null` = its slots were
+	 * not read or failed to read (unknown, never "none").
+	 */
+	openQuestions: number | null;
+	/** "Run n of m" when it ran more than once; `null` = one run or unread. */
+	run: {
+		n: number;
+		of: number;
+	} | null;
+	/** The run now took over from an earlier one (`HolderRunner.tookOver`). */
+	tookOverFrom: {
+		computer: string | null;
+		lastSeenAt: string;
+	} | null;
+}
+/** A result the session made: an outcome met, or claimed and waiting on its check. */
+export interface RoomResultCard {
+	/** The outcome's key (`deriveSlotKeys`). */
+	key: string;
+	label: string;
+	kind: string;
+	owner: "agent" | "human";
+	/** `met` = delivered or proven; `claimed` = the agent says so, not checked yet. */
+	state: "claimed" | "met";
+	/** Which door met it; `null` while claimed. */
+	metBy: SessionOutcome["metBy"];
+	/** The recorded work unit of the same key (a PR), when there is one. */
+	workUnit: {
+		/** The recorded change state's word (`changeState.label`), when read. */
+		changeLabel: string | null;
+		label: string | null;
+		url: string | null;
+	} | null;
+	/**
+	 * The input of its review bundle read (tRPC `focusSessions.reviewBundle`,
+	 * Hub `GET /focus-sessions/:id/review?outputKey=`): the bundle is read when
+	 * the card opens, never carried here.
+	 */
+	review: {
+		outputKey: string;
+		sessionId: string;
+	};
+}
+/** Any other pending proposal filed on the session. */
+export interface RoomProposalCard {
+	proposalId: string;
+	title: string | null;
+	proposalType: string | null;
+}
+/** A card in the room, with the time it is drawn at (`""` = no time: drawn last). */
+export type RoomCardItem = {
+	at: string;
+	kind: "plan";
+	plan: RoomPlanCard;
+} | {
+	at: string;
+	child: RoomChildCard;
+	kind: "child";
+} | {
+	at: string;
+	kind: "result";
+	result: RoomResultCard;
+} | {
+	at: string;
+	kind: "proposal";
+	proposal: RoomProposalCard;
+};
+export interface RoomCards {
+	/** In card order: plans, children, results, proposals (each in read order). */
+	items: RoomCardItem[];
+	/** Sections that failed to read: their cards are unknown, not absent. */
+	unavailable: Array<{
+		reason: string;
+		section: keyof Omit<RoomFacts, "sessionId">;
+	}>;
+}
+/**
+ * What a session's room reads of its work (frame read `sessions.room`, tRPC
+ * `focusSessions.room`, frame contract 39): the cards of the session the
+ * room's channel belongs to, from {@link roomCards}. `sessionId: null` = the
+ * channel is not a session's room (no cards, and not a failure). A section
+ * that failed to read is in `cards.unavailable`, never folded into "no
+ * cards". The room interleaves the cards with its messages through
+ * {@link roomTimeline}.
+ */
+export interface SessionRoomAnswer {
+	sessionId: string | null;
+	cards: RoomCards;
+}
 export interface CriterionRunOutcome {
 	key: string;
 	/** `recorded` wrote a row; `skipped` wrote nothing and says why. */
@@ -55887,6 +56319,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: SessionReviewBundle;
+		}>;
+		room: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				channelId: string;
+			};
+			meta: object;
+			output: SessionRoomAnswer;
 		}>;
 		runSources: import("@trpc/server").TRPCQueryProcedure<{
 			input: {

@@ -104,16 +104,15 @@ export interface SessionRoomReader {
 
 type Section<T> = RoomSection<T>;
 
-const unavailable = <T>(
-  sessionId: string,
-  section: string
-): ((err: unknown) => Section<T>) => (err) => {
-  logger.warn(
-    { err, sessionId, section },
-    "session room: section read failed"
-  );
-  return { status: "unavailable", reason: "read_failed" };
-};
+const unavailable =
+  <T>(sessionId: string, section: string): ((err: unknown) => Section<T>) =>
+  (err) => {
+    logger.warn(
+      { err, sessionId, section },
+      "session room: section read failed"
+    );
+    return { status: "unavailable", reason: "read_failed" };
+  };
 
 const iso = (v: Date | string | null | undefined): string | null =>
   v == null ? null : v instanceof Date ? v.toISOString() : String(v);
@@ -189,27 +188,25 @@ export async function readSessionRoom(
       userId: reader.userId,
       roster: reader.roster ?? false,
       sessionId: row.id,
-    }).then(
-      (s): Section<SessionOutcome> =>
-        s.status === "ok"
-          ? { status: "ok", items: s.outcomes }
-          : { status: "unavailable", reason: s.reason }
+    }).then((s): Section<SessionOutcome> =>
+      s.status === "ok"
+        ? { status: "ok", items: s.outcomes }
+        : { status: "unavailable", reason: s.reason }
     ),
     readAllWorkUnits(row, { ...sessionReader, database })
-      .then(
-        (s): Section<RoomWorkUnitFacts> =>
-          s.status === "ok"
-            ? {
-                status: "ok",
-                items: s.items.map((u) => ({
-                  key: u.key,
-                  label: u.label,
-                  url: u.url,
-                  state: u.state,
-                  ...(u.prState ? { changeState: u.prState } : {}),
-                })),
-              }
-            : { status: "unavailable", reason: s.reason }
+      .then((s): Section<RoomWorkUnitFacts> =>
+        s.status === "ok"
+          ? {
+              status: "ok",
+              items: s.items.map((u) => ({
+                key: u.key,
+                label: u.label,
+                url: u.url,
+                state: u.state,
+                ...(u.prState ? { changeState: u.prState } : {}),
+              })),
+            }
+          : { status: "unavailable", reason: s.reason }
       )
       .catch(unavailable<RoomWorkUnitFacts>(row.id, "workUnits")),
   ]);
@@ -361,22 +358,20 @@ async function readRoomChildren(
   return {
     status: "ok",
     items: rows.map((r) => {
-      const runnerList = runners ? runners.get(r.id) ?? [] : null;
+      const runnerList = runners ? (runners.get(r.id) ?? []) : null;
       return {
         id: r.id,
         title: resolveSessionTitle(r),
         status: r.status,
         statusLabel: resolveStatusLabel(r.status),
         createdAt: iso(r.createdAt),
-        holder: holders ? holders.get(r.id) ?? failed : failed,
-        runners: runnerList
-          ? { status: "ok", items: runnerList }
-          : failed,
+        holder: holders ? (holders.get(r.id) ?? failed) : failed,
+        runners: runnerList ? { status: "ok", items: runnerList } : failed,
         handedRole: record(r.handedRole),
         lastMessage: !r.channelId
           ? null
           : lastLines
-            ? lastLines.get(r.channelId) ?? null
+            ? (lastLines.get(r.channelId) ?? null)
             : null,
         slots: Array.isArray(r.expectedOutputs)
           ? (r.expectedOutputs as RoomSlot[])
