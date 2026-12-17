@@ -14,6 +14,7 @@ import {
   newlyAskedSlots,
   reposedIn,
   slotAskedEventData,
+  type OwedAsk,
 } from "../slot-asked-event.js";
 import { archivedAnswerHistory } from "../answer-history.js";
 
@@ -179,7 +180,7 @@ describe("newlyAskedSlots — one history row per POSED ask", () => {
       newQuestionIds([
         { id: "n", at: new Date(), type: "t", duplicate: false, repose: false },
         { id: "r", at: new Date(), type: "t", duplicate: false, repose: true },
-      ] as Parameters<typeof newQuestionIds>[0])
+      ] satisfies OwedAsk[])
     ).toEqual(["n"]);
   });
   it("CONTROL: a slot the person did not owe is a new question, not a re-pose", () => {
