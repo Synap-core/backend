@@ -9,7 +9,9 @@
  *
  * Driven through the REAL dispatcher (`executeMCPToolViaHubProtocol`), the
  * one seam every tool call goes through, over the REAL `write_receipts` table
- * (migration 0531) on PGlite. The handlers are stubs that count their runs and
+ * (migrations 0531 + 0543) on PGlite. The representative create tool is
+ * `synap_create_document`: `synap_capture` is a guarded write tool now
+ * (`services/write-receipts/write-requests.ts`), checked separately below. The handlers are stubs that count their runs and
  * mint a new id each run; the session resolver and the hub caller factory are
  * stubbed (no session is resolved, the stub handlers never call the hub).
  *
@@ -70,15 +72,17 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const { readFileSync } = await import("node:fs");
   const client = new PGlite();
-  await client.exec(
-    readFileSync(
-      new URL(
-        "../../../../../database/migrations/0531_write_receipts.sql",
-        import.meta.url
-      ),
-      "utf8"
-    )
-  );
+  // 0531 makes the table; 0543 adds the operation columns the store reads.
+  for (const m of [
+    "0531_write_receipts.sql",
+    "0543_write_receipts_operations.sql",
+  ])
+    await client.exec(
+      readFileSync(
+        new URL(`../../../../../database/migrations/${m}`, import.meta.url),
+        "utf8"
+      )
+    );
   h.client = client as unknown as typeof h.client;
   return { ...actual, db: drizzle(client) };
 });
@@ -99,6 +103,7 @@ vi.mock("../handlers/build.js", async (importOriginal) => ({
 vi.mock("../handlers/entity.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   entityHandlers: {
+    synap_create_document: h.stub("synap_create_document"),
     synap_update_entity: h.stub("synap_update_entity"),
     synap_update_entities: h.stub("synap_update_entities"),
     synap_request_upload: h.stub("synap_request_upload"),
@@ -142,25 +147,36 @@ beforeEach(async () => {
 describe("MCP write receipts through the dispatcher", () => {
   it("a create-type tool called twice with identical args runs once; the retry carries the first id and writeAck duplicate-ignored", async () => {
     const args = { text: "Met Alice about the Q3 plan" };
-    const first = await call("synap_capture", args);
-    const retry = await call("synap_capture", { ...args });
+    const first = await call("synap_create_document", args);
+    const retry = await call("synap_create_document", { ...args });
 
-    expect(h.runs.synap_capture).toBe(1);
+    expect(h.runs.synap_create_document).toBe(1);
     expect(first.payload).toMatchObject({
-      id: "synap_capture-1",
+      id: "synap_create_document-1",
       writeAck: "applied",
     });
     expect(retry.payload).toMatchObject({
-      id: "synap_capture-1",
+      id: "synap_create_document-1",
       writeAck: "duplicate-ignored",
     });
     expect(retry.result.isError).toBeFalsy();
   });
 
-  it("different args are a different write", async () => {
-    await call("synap_capture", { text: "one" });
-    await call("synap_capture", { text: "two" });
+  it("a guarded write tool (capture) is not on this path: a delivered capture repeated is a new write (no answer delivered means not done yet)", async () => {
+    // `synap_capture` goes through `write-requests.ts` (plan 7684aee5 A): an
+    // identical call collapses only while the first runs or its answer was
+    // never delivered, never on a 10-minute content window.
+    await call("synap_capture", { text: "standup notes" });
+    await call("synap_capture", { text: "standup notes" });
     expect(h.runs.synap_capture).toBe(2);
+    const { rows } = await q(`SELECT id FROM write_receipts`);
+    expect(rows).toHaveLength(0);
+  });
+
+  it("different args are a different write", async () => {
+    await call("synap_create_document", { text: "one" });
+    await call("synap_create_document", { text: "two" });
+    expect(h.runs.synap_create_document).toBe(2);
   });
 
   it("a post is deduped, but a post that triggers the AI is repeatable", async () => {
@@ -204,15 +220,15 @@ describe("MCP write receipts through the dispatcher", () => {
 
   it("an error reply is not kept: the retry runs again", async () => {
     h.failNext = true;
-    const failed = await call("synap_capture", { text: "x" });
+    const failed = await call("synap_create_document", { text: "x" });
     expect(failed.result.isError).toBe(true);
-    const retry = await call("synap_capture", { text: "x" });
+    const retry = await call("synap_create_document", { text: "x" });
     expect(retry.payload.writeAck).toBe("applied");
-    expect(h.runs.synap_capture).toBe(2);
+    expect(h.runs.synap_create_document).toBe(2);
   });
 
   it("a derived key dedupes for 10 minutes only; an explicit key for a day", async () => {
-    await call("synap_capture", { text: "standup notes" });
+    await call("synap_create_document", { text: "standup notes" });
     await call("synap_post_message", {
       channelId: "c1",
       content: "same",
@@ -222,8 +238,8 @@ describe("MCP write receipts through the dispatcher", () => {
       `UPDATE write_receipts SET created_at = now() - interval '11 minutes'`
     );
 
-    await call("synap_capture", { text: "standup notes" });
-    expect(h.runs.synap_capture).toBe(2);
+    await call("synap_create_document", { text: "standup notes" });
+    expect(h.runs.synap_create_document).toBe(2);
 
     const again = await call("synap_post_message", {
       channelId: "c1",

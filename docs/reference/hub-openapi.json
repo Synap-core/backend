@@ -256,6 +256,26 @@
         },
         "required": ["state"]
       },
+      "WriteOperation": {
+        "type": "object",
+        "properties": {
+          "operationId": { "type": "string" },
+          "status": {
+            "type": "string",
+            "enum": ["running", "lost", "done", "failed"]
+          },
+          "answer": {
+            "type": "object",
+            "properties": {
+              "status": { "type": "integer" },
+              "contentType": { "type": ["string", "null"] },
+              "body": {}
+            },
+            "required": ["status", "contentType"]
+          }
+        },
+        "required": ["operationId", "status"]
+      },
       "ListWorkspacesResponse": {
         "type": "object",
         "properties": {
@@ -9021,6 +9041,83 @@
             }
           },
           "401": { "description": "Unauthorized" }
+        }
+      }
+    },
+    "/operations/{id}": {
+      "get": {
+        "tags": ["Operations"],
+        "summary": "Read a write that answered pending",
+        "description": "A guarded write (capture, a capability run) still running at the end of its request's budget answers 202 `pending` with an `operationId`. This reads it: `running`, `done` or `failed` with the write's own answer, or `lost` when its request died before it ended. Sending the same request again also returns the answer once it is done, and never runs the write twice.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The operation.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/WriteOperation" }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request — the wrapped door refused the input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "The caller holds no operation with this id.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — a refusal the caller can act on",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "The operation could not be read.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
         }
       }
     },
