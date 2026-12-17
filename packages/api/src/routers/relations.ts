@@ -1318,6 +1318,11 @@ export const relationsRouter = router({
         subjectType: "relation",
         action: "create",
         subjectId: relation.id,
+      } as never);
+      void recordDomainMutation({
+        subjectType: "relation",
+        action: "create",
+        subjectId: relation.id,
         userId: ctx.userId,
         // Actor attribution on the event spine — the sibling of the row-level
         // provenance stamped above, and the same field `entities.create`'s

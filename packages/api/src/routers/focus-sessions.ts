@@ -3304,7 +3304,7 @@ export const focusSessionsRouter = router({
         }
         return oweEvent(tx, {
           subjectType: "focus_session",
-          action: "grant_capability",
+          action: "negctl_uncatalogued",
           subjectId: session.id,
           userId: ctx.userId,
           workspaceId,
