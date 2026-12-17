@@ -20,6 +20,7 @@ import {
 } from "@synap-core/types/presence";
 import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 import { readLatestApprovalRun } from "../services/proposals/approval-runs.js";
+import { leanListRow } from "../services/proposals/list-lean.js";
 import {
   allowVerbWithoutReview,
   assertMayAllowVerbWithoutReview,
@@ -1082,6 +1083,14 @@ export const proposalsRouter = router({
          * past a scan that filled no page. Every row also carries `package`.
          */
         package: z.enum(REVIEW_PACKAGES).optional(),
+        /**
+         * `lean` (default): a proposal past the list bound leaves out its
+         * stored operations and its review graph's links, marked
+         * (`listDetail: "lean"`, `listOmitted`): its review reads it whole
+         * through `get` (`services/proposals/list-lean.ts`). `full`: every
+         * row whole.
+         */
+        detail: z.enum(["lean", "full"]).optional(),
       })
     )
     .query(async ({ input, ctx }) => {
@@ -1327,7 +1336,9 @@ export const proposalsRouter = router({
             roster: rosterReadFor(ctx),
           })
         : null;
-      const itemsWithPermission = items.map((it) => {
+      const itemsWithPermission = items.map((full) => {
+        // A list row leaves out what grows without bound (lean by default).
+        const it = leanListRow(full, { whole: input.detail === "full" });
         const verdict = reviewVerdicts.get(it.id);
         const viewerCanReview = verdict?.viewerCanReview ?? false;
         const viewerCanReviewReason =
@@ -1339,7 +1350,8 @@ export const proposalsRouter = router({
           viewerCanReview,
           viewerCanReviewReason,
           revertable,
-          package: reviewPackageOfRow(it),
+          // Read on the whole row: a package can be decided by its writes.
+          package: reviewPackageOfRow(full),
           ...(needsYouClass ? { needsYouClass } : {}),
         };
       });
