@@ -6,6 +6,16 @@
  *   1. EXPLICIT — the caller named a session (MCP `sessionId` arg, Hub
  *      `X-Session-Id`). Ownership-checked; a handle that is not the caller's is
  *      DROPPED and reported, never promoted and never an error.
+ *   1b. RUN — the call comes from a run a worker launched (decision D4
+ *      a64f5801, finding 5913b741): the session that run works. Its MCP config
+ *      names it (`X-Synap-Session`, a Claude run), else, for a client that names
+ *      no conversation (a program engine such as Hermes reaches the pod through
+ *      its own MCP setup, with only its key), the ONE session a worker-claimed
+ *      run of the calling agent is live on (`session_runners`: claimed, live,
+ *      not ended). Several such runs at once ⇒ no guess, the rungs below
+ *      answer. Ownership-checked like rung 1. Before this rung, a run's writes
+ *      that named no `sessionId` were grouped in a session auto-opened for its
+ *      key, and the handed session's page never showed what it made.
  *   2. CLIENT — the session bound to THIS client (`findClientSession`, keyed on
  *      the request's client key = the CONVERSATION, `clientKeyForApiKey`): one
  *      it started itself, else the one the governance gate auto-opened for it
@@ -44,6 +54,11 @@ import {
   drizzleSql,
   findClientSession,
   getRequestClientKey,
+  getRequestRunReport,
+  runEndedSql,
+  runnerLiveSql,
+  sessionRunners,
+  isNotNull,
   clientKeyScope,
   isPerCallClientKey,
   sessionLastActivitySql,
@@ -53,10 +68,16 @@ import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import { workClockIn } from "@synap-core/types/work-clock";
 import { IN_FLIGHT_SESSION_STATUSES } from "./session-statuses.js";
 import { ambientWorkWhere } from "./session-kind.js";
+import { parseRunnerClientKey } from "./session-runners.js";
 
 const logger = createLogger({ module: "focus-sessions/resolve-work-session" });
 
-export type WorkSessionSource = "explicit" | "client" | "unclaimed" | "none";
+export type WorkSessionSource =
+  | "explicit"
+  | "run"
+  | "client"
+  | "unclaimed"
+  | "none";
 
 export interface WorkSessionResolution {
   sessionId?: string;
@@ -93,6 +114,8 @@ export interface ResolveWorkSessionInput {
   explicitSessionId?: string | null;
   /** Absent ⇒ the request's key-auth client (`getRequestClientKey`). */
   clientKey?: string | null;
+  /** The calling agent (null: a person), for rung 1b's live-run read. */
+  agentUserId?: string | null;
 }
 
 /**
@@ -182,6 +205,48 @@ export async function countUnclaimedOpenWorkSessions(
   return Number(row?.n);
 }
 
+/**
+ * Rung 1b: the session of the worker-launched run this call comes from, or
+ * undefined when none answers (no run, several, one not the caller's).
+ * THROWS on a failed read: the caller then guesses nothing.
+ */
+async function runSession(
+  input: ResolveWorkSessionInput,
+  clientKey: string | null | undefined
+): Promise<string | undefined> {
+  // A run whose MCP config names its session (`X-Synap-Session`).
+  const named = getRequestRunReport()?.sessionId;
+  if (named && (await checkOwnership(input.userId, named)) === "owned") {
+    return named;
+  }
+  // A client that names no conversation of its own (`parseRunnerClientKey`:
+  // a key or agent scope, a per-call run, the MCP session id the pod minted):
+  // its agent's ONE live worker run. A conversation the client named
+  // (interactive Claude Code, a bridge: `<harness>:<id>`) is its own unit of
+  // work and is never filed in a run it did not start.
+  const agentUserId = input.agentUserId;
+  if (!agentUserId || parseRunnerClientKey(clientKey)) return undefined;
+  const rows = await db
+    .selectDistinct({ sessionId: sessionRunners.sessionId })
+    .from(sessionRunners)
+    .innerJoin(focusSessions, eq(focusSessions.id, sessionRunners.sessionId))
+    .where(
+      and(
+        eq(sessionRunners.agentUserId, agentUserId),
+        eq(sessionRunners.userId, input.userId),
+        eq(focusSessions.userId, input.userId),
+        inArray(focusSessions.status, [...IN_FLIGHT_SESSION_STATUSES]),
+        // Claimed by a worker (its run fence epoch), live, and not ended.
+        isNotNull(sessionRunners.runEpoch),
+        runnerLiveSql(),
+        drizzleSql`NOT ${runEndedSql()}`
+      )
+    )
+    // Two ids tell one from several.
+    .limit(2);
+  return rows.length === 1 ? rows[0]!.sessionId : undefined;
+}
+
 export async function resolveWorkSession(
   input: ResolveWorkSessionInput
 ): Promise<WorkSessionResolution> {
@@ -209,6 +274,15 @@ export async function resolveWorkSession(
   }
 
   const clientKey = input.clientKey ?? getRequestClientKey();
+  try {
+    const run = await runSession(input, clientKey);
+    if (run) return { sessionId: run, source: "run", unclaimedOpenCount: null };
+  } catch (err) {
+    // A failed read is not "no run": guessing a session below could file a
+    // run's writes in another one. Same policy as the client lookup.
+    logger.warn({ err, userId: input.userId }, "run session lookup failed");
+    return { source: "none", unclaimedOpenCount: null };
+  }
   if (clientKey) {
     try {
       const bound = await findClientSession(input.userId, clientKey);
