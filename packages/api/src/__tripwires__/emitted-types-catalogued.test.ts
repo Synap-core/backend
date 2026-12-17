@@ -275,6 +275,19 @@ function objectKeys(src: string, open: number): Map<string, string> {
   return keys;
 }
 
+/**
+ * A mapped fact in an owed array (`...ids.map((id): OwedFact => ({ … }))`):
+ * the object literal its callback returns is the site, one per fact shape.
+ * Any other part is returned as it is.
+ */
+function mappedFact(part: string): string {
+  if (!part.startsWith("...")) return part;
+  const m = /=>\s*\(\s*\{/.exec(part);
+  if (!m) return part;
+  const open = m.index + m[0].length - 1;
+  return part.slice(open, matchingClose(part, open));
+}
+
 /** Every `UPPER_CASE` string constant declared in the scanned sources. */
 function collectConstants(sources: string[]): Map<string, Set<string>> {
   const consts = new Map<string, Set<string>>();
@@ -566,7 +579,8 @@ function scan(): Scan {
     }
 
     // The DURABLE door: `oweEvent(tx, { subjectType, action, … })` and
-    // `oweEvents(tx, [{ … }, …])`, one site per fact, and its post-commit
+    // `oweEvents(tx, [{ … }, …])` (a mapped `...ids.map((id) => ({ … }))`
+    // reads as its literal), one site per fact, and its post-commit
     // form `oweAndDispatch({ … })` (the fact is its FIRST argument). A fact
     // that is not an object literal (a variable, a mapped array) is
     // unresolved. A fact naming its `type` outright (a catalogued type that
@@ -580,7 +594,7 @@ function scan(): Scan {
         arg === undefined
           ? [undefined]
           : arg.startsWith("[")
-            ? topLevelParts(arg, 0, matchingClose(arg, 0))
+            ? topLevelParts(arg, 0, matchingClose(arg, 0)).map(mappedFact)
             : [arg];
       for (const fact of facts) {
         const keys = fact?.startsWith("{") ? objectKeys(fact, 0) : null;

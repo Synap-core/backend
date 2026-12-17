@@ -29,7 +29,7 @@ import {
   drizzleSql,
   listableEntityWhere,
 } from "@synap/database";
-import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import { dispatchOwed, oweEvents, type OwedFact } from "@synap/events";
 import { storage } from "@synap/storage";
 import {
   buildDigestSummary,
@@ -667,34 +667,28 @@ export function registerProjectsRoutes(app: HubHono): void {
         await tx.delete(projects).where(eq(projects.id, id));
 
         // 6) The de-index facts of what was removed, owed with the deletes
-        //    (durable events W-d2): pod-wide rows, so no workspace.
-        const owed: OwedEvent[] = [];
-        for (const eid of deleteEntityIds) {
-          owed.push(
-            await oweEvent(tx, {
-              subjectType: "entity",
-              action: "delete",
-              subjectId: eid,
-              userId,
-              workspaceId: null,
-              data: {},
-              delivery: "full",
-            })
-          );
-        }
-        for (const did of documentIds) {
-          owed.push(
-            await oweEvent(tx, {
-              subjectType: "document",
-              action: "delete",
-              subjectId: did,
-              userId,
-              workspaceId: null,
-              data: {},
-              delivery: "full",
-            })
-          );
-        }
+        //    (durable events W-d2) in ONE batched outbox insert (each is its
+        //    own subject): pod-wide rows, so no workspace.
+        const owed = await oweEvents(tx, [
+          ...deleteEntityIds.map((eid): OwedFact => ({
+            subjectType: "entity",
+            action: "delete",
+            subjectId: eid,
+            userId,
+            workspaceId: null,
+            data: {},
+            delivery: "full",
+          })),
+          ...documentIds.map((did): OwedFact => ({
+            subjectType: "document",
+            action: "delete",
+            subjectId: did,
+            userId,
+            workspaceId: null,
+            data: {},
+            delivery: "full",
+          })),
+        ]);
 
         return {
           owed,
@@ -717,9 +711,8 @@ export function registerProjectsRoutes(app: HubHono): void {
           logger.warn({ err, key }, "Project purge: MinIO blob delete failed");
         }
       }
-      // De-index the removed rows: the owed facts' delivery (never throws;
-      // not awaited, as the fire-and-forget emits it replaces were not).
-      void dispatchOwed(result.owed);
+      // De-index the removed rows: the owed facts' delivery (never throws).
+      await dispatchOwed(result.owed);
 
       logger.warn(
         {

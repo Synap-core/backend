@@ -33,6 +33,7 @@ import {
   GrantRepository,
   type KeyReach,
   sql,
+  holdEchoes,
 } from "@synap/database";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import { resolveKeyExpiry } from "@synap/governance-policy/grants";
@@ -674,8 +675,9 @@ export const apiKeysRouter = router({
       const eventRepo = new EventRepository(sql);
 
       // The revoke and its fact commit together (durable events W-d2).
+      const echoes = holdEchoes(eventRepo);
       const owed = await database.transaction(async (tx) => {
-        await new ApiKeyRepository(tx, eventRepo).revoke(
+        await new ApiKeyRepository(tx, echoes.repo).revoke(
           input.keyId,
           ctx.userId,
           input.reason
@@ -690,6 +692,7 @@ export const apiKeysRouter = router({
           delivery: "full",
         });
       });
+      await echoes.flush();
       // The revoke door dropped the verification cache BEFORE the commit (a
       // request in between can re-cache the still-active row): drop it again.
       apiKeyService.invalidateVerificationCache();
@@ -774,11 +777,15 @@ export const apiKeysRouter = router({
       // The new key, the old key's revoke and the fact commit together
       // (durable events W-d2): the repository's own transaction runs as a
       // savepoint of this one.
+      // Hashed before the transaction: bcrypt never runs while it holds locks.
+      const newKeyHash = await ApiKeyRepository.hashKey(newKey);
+      const echoes = holdEchoes(eventRepo);
       const { newApiKey, owed } = await database.transaction(async (tx) => {
-        const rotated = await new ApiKeyRepository(tx, eventRepo).rotate(
+        const rotated = await new ApiKeyRepository(tx, echoes.repo).rotate(
           input.keyId,
           newKey,
-          ctx.userId
+          ctx.userId,
+          newKeyHash
         );
         const owedFact = await oweEvent(tx, {
           subjectType: "apiKey",
@@ -791,6 +798,7 @@ export const apiKeysRouter = router({
         });
         return { newApiKey: rotated, owed: owedFact };
       });
+      await echoes.flush();
       // The old key's revoke dropped the verification cache BEFORE the commit
       // (a request in between can re-cache it as valid): drop it again.
       apiKeyService.invalidateVerificationCache();
@@ -1962,8 +1970,9 @@ export const apiKeysRouter = router({
       const eventRepo = new EventRepository(sql);
 
       // The revoke and its fact commit together (durable events W-d2).
+      const echoes = holdEchoes(eventRepo);
       const owed = await database.transaction(async (tx) => {
-        await new ApiKeyRepository(tx, eventRepo).revoke(
+        await new ApiKeyRepository(tx, echoes.repo).revoke(
           input.keyId,
           ctx.userId,
           "Revoked via workspace admin"
@@ -1978,6 +1987,7 @@ export const apiKeysRouter = router({
           delivery: "full",
         });
       });
+      await echoes.flush();
       // The revoke door dropped the verification cache BEFORE the commit (a
       // request in between can re-cache the still-active row): drop it again.
       apiKeyService.invalidateVerificationCache();

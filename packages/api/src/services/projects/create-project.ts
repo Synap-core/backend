@@ -50,6 +50,7 @@ import {
   assessEvidenceGravity,
   buildProjectProvenance,
   readPodNumberSetting,
+  holdEchoes,
 } from "@synap/database";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import { randomUUID } from "node:crypto";
@@ -473,11 +474,9 @@ export async function writeGovernedProject(
   // and time are shared by the repository's echo and the owed fact: the
   // delivery adopts the echo as the ONE events row of that type.
   const fact = { id: randomUUID(), at: new Date() };
+  const echoes = holdEchoes(new EventRepository(sql));
   const { row, owed } = await db.transaction(async (tx) => {
-    const created = await new ProjectRepository(
-      tx,
-      new EventRepository(sql)
-    ).create(
+    const created = await new ProjectRepository(tx, echoes.repo).create(
       {
         name: input.name,
         description: input.description,
@@ -514,6 +513,7 @@ export async function writeGovernedProject(
     });
     return { row: created, owed: owedFact };
   });
+  await echoes.flush();
 
   // Idempotent reuse (exact-name match inside the repo) emits no create
   // side effects.

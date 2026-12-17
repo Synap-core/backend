@@ -46,6 +46,7 @@ import {
   drizzleSql,
   projectWorkspaceSettings,
   type WorkspaceDefinitionInput,
+  holdEchoes,
 } from "@synap/database";
 import type { LayerTwoBody } from "../services/template-apply/index.js";
 import { cpCatalogCache } from "@synap/database/schema";
@@ -183,8 +184,9 @@ const coreProcedures = {
 
       // The row, the creator's seat and the fact commit together (durable
       // events W-d2).
+      const echoes = holdEchoes(eventRepo);
       const { created, owed } = await dbConn.transaction(async (tx) => {
-        const row = await new WorkspaceRepository(tx, eventRepo).create(
+        const row = await new WorkspaceRepository(tx, echoes.repo).create(
           {
             id: workspaceId,
             name: input.name,
@@ -195,7 +197,7 @@ const coreProcedures = {
         );
 
         // 2b. Auto-add creator as owner member
-        await new WorkspaceMemberRepository(tx, eventRepo).add(
+        await new WorkspaceMemberRepository(tx, echoes.repo).add(
           {
             workspaceId,
             userId: ctx.userId,
@@ -218,6 +220,7 @@ const coreProcedures = {
         });
         return { created: row, owed: owedFact };
       });
+      await echoes.flush();
 
       // 2c. Materialize pod owner/admins so they can administer this workspace's
       // shared entities inline. GATED to pod_visible/pod_joinable ONLY — a
@@ -650,8 +653,9 @@ const coreProcedures = {
       // columns (package_slug, provisioning_*) are never nulled by a save that
       // omitted them.
       // The write and its fact commit together (durable events W-d2).
+      const echoes = holdEchoes(eventRepo);
       const owed = await dbConn.transaction(async (tx) => {
-        await new WorkspaceRepository(tx, eventRepo).update(
+        await new WorkspaceRepository(tx, echoes.repo).update(
           input.id,
           {
             name: input.name || undefined,
@@ -674,6 +678,7 @@ const coreProcedures = {
           delivery: "full",
         });
       });
+      await echoes.flush();
 
       // Workspace overlay of per-kind AI posture changed → drop cached merges
       if (input.settings && "profileAiPosture" in input.settings) {
@@ -901,8 +906,9 @@ const coreProcedures = {
 
       const dbConn = await getDb();
       // The write and its fact commit together (durable events W-d2).
+      const echoes = holdEchoes(eventRepository);
       const owed = await dbConn.transaction(async (tx) => {
-        await new WorkspaceRepository(tx, eventRepository).setHealthIgnore(
+        await new WorkspaceRepository(tx, echoes.repo).setHealthIgnore(
           input.workspaceId,
           ignore.key,
           ignore.reason,
@@ -918,6 +924,7 @@ const coreProcedures = {
           delivery: "full",
         });
       });
+      await echoes.flush();
 
       auditLog({
         subjectType: "workspaces",
@@ -988,8 +995,9 @@ const coreProcedures = {
 
       const dbConn = await getDb();
       // The write and its fact commit together (durable events W-d2).
+      const echoes = holdEchoes(eventRepository);
       const owed = await dbConn.transaction(async (tx) => {
-        await new WorkspaceRepository(tx, eventRepository).setIdentityIcon(
+        await new WorkspaceRepository(tx, echoes.repo).setIdentityIcon(
           input.workspaceId,
           input.icon,
           ctx.userId
@@ -1004,6 +1012,7 @@ const coreProcedures = {
           delivery: "full",
         });
       });
+      await echoes.flush();
 
       auditLog({
         subjectType: "workspaces",
@@ -1117,8 +1126,9 @@ const coreProcedures = {
       const eventRepo = eventRepository;
 
       // The write and its fact commit together (durable events W-d2).
+      const echoes = holdEchoes(eventRepo);
       const owed = await dbConn.transaction(async (tx) => {
-        const workspaceRepo = new WorkspaceRepository(tx, eventRepo);
+        const workspaceRepo = new WorkspaceRepository(tx, echoes.repo);
         if (input.serviceId) {
           await workspaceRepo.mergeSettings(
             input.workspaceId,
@@ -1155,6 +1165,7 @@ const coreProcedures = {
           delivery: "full",
         });
       });
+      await echoes.flush();
 
       // 3. Audit log
       auditLog({
@@ -1214,8 +1225,9 @@ const coreProcedures = {
 
       // The delete and its fact commit together (durable events W-d2): the
       // repository's own transaction runs as a savepoint of this one.
+      const echoes = holdEchoes(eventRepo);
       const owed = await dbConn.transaction(async (tx) => {
-        await new WorkspaceRepository(tx, eventRepo).delete(
+        await new WorkspaceRepository(tx, echoes.repo).delete(
           input.id,
           ctx.userId
         );
@@ -1229,6 +1241,7 @@ const coreProcedures = {
           delivery: "full",
         });
       });
+      await echoes.flush();
 
       // 3. Audit log
       auditLog({

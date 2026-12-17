@@ -9,6 +9,7 @@ import { eq, and } from "drizzle-orm";
 import { projects } from "../schema/projects.js";
 import { BaseRepository, type EchoReceipt } from "./base-repository.js";
 import type { EventRepository } from "./event-repository.js";
+import { runAfterCommit } from "./held-event-repository.js";
 import type { Project } from "../schema/projects.js";
 import {
   findProjectDedupCandidates,
@@ -212,7 +213,8 @@ export class ProjectRepository extends BaseRepository<
 
     await this.emitCompleted("create", project, userId, echo);
     // Announce to the CP project directory (fire-and-forget; W1).
-    triggerCpProjectSync();
+    // Held to the commit when built on a caller's transaction (holdEchoes).
+    runAfterCommit(this.eventRepo, triggerCpProjectSync);
     return match.near.length > 0
       ? { ...project, dedupCandidates: match.near }
       : project;
@@ -263,7 +265,8 @@ export class ProjectRepository extends BaseRepository<
 
     await this.emitCompleted("update", project, userId, echo);
     // Announce to the CP project directory (fire-and-forget; W1).
-    triggerCpProjectSync();
+    // Held to the commit when built on a caller's transaction (holdEchoes).
+    runAfterCommit(this.eventRepo, triggerCpProjectSync);
     return project;
   }
 
@@ -292,6 +295,7 @@ export class ProjectRepository extends BaseRepository<
     );
     // Announce to the CP project directory (fire-and-forget; W1). Projects are
     // hard-deleted, so the full-list push lets the CP tombstone the row.
-    triggerCpProjectSync();
+    // Held to the commit when built on a caller's transaction (holdEchoes).
+    runAfterCommit(this.eventRepo, triggerCpProjectSync);
   }
 }

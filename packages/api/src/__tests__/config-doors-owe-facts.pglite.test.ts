@@ -12,8 +12,14 @@
  *     is owed. Negative control: owe after the commit (as the older emit did)
  *     and the write stays.
  *
- * Stubbed: the gate (granted), the audit log, the repositories' echo append,
- * and the delivery after commit (the row stays owed, so it can be read).
+ * And a repository's echo (its `events` row, and on the shared repository
+ * the SSE / Socket.IO / peer-sync push) waits for the commit (`holdEchoes`,
+ * review of #2032): a rolled-back write appends none; a committed one
+ * appends its echo, a project's under the owed fact's id.
+ *
+ * Stubbed: the gate (granted), the audit log, the repositories' echo append
+ * (recorded, never written), and the delivery after commit (the row stays
+ * owed, so it can be read).
  * Not covered here (costly setup, covered by their own suites): skill
  * create/update, view create/update/delete, the space's other setters, key
  * rotate, the grant replace, the project create/update.
@@ -32,6 +38,8 @@ const h = vi.hoisted(() => ({
   db: null as unknown,
   /** The fact type whose owe fails now (`captureOwedFacts`'s `failType`). */
   failOwe: null as string | null,
+  /** Every echo a repository appended (the row it writes, the push it fires). */
+  echoes: [] as Array<{ id: string; type: string }>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -42,10 +50,15 @@ vi.mock("@synap/database", async (importOriginal) => {
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
   h.db = drizzle(client, { schema });
-  // The repositories' echo append is not what is under test.
+  // The repositories' echo append: recorded, never written.
+  const append = async (e: { id: string; type: string }) => {
+    h.echoes.push({ id: e.id, type: e.type });
+  };
   class EventRepository {
     constructor() {
-      return new Proxy(this, { get: () => async () => undefined });
+      return new Proxy(this, {
+        get: (_t, key) => (key === "append" ? append : async () => undefined),
+      });
     }
   }
   return {
@@ -53,7 +66,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: h.db,
     getDb: async () => h.db,
     EventRepository,
-    eventRepository: { append: async () => undefined },
+    eventRepository: { append },
   };
 });
 vi.mock("@synap/events", async (importOriginal) => {
@@ -322,6 +335,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   h.failOwe = null;
+  h.echoes = [];
 });
 
 describe("configuration doors owe their fact with the write (W-d2)", () => {
@@ -360,4 +374,51 @@ describe("configuration doors owe their fact with the write (W-d2)", () => {
       ).toBe(owedBefore);
     }
   );
+});
+
+// THE ECHO WAITS FOR THE COMMIT (review of #2032). A repository built on the
+// door's transaction used to append its echo on its own pool connection: the
+// row committed before the write did, the shared repository pushed it to SSE,
+// Socket.IO and peer sync, and a rolled-back write left both behind. Negative
+// control: `holdEchoes` appending at once (the old path) and the rolled-back
+// door still records its echo.
+describe("a repository's echo is appended only after its write commits", () => {
+  const ECHOING = DOORS.filter((d) =>
+    [
+      "workspaces.update (rename)",
+      "projects delete (deleteProjectGoverned)",
+    ].includes(d.name)
+  );
+
+  it.each(ECHOING.map((d) => [d.name, d] as const))(
+    "%s: a rolled-back write appends no echo (no events row, no push)",
+    async (_name, door) => {
+      const seeded = await door.seed();
+      h.failOwe = door.type;
+      await expect(door.run(seeded)).rejects.toThrow(/owe failed/);
+      expect(h.echoes).toEqual([]);
+    }
+  );
+
+  it.each(ECHOING.map((d) => [d.name, d] as const))(
+    "%s: a committed write appends its echo",
+    async (_name, door) => {
+      const seeded = await door.seed();
+      await door.run(seeded);
+      expect(h.echoes.length).toBeGreaterThan(0);
+    }
+  );
+
+  it("a project's echo carries the owed fact's id: the delivery adopts it as the ONE row", async () => {
+    const door = DOORS.find(
+      (d) => d.name === "projects delete (deleteProjectGoverned)"
+    )!;
+    const seeded = await door.seed();
+    const subjectId = await door.run(seeded);
+    const [owed] = await q<{ id: string }>(
+      `select id from event_outbox where subject_key = $1`,
+      [`project:${subjectId}`]
+    );
+    expect(h.echoes.map((e) => e.id)).toContain(owed!.id);
+  });
 });
