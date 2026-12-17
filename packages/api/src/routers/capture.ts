@@ -317,6 +317,12 @@ export async function resolveCapturedBody(params: {
   });
   if (body.documentId) {
     const documentId = body.documentId;
+    void emitSideEffects({
+      subjectType: "document",
+      action: "update",
+      subjectId: documentId,
+      userId,
+    });
     emitSideEffects({
       subjectType: "document",
       action: "create",
