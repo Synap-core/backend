@@ -42,10 +42,24 @@
  *      and no link to another record of the note, is not made, even when its
  *      kind makes a title enough (a heading turned into a question). And one
  *      note gives at most one record per WORDS_PER_DRAWN_RECORD words
- *      (`drawnRecordCap`), keeping those with the most of their own.
+ *      (`drawnRecordCap`), keeping those with the most of their own. The
+ *      people and organisations a note names are not counted
+ *      (`countsAgainstNoteCap`): a name is a node other notes link to, not
+ *      a section of the note (finding fd7e758c, round 16 on S3: the cap
+ *      kept 11 of the 48 people the essays named).
  *
  * Pure. No I/O.
  */
+
+/**
+ * The link from a record drawn out of a note to that note: the record
+ * `derived_from` the note (the default relation def). Before round 17 it was
+ * the generic `references` from the note, which made three quarters of an
+ * import's links read as references and left none for the real ones (round
+ * 16 on S3: 77%). Readers that ask "what was drawn out of this note" read
+ * this type, in this direction.
+ */
+export const DRAWN_FROM_NOTE_RELATION = "derived_from";
 
 /** A record as the model returned it, after its title was settled. */
 export interface ExtractedRecordInput {
@@ -838,9 +852,27 @@ export function ownContentWeight(
 }
 
 /**
- * Which of a note's kept records are past its cap: the counted ones (a link
- * record is the note's own link, never counted) ranked by weight, the
- * model's order breaking ties; the indices beyond `cap`. Pure.
+ * Does a kept record count against its note's cap (rule 5)? A link record is
+ * the note's own link, and a person or an organisation is a name the note
+ * gives, a node other notes link to (finding fd7e758c): neither is counted.
+ * Read on the KEPT kind, so a "company" retyped as a note by rule 4 counts.
+ * Pure.
+ */
+export function countsAgainstNoteCap(
+  verdict: Pick<ExtractedRecordVerdict, "keep" | "slug" | "urlKey">
+): boolean {
+  return (
+    verdict.keep &&
+    !verdict.urlKey &&
+    verdict.slug !== "person" &&
+    !ORGANISATION_KINDS.has(verdict.slug)
+  );
+}
+
+/**
+ * Which of a note's kept records are past its cap: the counted ones
+ * (`countsAgainstNoteCap`) ranked by weight, the model's order breaking
+ * ties; the indices beyond `cap`. Pure.
  */
 export function recordsOverCap(
   records: ReadonlyArray<{ weight: number; counted: boolean }>,

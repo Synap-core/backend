@@ -39,6 +39,8 @@ import {
 } from "./import-items.js";
 import {
   copiesSource,
+  countsAgainstNoteCap,
+  DRAWN_FROM_NOTE_RELATION,
   drawnRecordCap,
   ownContentWeight,
   recordsOverCap,
@@ -432,6 +434,30 @@ export const normTitle = (s: unknown): string =>
     .replace(/\s+/g, " ")
     .slice(0, 120);
 
+/**
+ * The key that makes two drawn-out records of one kind ONE record: their
+ * titles are variants of one another (finding 6dfcf36d, round 16 on S3:
+ * "Fond d'investissement étatique", "Fonds d'investissement Etatique" and a
+ * third spelling were three records). Accents, case, apostrophes and other
+ * punctuation, and a plural s or x at the end of a word of four letters or
+ * more, do not make another record. Used only to merge a run's drawn records
+ * (here and across chunks, `SharedGraphResolver`), never for a note's own
+ * title, an alias or a wikilink, which keep `normTitle`.
+ */
+export const variantTitleKey = (s: unknown): string => {
+  const exact = normTitle(s);
+  const folded = exact
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .split(" ")
+    .map((w) => (w.length > 3 ? w.replace(/[sx]$/, "") : w))
+    .join(" ");
+  // A title of punctuation only folds to nothing: it keeps its own key.
+  return folded || exact;
+};
+
 /** Spread home fields onto a create_entity op (omit keys when unset). */
 function applyHomeFields(
   op: CompositeCreateEntityOp,
@@ -671,7 +697,7 @@ export async function deepStructureImportItems(
   }
 
   // 2. Merge + dedup across items into one graph.
-  const refByKey = new Map<string, string>(); // profileSlug|normTitle → ref
+  const refByKey = new Map<string, string>(); // profileSlug|variantTitleKey → ref
   const operations: CompositeProposalOperation[] = [];
   const byType: Record<string, number> = {};
   let refCounter = 0;
@@ -870,7 +896,7 @@ export async function deepStructureImportItems(
         weight: verdict.keep
           ? ownContentWeight(verdict, linksByTempId.get(e.tempId) ?? 0)
           : 0,
-        counted: verdict.keep && !verdict.urlKey,
+        counted: countsAgainstNoteCap(verdict),
       })),
       drawnRecordCap(items[i].body ?? "")
     );
@@ -898,7 +924,7 @@ export async function deepStructureImportItems(
       // A link-only record is one per link, whatever its title.
       const key = verdict.urlKey
         ? `url|${verdict.urlKey}`
-        : `${slug}|${normTitle(title)}`;
+        : `${slug}|${variantTitleKey(title)}`;
 
       const existing = refByKey.get(key);
       if (existing) {
@@ -1042,17 +1068,19 @@ export async function deepStructureImportItems(
       byType[effectiveSlug] = (byType[effectiveSlug] ?? 0) + 1;
     }
 
-    // Provenance links: source note → each entity extracted from it. A
-    // cross-note duplicate therefore links back to EVERY note it appeared in.
+    // Provenance links: each record drawn out of the note `derived_from` it
+    // (`DRAWN_FROM_NOTE_RELATION`), never the generic `references`, which is
+    // left for what a note really references. A cross-note duplicate
+    // therefore links back to EVERY note it appeared in.
     if (srcRef) {
       for (const entRef of new Set(localToRef.values())) {
         // A record not made points at the note itself: no self-link.
         if (entRef === srcRef) continue;
         operations.push({
           op: "create_relation",
-          type: "references",
-          sourceRef: srcRef,
-          targetRef: entRef,
+          type: DRAWN_FROM_NOTE_RELATION,
+          sourceRef: entRef,
+          targetRef: srcRef,
         });
       }
     }
