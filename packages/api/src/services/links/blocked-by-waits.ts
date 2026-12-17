@@ -263,7 +263,8 @@ export const releaseLinkWaitEffect: WaitEffectInTransaction = {
       return { status: "lost", outcomeCode: holds };
     }
     // Ended undelivered, or open again: the link holds and its Wait waits on.
-    if (holds) return { status: "not_yet", outcomeCode: holds };
+    // NEGCTL: an ended-undelivered or reopened blocker ends the Wait again.
+    if (holds) return { status: "lost", outcomeCode: holds };
     const write = await releaseLinks(
       tx as unknown as LinkTransaction,
       { ids: [row.id] },

@@ -1475,8 +1475,8 @@ async function replacingTrackIds(trackId: string): Promise<string[]> {
         eq(links.fromType, "track"),
         eq(links.toType, "track"),
         eq(links.toId, trackId),
-        eq(links.linkType, REPLACES_LINK_TYPE),
-        liveLinkWhere()
+        // NEGCTL: released replaces edges count again.
+        eq(links.linkType, REPLACES_LINK_TYPE)
       )
     );
   return rows.map((r) => r.fromId);
