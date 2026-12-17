@@ -315,7 +315,12 @@ describe("rule 5 counts what a note says, not who it names (finding fd7e758c)", 
         title: name,
         confidence: 0.9,
       })),
-      { tempId: "o1", profileSlug: "company", title: "Greenpeace", confidence: 0.9 },
+      {
+        tempId: "o1",
+        profileSlug: "company",
+        title: "Greenpeace",
+        confidence: 0.9,
+      },
       ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({
         tempId: `i${n}`,
         profileSlug: "idea",
@@ -354,7 +359,9 @@ describe("title variants of one record are one record (finding 6dfcf36d)", () =>
     expect(variantTitleKey("Fonds d'investissement étatiques")).toBe(
       variantTitleKey("fond d investissement etatique")
     );
-    expect(variantTitleKey("Max Weber")).not.toBe(variantTitleKey("Max Webern"));
+    expect(variantTitleKey("Max Weber")).not.toBe(
+      variantTitleKey("Max Webern")
+    );
     expect(variantTitleKey("?!")).not.toBe(variantTitleKey("…"));
   });
 

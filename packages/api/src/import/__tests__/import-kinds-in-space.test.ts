@@ -53,9 +53,7 @@ describe("kindsUsableInSpace", () => {
   });
 
   it("a pod-wide import (no space) keeps every visible kind, as before", () => {
-    expect(kindsUsableInSpace(ROWS, null, new Map())).toHaveLength(
-      ROWS.length
-    );
+    expect(kindsUsableInSpace(ROWS, null, new Map())).toHaveLength(ROWS.length);
   });
 });
 

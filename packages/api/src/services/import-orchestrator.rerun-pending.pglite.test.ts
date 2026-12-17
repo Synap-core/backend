@@ -273,9 +273,7 @@ describe("a source root re-run while its proposal waits", () => {
     const first = await analyzeAi(FILES);
     expect(first.proposalId).toBeTruthy();
     expect(first.deduplicated).toBe(false);
-    expect((await proposalRow(first.proposalId!)).data.sourceRootId).toBe(
-      ROOT
-    );
+    expect((await proposalRow(first.proposalId!)).data.sourceRootId).toBe(ROOT);
     const readsAfterFirst = h.structure.mock.calls.length;
     expect(readsAfterFirst).toBeGreaterThan(0);
 

@@ -2168,6 +2168,10 @@ export class ImportOrchestrator {
           summary: "",
           stats: {} as Record<string, unknown>,
           aiTyped: 0,
+          // This run built no graph: its homes and quality are the prior
+          // proposal's (`data.homes`, `data.quality`).
+          homes: undefined,
+          quality: undefined,
         };
       }
     }
