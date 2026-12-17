@@ -92,6 +92,29 @@ export interface OwedEventRow {
   duplicate: boolean;
 }
 
+/** The most rows one batched outbox INSERT carries (bind-parameter headroom). */
+const OUTBOX_INSERT_CHUNK = 500;
+
+/**
+ * The run of rows from `start` that can share one INSERT: each has its own id
+ * (so the result maps back), no dedupe key, and a subject no earlier row of
+ * the run has.
+ */
+function keylessDistinctRun(
+  rows: readonly EventOutboxInsert[],
+  start: number
+): EventOutboxInsert[] {
+  const run: EventOutboxInsert[] = [];
+  const subjects = new Set<string>();
+  for (let i = start; i < rows.length; i++) {
+    const row = rows[i];
+    if (row.dedupeKey != null || !row.id || subjects.has(row.subjectKey)) break;
+    subjects.add(row.subjectKey);
+    run.push(row);
+  }
+  return run;
+}
+
 /**
  * Owe the facts — call inside the caller's transaction, in the order they
  * happened (`seq` follows the insert order). A fact whose `dedupeKey` is
@@ -103,8 +126,30 @@ export async function insertEventOutbox(
 ): Promise<OwedEventRow[]> {
   const out: OwedEventRow[] = [];
   // One INSERT per row: `seq` is the owe order, and a dedupe conflict must
-  // name the row it lost to.
-  for (const row of rows) {
+  // name the row it lost to. EXCEPT a run of keyless rows on distinct
+  // subjects (a purge's de-index facts): nothing in it can conflict, and
+  // `seq` orders a subject's own rows only (the claim waits on an earlier
+  // row of the SAME subject_key), so the run is ONE insert, in chunks.
+  for (let i = 0; i < rows.length;) {
+    const run = keylessDistinctRun(rows, i);
+    if (run.length > 1) {
+      const byId = new Map<string, OwedEventRow>();
+      for (let c = 0; c < run.length; c += OUTBOX_INSERT_CHUNK) {
+        const inserted = await tx
+          .insert(eventOutbox)
+          .values(run.slice(c, c + OUTBOX_INSERT_CHUNK) as EventOutboxInsert[])
+          .returning({ id: eventOutbox.id, createdAt: eventOutbox.createdAt });
+        for (const r of inserted) byId.set(r.id, { ...r, duplicate: false });
+      }
+      for (const row of run) {
+        const got = byId.get(row.id as string);
+        if (!got) throw new Error(`event outbox: ${row.id} was not inserted`);
+        out.push(got);
+      }
+      i += run.length;
+      continue;
+    }
+    const row = rows[i++];
     const insert = tx.insert(eventOutbox).values(row);
     const returning = { id: eventOutbox.id, createdAt: eventOutbox.createdAt };
     // No key, nothing to dedupe on: a plain insert (the conflict target is

@@ -12,6 +12,8 @@ export type RoomQuestionSlotCheck =
   /** Not the caller's session: the filing reports `not_found`, as before. */
   | { status: "not_owner" }
   | { status: "no_session" }
+  /** The escalation stop (P11): this agent asks no new question here. */
+  | { status: "stopped"; reason: string }
   | {
       status: "unknown_label";
       /** The session's declared slots, so the refusal can list them. */
@@ -28,11 +30,13 @@ const REFUSAL_SLOT_LIST_MAX = 12;
  */
 export function roomQuestionSlotRefusal(
   check: RoomQuestionSlotCheck,
-  slotLabel: string
+  /** Absent for a slotless question: only `stopped` can refuse it. */
+  slotLabel?: string | null
 ): string | null {
   if (check.status === "no_session") {
     return `NOTHING WAS POSTED: slotLabel "${slotLabel}" names a session output, but this room belongs to no session. Post the question in the session's room (session.channelId), or drop slotLabel and ask.`;
   }
+  if (check.status === "stopped") return `NOTHING WAS POSTED: ${check.reason}`;
   if (check.status !== "unknown_label") return null;
   const shown = check.declared.slice(0, REFUSAL_SLOT_LIST_MAX);
   const list =
