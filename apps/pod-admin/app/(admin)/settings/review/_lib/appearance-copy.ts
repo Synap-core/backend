@@ -7,6 +7,11 @@ import type { Catalog } from "@synap-core/types/i18n";
 export const en = {
   title: "Appearance",
   hint: "Re-skin this console with one theme file: colours, corners, fonts, motion. It applies to everyone who signs in to this site.",
+  "mode.title": "Light or dark",
+  "mode.hint": "Only on this device. System follows your device.",
+  "mode.system": "System",
+  "mode.light": "Light",
+  "mode.dark": "Dark",
   "status.default": "The console's own look.",
   "status.custom": "A custom theme is applied. Updated {when}.",
   "status.invalid":
@@ -41,6 +46,11 @@ export const en = {
 export const fr: Catalog<typeof en> = {
   title: "Apparence",
   hint: "Changez l’habillage de cette console avec un seul fichier de thème : couleurs, angles, polices, animations. Il s’applique à toute personne qui se connecte à ce site.",
+  "mode.title": "Clair ou sombre",
+  "mode.hint": "Uniquement sur cet appareil. Système suit votre appareil.",
+  "mode.system": "Système",
+  "mode.light": "Clair",
+  "mode.dark": "Sombre",
   "status.default": "L’apparence d’origine de la console.",
   "status.custom": "Un thème personnalisé est appliqué. Mis à jour le {when}.",
   "status.invalid":
