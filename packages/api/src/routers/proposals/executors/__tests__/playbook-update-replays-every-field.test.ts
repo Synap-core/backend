@@ -20,12 +20,7 @@ import { updateInputSchema } from "../../../playbooks.js";
  * `expectedVersion` IS replayed (a proposal filed without a field-level base
  * carries the version it read), so it is no longer listed here.
  */
-const NOT_REPLAYED = new Set([
-  "id",
-  "agentUserId",
-  "source",
-  "reasoning",
-]);
+const NOT_REPLAYED = new Set(["id", "agentUserId", "source", "reasoning"]);
 
 describe("playbook/update executor replays every updatable field", () => {
   const src = readFileSync(
