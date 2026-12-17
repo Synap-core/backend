@@ -51621,6 +51621,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[] | undefined;
 				forcePropose?: boolean | undefined;
 				global?: boolean | undefined;
+				heldMediaLinks?: {
+					channel?: {
+						channelId: string;
+						messageId: string;
+					} | undefined;
+					entities?: {
+						entityId: string;
+						relation: string;
+					}[] | undefined;
+					metadata?: Record<string, string> | undefined;
+					workspaceId: string | null;
+				} | undefined;
 				homeWorkspaceId?: string | undefined;
 				profileId?: string | undefined;
 				profileSlug?: string | undefined;

@@ -14,12 +14,6 @@ import { INLINE_IMAGE_MIME_TYPES } from "@synap-core/types/presentation";
 
 export type CopiedImageMime = (typeof INLINE_IMAGE_MIME_TYPES)[number];
 
-/** The `Accept` header of an image copy: exactly the inline list. */
-export const COPIED_IMAGE_ACCEPT = `${INLINE_IMAGE_MIME_TYPES.join(",")};q=0.9`;
-
-/** Bytes needed to decide the type (the WebP RIFF header is the longest). */
-export const SNIFF_HEAD_BYTES = 12;
-
 /** The image type the leading bytes prove, or null. */
 export function sniffImageType(head: Uint8Array): CopiedImageMime | null {
   const b = head;
