@@ -271,7 +271,9 @@ export function mcpWriteCodec(
         ...(key ? { idempotencyKey: key } : {}),
         message:
           "The same call is still running; nothing was written twice. Send it again in a few seconds" +
-          (operationId ? ", or read it with synap_get_operation {operationId}." : "."),
+          (operationId
+            ? ", or read it with synap_get_operation {operationId}."
+            : "."),
       }),
     refused: (reason) => ({
       isError: true,

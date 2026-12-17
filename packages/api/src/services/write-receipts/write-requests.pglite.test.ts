@@ -34,7 +34,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const { readFileSync } = await import("node:fs");
   const client = new PGlite();
-  for (const m of ["0531_write_receipts.sql", "0543_write_receipts_operations.sql"])
+  for (const m of [
+    "0531_write_receipts.sql",
+    "0543_write_receipts_operations.sql",
+  ])
     await client.exec(
       readFileSync(
         new URL(`../../../../database/migrations/${m}`, import.meta.url),
@@ -269,7 +272,9 @@ describe("guarded write requests: no answer delivered means not done yet", () =>
   });
 
   it("a failed lookup refuses an external send (nothing sent) and runs any other write, counted", async () => {
-    await h.client!.exec(`ALTER TABLE write_receipts RENAME TO write_receipts_away`);
+    await h.client!.exec(
+      `ALTER TABLE write_receipts RENAME TO write_receipts_away`
+    );
     try {
       const w = writer();
       expect(
@@ -284,7 +289,9 @@ describe("guarded write requests: no answer delivered means not done yet", () =>
       ).toEqual({ kind: "done", id: "entity-1" });
       expect(writeRequestDegradedCount()).toBe(before + 1);
     } finally {
-      await h.client!.exec(`ALTER TABLE write_receipts_away RENAME TO write_receipts`);
+      await h.client!.exec(
+        `ALTER TABLE write_receipts_away RENAME TO write_receipts`
+      );
     }
   });
 

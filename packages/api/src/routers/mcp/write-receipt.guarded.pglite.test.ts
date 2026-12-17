@@ -30,7 +30,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const { readFileSync } = await import("node:fs");
   const client = new PGlite();
-  for (const m of ["0531_write_receipts.sql", "0543_write_receipts_operations.sql"])
+  for (const m of [
+    "0531_write_receipts.sql",
+    "0543_write_receipts_operations.sql",
+  ])
     await client.exec(
       readFileSync(
         new URL(`../../../../database/migrations/${m}`, import.meta.url),
@@ -78,7 +81,11 @@ describe("guarded MCP write tools", () => {
     const run = async (): Promise<CallToolResult> => {
       runs += 1;
       await held.opened;
-      return { content: [{ type: "text", text: JSON.stringify({ status: "applied" }) }] };
+      return {
+        content: [
+          { type: "text", text: JSON.stringify({ status: "applied" }) },
+        ],
+      };
     };
     const first = runToolWithWriteReceipt(call({ text: "a note" }), run);
     const twin = await runToolWithWriteReceipt(call({ text: "a note" }), run);
@@ -97,7 +104,14 @@ describe("guarded MCP write tools", () => {
     const run = async (): Promise<CallToolResult> => {
       runs += 1;
       await held.opened;
-      return { content: [{ type: "text", text: JSON.stringify({ status: "applied", id: "e-1" }) }] };
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({ status: "applied", id: "e-1" }),
+          },
+        ],
+      };
     };
     const pending = await runGuarded<CallToolResult>(
       { key: null, route: "test", exemption: null, clientDeadlineMs: 1_600 },
@@ -137,7 +151,11 @@ describe("guarded MCP write tools", () => {
     let runs = 0;
     const run = async (): Promise<CallToolResult> => {
       runs += 1;
-      return { content: [{ type: "text", text: JSON.stringify({ status: "applied" }) }] };
+      return {
+        content: [
+          { type: "text", text: JSON.stringify({ status: "applied" }) },
+        ],
+      };
     };
     await runToolWithWriteReceipt(
       call({ text: "a note", idempotencyKey: "agent-key-0001" }),

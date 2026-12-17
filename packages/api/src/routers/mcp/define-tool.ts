@@ -788,7 +788,11 @@ export function parseToolArgs(
   ) {
     const { [DOOR_WRITE_KEY_ARG]: raw, ...rest } = given;
     if (raw !== undefined && raw !== null && raw !== "") {
-      if (typeof raw !== "string" || raw.trim().length === 0 || raw.length > 256) {
+      if (
+        typeof raw !== "string" ||
+        raw.trim().length === 0 ||
+        raw.length > 256
+      ) {
         return {
           ok: false,
           result: toolError(

@@ -24769,8 +24769,15 @@ export interface AskCost {
  *   - `duplicate-ignored`— an idempotent replay of a prior write; no second row.
  *                          The receipt still carries the prior id (same shape as a
  *                          first write) so the caller lands on the real record.
+ *   - `pending`          — still running when its request's budget ended
+ *                          (`services/write-receipts/write-requests.ts`): NOT a
+ *                          failure and not written yet; its `operationId` reads
+ *                          the answer, and a retry replays it. (Not the
+ *                          `writeReceipt.state: "pending"` of a create/capture
+ *                          receipt, which means proposed: that wire word is read
+ *                          by every client and stays.)
  */
-export type WriteAckState = "applied" | "duplicate-ignored" | "proposed";
+export type WriteAckState = "applied" | "duplicate-ignored" | "pending" | "proposed";
 export interface PostChannelMessageResult {
 	success: true;
 	messageId: string;

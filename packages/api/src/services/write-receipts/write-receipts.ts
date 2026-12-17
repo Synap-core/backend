@@ -211,7 +211,8 @@ async function claimOrRead(
     }
 
     const left = deadline - Date.now();
-    if (left <= 0) return { kind: "in_progress", operationId: prior.operationId };
+    if (left <= 0)
+      return { kind: "in_progress", operationId: prior.operationId };
     await sleep(Math.min(POLL_MS, left));
   }
   return { kind: "in_progress" };

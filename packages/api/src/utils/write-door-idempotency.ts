@@ -54,10 +54,7 @@ import { stableStringify } from "./stable-stringify.js";
  *                          by every client and stays.)
  */
 export type WriteAckState =
-  | "applied"
-  | "proposed"
-  | "duplicate-ignored"
-  | "pending";
+  "applied" | "proposed" | "duplicate-ignored" | "pending";
 
 /**
  * The window a content-hash replay is honored within. A retry of a "failed" call

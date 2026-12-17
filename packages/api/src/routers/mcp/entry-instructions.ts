@@ -30,7 +30,7 @@ export const ENTRY_REFLEX_PROSE = [
   // fits grounding to the FULL reflexes' budget, and this text must leave
   // that much room (instructions-entry.test.ts). The reply field and the
   // writes skill (`writes`, below) teach it.
-  "5. **`proposed` is success**: go on, never retry. `pending`: retry the same call, it runs once.",
+  "5. **`proposed` is success**: go on, never retry.",
   // The same words `synap_load_skill`'s description and `synap_orient`'s
   // `yourTools` use (`tool-guidance.ts`): a client that drops `instructions`
   // still reads them there.

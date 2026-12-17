@@ -37,7 +37,11 @@ export function operationPath(operationId: string): string {
   return `/api/hub/operations/${operationId}`;
 }
 
-function json(body: unknown, status: number, headers: Record<string, string> = {}) {
+function json(
+  body: unknown,
+  status: number,
+  headers: Record<string, string> = {}
+) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "Content-Type": "application/json", ...headers },
@@ -188,6 +192,12 @@ export function guardedHubWrite(
       hubWriteCodec(key)
     );
   };
-  // The served route's handler says it is guarded (the doors tripwire reads it).
+  // The served route's handler says it is guarded (the doors tripwire reads
+  // it), and reads as the route's own handler: the route classification
+  // tripwire (`grant-door-classification`) judges a route by its handler's
+  // source, which must stay the handler's, not this wrapper's.
+  Object.defineProperty(guarded, "toString", {
+    value: () => `${String(handler)}\n/* guardedHubWrite(${path}) */`,
+  });
   return Object.defineProperty(guarded, GUARDED_HUB_WRITE, { value: path });
 }

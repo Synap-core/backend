@@ -177,7 +177,9 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
         raw = await c.req.json();
       } catch (err) {
         return c.json(
-          { error: err instanceof Error ? err.message : "Invalid request body" },
+          {
+            error: err instanceof Error ? err.message : "Invalid request body",
+          },
           400
         );
       }
@@ -314,7 +316,8 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
         } catch (err) {
           return c.json(
             {
-              error: err instanceof Error ? err.message : "Invalid request body",
+              error:
+                err instanceof Error ? err.message : "Invalid request body",
             },
             400
           );
@@ -389,7 +392,9 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
                     : ""),
                 // A person's "Never" (0381): typed, so the caller stops
                 // instead of parsing the sentence.
-                ...(outcome.reasonCode ? { reasonCode: outcome.reasonCode } : {}),
+                ...(outcome.reasonCode
+                  ? { reasonCode: outcome.reasonCode }
+                  : {}),
                 ...(outcome.enable ? { enable: outcome.enable } : {}),
                 ...(outcome.enableProposal
                   ? { enableProposal: outcome.enableProposal }
@@ -418,7 +423,9 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
               ? { reasonCode: outcome.reasonCode }
               : {};
             const isReconnect =
-              ec === "auth" || ec === "no_connection" || ec === "target_missing";
+              ec === "auth" ||
+              ec === "no_connection" ||
+              ec === "target_missing";
             if (isReconnect) {
               return c.json(
                 {
@@ -510,7 +517,9 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
               // queued now or is the replay of a prior submission.
               ackState: outcome.ackState,
               // A self-gated verb's own answer (what it filed, refused…).
-              ...(outcome.result !== undefined ? { result: outcome.result } : {}),
+              ...(outcome.result !== undefined
+                ? { result: outcome.result }
+                : {}),
             });
           case "run":
             return c.json(

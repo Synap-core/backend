@@ -31,13 +31,13 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const { readFileSync } = await import("node:fs");
   const client = new PGlite();
-  for (const m of ["0531_write_receipts.sql", "0543_write_receipts_operations.sql"])
+  for (const m of [
+    "0531_write_receipts.sql",
+    "0543_write_receipts_operations.sql",
+  ])
     await client.exec(
       readFileSync(
-        new URL(
-          `../../../../../database/migrations/${m}`,
-          import.meta.url
-        ),
+        new URL(`../../../../../database/migrations/${m}`, import.meta.url),
         "utf8"
       )
     );
@@ -87,7 +87,9 @@ function buildApp(held: { opened: Promise<void> }) {
   return { app, state };
 }
 
-const BODY = JSON.stringify({ entities: [{ profileSlug: "note", title: "x" }] });
+const BODY = JSON.stringify({
+  entities: [{ profileSlug: "note", title: "x" }],
+});
 
 function post(
   app: OpenAPIHono,

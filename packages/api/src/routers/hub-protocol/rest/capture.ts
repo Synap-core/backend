@@ -1188,9 +1188,13 @@ export function registerCaptureRoutes(app: HubHono): void {
         // so auto-apply does not depend on this — the actor is carried for
         // provenance/consistency with the header-gated shared routes. Graceful
         // fallback to the caller's own id if the Capture agent isn't seeded yet.
-        const captureActorUserId = await resolveCaptureActorUserId(c, undefined, {
-          always: true,
-        });
+        const captureActorUserId = await resolveCaptureActorUserId(
+          c,
+          undefined,
+          {
+            always: true,
+          }
+        );
         const ctx = await createHubProtocolCallerContext(
           userId,
           scopes,
@@ -1693,7 +1697,11 @@ export function registerCaptureRoutes(app: HubHono): void {
             contextRef?: string;
           }>;
         }>;
-        relations?: Array<{ sourceRef: string; targetRef: string; type: string }>;
+        relations?: Array<{
+          sourceRef: string;
+          targetRef: string;
+          type: string;
+        }>;
         // Discord channel → entity bindings, applied on APPROVE (after the entities
         // materialize): each channel is bound to refToRealId[entityRef] with its
         // firewall role. Lets one accept land entities + relations + channel binds.
@@ -1826,7 +1834,9 @@ export function registerCaptureRoutes(app: HubHono): void {
         }
         if (!refs.has(b.entityRef)) {
           return c.json(
-            { error: `binding references an unknown entity ref: ${b.entityRef}` },
+            {
+              error: `binding references an unknown entity ref: ${b.entityRef}`,
+            },
             400
           );
         }
@@ -1839,7 +1849,8 @@ export function registerCaptureRoutes(app: HubHono): void {
       // as itself or its linked human). No body field: an agent is the KEY's.
       const graphAgentUserId = c.get("agentUserId") as string | undefined;
       const graphActor = await resolveActorId(graphAgentUserId, userId);
-      if ("error" in graphActor) return c.json({ error: graphActor.error }, 400);
+      if ("error" in graphActor)
+        return c.json({ error: graphActor.error }, 400);
 
       // The RAW door (Raycast and every hub-rest-client graph caller): the text /
       // url this graph was made from is staged as a capture source BEFORE the
