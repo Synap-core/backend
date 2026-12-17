@@ -10,6 +10,7 @@ import {
   inArray,
   drizzleSql as sql,
   focusSessions,
+  readSessionClockPage,
   sessionAgentEventClocks,
   sessionLastAgentWorkSql,
 } from "@synap/database";
@@ -27,15 +28,21 @@ function toTime(value: Date | string | null | undefined): number | null {
  * agent events and room posts in one pass each, joined in (per row it
  * decompressed the events hypertable, and walked a room many sessions share,
  * once per session each). Read by `loadSessionLiveness` (`lastAgentWorkAt`) and by the
- * runs feed's `lastActivityAt` (the clock the reapers read). THROWS on a
- * failed read: the caller says what a failure means.
+ * runs feed's `lastActivityAt` (the clock the reapers read). The values are
+ * SHOWN, so the clocks read from the page's floors (`readSessionClockPage`),
+ * never from a time window: exact, and the `events` hypertable is planned
+ * only from the floor (unbounded, 76 ms of planning a call on the founder's
+ * pod, 17 Dec 2026). THROWS on a failed read: the caller says what a failure
+ * means.
  */
 export async function readSessionAgentWorkAt(
   ids: readonly string[]
 ): Promise<Map<string, Date | null>> {
   const out = new Map<string, Date | null>();
   if (ids.length === 0) return out;
-  const clocks = sessionAgentEventClocks("focus_sessions", ids);
+  const page = await readSessionClockPage(ids);
+  if (!page) return out;
+  const clocks = sessionAgentEventClocks("focus_sessions", ids, { page });
   const rows = await db
     .select({
       sessionId: focusSessions.id,

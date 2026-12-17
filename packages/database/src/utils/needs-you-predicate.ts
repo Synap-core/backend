@@ -116,18 +116,58 @@ export interface SessionAgentEventClocks {
   workPost: SQL;
 }
 
+/**
+ * How far an agent's evidence may predate what it belongs to: no agent event
+ * of a session is older than the session's `created_at` minus this, and no
+ * agent post in a room is older than the room's `created_at` minus this. The
+ * floors of {@link SessionClockPage} rest on it, so a clock read from them is
+ * the clock read over every row. Measured on the founder's pod (17 Dec 2026):
+ * 30,041 agent session events, none more than 5.3 s before their session (an
+ * event stamped earlier in the request that opened the session); 14,601
+ * agent posts, none before their room. The one writer that dates evidence
+ * after the fact, the playbook run's back-stamp of its trigger event
+ * (`events.session_id`), stamps only an event inside this slack
+ * (`backStampEventSession`); `clock-floor-writers.tripwire.test.ts` lists
+ * every write that moves an event to a session or a post to a room.
+ */
+export const SESSION_CLOCK_FLOOR_SLACK_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * The constant floors of a page of sessions (read with
+ * `readSessionClockPage`): the bounds that let {@link sessionAgentEventClocks}
+ * plan only the `events` chunks that can hold the page's evidence. An
+ * unbounded read plans and probes every chunk of the hypertable, compressed
+ * ones included (founder's pod, 17 Dec 2026: 47 chunks, 22 ms of planning
+ * for one session, 109 ms for 50); from the floor, 0.4 ms and 2.9 ms.
+ */
+export interface SessionClockPage {
+  /** `min(created_at)` of the sessions, minus the slack. */
+  eventsFloor: Date;
+  /** `min(created_at)` of their rooms, minus the slack. */
+  postsFloor: Date;
+  /** The sessions with no `started_at` (their old clock decides Stopped). */
+  noStartIds: readonly string[];
+}
+
 /** Options of {@link sessionAgentEventClocks}. */
 export interface SessionAgentEventClocksOptions {
   /**
+   * The page's floors: every pass reads only rows at or after them, which is
+   * every row the page's sessions can have ({@link SESSION_CLOCK_FLOOR_SLACK_MS}),
+   * so the clock values stay exact. A reader that SHOWS the clock values passes
+   * only this. Without it the passes read unbounded (the tests' form).
+   */
+  page?: SessionClockPage;
+  /**
    * Read only the agent events and room posts AT or AFTER this instant: the
-   * constant time bound `events` (a hypertable) needs on a read over many
-   * sessions (`read-performance`). A reader that only CLASSES sessions passes
-   * `now - NEEDS_YOU_STOPPED_AFTER_MS`: the class compares the clocks with
-   * that instant and with the (shorter) working window only, and `GREATEST`
-   * skips the NULL an older-only clock now reads, so the class never moves.
-   * One exception, read unbounded: a session with no `started_at`, whose only
-   * clock may be an old one (stopped by it; NULL would read it live). A reader
-   * that SHOWS the clock values passes nothing: they stay exact.
+   * tighter constant bound a reader that only CLASSES sessions may add
+   * (`read-performance`). It passes `now - NEEDS_YOU_STOPPED_AFTER_MS`: the
+   * class compares the clocks with that instant and with the (shorter) working
+   * window only, and `GREATEST` skips the NULL an older-only clock now reads,
+   * so the class never moves. One exception, read from the floor: a session
+   * with no `started_at`, whose only clock may be an old one (stopped by it;
+   * NULL would read it live). With `page`, those sessions are its
+   * `noStartIds`, a constant list, and the arm is left out when it is empty.
    */
   since?: Date;
 }
@@ -143,7 +183,7 @@ function uuidArray(ids: readonly string[]): SQL {
  * `ny_ev_ids` the passes read), or SQL selecting them, rendered inside
  * `IN (...)` THREE times (the events pass, the rooms pass, the page rows).
  * So pass SQL that is cheap to repeat: a read of a CTE that holds the page's
- * ids (`SELECT ny_page.id FROM ny_page`, `listOwedSlots`), never the
+ * ids (`SELECT ny_owing.id FROM ny_owing`, `countNeedsYouOwed`), never the
  * candidates' whole query, which would run three times over every candidate.
  * Name the page, not every session: the pass groups only those.
  */
@@ -163,33 +203,52 @@ export function sessionAgentEventClocks(
   const ids = (): SQL =>
     list ? drizzleSql`SELECT ny_ev_ids.id FROM ny_ev_ids` : (sessionIds as SQL);
   const since = opts.since ? at(opts.since.getTime()) : null;
-  // Bounded: the recent rows of every session, plus every row of a session
-  // with no start (its old clock decides stopped). UNION ALL, so the bounded
-  // arm keeps its plain time predicate (chunk exclusion on `events`). The
-  // planner names an Append's columns after its FIRST arm (`ny_ev_eb`,
-  // `ny_ev_mb`): the plan test finds the grouped passes by those names.
-  // Unbounded: the plain read the clocks always made, plan unchanged.
-  const noStart = (): SQL => drizzleSql`(
+  const page = opts.page;
+  // A floor, when the page gave one: AND-ed into every arm. Constant, so the
+  // planner keeps only the chunks at or after it.
+  const floor = (column: SQL, which: "eventsFloor" | "postsFloor"): SQL =>
+    page ? drizzleSql` AND ${column} >= ${at(page[which].getTime())}` : drizzleSql``;
+  // Bounded: the recent rows of every session, plus every row (from the
+  // floor) of a session with no start (its old clock decides stopped).
+  // UNION ALL, so the bounded arm keeps its plain time predicate (chunk
+  // exclusion on `events`). The planner names an Append's columns after its
+  // FIRST arm (`ny_ev_eb`, `ny_ev_mb`): the plan test finds the grouped passes
+  // by those names. With a page, the no-start sessions are its constant list
+  // and the arm is left out when the list is empty (a correlated
+  // `IN (SELECT … started_at IS NULL)` planned every chunk older than `since`:
+  // 94 ms of planning for the 333 open sessions of the founder's pod).
+  // Unbounded: the plain read, from the floor when the page gave one.
+  const noStart = (): SQL | null =>
+    page
+      ? page.noStartIds.length > 0
+        ? drizzleSql`(SELECT unnest(${uuidArray(page.noStartIds)}))`
+        : null
+      : drizzleSql`(
     SELECT ny_ev_ns.id FROM focus_sessions ny_ev_ns
      WHERE ny_ev_ns.id IN (${ids()}) AND ny_ev_ns.started_at IS NULL
   )`;
+  const noStartIds = since ? noStart() : null;
   const eventsFrom = since
     ? drizzleSql`(
         SELECT ny_ev_eb.session_id, ny_ev_eb.timestamp, ny_ev_eb.type
           FROM events ny_ev_eb
          WHERE ny_ev_eb.agent_user_id IS NOT NULL
            AND ny_ev_eb.session_id IN (${ids()})
-           AND ny_ev_eb.timestamp >= ${since}
+           AND ny_ev_eb.timestamp >= ${since}${
+             noStartIds
+               ? drizzleSql`
         UNION ALL
         SELECT ny_ev_eo.session_id, ny_ev_eo.timestamp, ny_ev_eo.type
           FROM events ny_ev_eo
          WHERE ny_ev_eo.agent_user_id IS NOT NULL
-           AND ny_ev_eo.session_id IN ${noStart()}
-           AND ny_ev_eo.timestamp < ${since}
+           AND ny_ev_eo.session_id IN ${noStartIds}
+           AND ny_ev_eo.timestamp < ${since}${floor(drizzleSql.raw("ny_ev_eo.timestamp"), "eventsFloor")}`
+               : drizzleSql``
+           }
       ) ny_ev_ee`
     : drizzleSql`events ny_ev_ee
            WHERE ny_ev_ee.agent_user_id IS NOT NULL
-             AND ny_ev_ee.session_id IN (${ids()})`;
+             AND ny_ev_ee.session_id IN (${ids()})${floor(drizzleSql.raw("ny_ev_ee.timestamp"), "eventsFloor")}`;
   const rooms = (sessions: SQL): SQL => drizzleSql`(
     SELECT ny_ev_c.channel_id FROM focus_sessions ny_ev_c
      WHERE ny_ev_c.id IN ${sessions}
@@ -205,15 +264,19 @@ export function sessionAgentEventClocks(
         SELECT ny_ev_mb.channel_id, ny_ev_mb.timestamp, ny_ev_mb.metadata
           FROM messages ny_ev_mb
          WHERE ${agentPostsWhere("ny_ev_mb", drizzleSql`(${ids()})`)}
-           AND ny_ev_mb.timestamp >= ${since}
+           AND ny_ev_mb.timestamp >= ${since}${
+             noStartIds
+               ? drizzleSql`
         UNION ALL
         SELECT ny_ev_mo.channel_id, ny_ev_mo.timestamp, ny_ev_mo.metadata
           FROM messages ny_ev_mo
-         WHERE ${agentPostsWhere("ny_ev_mo", noStart())}
-           AND ny_ev_mo.timestamp < ${since}
+         WHERE ${agentPostsWhere("ny_ev_mo", noStartIds)}
+           AND ny_ev_mo.timestamp < ${since}${floor(drizzleSql.raw("ny_ev_mo.timestamp"), "postsFloor")}`
+               : drizzleSql``
+           }
       ) ny_ev_mm`
     : drizzleSql`messages ny_ev_mm
-           WHERE ${agentPostsWhere("ny_ev_mm", drizzleSql`(${ids()})`)}`;
+           WHERE ${agentPostsWhere("ny_ev_mm", drizzleSql`(${ids()})`)}${floor(drizzleSql.raw("ny_ev_mm.timestamp"), "postsFloor")}`;
   // The page's clocks are a MATERIALIZED CTE inside the joined subquery, so
   // they are computed ONCE per query. A plain subquery is flattened into the
   // caller's query, and the planner may then join each caller row to
