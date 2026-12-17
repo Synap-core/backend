@@ -183,7 +183,6 @@ import {
   GATE_WRITE_DOORS,
   requiredPermissionFor,
   isBlockedFilesystemPath,
-  getWorkspaceGovernanceMode,
   DEFAULT_AUTO_APPROVE,
   DESTRUCTIVE_ACTIONS,
   POD_CLASS_PATTERNS,
@@ -805,7 +804,6 @@ export async function getEffectiveGovernance(
       agentUserId: string | null;
       excludes: readonly string[];
     };
-    governanceMode: "default" | "agent-owned";
     /**
      * The POD's mode, read from its class rows (`readPodGovernanceMode`):
      * `optimistic` (every write that stays inside applies with Undo; outward
@@ -880,10 +878,6 @@ export async function getEffectiveGovernance(
   ]);
 
   const settings = effective.settings;
-  const governanceMode =
-    getWorkspaceGovernanceMode(settings) === "agent-owned"
-      ? "agent-owned"
-      : "default";
   const proposalApprovalPolicy =
     settings?.aiGovernance?.proposalApprovalPolicy ?? "owner_and_admins";
 
@@ -929,7 +923,6 @@ export async function getEffectiveGovernance(
           "a write the door forces to review (scope, criteria, a possible duplicate, a lifecycle move)",
         ],
       },
-      governanceMode,
       podMode: podMode.mode,
       proposalApprovalPolicy,
       // Rung 2.5 proposes every destructive action unless the pod's
@@ -1639,7 +1632,6 @@ function anonymousPolicyInput(facts: AnonymousPolicyFacts): AgentPolicyInput {
     capabilityGovernance: undefined, // rung 2.7
     capabilityExecMode: undefined, // rung 2.7
     ceilingVerdict: undefined, // rung 2.56 — DEFERRED (see table above)
-    allowDestructiveAutoApprove: undefined, // never: no "Crazy" mode here
     // B3: the own-organise class needs an ATTRIBUTED agent and its key's own
     // records — an unattributed write is never "its own".
     ownWorkOrganise: undefined,

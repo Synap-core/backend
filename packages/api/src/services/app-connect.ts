@@ -2722,26 +2722,33 @@ export interface AppWriteModeView {
   line: string;
 }
 
-/** The write mode of an app's agent (no agent yet ⇒ ask first, its start). */
+/** The write mode of an app's agent (no agent yet ⇒ where a new one starts, `newAgentPostureForPod`). */
 export async function appWriteMode(
   agentUserId: string | null
 ): Promise<AppWriteModeView> {
   const state = agentUserId
     ? await readAgentGovernance({ db, agentUserId })
     : null;
-  return writeModeView(state, (await readReversibleDefault(db)).enabled);
+  return writeModeView(
+    state,
+    (await readReversibleDefault(db)).enabled,
+    await newAgentPostureForPod(db)
+  );
 }
 
 /** `appWriteMode` from posture already read (a list reads them in one go). */
 function writeModeView(
   state: Pick<AgentGovernanceState, "posture" | "writesRequireProposal"> | null,
-  podDefaultEnabled: boolean
+  podDefaultEnabled: boolean,
+  /** An app with no agent yet: the posture its agent will start with. */
+  startPosture: "ask-first" | null
 ): AppWriteModeView {
-  const posture = state ? state.posture : "ask-first";
+  const posture = state ? state.posture : startPosture;
   const writeMode = resolveAgentWriteMode({
     posture,
     podDefaultEnabled,
-    writesRequireProposal: state?.writesRequireProposal ?? true,
+    writesRequireProposal:
+      state?.writesRequireProposal ?? startPosture !== null,
   });
   return {
     applyAutomatically: posture === null,
@@ -2903,6 +2910,7 @@ export async function podAppViews(
     ),
   });
   const podDefaultEnabled = (await readReversibleDefault(db)).enabled;
+  const startPosture = await newAgentPostureForPod(db);
   // Each row's v2 access and re-consent, named in ONE read for every row
   // (W3d; S7: a fixed number of queries whatever the number of rows).
   const v2 = new Map(
@@ -2964,7 +2972,8 @@ export async function podAppViews(
         row.app.agentUserId
           ? (postures.get(row.app.agentUserId) ?? null)
           : null,
-        podDefaultEnabled
+        podDefaultEnabled,
+        startPosture
       ),
     });
   }

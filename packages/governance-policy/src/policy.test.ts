@@ -734,32 +734,47 @@ describe("decideAgentPolicy — 2.5 DESTRUCTIVE_ACTIONS hard floor", () => {
     });
   });
 
-  it("allowDestructiveAutoApprove:true lets a matching auto rule execute a destructive action", () => {
+  // The archive split (founder, 17 Dec 2026) replaced the raw "Crazy mode"
+  // opt-in: 2.5's ONE yield is the optimistic pod's, for a soft delete or an
+  // archive only.
+  it("the optimistic pod's yield lets an auto rule apply a soft delete", () => {
     const v = decideAgentPolicy({
       subjectType: "entity",
       action: "delete",
       governanceRuleVerdict: "auto",
-      allowDestructiveAutoApprove: true,
+      floorsYield: { internal: true },
     });
     expect(v).toEqual({ verdict: "execute" });
   });
 
-  it("allowDestructiveAutoApprove:true still proposes when no rung below would execute", () => {
+  it("the yield never applies a hard delete, a purge or a merge", () => {
+    for (const [subjectType, action] of [
+      ["relation", "delete"],
+      ["entity", "purge"],
+      ["entity", "merge"],
+    ] as const) {
+      expect(
+        decideAgentPolicy({
+          subjectType,
+          action,
+          governanceRuleVerdict: "auto",
+          floorsYield: { internal: true },
+        }),
+        `${subjectType}.${action}`
+      ).toMatchObject({
+        verdict: "propose",
+        reasonCode: "DESTRUCTIVE_HARD_FLOOR",
+      });
+    }
+  });
+
+  it("the yield still proposes a soft delete when no rung below would execute", () => {
     const v = decideAgentPolicy({
       subjectType: "entity",
       action: "delete",
-      allowDestructiveAutoApprove: true,
+      floorsYield: { internal: true },
     });
     expect(v).toEqual({ verdict: "propose" });
-  });
-
-  it("allowDestructiveAutoApprove does not affect non-destructive actions", () => {
-    const v = decideAgentPolicy({
-      subjectType: "entity",
-      action: "create",
-      allowDestructiveAutoApprove: true,
-    });
-    expect(v.verdict).toBe("execute"); // unchanged: entity.create auto-approved as before
   });
 
   it("ADMIN_ACTIONS still precede the hard floor (step 2 wins)", () => {
@@ -2183,7 +2198,11 @@ describe("rung 2.05 — human gates can never auto-approve", () => {
         governanceRuleVerdict: "auto",
         capabilityGovernance: "auto",
         capabilityExecMode: "auto",
-        allowDestructiveAutoApprove: true,
+        floorsYield: {
+          agentDefinesKinds: true,
+          agentBuildsStructure: true,
+          internal: true,
+        },
       });
       expect(verdict.verdict).toBe("propose");
       expect(verdict.verdict === "propose" && verdict.reasonCode).toBe(
@@ -2319,7 +2338,11 @@ describe("rung 2.06 — command.execute can never auto-approve", () => {
       governanceRuleNamesWrite: true,
       capabilityGovernance: "auto",
       capabilityExecMode: "auto",
-      allowDestructiveAutoApprove: true,
+      floorsYield: {
+        agentDefinesKinds: true,
+        agentBuildsStructure: true,
+        internal: true,
+      },
     });
     expect(verdict.verdict).toBe("propose");
     expect(verdict.verdict === "propose" && verdict.reasonCode).toBe(
