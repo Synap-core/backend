@@ -271,6 +271,14 @@ export async function gateAgentHandOff(p: {
    * hand-offs only.
    */
   replacesAgentId?: string;
+  /**
+   * The message that set off the acting agent's turn, when the door knows it
+   * from a verified seam (never a model-supplied field). The gate resolves
+   * its channel and the ladder's origin rung (2.55) proposes a hand-off from
+   * an untrusted origin (an external or bridged channel), whatever rule or
+   * switch would let it run.
+   */
+  sourceMessageId?: string;
 }): Promise<AgentHandOffDecision> {
   // The reviewer approves a hand-off to a NAMED agent, never to a bare id.
   const replaces = p.track ? undefined : p.replacesAgentId?.trim() || undefined;
@@ -306,6 +314,7 @@ export async function gateAgentHandOff(p: {
         action: "assign_agent",
         source: "intelligence",
         ...(p.reasoning ? { reasoning: p.reasoning } : {}),
+        ...(p.sourceMessageId ? { sourceMessageId: p.sourceMessageId } : {}),
         ...(p.sessionId ? { sessionId: p.sessionId } : {}),
         data: {
           id: p.track.id,
@@ -326,6 +335,7 @@ export async function gateAgentHandOff(p: {
         ...(p.reasoning ? { reasoning: p.reasoning } : {}),
         // A reassign is never auto-granted (`replacesAgentId`).
         ...(replaces ? { forcePropose: true } : {}),
+        ...(p.sourceMessageId ? { sourceMessageId: p.sourceMessageId } : {}),
         // Filed on the session it hands over, so it shows there as waiting on you.
         sessionId: p.sessionId ?? undefined,
         sessionSource: "explicit",

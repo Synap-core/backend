@@ -27,7 +27,8 @@
  *
  * THE ORCHESTRATOR PROOF (founder decision 3): the gate hands the ladder
  * `orchestratorOf` only when the acting agent is the person's CURRENT
- * orchestrator (pointer, else their Synap AI, not paused) and the call is
+ * orchestrator (the agent they chose, usable; with no choice, their Synap
+ * AI; a chosen agent paused or gone means NOBODY, never Synap AI) and the call is
  * not a reassign. The ladder's half is pinned in `@synap/database`
  * (`resolve-agent-governance-decision.orchestrator.pglite.test.ts`).
  *
@@ -1479,6 +1480,37 @@ describe("the orchestrator proof — the gate tells the ladder who is the person
       addAgentId: WORKER,
     });
     expect(proofs()).toEqual([null]);
+  });
+
+  it("a CHOSEN orchestrator that is paused: nobody orchestrates, Synap AI is NOT proven in its place", async () => {
+    // ORCH2 is the person's Synap AI; they chose ORCH, which is now paused.
+    await h.client!.query(
+      `update users set is_personal_agent = true where id = $1`,
+      [ORCH2]
+    );
+    await h.client!.query(
+      `update users set agent_paused_at = now() where id = $1`,
+      [ORCH]
+    );
+    const sessionId = await seedSession([ORCH2]);
+    await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: ORCH2,
+      addAgentId: WORKER,
+    });
+    expect(proofs()).toEqual([null]);
+    // CONTROL: with no choice at all, the same Synap AI IS the orchestrator.
+    permSpy.mockClear();
+    await pointTo(null);
+    const own = await seedSession([ORCH2]);
+    await updateFocusSession({
+      sessionId: own,
+      userId: USER,
+      agentUserId: ORCH2,
+      addAgentId: WORKER,
+    });
+    expect(proofs()).toEqual([{ agentUserId: ORCH2, forUserId: USER }]);
   });
 
   it("no pointer: the person's Synap AI is the orchestrator, unless it is paused", async () => {

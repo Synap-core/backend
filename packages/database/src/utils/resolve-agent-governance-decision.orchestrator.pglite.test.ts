@@ -13,7 +13,9 @@
  *  - NEVER by `users.agent_type`: Synap AI's agent_type is "orchestrator", so
  *    an agent_type match would cover every write of every Synap AI (gotcha a);
  *  - the computer pass stands in for the proven agent, unless the computer
- *    asks first (gotcha b).
+ *    asks first (gotcha b); the agent's own pass drops the proof the same
+ *    way when the orchestrator itself asks first (gotcha c);
+ *  - any matching "Never" beats the switch, whatever its specificity (d).
  */
 
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
@@ -126,9 +128,9 @@ beforeAll(async () => {
     INSERT INTO users (id, user_type, agent_metadata, agent_type, host_user_id) VALUES
       ('${HUMAN}', 'human', null, null, null),
       ('${OTHER_HUMAN}', 'human', null, null, null),
-      ('${ORCH}', 'agent', '{"writesRequireProposal":true}', 'orchestrator', null),
-      ('${OTHER_AGENT}', 'agent', '{"writesRequireProposal":true}', 'orchestrator', null),
-      ('${HOSTED}', 'agent', '{"writesRequireProposal":true}', 'claude-code', '${COMPUTER}'),
+      ('${ORCH}', 'agent', '{"writesRequireProposal":false}', 'orchestrator', null),
+      ('${OTHER_AGENT}', 'agent', '{"writesRequireProposal":false}', 'orchestrator', null),
+      ('${HOSTED}', 'agent', '{"writesRequireProposal":false}', 'claude-code', '${COMPUTER}'),
       ('${COMPUTER}', 'agent', '{"writesRequireProposal":true}', 'machine', null);
     INSERT INTO workspaces (id, settings, workspace_type) VALUES
       ('${WS}', '{}', null), ('${OTHER_WS}', '{}', null);
@@ -146,6 +148,11 @@ beforeEach(async () => {
   await pg.exec(`DELETE FROM governance_rules`);
   await pg.exec(
     `UPDATE users SET agent_metadata = '{"writesRequireProposal":true}' WHERE id = '${COMPUTER}'`
+  );
+  // The orchestrators are not set to ask first (their write mode reads
+  // "pod-default"); the tests that need it set it themselves.
+  await pg.exec(
+    `UPDATE users SET agent_metadata = '{"writesRequireProposal":false}' WHERE id IN ('${ORCH}', '${HOSTED}')`
   );
 });
 
@@ -302,6 +309,22 @@ describe("gotcha (a): never matched by agent_type", () => {
     ).toBe("propose");
   });
 
+  it("an orchestrator row of another shape than its door writes (pod-wide, or a glob) is never eligible, even proven", async () => {
+    await pg.exec(`
+      INSERT INTO governance_rules (principal_kind, principal_class, principal_owner_id, scope_kind, target_kind, target_pattern, verdict, created_by)
+      VALUES ('class', 'orchestrator', '${HUMAN}', 'pod', 'action', 'focus_session.assign_agent', 'auto', 'user:${HUMAN}'),
+             ('class', 'orchestrator', '${HUMAN}', 'pod', 'action', '*', 'auto', 'user:${HUMAN}')
+    `);
+    await pg.query(
+      `INSERT INTO governance_rules (principal_kind, principal_class, principal_owner_id, scope_kind, workspace_id, target_kind, target_pattern, verdict, created_by)
+       VALUES ('class', 'orchestrator', $1, 'workspace', $2, 'action', 'focus_session.*', 'auto', $3)`,
+      [HUMAN, WS, `user:${HUMAN}`]
+    );
+    expect((await decide({ orchestratorOf: proof() })).decision).toBe(
+      "propose"
+    );
+  });
+
   it("CONTROL — a `machine` class row still matches a computer's agent_type", async () => {
     const { rows } = await pg.query<{ id: string }>(
       `INSERT INTO governance_rules (principal_kind, principal_class, scope_kind, target_kind, target_pattern, verdict, created_by)
@@ -415,5 +438,83 @@ describe("gotcha (b): the computer pass", () => {
     expect(
       (await decide({ agentUserId: HOSTED, orchestratorOf: proof() })).decision
     ).toBe("propose");
+  });
+});
+
+describe("gotcha (c): an orchestrator set to ask first", () => {
+  beforeEach(async () => {
+    await orchestratorRow();
+  });
+
+  it("its posture ask-first: the proven hand-off proposes", async () => {
+    await pg.exec(
+      `UPDATE users SET agent_metadata = '{"writesRequireProposal":false,"governancePosture":"ask-first"}' WHERE id = '${ORCH}'`
+    );
+    expect((await decide({ orchestratorOf: proof() })).decision).toBe(
+      "propose"
+    );
+  });
+
+  it("strict with the pod default off (it reads 'Every change asks you first'): proposes", async () => {
+    await pg.exec(
+      `UPDATE users SET agent_metadata = '{"writesRequireProposal":true}' WHERE id = '${ORCH}'`
+    );
+    expect((await decide({ orchestratorOf: proof() })).decision).toBe(
+      "propose"
+    );
+  });
+
+  it("CONTROL — strict but the pod default on (it reads 'pod-default'): executes", async () => {
+    await pg.exec(
+      `UPDATE users SET agent_metadata = '{"writesRequireProposal":true}' WHERE id = '${ORCH}'`
+    );
+    await podDefaultOn();
+    expect((await decide({ orchestratorOf: proof() })).decision).toBe(
+      "execute"
+    );
+  });
+});
+
+describe("gotcha (d): a Never always beats the switch", () => {
+  beforeEach(async () => {
+    await orchestratorRow();
+  });
+
+  it("the orchestrator's own pod-wide Never for the hand-off: denied, though the switch is more specific", async () => {
+    const { rows } = await pg.query<{ id: string }>(
+      `INSERT INTO governance_rules (principal_kind, agent_user_id, scope_kind, target_kind, target_pattern, verdict, created_by)
+       VALUES ('agent', $1, 'pod', 'action', 'focus_session.assign_agent', 'deny', $2)
+       RETURNING id`,
+      [ORCH, `user:${HUMAN}`]
+    );
+    expect(rows).toHaveLength(1);
+    expect(await decide({ orchestratorOf: proof() })).toMatchObject({
+      decision: "deny",
+      reasonCode: "DENIED_BY_RULE",
+    });
+  });
+
+  it("a space's Never for every agent (`any`): denied, though it ranks below the switch", async () => {
+    const { rows } = await pg.query<{ id: string }>(
+      `INSERT INTO governance_rules (principal_kind, scope_kind, workspace_id, target_kind, target_pattern, verdict, created_by)
+       VALUES ('any', 'workspace', $1, 'action', 'focus_session.assign_agent', 'deny', $2)
+       RETURNING id`,
+      [WS, `user:${HUMAN}`]
+    );
+    expect(rows).toHaveLength(1);
+    expect(await decide({ orchestratorOf: proof() })).toMatchObject({
+      decision: "deny",
+      reasonCode: "DENIED_BY_RULE",
+    });
+  });
+
+  it("CONTROL — a pod-wide propose of the same agent does not: the switch still executes", async () => {
+    await pg.exec(`
+      INSERT INTO governance_rules (principal_kind, agent_user_id, scope_kind, target_kind, target_pattern, verdict, created_by)
+      VALUES ('agent', '${ORCH}', 'pod', 'action', 'focus_session.assign_agent', 'propose', 'user:${HUMAN}')
+    `);
+    expect((await decide({ orchestratorOf: proof() })).decision).toBe(
+      "execute"
+    );
   });
 });

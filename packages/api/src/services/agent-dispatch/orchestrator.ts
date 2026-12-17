@@ -64,16 +64,29 @@ export async function readOrchestratorAgentId(
 }
 
 /**
- * The agent that orchestrates `userId`'s work RIGHT NOW: the pointer
- * ({@link readOrchestratorAgentId}), else their Synap AI. A paused Synap AI
- * orchestrates nothing (null). Read fresh at every hand-off, never cached:
+ * The agent that orchestrates `userId`'s work RIGHT NOW, for the hand-off
+ * PROOF and the switch's sentence: the agent the person CHOSE
+ * (`user_preferences.orchestrator_agent_id`, read raw), else their Synap AI.
+ *
+ * A chosen agent that is paused, gone or no longer theirs orchestrates
+ * NOTHING (null): it never falls back to Synap AI, which the person did not
+ * choose. Only an unset choice means Synap AI, and a paused Synap AI
+ * orchestrates nothing either. Read fresh at every hand-off, never cached:
  * a switch or a pause takes effect on the next hand-off.
+ *
+ * Not {@link readOrchestratorAgentId}: that read folds an unusable pointer
+ * into "Synap AI" for routing, which is the right default there and the
+ * wrong one for a grant.
  */
 export async function currentOrchestratorAgentId(
   userId: string
 ): Promise<string | null> {
-  const pointer = await readOrchestratorAgentId(userId);
-  if (pointer) return pointer;
+  const [pref] = await db
+    .select({ chosen: userPreferences.orchestratorAgentId })
+    .from(userPreferences)
+    .where(eq(userPreferences.userId, userId))
+    .limit(1);
+  if (pref?.chosen) return readOrchestratorAgentId(userId);
   const synapAi = await findPersonalAgentUserId(db, userId);
   if (!synapAi) return null;
   const [row] = await db

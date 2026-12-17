@@ -112,6 +112,7 @@ import { readAlwaysFor } from "../services/proposals/always-for.js";
 import { authoredByUser } from "../services/agent-identity-service.js";
 import { appAgentGovernanceDenial } from "../services/app-agent-floor.js";
 import { readAgentMatrix } from "../services/governance/agent-matrix.js";
+import { orchestratorProof } from "../services/agent-dispatch/orchestrator.js";
 import {
   readOrchestratorHandOff,
   setOrchestratorHandOff,
@@ -662,6 +663,11 @@ export const governanceRulesRouter = router({
         profileSlug: input.profileSlug,
         door: input.door ?? "chat",
         channelId: input.channelId,
+        // The preview reads the person's orchestrator switch as the gate does.
+        orchestratorOf: await orchestratorProof(
+          ctx.userId,
+          input.agentUserId
+        ),
       });
 
       // Enrich the rung-2.8 winner into a full chip the editor can open.

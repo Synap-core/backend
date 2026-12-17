@@ -780,7 +780,15 @@ type EntityPreviousData = {
  */
 export async function getEffectiveGovernance(
   workspaceId: string,
-  opts: { agentUserId?: string | null } = {}
+  opts: {
+    agentUserId?: string | null;
+    /**
+     * The person reading: when `agentUserId` is their current orchestrator,
+     * their "my orchestrator may hand work without asking" row for this
+     * space counts for its hand-off, as at the gate (`orchestratorProof`).
+     */
+    userId?: string | null;
+  } = {}
 ): Promise<{
   workspaceId: string;
   effective: {
@@ -839,11 +847,18 @@ export async function getEffectiveGovernance(
   const probeOf = (glob: string) => `${glob.slice(0, -2)}.__any_action__`;
   const globProbes = new Map<string, string>();
 
+  const orchestratorOf =
+    opts.userId && opts.agentUserId
+      ? await (
+          await import("../services/agent-dispatch/orchestrator.js")
+        ).orchestratorProof(opts.userId, opts.agentUserId)
+      : null;
   const [effective, agentOverrides] = await Promise.all([
     resolveEffectiveAgentVerdicts({
       db,
       workspaceId,
       agentUserId: opts.agentUserId ?? null,
+      orchestratorOf,
       eventKeys: (rules) => {
         const ruleTargets = rules
           .filter((r) => r.targetKind === "action" && !r.targetSubjectId)
