@@ -169,6 +169,8 @@ import {
   CELL_BRIDGE_PROJECT_MERGED_OPS,
   CELL_BRIDGE_PROJECT_REFUSED_OPS,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
+  CELL_BRIDGE_SPACE_NARROW_OPS,
+  CELL_BRIDGE_SPACE_NARROW_PARAM,
   COMMAND_BAR_SLOT,
   FRAME_READ_UNDECLARED,
   FRAME_ROOM_SOURCE,
@@ -192,6 +194,7 @@ import {
   hydrateUsedWorkspaces,
   listProjectSpaceIds,
 } from "../../utils/project-workspace.js";
+import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
 import { stableStringify } from "../../utils/stable-stringify.js";
 import {
   readActiveRendererBundleSlug,
@@ -200,6 +203,7 @@ import {
 import {
   runAcrossProjectSpaces,
   readProjectDataKinds,
+  readProjectDataSpaces,
   readProjectGraphSkeleton,
   readProjectWorkGraph,
   readProjectEntitiesCount,
@@ -288,6 +292,19 @@ export const FRAME_READ_NOT_BY_PROJECT = "FRAME_READ_NOT_BY_PROJECT" as const;
  */
 export const FRAME_POD_LENS_REFUSED = "FRAME_POD_LENS_REFUSED" as const;
 
+/**
+ * A read narrowed to one space (`space`, frame contract 40,
+ * `CELL_BRIDGE_SPACE_NARROW_OPS`) the door will not answer: a value that is
+ * not a space id, from a surface that is not a cell or a draft, with a
+ * project lens or filter or the pod-wide stamp, or in a host-named space
+ * other than the one it names (400). A space the caller cannot read is
+ * `FRAME_SPACE_FORBIDDEN` (403), as any lens it does not reach.
+ */
+export const FRAME_SPACE_NARROW_REFUSED = "FRAME_SPACE_NARROW_REFUSED" as const;
+
+const SPACE_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** Too many reads by one caller for one surface: 429, try again shortly. */
 export const FRAME_READ_RATE_LIMITED = "FRAME_READ_RATE_LIMITED" as const;
 
@@ -347,6 +364,7 @@ export class FrameReadError extends Error {
       | typeof FRAME_PROJECT_NOT_IN_SPACE
       | typeof FRAME_READ_NOT_BY_PROJECT
       | typeof FRAME_POD_LENS_REFUSED
+      | typeof FRAME_SPACE_NARROW_REFUSED
       | "FRAME_SURFACE_NOT_FOUND"
       | "FRAME_SPACE_FORBIDDEN",
     message: string
@@ -1182,6 +1200,18 @@ export async function frameRead(
     );
   }
 
+  // A read narrowed to one space (frame contract 40): from a pod-wide lens
+  // (or the host's own space), to a space the CALLER reads. Judged before
+  // anything is logged as answered: a refusal reads no row.
+  const narrowSpace = await spaceNarrowOf(op, params, {
+    surfaceKind: input.surface.kind,
+    lens: surface.workspaceId,
+    projectId: input.projectId ?? null,
+    projectFilter,
+    podWide,
+    principal,
+  });
+
   const declared = surface.logDeclared ?? surface.declared !== null;
   const inDeclaration =
     surface.declared === null || isReadDeclared(surface.declared, op, params);
@@ -1290,6 +1320,10 @@ export async function frameRead(
     if (op === "data.kinds") {
       return readProjectDataKinds(ctx, input.projectId, inSpaces);
     }
+    if (op === "data.spaces") {
+      // The bubbles ARE the project's spaces: always the ones the caller reads.
+      return readProjectDataSpaces(ctx, input.projectId, projectSpaces.ids);
+    }
     if (op === "graph.skeleton") {
       return readProjectGraphSkeleton(
         ctx,
@@ -1320,9 +1354,103 @@ export async function frameRead(
       projectSpaces.names
     );
   }
-  return runFrameReadOp(ctx, op, params, surface.workspaceId, projectFilter, {
-    placedWholeGraph: await placedWholeGraphFor(op, input.surface),
-  });
+  return runFrameReadOp(
+    ctx,
+    op,
+    params,
+    narrowSpace ?? surface.workspaceId,
+    projectFilter,
+    {
+      placedWholeGraph: await placedWholeGraphFor(op, input.surface),
+      ...(op === "data.spaces" && !surface.workspaceId
+        ? await callerSpacesOf(principal)
+        : {}),
+    }
+  );
+}
+
+/**
+ * The space a read of `CELL_BRIDGE_SPACE_NARROW_OPS` is narrowed to (its
+ * `space` param, frame contract 40), or null when it names none. Refused
+ * (`FRAME_SPACE_NARROW_REFUSED`) for a value that is not a space id, a
+ * surface that is not a cell or a draft, a project lens or filter, the
+ * pod-wide stamp, or a host-named space other than the one named; a space
+ * the CALLER does not read (the key's binding and grant, then the person's
+ * membership) is `FRAME_SPACE_FORBIDDEN`. A narrowing only: never another
+ * lens than one the caller reads.
+ */
+async function spaceNarrowOf(
+  op: string,
+  params: Record<string, unknown>,
+  at: {
+    surfaceKind: FrameSurface["kind"];
+    lens: string | null;
+    projectId: string | null;
+    projectFilter: string | null;
+    podWide: boolean;
+    principal: Principal;
+  }
+): Promise<string | null> {
+  const raw = params[CELL_BRIDGE_SPACE_NARROW_PARAM];
+  if (raw === undefined || raw === null) return null;
+  if (!(CELL_BRIDGE_SPACE_NARROW_OPS as ReadonlySet<string>).has(op))
+    return null;
+  if (typeof raw !== "string" || !SPACE_ID.test(raw)) {
+    throw new FrameReadError(
+      400,
+      FRAME_SPACE_NARROW_REFUSED,
+      `"${op}": \`space\` names a space by its id.`
+    );
+  }
+  if (at.surfaceKind !== "cell" && at.surfaceKind !== "draft") {
+    throw new FrameReadError(
+      400,
+      FRAME_SPACE_NARROW_REFUSED,
+      "Only a cell or a draft narrows a read to one space."
+    );
+  }
+  if (at.projectId || at.projectFilter || at.podWide) {
+    throw new FrameReadError(
+      400,
+      FRAME_SPACE_NARROW_REFUSED,
+      "A read narrowed to one space takes no project lens, filter or pod-wide stamp."
+    );
+  }
+  if (at.lens && at.lens !== raw) {
+    throw new FrameReadError(
+      400,
+      FRAME_SPACE_NARROW_REFUSED,
+      "This frame reads in another space: it narrows only to its own."
+    );
+  }
+  if (!(await callerReadsLens(at.principal, raw))) {
+    throw new FrameReadError(
+      403,
+      "FRAME_SPACE_FORBIDDEN",
+      "You cannot read this space."
+    );
+  }
+  return raw;
+}
+
+/**
+ * `data.spaces` read pod-wide by a caller whose key is granted some spaces
+ * (frame contract 40): the spaces the person reads that the CALLER reads
+ * (`callerReadsLens`, one check per space), so the bubbles are never wider
+ * than the caller's single-space reads; pod-wide things are left out. A
+ * person's own session (no key, no grant): the whole floor, nothing passed.
+ * A key bound to one space never gets here pod-wide (it reads no pod-wide
+ * lens, `keyBindingReaches`).
+ */
+async function callerSpacesOf(
+  principal: Principal
+): Promise<{ inSpaces?: string[] }> {
+  if (!principal.key && principal.grant == null) return {};
+  const ids = await getUserWorkspaceIds(principal.userId);
+  const reads = await Promise.all(
+    ids.map((id) => callerReadsLens(principal, id))
+  );
+  return { inSpaces: ids.filter((_, i) => reads[i]) };
 }
 
 /**

@@ -19,6 +19,13 @@
  *    relation's metadata or author reaches the frame"), a row with no end is
  *    dropped, `hasMore` follows a full page (rules out "a full page reads as
  *    every link"), its things ride as one list param of at most 50;
+ *  - data.spaces (frame contract 40): counts summed by space and kind, an
+ *    empty space the viewer reads is kept at 0 (rules out "an empty space
+ *    vanishes from the map"), a home space the viewer does not read is kept
+ *    unnamed (rules out "a role's home leaks its name"), a link inside one
+ *    space is no link between spaces, a link to a space past the cap is
+ *    dropped, A→B and B→A are one link; a frame's parse throws on a space
+ *    with no count;
  *  - each: a part that is not a list throws (rules out "a failed read is an
  *    empty map").
  */
@@ -29,6 +36,9 @@ import {
   dataKindsAnswer,
   dataKindsDrawn,
   dataMapAnswer,
+  dataSpacesAnswer,
+  DATA_SPACES_MAX_KINDS,
+  parseDataSpaces,
   ENGINE_MAP_PERSON_EVENT,
   engineMapAnswer,
   engineMapEveryOf,
@@ -1537,5 +1547,144 @@ describe("relationsFromAnswer", () => {
     expect(() => relationsFromAnswer(null, 500)).toThrow(
       /links could not be read/
     );
+  });
+});
+
+describe("dataSpacesAnswer", () => {
+  const A = "11111111-1111-4111-8111-111111111111";
+  const B = "22222222-2222-4222-8222-222222222222";
+  const C = "33333333-3333-4333-8333-333333333333";
+  const H = "44444444-4444-4444-8444-444444444444";
+
+  it("sums the things by space and kind, most first, and keeps an empty space at 0", () => {
+    const a = dataSpacesAnswer({
+      counts: [
+        { workspaceId: A, kind: "note", count: 5 },
+        { workspaceId: A, kind: "task", count: 9 },
+        { workspaceId: B, kind: "note", count: 2 },
+        { workspaceId: null, kind: "person", count: 3 },
+      ],
+      spaces: [
+        { id: A, name: "Builder", archived: false },
+        { id: B, name: "Brand", archived: false },
+        { id: C, name: "Empty", archived: true },
+      ],
+      pairs: [],
+    });
+    expect(a.spaces).toEqual([
+      {
+        id: A,
+        name: "Builder",
+        archived: false,
+        count: 14,
+        kinds: [
+          { kind: "task", count: 9 },
+          { kind: "note", count: 5 },
+        ],
+      },
+      {
+        id: null,
+        name: null,
+        archived: false,
+        count: 3,
+        kinds: [{ kind: "person", count: 3 }],
+      },
+      {
+        id: B,
+        name: "Brand",
+        archived: false,
+        count: 2,
+        kinds: [{ kind: "note", count: 2 }],
+      },
+      { id: C, name: "Empty", archived: true, count: 0, kinds: [] },
+    ]);
+    expect(a.total).toBe(19);
+    expect(a.cut).toBe(false);
+  });
+
+  it("keeps a home space the viewer does not read, unnamed", () => {
+    const a = dataSpacesAnswer({
+      counts: [{ workspaceId: H, kind: "person", count: 1 }],
+      spaces: [],
+      pairs: [],
+    });
+    expect(a.spaces).toEqual([
+      {
+        id: H,
+        name: null,
+        archived: false,
+        count: 1,
+        kinds: [{ kind: "person", count: 1 }],
+      },
+    ]);
+  });
+
+  it("counts the links between two spaces once whatever their direction, never a space to itself", () => {
+    const a = dataSpacesAnswer({
+      counts: [
+        { workspaceId: A, kind: "note", count: 1 },
+        { workspaceId: B, kind: "note", count: 1 },
+      ],
+      spaces: [
+        { id: A, name: "A", archived: false },
+        { id: B, name: "B", archived: false },
+      ],
+      pairs: [
+        { source: A, target: B },
+        { source: B, target: A },
+        { source: A, target: A },
+        { source: A, target: null },
+        { source: A, target: C },
+      ],
+    });
+    const [lo, hi] = A < B ? [A, B] : [B, A];
+    expect(a.links).toEqual([
+      { source: lo, target: hi, count: 2 },
+      { source: null, target: A, count: 1 },
+    ]);
+  });
+
+  it("says it was cut when the links read was, or a space holds more kinds than it carries", () => {
+    expect(
+      dataSpacesAnswer({ counts: [], spaces: [], pairs: [], pairsCut: true })
+        .cut
+    ).toBe(true);
+    const many = Array.from({ length: DATA_SPACES_MAX_KINDS + 1 }, (_, i) => ({
+      workspaceId: A,
+      kind: `k${i}`,
+      count: 1,
+    }));
+    const a = dataSpacesAnswer({ counts: many, spaces: [], pairs: [] });
+    expect(a.cut).toBe(true);
+    expect(a.spaces[0]!.kinds).toHaveLength(DATA_SPACES_MAX_KINDS);
+    expect(a.spaces[0]!.count).toBe(DATA_SPACES_MAX_KINDS + 1);
+  });
+
+  it("throws on a part that was not read", () => {
+    expect(() =>
+      dataSpacesAnswer({
+        counts: null as never,
+        spaces: [],
+        pairs: [],
+      })
+    ).toThrow();
+  });
+
+  it("a frame's parse reads the answer back, and throws on a space with no count", () => {
+    const a = dataSpacesAnswer({
+      counts: [{ workspaceId: A, kind: "note", count: 2 }],
+      spaces: [{ id: A, name: "A", archived: false }],
+      pairs: [],
+    });
+    expect(parseDataSpaces(JSON.parse(JSON.stringify(a)))).toEqual(a);
+    expect(() =>
+      parseDataSpaces({
+        spaces: [{ id: A, name: "A", kinds: [] }],
+        links: [],
+        total: 0,
+        cut: false,
+      })
+    ).toThrow();
+    expect(() => parseDataSpaces({ links: [] })).toThrow();
   });
 });

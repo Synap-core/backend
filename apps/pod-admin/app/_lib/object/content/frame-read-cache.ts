@@ -56,7 +56,13 @@ export function frameMapStaleTime(query: {
 
 /** The frame read ops kept in the cache: one whole map each. */
 export const FRAME_CACHED_OPS: ReadonlySet<CellBridgeReadOp> =
-  new Set<CellBridgeReadOp>(["graph.skeleton", "engine.map", "data.kinds"]);
+  new Set<CellBridgeReadOp>([
+    "graph.skeleton",
+    "engine.map",
+    "data.kinds",
+    // The Data map's bubbles (frame contract 40): one whole map too.
+    "data.spaces",
+  ]);
 
 /** What `surfaces.frameRead` is asked with (as `readThroughFrameDoor` builds it). */
 export interface FrameReadInput {
