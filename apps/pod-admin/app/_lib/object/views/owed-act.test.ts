@@ -5,10 +5,10 @@
  * 78c71db2).
  */
 import { describe, expect, it } from "vitest";
-import { owedActOf } from "./owed-act";
+import { owedActOf, type OwedActSignal } from "./owed-act";
 
 const S = "11111111-1111-4111-8111-111111111111";
-const row = (over: Record<string, unknown>) => ({
+const row = (over: Partial<OwedActSignal>): OwedActSignal => ({
   kind: "session-permission",
   target: { kind: "session", id: S },
   ...over,
