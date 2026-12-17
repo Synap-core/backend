@@ -40287,6 +40287,13 @@ export interface Signal {
 	 */
 	source?: SignalSource;
 	/**
+	 * The GOAL (track) the row's session works toward (plan 25a50ba4 L2): what
+	 * the question is for. Read once per page (`readSessionGoals`) for the rows
+	 * a session holds; absent when the session serves no goal, or the row has
+	 * no session.
+	 */
+	goal?: SignalGoal;
+	/**
 	 * WHO asked — the ONE agent that filed it, as a door to the agent's page
 	 * ("from Claude Code"). On a `proposal-cluster` only when EVERY member
 	 * came from that agent (`ProposalCluster.agent`); several agents, or a
@@ -40421,6 +40428,11 @@ export interface SignalSource {
 	id: string;
 	label: string;
 }
+/** The goal (track) a row's session serves: its id and its name. */
+export interface SignalGoal {
+	id: string;
+	name: string;
+}
 /**
  * The minimum a notification row must expose to become a signal. Mirrors the
  * `notifications` columns the reader already selects — no DB dependency.
@@ -40549,6 +40561,15 @@ export interface PermissionSessionSignalInput {
 		agentName: string | null;
 		agentUserId: string;
 	};
+	/**
+	 * That agent's run FINISHED since it was handed (`finishedSinceHanded`):
+	 * nobody runs it because the work is done. The row reads ready to review,
+	 * never "Agent not running" (plan 25a50ba4 L2, finding 78c71db2).
+	 */
+	finished?: {
+		agentName: string | null;
+		agentUserId: string;
+	};
 	/** When its longest-waiting live runner began to wait. */
 	since: Date;
 	projectId?: string | null;
@@ -40654,6 +40675,13 @@ export interface StatusBanner {
 	occurredAt: Date;
 	/** Distinct issues, newest first. */
 	issues: StatusBannerIssue[];
+}
+/** The newest open agent question of one session's room. */
+export interface OpenSessionQuestion {
+	messageId: string;
+	/** Its words, at most `ASK_LIMITS.promptMaxChars` characters. */
+	text: string;
+	askedAt: Date;
 }
 export interface UnfinishedCapture {
 	sessionId: string;
@@ -72568,6 +72596,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					notificationsTruncated: boolean;
 					openPrSessionIds: Set<string> | undefined;
 					openQuestionSessionIds: Set<string> | undefined;
+					openQuestions: Map<string, OpenSessionQuestion>;
 					owed: (OwedSlotSignalInput & {
 						workspaceId: string | null;
 					})[];
