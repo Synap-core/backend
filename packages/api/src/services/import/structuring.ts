@@ -57,6 +57,10 @@ import { buildImportTitle } from "../../import/import-title.js";
 import { reachableImportWorkspaces } from "./item-homes.js";
 import { relationTypesForStructurer } from "../../utils/relation-types.js";
 import type { StructureRelationType } from "../../import/import-deep.js";
+import {
+  buildKindShapes,
+  type KindShape,
+} from "../../import/extracted-records.js";
 
 const logger = createLogger({ module: "import-orchestrator/structuring" });
 
@@ -367,6 +371,11 @@ export type ProfileHints = {
    */
   availableRelationTypes?: StructureRelationType[];
   /**
+   * The pod's kinds as they declare themselves (`buildKindShapes`): what the
+   * deep import checks a drawn-out record against after the AI step.
+   */
+  kindShapes?: ReadonlyMap<string, KindShape>;
+  /**
    * Every accessible profile with its kind/role nature, the kinds a role may
    * sit on, and its effective property slugs — what the deterministic CSV
    * post-plan step (`refineCsvTablePlan`) reads to map a planner's columns onto
@@ -582,6 +591,7 @@ export async function resolveProfileHints(
   return {
     availableProfiles,
     validSlugs: new Set(availableProfiles.map((p) => p.slug)),
+    kindShapes: buildKindShapes(withProps),
     availableWorkspaces: wsRows,
     ...(availableRelationTypes ? { availableRelationTypes } : {}),
     validateEntity: makeEntitySchemaValidator(

@@ -870,6 +870,7 @@ export class ImportOrchestrator {
       profileCatalog,
       csvPlannerProfiles,
       availableRelationTypes,
+      kindShapes,
     } = await this.resolveProfileHints();
     refuseItemWorkspacesOutsideReach(input.items, availableWorkspaces);
 
@@ -1059,6 +1060,7 @@ export class ImportOrchestrator {
           {
             availableProfiles,
             validSlugs,
+            ...(kindShapes ? { kindShapes } : {}),
             availableWorkspaces,
             availableProjects,
             ...(availableRelationTypes ? { availableRelationTypes } : {}),
@@ -2047,6 +2049,7 @@ export class ImportOrchestrator {
       availableWorkspaces,
       validateEntity,
       availableRelationTypes,
+      kindShapes,
     } = await this.resolveProfileHints();
     refuseItemWorkspacesOutsideReach(input.items, availableWorkspaces);
     let items = withNamedHomes(
@@ -2127,7 +2130,11 @@ export class ImportOrchestrator {
     const homesByWorkspace: Record<string, number> = {};
     // Each note and each record drawn out of one → the file it came from.
     const recordFileByRef = new Map<string, string>();
-    const extractedDropped = { "section-copy": 0, "no-own-content": 0 };
+    const extractedDropped = {
+      "section-copy": 0,
+      "no-own-content": 0,
+      "over-note-cap": 0,
+    };
     let sectionCopiesRemoved = 0;
     const kindCorrected: Record<string, number> = {};
 
@@ -2154,6 +2161,7 @@ export class ImportOrchestrator {
         {
           availableProfiles,
           validSlugs,
+          ...(kindShapes ? { kindShapes } : {}),
           availableWorkspaces,
           availableProjects,
           ...(availableRelationTypes ? { availableRelationTypes } : {}),
