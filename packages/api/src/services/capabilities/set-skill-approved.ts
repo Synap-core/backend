@@ -7,8 +7,12 @@
  * (through `skills.setApproved`), so a verb enabled from ANY surface gets the
  * same gate, the same audit, and the same follow-up.
  *
- * Gate: a workspace-scoped skill needs the workspace OWNER; a pod-wide
- * (null-workspace) skill needs pod admin — it is visible in every workspace.
+ * Gate: the ONE skill authority rule (`holdsSkillAuthority`, read from the
+ * skill's scope by `skillScopeReach`): a skill that stays in its space
+ * (`workspace` or `user` scope, bound to a space) needs that space's OWNER;
+ * a pod-scoped or unscoped skill needs a pod admin WHATEVER space its row
+ * names, because every agent of the pod reads it (`visibleSkillsWhere`;
+ * finding 1f9dedf5).
  *
  * Follow-up: turning a verb ON re-queues the connections of the pack it belongs
  * to, so a sync that failed for want of it runs again instead of showing a
@@ -26,10 +30,8 @@ import {
   getActingAgentUserId,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import {
-  getWorkspaceRole,
-  requirePodAdmin,
-} from "../../utils/workspace-role.js";
+import { holdsSkillAuthority } from "../skills/skill-write-authority.js";
+import { skillScopeReach } from "./install-scope.js";
 import { auditLog } from "../../utils/audit-log.js";
 import { enqueueSyncForCapability } from "./capability-nango-sync.js";
 import { invalidateUrlReaderCache } from "./url-reader-cache.js";
@@ -93,16 +95,14 @@ export async function setSkillApproved(input: {
   if (!existing) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Skill not found" });
   }
-  if (existing.workspaceId) {
-    const role = await getWorkspaceRole(input.userId, existing.workspaceId);
-    if (role !== "owner") {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: "Only workspace owners can turn this verb on or off.",
-      });
-    }
-  } else {
-    await requirePodAdmin(input.userId);
+  if (!(await holdsSkillAuthority(input.userId, existing))) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        existing.workspaceId && skillScopeReach(existing.scope) === "space"
+          ? "Only workspace owners can turn this verb on or off."
+          : "Only a pod admin can turn this verb on or off: every agent of the pod reads it.",
+    });
   }
 
   const [updated] = await db

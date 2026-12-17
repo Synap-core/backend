@@ -427,8 +427,11 @@ export function ProposedItem({
   );
 }
 
-/** "Leave out" / "Put back": the pod's per-item doors, written at once. */
-function ItemLeaveOut({
+/**
+ * "Leave out" / "Put back": the pod's per-item doors, written at once. Also
+ * a board change's shapes (`ProposedBoardRendered`).
+ */
+export function ItemLeaveOut({
   proposalId,
   itemRef,
   leftOut,

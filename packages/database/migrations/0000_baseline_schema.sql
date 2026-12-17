@@ -4704,7 +4704,8 @@ CREATE INDEX IF NOT EXISTS "idx_links_replaced_by"
 CREATE INDEX IF NOT EXISTS "idx_links_from" ON "links" ("from_type", "from_id");
 CREATE INDEX IF NOT EXISTS "idx_links_to"   ON "links" ("to_type", "to_id");
 CREATE INDEX IF NOT EXISTS "idx_links_type" ON "links" ("link_type");
--- Partial from L2; see `LINK_UNIQUE_EDGE_CONFLICT`.
+-- Made partial on active links by 0535 (it runs after this file on a fresh
+-- pod); see `LINK_UNIQUE_EDGE_CONFLICT`.
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_links_unique_edge"
   ON "links" ("from_type", "from_id", "to_type", "to_id", "link_type");
 

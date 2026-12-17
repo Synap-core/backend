@@ -122,7 +122,7 @@ import {
 import { ProposedRendered } from "./ProposedRendered";
 import { ProposedDocumentRendered } from "./ProposedDocumentRendered";
 import { ProposedBoardRendered } from "./ProposedBoardRendered";
-import { boardChangeOf } from "@synap-core/types/whiteboard";
+import { boardChangeOf, keptOfItems } from "@synap-core/types/whiteboard";
 import {
   leaveOutRefs,
   leftOutRefs,
@@ -1244,6 +1244,12 @@ export function ProposalReviewBody({
           viewerCanReview: (p as { viewerCanReview?: boolean | null })
             .viewerCanReview,
           rule: decidingRule(p.governanceRule, locale),
+          kept: keptOfItems({
+            proposalType: p.proposalType ? String(p.proposalType) : null,
+            targetType: p.targetType ? String(p.targetType) : null,
+            data: p.data,
+            request: { data: p.request.data },
+          }),
         })
       : null;
   const decidedAt =
@@ -1874,7 +1880,10 @@ export function ProposalReviewBody({
           {inView === "whiteboard" ? (
             /* The board itself, the change drawn over it; the request's
                own body when its cell cannot draw one. */
-            <ProposedBoardRendered proposal={boardRequest}>
+            <ProposedBoardRendered
+              proposal={boardRequest}
+              leaveOut={actionable}
+            >
               {hasChange ? nowChange : null}
             </ProposedBoardRendered>
           ) : hasChange ? (

@@ -2502,9 +2502,10 @@ export const skillsRouter = router({
     }),
 
   /**
-   * Approve or revoke approval for a skill's execution. Owner-gated (workspace
-   * owner, or pod-admin for pod-wide null-workspace skills) — mirrors
-   * `mcpServersRouter.setApproved`. An unapproved skill is refused by the
+   * Approve or revoke approval for a skill's execution. Gated in
+   * `setSkillApproved` on the skill's scope (`holdsSkillAuthority`): a pod
+   * admin for a pod-scoped or unscoped skill whatever space it names, the
+   * workspace owner for one that stays in its space. An unapproved skill is refused by the
    * backend/IS executor and is not loaded as an agent tool.
    */
   setApproved: protectedProcedure

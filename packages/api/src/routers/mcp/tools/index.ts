@@ -1084,7 +1084,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        'Get a document by ID: its markdown `content`, the `revision` to pass back as `baseRevision` when you edit it (synap_update_document), its top-level `sections` (id, owner ai|human, title — you may only rewrite `ai` ones), and `diagnostics` (embeds that will not render, each with a `fix`; null + diagnosticsError when they could not be checked). `format: "readable"` replaces every embed with its markdown fallback. Documents are long-form content (meeting notes, research, writeups, reports); get documentId from entity.documentId or search results.',
+        "Get a document by ID: its markdown `content`, the `revision` to pass back as `baseRevision` when you edit it (synap_update_document), its top-level `sections` (id, owner ai|human, title — you may only rewrite `ai` ones), and `diagnostics` (embeds that will not render, each with a `fix`; null + diagnosticsError when they could not be checked). Documents are long-form content (meeting notes, research, writeups, reports); get documentId from entity.documentId or search results.",
       input: z.object({
         documentId: z.string().describe("Document UUID"),
         format: z
@@ -1103,6 +1103,12 @@ export function toolDefinitions() {
           .number()
           .optional()
           .describe("Chars to skip (the previous `slice.nextOffset`)"),
+        at: z
+          .string()
+          .optional()
+          .describe(
+            "latest (default), released, a release number, a version id or a release label. Only latest has a `revision`."
+          ),
       }),
     }),
     defineTool({

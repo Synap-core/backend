@@ -895,6 +895,11 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           "settle_stage_child",
           api.settleStageChildWaitEffect
         );
+        // A `blocked_by` link releases itself when its blocker delivers
+        // (R3b: its Wait, bound with the link): the row stays, released with
+        // its reason. A blocker that ended without delivering keeps holding
+        // until the dependent re-plans. Unfilled, the Wait stays waiting.
+        registerWaitEffect("release_link", api.releaseLinkWaitEffect);
         // A question's Wait (A7) closes it through THE slot door, in the
         // Wait's own transaction: its `resolvesWhen` happened (retired
         // `resolved`, never an answer written), or it lapsed back to the

@@ -52,6 +52,7 @@ import {
   focusSessions,
   projects,
   links,
+  liveLinkWhere,
   messages,
   users,
   and,
@@ -1526,6 +1527,8 @@ async function readInboundSessions(
   const where = and(
     eq(links.fromType, "session"),
     eq(links.toType, "session"),
+    // What waits, runs or was spawned NOW: a released link is history (L5).
+    liveLinkWhere(),
     eq(links.linkType, linkType),
     eq(links.toId, sessionId),
     sessionReadableWhere(reader)
@@ -1610,6 +1613,8 @@ async function readOutboundSessions(
   const where = and(
     eq(links.fromType, "session"),
     eq(links.toType, "session"),
+    // What waits, runs or was spawned NOW: a released link is history (L5).
+    liveLinkWhere(),
     eq(links.linkType, linkType),
     eq(links.fromId, sessionId),
     sessionReadableWhere(reader)
@@ -2793,8 +2798,10 @@ function pullRequestMove(
  *  2. `blocker_dropped` while a blocker ENDED WITHOUT DELIVERING (a session
  *     cancelled or failed, a track archived, an entity lost) and nothing has
  *     replaced it — founder decision 2026-10-22: the work this session waited
- *     on never happened, so it must RE-PLAN (remove the dependency, or link the
- *     session that replaces it), never proceed as if it had been delivered.
+ *     on never happened, so it must RE-PLAN (let the dependency go: it is
+ *     released with its reason and kept as history, never deleted; or link
+ *     the session that replaces it), never proceed as if it had been
+ *     delivered.
  *     The AI's move: re-planning is the session's own work, and it has the
  *     doors (`synap_update_session` `removeBlockedBySessionIds` /
  *     `addBlockedBySessionIds`; a `replaces` link through the link doors).
@@ -2955,7 +2962,7 @@ export function deriveNextMove(input: {
         kind: "blocker_dropped",
         actor: "ai",
         label: `Re-plan without ${name}`,
-        reason: `This session waited on ${name}, which ended without delivering${how}${others}. Its work cannot go ahead as planned: remove that dependency if the work no longer needs it, or wait on the session that retries it instead.`,
+        reason: `This session waited on ${name}, which ended without delivering${how}${others}. Its work cannot go ahead as planned: let that dependency go if the work no longer needs it (it is released and kept as history, never deleted), or wait on the session that retries it instead.`,
         ...(gone.kind === "session" ? { sessionId: gone.id } : {}),
       };
     }
