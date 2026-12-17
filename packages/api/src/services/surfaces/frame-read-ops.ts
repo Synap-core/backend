@@ -1382,6 +1382,17 @@ export async function runFrameReadOp(
         })
       );
     }
+    // A session's room cards (frame contract 39): the procedure the app's
+    // own room reads, as the viewer (the channel's rule, then the session's),
+    // for the session of the ONE channel it names.
+    case "sessions.room": {
+      const channelId = required(op, "a channelId", str(p.channelId));
+      if (!isUuid(channelId))
+        throw badRequest(`"${op}" channelId is not a channel's id.`);
+      const { focusSessionsRouter } =
+        await import("../../routers/focus-sessions.js");
+      return focusSessionsRouter.createCaller(ctx).room({ channelId });
+    }
     default: {
       // Every op of the one table has a case: a new op fails the build here.
       const unanswered: never = op;

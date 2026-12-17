@@ -110,6 +110,7 @@ import {
  * (`spaceNarrowOps`) and the map selection's types (`mapSelectionTypes`).
  * 41 adds the show message's `pages` (`commandBarMessage`) and from 41 also a
  * page's fields and the most pages a show carries (`commandBarPage`).
+ * 42 adds the read `sessions.room` and the block action `stop-session`.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -151,6 +152,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   39: "a01d00bf86f69fcf5040a658f7b5007311b8893635f74b8fdc49a4915f2506d4",
   40: "5b5e7db68635696fabe7589a99023f1787761f6a781968a4d705430995c1a303",
   41: "eb94deef8671906c8a84b91d68b0c2267c585877183736a5d3591eeb26a9213f",
+  42: "to-record",
 };
 
 describe("the frame contract's version", () => {
@@ -338,6 +340,12 @@ describe("the frame contract's version", () => {
       "find.things",
       "search.records",
     ]);
+  });
+
+  it("is at least 40 from a session's room cards on (sessions.room, Stop a child's run)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(40);
+    expect(CELL_BRIDGE_READ_OPS["sessions.room"]).toEqual(["channelId"]);
+    expect(BLOCK_ACTION_SLUGS).toContain("stop-session");
   });
 
   it("is at least 18 from the project filter on (each op classified: narrowed, unaffected or refused)", () => {

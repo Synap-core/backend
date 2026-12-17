@@ -533,6 +533,12 @@ export interface RoomChildCard {
   statusLabel: string | null;
   /** Who works it and whether it is live (`agentLineOf`). */
   agent: AgentLine;
+  /**
+   * The user id of the agent that holds it (the holder's agent), so an act
+   * on its run (Stop, `stop-session`) names the agent the person was shown;
+   * `null` = no agent holds it, or the read did not name one.
+   */
+  agentUserId: string | null;
   role: RoomRole | null;
   /** Its agent's computer; `null` = none known. */
   computer: string | null;
@@ -798,6 +804,7 @@ function childCard(child: RoomChildFacts, now: Date): RoomChildCard {
     status: str(child.status),
     statusLabel: str(child.statusLabel),
     agent,
+    agentUserId,
     role: handedRoleOf(child.handedRole, agentUserId),
     computer: "computer" in agent ? agent.computer : null,
     lastLine: lastText
@@ -926,3 +933,23 @@ export function roomCards(facts: RoomFacts, now: Date): RoomCards {
   items.push(...others);
   return { items, unavailable };
 }
+
+/**
+ * What a session's room reads of its work (frame read `sessions.room`, tRPC
+ * `focusSessions.room`, frame contract 39): the cards of the session the
+ * room's channel belongs to, from {@link roomCards}. `sessionId: null` = the
+ * channel is not a session's room (no cards, and not a failure). A section
+ * that failed to read is in `cards.unavailable`, never folded into "no
+ * cards". The room interleaves the cards with its messages through
+ * {@link roomTimeline}.
+ */
+export interface SessionRoomAnswer {
+  sessionId: string | null;
+  cards: RoomCards;
+}
+
+/** The most children one `sessions.room` read draws as cards (the newest first). */
+export const SESSION_ROOM_MAX_CHILDREN = 12;
+
+/** The most pending proposals one `sessions.room` read draws as cards. */
+export const SESSION_ROOM_MAX_PROPOSALS = 10;

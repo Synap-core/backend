@@ -380,6 +380,7 @@ Frame contract 41. Every op a frame may declare in `reads` and ask with `window.
 - `chat.members`: `channelId`
 - `chat.mentionables`: `channelId`, `query`, `kinds`, `limit`
 - `chat.search`: `channelId`, `query`, `limit`
+- `sessions.room`: `channelId`
 
 <!-- generated:frame-read-ops:end -->
 

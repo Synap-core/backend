@@ -1989,6 +1989,33 @@ export const focusSessionsRouter = router({
     }),
 
   /**
+   * What a session's ROOM shows of its work (lane E of the channel wave,
+   * founder 16 Dec 2026; the frame read `sessions.room`, frame contract 39):
+   * the cards of the session the ONE channel `channelId` belongs to
+   * (`roomCards`: a plan to approve, its child work, its results, its other
+   * proposals), read on the viewer's floor (the channel's rule, then the
+   * session's). A channel the viewer may not read, or whose session they may
+   * not read, is NOT_FOUND; a channel that is no session's room answers
+   * `sessionId: null` and no cards. A section that failed to read is in
+   * `cards.unavailable`, never "no cards".
+   */
+  room: protectedProcedure
+    .input(z.object({ channelId: z.string().uuid() }))
+    .query(async ({ ctx, input }) => {
+      const { readSessionRoom } =
+        await import("../services/focus-sessions/session-room-read.js");
+      return readSessionRoom(
+        {
+          userId: requireUserId(ctx.userId),
+          agentUserId: ctx.agentUserId,
+          isHubProtocol: ctx.isHubProtocol,
+          roster: rosterReadFor(ctx),
+        },
+        input.channelId
+      );
+    }),
+
+  /**
    * ONE question of a session, LEAN (the frame read `sessions.ask`, frame
    * contract 23): the stored slot (its answer included), the asker and the
    * viewer's role, what `getLean` leaves out and an ask card draws from

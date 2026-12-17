@@ -105,7 +105,10 @@ vi.mock("../../../utils/split-brain-service.js", () => ({
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { CELL_BRIDGE_SYNAP_ONLY_READ_OPS } from "@synap-core/types/cell-bridge";
+import {
+  CELL_BRIDGE_READ_OPS,
+  CELL_BRIDGE_SYNAP_ONLY_READ_OPS,
+} from "@synap-core/types/cell-bridge";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
@@ -138,9 +141,15 @@ function read(surface: Record<string, unknown>, op: string) {
 
 const cell = (typeKey: string) => ({ kind: "cell", typeKey });
 
-/** The room's reads: every `chat.*` op the Synap-only set names. */
+/**
+ * The room's reads: every op the Synap-only set names that reads ONE
+ * channel (its params name `channelId`): the `chat.*` reads and, from frame
+ * contract 39, the session room's cards (`sessions.room`).
+ */
 const CHAT_READS = [...CELL_BRIDGE_SYNAP_ONLY_READ_OPS]
-  .filter((op) => op.startsWith("chat."))
+  .filter((op) =>
+    (CELL_BRIDGE_READ_OPS[op] as readonly string[]).includes("channelId")
+  )
   .sort();
 
 beforeAll(async () => {
@@ -178,13 +187,14 @@ beforeAll(async () => {
 });
 
 describe("a conversation is read only by Synap's own renderers", () => {
-  it("the set names the room's reads, the channel's page ones included (frame contract 37)", () => {
+  it("the set names the room's reads, the channel's page ones (frame contract 37) and its session's cards (39) included", () => {
     expect(CHAT_READS).toEqual([
       "chat.channel",
       "chat.members",
       "chat.mentionables",
       "chat.messages",
       "chat.search",
+      "sessions.room",
     ]);
   });
 

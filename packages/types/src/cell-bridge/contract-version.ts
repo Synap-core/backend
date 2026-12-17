@@ -314,5 +314,16 @@
  *      never sends them (the cell would find no page), so it holds the
  *      bundle. From 41 the shape also holds a page's fields and the most
  *      pages a show carries.
+ *  42  a session's room carries its orchestration (lane E of the channel
+ *      wave, founder 16 Dec 2026, plan b70cb81c; `session-room/index.ts`):
+ *      the read `sessions.room` (`channelId`: `focusSessions.room`'s answer,
+ *      `SessionRoomAnswer`, the cards of the session that channel belongs
+ *      to, from `roomCards`: a plan to approve, the child work, the results,
+ *      the other proposals; read only by a renderer bundle from Synap,
+ *      `CELL_BRIDGE_SYNAP_ONLY_READ_OPS`), and the block action
+ *      `stop-session` (`focusSessions.detachAgent` with `removeAs: "stop"`,
+ *      bound to the agent the child card showed). A bundle that declares the
+ *      read, or sends the action, needs 42; a pod on 41 would refuse both, so
+ *      it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 41;
+export const CELL_BRIDGE_CONTRACT_VERSION = 42;
