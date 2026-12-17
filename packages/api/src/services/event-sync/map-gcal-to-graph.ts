@@ -15,7 +15,11 @@
  */
 
 import type { SyncGraph } from "./sync-graph.js";
-import { writeEventShape, eventShapeRef, isShapeSkip } from "./shape-writers.js";
+import {
+  writeEventShape,
+  eventShapeRef,
+  isShapeSkip,
+} from "./shape-writers.js";
 import { GOOGLE_EVENT_MAPPING } from "./google-sync-mappings.js";
 import { syncKindMappingSchema, type EventMapping } from "./sync-mapping.js";
 

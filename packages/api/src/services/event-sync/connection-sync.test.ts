@@ -967,12 +967,18 @@ describe("steady run under an auto rule", () => {
       .map((fact, i) => ({ fact, tx: h.oweTx[i] }))
       .filter(({ fact }) => fact.subjectType !== "connection_sync");
     // ev1, the attendee person, its company, and their two edges.
-    expect(writes.length).toBe(h.upsert.mock.calls.length + h.relCreate.mock.calls.length);
+    expect(writes.length).toBe(
+      h.upsert.mock.calls.length + h.relCreate.mock.calls.length
+    );
 
     // The SAME transaction as the write, one transaction per write.
-    const entityFacts = writes.filter(({ fact }) => fact.subjectType === "entity");
+    const entityFacts = writes.filter(
+      ({ fact }) => fact.subjectType === "entity"
+    );
     expect(entityFacts.map(({ tx }) => tx)).toEqual(h.upsertTx);
-    const edgeFacts = writes.filter(({ fact }) => fact.subjectType === "relation");
+    const edgeFacts = writes.filter(
+      ({ fact }) => fact.subjectType === "relation"
+    );
     expect(edgeFacts.map(({ tx }) => tx)).toEqual(h.relTx);
     expect(new Set(writes.map(({ tx }) => tx)).size).toBe(writes.length);
 
@@ -1207,9 +1213,13 @@ describe("steady run under an auto rule", () => {
       },
       delivery: "log",
     });
-    expect(h.oweTx[i]).toBe(h.upsertTx[h.upsert.mock.calls.findIndex(
-      (c) => (c[0] as { externalId: string }).externalId === "ev1"
-    )]);
+    expect(h.oweTx[i]).toBe(
+      h.upsertTx[
+        h.upsert.mock.calls.findIndex(
+          (c) => (c[0] as { externalId: string }).externalId === "ev1"
+        )
+      ]
+    );
     expect(h.record).not.toHaveBeenCalledWith(
       expect.objectContaining({ subjectId: "existing-ev1" })
     );
@@ -1217,7 +1227,11 @@ describe("steady run under an auto rule", () => {
   });
 
   it("a refresh the rule allows writes through the upsert's transaction and owes the update there", async () => {
-    h.decision.mockResolvedValue({ verdict: "auto", source: "rule", ruleId: "r1" });
+    h.decision.mockResolvedValue({
+      verdict: "auto",
+      source: "rule",
+      ruleId: "r1",
+    });
     h.upsert.mockImplementation(
       async (input: { source: string; externalId: string }) =>
         input.externalId === "ev1"

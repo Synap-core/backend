@@ -467,7 +467,12 @@ describe("entities.window — every record dated in a window, across kinds", () 
     };
     // The runner hands the refresh its write's transaction; here, the db.
     expect(
-      await gcal.refreshExisting!(E1, moved as never, {} as never, h.db as never)
+      await gcal.refreshExisting!(
+        E1,
+        moved as never,
+        {} as never,
+        h.db as never
+      )
     ).toBe(true);
     try {
       expect(ids(await window({ projectId: P }))).not.toContain(E1);

@@ -66,12 +66,7 @@ import {
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { withConnectionFacts } from "./sync-status-facts.js";
-import {
-  dispatchOwed,
-  getBoss,
-  oweEvent,
-  type OwedEvent,
-} from "@synap/events";
+import { dispatchOwed, getBoss, oweEvent, type OwedEvent } from "@synap/events";
 import {
   humanizeToken,
   resolveObjectNounPlural,
