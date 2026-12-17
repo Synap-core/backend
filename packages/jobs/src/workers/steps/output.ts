@@ -107,6 +107,28 @@ const PRODUCER_REVIEWED_OUTPUT_TYPES = new Set<string>([
 ]);
 
 /**
+ * The fail-closed backstop over {@link PRODUCER_REVIEWED_OUTPUT_TYPES}: throws
+ * when a distinct agent producer is in the chain and the output type was never
+ * classified. Shared with the automation DRY RUN.
+ */
+export function assertProducerReviewedOutputType(
+  outputType: string,
+  producerAgentUserId: string | null | undefined,
+  ownerId: string
+): void {
+  if (
+    typeof producerAgentUserId === "string" &&
+    producerAgentUserId.length > 0 &&
+    producerAgentUserId !== ownerId &&
+    !PRODUCER_REVIEWED_OUTPUT_TYPES.has(outputType)
+  ) {
+    throw new Error(
+      `output type "${outputType}" has no confused-deputy classification and cannot auto-execute with an agent in the trigger chain (fail-closed backstop). Classify it in PRODUCER_REVIEWED_OUTPUT_TYPES.`
+    );
+  }
+}
+
+/**
  * What an `entity_update` step did with the lifecycle status it carried, for
  * its output: moved, proposed (with the proposal), or unchanged. Empty when
  * the step carried no status.
@@ -118,6 +140,49 @@ function statusMoveReport(
   return move.status === "proposed"
     ? { statusMove: "proposed", statusProposalId: move.proposalId }
     : { statusMove: move.status };
+}
+
+/**
+ * The `entity_create` empty-guard and idempotency read (`config.dedupeBy`):
+ * the skip output when the step must not create, or null. Read-only; shared
+ * with the automation DRY RUN so a preview skips exactly what a run skips.
+ */
+export async function entityCreateDedupeSkip(input: {
+  dedupeBy: string | undefined;
+  properties: Record<string, unknown>;
+  profileSlug: string;
+  workspaceId: string;
+}): Promise<Record<string, unknown> | null> {
+  const { dedupeBy, properties, profileSlug, workspaceId } = input;
+  if (!dedupeBy) return null;
+  const rawVal = properties[dedupeBy];
+  const dedupeStr = rawVal == null ? "" : String(rawVal).trim();
+  if (!dedupeStr) {
+    return {
+      status: "skipped",
+      reason: `empty ${dedupeBy} — not creating`,
+    };
+  }
+  const [existing] = await db
+    .select({ id: entities.id })
+    .from(entities)
+    .where(
+      and(
+        or(eq(entities.workspaceId, workspaceId), isNull(entities.workspaceId)),
+        eq(entities.type, profileSlug),
+        isNull(entities.deletedAt),
+        drizzleSql`${entities.properties}->>${dedupeBy} = ${dedupeStr}`
+      )
+    )
+    .limit(1);
+  if (existing) {
+    return {
+      status: "skipped",
+      reason: "duplicate",
+      entityId: existing.id,
+    };
+  }
+  return null;
 }
 
 export async function executeOutputStep(
@@ -178,16 +243,11 @@ export async function executeOutputStep(
   // confused-deputy posture has been reviewed (see PRODUCER_REVIEWED_OUTPUT_TYPES).
   // Fires only when a distinct agent producer is present, so human/system/cron
   // triggers and owner-authored automations are byte-unchanged.
-  if (
-    typeof producerAgentUserId === "string" &&
-    producerAgentUserId.length > 0 &&
-    producerAgentUserId !== ownerId &&
-    !PRODUCER_REVIEWED_OUTPUT_TYPES.has(data.outputType)
-  ) {
-    throw new Error(
-      `output type "${data.outputType}" has no confused-deputy classification and cannot auto-execute with an agent in the trigger chain (fail-closed backstop). Classify it in PRODUCER_REVIEWED_OUTPUT_TYPES.`
-    );
-  }
+  assertProducerReviewedOutputType(
+    data.outputType,
+    producerAgentUserId,
+    ownerId
+  );
 
   switch (data.outputType) {
     case "entity_create": {
@@ -232,39 +292,13 @@ export async function executeOutputStep(
       // conversation) never creates duplicates. We skip BEFORE the governance gate,
       // so a duplicate isn't even proposed. Pod-scoped profiles (bookmark is one)
       // can live with workspaceId NULL, so match either.
-      const dedupeBy = config.dedupeBy as string | undefined;
-      if (dedupeBy) {
-        const rawVal = properties[dedupeBy];
-        const dedupeStr = rawVal == null ? "" : String(rawVal).trim();
-        if (!dedupeStr) {
-          return {
-            status: "skipped",
-            reason: `empty ${dedupeBy} — not creating`,
-          };
-        }
-        const [existing] = await db
-          .select({ id: entities.id })
-          .from(entities)
-          .where(
-            and(
-              or(
-                eq(entities.workspaceId, workspaceId),
-                isNull(entities.workspaceId)
-              ),
-              eq(entities.type, profileSlug),
-              isNull(entities.deletedAt),
-              drizzleSql`${entities.properties}->>${dedupeBy} = ${dedupeStr}`
-            )
-          )
-          .limit(1);
-        if (existing) {
-          return {
-            status: "skipped",
-            reason: "duplicate",
-            entityId: existing.id,
-          };
-        }
-      }
+      const duplicate = await entityCreateDedupeSkip({
+        dedupeBy: config.dedupeBy as string | undefined,
+        properties,
+        profileSlug,
+        workspaceId,
+      });
+      if (duplicate) return duplicate;
 
       // Governed by the same policy as chat-AI writes (see automation-governance.ts):
       // auto-approve, or a PENDING proposal attributed to the owning agent.

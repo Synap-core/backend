@@ -1098,6 +1098,37 @@ export function matchingTriggerView(
   return null;
 }
 
+/**
+ * THE trigger payload an event-matched run is handed (`automation_runs.
+ * trigger_payload`, what `{{trigger.*}}` reads). One builder for the live loop
+ * and the automation dry run (`@synap/api` services/rules/dry-run.ts), so a
+ * preview's steps resolve the same templates the run will.
+ */
+export function eventTriggerPayload(input: {
+  /** The reading the rule matched ({@link matchingTriggerView}). */
+  view: TriggerEventView;
+  subjectId: string;
+  userId: string;
+  messageEnvelope: MessageEnvelope | undefined;
+  timestamp: string;
+}): Record<string, unknown> {
+  return {
+    // The reading the rule matched: the real event, or the legacy relation
+    // view of a dependency link (see `legacyDependencyRelationViews`), so
+    // `{{trigger.data.*}}` resolves against the payload the rule was written
+    // for.
+    eventType: input.view.eventType,
+    subjectId: input.subjectId,
+    data: input.view.data ?? {},
+    userId: input.userId,
+    timestamp: input.timestamp,
+    // Provider-agnostic normalized message for `{{trigger.message.*}}`. Only
+    // present for a message event; additive alongside `data`, which stays
+    // byte-identical so existing `{{trigger.data.*}}` mappings work.
+    ...(input.messageEnvelope ? { message: input.messageEnvelope } : {}),
+  };
+}
+
 function rawTriggerMatches(input: TriggerMatchInput): boolean {
   const { eventType, data, config, messageEnvelope, scopeFacts } = input;
   if (shouldSkipOrigin(input.origin, config)) return false;
@@ -1804,21 +1835,13 @@ export async function handleAutomationTriggerMatch(job: {
     await fireAutomation(
       automation.id,
       automation.workspaceId,
-      {
-        // The reading the rule matched: the real event, or the legacy
-        // relation view of a dependency link (see
-        // `legacyDependencyRelationViews`), so `{{trigger.data.*}}` resolves
-        // against the payload the rule was written for.
-        eventType: view.eventType,
+      eventTriggerPayload({
+        view,
         subjectId,
-        data: view.data ?? {},
         userId,
+        messageEnvelope,
         timestamp: new Date().toISOString(),
-        // Provider-agnostic normalized message for `{{trigger.message.*}}`.
-        // Only present for a message event; additive alongside `data`, which
-        // stays byte-identical so existing `{{trigger.data.*}}` mappings work.
-        ...(messageEnvelope ? { message: messageEnvelope } : {}),
-      },
+      }),
       subjectEntityId,
       automation.triggerConfig
     );
