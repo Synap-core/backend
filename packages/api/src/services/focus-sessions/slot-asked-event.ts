@@ -80,8 +80,10 @@ export function reposedIn(
 export type OwedAsk = OwedEvent & { repose: boolean };
 
 /** The ids of the owed asks that are NEW questions (a re-pose left out). Pure. */
-export function newQuestionIds(owed: readonly OwedEvent[]): string[] {
-  return owed.filter((o) => !(o as Partial<OwedAsk>).repose).map((o) => o.id);
+export function newQuestionIds(
+  owed: readonly (OwedEvent & { repose?: boolean })[]
+): string[] {
+  return owed.filter((o) => !o.repose).map((o) => o.id);
 }
 
 /**

@@ -176,12 +176,11 @@ describe("newlyAskedSlots — one history row per POSED ask", () => {
       repose: true,
     });
     // Only new questions count (the day cap, `readAskCost`).
-    expect(
-      newQuestionIds([
-        { id: "n", at: new Date(), type: "t", duplicate: false, repose: false },
-        { id: "r", at: new Date(), type: "t", duplicate: false, repose: true },
-      ] satisfies OwedAsk[])
-    ).toEqual(["n"]);
+    const owed: OwedAsk[] = [
+      { id: "n", at: new Date(), type: "t", duplicate: false, repose: false },
+      { id: "r", at: new Date(), type: "t", duplicate: false, repose: true },
+    ];
+    expect(newQuestionIds(owed)).toEqual(["n"]);
   });
   it("CONTROL: a slot the person did not owe is a new question, not a re-pose", () => {
     const agentSlot: ExpectedOutput = { kind: "document", label: "Pick" };
