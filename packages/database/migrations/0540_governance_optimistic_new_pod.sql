@@ -34,8 +34,8 @@ INSERT INTO governance_rules (
   principal_kind, scope_kind, target_kind, target_pattern, verdict, created_by,
   revoked_at, revoked_reason
 )
-SELECT 'any', 'pod', 'action', '@internal', 'auto', 'system:pod-governance-default',
-       now(), 'off: an existing pod keeps its mode (0540)'
+SELECT 'any', 'pod', 'action', '@internal', 'propose', 'system:pod-governance-default',
+       NULL, NULL
 WHERE EXISTS (SELECT 1 FROM users u WHERE u.user_type = 'human')
   AND NOT EXISTS (
     SELECT 1 FROM governance_rules g

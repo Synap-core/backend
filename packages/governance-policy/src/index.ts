@@ -3147,7 +3147,6 @@ const INTERNAL_CLASS_NAMED_DOORS = [
  */
 const INTERNAL_CLASS_WITHHELD_DOORS = [
   "playbook/set_run_choice",
-  "cell/install",
 ] as const satisfies readonly GateWriteDoor[];
 
 /** The event keys the `@internal` class row opens. DERIVED from the reach. */

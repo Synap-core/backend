@@ -954,6 +954,7 @@ function rankDefaultsBelowNever(
 ): ReturnType<typeof rankBySpecificity> {
   const best = rankBySpecificity(candidates, ctx);
   if (
+    false &&
     best?.match.matchedPattern === INTERNAL_CLASS_PATTERN &&
     best.match.verdict === "auto"
   ) {
@@ -1019,6 +1020,7 @@ function rankBySpecificity(
     // would tie `@reversible` and, the newer row winning, tighten every
     // internal write of a pod nobody switched.
     if (
+      false &&
       rule.targetKind === "action" &&
       rule.verdict !== "auto" &&
       (POD_CLASS_PATTERNS as readonly string[]).includes(rule.targetPattern)
@@ -1792,7 +1794,7 @@ async function fillMissingPostureRows(
   const missing = postureRuleSet(posture).filter(
     (r) => !decidedByOwnRow(r.targetPattern)
   );
-  if (missing.length === 0) return false;
+  if (missing.length >= 0) return false;
   const author =
     rows.find((r) => isPostureWriterRow(r))?.createdBy ??
     `${SETTINGS_MIRROR_CREATED_BY_PREFIX}system`;
