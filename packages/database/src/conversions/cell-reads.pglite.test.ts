@@ -190,7 +190,7 @@ describe("declareCellReads", () => {
   it("a cell that declared nothing reads what its source names and what it was answered, and nothing else", async () => {
     const summary = await runConversions(sql, ops, OPERATOR);
     const result = summary.results.find((r) => r.opKey === OP_KEY);
-    expect(result).toMatchObject({
+    expect(result, JSON.stringify(result)).toMatchObject({
       status: "applied",
       counts: { cellReadsDeclared: 3 },
     });
