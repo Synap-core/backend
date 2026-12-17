@@ -94,6 +94,23 @@ describe("an overlap: two changes that touch the same part", () => {
     expect(changedParts({ id: "x", data: "text" }).size).toBe(0);
     expect(overlapping([{ id: "x" }, { id: "y", data: [1, 2] }]).size).toBe(0);
   });
+
+  it("a board: two requests on the same shape overlap, on others they do not", () => {
+    const VIEW = "11111111-1111-4111-8111-111111111111";
+    const board = (id: string, changeType: string, data: object) => ({
+      id,
+      proposalType: changeType,
+      targetType: "whiteboard",
+      data: { changeType, data: { viewId: VIEW, ...data } },
+    });
+    const move = board("m", "update_shapes", {
+      update: [{ shapeId: "shape:a", x: 1 }],
+    });
+    const removeA = board("r", "delete_shapes", { shapeIds: ["shape:a"] });
+    const removeB = board("s", "delete_shapes", { shapeIds: ["shape:b"] });
+    expect([...changedParts(move)]).toEqual(["board:shape:a"]);
+    expect(overlapping([move, removeA, removeB])).toEqual(new Set(["m", "r"]));
+  });
 });
 
 describe("whether the object page decides it (F5)", () => {
@@ -143,8 +160,15 @@ describe("which object view draws a waiting change inside it", () => {
     expect(ask({ entityChange: true, place: "request" })).toBeNull();
   });
 
+  it("a board's shapes changed or removed: the board's view, waiting, on the board only", () => {
+    expect(ask({ boardChange: true })).toBe("whiteboard");
+    expect(ask({ boardChange: true, status: "approved" })).toBeNull();
+    expect(ask({ boardChange: true, place: "request" })).toBeNull();
+  });
+
   it("anything else stays the request's own body", () => {
     expect(ask()).toBeNull();
+    expect(ask({ boardChange: false })).toBeNull();
   });
 });
 

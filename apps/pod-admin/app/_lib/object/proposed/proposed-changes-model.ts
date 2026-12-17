@@ -6,7 +6,8 @@
  *     (the read the object's history line makes, so the two share one
  *     answer), drawn OLDEST FIRST, one at a time, never merged;
  *   - whether two of them touch the same part of the object (a field, a
- *     section of a document): then the chip says they overlap;
+ *     section of a document, a board's shape): then the chip says they
+ *     overlap;
  *   - whether the object page can decide the one shown: a request that
  *     still needs a choice only its request page offers (which existing
  *     record it means, the values a tool runs with) gets a door there
@@ -19,6 +20,7 @@ import {
   resolveProposalAction,
 } from "@synap-core/types/proposals";
 import { isProposalUndecided } from "@synap-core/types/proposals/attention";
+import { boardChangeOf } from "@synap-core/types/whiteboard";
 import type { DecisionMode } from "../../request/decision-bar";
 import { documentChanges } from "../content/document-changes-model";
 
@@ -92,6 +94,13 @@ function payloadOf(c: PendingChange): Record<string, unknown> | null {
  */
 export function changedParts(c: PendingChange): Set<string> {
   const parts = new Set<string>();
+  // A board change touches its shapes (`boardChangeOf`): two requests on
+  // one shape overlap.
+  const board = boardChangeOf(c);
+  if (board) {
+    for (const f of board.fields) parts.add(`board:${f.path}`);
+    return parts;
+  }
   const payload = payloadOf(c);
   if (!payload) return parts;
   const regions = documentChanges(payload);
@@ -199,11 +208,15 @@ export function openedChange(
  *             drawn by its kind's detail cell when that cell declared the
  *             `proposed` input (frame contract v9), else the shared field
  *             layer (the object reading, `ProposedObject`).
+ *   whiteboard a board's shapes changed or removed (`update_shapes`,
+ *             `delete_shapes`, `boardChangeOf`): the board itself, drawn by
+ *             its renderer cell with the change over it when that cell
+ *             declared the `proposed` input, else the request's own body.
  *   null      everything else (a decided request, a failed approval, a
- *             capture, a session, a create, an action outside): the
- *             request's own body on the object, as before.
+ *             capture, a session, a create, an action outside, a board
+ *             placement): the request's own body on the object, as before.
  */
-export type ChangeInView = "document" | "entity";
+export type ChangeInView = "document" | "entity" | "whiteboard";
 
 export function changeInViewOf(args: {
   place: "request" | "object";
@@ -214,9 +227,12 @@ export function changeInViewOf(args: {
   htmlPage: boolean;
   /** One existing entity's change or move, drawn as that entity. */
   entityChange: boolean;
+  /** A board's shapes changed or removed (`boardChangeOf`). */
+  boardChange?: boolean;
 }): ChangeInView | null {
   if (args.place !== "object" || args.status !== "pending") return null;
   if (args.documentEdit) return args.htmlPage ? null : "document";
+  if (args.boardChange) return "whiteboard";
   return args.entityChange ? "entity" : null;
 }
 
