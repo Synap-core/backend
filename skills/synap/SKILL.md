@@ -304,6 +304,8 @@ When the tool list or current schema doesn't express the need — **search befor
 
 Only if L2 returns empty for the real need do you climb to L3.
 
+**At a limit, the pod tells you what to search.** An answer that hits a limit (a `run_capability` verb not found, an unknown kind or profile) carries `enhance`: `{ limit: "capability" | "domain", search: { verbId: "market.search", query, kind }, install: { verbId: "market.install", proposes: true }, suggestion }`. On MCP it is the last line of the error (`enhance: {…}`); on Hub REST, a field of the error body. Run the search it names; on a fit, offer `market.install` with a `reasoning` tied to the task (a proposal the person approves: `proposed` is success, hand over the review link). Only if nothing fits, say exactly what is missing. A missing **permission** is not a limit: relay the access request the refusal carries; a person's Never (`DENIED_BY_RULE`) is never one.
+
 ### L3 — MUTATE the meta-model (proposal-gated)
 
 Extend the substrate so the need becomes expressible. Always governed — expect `"proposed"`.
@@ -1420,7 +1422,7 @@ fabricate, never silent give-up. Provider 200-with-error-body: always check
 
 | You see roughly...                          | Meaning                                                                   | Next step                                                                       |
 | ------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| verb/skill "not found" in this workspace    | No capability by that name is registered here                             | `list_capabilities({query})`; if nothing, tell the user what's missing          |
+| verb/skill "not found" in this workspace    | No capability by that name is registered here: a limit (`enhance`)        | `list_capabilities({query})`; then the `enhance.search`, offer `market.install` |
 | capability "not approved" / DRAFT           | It exists but the user hasn't enabled it yet                              | Hand the user its approval link (never a settings page); don't retry            |
 | a required parameter is missing             | Your `parameters` didn't satisfy the verb's `paramsSchema`                | Re-check `paramsSchema` from discovery, fill the gap, retry once                |
 | no connection / credential for this service | The verb needs a connected account (Gmail, Calendar, …) that isn't set up | Hand the user the connect link; don't retry until connected                     |

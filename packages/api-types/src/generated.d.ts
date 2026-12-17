@@ -33171,6 +33171,47 @@ export interface CapabilityReconcileReport {
 	 *  param the reconcile has no value for) — reported, never forced. */
 	conflicts: CapabilityReconcileEntry[];
 }
+/**
+ * Enhance the pod at a limit (founder, 17 Dec 2026, phase session 59201ff4:
+ * "when using the pod, ANY AI gets that logic"). The sibling of the refusal
+ * envelope (`refusal-envelope.ts`): a refusal of a missing PERMISSION carries
+ * the access request it filed; a LIMIT carries the marketplace offer, so any
+ * AI (the pod's own, Claude Code or ChatGPT over MCP, a script over Hub REST)
+ * grows the pod instead of stopping:
+ *
+ *   enhance: {
+ *     limit: "capability" | "domain",
+ *     search:  { verbId: "market.search", query, kind },
+ *     install: { verbId: "market.install", proposes: true },
+ *     suggestion,
+ *   }
+ *
+ * A limit is a missing capability (no verb or skill by that name here) or a
+ * missing kind of space (no profile by that slug). A missing permission is
+ * never one (it keeps its request), and neither is a person's Never.
+ *
+ * ONE door: every limit answer builds its block with {@link enhanceFor}; the
+ * doors read it off a thrown error with {@link limitEnhanceOfError}. The
+ * tripwire `limits-carry-enhance` holds every producer to it.
+ */
+export type LimitKind = "capability" | "domain";
+export interface LimitEnhance {
+	readonly limit: LimitKind;
+	/** The first call: what the marketplace holds for it. */
+	readonly search: {
+		/** `capability` for a tool, `template` for a space pack. */
+		readonly kind: "capability" | "template";
+		readonly query: string;
+		readonly verbId: "market.search";
+	};
+	/** The second call, on a fit. For an agent it always files a proposal. */
+	readonly install: {
+		readonly proposes: true;
+		readonly verbId: "market.install";
+	};
+	/** What to do, in one paragraph an AI reads as its next step. */
+	readonly suggestion: string;
+}
 export interface SyncConnectorConnection {
 	connectionId: string;
 	provider: string;
@@ -33383,6 +33424,13 @@ export type ExecuteCapabilityResult = {
 	 */
 	repair?: ParameterRepair;
 } | {
+	/**
+	 * LIMIT moment: no capability by that name here, so the pod can grow:
+	 * search the marketplace and offer the install (`limit-enhance.ts`).
+	 * Absent on a not_found that is no limit (no verb named, a broken
+	 * installation).
+	 */
+	enhance?: LimitEnhance;
 	kind: "not_found";
 	message: string;
 };

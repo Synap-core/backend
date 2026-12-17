@@ -15,6 +15,10 @@
  *   }
  */
 
+import {
+  limitEnhanceOfError,
+  recordLimit,
+} from "../services/access-requests/limit-enhance.js";
 import { TRPCError } from "@trpc/server";
 import { TRPC_ERROR_CODES_BY_KEY } from "@trpc/server/rpc";
 import {
@@ -131,9 +135,17 @@ export function mapCodedRefusalToTRPC(
  */
 export function mapDbErrorToTRPC(error: unknown): TRPCError {
   if (error instanceof ProfileNotFoundError) {
+    // A LIMIT when it names a slug (no such kind here): its message carries
+    // the marketplace offer, and the block rides the cause chain
+    // (`limitEnhanceOfError`) and the Hub body (`recordLimit`).
+    const enhance = limitEnhanceOfError(error);
+    const message = enhance
+      ? `${error.message}. ${enhance.suggestion}`
+      : error.message;
+    if (enhance) recordLimit(message, enhance);
     return new TRPCError({
       code: "NOT_FOUND",
-      message: error.message,
+      message,
       cause: error,
     });
   }

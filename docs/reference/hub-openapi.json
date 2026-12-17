@@ -144,6 +144,35 @@
               "type": "array",
               "items": { "type": "string" }
             }
+          },
+          "enhance": {
+            "type": "object",
+            "properties": {
+              "limit": { "type": "string", "enum": ["capability", "domain"] },
+              "search": {
+                "type": "object",
+                "properties": {
+                  "verbId": { "type": "string", "enum": ["market.search"] },
+                  "query": { "type": "string" },
+                  "kind": {
+                    "type": "string",
+                    "enum": ["capability", "template"]
+                  }
+                },
+                "required": ["verbId", "query", "kind"]
+              },
+              "install": {
+                "type": "object",
+                "properties": {
+                  "verbId": { "type": "string", "enum": ["market.install"] },
+                  "proposes": { "type": "boolean", "enum": [true] }
+                },
+                "required": ["verbId", "proposes"]
+              },
+              "suggestion": { "type": "string" }
+            },
+            "required": ["limit", "search", "install", "suggestion"],
+            "description": "A limit the pod can grow past: run market.search with search.query and search.kind, then offer market.install (a proposal) tied to the task."
           }
         },
         "required": ["error"]
