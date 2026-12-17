@@ -51,6 +51,7 @@ import {
 import { advanceSessionStageViaSlot } from "../../utils/stage-advance.js";
 import { refuseUndeclaredStage } from "../../utils/stage-declared.js";
 import { sessionOutcomeDoor } from "../../utils/session-outcome-door.js";
+import { executeMoveNamedStep } from "./move-named.js";
 import {
   lifecycleSlugOf,
   moveStatusFromAutomation,
@@ -95,6 +96,9 @@ const PRODUCER_REVIEWED_OUTPUT_TYPES = new Set<string>([
   "complete_outcome",
   "post_evidence",
   "reevaluate_criterion",
+  // move_named: each move goes through moveStatusFromAutomation and each
+  // append through writeEntityFieldsGoverned, both with the producer ladder.
+  "move_named",
   "webhook",
   "channel_message",
   "notification",
@@ -118,6 +122,129 @@ function statusMoveReport(
   return move.status === "proposed"
     ? { statusMove: "proposed", statusProposalId: move.proposalId }
     : { statusMove: move.status };
+}
+
+/**
+ * THE governed field write of an automation step: the governance gate
+ * (`checkAutomationWriteOrPropose`, with the producer ladder), then the
+ * repository write (validation, property index, workspace lens) and the
+ * automation-context event. Shared by `entity_update` and `move_named`
+ * (`steps/move-named.ts`), so the two never fork a write path. A denial
+ * throws `PolicyBlockedError`; a proposal writes nothing.
+ */
+export async function writeEntityFieldsGoverned(p: {
+  entityId: string;
+  properties: Record<string, unknown>;
+  title?: string;
+  description?: string;
+  ownerId: string;
+  actingUserId: string;
+  workspaceId: string;
+  automationContext: RunChainContext;
+  attribution?: { nodeId?: string; stepRunId?: string };
+  producerAgentUserId?: string | null;
+  openRunSession?: () => Promise<string | undefined>;
+  /** What the step is doing, for the proposal's sentence ("updating an entity"). */
+  doing: string;
+  /** The step named in a denial ("entity_update"). */
+  deniedLabel: string;
+}): Promise<
+  { status: "proposed"; proposalId: string } | { status: "updated" }
+> {
+  const {
+    entityId,
+    properties,
+    title,
+    description,
+    ownerId,
+    actingUserId,
+    workspaceId,
+    automationContext,
+    attribution,
+    producerAgentUserId,
+    openRunSession,
+  } = p;
+  // Look up the target entity's profile slug so profile-scoped governance
+  // rules (e.g. "note=auto, lead=propose") can match on UPDATE the same way
+  // they already do on CREATE. `entities.type` IS the profile slug — it's
+  // populated from `profile.slug` at create time (entity-repository.ts) and
+  // used as the profile-slug filter elsewhere (e.g. `eq(entities.type, profileSlug)`
+  // in listEntities). Entity-not-found just leaves this undefined, which the
+  // gate treats as "no profile match" — never a hard failure.
+  const [targetEntity] = await db
+    .select({ type: entities.type })
+    .from(entities)
+    .where(eq(entities.id, entityId))
+    .limit(1);
+
+  // Governed — same gate as entity_create above.
+  const gate = await checkAutomationWriteOrPropose({
+    ownerId,
+    actorAgentUserId: automationContext.actorAgentUserId,
+    workspaceId,
+    subjectType: "entity",
+    action: "update",
+    // Carry title/description in the gate payload too — otherwise an
+    // automation write that gets PROPOSED loses them at approval time
+    // (the executor reads them from `data`), which is the "gate stored
+    // only {id}" defect this repo has already been bitten by.
+    data: {
+      entityId,
+      properties,
+      ...(title !== undefined ? { title } : {}),
+      ...(description !== undefined ? { description } : {}),
+    },
+    policyReason: automationProposedSentence(p.doing),
+    subjectProfileSlug: targetEntity?.type,
+    automationRunId: automationContext.automationRunId,
+    correlationId: automationContext.rootRunId,
+    sessionId: automationContext.focusSessionId,
+    openSession: openRunSession,
+    stepRunId: attribution?.stepRunId,
+    nodeId: attribution?.nodeId,
+    producerAgentUserId,
+  });
+  if ("denied" in gate) {
+    throw new PolicyBlockedError(
+      "deny",
+      `${p.deniedLabel} denied by governance: ${gate.reason}`
+    );
+  }
+  if ("proposed" in gate) {
+    return { status: "proposed", proposalId: gate.proposalId };
+  }
+
+  // Route through EntityRepository so validation, entity_property_index
+  // reindex, and the workspace-scoped property lens (Phase 2) all run.
+  // `skipEvent: true` prevents double-emission — we emit our own
+  // automation-context event via emitSideEffects() below, which carries
+  // the automationContext metadata the repo doesn't know about.
+  const entityRepo = new EntityRepository(db, eventRepository);
+  await entityRepo.update(
+    entityId,
+    {
+      properties,
+      ...(title !== undefined ? { title } : {}),
+      ...(description !== undefined ? { description } : {}),
+      workspaceId,
+      skipEvent: true,
+    },
+    actingUserId
+  );
+
+  await emitSideEffects({
+    subjectType: "entity",
+    action: "update",
+    subjectId: entityId,
+    userId: ownerId,
+    workspaceId,
+    data: {
+      updatedProperties: Object.keys(properties),
+      ...(title !== undefined ? { titleChanged: true } : {}),
+    },
+    cause: causeOfAutomationChain(automationContext),
+  });
+  return { status: "updated" };
 }
 
 export async function executeOutputStep(
@@ -551,93 +678,33 @@ export async function executeOutputStep(
         }
       }
 
-      // Look up the target entity's profile slug so profile-scoped governance
-      // rules (e.g. "note=auto, lead=propose") can match on UPDATE the same way
-      // they already do on CREATE. `entities.type` IS the profile slug — it's
-      // populated from `profile.slug` at create time (entity-repository.ts) and
-      // used as the profile-slug filter elsewhere (e.g. `eq(entities.type, profileSlug)`
-      // in listEntities). Entity-not-found just leaves this undefined, which the
-      // gate treats as "no profile match" — never a hard failure.
-      const [targetEntity] = await db
-        .select({ type: entities.type })
-        .from(entities)
-        .where(eq(entities.id, entityId))
-        .limit(1);
-
-      // Governed — same gate as entity_create above.
-      const gate = await checkAutomationWriteOrPropose({
+      // The ONE governed field write of an automation (shared with
+      // `move_named`): gate, repository write, automation-context event.
+      const write = await writeEntityFieldsGoverned({
+        entityId,
+        properties,
+        ...(title !== undefined ? { title } : {}),
+        ...(description !== undefined ? { description } : {}),
         ownerId,
-        actorAgentUserId: automationContext.actorAgentUserId,
+        actingUserId,
         workspaceId,
-        subjectType: "entity",
-        action: "update",
-        // Carry title/description in the gate payload too — otherwise an
-        // automation write that gets PROPOSED loses them at approval time
-        // (the executor reads them from `data`), which is the "gate stored
-        // only {id}" defect this repo has already been bitten by.
-        data: {
-          entityId,
-          properties,
-          ...(title !== undefined ? { title } : {}),
-          ...(description !== undefined ? { description } : {}),
-        },
-        policyReason: automationProposedSentence("updating an entity"),
-        subjectProfileSlug: targetEntity?.type,
-        automationRunId: automationContext.automationRunId,
-        correlationId: automationContext.rootRunId,
-        sessionId: automationContext.focusSessionId,
-        openSession: openRunSession,
-        stepRunId: attribution?.stepRunId,
-        nodeId: attribution?.nodeId,
+        automationContext,
+        attribution,
         producerAgentUserId,
+        openRunSession,
+        doing: "updating an entity",
+        deniedLabel: "entity_update",
       });
-      if ("denied" in gate) {
-        throw new PolicyBlockedError(
-          "deny",
-          `entity_update denied by governance: ${gate.reason}`
-        );
-      }
-      if ("proposed" in gate) {
+      if (write.status === "proposed") {
         // SAFETY: a proposal was created — do NOT direct-write. The change
         // awaits human review, attributed to the owning agent. A status move
         // this step made (or proposed) is said too, never hidden.
         return {
           status: "proposed",
-          proposalId: gate.proposalId,
+          proposalId: write.proposalId,
           ...statusMoveReport(statusMove),
         };
       }
-
-      // Route through EntityRepository so validation, entity_property_index
-      // reindex, and the workspace-scoped property lens (Phase 2) all run.
-      // `skipEvent: true` prevents double-emission — we emit our own
-      // automation-context event via emitSideEffects() below, which carries
-      // the automationContext metadata the repo doesn't know about.
-      const entityRepo = new EntityRepository(db, eventRepository);
-      await entityRepo.update(
-        entityId,
-        {
-          properties,
-          ...(title !== undefined ? { title } : {}),
-          ...(description !== undefined ? { description } : {}),
-          workspaceId,
-          skipEvent: true,
-        },
-        actingUserId
-      );
-
-      await emitSideEffects({
-        subjectType: "entity",
-        action: "update",
-        subjectId: entityId,
-        userId: ownerId,
-        workspaceId,
-        data: {
-          updatedProperties: Object.keys(properties),
-          ...(title !== undefined ? { titleChanged: true } : {}),
-        },
-        cause: causeOfAutomationChain(automationContext),
-      });
 
       // finding d8186ad1: a status move that was PROPOSED while the other
       // properties applied is still a proposal — the step says so (and which
@@ -653,6 +720,34 @@ export async function executeOutputStep(
         };
       }
       return { status: "updated", entityId };
+    }
+
+    case "move_named": {
+      // Decision a74280cf: the records a text names on its keyed lines
+      // (`steps/move-named.ts`); every write through the governed doors.
+      return executeMoveNamedStep(config, {
+        ownerId,
+        actingUserId,
+        workspaceId,
+        automationContext,
+        attribution,
+        producerAgentUserId,
+        openRunSession,
+        writeFields: ({ entityId, properties }) =>
+          writeEntityFieldsGoverned({
+            entityId,
+            properties,
+            ownerId,
+            actingUserId,
+            workspaceId,
+            automationContext,
+            attribution,
+            producerAgentUserId,
+            openRunSession,
+            doing: "updating an entity",
+            deniedLabel: "move_named",
+          }),
+      });
     }
 
     case "webhook": {

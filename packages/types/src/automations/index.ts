@@ -310,3 +310,21 @@ export type {
   TextMatchReading,
   SentenceFromTextMatch,
 } from "./rule-text-sentence.js";
+
+// ── The keyed-id line grammar (`<Key>: <id>[, <id>…]`), read by `move_named` ─
+export {
+  KEYED_ID_MIN_PREFIX,
+  idHasPrefix,
+  isKeyedLineKey,
+  parseKeyedIdLines,
+  uuidPrefixRange,
+} from "./keyed-id-lines.js";
+export {
+  MOVE_NAMED_DEFAULT_MAX,
+  MOVE_NAMED_MAX_LIMIT,
+  readMoveNamedConfig,
+} from "./move-named-config.js";
+export type {
+  MoveNamedConfig,
+  MoveNamedConfigReading,
+} from "./move-named-config.js";
