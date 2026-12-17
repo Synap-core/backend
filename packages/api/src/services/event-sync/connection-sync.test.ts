@@ -2051,3 +2051,116 @@ describe("counts.byProfile — what a run found", () => {
     );
   });
 });
+
+describe("intake rules act before the write (Sources S3)", () => {
+  const PROMO_THREAD = {
+    id: "t-promo",
+    messages: [
+      {
+        id: "p1",
+        internalDate: "1784000000000",
+        labelIds: ["INBOX", "CATEGORY_PROMOTIONS"],
+        headers: [
+          { name: "From", value: "Deals <deals@shop.example>" },
+          { name: "To", value: "me@perso.me" },
+        ],
+      },
+      {
+        id: "p2",
+        internalDate: "1784000500000",
+        labelIds: ["SENT"],
+        headers: [
+          { name: "From", value: "me@perso.me" },
+          { name: "To", value: "deals@shop.example" },
+        ],
+      },
+    ],
+  };
+  const PAGE = {
+    ...GMAIL_PAGE,
+    count: 2,
+    threads: [...GMAIL_PAGE.threads, PROMO_THREAD],
+  };
+  const PROMOTIONS = {
+    key: "promotions",
+    label: "Promotions",
+    when: [
+      { any: "messages", path: "labelIds", contains: "CATEGORY_PROMOTIONS" },
+    ],
+  };
+  const completions = () =>
+    h.record.mock.calls
+      .map((c) => c[0] as Record<string, unknown>)
+      .filter((r) => r.subjectType === "connector_sync");
+
+  beforeEach(() => {
+    h.sync.kinds = {
+      event: { enabled: false },
+      contact: { enabled: false },
+      "email.thread": {
+        intake: { "conn-1": { exclude: [PROMOTIONS] } },
+      },
+    };
+    scriptVerbs({ gmail_list_threads: () => run(PAGE) });
+  });
+
+  it("steady auto: a skipped thread writes nothing and emits nothing; the run counts it under its rule", async () => {
+    h.state["email.thread"] = {
+      phase: "synced",
+      cursor: "2026-09-10T00:00:00.000Z",
+    };
+    h.decision.mockResolvedValue({
+      verdict: "auto",
+      source: "rule",
+      ruleId: "r1",
+    });
+    await runConnectionSync({ provider: "google" });
+
+    const written = h.upsert.mock.calls.map(
+      (c) => (c[0] as { externalId: string }).externalId
+    );
+    expect(written).toContain("ana@acme-corp.io");
+    expect(written.some((id) => id.includes("shop.example"))).toBe(false);
+    // No event for anything the rule skipped.
+    expect(
+      h.record.mock.calls.some((c) =>
+        JSON.stringify(c[0]).includes("shop.example")
+      )
+    ).toBe(false);
+    expect(h.state["email.thread"]!.counts).toMatchObject({
+      fetched: 2,
+      skipped: 1,
+      skippedByRule: { promotions: 1 },
+    });
+    expect(completions()).toHaveLength(1);
+    expect(
+      (completions()[0]!.data as { counts: Record<string, unknown> }).counts
+    ).toMatchObject({
+      skipped: 1,
+      skippedByKindRule: { "email.thread": { promotions: 1 } },
+    });
+  });
+
+  it("first import: the one proposal holds nothing the rule skipped", async () => {
+    await runConnectionSync({ provider: "google", reason: "connect" });
+    expect(h.submit).toHaveBeenCalledTimes(1);
+    const filed = JSON.stringify(h.submit.mock.calls[0]);
+    expect(filed).toContain("ana@acme-corp.io");
+    expect(filed).not.toContain("shop.example");
+    expect(h.state["email.thread"]!.counts).toMatchObject({
+      skippedByRule: { promotions: 1 },
+    });
+  });
+
+  it("another connection's rules are not this connection's", async () => {
+    h.sync.kinds["email.thread"] = {
+      intake: { "conn-2": { exclude: [PROMOTIONS] } },
+    };
+    await runConnectionSync({ provider: "google", reason: "connect" });
+    expect(JSON.stringify(h.submit.mock.calls[0])).toContain("shop.example");
+    expect(
+      (h.state["email.thread"]!.counts as { skippedByRule?: unknown })
+        .skippedByRule
+    ).toBeUndefined();
+  });
+});

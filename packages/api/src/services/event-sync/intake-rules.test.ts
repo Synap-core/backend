@@ -1,0 +1,436 @@
+/**
+ * Intake rules (Sources design be766def §2, slice S3): the person's rules per
+ * connection and kind, in the mapping's condition grammar, read by the ONE
+ * mapping reader and applied BEFORE the shape writer.
+ *
+ * SEAM: the REAL registered Google handlers (side-effect import), the REAL
+ * reader and shape writers; nothing is faked but the capability door (never
+ * reached here: every test maps records already read).
+ *
+ * `GMAIL_SUGGESTED` is the exact `suggestedRules` the nango-google manifest
+ * ships for `email.thread` (app-bases), so the rules a person accepts are
+ * proven against Gmail's real record shape (a `gmail_list_threads` item:
+ * messages[].labelIds and messages[].headers).
+ */
+import { describe, it, expect, vi } from "vitest";
+
+vi.mock("../capabilities/execute-capability.js", () => ({
+  executeCapability: vi.fn(),
+}));
+
+import "./google-sync-kinds.js";
+import {
+  getSyncKinds,
+  SyncReadError,
+  type SyncKindContext,
+  type SyncKindHandler,
+} from "./sync-kind-registry.js";
+import {
+  conditionHolds,
+  intakeRulesSchema,
+  readKindMapping,
+  readSuggestedRules,
+  skippingRule,
+  syncKindMappingSchema,
+  wildcardMatches,
+  type IntakeRule,
+  type SyncKindMapping,
+} from "./sync-mapping.js";
+import { GOOGLE_THREAD_MAPPING } from "./google-sync-mappings.js";
+import { trialIntake } from "./declared-sync-kind.js";
+
+const GMAIL_SUGGESTED = {
+  promotions: {
+    label: "Promotions",
+    description: "Mail Gmail files under Promotions",
+    when: [
+      { any: "messages", path: "labelIds", contains: "CATEGORY_PROMOTIONS" },
+    ],
+  },
+  social: {
+    label: "Social",
+    description: "Mail Gmail files under Social",
+    when: [{ any: "messages", path: "labelIds", contains: "CATEGORY_SOCIAL" }],
+  },
+  updates: {
+    label: "Updates",
+    description:
+      "Mail Gmail files under Updates: receipts, statements, notifications",
+    when: [{ any: "messages", path: "labelIds", contains: "CATEGORY_UPDATES" }],
+  },
+  forums: {
+    label: "Forums",
+    description: "Mail Gmail files under Forums: mailing lists and groups",
+    when: [{ any: "messages", path: "labelIds", contains: "CATEGORY_FORUMS" }],
+  },
+  newsletters: {
+    label: "Newsletters",
+    description: "Mail with an unsubscribe link",
+    when: [{ any: "messages", path: "headers[name=List-Unsubscribe].value" }],
+  },
+  "automated-senders": {
+    label: "Automated senders",
+    description: "Mail from no-reply and notification addresses",
+    when: [
+      {
+        any: "messages",
+        path: "headers[name=From].value",
+        matches: [
+          "*no-reply@*",
+          "*noreply@*",
+          "*do-not-reply@*",
+          "*donotreply@*",
+          "*notifications@*",
+          "*notification@*",
+          "*mailer-daemon@*",
+        ],
+      },
+    ],
+  },
+};
+
+const THREAD_MAPPING = syncKindMappingSchema.parse(
+  GOOGLE_THREAD_MAPPING
+) as SyncKindMapping;
+
+/** A thread the owner wrote in (a SENT message), so the writer keeps its people. */
+function thread(
+  id: string,
+  opts: { labels?: string[]; from?: string; extraHeaders?: object[] } = {}
+) {
+  return {
+    id,
+    messages: [
+      {
+        id: `${id}-in`,
+        internalDate: "1784000000000",
+        labelIds: ["INBOX", ...(opts.labels ?? [])],
+        headers: [
+          { name: "From", value: opts.from ?? "Ana Lima <ana@acme-corp.io>" },
+          { name: "To", value: "me@perso.me" },
+          ...(opts.extraHeaders ?? []),
+        ],
+      },
+      {
+        id: `${id}-out`,
+        internalDate: "1784000500000",
+        labelIds: ["SENT"],
+        headers: [
+          { name: "From", value: "me@perso.me" },
+          { name: "To", value: opts.from ?? "ana@acme-corp.io" },
+        ],
+      },
+    ],
+  };
+}
+
+const PROMO = thread("t-promo", {
+  labels: ["CATEGORY_PROMOTIONS"],
+  from: "Deals <deals@shop.example>",
+});
+const NEWSLETTER = thread("t-news", {
+  from: "Weekly <hello@letters.example>",
+  extraHeaders: [
+    { name: "List-Unsubscribe", value: "<mailto:u@letters.example>" },
+  ],
+});
+const NOTIFICATION = thread("t-notif", {
+  from: "GitHub <notifications@github.com>",
+});
+const PLAIN = thread("t-plain");
+
+function accepted(...keys: (keyof typeof GMAIL_SUGGESTED)[]): IntakeRule[] {
+  return keys.map((key) => ({ key, ...GMAIL_SUGGESTED[key] })) as IntakeRule[];
+}
+
+function threadHandler(): SyncKindHandler {
+  const found = getSyncKinds("google").find((x) => x.kind === "email.thread");
+  if (!found) throw new Error("no google email.thread handler");
+  return found;
+}
+
+function ctxWith(kindEntry: Record<string, unknown>): SyncKindContext {
+  return {
+    provider: "google",
+    kind: "email.thread",
+    owner: "owner-1",
+    workspaceId: null,
+    connectionId: "conn-1",
+    kindConfig: { enabled: true, windowDays: 90, itemLimit: 200, sources: [] },
+    toolId: "tool-1",
+    toolMetadata: { sync: { kinds: { "email.thread": kindEntry } } },
+  };
+}
+
+const emailsOf = (g: { entities: { profileSlug: string; ref: string }[] }) =>
+  g.entities
+    .filter((e) => e.profileSlug === "person")
+    .map((e) => e.ref)
+    .sort();
+
+// ── The grammar ─────────────────────────────────────────────────────────────────
+
+describe("the condition grammar", () => {
+  it("matches a whole value with `*` wildcards, case-insensitively", () => {
+    expect(wildcardMatches("*no-reply@*", "Shop <No-Reply@shop.io>")).toBe(
+      true
+    );
+    expect(wildcardMatches("no-reply@*", "Shop <no-reply@shop.io>")).toBe(
+      false
+    );
+    expect(wildcardMatches("*@github.com", "notifications@github.com")).toBe(
+      true
+    );
+    expect(
+      wildcardMatches("*@github.com", "notifications@github.com.evil")
+    ).toBe(false);
+    expect(wildcardMatches("a*b*c", "aXXbYYc")).toBe(true);
+    expect(wildcardMatches("a*b*c", "aXXbYY")).toBe(false);
+    expect(wildcardMatches("*", "")).toBe(true);
+  });
+
+  it("`any` holds when one element of the list holds", () => {
+    const c = {
+      any: "messages",
+      path: "labelIds",
+      contains: "CATEGORY_SOCIAL",
+    };
+    expect(
+      conditionHolds(thread("a", { labels: ["CATEGORY_SOCIAL"] }), c)
+    ).toBe(true);
+    expect(conditionHolds(PLAIN, c)).toBe(false);
+    expect(conditionHolds({ id: "no-messages" }, c)).toBe(false);
+  });
+
+  it("`matches` takes one pattern or several, and only on a string", () => {
+    expect(
+      conditionHolds(
+        { f: "x@noreply.io" },
+        { path: "f", matches: "*@noreply.io" }
+      )
+    ).toBe(true);
+    expect(
+      conditionHolds(
+        { f: "x@b.io" },
+        { path: "f", matches: ["*@a.io", "*@b.io"] }
+      )
+    ).toBe(true);
+    expect(conditionHolds({ f: ["x@b.io"] }, { path: "f", matches: "*" })).toBe(
+      false
+    );
+  });
+
+  it("refuses a condition that tests two things at once", () => {
+    const parsed = intakeRulesSchema.safeParse({
+      exclude: [
+        {
+          key: "two",
+          label: "Two",
+          when: [{ path: "a", equals: "x", contains: "y" }],
+        },
+      ],
+    });
+    expect(parsed.success).toBe(false);
+  });
+
+  it("refuses two rules with one key, and a key that is not a slug", () => {
+    const rule = { key: "dup", label: "Dup", when: [{ path: "a" }] };
+    expect(intakeRulesSchema.safeParse({ exclude: [rule, rule] }).success).toBe(
+      false
+    );
+    expect(
+      intakeRulesSchema.safeParse({ exclude: [{ ...rule, key: "Not A Slug" }] })
+        .success
+    ).toBe(false);
+  });
+});
+
+// ── Gmail's suggested rules on Gmail's record shape ─────────────────────────────
+
+describe("Gmail's suggested rules", () => {
+  it("are valid, and are offered in declaration order", () => {
+    const read = readSuggestedRules(
+      {
+        sync: {
+          kinds: { "email.thread": { suggestedRules: GMAIL_SUGGESTED } },
+        },
+      },
+      "email.thread"
+    );
+    expect(read.status).toBe("ok");
+    expect(read.status === "ok" && read.rules.map((r) => r.key)).toEqual([
+      "promotions",
+      "social",
+      "updates",
+      "forums",
+      "newsletters",
+      "automated-senders",
+    ]);
+  });
+
+  it("each skips the mail it names and nothing else", () => {
+    const rules = accepted("promotions", "newsletters", "automated-senders");
+    expect(skippingRule(rules, PROMO)?.key).toBe("promotions");
+    expect(skippingRule(rules, NEWSLETTER)?.key).toBe("newsletters");
+    expect(skippingRule(rules, NOTIFICATION)?.key).toBe("automated-senders");
+    expect(skippingRule(rules, PLAIN)).toBeUndefined();
+  });
+
+  it("an invalid suggestion fails the offer, never half-reads it", () => {
+    const read = readSuggestedRules(
+      {
+        sync: {
+          kinds: {
+            "email.thread": { suggestedRules: { bad: { label: "x" } } },
+          },
+        },
+      },
+      "email.thread"
+    );
+    expect(read.status).toBe("invalid");
+  });
+
+  it("stay OFF: a suggestion alone skips nothing", () => {
+    const { graph, skipped } = threadHandler().mapItems(
+      [PROMO, PLAIN],
+      ctxWith({ suggestedRules: GMAIL_SUGGESTED })
+    );
+    expect(skipped).toBe(0);
+    expect(emailsOf(graph)).toEqual([
+      "person:ana@acme-corp.io",
+      "person:deals@shop.example",
+    ]);
+  });
+});
+
+// ── The reader ──────────────────────────────────────────────────────────────────
+
+describe("readKindMapping reads the connection's rules with the mapping", () => {
+  const rules = { exclude: accepted("promotions") };
+  const metadata = {
+    sync: { kinds: { "email.thread": { intake: { "conn-1": rules } } } },
+  };
+
+  it("names the rules of THIS connection only", () => {
+    const mine = readKindMapping("google", "email.thread", metadata, "conn-1");
+    expect(
+      mine.status === "built-in" && mine.exclude.map((r) => r.key)
+    ).toEqual(["promotions"]);
+    const theirs = readKindMapping(
+      "google",
+      "email.thread",
+      metadata,
+      "conn-2"
+    );
+    expect(theirs.status === "built-in" && theirs.exclude).toEqual([]);
+    const none = readKindMapping("google", "email.thread", metadata);
+    expect(none.status === "built-in" && none.exclude).toEqual([]);
+  });
+
+  it("stored rules that do not validate fail the kind, never run without them", () => {
+    const read = readKindMapping(
+      "google",
+      "email.thread",
+      {
+        sync: {
+          kinds: {
+            "email.thread": {
+              intake: {
+                "conn-1": { exclude: [{ key: "x", label: "X", when: [] }] },
+              },
+            },
+          },
+        },
+      },
+      "conn-1"
+    );
+    expect(read).toMatchObject({
+      status: "invalid",
+      verb: "gmail_list_threads",
+    });
+    expect(() =>
+      threadHandler().mapItems(
+        [PLAIN],
+        ctxWith({ intake: { "conn-1": { exclude: [{ key: "x" }] } } })
+      )
+    ).toThrow(SyncReadError);
+  });
+});
+
+// ── Before the write ────────────────────────────────────────────────────────────
+
+describe("rules act before the shape writer", () => {
+  it("a skipped record writes nothing and is counted under its rule", () => {
+    const { graph, skipped, skippedByRule } = threadHandler().mapItems(
+      [PROMO, NEWSLETTER, NOTIFICATION, PLAIN],
+      ctxWith({
+        intake: {
+          "conn-1": { exclude: accepted("promotions", "newsletters") },
+        },
+      })
+    );
+    // The notification thread is not skipped by a rule (not accepted); its
+    // automated sender is dropped by the writer's own rule, the owner's address
+    // never counts: only Ana comes in from the plain thread.
+    expect(emailsOf(graph)).toEqual(["person:ana@acme-corp.io"]);
+    expect(graph.entities.some((e) => e.ref.includes("shop.example"))).toBe(
+      false
+    );
+    expect(graph.entities.some((e) => e.ref.includes("letters.example"))).toBe(
+      false
+    );
+    expect(skipped).toBe(3);
+    expect(skippedByRule).toEqual({ promotions: 1, newsletters: 1 });
+  });
+
+  it("the mapping's own skip comes first: a record it drops is never a rule's", () => {
+    const failedDetail = { ...PROMO, error: "detail read failed" };
+    const { skipped, skippedByRule } = threadHandler().mapItems(
+      [failedDetail],
+      ctxWith({ intake: { "conn-1": { exclude: accepted("promotions") } } })
+    );
+    expect(skipped).toBe(1);
+    expect(skippedByRule).toBeUndefined();
+  });
+
+  it("the first rule that holds takes the count", () => {
+    const both = thread("t-both", {
+      labels: ["CATEGORY_UPDATES"],
+      from: "Bot <noreply@svc.example>",
+    });
+    const { skippedByRule } = threadHandler().mapItems(
+      [both],
+      ctxWith({
+        intake: {
+          "conn-1": { exclude: accepted("automated-senders", "updates") },
+        },
+      })
+    );
+    expect(skippedByRule).toEqual({ "automated-senders": 1 });
+  });
+});
+
+// ── The dry run ─────────────────────────────────────────────────────────────────
+
+describe("trialIntake: what would come in, through the same order", () => {
+  it("counts per rule, per mapping skip and what comes in, record by record", () => {
+    const trial = trialIntake(
+      THREAD_MAPPING,
+      [PROMO, NEWSLETTER, PLAIN, { id: "t-err", error: "x" }],
+      "google",
+      accepted("promotions", "newsletters", "forums")
+    );
+    expect(trial).toEqual({
+      read: 4,
+      comeIn: 1,
+      skippedByMapping: 1,
+      skippedByRule: { promotions: 1, newsletters: 1, forums: 0 },
+      items: [
+        { externalId: "t-promo", outcome: "rule", ruleKey: "promotions" },
+        { externalId: "t-news", outcome: "rule", ruleKey: "newsletters" },
+        { externalId: "t-plain", outcome: "in" },
+        { externalId: "t-err", outcome: "mapping" },
+      ],
+    });
+  });
+});
