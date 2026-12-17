@@ -6799,6 +6799,10 @@
                         },
                         "required": ["created", "merged"]
                       }
+                    },
+                    "skippedByRule": {
+                      "type": "object",
+                      "additionalProperties": { "type": "number" }
                     }
                   },
                   "required": ["fetched", "created", "merged", "skipped"]
