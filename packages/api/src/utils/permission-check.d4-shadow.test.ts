@@ -17,7 +17,8 @@
  *
  * Seen red on the negative control (NEG_REF), which removes the hook from
  * `checkPermissionOrPropose`, both bounds, the operator check, the timeout,
- * the terminal catch, and the dry-run guard on the receipt-session resolve.
+ * the terminal catch, and the dry-run guard on the receipt-session resolve:
+ * each test goes red on its own assertion, none by a timeout.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -326,6 +327,10 @@ describe("D4 shadow verdict", () => {
     }
   });
 
+  // Every test that holds a preview releases it and settles in a `finally`:
+  // a failed assertion must not leave a shadow pending for the next test (on
+  // the negative control that turned three reds into timeouts).
+
   it("is bounded: one shadow in flight per request, each skipped write logged as dropped", async () => {
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
@@ -334,32 +339,37 @@ describe("D4 shadow verdict", () => {
       return { decision: "propose" as const };
     });
 
-    // ONE request (one turn scope) throughout.
-    await inTurn(async () => {
-      shadowD4Verdict(TRACK_WRITE, "execute", slowPreview);
-      shadowD4Verdict(TRACK_WRITE, "execute", slowPreview);
-      expect(slowPreview).toHaveBeenCalledTimes(1);
-      expect(shadowLines()).toHaveLength(1);
-      expect(shadowLines()[0][0]).toMatchObject({
-        eventKey: "track/update",
-        actual: "execute",
-        shadow: "dropped",
-        droppedBy: "request",
-        differs: null,
-      });
+    try {
+      // ONE request (one turn scope) throughout.
+      await inTurn(async () => {
+        shadowD4Verdict(TRACK_WRITE, "execute", slowPreview);
+        shadowD4Verdict(TRACK_WRITE, "execute", slowPreview);
+        expect(slowPreview).toHaveBeenCalledTimes(1);
+        expect(shadowLines()).toHaveLength(1);
+        expect(shadowLines()[0][0]).toMatchObject({
+          eventKey: "track/update",
+          actual: "execute",
+          shadow: "dropped",
+          droppedBy: "request",
+          differs: null,
+        });
 
+        release();
+        await settleD4ShadowVerdicts();
+        // Settled: the same request may shadow its next write.
+        shadowD4Verdict(TRACK_WRITE, "execute", slowPreview);
+        await settleD4ShadowVerdicts();
+      });
+      expect(slowPreview).toHaveBeenCalledTimes(2);
+      expect(shadowLines().map((l) => l[0].shadow)).toEqual([
+        "dropped",
+        "propose",
+        "propose",
+      ]);
+    } finally {
       release();
       await settleD4ShadowVerdicts();
-      // Settled: the same request may shadow its next write.
-      shadowD4Verdict(TRACK_WRITE, "execute", slowPreview);
-      await settleD4ShadowVerdicts();
-    });
-    expect(slowPreview).toHaveBeenCalledTimes(2);
-    expect(shadowLines().map((l) => l[0].shadow)).toEqual([
-      "dropped",
-      "propose",
-      "propose",
-    ]);
+    }
   });
 
   it(`is bounded: at most ${MAX_SHADOWS_IN_FLIGHT} shadows in flight in the process, the rest dropped`, async () => {
@@ -370,23 +380,28 @@ describe("D4 shadow verdict", () => {
       return { decision: "deny" as const, reason: "a rung refused" };
     });
 
-    // Each `inTurn` is its own request.
-    for (let i = 0; i < MAX_SHADOWS_IN_FLIGHT + 2; i++) {
-      inTurn(() => shadowD4Verdict(TRACK_WRITE, "execute", slowPreview));
-    }
-    expect(slowPreview).toHaveBeenCalledTimes(MAX_SHADOWS_IN_FLIGHT);
-    const dropped = shadowLines().filter((l) => l[0].shadow === "dropped");
-    expect(dropped).toHaveLength(2);
-    expect(dropped[0][0]).toMatchObject({ droppedBy: "process" });
+    try {
+      // Each `inTurn` is its own request.
+      for (let i = 0; i < MAX_SHADOWS_IN_FLIGHT + 2; i++) {
+        inTurn(() => shadowD4Verdict(TRACK_WRITE, "execute", slowPreview));
+      }
+      expect(slowPreview).toHaveBeenCalledTimes(MAX_SHADOWS_IN_FLIGHT);
+      const dropped = shadowLines().filter((l) => l[0].shadow === "dropped");
+      expect(dropped).toHaveLength(2);
+      expect(dropped[0][0]).toMatchObject({ droppedBy: "process" });
 
-    release();
-    await settleD4ShadowVerdicts();
-    const denies = shadowLines().filter((l) => l[0].shadow === "deny");
-    expect(denies).toHaveLength(MAX_SHADOWS_IN_FLIGHT);
-    expect(denies[0][0]).toMatchObject({
-      shadowReason: "a rung refused",
-      differs: true,
-    });
+      release();
+      await settleD4ShadowVerdicts();
+      const denies = shadowLines().filter((l) => l[0].shadow === "deny");
+      expect(denies).toHaveLength(MAX_SHADOWS_IN_FLIGHT);
+      expect(denies[0][0]).toMatchObject({
+        shadowReason: "a rung refused",
+        differs: true,
+      });
+    } finally {
+      release();
+      await settleD4ShadowVerdicts();
+    }
   });
 
   it("skips a write the turn makes for another person than its operator", async () => {
@@ -401,33 +416,6 @@ describe("D4 shadow verdict", () => {
     await settleD4ShadowVerdicts();
     expect(preview).not.toHaveBeenCalled();
     expect(shadowLines()).toHaveLength(0);
-  });
-
-  it("a hung preview times out, frees its slot and logs timeout", async () => {
-    vi.useFakeTimers();
-    try {
-      const hung = vi.fn(() => new Promise<never>(() => {}));
-      for (let i = 0; i < MAX_SHADOWS_IN_FLIGHT; i++) {
-        inTurn(() => shadowD4Verdict(TRACK_WRITE, "execute", hung));
-      }
-      await vi.advanceTimersByTimeAsync(SHADOW_TIMEOUT_MS);
-      await settleD4ShadowVerdicts();
-      expect(shadowLines().map((l) => l[0].shadow)).toEqual(
-        Array(MAX_SHADOWS_IN_FLIGHT).fill("timeout")
-      );
-
-      // Every slot is free again: the next write is previewed, not dropped.
-      const fast = vi.fn(async () => ({ decision: "execute" as const }));
-      inTurn(() => shadowD4Verdict(TRACK_WRITE, "execute", fast));
-      await settleD4ShadowVerdicts();
-      expect(fast).toHaveBeenCalledTimes(1);
-      expect(shadowLines().at(-1)?.[0]).toMatchObject({
-        shadow: "execute",
-        differs: false,
-      });
-    } finally {
-      vi.useRealTimers();
-    }
   });
 
   it("a rejecting preview or a throwing logger leaves no unhandled rejection", async () => {
@@ -451,9 +439,9 @@ describe("D4 shadow verdict", () => {
       });
       const ok = vi.fn(async () => ({ decision: "propose" as const }));
       inTurn(() => shadowD4Verdict(TRACK_WRITE, "execute", ok));
-      await settleD4ShadowVerdicts();
-      // Let Node report anything left unhandled.
-      await new Promise((r) => setTimeout(r, 20));
+      // Not `settleD4ShadowVerdicts`: awaiting the chain would handle a
+      // rejection it leaves. Wait in real time and let Node report it.
+      await new Promise((r) => setTimeout(r, 50));
       expect(unhandled).not.toHaveBeenCalled();
 
       // And the slot came back after the logger threw.
@@ -463,5 +451,31 @@ describe("D4 shadow verdict", () => {
     } finally {
       process.off("unhandledRejection", unhandled);
     }
+  });
+
+  // Last: a hung preview that never times out stays pending for good.
+  it("a hung preview times out, frees its slot and logs timeout", async () => {
+    vi.useFakeTimers();
+    const hung = vi.fn(() => new Promise<never>(() => {}));
+    for (let i = 0; i < MAX_SHADOWS_IN_FLIGHT; i++) {
+      inTurn(() => shadowD4Verdict(TRACK_WRITE, "execute", hung));
+    }
+    await vi.advanceTimersByTimeAsync(SHADOW_TIMEOUT_MS);
+    // Not `settleD4ShadowVerdicts`: without a timeout it would never return.
+    // Flush the race and the log line that follow the timer.
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(shadowLines().map((l) => l[0].shadow)).toEqual(
+      Array(MAX_SHADOWS_IN_FLIGHT).fill("timeout")
+    );
+
+    // Every slot is free again: the next write is previewed, not dropped.
+    const fast = vi.fn(async () => ({ decision: "execute" as const }));
+    inTurn(() => shadowD4Verdict(TRACK_WRITE, "execute", fast));
+    await settleD4ShadowVerdicts();
+    expect(fast).toHaveBeenCalledTimes(1);
+    expect(shadowLines().at(-1)?.[0]).toMatchObject({
+      shadow: "execute",
+      differs: false,
+    });
   });
 });
