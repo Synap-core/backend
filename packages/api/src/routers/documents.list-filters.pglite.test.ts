@@ -64,6 +64,10 @@ const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 const OWNER = "user-docs-owner";
 const VIEWER = "user-docs-viewer";
 const STRANGER = "user-docs-stranger";
+// A plain member (no pod admin role exists on this door): an editor of
+// space B with one pod-wide document of their own.
+const MEMBER = "user-docs-member";
+const MEMBER_OWN = "Member's own draft";
 const WS_A = randomUUID();
 const WS_B = randomUUID();
 
@@ -171,7 +175,7 @@ beforeAll(async () => {
   );
   for (const t of tables) await h.client!.exec(ddlFor(t));
 
-  for (const u of [OWNER, VIEWER, STRANGER]) {
+  for (const u of [OWNER, VIEWER, STRANGER, MEMBER]) {
     await q(`insert into users (id, user_type) values ($1, 'human')`, [u]);
   }
   for (const ws of [WS_A, WS_B]) {
@@ -187,6 +191,15 @@ beforeAll(async () => {
   await q(
     `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'viewer')`,
     [randomUUID(), WS_A, VIEWER]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+    [randomUUID(), WS_B, MEMBER]
+  );
+  await q(
+    `insert into documents (id, title, type, workspace_id, user_id, storage_key, current_version, created_at, updated_at)
+     values ($1, $2, 'markdown', null, $3, 'key-member-own', 1, now(), now() - interval '9 minutes')`,
+    [randomUUID(), MEMBER_OWN, MEMBER]
   );
   for (const d of DOCS) {
     await q(
@@ -346,6 +359,24 @@ describe("documents.list: an infinite list pages by cursor", () => {
 });
 
 describe("documents.list: the floor stays the caller's own", () => {
+  it("a plain member lists their space's documents and their own, never another's own or a space they are not in", async () => {
+    const res = await caller(MEMBER).list({ withTotal: true });
+    const expected = [
+      ...DOCS.filter((d) => d.ws === WS_B).map((d) => d.title),
+      MEMBER_OWN,
+    ];
+    expect(titles(res).sort()).toEqual(expected.sort());
+    expect(res.pagination.total).toBe(expected.length);
+    // Naming the other space, or searching the owner's diary, finds none.
+    const other = await caller(MEMBER).list({ workspaceId: WS_A });
+    expect(titles(other)).toEqual([]);
+    const diary = await caller(MEMBER).list({ search: "diary" });
+    expect(titles(diary)).toEqual([]);
+    // And the owner never lists the member's own draft.
+    const owner = await caller(OWNER).list({ search: "draft" });
+    expect(titles(owner)).toEqual([]);
+  });
+
   it("a viewer lists the documents of their space only, never another member's own", async () => {
     const res = await caller(VIEWER).list({ withTotal: true });
     expect(titles(res).sort()).toEqual([...VIEWER_READS].sort());

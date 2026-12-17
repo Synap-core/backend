@@ -393,7 +393,8 @@ describe("Coming up and Earlier", () => {
   });
 
   it("draws nothing for a viewer who may open none of the pages", () => {
-    const member = dash("data", reads(), "member");
+    // Safety's pages are all admin pages.
+    const member = dash("safety", reads(), "member");
     expect(member.cards).toEqual([]);
     expect(member.needs).toEqual([]);
     expect(member.earlier).toBeNull();
