@@ -223,6 +223,8 @@ const ACCEPTED: Record<string, string> = {
     "a kind's near-twin posture rides the kind-settings door (decision a74280cf, backend#1993): aiPosture.nearTwin, after the manifest was frozen",
   "synap_set_start_page.properties.viewId":
     "one Home door (lane H3, founder 8 Dec 2026): a space's Home may be a view, finding 963f50e9",
+  "synap_move_entities.properties.automationIds":
+    "one move door for automations (plan B1, report d492b66a): synap_move_entities takes automation ids, after the manifest was frozen",
   ...Object.fromEntries(
     [
       "properties.playbooks.description",

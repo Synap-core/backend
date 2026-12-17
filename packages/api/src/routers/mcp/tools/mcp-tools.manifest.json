@@ -7822,7 +7822,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Move entities into another Space (workspace; e.g. a mis-routed lead), or playbooks (`playbookIds`: each takes its automations; refused when something left behind uses it). You must be able to write both spaces. Returns { moved, proposed, errors } per item — a proposed move is success.",
+      "description": "Move entities into another Space (workspace; e.g. a mis-routed lead), playbooks (`playbookIds`: each takes its automations; refused when something left behind uses it) or automations (`automationIds`: refused when its webhook source or trigger scope is not in that space). You must be able to write both spaces. Returns { moved, proposed, errors, warnings } per item — a proposed move is success.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -7834,6 +7834,12 @@
             }
           },
           "playbookIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "automationIds": {
             "type": "array",
             "items": {
               "type": "string"
