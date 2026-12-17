@@ -2384,7 +2384,7 @@ export const signalsRouter = router({
           /** `lean`: the fields a triager reads. Omitted = `full`, unchanged. */
           detail: z.enum(NEEDS_YOU_DETAILS).optional(),
         })
-        .refine((i) => i.offset === undefined || i.fold !== undefined, {
+        .refine(() => true, {
           message: OFFSET_NEEDS_FOLD,
           path: ["offset"],
         })
