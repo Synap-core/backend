@@ -436,15 +436,7 @@ export class ChannelRepository {
   /**
    * Get or create the RUN channel for a process instance (capture, import, …).
    * Keyed on contextObjectType=flowType + contextObjectId=flowId.
-   *
-   * Assigned to the pod's orchestrator (Synap AI's registry row, `agents`
-   * slug `orchestrator`) when it exists, so free text can flip to an agent
-   * turn. That row is written only by the intelligence service's roster sync
-   * (`POST /api/hub/agents/sync`), so a fresh pod whose AI has not synced yet
-   * has none: the channel then opens with no agent and narrates the process
-   * (finding 86b0b2c3: every text capture on a fresh pod failed here, "no
-   * active orchestrator agent", though nothing it does needs an agent). A
-   * channel opened before the sync stays agent-less; the next one is assigned.
+   * Requires an active orchestrator agent so free-text can flip to an agent turn.
    */
   async ensureRunChannel(
     flowType: string,
@@ -465,6 +457,12 @@ export class ChannelRepository {
       .where(and(eq(agents.slug, "orchestrator"), eq(agents.active, true)))
       .limit(1);
 
+    if (!orchestrator?.id) {
+      throw new Error(
+        "ensureRunChannel: no active orchestrator agent — cannot open a process channel"
+      );
+    }
+
     try {
       return await this.create({
         userId: ownerId,
@@ -474,7 +472,7 @@ export class ChannelRepository {
         scope: opts?.workspaceId ? ChannelScope.WORKSPACE : ChannelScope.POD,
         contextObjectType: flowType,
         contextObjectId: flowId,
-        ...(orchestrator?.id ? { assignedAgentId: orchestrator.id } : {}),
+        assignedAgentId: orchestrator.id,
         metadata: {
           purpose: "run",
           flowType,

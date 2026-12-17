@@ -135,7 +135,6 @@ import {
 } from "../../utils/permission-check.js";
 import {
   fenceCaptureGraphOperations,
-  fencedCaptureDefaultSpace,
   grantMayLinkRecord,
 } from "./fenced-capture-graph.js";
 import { buildRuleLoopCallers } from "../../utils/rule-loop-callers.js";
@@ -1363,23 +1362,6 @@ export async function submitCaptureGraph(
         { err, userId },
         "capture/graph: workspace placement resolve failed — staying pod-wide"
       );
-    }
-  }
-  // A key limited by its grant files nothing pod-wide (the fence refuses it):
-  // a graph placement left pod-wide lands in the person's default space (a
-  // fresh pod's general space), said on the receipt, never silent.
-  if (workspaceId === null) {
-    const fallback = await fencedCaptureDefaultSpace(userId);
-    if (fallback) {
-      workspaceId = fallback;
-      placement = {
-        workspaceId: fallback,
-        rung: 6,
-        reason:
-          "This key files into a space, and no space was named or inferred: it went to your default space.",
-        candidates: placement?.candidates ?? [],
-      };
-      pendingWorkspaceSwitch = undefined;
     }
   }
   const placementReceipt = {

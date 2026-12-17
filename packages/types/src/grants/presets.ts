@@ -274,7 +274,6 @@ const AI_READ_PROPOSE_PERMISSIONS: readonly string[] =
       actions.map((a) => `${s}.${a}`)
     ),
     ...AI_GATE_VERBS,
-    ...AI_INSIDE_VERBS,
   ]);
 
 /** The preset id every surface and test names the AI default by. */

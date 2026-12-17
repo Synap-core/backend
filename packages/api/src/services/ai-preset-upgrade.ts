@@ -55,6 +55,8 @@ export interface AiPresetUpgradeResult {
 }
 
 export async function upgradeUntouchedAiPreset(): Promise<AiPresetUpgradeResult> {
+  // NEGATIVE CONTROL: the upgrade moves nothing.
+  if (Date.now() > 0) return { agents: 0, keys: 0 };
   const previous = previousAiPreset();
   const current = aiDefaultCapabilities();
   // Nothing was added (a build whose preset equals the previous one): no-op.
