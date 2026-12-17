@@ -146,8 +146,8 @@ describe("Hub POST /focus-sessions — the acting agent is PATCH's", () => {
   });
 });
 
-describe("Hub POST /focus-sessions — the reply says each hand-off", () => {
-  it("a proposed hand-off rides the reply with its proposal; a denied one with its reason", async () => {
+describe("Hub POST /focus-sessions — the reply says each hand-off and the binding", () => {
+  it("a proposed hand-off rides the reply with its proposal, a denied one with its reason; the binding line too", async () => {
     h.extra = {
       handOffs: [
         {
@@ -159,6 +159,7 @@ describe("Hub POST /focus-sessions — the reply says each hand-off", () => {
         { status: "denied", agentId: SIBLING, reason: "Not their work." },
       ],
       warnings: ["An ask on a slot that is not the person's was dropped."],
+      binding: "Bound to Review a change: the subject is a pull request.",
     };
     const res = await post("is-turn", {
       agentUserId: PERSONA,
@@ -169,6 +170,7 @@ describe("Hub POST /focus-sessions — the reply says each hand-off", () => {
     expect(json.id).toBe("s-1");
     expect(json.handOffs).toEqual(h.extra.handOffs);
     expect(json.warnings).toEqual(h.extra.warnings);
+    expect(json.binding).toBe(h.extra.binding);
   });
 
   it("control: a start with no hand-off carries neither field", async () => {
@@ -176,5 +178,6 @@ describe("Hub POST /focus-sessions — the reply says each hand-off", () => {
     const json = (await res.json()) as Record<string, unknown>;
     expect(json).not.toHaveProperty("handOffs");
     expect(json).not.toHaveProperty("warnings");
+    expect(json).not.toHaveProperty("binding");
   });
 });

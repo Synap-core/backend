@@ -235,7 +235,6 @@ import {
   errCode,
   hasScope,
   httpStatusForTrpcError,
-  hubActingAgent,
   isUuid,
   logger,
   rejectAgentReviewer,
@@ -256,7 +255,7 @@ import {
   sessionHandOffRefusal,
   type AgentHandOffDecision,
 } from "../../../services/focus-sessions/agent-hand-off.js";
-import { createHubProtocolCallerContext } from "../utils.js";
+import { createHubProtocolCallerContext, hubActingAgent } from "../utils.js";
 import { revertSession } from "../../../services/focus-sessions/revert-session.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
 import { canUserSeeChannel } from "../../../utils/channel-visibility.js";
@@ -2559,6 +2558,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         ...(result.handOffs ? { handOffs: result.handOffs } : {}),
         // What the start did not keep as sent: said back, never silent.
         ...(result.warnings ? { warnings: result.warnings } : {}),
+        // Bind on facts (an agent's start): the one line saying which
+        // playbook the pod bound and why, or why none.
+        ...(result.binding ? { binding: result.binding } : {}),
         // Born into a stage that moves the subject: what the move did.
         ...(result.subjectMove ? { subjectMove: result.subjectMove } : {}),
       });

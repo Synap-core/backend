@@ -36,7 +36,6 @@ import {
   type HubHono,
   type HubVariables,
   httpStatusForTrpcError,
-  hubActingAgent,
   refuseStaleDeviceSession,
 } from "./_shared.js";
 import { refusalBody } from "./_presence.js";
@@ -64,6 +63,7 @@ import {
 import { setOrchestrator } from "../../../services/agent-dispatch/orchestrator.js";
 import { isAgentCaller } from "../../../services/library/agent-door.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
+import { hubActingAgent } from "../utils.js";
 import {
   AgentRosterQuerySchema,
   RosterResponseSchema,

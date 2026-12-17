@@ -108,10 +108,7 @@ vi.mock("../../../utils/grant-write-check.js", async (importOriginal) => ({
 
 import { registerAgentsRoutes } from "./agents.js";
 import type { HubHono, HubVariables } from "./_shared.js";
-import {
-  runWithActingAgent,
-  runWithDelegatedTurnAgent,
-} from "@synap/database";
+import { runWithActingAgent, runWithDelegatedTurnAgent } from "@synap/database";
 
 /**
  * `"agent"` = an agent key (the acting-agent scope entered, as the key door

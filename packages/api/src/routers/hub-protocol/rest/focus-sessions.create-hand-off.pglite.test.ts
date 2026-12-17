@@ -103,10 +103,7 @@ import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import * as schema from "@synap/database/schema";
-import {
-  runWithActingAgent,
-  runWithDelegatedTurnAgent,
-} from "@synap/database";
+import { runWithActingAgent, runWithDelegatedTurnAgent } from "@synap/database";
 import { registerFocusSessionsRoutes } from "./focus-sessions.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
