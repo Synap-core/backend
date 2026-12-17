@@ -16,29 +16,26 @@ const h = vi.hoisted(() => ({
   renameCalls: [] as Array<Record<string, unknown>>,
 }));
 
-vi.mock(
-  "../../../services/workspace-ops-doors.js",
-  async (importOriginal) => ({
-    ...(await importOriginal<
-      typeof import("../../../services/workspace-ops-doors.js")
-    >()),
-    fileIntoProjectDoor: vi.fn(async () => ({ status: "filed" })),
-    archiveWorkspaceDoor: vi.fn(
-      async (_a: unknown, input: Record<string, unknown>) => {
-        h.archiveCalls.push(input);
-        return { status: "applied", workspaceId: input.workspaceId };
-      }
-    ),
-    renameWorkspaceDoor: vi.fn(
-      async (_a: unknown, input: Record<string, unknown>) => {
-        h.renameCalls.push(input);
-        return { status: "applied" };
-      }
-    ),
-    moveEntitiesDoor: vi.fn(),
-    grantProfileAccessDoor: vi.fn(),
-  })
-);
+vi.mock("../../../services/workspace-ops-doors.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../../services/workspace-ops-doors.js")
+  >()),
+  fileIntoProjectDoor: vi.fn(async () => ({ status: "filed" })),
+  archiveWorkspaceDoor: vi.fn(
+    async (_a: unknown, input: Record<string, unknown>) => {
+      h.archiveCalls.push(input);
+      return { status: "applied", workspaceId: input.workspaceId };
+    }
+  ),
+  renameWorkspaceDoor: vi.fn(
+    async (_a: unknown, input: Record<string, unknown>) => {
+      h.renameCalls.push(input);
+      return { status: "applied" };
+    }
+  ),
+  moveEntitiesDoor: vi.fn(),
+  grantProfileAccessDoor: vi.fn(),
+}));
 
 vi.mock("./_shared.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
