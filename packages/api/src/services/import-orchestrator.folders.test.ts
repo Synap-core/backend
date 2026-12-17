@@ -372,8 +372,7 @@ describe("lost bodies: only a body the pod does not hold (finding 2a73c037)", ()
   // of its empty fields (`<ref>-fill`) a name link always files.
   const updatesOf = (ops: CompositeProposalOperation[]): UpdateOp[] =>
     ops.filter(
-      (o): o is UpdateOp =>
-        o.op === "update_entity" && o.ref.endsWith("~text")
+      (o): o is UpdateOp => o.op === "update_entity" && o.ref.endsWith("~text")
     );
   const integrityOf = (stats: unknown): Integrity =>
     (stats as { integrity: Integrity }).integrity;
