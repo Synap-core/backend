@@ -393,7 +393,7 @@ describe("seedAdminUser — initialPodAdmin (A4: a lab's confirming admin)", () 
 });
 
 describe("seedAdminUser — a fresh pod gets ONE plain general space (founder, 17 Dec 2026)", () => {
-  it("a NEW owner on a pod with no domain space gets pod-admin and ONE pod-visible \"General\" space as its owner; no twin", async () => {
+  it('a NEW owner on a pod with no domain space gets pod-admin and ONE pod-visible "General" space as its owner; no twin', async () => {
     mocks.userFind.mockResolvedValue(undefined);
     // pod-admin missing (created here), no default workspace, and the pod
     // holds no domain space (the awaited workspaces read returns none).
