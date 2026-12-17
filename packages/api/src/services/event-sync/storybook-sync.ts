@@ -71,6 +71,7 @@ import {
   registerSyncKind,
   type SyncFetchRequest,
   type SyncKindContext,
+  type SyncWriteTx,
 } from "./sync-kind-registry.js";
 import { readKindState } from "./sync-state-store.js";
 import { readableEntityOfKind } from "./storybook-refs.js";
@@ -445,7 +446,8 @@ export function planRefresh(
 async function refreshStorybookRecord(
   entityId: string,
   incoming: SyncGraphEntity,
-  ctx: SyncKindContext
+  ctx: SyncKindContext,
+  tx: SyncWriteTx
 ): Promise<boolean> {
   if (isAppStandIn(incoming)) return false;
   const row = await db.query.entities.findFirst({
@@ -458,16 +460,8 @@ async function refreshStorybookRecord(
     status: row.status ?? null,
   });
   let wrote = false;
-  if (Object.keys(patch).length > 0) {
-    await db
-      .update(entities)
-      .set({
-        properties: drizzleSql`COALESCE(${entities.properties}, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb`,
-        updatedAt: new Date(),
-      })
-      .where(eq(entities.id, entityId));
-    wrote = true;
-  }
+  // The status move FIRST: it is its own door (its own transaction and fact),
+  // and it would wait on the row once `tx` has written it.
   if (moveTo) {
     const moved = await moveStatus({
       entityId,
@@ -486,6 +480,17 @@ async function refreshStorybookRecord(
         `storybook sync: moving ${entityId} to ${moveTo} was ${moved.status}: ${"reason" in moved ? moved.reason : ""}`
       );
     }
+  }
+  if (Object.keys(patch).length > 0) {
+    // In the runner's transaction: the refresh's fact is owed with it.
+    await tx
+      .update(entities)
+      .set({
+        properties: drizzleSql`COALESCE(${entities.properties}, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb`,
+        updatedAt: new Date(),
+      })
+      .where(eq(entities.id, entityId));
+    wrote = true;
   }
   return wrote;
 }

@@ -19453,6 +19453,22 @@ declare const OperationalEventTypes: {
 			createdProperties: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodString>>;
 			profileSlug: import("zod").ZodOptional<import("zod").ZodString>;
 			source: import("zod").ZodOptional<import("zod").ZodString>;
+			sync: import("zod").ZodOptional<import("zod").ZodObject<{
+				chainId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+				connectionId: import("zod").ZodString;
+				externalId: import("zod").ZodOptional<import("zod").ZodString>;
+				externalProvider: import("zod").ZodOptional<import("zod").ZodString>;
+				extractedFrom: import("zod").ZodOptional<import("zod").ZodObject<{
+					externalId: import("zod").ZodString;
+					externalProvider: import("zod").ZodString;
+				}, import("zod/v4/core").$loose>>;
+				kind: import("zod").ZodString;
+				match: import("zod").ZodOptional<import("zod").ZodEnum<{
+					identity: "identity";
+					link: "link";
+				}>>;
+				runId: import("zod").ZodNullable<import("zod").ZodString>;
+			}, import("zod/v4/core").$loose>>;
 			title: import("zod").ZodOptional<import("zod").ZodString>;
 		}, import("zod/v4/core").$loose>;
 		readonly reach: "fan-out";
@@ -19638,6 +19654,40 @@ declare const OperationalEventTypes: {
 		readonly type: "entity.signal.completed";
 		readonly waitable: true;
 	};
+	readonly ENTITY_SYNC_MATCHED: {
+		readonly class: "fact";
+		readonly description: "A record a connection brought in matched this entity and was merged into it (its link and identity signals; no field changed).";
+		readonly domain: "Entity";
+		readonly label: "Synced record matched";
+		readonly payload: import("zod").ZodObject<{
+			profileSlug: import("zod").ZodString;
+			source: import("zod").ZodString;
+			sync: import("zod").ZodObject<{
+				chainId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+				connectionId: import("zod").ZodString;
+				externalId: import("zod").ZodOptional<import("zod").ZodString>;
+				externalProvider: import("zod").ZodOptional<import("zod").ZodString>;
+				extractedFrom: import("zod").ZodOptional<import("zod").ZodObject<{
+					externalId: import("zod").ZodString;
+					externalProvider: import("zod").ZodString;
+				}, import("zod/v4/core").$loose>>;
+				kind: import("zod").ZodString;
+				match: import("zod").ZodOptional<import("zod").ZodEnum<{
+					identity: "identity";
+					link: "link";
+				}>>;
+				runId: import("zod").ZodNullable<import("zod").ZodString>;
+			}, import("zod/v4/core").$loose>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the entity it was merged into";
+			readonly type: "entity";
+		};
+		readonly type: "entity.match.completed";
+		readonly waitable: false;
+	};
 	readonly ENTITY_TRANSITIONED: {
 		readonly class: "fact";
 		readonly description: "Fires when a thing's lifecycle status moves (the kind's own, or a role's), through the one moveStatus door.";
@@ -19738,6 +19788,22 @@ declare const OperationalEventTypes: {
 			loserId: import("zod").ZodOptional<import("zod").ZodString>;
 			profileSlug: import("zod").ZodOptional<import("zod").ZodString>;
 			reason: import("zod").ZodOptional<import("zod").ZodString>;
+			sync: import("zod").ZodOptional<import("zod").ZodObject<{
+				chainId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+				connectionId: import("zod").ZodString;
+				externalId: import("zod").ZodOptional<import("zod").ZodString>;
+				externalProvider: import("zod").ZodOptional<import("zod").ZodString>;
+				extractedFrom: import("zod").ZodOptional<import("zod").ZodObject<{
+					externalId: import("zod").ZodString;
+					externalProvider: import("zod").ZodString;
+				}, import("zod/v4/core").$loose>>;
+				kind: import("zod").ZodString;
+				match: import("zod").ZodOptional<import("zod").ZodEnum<{
+					identity: "identity";
+					link: "link";
+				}>>;
+				runId: import("zod").ZodNullable<import("zod").ZodString>;
+			}, import("zod/v4/core").$loose>>;
 			titleChanged: import("zod").ZodOptional<import("zod").ZodBoolean>;
 			updatedProperties: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodString>>;
 		}, import("zod/v4/core").$loose>;
@@ -21550,6 +21616,22 @@ declare const OperationalEventTypes: {
 			fromEntityId: import("zod").ZodOptional<import("zod").ZodString>;
 			reason: import("zod").ZodOptional<import("zod").ZodString>;
 			relationType: import("zod").ZodOptional<import("zod").ZodString>;
+			sync: import("zod").ZodOptional<import("zod").ZodObject<{
+				chainId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+				connectionId: import("zod").ZodString;
+				externalId: import("zod").ZodOptional<import("zod").ZodString>;
+				externalProvider: import("zod").ZodOptional<import("zod").ZodString>;
+				extractedFrom: import("zod").ZodOptional<import("zod").ZodObject<{
+					externalId: import("zod").ZodString;
+					externalProvider: import("zod").ZodString;
+				}, import("zod/v4/core").$loose>>;
+				kind: import("zod").ZodString;
+				match: import("zod").ZodOptional<import("zod").ZodEnum<{
+					identity: "identity";
+					link: "link";
+				}>>;
+				runId: import("zod").ZodNullable<import("zod").ZodString>;
+			}, import("zod/v4/core").$loose>>;
 			toEntityId: import("zod").ZodOptional<import("zod").ZodString>;
 		}, import("zod/v4/core").$loose>;
 		readonly reach: "fan-out";
@@ -21618,6 +21700,22 @@ declare const OperationalEventTypes: {
 			fromEntityId: import("zod").ZodOptional<import("zod").ZodString>;
 			reason: import("zod").ZodOptional<import("zod").ZodString>;
 			relationType: import("zod").ZodOptional<import("zod").ZodString>;
+			sync: import("zod").ZodOptional<import("zod").ZodObject<{
+				chainId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+				connectionId: import("zod").ZodString;
+				externalId: import("zod").ZodOptional<import("zod").ZodString>;
+				externalProvider: import("zod").ZodOptional<import("zod").ZodString>;
+				extractedFrom: import("zod").ZodOptional<import("zod").ZodObject<{
+					externalId: import("zod").ZodString;
+					externalProvider: import("zod").ZodString;
+				}, import("zod/v4/core").$loose>>;
+				kind: import("zod").ZodString;
+				match: import("zod").ZodOptional<import("zod").ZodEnum<{
+					identity: "identity";
+					link: "link";
+				}>>;
+				runId: import("zod").ZodNullable<import("zod").ZodString>;
+			}, import("zod/v4/core").$loose>>;
 			toEntityId: import("zod").ZodOptional<import("zod").ZodString>;
 		}, import("zod/v4/core").$loose>;
 		readonly reach: "fan-out";
@@ -21638,6 +21736,22 @@ declare const OperationalEventTypes: {
 			fromEntityId: import("zod").ZodOptional<import("zod").ZodString>;
 			reason: import("zod").ZodOptional<import("zod").ZodString>;
 			relationType: import("zod").ZodOptional<import("zod").ZodString>;
+			sync: import("zod").ZodOptional<import("zod").ZodObject<{
+				chainId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+				connectionId: import("zod").ZodString;
+				externalId: import("zod").ZodOptional<import("zod").ZodString>;
+				externalProvider: import("zod").ZodOptional<import("zod").ZodString>;
+				extractedFrom: import("zod").ZodOptional<import("zod").ZodObject<{
+					externalId: import("zod").ZodString;
+					externalProvider: import("zod").ZodString;
+				}, import("zod/v4/core").$loose>>;
+				kind: import("zod").ZodString;
+				match: import("zod").ZodOptional<import("zod").ZodEnum<{
+					identity: "identity";
+					link: "link";
+				}>>;
+				runId: import("zod").ZodNullable<import("zod").ZodString>;
+			}, import("zod/v4/core").$loose>>;
 			toEntityId: import("zod").ZodOptional<import("zod").ZodString>;
 		}, import("zod/v4/core").$loose>;
 		readonly reach: "fan-out";
@@ -35806,6 +35920,14 @@ export interface EnrichmentResult {
 	confidence: number;
 	data: Record<string, unknown>;
 }
+/**
+ * Why a sync item came in and was not written, counted per reason (founder
+ * decision "Skipped items in the feed", 16 Dec 2026: every skip is counted by
+ * its rule or its cause; the per-rule samples come with the intake rules).
+ * Pure: the shape writers and the runner share it.
+ */
+/** Items skipped, per reason. */
+export type SyncSkipCounts = Record<string, number>;
 /** Entities per profile slug — what a run FOUND, not what it read. */
 export type SyncProfileCounts = Record<string, {
 	created: number;
@@ -35818,6 +35940,12 @@ export type SyncCounts = {
 	fetched: number;
 	merged: number;
 	skipped: number;
+	/**
+	 * `skipped` per reason: the mapping's rule or the cause (`SKIP_REASONS`, or
+	 * `skip_when:<condition>` for an author's rule). Absent on state written
+	 * before it existed.
+	 */
+	skippedBy?: SyncSkipCounts;
 	/**
 	 * Of `skipped`, the records each intake rule skipped, by rule key (the
 	 * person's rules, applied before anything is written). Absent when no rule

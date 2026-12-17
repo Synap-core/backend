@@ -29,7 +29,7 @@ import {
   GOOGLE_PROVIDER,
 } from "./map-gcal-to-graph.js";
 import type { SyncGraphEntity } from "./sync-graph.js";
-import type { SyncKindContext } from "./sync-kind-registry.js";
+import type { SyncKindContext, SyncWriteTx } from "./sync-kind-registry.js";
 import { registerDeclaredSyncKind } from "./declared-sync-kind.js";
 import { GOOGLE_EVENT_MAPPING } from "./google-sync-mappings.js";
 
@@ -117,7 +117,12 @@ registerDeclaredSyncKind({
       entity.properties.isAllDay === true
     );
   },
-  async refreshExisting(entityId: string, entity: SyncGraphEntity) {
+  async refreshExisting(
+    entityId: string,
+    entity: SyncGraphEntity,
+    _ctx: SyncKindContext,
+    tx: SyncWriteTx
+  ) {
     if (entity.profileSlug !== "event") return false;
     const patch: Record<string, unknown> = {};
     for (const key of VOLATILE_EVENT_PROPERTIES) {
@@ -125,7 +130,8 @@ registerDeclaredSyncKind({
         patch[key] = entity.properties[key];
     }
     if (Object.keys(patch).length === 0) return false;
-    await db
+    // In the runner's transaction: the refresh's fact is owed with it.
+    await tx
       .update(entities)
       .set({
         properties: drizzleSql`COALESCE(${entities.properties}, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb`,
