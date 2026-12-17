@@ -138,7 +138,7 @@ export function boardChangeItemsOf(
   action: BoardChangeAction,
   payload: unknown
 ): BoardChangeItems {
-  const p = isRec(payload) ? payload : {};
+  const p: Rec = isRec(payload) ? payload : {};
   const seen = new Set<string>();
   let unreadable = 0;
   if (action === "update_shapes") {
