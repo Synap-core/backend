@@ -9,6 +9,7 @@
 import { describe, it, expect, vi } from "vitest";
 import {
   deepStructureImportItems,
+  variantTitleKey,
   type StructureCapableClient,
 } from "../import-deep.js";
 import type { ImportItem } from "../import-items.js";
@@ -240,20 +241,20 @@ describe("rule 5 on a whole note: records of their own, a bounded number (findin
     // No drawn record is bodiless and unlinked.
     const linked = new Set(
       ops
-        .filter((o) => o.op === "create_relation" && o.sourceRef !== "src0")
+        .filter((o) => o.op === "create_relation" && o.type !== "derived_from")
         .flatMap((o) => [o.sourceRef, o.targetRef])
     );
     for (const o of drawn)
       expect(Boolean(o.content || o.description) || linked.has(o.ref)).toBe(
         true
       );
-    // Every record not made links to its note instead: the note refers only
-    // to what was made.
+    // Every record not made links to its note instead: only what was made
+    // is derived from the note.
     const fromNote = ops.filter(
       (o) =>
         o.op === "create_relation" &&
-        o.sourceRef === "src0" &&
-        o.type === "references"
+        o.targetRef === "src0" &&
+        o.type === "derived_from"
     );
     expect(fromNote).toHaveLength(33);
   });
@@ -280,5 +281,114 @@ describe("rule 5 on a whole note: records of their own, a bounded number (findin
         (o) => o.op === "create_entity" && o.ref !== "src0"
       )
     ).toHaveLength(5);
+  });
+});
+
+describe("rule 5 counts what a note says, not who it names (finding fd7e758c)", () => {
+  // Round 16 on S3: an essay of about 1,500 words naming the thinkers it
+  // reads; the cap of max(5, 1500 / 400) kept 5 records, so most of the
+  // people were dropped (48 people drawn out in round 14, 11 in round 16).
+  const THINKERS = [
+    "Émile Durkheim",
+    "Max Weber",
+    "Marcel Mauss",
+    "Claude Lévi-Strauss",
+    "Erving Goffman",
+    "Karl Polanyi",
+    "Elinor Ostrom",
+    "Pierre Bourdieu",
+    "Ronald Coase",
+    "Hannah Arendt",
+    "Michel Foucault",
+    "Paul Ricœur",
+  ];
+  const body = [
+    ...essay(8, 180),
+    `Lus ici : ${THINKERS.join(", ")}.`,
+    "Les organisations non gouvernementales agissent sans territoire : Greenpeace influence les politiques.",
+  ].join("\n");
+  const answer = {
+    entities: [
+      ...THINKERS.map((name, n) => ({
+        tempId: `p${n}`,
+        profileSlug: "person",
+        title: name,
+        confidence: 0.9,
+      })),
+      { tempId: "o1", profileSlug: "company", title: "Greenpeace", confidence: 0.9 },
+      ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({
+        tempId: `i${n}`,
+        profileSlug: "idea",
+        title: `Idée ${n}`,
+        description: `Idée numéro ${n}, dite en propres mots.`,
+        confidence: 0.8,
+      })),
+    ],
+    relations: [],
+  } as Answer;
+
+  it("keeps every person and organisation the essay names; the cap bounds the rest", async () => {
+    const out = await deepStructureImportItems(
+      [item("Essai", body)],
+      clientAnswering(answer),
+      { validSlugs: SLUGS, kindShapes: KINDS },
+      deps
+    );
+    const made = (out.operations as unknown as Op[]).filter(
+      (o) => o.op === "create_entity" && o.ref !== "src0"
+    );
+    const people = made.filter((o) => o.profileSlug === "person");
+    expect(people.map((o) => o.title)).toEqual(THINKERS);
+    expect(made.filter((o) => o.profileSlug === "company")).toHaveLength(1);
+    // ceil(about 1,480 / 400) = 4, at least 5: five ideas, three over the cap.
+    expect(made.filter((o) => o.profileSlug === "idea")).toHaveLength(5);
+    expect(out.stats.extractedDropped["over-note-cap"]).toBe(3);
+  });
+});
+
+describe("title variants of one record are one record (finding 6dfcf36d)", () => {
+  it("folds accents, case, punctuation and a plural, never two different names", () => {
+    expect(variantTitleKey("Fond d'investissement étatique")).toBe(
+      variantTitleKey("Fonds d’investissement Etatique")
+    );
+    expect(variantTitleKey("Fonds d'investissement étatiques")).toBe(
+      variantTitleKey("fond d investissement etatique")
+    );
+    expect(variantTitleKey("Max Weber")).not.toBe(variantTitleKey("Max Webern"));
+    expect(variantTitleKey("?!")).not.toBe(variantTitleKey("…"));
+  });
+
+  it("one note's three spellings of one fund become one record", async () => {
+    const out = await deepStructureImportItems(
+      [
+        item(
+          "Etat investisseur",
+          "Un fonds d'investissement étatique financerait les communs."
+        ),
+      ],
+      clientAnswering({
+        entities: [
+          "Fond d'investissement étatique",
+          "Fonds d'investissement Etatique",
+          "Fonds d’investissement étatiques",
+        ].map((title, n) => ({
+          tempId: `f${n}`,
+          profileSlug: "idea",
+          title,
+          description: `Un fonds public, version ${n}.`,
+          confidence: 0.8,
+        })),
+        relations: [],
+      } as Answer),
+      { validSlugs: SLUGS, kindShapes: KINDS },
+      deps
+    );
+    const made = (out.operations as unknown as Op[]).filter(
+      (o) => o.op === "create_entity" && o.ref !== "src0"
+    );
+    expect(made.map((o) => o.title)).toEqual([
+      "Fond d'investissement étatique",
+    ]);
+    expect(out.stats.duplicatesMerged).toBe(2);
   });
 });

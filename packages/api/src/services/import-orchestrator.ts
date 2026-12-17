@@ -92,6 +92,7 @@ import type {
   ProposalItemDisposition,
 } from "@synap-core/types/proposals";
 import { createEventBackedProposal } from "../utils/event-backed-proposal.js";
+import { findPendingImportsOfSourceRoot } from "../utils/pending-capture-dedup.js";
 import { materializeCompositeGraph } from "../utils/materialize-composite.js";
 import { buildRuleLoopCallers } from "../utils/rule-loop-callers.js";
 import { makeExternalLinkIdempotency } from "../utils/entity-link-idempotency.js";
@@ -150,6 +151,13 @@ import type { OrchestratorContext } from "./import/types.js";
 export type { OrchestratorContext };
 
 const logger = createLogger({ module: "import-orchestrator" });
+
+/** The earlier pending proposals of a source root a new run replaced. */
+interface SupersededPending {
+  withdrawn: string[];
+  /** Earlier proposals the withdraw door refused (another author's): they stay. */
+  notWithdrawn: Array<{ proposalId: string; reason: string }>;
+}
 
 /**
  * Who each row of a run IS (`planImportIdentities`), plus what the folder
@@ -1599,6 +1607,7 @@ export class ImportOrchestrator {
           workspaceId: workspaceId ?? null,
           projectId: this.ctx.projectId ?? null,
           inputKey,
+          ...(input.sourceRootId ? { sourceRootId: input.sourceRootId } : {}),
           ...(input.idempotencyNamespace
             ? { idempotencyNamespace: input.idempotencyNamespace }
             : {}),
@@ -1615,6 +1624,15 @@ export class ImportOrchestrator {
         }),
       });
       proposalId = (created as { id?: string })?.id ?? null;
+      // A re-run of a source root while its earlier proposal still waits
+      // replaces it: one live proposal per root (finding d7f3d867).
+      if (proposalId && input.sourceRootId) {
+        await this.supersedePendingOfSourceRoot(
+          input.sourceRootId,
+          workspaceId ?? null,
+          proposalId
+        );
+      }
       // The run waits for review now (its Import playbook stage).
       if (proposalId && sessionId) {
         const { moveImportRunStage } = await import("./import/run-stage.js");
@@ -1839,6 +1857,72 @@ export class ImportOrchestrator {
    *    had none — never a fresh empty room for a proposal that already exists;
    *  - otherwise the full ladder (playbook → minted intake session).
    */
+  /**
+   * One live proposal per source root (finding d7f3d867, round 16: a re-run
+   * after one note was edited filed a second full proposal for the same 12
+   * files while the first still waited; approving both doubled every drawn
+   * record). The run that files a new proposal of the root ends the caller's
+   * earlier PENDING ones of that root in the same space: withdrawn as
+   * `superseded`, naming the new one, through the ONE withdraw door
+   * (`withdrawOwnProposal`, whose author rule decides: an earlier proposal
+   * filed by another agent or by the person themselves stays, listed in
+   * `notWithdrawn`). Supersede, not revise: the revise door edits one
+   * proposal's operations in place under its own session, while a re-run is
+   * a new run with its own room, staged sources and quality report. Filed
+   * first, ended after, so the person never sees the root with nothing to
+   * review. Never throws: the new proposal already stands.
+   */
+  private async supersedePendingOfSourceRoot(
+    sourceRootId: string,
+    workspaceId: string | null,
+    proposalId: string
+  ): Promise<SupersededPending> {
+    const out: SupersededPending = { withdrawn: [], notWithdrawn: [] };
+    let earlier: Array<{ id: string }> = [];
+    try {
+      earlier = await findPendingImportsOfSourceRoot(db, {
+        userId: this.ctx.userId,
+        sourceRootId,
+        workspaceId,
+        excludeId: proposalId,
+      });
+    } catch (err) {
+      logger.warn(
+        { err, proposalId, sourceRootId },
+        "import: earlier proposals of this source root not read; none replaced"
+      );
+      return out;
+    }
+    if (earlier.length === 0) return out;
+    const { withdrawOwnProposal } = await import("../routers/proposals.js");
+    // The acting agent, when an agent key drove this run: the withdraw door
+    // matches it against each earlier proposal's author.
+    const actingAgentUserId = agentUserIdOf(this.ctx.trpcCtx);
+    const caller = {
+      userId: this.ctx.userId,
+      ...(actingAgentUserId ? { agentUserId: actingAgentUserId } : {}),
+    };
+    for (const { id } of earlier) {
+      try {
+        await withdrawOwnProposal(caller, id, {
+          reason: "superseded",
+          supersededBy: proposalId,
+        });
+        out.withdrawn.push(id);
+      } catch (err) {
+        out.notWithdrawn.push({
+          proposalId: id,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    logger.info(
+      { proposalId, sourceRootId, ...out },
+      "import: earlier pending proposals of this source root replaced"
+    );
+    return out;
+  }
+
   private async settleRunSession(
     input: ImportAnalyzeInput,
     tablePlan: CsvTablePlan | null,
@@ -2039,6 +2123,54 @@ export class ImportOrchestrator {
     }
     let { workspaceId } = this.ctx;
     const { userId } = this.ctx;
+    // The same files, read the same way, already wait for review: hand that
+    // proposal back BEFORE the model reads anything (finding d7f3d867, round
+    // 16: an unchanged re-run spent the AI on all 12 notes, 48 s, before the
+    // filing found the duplicate). Same key as the filing's lookup below
+    // (`importInputKey`: what is read, in the run's space); a run the
+    // placement moves to another space is still caught there, after the read.
+    if (input.previewOnly !== true) {
+      const early = await findPriorImportGraphProposal({
+        userId,
+        workspaceId: workspaceId ?? null,
+        projectId: this.ctx.projectId ?? null,
+        operations: [],
+        inputKey: importInputKey({
+          workspaceId: workspaceId ?? null,
+          projectId: this.ctx.projectId ?? null,
+          source: input.source,
+          items: input.items as ReadonlyArray<{
+            path?: string;
+            content?: string;
+          }>,
+        }),
+        ...(input.idempotencyNamespace
+          ? { idempotencyNamespace: input.idempotencyNamespace }
+          : {}),
+      });
+      // Only one still WAITING: an applied one (auto-approved) is the
+      // baseline of the re-run below, which says "nothing changed" itself.
+      if (early && early.status === ProposalStatus.PENDING) {
+        logger.info(
+          { userId, workspaceId, source: input.source, proposalId: early.id },
+          "import.analyzeLarge: the same read already waits for review — returned before the AI read"
+        );
+        return {
+          workspaceId,
+          source: input.source,
+          mode: "deep" as const,
+          proposalId: early.id,
+          /** True when `proposalId` is a PRIOR proposal returned by idempotency. */
+          deduplicated: true,
+          // The run room the caller holds; this run filed nothing in it.
+          sessionId: input.sessionId ?? this.ctx.sessionId ?? null,
+          operations: [] as CompositeProposalOperation[],
+          summary: "",
+          stats: {} as Record<string, unknown>,
+          aiTyped: 0,
+        };
+      }
+    }
     // Optional workspaceId for IS routing + the live-search resolver — a pod-wide
     // analyze (null) resolves the user-default service and an unscoped search.
     const wsId = workspaceId ?? undefined;
@@ -2489,6 +2621,8 @@ export class ImportOrchestrator {
 
     let proposalId: string | null = null;
     let deduplicated = false;
+    // The earlier proposals of this root this run replaced (and any it could not).
+    let superseded: SupersededPending | null = null;
     // IDEMPOTENCY — same contract as analyze(); see the note there. The AI
     // read is keyed by what it read (`importInputKey`).
     const inputKey = importInputKey({
@@ -2605,6 +2739,7 @@ export class ImportOrchestrator {
           workspaceId: workspaceId ?? null,
           projectId: this.ctx.projectId ?? null,
           inputKey,
+          ...(input.sourceRootId ? { sourceRootId: input.sourceRootId } : {}),
           ...(input.idempotencyNamespace
             ? { idempotencyNamespace: input.idempotencyNamespace }
             : {}),
@@ -2621,6 +2756,15 @@ export class ImportOrchestrator {
         }),
       });
       proposalId = (created as { id?: string })?.id ?? null;
+      // A re-run of a source root while its earlier proposal still waits
+      // replaces it: one live proposal per root (finding d7f3d867).
+      if (proposalId && input.sourceRootId) {
+        superseded = await this.supersedePendingOfSourceRoot(
+          input.sourceRootId,
+          workspaceId ?? null,
+          proposalId
+        );
+      }
       // The run waits for review now (its Import playbook stage).
       if (proposalId && sessionId) {
         const { moveImportRunStage } = await import("./import/run-stage.js");
@@ -2654,6 +2798,12 @@ export class ImportOrchestrator {
       proposalId,
       /** True when `proposalId` is a PRIOR proposal returned by idempotency. */
       deduplicated,
+      ...(superseded && superseded.withdrawn.length > 0
+        ? { superseded: superseded.withdrawn }
+        : {}),
+      ...(superseded && superseded.notWithdrawn.length > 0
+        ? { supersedeRefused: superseded.notWithdrawn }
+        : {}),
       sessionId: sessionId ?? null,
       ...(sessionResolution
         ? {
