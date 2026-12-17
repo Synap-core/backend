@@ -11,6 +11,7 @@ import {
   events,
   focusSessions,
   countWorkerPendingApprovals,
+  eventWithinSessionClockFloorSql,
   WORKER_HELD_OUTPUT_KEY,
   type PlaybookRunWorkerSpec,
 } from "@synap/database";
@@ -89,6 +90,9 @@ import type {
  *     automations) must not have its last writer win.
  *   - best-effort, because a provenance stamp must never fail a run that has
  *     already done its work. A failure is logged, not thrown.
+ *   - floored, because the agent clocks read a session's events only from its
+ *     creation minus `SESSION_CLOCK_FLOOR_SLACK_MS`: an event older than that
+ *     is left unstamped rather than stamped where no clock would see it.
  */
 async function backStampEventSession(
   triggerEventId: string | undefined,
@@ -99,7 +103,16 @@ async function backStampEventSession(
     await db
       .update(events)
       .set({ sessionId })
-      .where(and(eq(events.id, triggerEventId), isNull(events.sessionId)));
+      .where(
+        and(
+          eq(events.id, triggerEventId),
+          isNull(events.sessionId),
+          // The agent clocks read a session's events from its creation minus
+          // a slack (`SESSION_CLOCK_FLOOR_SLACK_MS`): an event older than
+          // that (a run that waited longer in the queue) keeps no session.
+          eventWithinSessionClockFloorSql(events.timestamp, sessionId)
+        )
+      );
   } catch (err) {
     logger.warn(
       { err, triggerEventId, sessionId },

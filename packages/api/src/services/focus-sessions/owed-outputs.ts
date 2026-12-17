@@ -67,6 +67,7 @@ import {
   needsYouSlotClassSql,
   SLOT_HAS_ASK_SQL,
   sessionAgentEventClocks,
+  sessionClockPageOf,
   sessionLastAgentActivitySql,
   sessionLastAgentWorkSql,
   sessionTurnInFlightSql,
@@ -728,33 +729,37 @@ export async function listOwedSlots(
   // The needs-you lens reads each session's agent evidence from ONE grouped
   // pass (`sessionAgentEventClocks`) over the PAGE, never per session (the
   // events hypertable is not segmented by session) and never over every
-  // candidate. The page's ids are chosen ONCE, in a CTE with the page's own
-  // WHERE, order and limit (`ny_page`); the clocks and the page both read it.
-  const pageIds = params.needsYouLens
-    ? db.$with("ny_page").as(
-        db
-          .select({ id: focusSessions.id })
-          .from(focusSessions)
-          .where(and(...conditions))
-          .orderBy(...pageOrder)
-          .limit(limit)
-      )
+  // candidate. The page's ids are chosen ONCE, with the page's own WHERE,
+  // order and limit, together with the floor its clocks read events from
+  // (`sessionClockPageOf`): a constant the planner needs to plan only the
+  // `events` chunks that can hold the page's evidence.
+  const pageRows = params.needsYouLens
+    ? await db
+        .select({
+          id: focusSessions.id,
+          createdAt: focusSessions.createdAt,
+          startedAt: focusSessions.startedAt,
+        })
+        .from(focusSessions)
+        .where(and(...conditions))
+        .orderBy(...pageOrder)
+        .limit(limit)
     : undefined;
+  const pageIds = pageRows?.map((r) => r.id);
+  const page = pageRows ? sessionClockPageOf(pageRows) : null;
   // The clocks feed only the rule's class (`projectOwedSlots`), so they read
   // `events` and room posts since the stopped clock, as the count does: a
   // constant time bound on the hypertable that never moves the class. Taken
   // before the class's own clock, so it can only read MORE rows, never fewer.
-  const clocks = pageIds
-    ? sessionAgentEventClocks(
-        "focus_sessions",
-        drizzleSql`SELECT ny_page.id FROM ny_page`,
-        {
+  const clocks =
+    pageIds && page
+      ? sessionAgentEventClocks("focus_sessions", pageIds, {
+          page,
           since: new Date(
             (params.now ?? new Date()).getTime() - NEEDS_YOU_STOPPED_AFTER_MS
           ),
-        }
-      )
-    : undefined;
+        })
+      : undefined;
   const fields = {
     id: focusSessions.id,
     title: focusSessions.title,
@@ -784,25 +789,23 @@ export async function listOwedSlots(
   // `limit` rows can never yield fewer than `limit` slots when more exist —
   // and the ones this cuts are, by this ordering, the NEWEST (or, with a
   // lead, the newest of the rest: never a headline ask the page can hold).
-  const rows =
-    pageIds && clocks
+  const rows = params.needsYouLens
+    ? clocks && pageIds
       ? await db
-          .with(pageIds)
           .select(fields)
           .from(focusSessions)
           .leftJoin(clocks.table, clocks.on)
-          // The page IS `ny_page`: its rows already passed every condition.
-          .where(
-            drizzleSql`${focusSessions.id} IN (SELECT ny_page.id FROM ny_page)`
-          )
+          // The page IS `pageIds`: its rows already passed every condition.
+          .where(inArray(focusSessions.id, pageIds))
           .orderBy(owedSlotOrder())
           .limit(limit)
-      : await db
-          .select(fields)
-          .from(focusSessions)
-          .where(and(...conditions))
-          .orderBy(owedSlotOrder())
-          .limit(limit);
+      : [] // an empty page: no session owes anything under this lens
+    : await db
+        .select(fields)
+        .from(focusSessions)
+        .where(and(...conditions))
+        .orderBy(owedSlotOrder())
+        .limit(limit);
 
   // The page's slots, oldest first (the headline's first, `leadSlotKeys`),
   // given the sessions that hold an open PR. Which slots it holds and in
@@ -913,11 +916,16 @@ export async function countNeedsYouOwed(
     openPrSessionIds: new Set(),
   });
   const owing = await db
-    .select({ id: focusSessions.id })
+    .select({
+      id: focusSessions.id,
+      createdAt: focusSessions.createdAt,
+          startedAt: focusSessions.startedAt,
+    })
     .from(focusSessions)
     .where(and(...conditions));
   const ids = owing.map((r) => r.id);
-  if (ids.length === 0) return empty();
+  const page = sessionClockPageOf(owing);
+  if (ids.length === 0 || !page) return empty();
   const blocking = params.withoutOpenPrFact
     ? new Set<string>()
     : params.openPrRead
@@ -932,11 +940,12 @@ export async function countNeedsYouOwed(
   // slot pass. The clocks read `events` and room posts only since the
   // stopped clock (a constant time bound on the hypertable): the class
   // compares them with nothing older, so it never moves
-  // (`sessionAgentEventClocks` `since`, a session with no start excepted).
+  // (`sessionAgentEventClocks` `since`); a session with no start reads from
+  // the page's floor, a constant list (none: the arm is left out).
   const clocks = sessionAgentEventClocks(
     "focus_sessions",
     drizzleSql`SELECT ny_owing.id FROM ny_owing`,
-    { since: new Date(now.getTime() - NEEDS_YOU_STOPPED_AFTER_MS) }
+    { page, since: new Date(now.getTime() - NEEDS_YOU_STOPPED_AFTER_MS) }
   );
   const cls = needsYouSlotClassSql("focus_sessions", now, blocksOpenPr, clocks);
   const rows = (await db.execute(drizzleSql`

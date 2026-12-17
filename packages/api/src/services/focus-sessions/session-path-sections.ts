@@ -55,6 +55,7 @@ import {
   lte,
   drizzleSql,
   ProposalStatus,
+  readSessionClockPage,
   sessionAgentEventClocks,
   sessionLastAgentActivitySql,
   sessionLastAgentWorkSql,
@@ -92,7 +93,10 @@ import {
 } from "./continuation-packet.js";
 import { projectOwedSlots, type OwedSlot } from "./owed-outputs.js";
 import { attachSessionVerdicts } from "./evaluations/record.js";
-import { isNeedsYou } from "@synap-core/types/needs-you/rule";
+import {
+  isNeedsYou,
+  NEEDS_YOU_STOPPED_AFTER_MS,
+} from "@synap-core/types/needs-you/rule";
 import { foldRunnerState, loadSessionRunnersFor } from "./session-runners.js";
 import { listSessionsNobodyRuns } from "../agent-dispatch/nobody-running.js";
 import { owedSlotClassOf } from "../signals/needs-you-union.js";
@@ -450,8 +454,14 @@ async function readPageNeedsYou<R extends PathSourceRow>(
   const ids = rows.map((r) => r.id);
   // The page's agent events and room posts, read in ONE grouped pass and
   // joined in: read per row they decompressed the events hypertable, and
-  // walked a room many sessions share, once per session each.
-  const clocks = sessionAgentEventClocks("focus_sessions", ids);
+  // walked a room many sessions share, once per session each. They feed only
+  // the rule's class (`projectOwedSlots`), so they read from the stopped
+  // clock (`since`), and a session with no start from the page's floor.
+  const page = await readSessionClockPage(ids, database);
+  const clocks = sessionAgentEventClocks("focus_sessions", ids, {
+    ...(page ? { page } : {}),
+    since: new Date(now.getTime() - NEEDS_YOU_STOPPED_AFTER_MS),
+  });
   const [facts, pending, blocking] = await Promise.all([
     database
       .select({

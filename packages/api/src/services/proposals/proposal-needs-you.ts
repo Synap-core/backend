@@ -30,10 +30,12 @@ import {
   focusSessions,
   proposalSnoozes,
   needsYouSessionClassSql,
+  readSessionClockPage,
   sessionAgentEventClocks,
   drizzleSql,
 } from "@synap/database";
 import {
+  NEEDS_YOU_STOPPED_AFTER_MS,
   classifyPendingProposal,
   type NeedsYouProposalClass,
   type NeedsYouSessionClass,
@@ -103,28 +105,37 @@ export async function classifyPendingProposals(
   ];
   const proposalIds = pending.map((r) => r.id).filter(isUuid);
   // The sessions' agent events, read in ONE grouped pass and joined in: read
-  // per session they decompressed the events hypertable once each.
-  const clocks = sessionAgentEventClocks("focus_sessions", sessionIds);
+  // per session they decompressed the events hypertable once each. They feed
+  // only the class, so they read from the stopped clock (`since`), and a
+  // session with no start from the page's floor (`readSessionClockPage`).
+  const readSessions = async () => {
+    const page = await readSessionClockPage(sessionIds, db);
+    const clocks = sessionAgentEventClocks("focus_sessions", sessionIds, {
+      ...(page ? { page } : {}),
+      since: new Date(now.getTime() - NEEDS_YOU_STOPPED_AFTER_MS),
+    });
+    return db
+      .select({
+        id: focusSessions.id,
+        status: focusSessions.status,
+        sessionClass: drizzleSql<NeedsYouSessionClass>`${needsYouSessionClassSql("focus_sessions", now, clocks)}`,
+      })
+      .from(focusSessions)
+      .leftJoin(clocks.table, clocks.on)
+      .where(
+        and(
+          inArray(focusSessions.id, sessionIds),
+          sessionReadableWhere(reader)
+        )
+      );
+  };
   // The open-PR fact needs only the ids, so it is read beside the rest (a
   // shared read starts once every consumer asked: asking early starts it
   // early).
   const [waits, sessions, snoozes, blocking] = await Promise.all([
     resolveProposalWaits(pending, reader),
     sessionIds.length > 0
-      ? db
-          .select({
-            id: focusSessions.id,
-            status: focusSessions.status,
-            sessionClass: drizzleSql<NeedsYouSessionClass>`${needsYouSessionClassSql("focus_sessions", now, clocks)}`,
-          })
-          .from(focusSessions)
-          .leftJoin(clocks.table, clocks.on)
-          .where(
-            and(
-              inArray(focusSessions.id, sessionIds),
-              sessionReadableWhere(reader)
-            )
-          )
+      ? readSessions()
       : Promise.resolve(
           [] as Array<{
             id: string;

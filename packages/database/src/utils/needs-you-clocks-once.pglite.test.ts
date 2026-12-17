@@ -13,8 +13,9 @@
  *
  * Sameness is also proven by `needs-you-predicate.parity.pglite.test.ts`
  * (every class fixture through the clocks); this file adds the readers'
- * exact query shapes: an id list (`readPageNeedsYou`, `readSessionAgentWorkAt`)
- * and a page CTE named from outside (`listOwedSlots`' `ny_page`).
+ * exact query shapes: an id list (`readPageNeedsYou`, `readSessionAgentWorkAt`,
+ * `listOwedSlots`), with the page's floor or without, and a page CTE named
+ * from outside (`countNeedsYouOwed`'s `ny_owing`).
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
@@ -24,6 +25,7 @@ import { PgDialect } from "drizzle-orm/pg-core";
 import { sql as drizzleSql, type SQL } from "drizzle-orm";
 import {
   sessionAgentEventClocks,
+  type SessionClockPage,
   sessionLastAgentActivitySql,
   sessionLastAgentWorkSql,
   sessionTurnInFlightSql,
@@ -53,13 +55,21 @@ const idList = (xs: readonly string[]) =>
 /** The count's bound (`since`): every fixture is newer, so answers match. */
 const SINCE = new Date(NOW - 7 * 24 * 60 * MIN);
 
+/**
+ * The page's floor (`readSessionClockPage`): every fixture is newer, and no
+ * session lacks a start, so the no-start arm is left out.
+ */
+const PAGE: SessionClockPage = {
+  eventsFloor: new Date(NOW - 10_000 * MIN),
+  noStartIds: [],
+};
+
 /** The many-session readers' query: the page's ids, the clocks joined in. */
-function pageQuery(since?: Date): SQL {
-  const clocks = sessionAgentEventClocks(
-    "focus_sessions",
-    ids,
-    since ? { since } : undefined
-  );
+function pageQuery(since?: Date, page?: SessionClockPage): SQL {
+  const clocks = sessionAgentEventClocks("focus_sessions", ids, {
+    ...(since ? { since } : {}),
+    ...(page ? { page } : {}),
+  });
   return drizzleSql`
     select focus_sessions.id::text as id,
            ${sessionTurnInFlightSql("focus_sessions")} as in_flight,
@@ -70,7 +80,7 @@ function pageQuery(since?: Date): SQL {
      where focus_sessions.id in (${idList(ids)})`;
 }
 
-/** `listOwedSlots`' shape: the page is a CTE the clocks read by name. */
+/** `countNeedsYouOwed`'s shape: the page is a CTE the clocks read by name. */
 function cteQuery(since?: Date): SQL {
   const clocks = sessionAgentEventClocks(
     "focus_sessions",
@@ -243,6 +253,9 @@ describe("sessionAgentEventClocks: one grouped pass per query", () => {
           cteQuery(),
           pageQuery(SINCE),
           cteQuery(SINCE),
+          // From the page's floor: the shower's form and the classer's.
+          pageQuery(undefined, PAGE),
+          pageQuery(SINCE, PAGE),
         ]) {
           const { keys, rooms, events } = groupedPasses(await plan(query));
           expect(rooms.length, keys.join(" | ")).toBe(1);
@@ -273,5 +286,7 @@ describe("sessionAgentEventClocks: one grouped pass per query", () => {
     expect(byId(await run(cteQuery()))).toEqual(expected);
     expect(byId(await run(pageQuery(SINCE)))).toEqual(expected);
     expect(byId(await run(cteQuery(SINCE)))).toEqual(expected);
+    expect(byId(await run(pageQuery(undefined, PAGE)))).toEqual(expected);
+    expect(byId(await run(pageQuery(SINCE, PAGE)))).toEqual(expected);
   });
 });
