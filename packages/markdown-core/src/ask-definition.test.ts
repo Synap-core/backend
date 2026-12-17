@@ -292,7 +292,7 @@ describe("readEmbed on an unmaterialized definition", () => {
   });
 });
 
-describe("scanAskDefinitions: the reader decides what is an ask", () => {
+describe("scanAskDefinitions: what a reader would draw decides what is an ask (one line pass)", () => {
   const BARE = ':::synap-ask\n{"mode":"confirm","prompt":"Go?"}\n:::';
 
   it("a `<!--` in a code span or a code fence before a bare ask does not hide it", () => {
@@ -379,8 +379,8 @@ describe("scanAskDefinitions: the reader decides what is an ask", () => {
     const ms = performance.now() - t0;
     expect(scan.definitions).toHaveLength(200);
     expect(scan.problems).toHaveLength(200);
-    // Measured well under this on the devbox; a per-ask re-join of the text
-    // before it (the old comment check) is O(asks x size).
+    // A line scan, never the parser: a per-ask re-join of the text before it
+    // (the old comment check) was O(asks x size).
     expect(ms).toBeLessThan(20_000);
   });
 });

@@ -187,7 +187,7 @@ const NOT_READERS: Record<string, string> = {
   readEmbed: "reads a node, not markdown",
   serializeEmbed: "writer",
   scanAskDefinitions:
-    "scan of SOURCE for a question definition (the parser says which asks are drawn; props and prose are returned as slices)",
+    "line scan of SOURCE for a question definition and the asks a reader would draw (props and prose are returned as slices)",
   unchangedAskBlocks: "set of ask block SOURCE slices (no prose output)",
   rewriteAskDefinitions:
     "writer (source line splice, the prose kept as a slice)",

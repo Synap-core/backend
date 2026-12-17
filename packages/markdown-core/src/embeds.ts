@@ -20,11 +20,11 @@
 
 import type { RootContent } from "mdast";
 import type { Diagnostic } from "./diagnostics.js";
-import { parseMarkdown } from "./processor.js";
 import {
   closesFence,
   fenceColonsFor,
   opensFence,
+  parseAttributes,
   scanContainers,
   splitLines,
   type ScannedContainer,
@@ -370,59 +370,138 @@ function isInsideAsk(
   return false;
 }
 
-interface DrawnAsk {
-  /** 1-based line where the reader's node starts. */
-  line: number;
-  kind: "containerDirective" | "leafDirective" | "textDirective";
-  attributes: Record<string, unknown>;
+/** What a line is to the reader, from one pass over the source. */
+interface LineContext {
+  /** Hidden from every reader: in a code fence, an HTML comment, an indented code block. */
+  hidden: boolean;
   /** Inside a blockquote or a list item. */
   nested: boolean;
-  text: string;
+  /** The line with its quote markers removed (what the block reader sees). */
+  inner: string;
 }
 
+const QUOTE_MARK = /^ {0,3}> ?/;
+const LIST_MARK = /^( {0,3})([-*+]|\d{1,9}[.)])( +|$)/;
+const leadingSpaces = (line: string) => line.length - line.trimStart().length;
+
 /**
- * Every `synap-ask` the READER renders as a directive (the shared parser, so
- * a code fence, a code span and an HTML comment hide it exactly as they hide
- * it from every reader), except one inside another ask (that ask's prose).
- * One linear walk of the parsed tree.
+ * ONE linear pass: which lines a reader hides (code fences, HTML comment
+ * blocks, indented code) and which sit in a quote or a list item. A line
+ * scan, never the parser (`read-never-parses-unbounded-content`): ~300x
+ * cheaper, and every write door runs it.
  */
-function drawnAsks(markdown: string): DrawnAsk[] {
-  const out: DrawnAsk[] = [];
-  type N = {
-    type: string;
-    name?: string;
-    attributes?: Record<string, unknown> | null;
-    children?: N[];
-    position?: {
-      start: { line: number; offset?: number };
-      end: { offset?: number };
-    };
-  };
-  const walk = (node: N, nested: boolean): void => {
-    for (const child of node.children ?? []) {
-      const isAsk =
-        child.name === "synap-ask" &&
-        (child.type === "containerDirective" ||
-          child.type === "leafDirective" ||
-          child.type === "textDirective");
-      if (isAsk) {
-        const pos = child.position;
-        out.push({
-          line: pos?.start.line ?? 0,
-          kind: child.type as DrawnAsk["kind"],
-          attributes: child.attributes ?? {},
-          nested,
-          text: markdown.slice(pos?.start.offset ?? 0, pos?.end.offset ?? 0),
-        });
-        continue; // an ask inside an ask is its prose
-      }
-      walk(
-        child,
-        nested || child.type === "blockquote" || child.type === "listItem"
-      );
+function lineContexts(lines: readonly string[]): LineContext[] {
+  const out: LineContext[] = [];
+  let fence: ReturnType<typeof opensFence> = null;
+  let comment = false;
+  let listIndent: number | null = null;
+  let prevBlank = true;
+  let prevCode = false;
+  for (const raw of lines) {
+    let inner = raw;
+    let quoted = false;
+    while (QUOTE_MARK.test(inner)) {
+      inner = inner.replace(QUOTE_MARK, "");
+      quoted = true;
     }
-  };
-  walk(parseMarkdown(markdown) as unknown as N, false);
+    const blank = inner.trim() === "";
+    if (fence) {
+      if (closesFence(inner, fence)) fence = null;
+      out.push({ hidden: true, nested: quoted, inner });
+      prevBlank = false;
+      continue;
+    }
+    if (comment) {
+      if (inner.includes("-->")) comment = false;
+      out.push({ hidden: true, nested: quoted, inner });
+      prevBlank = blank;
+      continue;
+    }
+    // List context: a marker opens it; a less-indented non-blank line ends it.
+    const marker = LIST_MARK.exec(inner);
+    let indent = leadingSpaces(inner);
+    if (marker) {
+      const width = marker[1]!.length + marker[2]!.length;
+      listIndent = Math.max(marker[0].length, width + 1);
+    } else if (!blank && listIndent !== null && indent < listIndent) {
+      listIndent = null;
+    }
+    const inList = listIndent !== null && !marker;
+    if (inList && indent >= listIndent!) indent -= listIndent!;
+    // An indented code block: 4+ spaces after a blank line (or code).
+    if (!blank && indent >= 4 && (prevBlank || prevCode)) {
+      out.push({ hidden: true, nested: quoted || inList, inner });
+      prevCode = true;
+      prevBlank = false;
+      continue;
+    }
+    prevCode = prevCode && blank;
+    const body = inList ? inner.slice(listIndent!) : inner;
+    if (opensFence(body)) {
+      fence = opensFence(body);
+      out.push({ hidden: true, nested: quoted || inList, inner });
+      prevBlank = false;
+      continue;
+    }
+    if (/^ {0,3}<!--/.test(body)) {
+      comment = !body.slice(body.indexOf("<!--") + 4).includes("-->");
+      out.push({ hidden: true, nested: quoted || inList, inner });
+      prevBlank = false;
+      continue;
+    }
+    out.push({ hidden: false, nested: quoted || inList, inner: body });
+    prevBlank = blank;
+  }
+  return out;
+}
+
+/** A `synap-ask` directive mention outside the blocks the container scan reads. */
+interface AskToken {
+  /** 0-based line. */
+  line: number;
+  /** Starts its (inner) line: a block (3+ colons) or a leaf (2). */
+  atStart: boolean;
+  colons: number;
+  attributes: Record<string, string>;
+}
+
+/** The `{…}` attribute block opening at `from` (quotes respected), or "". */
+function attributeBlockAt(text: string, from: number): string {
+  if (text[from] !== "{") return "";
+  let quote: string | null = null;
+  for (let i = from + 1; i < text.length; i++) {
+    const c = text[i]!;
+    if (quote) {
+      if (c === quote) quote = null;
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === "}") return text.slice(from, i + 1);
+  }
+  return "";
+}
+
+const ASK_TOKEN = /(^|[^\w:`])(:+)synap-ask(?![\w-])/g;
+
+/** Every `synap-ask` directive mention on a line the reader shows (code spans blanked). */
+function askTokens(line: number, inner: string): AskToken[] {
+  const text = inner.replace(/(`+)[^`][\s\S]*?\1/g, (m) =>
+    " ".repeat(m.length)
+  );
+  const out: AskToken[] = [];
+  for (const m of text.matchAll(ASK_TOKEN)) {
+    const colonsAt = m.index! + m[1]!.length;
+    let after = colonsAt + m[2]!.length + "synap-ask".length;
+    if (text[after] === "[") {
+      const close = text.indexOf("]", after);
+      if (close !== -1) after = close + 1;
+    }
+    out.push({
+      line,
+      atStart:
+        text.slice(0, colonsAt).trim() === "" && leadingSpaces(text) <= 3,
+      colons: m[2]!.length,
+      attributes: parseAttributes(attributeBlockAt(text, after)),
+    });
+  }
   return out;
 }
 
@@ -432,9 +511,10 @@ const filled = (v: unknown) => typeof v === "string" && v.trim() !== "";
  * Find the question definitions in a markdown string, and every ask the
  * reader would draw nothing for. Never throws.
  *
- * The READER decides what is an ask at all (`drawnAsks`): a block in a code
- * fence, a code span or an HTML comment is not one, so it is neither a
- * definition nor a problem. Of the asks it draws:
+ * What the READER would draw decides what is an ask at all, read in ONE line
+ * pass (`lineContexts`, never the parser): a block in a code fence, a code
+ * span, an HTML comment or an indented code block is not one, so it is
+ * neither a definition nor a problem. Of the asks it draws:
  *  - a `:::synap-ask` block at the start of a line with neither `sessionId`
  *    nor `slot` whose first child is a ```json block is a DEFINITION (read
  *    through the same line scanner every splice uses, so the rewrite is exact);
@@ -455,28 +535,35 @@ export function scanAskDefinitions(
   const problems: AskDefinitionProblem[] = [];
   if (!markdown.includes("synap-ask")) return { definitions, problems };
   const unchanged = options.unchanged;
-  const drawn = drawnAsks(markdown);
-  if (drawn.length === 0) return { definitions, problems };
-  const drawnBlockAt = new Set(
-    drawn
-      .filter((d) => d.kind === "containerDirective" && !d.nested)
-      .map((d) => d.line)
-  );
-  const handled = new Set<number>();
   const scan = scanContainers(markdown);
   const lines = splitLines(markdown);
+  const context = lineContexts(lines);
   const problem = (line: number, text: string, message: string) => {
     if (!unchanged?.has(text)) problems.push({ line, message, text });
   };
+  const NESTED =
+    "this `:::synap-ask` sits inside a quote or a list, where no question is filed: start it at the beginning of a line, outside the quote or list.";
+  const HALF =
+    "this `:::synap-ask` reference needs both `sessionId` and `slot`, filled: one alone, or an empty one, names no question.";
+  /** Lines owned by a block the container scan judges (its prose included). */
+  const owned = new Uint8Array(lines.length);
   for (const c of scan.containers) {
     if (c.name !== "synap-ask" || isInsideAsk(scan.containers, c)) continue;
-    if (c.attributes.sessionId !== undefined || c.attributes.slot !== undefined)
-      continue;
+    const ctx = context[c.startLine];
+    // Hidden from the reader (an HTML comment...): not an ask.
+    if (!ctx || ctx.hidden) continue;
+    owned.fill(1, c.startLine, c.endLine + 1);
     const line = c.startLine + 1;
-    // Not drawn by the reader (inside an HTML comment...): not an ask.
-    if (!drawnBlockAt.has(line)) continue;
-    handled.add(line);
     const text = lines.slice(c.startLine, c.endLine + 1).join("\n");
+    const { sessionId, slot } = c.attributes;
+    if (sessionId !== undefined || slot !== undefined) {
+      if (!filled(sessionId) || !filled(slot)) problem(line, text, HALF);
+      continue;
+    }
+    if (ctx.nested) {
+      problem(line, text, NESTED);
+      continue;
+    }
     const body = lines.slice(
       c.startLine + 1,
       c.terminated ? c.endLine : c.endLine + 1
@@ -540,24 +627,30 @@ export function scanAskDefinitions(
       text,
     });
   }
-  // Every other ask the reader draws and that names no question.
-  for (const d of drawn) {
-    if (d.kind === "containerDirective" && !d.nested && handled.has(d.line))
-      continue;
-    const sessionId = d.attributes["sessionId"];
-    const slot = d.attributes["slot"];
-    if (filled(sessionId) && filled(slot)) continue;
-    problem(
-      d.line,
-      d.text,
-      d.kind !== "containerDirective"
-        ? "a question is a `:::synap-ask` block on its own lines (three colons), not a leaf or inline `synap-ask`: it draws nothing."
-        : d.nested
-          ? "this `:::synap-ask` sits inside a quote or a list, where no question is filed: start it at the beginning of a line, outside the quote or list."
-          : sessionId !== undefined || slot !== undefined
-            ? "this `:::synap-ask` reference needs both `sessionId` and `slot`, filled: one alone, or an empty one, names no question."
-            : "this `:::synap-ask` names no question: a new one starts with a ```json block holding `ask`, an existing one is referenced with `sessionId` and `slot`."
-    );
+  // Every other `synap-ask` the reader draws (in a quote or a list, a leaf
+  // or an inline one) that is not a filled reference names no question.
+  for (let i = 0; i < lines.length; i++) {
+    const ctx = context[i]!;
+    if (owned[i] || ctx.hidden || !ctx.inner.includes("synap-ask")) continue;
+    for (const t of askTokens(i, ctx.inner)) {
+      if (filled(t.attributes.sessionId) && filled(t.attributes.slot)) continue;
+      const text = lines[i]!;
+      if (t.atStart && t.colons >= 3)
+        problem(
+          i + 1,
+          text,
+          t.attributes.sessionId !== undefined ||
+            t.attributes.slot !== undefined
+            ? HALF
+            : NESTED
+        );
+      else
+        problem(
+          i + 1,
+          text,
+          "a question is a `:::synap-ask` block on its own lines (three colons), not a leaf or inline `synap-ask`: it draws nothing."
+        );
+    }
   }
   problems.sort((a, b) => a.line - b.line);
   return { definitions, problems };

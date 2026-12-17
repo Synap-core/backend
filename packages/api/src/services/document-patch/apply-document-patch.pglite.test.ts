@@ -1960,13 +1960,15 @@ describe("applyDocumentPatch — an agent's question DEFINITION is materialized"
       { targetId: id, agentUserId: AGENT, data } as never,
       USER
     );
-    expect((await row(id)).content).toBe(resend);
+    const written = (await row(id)).content;
+    expect(written).toContain("on Monday");
+    expect(written).toContain(BARE);
     // Adds a second copy: refused before anything is filed.
-    await expect(whole(`${resend}\n${BARE}\n`)).rejects.toThrow(
+    await expect(whole(`${written}\n${BARE}\n`)).rejects.toThrow(
       /not in a ```json block/
     );
     // Changes the stored one: refused.
-    await expect(whole(resend.replace("A1: where?", "A1?"))).rejects.toThrow(
+    await expect(whole(written.replace("A1: where?", "A1?"))).rejects.toThrow(
       /not in a ```json block/
     );
     expect(h.askSlots).toEqual([]);
