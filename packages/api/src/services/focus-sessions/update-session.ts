@@ -185,6 +185,7 @@ import {
   type RemoveAs,
 } from "./child-run-acts.js";
 import { archivedAnswerHistory } from "./answer-history.js";
+import { escalationStop } from "./ask-escalation-stop.js";
 import {
   assertHandRole,
   ROLE_WITHOUT_HAND_SENTENCE,
@@ -524,6 +525,11 @@ export type UpdateFocusSessionResult =
        * will be handed (`AgentHandOffDecision.work`).
        */
       work?: WorkProtocol;
+      /**
+       * Parts of the patch the pod did not keep, while the rest was proposed:
+       * today the questions the escalation stop took out (P11).
+       */
+      warnings?: string[];
     }
   | {
       status: "updated";
@@ -2925,6 +2931,59 @@ async function updateSplittingCriteria(
   return { ...rest, criteriaChange };
 }
 
+/**
+ * The items of an agent's patch that each newly POSE a question, with the
+ * slot as that item alone would leave it (`posedBy`, the provenance stamp's
+ * own rule, through the real merge). Pure.
+ */
+function posingItems(
+  stored: OutputItem[],
+  params: Pick<UpdateFocusSessionParams, "expectedOutputs" | "addOutput">
+): Array<{ item: object; slot: ExpectedOutput }> {
+  const posedFrom = (
+    item: object,
+    patch: Parameters<typeof applyOutputMutations>[1]
+  ) => {
+    const after = applyOutputMutations(stored, patch, {
+      keepUnlisted: true,
+    }).outputs;
+    const slot = after.find(posedBy(stored, after));
+    return slot ? [{ item, slot }] : [];
+  };
+  return [
+    ...(params.expectedOutputs ?? []).flatMap((item) =>
+      posedFrom(item, { expectedOutputs: [item] })
+    ),
+    ...(params.addOutput
+      ? posedFrom(params.addOutput, { addOutput: params.addOutput })
+      : []),
+  ];
+}
+
+/** The patch without the stopped items and their ask lives. Pure. */
+function withoutStoppedItems(
+  params: UpdateFocusSessionParams,
+  items: ReadonlySet<object>,
+  labels: ReadonlySet<string | undefined>
+): UpdateFocusSessionParams {
+  const {
+    expectedOutputs: listed,
+    addOutput: added,
+    askLife: lives,
+    ...rest
+  } = params;
+  const kept = listed?.filter((o) => !items.has(o));
+  const keptLives = lives?.filter(
+    (l) => !labels.has(normalizeExpectedLabel(l.label))
+  );
+  return {
+    ...rest,
+    ...(kept?.length ? { expectedOutputs: kept } : {}),
+    ...(added && !items.has(added) ? { addOutput: added } : {}),
+    ...(keptLives?.length ? { askLife: keptLives } : {}),
+  };
+}
+
 export async function updateFocusSession(
   params: UpdateFocusSessionParams
 ): Promise<UpdateFocusSessionResult> {
@@ -3174,6 +3233,57 @@ export async function updateFocusSession(
       if (reasked.length > 0) {
         return { status: "denied", reason: declinedReaskError(reasked) };
       }
+    }
+  }
+
+  // THE ESCALATION STOP (P11): an agent whose questions in this session
+  // were declined or lapsed `ASK_ESCALATION_STOP_AFTER` times poses no new
+  // one here, unless it is a commitment (`isCommitmentSlot`). ONLY THE
+  // QUESTION is refused (review of #2027, item 3): each item that newly poses
+  // a stopped question is taken out of the patch, the rest of it lands, and
+  // the reply names what was not asked. A patch that was only those questions
+  // is refused whole, nothing changed.
+  let stoppedQuestions: string | null = null;
+  if (
+    params.agentUserId &&
+    (params.expectedOutputs !== undefined || params.addOutput)
+  ) {
+    const stored: OutputItem[] = Array.isArray(existing.expectedOutputs)
+      ? (existing.expectedOutputs as OutputItem[])
+      : [];
+    const posing = posingItems(stored, params);
+    const stop = await escalationStop({
+      sessionId,
+      agentUserId: params.agentUserId,
+      outputs: stored,
+      posing: posing.map((p) => p.slot),
+    });
+    if (stop) {
+      const out = posing.filter((p) => stop.stopped.includes(p.slot));
+      params = withoutStoppedItems(
+        params,
+        new Set(out.map((p) => p.item)),
+        new Set(out.map((p) => normalizeExpectedLabel(p.slot.label)))
+      );
+      // What is left, beside what only guards the write (`patchAsksForMore`).
+      if (
+        !patchAsksForMore(
+          {
+            ...params,
+            expectedStatus: undefined,
+            expectedStage: undefined,
+            askLife: undefined,
+          },
+          criteriaChange
+        )
+      ) {
+        return {
+          status: "denied",
+          reason: `${stop.reason} Nothing was changed: your outputs and the session stay as they are.`,
+        };
+      }
+      const names = out.map((p) => `"${p.slot.label}"`).join(", ");
+      stoppedQuestions = `${stop.reason} Not asked: ${names}. Only that was left out: the rest of this update went on as its status says.`;
     }
   }
 
@@ -3508,6 +3618,7 @@ export async function updateFocusSession(
             reviewPath: handOff.reviewPath,
             reviewUrl: handOff.reviewUrl,
             ...(handOff.work ? { work: handOff.work } : {}),
+            ...(stoppedQuestions ? { warnings: [stoppedQuestions] } : {}),
           };
         }
       }
@@ -3559,12 +3670,14 @@ export async function updateFocusSession(
           summary: removal.summary,
           reviewPath: removal.reviewPath,
           reviewUrl: removal.reviewUrl,
+          ...(stoppedQuestions ? { warnings: [stoppedQuestions] } : {}),
         };
       }
       return {
         status: "updated",
         session: { ...existing, agentIds: roster },
         ...(removal ? { removal } : {}),
+        ...(stoppedQuestions ? { warnings: [stoppedQuestions] } : {}),
       };
     }
   }
@@ -3614,6 +3727,7 @@ export async function updateFocusSession(
           summary: filing.summary,
           reviewPath: filing.reviewPath,
           reviewUrl: filing.reviewUrl,
+          ...(stoppedQuestions ? { warnings: [stoppedQuestions] } : {}),
         };
       }
     }
@@ -3909,6 +4023,7 @@ export async function updateFocusSession(
       summary: perm.summary,
       reviewPath: perm.reviewPath,
       reviewUrl: perm.reviewUrl,
+      ...(stoppedQuestions ? { warnings: [stoppedQuestions] } : {}),
     };
   }
 
@@ -4461,7 +4576,7 @@ export async function updateFocusSession(
   const onFileSkipped = new Set(
     onFile.filter((f) => f.skipped).map((f) => normalizeExpectedLabel(f.label))
   );
-  const warnings = mutatesOutputs
+  const warnings: string[] = mutatesOutputs
     ? [
         ...droppedAskWarnings(declaredOutputs, outputsAfter),
         ...restatedAskHints(declaredOutputs),
@@ -4482,6 +4597,9 @@ export async function updateFocusSession(
         ...dedupedQuestions.map(dedupedQuestionWarning),
       ]
     : [];
+  // The questions the escalation stop took out of this patch (P11): said
+  // first, whatever else the patch did.
+  if (stoppedQuestions) warnings.unshift(stoppedQuestions);
 
   // The asks AS POSED, owed with their writes above: delivered now (never
   // throws; the sweeper retries what fails).
@@ -4497,6 +4615,9 @@ export async function updateFocusSession(
           agentUserId,
           outputs: outputsAfter,
           owedAskIds: askedOwed.map((o) => o.id),
+          // Read once per asking write (F6): the count the fold read before
+          // the lock, plus this write's own asks.
+          askedTodayBefore: askContext?.askedTodayByAgent,
         })
       : null;
   const costLine = askCost ? askCostWarning(askCost) : null;

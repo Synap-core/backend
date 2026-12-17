@@ -39,9 +39,13 @@ import {
 } from "./import-items.js";
 import {
   copiesSource,
+  drawnRecordCap,
+  ownContentWeight,
+  recordsOverCap,
   reviewExtractedRecord,
   sourceText,
   type ExtractedRecordDropReason,
+  type KindShape,
 } from "./extracted-records.js";
 import {
   mergeStructureRunMeta,
@@ -242,6 +246,12 @@ interface DeepStructureOptions {
   routingMemory?: RoutingMemory;
   /** Slugs the workspace actually has — anything else falls back to "note". */
   validSlugs: Set<string>;
+  /**
+   * The pod's kinds as they declare themselves (`buildKindShapes`): what a
+   * drawn-out record of each must carry (`extracted-records.ts` rule 4).
+   * Absent: kinds are checked by name only.
+   */
+  kindShapes?: ReadonlyMap<string, KindShape>;
   /** Max concurrent structure calls (IS is a single shared model — keep modest). */
   concurrency?: number;
   /** Per-note structure timeout in ms (default 60000 — long notes are slow). */
@@ -394,6 +404,19 @@ function mergeStructureAnswers(
     ...(answers[0]!.meta ? { meta: answers[0]!.meta } : {}),
   };
 }
+
+/**
+ * Link types that say only that two records are related. A person tied to a
+ * record by one of these says nothing of what the record is; any other type
+ * (works at, founded, member of...) does.
+ */
+const GENERIC_LINK_TYPES = new Set([
+  "",
+  "references",
+  "mentions",
+  "relates_to",
+  "related_to",
+]);
 
 /** An item as a person names it: its file, else its folder path and title. */
 const itemName = (item: ImportItem): string =>
@@ -665,6 +688,7 @@ export async function deepStructureImportItems(
   const extractedDropped: Record<ExtractedRecordDropReason, number> = {
     "section-copy": 0,
     "no-own-content": 0,
+    "over-note-cap": 0,
   };
   let sectionCopiesRemoved = 0;
   const kindCorrected: Record<string, number> = {};
@@ -782,7 +806,30 @@ export async function deepStructureImportItems(
     if (!res) continue;
     const source = sourceText(items[i].body ?? "");
 
-    for (const e of res.entities) {
+    // The model's links between records of this note: how many each record
+    // has, and whether a person is tied to it by a typed link (evidence that
+    // it is an organisation, `extracted-records.ts` rule 4).
+    const modelSlugByTempId = new Map(
+      res.entities.map((e) => [e.tempId, e.profileSlug] as const)
+    );
+    const linksByTempId = new Map<string, number>();
+    const personLinked = new Set<string>();
+    for (const rel of res.relations ?? []) {
+      const a = rel.sourceTempId;
+      const b = rel.targetTempId;
+      if (a === b || !modelSlugByTempId.has(a) || !modelSlugByTempId.has(b))
+        continue;
+      linksByTempId.set(a, (linksByTempId.get(a) ?? 0) + 1);
+      linksByTempId.set(b, (linksByTempId.get(b) ?? 0) + 1);
+      if (!GENERIC_LINK_TYPES.has(rel.relationType || "")) {
+        if (modelSlugByTempId.get(a) === "person") personLinked.add(b);
+        if (modelSlugByTempId.get(b) === "person") personLinked.add(a);
+      }
+    }
+
+    // First the verdict on every record of the note, then its cap: the ones
+    // with the most of their own are kept (rule 5).
+    const reviewed = res.entities.map((e) => {
       const rawTitle = String(e.title ?? items[i].title ?? "Untitled");
       // A fallback "whole note" entity, unless that text is the note itself.
       const titleIsBody =
@@ -809,10 +856,35 @@ export async function deepStructureImportItems(
           ...(e.properties ? { properties: e.properties } : {}),
         },
         source,
-        opts.validSlugs
+        opts.validSlugs,
+        {
+          ...(opts.kindShapes ? { kinds: opts.kindShapes } : {}),
+          linkedToRecord: (linksByTempId.get(e.tempId) ?? 0) > 0,
+          linkedToPerson: personLinked.has(e.tempId),
+        }
       );
-      if (!verdict.keep) {
-        extractedDropped[verdict.dropReason ?? "no-own-content"]++;
+      return { e, rawTitle, titleIsBody, title, verdict };
+    });
+    const overCap = recordsOverCap(
+      reviewed.map(({ e, verdict }) => ({
+        weight: verdict.keep
+          ? ownContentWeight(verdict, linksByTempId.get(e.tempId) ?? 0)
+          : 0,
+        counted: verdict.keep && !verdict.urlKey,
+      })),
+      drawnRecordCap(items[i].body ?? "")
+    );
+
+    for (const [
+      k,
+      { e, rawTitle, titleIsBody, title, verdict },
+    ] of reviewed.entries()) {
+      if (!verdict.keep || overCap.has(k)) {
+        extractedDropped[
+          verdict.keep
+            ? "over-note-cap"
+            : (verdict.dropReason ?? "no-own-content")
+        ]++;
         // Its links (the model's relations) land on its source note.
         if (srcRef) localToRef.set(e.tempId, srcRef);
         continue;

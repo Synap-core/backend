@@ -97,6 +97,10 @@ import { jsonGoverned } from "../proposal-response.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
 import { resolveVerifiedSessionId } from "../_middleware/session.js";
 import { stageCaptureSources } from "../../../services/intake/record-structure-intake.js";
+import {
+  FORMAT_SNIFF_HEAD_BYTES,
+  sniffImageFormat,
+} from "../../../services/media-copy/image-sniff.js";
 
 /**
  * Body for POST /import/enqueue-corpus.
@@ -1570,9 +1574,12 @@ export function registerCaptureRoutes(app: HubHono): void {
           413
         );
       }
-      fileMime = file.type || "application/octet-stream";
       fileName = file.name || "source.bin";
       fileBuffer = Buffer.from(await file.arrayBuffer());
+      // An image's type is its bytes', never its name's (finding be596c79).
+      fileMime =
+        sniffImageFormat(fileBuffer.subarray(0, FORMAT_SNIFF_HEAD_BYTES)) ??
+        (file.type || "application/octet-stream");
     }
 
     try {

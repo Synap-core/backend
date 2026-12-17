@@ -2071,8 +2071,17 @@ export const sessionHandlers = {
           // A hand-off proposal: the work type the agent will be handed, so
           // a code hand-off that reads work-folder adds its PR outcome.
           ...(result.work ? { work: result.work } : {}),
-          ...(outcomeWarnings.length + askLifeWarnings.length > 0
-            ? { warnings: [...outcomeWarnings, ...askLifeWarnings] }
+          ...((result.warnings?.length ?? 0) +
+            outcomeWarnings.length +
+            askLifeWarnings.length >
+          0
+            ? {
+                warnings: [
+                  ...(result.warnings ?? []),
+                  ...outcomeWarnings,
+                  ...askLifeWarnings,
+                ],
+              }
             : {}),
           session: null,
         });

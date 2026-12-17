@@ -54,6 +54,61 @@ declare const SESSION_CLOSE_OUTCOMES: readonly [
 	"not_done"
 ];
 export type SessionClosedAs = (typeof SESSION_CLOSE_OUTCOMES)[number];
+/** What the session's runners say, for the working rule. */
+export interface SessionRunnerFacts {
+	/** A runner of this session is live now (`runnerLiveSql`, the one rule). */
+	live: boolean;
+	/**
+	 * How the session's NEWEST run ended, when it did: it said `ended` (with
+	 * its exit code and verdict when it said them), or it was replaced (the run
+	 * fence). `null` = no run ended, or none ever ran.
+	 */
+	ended: SessionRunEnd | null;
+}
+/** How a worker's run ended, as the pod recorded it (0497, 0510). */
+export interface SessionRunEnd {
+	/** When it ended; null = not recorded. */
+	at: Date | string | null;
+	/** `RUN_VERDICTS` (done | blocked | failed); null = it said none. */
+	verdict: string | null;
+	/** Its process's exit code (text, a signal name fits); null = none said. */
+	exitCode: string | null;
+	/**
+	 * The session's declared deliverables at read time: `met` = every required
+	 * one that is not withdrawn is done; `unmet` = one is not; `none` = none
+	 * declared; null = not read.
+	 */
+	outputs: "met" | "none" | "unmet" | null;
+}
+declare const RUN_END_RESULTS: readonly [
+	"delivered",
+	"blocked",
+	"no_result"
+];
+export type RunEndResult = (typeof RUN_END_RESULTS)[number];
+/**
+ * The status key of an ended run's words (`resolveStatusLabel`, en and fr):
+ * a door hands the key, the reader resolves it in its own language.
+ */
+export type RunEndLabelKey = `run_${RunEndResult}`;
+/**
+ * The session's live state in ONE word, for the doors that print it (the
+ * continuation packet's `live.state`, the status read): `working` by THE rule
+ * above; else `ended` when its newest run ended (`sessionRunEnded`, how:
+ * `runEndResult`); else `idle`.
+ */
+export type SessionLiveState = "ended" | "idle" | "working";
+/** How the session's newest run ended, as a door prints it beside `ended`. */
+export interface SessionLiveEnd {
+	/** What it left behind (`runEndResult`); its words: status `run_<result>`. */
+	result: RunEndResult;
+	/** `RUN_VERDICTS`; null = the run said none. */
+	verdict: string | null;
+	/** Its process's exit code; null = none said. */
+	exitCode: string | null;
+	/** When it ended (ISO); null = not recorded. */
+	at: string | null;
+}
 declare const GRANT_ACTIONS: readonly [
 	"read",
 	"create",
@@ -4167,10 +4222,20 @@ export interface StatusOfWorkItem {
 	/** Its CURRENT hold, when it stands paused under one. */
 	hold?: RecordedHold | StatusOfWorkUnavailable;
 	holder: StatusOfWorkHolder | StatusOfWorkUnavailable;
-	/** Is an agent working on it now (the 5-minute rule). */
+	/**
+	 * Is an agent working on it now (the 5-minute rule; `ended` = its newest
+	 * run ended and none is live, how in `ended`: `sessionLiveState`).
+	 */
 	live: {
+		/**
+		 * How the newest run ended, when `state` is `ended`; its words by key
+		 * (`labelKey`, `resolveStatusLabel`). Absent = an older pod.
+		 */
+		ended?: (SessionLiveEnd & {
+			labelKey: RunEndLabelKey;
+		}) | null;
 		lastActivityAt: string | null;
-		state: "idle" | "working";
+		state: SessionLiveState;
 		status: "ok";
 	} | StatusOfWorkUnavailable;
 	/** It ended before its last stage; `null` otherwise. */
@@ -24596,6 +24661,17 @@ export interface TimeWindowResult {
 	/** How many (kind or role, date field) pairs were looked at. 0 = nothing declares a date. */
 	temporalFields: number;
 }
+/** What filing one more question costs, said back on every result (§11.4 Friction). */
+export interface AskCost {
+	/** Open questions in the session, this one included. */
+	openInSession: number;
+	/** The soft cap of open questions per session. */
+	openPerSessionCap: number;
+	/** Questions this agent filed today, this one included. */
+	askedTodayByAgent: number;
+	/** The soft cap of questions per agent per day. */
+	perAgentPerDayCap: number;
+}
 /**
  * Acknowledgment integrity for the single-write MCP doors (C1).
  *
@@ -24660,6 +24736,8 @@ export interface PostChannelMessageResult {
 	 * label (`ask-text.ts`): filed anyway, said back.
 	 */
 	slot?: {
+		/** What asking cost (A9): open questions and asks today, against the soft caps. */
+		askCost?: AskCost;
 		/** ONE CARD PER QUESTION: the open card this question was filed on instead. */
 		deduped?: {
 			asked: string;
@@ -24831,6 +24909,12 @@ export interface SessionActivityLive {
 	 * an older pod.
 	 */
 	lastAgentWorkAt?: Date | string | null;
+	/**
+	 * The session's worker runs: one live now, and how the newest ended
+	 * (`SessionLiveFacts.runner`, the working rule reads it). Absent on an
+	 * older pod; `null` = the runners read failed.
+	 */
+	runner?: SessionRunnerFacts | null;
 }
 export interface SessionActivityWire {
 	sessionId: string;
@@ -29654,8 +29738,20 @@ export interface ContinuationPacket {
 	 * activity (`null` = nothing happened yet). The answer flips to idle on its
 	 * own `windowMs` after `lastActivityAt`; a reader that keeps the packet
 	 * re-judges with `isSessionWorkingNow` rather than trusting a stale `state`.
+	 * `ended`: the session's newest run ended and none is live (`sessionLiveState`,
+	 * finding 6a5973e9) — how, in `ended`.
 	 */
 	live: {
+		/**
+		 * How the newest run ended, when `state` is `ended` (else null): what
+		 * it left behind (`delivered` / `blocked` / `no_result`), the key
+		 * of its words (`labelKey`, status `run_<result>`: the reader
+		 * resolves it with `resolveStatusLabel`), its verdict and exit code
+		 * as the run said them, and when.
+		 */
+		ended: (SessionLiveEnd & {
+			labelKey: RunEndLabelKey;
+		}) | null;
 		lastActivityAt: string | null;
 		measuredAt: string;
 		/**
@@ -29675,7 +29771,7 @@ export interface ContinuationPacket {
 			status: "unavailable";
 		};
 		since: string | null;
-		state: "idle" | "working";
+		state: SessionLiveState;
 		status: "ok";
 		turnInFlight: boolean;
 		windowMs: number;
@@ -29863,10 +29959,20 @@ export interface StatusOf {
 	 * stands in a paused status under one (`listHolds`); absent otherwise.
 	 */
 	hold?: RecordedHold | Unavailable$1;
-	/** Sessions only: is an agent working on it now (the 5-minute rule). */
+	/**
+	 * Sessions only: is an agent working on it now (the 5-minute rule; `ended`
+	 * = its newest run ended and none is live: `sessionLiveState`).
+	 */
 	live?: {
+		/**
+		 * How the newest run ended, when `state` is `ended`; else null. Its
+		 * words by key (`labelKey`, `resolveStatusLabel`).
+		 */
+		ended?: (SessionLiveEnd & {
+			labelKey: RunEndLabelKey;
+		}) | null;
 		lastActivityAt: string | null;
-		state: "idle" | "working";
+		state: SessionLiveState;
 		status: "ok";
 	} | Unavailable$1;
 	/**
@@ -35311,6 +35417,52 @@ export interface CsvTablePlan {
 		relationType: string;
 	};
 }
+export interface ReimportRow {
+	path: string;
+	entityId: string;
+	title: string | null;
+}
+export interface ReimportFieldChange {
+	field: string;
+	/** The pod's value now (excerpt). */
+	before: string | null;
+	/** The file's value now (excerpt). */
+	after: string | null;
+	status: "body_pending" | "conflict" | "update";
+}
+export interface ReimportChangedRow extends ReimportRow {
+	/** True when this proposal carries an update of this entity. */
+	applied: boolean;
+	fields: ReimportFieldChange[];
+	/** Why some or all of it is not written. */
+	reason?: string;
+}
+/** What the reviewer is shown about a re-run (proposal `data.reimport`). */
+export interface ReimportSummary {
+	provider: string;
+	/** Keyed files in this run. */
+	files: number;
+	new: number;
+	unchanged: number;
+	/** Changed files, applied or not. */
+	changed: number;
+	/** Changed files this proposal updates. */
+	updated: number;
+	/** Fields left alone because the person changed them too. */
+	conflicts: number;
+	moved: number;
+	deletedInPod: number;
+	/** Imported before under this root, absent from this run: never deleted. */
+	missing: number;
+	rows: {
+		changed: ReimportChangedRow[];
+		deletedInPod: ReimportRow[];
+		missing: ReimportRow[];
+		moved: Array<ReimportRow & {
+			from: string;
+		}>;
+	};
+}
 export interface ImportIdentityDecision {
 	ref: string;
 	title: string;
@@ -35332,11 +35484,24 @@ export interface ImportIdentitiesSummary {
 	foldedInFile: number;
 	/** Created as distinct subjects despite a same-name entity. */
 	separate: number;
+	/**
+	 * Records linked by name whose text differs from their file's: the file's
+	 * text proposed as an update (`planNameMatchedTextUpdates`), with the
+	 * record's text and the file's, as the re-import lists a changed file.
+	 */
+	textUpdates?: NameMatchTextRow[];
 	rows: {
 		linkedBySignal: ImportIdentityDecision[];
 		matchedByName: ImportIdentityDecision[];
 		separate: ImportIdentityDecision[];
 	};
+}
+/** A name-matched record whose text the import proposes to replace. */
+export interface NameMatchTextRow extends ReimportChangedRow {
+	/** The update's op ref (`<row ref>~text`): its tick in review. */
+	updateRef: string;
+	/** False when the record holds text of its own: the reviewer opts in. */
+	tickedByDefault: boolean;
 }
 /**
  * Per-op homes summary for an import graph — how create_entity ops are
@@ -35412,6 +35577,8 @@ export type ImportQualityReport = {
 		 */
 		lostBodies?: number;
 		pathTwins?: number;
+		/** Files whose text is proposed as an update of a name-matched record. */
+		proposedUpdates?: number;
 		/** Entities that carry a long-form body (a linked document on materialize). */
 		withContent: number;
 		/** Non-container entities that carry at least one property. */
@@ -35437,52 +35604,6 @@ export type ImportQualityReport = {
 	score: number;
 	summary: string;
 };
-export interface ReimportRow {
-	path: string;
-	entityId: string;
-	title: string | null;
-}
-export interface ReimportFieldChange {
-	field: string;
-	/** The pod's value now (excerpt). */
-	before: string | null;
-	/** The file's value now (excerpt). */
-	after: string | null;
-	status: "body_pending" | "conflict" | "update";
-}
-export interface ReimportChangedRow extends ReimportRow {
-	/** True when this proposal carries an update of this entity. */
-	applied: boolean;
-	fields: ReimportFieldChange[];
-	/** Why some or all of it is not written. */
-	reason?: string;
-}
-/** What the reviewer is shown about a re-run (proposal `data.reimport`). */
-export interface ReimportSummary {
-	provider: string;
-	/** Keyed files in this run. */
-	files: number;
-	new: number;
-	unchanged: number;
-	/** Changed files, applied or not. */
-	changed: number;
-	/** Changed files this proposal updates. */
-	updated: number;
-	/** Fields left alone because the person changed them too. */
-	conflicts: number;
-	moved: number;
-	deletedInPod: number;
-	/** Imported before under this root, absent from this run: never deleted. */
-	missing: number;
-	rows: {
-		changed: ReimportChangedRow[];
-		deletedInPod: ReimportRow[];
-		missing: ReimportRow[];
-		moved: Array<ReimportRow & {
-			from: string;
-		}>;
-	};
-}
 export type ImportRevealSource = "bookmark" | "connector_sync" | "csv" | "json" | "markdown" | "obsidian";
 export interface ProviderSyncKind {
 	kind: string;
@@ -49941,6 +50062,64 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				synced: number;
 				toolIds: string[];
+			};
+		}>;
+	}>>;
+	consoleTheme: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		clear: import("@trpc/server").TRPCMutationProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				cleared: true;
+			};
+		}>;
+		get: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				css: string;
+				updatedAt: string;
+			} | {
+				css: null;
+				updatedAt: null;
+			};
+		}>;
+		set: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				css: string;
+			};
+			meta: object;
+			output: {
+				updatedAt: string;
 			};
 		}>;
 	}>>;

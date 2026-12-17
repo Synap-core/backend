@@ -10,9 +10,15 @@
  * Shown when the address names an object (`?beside=`) and the window is
  * wide enough for a page and a panel (1024 px). A narrower window shows the
  * page alone; a phone sheet is later work. Its width is fixed in slice one.
+ *
+ * A body that is a page cell (`BesidePage`: the room) tells the panel so
+ * (`BesidePageContext`): the panel then draws no head of its own, the cell
+ * is the page and the panel keeps only its window controls over it. Full
+ * screen (the panel's "Open as a page", its key too) remembers this page, so
+ * the full screen's Side panel comes back to it (`page-window.ts`).
  */
 
-import { Suspense, useCallback, useState } from "react";
+import { Suspense, useCallback, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { addToast } from "@heroui/react";
 import { LG_UP, useMediaQuery } from "../../../lib/use-media-query";
@@ -31,7 +37,13 @@ import {
   parseBesideParam,
   type BesideTarget,
 } from "./beside-model";
-import { BESIDE_FRAME, BesideRetryContext } from "./beside-frame";
+import {
+  BESIDE_FRAME,
+  BesidePageContext,
+  BesideRetryContext,
+  type BesidePageWindow,
+} from "./beside-frame";
+import { rememberBesideReturn } from "../object/views/page-window";
 import { useBeside } from "./beside-host";
 import { CATALOGS } from "./copy";
 import { BesidePanel, type BesidePlacement } from "./beside-panel-view";
@@ -74,6 +86,33 @@ function LiveBesidePanel({
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   const about = besideObject(target);
   const page = openPath(about.kind, about.id);
+  // The body is a page cell: it says so while it is mounted (`BesidePage`).
+  const [pageBody, setPageBody] = useState(false);
+  const register = useCallback(() => {
+    setPageBody(true);
+    return () => setPageBody(false);
+  }, []);
+
+  // Full screen: the object's page, remembering this one (its address, the
+  // panel in it) for the full screen's Side panel.
+  const openPage = useCallback(() => {
+    try {
+      rememberBesideReturn(
+        window.sessionStorage,
+        about.kind,
+        about.id,
+        window.location.href
+      );
+    } catch {
+      // No storage: Side panel opens it beside Home instead.
+    }
+    router.push(page);
+  }, [about.kind, about.id, page, router]);
+  const close = door.close;
+  const pageWindow = useMemo<BesidePageWindow>(
+    () => ({ onClose: close, onFullScreen: openPage, register }),
+    [close, openPage, register]
+  );
 
   const copyLink = async () => {
     try {
@@ -101,17 +140,20 @@ function LiveBesidePanel({
       on={door.on}
       canSwitchOff={door.canSwitchOff}
       takeFocus={door.consumeFocus}
+      pageBody={pageBody}
       onClose={door.close}
-      onOpenPage={() => router.push(page)}
+      onOpenPage={openPage}
       onCopyLink={() => void copyLink()}
       onToggle={toggle}
     >
-      <BesideRetryContext.Provider value={retry}>
-        <BesideBody
-          key={`${target.kind}:${target.id}:${attempt}`}
-          target={target}
-        />
-      </BesideRetryContext.Provider>
+      <BesidePageContext.Provider value={pageWindow}>
+        <BesideRetryContext.Provider value={retry}>
+          <BesideBody
+            key={`${target.kind}:${target.id}:${attempt}`}
+            target={target}
+          />
+        </BesideRetryContext.Provider>
+      </BesidePageContext.Provider>
     </BesidePanel>
   );
 }

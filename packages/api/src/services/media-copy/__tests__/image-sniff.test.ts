@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { sniffImageSize, sniffImageType } from "../image-sniff.js";
+import {
+  sniffImageFormat,
+  sniffImageSize,
+  sniffImageType,
+} from "../image-sniff.js";
 import {
   gif,
   jpeg,
@@ -60,5 +64,49 @@ describe("sniffImageType + sniffImageSize", () => {
     expect(
       sniffImageSize(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), "image/jpeg")
     ).toBeNull();
+  });
+});
+
+describe("sniffImageFormat: the bytes name the format (finding be596c79)", () => {
+  /** An ISO-BMFF `ftyp` box: major brand, minor version 0, compatible brands. */
+  const ftyp = (major: string, ...compatible: string[]) => {
+    const size = 16 + 4 * compatible.length;
+    const b = new Uint8Array(size + 8);
+    new DataView(b.buffer).setUint32(0, size);
+    b.set(enc(`ftyp${major}`), 4);
+    compatible.forEach((c, i) => b.set(enc(c), 16 + 4 * i));
+    return b;
+  };
+
+  it("an AVIF named .png is AVIF (the measured file: ftypavif)", () => {
+    expect(sniffImageFormat(ftyp("avif", "mif1", "miaf"))).toBe("image/avif");
+    // An AVIF whose major brand is the generic one still says avif.
+    expect(sniffImageFormat(ftyp("mif1", "avif"))).toBe("image/avif");
+  });
+
+  it("HEIC (an iPhone photo) and generic HEIF", () => {
+    expect(sniffImageFormat(ftyp("heic", "mif1", "heic"))).toBe("image/heic");
+    expect(sniffImageFormat(ftyp("mif1", "msf1"))).toBe("image/heif");
+  });
+
+  it("a video in the same box format is no image", () => {
+    expect(sniffImageFormat(ftyp("isom", "iso2", "mp41"))).toBeNull();
+  });
+
+  it("the inline rasters keep their sniffed type; SVG markup is SVG", () => {
+    expect(sniffImageFormat(png(4, 4))).toBe("image/png");
+    expect(sniffImageFormat(jpeg(4, 4))).toBe("image/jpeg");
+    expect(
+      sniffImageFormat(enc('<?xml version="1.0"?>\n<svg xmlns="x">'))
+    ).toBe("image/svg+xml");
+    expect(sniffImageFormat(enc("  <svg viewBox='0 0 1 1'></svg>"))).toBe(
+      "image/svg+xml"
+    );
+  });
+
+  it("bytes that say nothing: null (the declared type stands)", () => {
+    expect(sniffImageFormat(enc("just some text"))).toBeNull();
+    expect(sniffImageFormat(new Uint8Array(0))).toBeNull();
+    expect(sniffImageFormat(enc("<html><svg></svg></html>"))).toBeNull();
   });
 });

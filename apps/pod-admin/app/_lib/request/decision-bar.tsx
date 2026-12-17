@@ -51,6 +51,8 @@ import {
   useProposalDecision,
   type ApproveChoice,
 } from "../../proposal/[id]/use-proposal-decision";
+import type { DocumentHunkReview } from "../../proposal/[id]/DocumentUpdateChanges";
+import { revisedDocumentData } from "../../proposal/[id]/document-hunks-model";
 import { REQUEST_CATALOGS } from "./copy";
 import { DisclosedMark } from "./disclosed-mark";
 import { RefuseSheet, RefuseTrigger } from "./refuse-sheet";
@@ -92,8 +94,19 @@ export function DecisionBar({
   setupBlock = null,
   toolEdits = null,
   quietReceipt = false,
+  hunks = null,
 }: {
   proposal: ProposalReviewData;
+  /**
+   * A document edit decided change by change on the document
+   * (`useDocumentHunks`): Approve says "Approve all", Reject "Reject all",
+   * and the changes the reader approved are approved alone ("Approve this
+   * change" / "Approve N selected": `decision.approveRevised`, the request
+   * cut down to them, then approved), with the live counts. While a change
+   * is undecided only the whole request can be decided: an undecided change
+   * is never dropped.
+   */
+  hunks?: DocumentHunkReview | null;
   /**
    * The host draws the decision itself where the bar was (an object's own
    * page: "Approved by you · Undo"): a decision that simply applied shows no
@@ -136,6 +149,10 @@ export function DecisionBar({
   // A rule menu decides through its own calls (approve or reject, then a
   // rule): the bar holds every verb while either it or a menu is deciding.
   const [ruleRunning, setRuleRunning] = useState(false);
+  // Approve's named confirm was opened by "Approve N selected".
+  const [confirmPart, setConfirmPart] = useState(false);
+  // Which approve is in flight: the whole request or the changes picked.
+  const [partPressed, setPartPressed] = useState(false);
   const decision = useProposalDecision(p.id, onDecided, {
     onRejected: () => setStep("verbs"),
     expectedRevision: renderedRevision(p),
@@ -163,9 +180,22 @@ export function DecisionBar({
     );
   }
 
+  // Each change decided on its own: only for a plain approve of the request
+  // as asked (no edits of its own, not a resumed run).
+  const perChange =
+    hunks !== null &&
+    mode.kind === "plain" &&
+    !resume &&
+    (toolEdits === null || Object.keys(toolEdits).length === 0)
+      ? hunks
+      : null;
+  const plan = perChange?.plan ?? null;
+  const partial =
+    plan?.kind === "partial" ? revisedDocumentData(p.data, plan.ops) : null;
   const rejectButton = (
     <RefuseTrigger
       kind="proposal"
+      label={perChange ? t("hunks.rejectAll") : undefined}
       isDisabled={busy}
       onPress={() => setStep("rejecting")}
     />
@@ -249,31 +279,80 @@ export function DecisionBar({
     toolEdits !== null && Object.keys(toolEdits).length > 0 && !resume;
   const verb = withEdits
     ? t("toolRun.approveWithChanges")
-    : mode.kind === "path" && !resume
-      ? stopAt
-        ? (mode.choice.stops.find((s) => s.key === stopAt)?.label ??
-          mode.choice.approve.label)
-        : mode.choice.approve.label
-      : resolveActionLabel(resume ? "resume" : "approve");
-  const approve = () =>
-    withEdits
-      ? decision.approveWithChanges({ ...toolEdits }, choice)
-      : decision.approve(choice);
+    : perChange
+      ? t("hunks.approveAll")
+      : mode.kind === "path" && !resume
+        ? stopAt
+          ? (mode.choice.stops.find((s) => s.key === stopAt)?.label ??
+            mode.choice.approve.label)
+          : mode.choice.approve.label
+        : resolveActionLabel(resume ? "resume" : "approve");
+  const approve = () => {
+    setPartPressed(false);
+    if (withEdits) decision.approveWithChanges({ ...toolEdits }, choice);
+    else decision.approve(choice);
+  };
+  // "Approve this change" / "Approve N selected": the accepted changes alone.
+  const partVerb = perChange
+    ? t("hunks.approveSelected", { n: perChange.counts.accepted })
+    : null;
+  const approvePart = () => {
+    if (!partial) return;
+    setPartPressed(true);
+    decision.approveRevised(partial, choice);
+  };
   if (step === "confirming" && undo) {
     return (
       <ApproveConfirm
-        verb={verb}
+        verb={confirmPart && partVerb ? partVerb : verb}
         undo={undo}
         loading={decision.approving}
-        disabled={busy || waiting || setupBlock !== null}
-        onConfirm={approve}
+        disabled={
+          busy ||
+          waiting ||
+          setupBlock !== null ||
+          (confirmPart && partial === null)
+        }
+        onConfirm={confirmPart ? approvePart : approve}
         onCancel={() => {
           setStopAt(null);
+          setConfirmPart(false);
           setStep("verbs");
         }}
       />
     );
   }
+  // Offered once the reader approved some changes and not all of them.
+  const partButton =
+    perChange &&
+    partVerb &&
+    perChange.counts.accepted > 0 &&
+    perChange.counts.accepted < perChange.counts.total ? (
+      <Button
+        data-verb="approve-selected"
+        variant="bordered"
+        className="min-h-11 px-3 sm:px-4"
+        startContent={<Check size={16} className="rq-lead hidden sm:block" />}
+        isLoading={decision.approving && partPressed}
+        isDisabled={busy || partial === null || setupBlock !== null}
+        aria-describedby={partial ? undefined : "review-hunks-hint"}
+        onPress={() => {
+          if (approvePressAct(undo) === "confirm") {
+            setConfirmPart(true);
+            setStep("confirming");
+          } else approvePart();
+        }}
+      >
+        {partVerb}
+      </Button>
+    ) : null;
+  const partHint = !perChange
+    ? null
+    : plan?.kind === "unexpressible"
+      ? t("hunks.unexpressible")
+      : plan?.kind === "undecided" && perChange.counts.accepted > 0
+        ? t("hunks.decideRest", { n: perChange.counts.undecided })
+        : null;
   // "Stop at <step>": approve only up to it (the named confirm first when
   // approving cannot be undone).
   const stopVerbs =
@@ -346,7 +425,7 @@ export function DecisionBar({
               startContent={
                 <Check size={16} className="rq-lead hidden sm:block" />
               }
-              isLoading={decision.approving}
+              isLoading={decision.approving && !partPressed}
               isDisabled={busy || waiting || setupBlock !== null}
               aria-describedby={setupBlock ? "review-setup-block" : undefined}
               onPress={() =>
@@ -361,6 +440,7 @@ export function DecisionBar({
               <AlwaysApproveMenu {...ruleProps} className="rq-split-only" />
             ) : null}
           </ButtonGroup>
+          {partButton}
           {stopVerbs}
           <ButtonGroup>
             {rejectButton}
@@ -434,6 +514,28 @@ export function DecisionBar({
       {waiting && (
         <span className="text-[12px] text-foreground/70">
           {t("decide.pickFirst")}
+        </span>
+      )}
+      {perChange && (
+        <span
+          role="status"
+          data-hunk-counts=""
+          className="text-[12px] tabular-nums text-foreground/70"
+        >
+          {t("hunks.counts", {
+            accepted: perChange.counts.accepted,
+            rejected: perChange.counts.rejected,
+            undecided: perChange.counts.undecided,
+          })}
+        </span>
+      )}
+      {partHint && (
+        <span
+          id="review-hunks-hint"
+          data-hunk-hint=""
+          className="text-[12px] text-foreground/70"
+        >
+          {partHint}
         </span>
       )}
       {setupBlock && (
