@@ -118,7 +118,7 @@ export function hoistFold<
   return {
     ...rest,
     ...(paging ? { fold: paging.fold } : {}),
-    rows: paging ? rows[paging.fold] : [],
+    rows: rows as never,
     ...(paging ? { paging } : {}),
   } as Omit<A, "rows"> & { rows: Signal[] };
 }
