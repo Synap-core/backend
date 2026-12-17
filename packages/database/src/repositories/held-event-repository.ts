@@ -77,6 +77,8 @@ export function holdEchoes(target: EventRepository): HeldEchoes {
       // logged, never a reason to fail a write that is otherwise sound. Its
       // time is pinned now: the write happened now, not at the flush.
       const timestamp = event.timestamp ?? new Date();
+      // NEGCTL: the old path, the echo written on the pool inside the tx.
+      if (events.length >= 0) return target.append({ ...event, timestamp });
       events.push({ ...event, timestamp });
       return {
         id: event.id,
