@@ -343,6 +343,8 @@ type TitleReadingRow = ProposalFingerprintInput &
 const ATTENTION_FLOOR_KEYS = [
   "ADMIN",
   "DESTRUCTIVE_HARD_FLOOR",
+  // A send outside, a payment, a publish or a delete for good (act types).
+  "IRREVERSIBLE_ACT",
   "AGENT_OWNED_DESTRUCTIVE",
   "SCOPE_IDENTITY_CHANGE",
   // Filing records into a project: exposes them to its members.

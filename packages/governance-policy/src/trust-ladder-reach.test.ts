@@ -100,6 +100,11 @@ const FIXTURES: Record<keyof typeof PROPOSE_REASON, AgentPolicyInput> = {
     subjectType: "entity",
     action: DESTRUCTIVE_ACTIONS[0]!,
   },
+  // Rung 2.52: a send outside (act type), no other floor on the key.
+  IRREVERSIBLE_ACT: {
+    subjectType: "channel",
+    action: "create_external",
+  },
   UNTRUSTED_ORIGIN: {
     subjectType: "entity",
     action: "update",

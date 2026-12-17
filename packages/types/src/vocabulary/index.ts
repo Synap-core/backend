@@ -4602,6 +4602,7 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "agent-schema-definition": "Defining a new kind",
     "agent-structure-write": "Changing how the pod works",
     "destructive-actions-hard-floor": "Destructive actions always ask",
+    "irreversible-act": "Can't be undone, always asks",
     "user-observation-inference": "An inference about a person",
     "per-capability-governance": "The tool's own setting",
     "agent-owned-workspace-destructive": "Destructive in an agent's space",
