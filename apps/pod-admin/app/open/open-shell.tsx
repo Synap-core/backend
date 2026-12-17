@@ -150,7 +150,7 @@ export function OpenFailure({
       chip={failure.chip}
       breadcrumb={breadcrumb}
       action={
-        onRetry && failure.retryable ? (
+        onRetry && failure.retry ? (
           <Button
             size="sm"
             variant="flat"
