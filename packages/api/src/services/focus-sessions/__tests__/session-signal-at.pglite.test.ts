@@ -60,8 +60,7 @@ const AGENT = "22222222-2222-4222-8222-222222222222";
 const CHAT = "33333333-3333-4333-8333-333333333333";
 
 let client: PGlite;
-const q = <T>(sql: string, params?: unknown[]) =>
-  client.query<T>(sql, params);
+const q = <T>(sql: string, params?: unknown[]) => client.query<T>(sql, params);
 
 const T0 = Date.parse("2026-12-17T02:29:00.000Z");
 const at = (min: number) => new Date(T0 + min * 60_000).toISOString();
@@ -82,10 +81,7 @@ const room = Object.fromEntries(
   Object.keys(ids).map((k) => [k, randomUUID()])
 ) as Record<keyof typeof ids, string>;
 
-async function session(
-  key: keyof typeof ids,
-  expectedOutputs: unknown[] = []
-) {
+async function session(key: keyof typeof ids, expectedOutputs: unknown[] = []) {
   await q(
     `insert into focus_sessions (id, user_id, goal, status, agent_ids, metadata, started_at, channel_id, expected_outputs)
      values ($1, $2, $3, 'active', $4, '{}'::jsonb, $5, $6, $7::jsonb)`,
@@ -167,7 +163,14 @@ async function proposal(
   await q(
     `insert into proposals (id, session_id, status, reviewed_by, reviewed_at, updated_at, created_at)
      values ($1, $2, $3, $4, $5, $6, $6)`,
-    [randomUUID(), ids[key], status, reviewedBy, reviewedAt, reviewedAt ?? at(-60)]
+    [
+      randomUUID(),
+      ids[key],
+      status,
+      reviewedBy,
+      reviewedAt,
+      reviewedAt ?? at(-60),
+    ]
   );
 }
 
