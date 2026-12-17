@@ -13,6 +13,7 @@ import {
   GOVERNANCE_PRINCIPAL_KINDS,
   type GovernanceRuleRowLike,
   OWN_ORGANISE_CLASS_PATTERN,
+  INTERNAL_CLASS_PATTERN,
   REVERSIBLE_CLASS_PATTERN,
   ROOT_SWITCH_PATTERNS,
   describeWritePattern,
@@ -126,6 +127,7 @@ describe("where it holds, what it covers, where it came from", () => {
       OWN_ORGANISE_CLASS_PATTERN,
       AGENT_DEFINES_KINDS_CLASS_PATTERN,
       AGENT_BUILDS_STRUCTURE_CLASS_PATTERN,
+      INTERNAL_CLASS_PATTERN,
     ]) {
       const row = rule({ targetPattern: pattern });
       expect(ruleTitle(row)).toBe(podSwitchWords(pattern).label);

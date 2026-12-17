@@ -58,6 +58,8 @@ import {
   readOwnOrganiseDefault,
   setOwnOrganiseDefault,
   readPodClassDefault,
+  readPodGovernanceMode,
+  setPodGovernanceMode,
   nonWidenableFloorAtPod,
   setPodClassDefault,
   readPodNumberSetting,
@@ -1013,6 +1015,35 @@ export const governanceRulesRouter = router({
       return setPodClassDefault(db, {
         pattern: input.pattern,
         enabled: input.enabled,
+        userId: ctx.userId,
+      });
+    }),
+
+  /**
+   * THE POD'S MODE (founder, 17 Dec 2026): Optimistic (every write that
+   * stays inside the pod applies with Undo; outward sends, purges, hard
+   * deletes, members, keys, connections and a person's Never ask) or Careful
+   * (only reversible writes apply). Read from the class rows the mode is made
+   * of (`readPodGovernanceMode`); `custom` when the switches under Advanced
+   * say otherwise. Read by Settings › Approvals and onboarding.
+   */
+  podMode: protectedProcedure.query(async ({ ctx }) => {
+    const state = await readPodGovernanceMode(db);
+    return { ...state, canManage: await isPodAdmin(ctx.userId) };
+  }),
+
+  /**
+   * Put the pod in a mode: each switch it is made of, through the one
+   * class-row writer. Pod-admin only, humans only, with the reversible
+   * default's step-up.
+   */
+  setPodMode: credentialProcedure
+    .input(presenceInput)
+    .input(z.object({ mode: z.enum(["optimistic", "careful"]) }))
+    .mutation(async ({ ctx, input }) => {
+      await assertPodAdmin(ctx.userId);
+      return setPodGovernanceMode(db, {
+        mode: input.mode,
         userId: ctx.userId,
       });
     }),

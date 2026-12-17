@@ -294,6 +294,8 @@ export async function checkAutomationWriteOrPropose(
         subjectType,
         action,
         subjectProfileSlug,
+        // The done/lost and person-only floors, should the force be lifted.
+        lifecycleMove: opts.lifecycleMove,
         // Never auto-execute a write an agent produced into a human-owned
         // automation — the founder's non-negotiable. forcePropose keeps the
         // producer's own deny-floors intact (a floor still denies) while making
@@ -303,6 +305,11 @@ export async function checkAutomationWriteOrPropose(
         // by this AI's change (`AGENT_SET_OFF_AUTOMATION`, a floor), never the
         // scope/identity fallback "Changes its kind" (finding 1ea9774b).
         setOffAutomation: true,
+        // …except a write that stays inside the pod on an optimistic pod
+        // (founder, 17 Dec 2026: only a reaction that reaches OUTSIDE is
+        // gated): the resolver lifts the force there (`setOffFollowsPod`),
+        // and the producer's own ladder decides.
+        setOffFollowsPod: true,
         preferAgentMetadataAutoApproveFor: false,
       });
 
@@ -340,7 +347,23 @@ export async function checkAutomationWriteOrPropose(
           nodeId,
         });
       }
-      // `producerGov.decision === "execute"` is impossible under forcePropose;
+      if (producerGov.decision === "execute") {
+        // Reachable only with the force lifted (an internal write on an
+        // optimistic pod, `setOffFollowsPod`):
+        // the producer's ladder applied it, so its receipt is the producer's,
+        // with Undo like any write that agent made directly.
+        await recordAutomationAutoApproveReceipt({
+          agentUserId: producerAgentUserId as string,
+          workspaceId,
+          subjectType,
+          action,
+          automationRunId,
+          correlationId,
+          sessionId,
+          stepRunId,
+          nodeId,
+        });
+      }
       // `"not-agent"` means the producer is not an agent → fall through to grant.
     }
 
@@ -648,7 +671,9 @@ export async function guardProducerEffect(opts: {
 
   // Human principal + agent producer in the chain → govern against the PRODUCER
   // with forcePropose. A floor still denies; everything else becomes a block
-  // (the callers fail closed).
+  // (the callers fail closed). The optimistic pod does NOT lift this force:
+  // these steps are named by a verb id (`entity_facet.attach`, a capability's
+  // own name), not a typed gate door, so no reach can be read for them.
   const producerGov = await resolveAgentGovernanceDecision({
     db,
     agentUserId: producerAgentUserId as string,

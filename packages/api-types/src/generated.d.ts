@@ -6121,14 +6121,6 @@ export interface WorkspaceSettings {
 	 */
 	linkedAgentId?: string;
 	/**
-	 * Workspace governance mode, set only by the workspace's person (never
-	 * stamped by provisioning; absent = "standard"). An agent never owns a
-	 * space. "agent-owned" makes every destructive agent action propose, which
-	 * the destructive floor already does unless destructive auto-approval is
-	 * turned on.
-	 */
-	governanceMode?: "agent-owned" | "standard";
-	/**
 	 * Package enabled overrides for this workspace.
 	 * Maps SynapPackage id → enabled boolean.
 	 * Only entries that differ from the package's `defaultEnabled` flag are stored.
@@ -6151,7 +6143,6 @@ export interface WorkspaceSettings {
 	 */
 	deliveryPreferences?: DeliveryPreferences;
 	aiGovernance?: {
-		allowAgentCreation?: boolean;
 		/** When true, any workspace member can create their own twin agent without admin approval. Default: false */
 		allowSelfServiceTwin?: boolean;
 		/** @deprecated Use autoApproveFor instead. */
@@ -6175,7 +6166,6 @@ export interface WorkspaceSettings {
 		 * at boot. Never read it to make a decision; never write it.
 		 */
 		autoApproveFor?: string[];
-		maxAgentsPerUser?: number;
 		/**
 		 * Controls whether AI navigation commands (e.g. [[open:side|view:UUID]])
 		 * execute automatically or require user confirmation.
@@ -6191,8 +6181,6 @@ export interface WorkspaceSettings {
 		};
 		/** Who can approve AI proposals. Default: "owner_and_admins" */
 		proposalApprovalPolicy?: "admins_only" | "any_editor" | "owner_and_admins";
-		/** @deprecated Use autoApproveFor instead. Kept for migration reference only. */
-		requireReviewFor?: string[];
 	};
 	/** Settings for the DevPlane app embedded in this workspace */
 	devplane?: {
@@ -16923,6 +16911,20 @@ export interface ReversibleDefaultState {
 	enabled: boolean;
 	/** The active row, so a surface can open it; null when off. */
 	ruleId: string | null;
+}
+declare const OPTIMISTIC_MODE_PATTERNS: readonly [
+	"@reversible",
+	"@own-organise",
+	"@internal",
+	"@agent-defines-kinds",
+	"@agent-builds-structure"
+];
+/** The two modes a person picks; `custom` = the switches under Advanced say otherwise. */
+export type PodGovernanceMode = "careful" | "custom" | "optimistic";
+export interface PodGovernanceModeState {
+	mode: PodGovernanceMode;
+	/** Each switch the mode is made of: on or off. */
+	switches: Record<(typeof OPTIMISTIC_MODE_PATTERNS)[number], boolean>;
 }
 declare const POD_NUMBER_SETTINGS: {
 	readonly "governance.own_work_fresh_hours": {
@@ -56615,6 +56617,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				}[];
 			};
 		}>;
+		podMode: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				canManage: boolean;
+				mode: PodGovernanceMode;
+				switches: Record<(typeof OPTIMISTIC_MODE_PATTERNS)[number], boolean>;
+			};
+		}>;
 		proposeNextRung: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				itemRef: {
@@ -56799,6 +56810,43 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: ReversibleDefaultState;
+		}>;
+		setPodMode: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				mode: "careful" | "optimistic";
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+			};
+			meta: object;
+			output: PodGovernanceModeState;
 		}>;
 		setPodSetting: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -66061,7 +66109,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				action: {
 					input: unknown;
-					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
+					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodMode" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
 				};
 			} | {
 				oauthConsent: {

@@ -50,6 +50,7 @@ import {
   getNamedSessionId,
   callingKeyAttribution,
   computeProposalDedupHash,
+  readPodGovernanceMode,
   type InsertPendingProposalResult,
   type ResolveOrCreateAgentProposalSessionInput,
 } from "@synap/database";
@@ -185,6 +186,7 @@ import {
   getWorkspaceGovernanceMode,
   DEFAULT_AUTO_APPROVE,
   DESTRUCTIVE_ACTIONS,
+  POD_CLASS_PATTERNS,
   classifySettingSensitivity,
   writesHtmlPage,
   type AgentPolicyInput,
@@ -804,8 +806,20 @@ export async function getEffectiveGovernance(
       excludes: readonly string[];
     };
     governanceMode: "default" | "agent-owned";
+    /**
+     * The POD's mode, read from its class rows (`readPodGovernanceMode`):
+     * `optimistic` (every write that stays inside applies with Undo; outward
+     * sends, purges, hard deletes, members and keys ask), `careful` (only
+     * reversible writes apply), or `custom` (the switches under Advanced say
+     * otherwise).
+     */
+    podMode: "optimistic" | "careful" | "custom";
     proposalApprovalPolicy: "owner_and_admins" | "any_editor" | "admins_only";
-    /** Always true: rung 2.5 proposes every destructive action, in every mode. */
+    /**
+     * Whether rung 2.5 proposes EVERY destructive action: true unless the
+     * pod's `@internal` row is on, which applies a soft delete or an archive
+     * (a purge, a merge and a hard delete still ask).
+     */
     destructiveAlwaysPropose: boolean;
     destructiveActions: readonly string[];
     navigationPermissions: {
@@ -826,7 +840,7 @@ export async function getEffectiveGovernance(
   const probeOf = (glob: string) => `${glob.slice(0, -2)}.__any_action__`;
   const globProbes = new Map<string, string>();
 
-  const [effective, agentOverrides] = await Promise.all([
+  const [effective, agentOverrides, podMode] = await Promise.all([
     resolveEffectiveAgentVerdicts({
       db,
       workspaceId,
@@ -862,6 +876,7 @@ export async function getEffectiveGovernance(
     // Agent-principal rules — the SEPARATE field, read through the shared
     // `governance-rule-reads` module (the Rules editor's predicate and lens).
     listAgentGovernanceOverrides(workspaceId),
+    readPodGovernanceMode(db),
   ]);
 
   const settings = effective.settings;
@@ -880,9 +895,15 @@ export async function getEffectiveGovernance(
       r.targetKind === "action" &&
       !r.targetSubjectId
   );
+  // A pod class row is a switch position, never a rule: an off switch
+  // (`propose`) is not an "always asks" pattern.
   const proposeRulePatterns = new Set(
     everyAgentRows
-      .filter((r) => r.verdict === "propose")
+      .filter(
+        (r) =>
+          r.verdict === "propose" &&
+          !(POD_CLASS_PATTERNS as readonly string[]).includes(r.targetPattern)
+      )
       .map((r) => r.targetPattern)
   );
 
@@ -909,11 +930,11 @@ export async function getEffectiveGovernance(
         ],
       },
       governanceMode,
+      podMode: podMode.mode,
       proposalApprovalPolicy,
-      // Rung 2.5 proposes every destructive action in every mode; its only
-      // opt-out (`allowDestructiveAutoApprove`) is set by no caller
-      // (`allow-destructive-never-set.tripwire.test.ts`).
-      destructiveAlwaysPropose: true,
+      // Rung 2.5 proposes every destructive action unless the pod's
+      // `@internal` row yields it for a soft delete or an archive.
+      destructiveAlwaysPropose: !podMode.switches["@internal"],
       destructiveActions: DESTRUCTIVE_ACTIONS,
       navigationPermissions: settings?.aiGovernance?.navigationPermissions ?? {
         autoApprove: false,

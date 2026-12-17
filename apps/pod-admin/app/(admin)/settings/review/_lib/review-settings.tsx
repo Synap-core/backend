@@ -60,6 +60,7 @@ import { en, fr } from "./copy";
 import { RequestRules } from "./request-rules";
 import { useCreateGovernanceRule } from "../../../../_lib/presence/use-sensitive-actions";
 import { PodDefaults } from "./pod-defaults";
+import { PodModeCard } from "./pod-mode";
 import { useConsoleRole } from "../../../components/side-nav-role";
 
 const CATALOGS = { en, fr };
@@ -137,6 +138,7 @@ export function ReviewSettings() {
           </ul>
         </SectionCard>
 
+        <PodModeCard />
         <PodDefaults />
         {isAdmin && <HandOffRules />}
         <RequestRules />

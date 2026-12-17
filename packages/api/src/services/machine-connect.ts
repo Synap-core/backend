@@ -52,6 +52,7 @@ import {
   sql,
   drizzleSql,
   notAnAppAgent,
+  newAgentPostureForPod,
   readReversibleDefault,
   ApiKeyRepository,
   EventRepository,
@@ -1385,14 +1386,20 @@ export async function agentPostureAtConnect(
   });
 }
 
-/** A NEW principal starts ask-first; one the person already set keeps theirs. */
+/**
+ * A NEW principal starts where the pod says (`newAgentPostureForPod`): it
+ * follows an optimistic pod (no posture), else it asks first. One the person
+ * already set keeps theirs.
+ */
 async function postureFirst(agentUserId: string, by: string): Promise<void> {
   const state = await readAgentGovernance({ db, agentUserId });
-  if (state && !state.configured)
+  if (!state || state.configured) return;
+  const posture = await newAgentPostureForPod(db);
+  if (posture)
     await applyAgentPosture({
       db,
       agentUserId,
-      posture: "ask-first",
+      posture,
       createdBy: by,
     });
 }

@@ -112,13 +112,30 @@ export const OWN_ORGANISE_CLASS_PATTERN = "@own-organise";
 export const AGENT_DEFINES_KINDS_CLASS_PATTERN = "@agent-defines-kinds";
 export const AGENT_BUILDS_STRUCTURE_CLASS_PATTERN = "@agent-builds-structure";
 
+/**
+ * The optimistic pod's class row (`INTERNAL_CLASS_PATTERN` in
+ * `@synap/governance-policy`, pinned the same way): on, an agent's writes
+ * that stay inside the pod apply with Undo (founder, 17 Dec 2026).
+ */
+export const INTERNAL_CLASS_PATTERN = "@internal";
+
 /** The class patterns whose pod row a Settings switch owns, each its own door. */
 export const ROOT_SWITCH_PATTERNS = [
   REVERSIBLE_CLASS_PATTERN,
   OWN_ORGANISE_CLASS_PATTERN,
   AGENT_DEFINES_KINDS_CLASS_PATTERN,
   AGENT_BUILDS_STRUCTURE_CLASS_PATTERN,
+  INTERNAL_CLASS_PATTERN,
 ] as const;
+
+/**
+ * The pod's governance mode, read from its class rows
+ * (`readPodGovernanceMode`, @synap/database): the two a person picks, and
+ * `custom` when the switches under Advanced say otherwise.
+ */
+export const POD_GOVERNANCE_MODES = ["optimistic", "careful"] as const;
+export type PodGovernanceModeChoice = (typeof POD_GOVERNANCE_MODES)[number];
+export type PodGovernanceMode = PodGovernanceModeChoice | "custom";
 export type RootSwitchPattern = (typeof ROOT_SWITCH_PATTERNS)[number];
 
 export function isRootSwitchPattern(
@@ -133,6 +150,7 @@ const SWITCH_SLOT = {
   [OWN_ORGANISE_CLASS_PATTERN]: "ownOrganise",
   [AGENT_DEFINES_KINDS_CLASS_PATTERN]: "definesKinds",
   [AGENT_BUILDS_STRUCTURE_CLASS_PATTERN]: "buildsStructure",
+  [INTERNAL_CLASS_PATTERN]: "internal",
 } as const satisfies Record<RootSwitchPattern, string>;
 
 /**
@@ -157,6 +175,19 @@ const podSwitchWordsEn = {
     "Create playbooks, automations and spaces without always asking",
   "buildsStructure.line":
     "Off, an agent always asks before it creates a playbook, an automation or a space, or turns an automation on. On, your approval rules decide.",
+  "internal.label": "Build and tidy inside the pod without asking",
+  "internal.line":
+    "Agents change automations, playbooks, cells, pages, rules and skills, and archive records, each listed with Undo. Purging, deleting for good and anything sent outside always ask.",
+  "mode.label": "How agents work in this pod",
+  "mode.optimistic.label": "Optimistic",
+  "mode.optimistic.line":
+    "Agents do the work inside your pod without asking, each change listed with Undo. Sending anything outside, purging, deleting for good, members, keys and connections always ask you first.",
+  "mode.careful.label": "Careful",
+  "mode.careful.line":
+    "Agents create and edit records without asking. Kinds, automations, playbooks, rules, skills and archiving ask you first.",
+  "mode.custom.label": "Custom",
+  "mode.custom.line":
+    "Your switches under Advanced differ from both modes. Pick one to reset them.",
   "ownWorkHours.label": "How long their work counts as new",
   "ownWorkHours.line":
     "While “Tidy their own new work” is on, an agent tidies what it made within this time.",
@@ -196,6 +227,19 @@ const podSwitchWordsFr: Catalog<typeof podSwitchWordsEn> = {
     "Créer playbooks, automatisations et espaces sans toujours demander",
   "buildsStructure.line":
     "Désactivé, une IA demande toujours avant de créer un playbook, une automatisation ou un espace, ou d’activer une automatisation. Activé, vos règles d’approbation décident.",
+  "internal.label": "Construire et ranger dans le pod sans demander",
+  "internal.line":
+    "Elles modifient automatisations, playbooks, cellules, pages, règles et compétences, et archivent des éléments, chaque fois avec Annuler. Purger, supprimer définitivement et tout ce qui part à l’extérieur demande toujours.",
+  "mode.label": "Comment les IA travaillent dans ce pod",
+  "mode.optimistic.label": "Optimiste",
+  "mode.optimistic.line":
+    "Les IA font le travail dans votre pod sans demander, chaque modification avec Annuler. Envoyer quoi que ce soit à l’extérieur, purger, supprimer définitivement, les membres, les clés et les connexions vous demandent toujours d’abord.",
+  "mode.careful.label": "Prudent",
+  "mode.careful.line":
+    "Les IA créent et modifient des éléments sans demander. Types, automatisations, playbooks, règles, compétences et archivage vous demandent d’abord.",
+  "mode.custom.label": "Personnalisé",
+  "mode.custom.line":
+    "Vos réglages avancés ne correspondent à aucun des deux modes. Choisissez-en un pour les réinitialiser.",
   "ownWorkHours.label": "Combien de temps leur travail reste récent",
   "ownWorkHours.line":
     "Tant que « Ranger leur propre travail récent » est activé, une IA range ce qu’elle a créé pendant ce délai.",
@@ -244,6 +288,21 @@ export function podSwitchWords(
     };
   }
   return { label: t(`${slot}.label`), line: t(`${slot}.line`) };
+}
+
+/** The pod's mode in words (`podMode`): its label, and each mode's label and line. */
+export function podModeWords(opts: { locale?: Locale } = {}): {
+  label: string;
+  mode: (mode: PodGovernanceMode) => { label: string; line: string };
+} {
+  const t = createT(opts.locale ?? "en", POD_SWITCH_WORDS);
+  return {
+    label: t("mode.label"),
+    mode: (mode) => ({
+      label: t(`mode.${mode}.label`),
+      line: t(`mode.${mode}.line`),
+    }),
+  };
 }
 
 /** Each governance number's slot, by its `config_settings` key. */
@@ -354,6 +413,9 @@ export function describeWritePattern(pattern: string): string {
   }
   if (pattern === AGENT_BUILDS_STRUCTURE_CLASS_PATTERN) {
     return `An agent creating a playbook, automation or space (${pattern})`;
+  }
+  if (pattern === INTERNAL_CLASS_PATTERN) {
+    return `Any change that stays inside the pod (${pattern})`;
   }
   // Wildcards are words too: `*` alone, `note.*` and `*.create` each say
   // "any" in words rather than printing the star as a noun or a verb.
