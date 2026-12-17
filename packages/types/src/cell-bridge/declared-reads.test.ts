@@ -148,9 +148,7 @@ describe("readsNamedInSource / withReadsNamedInSource", () => {
       { op: "entities.get" },
       { op: "graph.skeleton" },
     ]);
-    expect(withReadsNamedInSource([], "export default () => null")).toEqual(
-      []
-    );
+    expect(withReadsNamedInSource([], "export default () => null")).toEqual([]);
   });
 });
 

@@ -239,7 +239,16 @@ beforeAll(async () => {
   await q(
     `insert into widget_definitions (type_key, workspace_id, name, renderer_type, renderer_source, is_active, reads)
      values ('cell:pkg:open', null, 'Open', 'frame', 'export default () => null', true, $1::jsonb)`,
-    [JSON.stringify(["entities.list", "events.window", "lifecycle.board", "profiles.list"].map((op) => ({ op })))]
+    [
+      JSON.stringify(
+        [
+          "entities.list",
+          "events.window",
+          "lifecycle.board",
+          "profiles.list",
+        ].map((op) => ({ op }))
+      ),
+    ]
   );
   await q(
     `insert into projects (id, user_id, workspace_id, name) values

@@ -341,7 +341,18 @@ beforeAll(async () => {
   await q(
     `insert into widget_definitions (type_key, workspace_id, name, renderer_type, renderer_source, content_kind, is_active, reads)
      values ('cell:pkg:bar', null, 'Bar', 'frame', 'export default () => null', 'command-bar', true, $1::jsonb)`,
-    [JSON.stringify(["ask.answer", "commands.list", "entities.recent", "find.things", "playbooks.list", "search.records"].map((op) => ({ op })))]
+    [
+      JSON.stringify(
+        [
+          "ask.answer",
+          "commands.list",
+          "entities.recent",
+          "find.things",
+          "playbooks.list",
+          "search.records",
+        ].map((op) => ({ op }))
+      ),
+    ]
   );
 });
 
