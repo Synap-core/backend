@@ -743,9 +743,9 @@ describe("the intent actions doors admit a key that runs an intent", () => {
     expect(r.error).not.toMatch(/read/);
   });
   it("a refused read still says read", () => {
-    expect(restDoorRefusal("GET", "/skills", DOC_ONLY).error).toContain(
-      "does not let it read this"
-    );
+    expect(
+      restDoorRefusal("GET", "/agent-skills/executable", DOC_ONLY).error
+    ).toContain("does not let it read this");
   });
 });
 
