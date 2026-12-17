@@ -840,6 +840,14 @@ describe("engineMapAnswer: honest claims across spaces and caps (contract 25 rev
                 type: "output",
                 data: { outputType: "entity_create", config: {} },
               },
+              {
+                id: "o3",
+                type: "output",
+                data: {
+                  outputType: "move_named",
+                  config: { kinds: ["finding"], lineKey: "Fixes-finding" },
+                },
+              },
             ],
           },
         },
@@ -853,6 +861,7 @@ describe("engineMapAnswer: honest claims across spaces and caps (contract 25 rev
     expect(map.nodes.find((n) => n.id === "a")!.writes).toEqual([
       "lead",
       "note",
+      "finding",
     ]);
   });
 
