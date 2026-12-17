@@ -21,16 +21,21 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountRecoveryStatus } from "@synap-core/types/account-recovery";
 
-const nav = vi.hoisted(() => ({ replaced: [] as string[] }));
+const nav = vi.hoisted(() => {
+  const state = { replaced: [] as string[] };
+  // One router for every render, as Next.js gives.
+  const router = {
+    replace: (to: string) => void state.replaced.push(to),
+    push() {},
+    refresh() {},
+  };
+  return Object.assign(state, { router });
+});
 const pod = vi.hoisted(() => ({ podHeldFactor: false as boolean }));
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/login",
-  useRouter: () => ({
-    replace: (to: string) => nav.replaced.push(to),
-    push() {},
-    refresh() {},
-  }),
+  useRouter: () => nav.router,
   useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("../../lib/passkey", () => ({ isPasskeySupported: () => true }));
