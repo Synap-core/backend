@@ -921,6 +921,10 @@ export function parseRunReason(raw: string | undefined): string | undefined {
   const line = decoded
     // eslint-disable-next-line no-control-regex
     .replace(/[\x00-\x1F\x7F-\x9F\u2028\u2029]+/g, " ")
+    // Invisible marks that could reorder or hide what a person reads (bidi
+    // overrides and isolates, zero-width space, direction marks, BOM). The
+    // joiners U+200C/U+200D stay: scripts and emoji sequences need them.
+    .replace(/[\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, "")
     .replace(/\s+/g, " ")
     .trim();
   const cut = Array.from(line).slice(0, RUN_REASON_MAX).join("").trim();
