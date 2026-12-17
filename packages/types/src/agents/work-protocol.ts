@@ -89,9 +89,8 @@ export interface SessionWorkShape {
  *    none).
  */
 export function sessionWorkProtocol(session: SessionWorkShape): WorkProtocol {
-  if (!session.playbookId) {
-    return session.declaresCode === true ? "code" : DEFAULT_PLAYBOOK_WORK;
-  }
+  // NEGATIVE CONTROL: the old default (no playbook is code) restored.
+  if (!session.playbookId) return "code";
   return declaredWorkOf(session.playbookWork) ?? DEFAULT_PLAYBOOK_WORK;
 }
 
