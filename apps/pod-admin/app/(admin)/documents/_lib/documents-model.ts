@@ -11,6 +11,7 @@
  */
 import type { AppRouter } from "@synap-core/api-types";
 import type { inferRouterInputs } from "@trpc/server";
+import { isUuid } from "@synap-core/types/property-render";
 
 /** Rows per page. */
 export const DOCUMENTS_LIMIT = 25;
@@ -35,8 +36,6 @@ export interface DocumentsFilters {
   type: DocumentTypeFilter | null;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /**
  * The filters a link may open the list on: `?space=<id>` (a space's own
  * sidebar, `spaceFilter` in the nav) and `?type=`. Anything else is ignored
@@ -48,7 +47,7 @@ export function documentsFiltersFrom(
   const space = params?.get(SPACE_PARAM) ?? "";
   const type = params?.get(TYPE_PARAM) ?? "";
   return {
-    space: UUID.test(space) ? space : null,
+    space: isUuid(space) ? space : null,
     type: (DOCUMENT_TYPE_FILTERS as readonly string[]).includes(type)
       ? (type as DocumentTypeFilter)
       : null,
