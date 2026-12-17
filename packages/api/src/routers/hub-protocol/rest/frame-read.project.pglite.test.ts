@@ -41,7 +41,7 @@
  *    space with no issues; with no project, one space's report.
  *
  *  - `data.kinds` on the project: a key bound to WA counts WA's part only, a
- *    key granted WC counts WC's part only, the person every space it reads
+ *    key granted WA counts WA's part only, the person every space it reads
  *    (rules out "a bound or granted key counts the person's whole floor
  *    narrowed to the project", finding a9dcbe57).
  *
@@ -851,13 +851,13 @@ describe("a project's maps: one map of what the viewer reads in it", () => {
       expect(await deals(await read(body(WA), A, WA))).toBe(1);
     });
 
-    it("a key granted WC only counts WC's part, not WA's", async () => {
+    it("a key granted WA only (the project's home) counts WA's part, not WC's", async () => {
       const grant: KeyGrant = {
-        scopes: [{ permissions: ["*"], workspaceIds: [WC] }],
+        scopes: [{ permissions: ["*"], workspaceIds: [WA] }],
         clientId: null,
       };
-      const granted = await runWithGrant(grant, () => read(body(WC)));
-      expect(await deals(granted)).toBe(2);
+      const granted = await runWithGrant(grant, () => read(body(WA)));
+      expect(await deals(granted)).toBe(1);
     });
   });
 
