@@ -1974,9 +1974,12 @@ async function applyProposedOutputMutations(
     const applied = applyOutputMutations(current, patch, opts);
     report = applied.completeOutput;
     retired = applied.retireOutput;
-    return askLife.success
+    const stored = askLife.success
       ? stampAskLife(applied.outputs, askLife.data)
       : applied.outputs;
+    return typeof innerData.retireReason === "string"
+      ? stored.map((o) => (o.retiredAt ? { ...o, retireNote: innerData.retireReason as string } : o))
+      : stored;
   });
   // A withdrawal that matched nothing, or a delivered slot, changed nothing.
   const retiredReport = retired as RetireOutputOutcome | undefined;
