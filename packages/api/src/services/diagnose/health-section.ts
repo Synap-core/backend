@@ -36,7 +36,11 @@ import {
 import { isPodAdmin } from "../../utils/workspace-role.js";
 import { isFencedGrant } from "../../access/grant-door-fence.js";
 import { HEALTH_READ_PERMISSION } from "../access-requests/decider.js";
-import { noteAccessRefusal } from "../access-requests/refusals.js";
+import {
+  REFUSAL_WAIT_MS,
+  noteAccessRefusal,
+  withinMs,
+} from "../access-requests/refusals.js";
 import {
   filedRequestSentence,
   refusalRequestOf,
@@ -235,8 +239,7 @@ export async function readHealthSection(
     /**
      * Record the refusal and file the key's access request for the
      * permission (Access P3). Default: `noteAccessRefusal` for the calling
-     * key, awaited (no timer). Resolves to the request's id; null = none
-     * filed, or the filing failed (logged there).
+     * key, waited for at most `REFUSAL_WAIT_MS`. Resolves to the request's id.
      */
     fileRequest?: (permission: string) => Promise<string | null>;
   } = {}
@@ -256,12 +259,15 @@ export async function readHealthSection(
       const fileRequest =
         deps.fileRequest ??
         ((permission: string) =>
-          noteAccessRefusal({
-            keyId: undefined,
-            permissions: [permission],
-            door: "pod_health.read_section",
-            app: !!grant?.clientId,
-          }));
+          withinMs(
+            noteAccessRefusal({
+              keyId: undefined,
+              permissions: [permission],
+              door: "pod_health.read_section",
+              app: !!grant?.clientId,
+            }),
+            REFUSAL_WAIT_MS
+          ));
       const requestId = await fileRequest(HEALTH_READ_PERMISSION).catch(
         () => null
       );

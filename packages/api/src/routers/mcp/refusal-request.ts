@@ -8,10 +8,8 @@
  * the person": the agent has a link to hand the person.
  *
  * Best-effort: recording never fails the call (the refusal is still the
- * answer). The door AWAITS the filing, so the refusal always carries the
- * request when filing succeeds (Approvals v2 wave 1: one shape, no timer);
- * a failed filing (logged in `noteAccessRefusal`) leaves the refusal
- * pointing at `synap_request_access`.
+ * answer), and the door waits at most `REFUSAL_WAIT_MS` for the id; past it,
+ * the refusal points at `synap_request_access` and the record still lands.
  * `call-fence.ts` stays pure; this is its one impure companion.
  */
 
@@ -20,7 +18,11 @@ import {
   mcpToolMissingPermissions,
   mcpToolRefusal,
 } from "../../access/grant-door-fence.js";
-import { noteAccessRefusal } from "../../services/access-requests/refusals.js";
+import {
+  REFUSAL_WAIT_MS,
+  noteAccessRefusal,
+  withinMs,
+} from "../../services/access-requests/refusals.js";
 import { accessRequestReviewUrl } from "../../utils/pod-admin-origin.js";
 import type { McpCallPrincipal } from "./call-fence.js";
 import { toolDefinition } from "./define-tool.js";
@@ -38,12 +40,15 @@ export async function refusalWithRequest(args: {
     if (!grant || !keyId || !door) return args.refusal;
     const missing = mcpToolMissingPermissions(door, grant);
     if (!missing) return args.refusal;
-    const requestId = await noteAccessRefusal({
-      keyId,
-      permissions: missing,
-      door: args.toolName,
-      app: !!grant.clientId,
-    });
+    const requestId = await withinMs(
+      noteAccessRefusal({
+        keyId,
+        permissions: missing,
+        door: args.toolName,
+        app: !!grant.clientId,
+      }),
+      REFUSAL_WAIT_MS
+    );
     return requestId
       ? mcpToolRefusal(
           args.toolName,

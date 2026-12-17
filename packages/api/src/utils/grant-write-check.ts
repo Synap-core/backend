@@ -71,7 +71,11 @@ import {
   type GrantRequest,
 } from "@synap/governance-policy/grants";
 import { covers, placeBeyondPodWideReads } from "@synap-core/types/grants";
-import { noteAccessRefusal } from "../services/access-requests/refusals.js";
+import {
+  REFUSAL_WAIT_MS,
+  noteAccessRefusal,
+  withinMs,
+} from "../services/access-requests/refusals.js";
 import {
   filedRequestSentence,
   refusalRequestOf,
@@ -166,10 +170,9 @@ export interface GrantDenialRecord {
   /** The app the refused key's grant names (`KeyGrant.clientId`), if any. */
   clientId?: string | null;
   /**
-   * The access request this refusal filed (or merged into) for the key: the
-   * refusal carries it (Approvals v2 wave 1, "every refusal carries the
-   * request it filed"). Absent when nothing was filed (no key, an app's key,
-   * a place refusal, "Not now") or the filing failed (logged).
+   * The access request this refusal filed (or merged into) for the key, when
+   * its id came back in time (`REFUSAL_WAIT_MS`): the refusal carries it
+   * (Approvals v2 wave 1, "every refusal carries the request it filed").
    */
   request?: RefusalRequest | null;
 }
@@ -447,20 +450,22 @@ export async function grantWriteDenial(
   // Access P3 (founder decision 3): a permission this key holds NOWHERE is
   // recorded and files the key's ONE request to widen it. A key that holds it
   // in other places was refused where, not what: no request (places are the
-  // key's page). The refusal AWAITS the filing, so it always CARRIES the
-  // request when filing succeeds (Approvals v2 wave 1: the agent hands the
-  // person a link instead of "I can't"; one shape, whatever the load, no
-  // timer). A failed filing never fails the refusal: it resolves null (logged
-  // in `noteAccessRefusal`), and the sentence still names the permission.
+  // key's page). Best-effort: the refusal waits at most `REFUSAL_WAIT_MS` for
+  // the request's id, so it can CARRY the request (Approvals v2 wave 1: the
+  // agent hands the person a link instead of "I can't"); past it, or with no
+  // key, the refusal is the sentence alone and the record still lands.
   const requestId = grantHoldsAnywhere(grant, denied.key)
     ? null
-    : await noteAccessRefusal({
-        // The calling key, read inside (`getRequestApiKeyId`).
-        keyId: undefined,
-        permissions: [denied.key],
-        door: "write",
-        app: !!grant.clientId,
-      });
+    : await withinMs(
+        noteAccessRefusal({
+          // The calling key, read inside (`getRequestApiKeyId`).
+          keyId: undefined,
+          permissions: [denied.key],
+          door: "write",
+          app: !!grant.clientId,
+        }),
+        REFUSAL_WAIT_MS
+      );
   const request = requestId ? refusalRequestOf(requestId) : null;
   const message = request ? `${base} ${filedRequestSentence(request)}` : base;
   recordGrantDenial(message, denied.key, {

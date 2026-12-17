@@ -4,10 +4,8 @@
  * widens the holder's EXISTING key).
  *
  *  - `noteAccessRefusal`: called at the refusal points (the MCP grant fence,
- *    the write gate's grant rung, the health withheld). Best-effort: it never
- *    throws, and resolves to the key's open request id, which the refusal
- *    AWAITS and carries (no timer, Approvals v2 wave 1); a failure resolves
- *    null and is logged,
+ *    the write gate's grant rung). Best-effort and cheap: it never throws,
+ *    never fails or slows the refused request beyond an optional short wait,
  *    and writes at most one upsert per key and permission set per
  *    {@link REFUSAL_WINDOW_MS} (refusals in between are counted in memory and
  *    added on the next write; one made in another run's session still marks
@@ -59,6 +57,8 @@ import { isUuid } from "@synap-core/types/property-render";
 export const REFUSAL_WINDOW_MS = 10_000;
 /** A dismissed request is not re-filed by a refusal for a week ("Not now"). */
 export const NOT_NOW_HOLD_MS = 7 * 24 * 3_600_000;
+/** How long the MCP door waits for the request id before answering without it. */
+export const REFUSAL_WAIT_MS = 400;
 /** The in-memory window's size before it forgets its oldest entries. */
 const WINDOW_ENTRIES_MAX = 5_000;
 
@@ -118,11 +118,8 @@ export function noteAccessRefusal(
       // second run refused the same set inside the window must read its own
       // refusal at its turn end (it would end `completed` otherwise). Once
       // per session per window, after the window's own write.
-      // Waits for the window's own write: a refusal made while it is still
-      // in flight answers with the same request, never null (one shape,
-      // whatever the load: Approvals v2 wave 1).
       if (!sessionId || seen.marked.has(sessionId))
-        return seen.written.then(() => seen.requestId);
+        return Promise.resolve(seen.requestId);
       seen.marked.add(sessionId);
       return seen.written
         .then(() =>
@@ -168,31 +165,26 @@ export function noteAccessRefusal(
         return id;
       })
       // A record that could not be written is the next refusal's to write
-      // (the window entry is dropped); the refusal is still the answer, named
-      // with its permission and no link, and the failure is logged.
-      .catch((err: unknown) => {
+      // (the window entry is dropped); the refusal itself is the answer.
+      .catch(() => {
         windowByKeySet.delete(slot);
-        logFilingFailure(err, input.door);
         return null;
       });
     entry.written = written;
     return written;
-  } catch (err) {
-    logFilingFailure(err, input.door);
+  } catch {
     return Promise.resolve(null);
   }
 }
 
-/**
- * A refusal whose request could not be recorded or filed. Logged to the
- * console: this module carries no logger (see the import note above).
- */
-function logFilingFailure(err: unknown, door: string): void {
-  console.warn(
-    `[access-refusal] the refusal at ${door} could not file its request: ${
-      err instanceof Error ? err.message : String(err)
-    }`
-  );
+/** Wait at most `ms` for a promise; null past it (the promise keeps running). */
+export function withinMs<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  return Promise.race([
+    p,
+    new Promise<null>((resolve) =>
+      setTimeout(() => resolve(null), ms).unref?.()
+    ),
+  ]);
 }
 
 async function recordRefusal(args: {
