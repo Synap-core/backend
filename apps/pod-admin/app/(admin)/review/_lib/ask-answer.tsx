@@ -1416,7 +1416,7 @@ function FormControl({
       }}
     >
       <div className={SECTION_LABEL}>
-        {control.title ?? rt("ask.yourAnswer")}
+        {rt("ask.yourAnswer")}
       </div>
       {control.note && (
         <p className="text-[12.5px] text-foreground/75">{control.note}</p>

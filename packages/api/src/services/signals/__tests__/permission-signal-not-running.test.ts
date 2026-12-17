@@ -34,6 +34,20 @@ describe("signalFromPermissionSession — the agent nobody runs", () => {
     });
   });
 
+  it("a FINISHED run reads ready to review, never 'Agent not running', and offers no start (finding 78c71db2)", () => {
+    const s = signalFromPermissionSession(
+      {
+        ...row,
+        runnerState: null,
+        finished: { agentUserId: "agent-1", agentName: "Hermes" },
+      },
+      NOW
+    );
+    expect(s.waitKind).toBe("try_it");
+    expect(s.why).toBe("Ready to review");
+    expect(s).not.toHaveProperty("notRunningAgent");
+  });
+
   it("a terminal wait names no agent", () => {
     const s = signalFromPermissionSession(
       { ...row, runnerState: "needs_permission" },

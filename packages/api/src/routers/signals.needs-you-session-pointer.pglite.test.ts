@@ -379,6 +379,23 @@ describe("signals: session.needs_you in needs-you (session.room_update retired)"
     expect((await count()).needsYou).toBe(0);
   });
 
+  it("the pointer row IS the question: its title is the open question's words, never 'Needs you: <session>' (plan 25a50ba4 L2)", async () => {
+    const channelId = randomUUID();
+    const s = await seedSession({ channelId });
+    await question(channelId);
+    await notify("session.needs_you", s);
+
+    const rows = await list();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      kind: "notification",
+      title: "Which Stripe account?",
+      // The session stays the row's door and its source.
+      target: { kind: "session", id: s },
+      source: { kind: "session", id: s },
+    });
+  });
+
   it("an agent UPDATE post in the room is not an open question", async () => {
     const channelId = randomUUID();
     const s = await seedSession({ channelId });
