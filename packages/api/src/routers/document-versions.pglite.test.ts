@@ -102,7 +102,12 @@ vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
-import { documentVersionIsDraft, documentVersions, and, eq } from "@synap/database";
+import {
+  documentVersionIsDraft,
+  documentVersions,
+  and,
+  eq,
+} from "@synap/database";
 import { documentsRouter } from "./documents.js";
 import { whiteboardsRouter } from "./whiteboards.js";
 
@@ -135,7 +140,9 @@ function ddlFor(table: PgTable): string {
       ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
       : "";
     const def =
-      c.name === "created_at" || c.name === "updated_at" ? " default now()" : "";
+      c.name === "created_at" || c.name === "updated_at"
+        ? " default now()"
+        : "";
     return `"${c.name}" ${type}${pk}${def}`;
   });
   return `create table "${cfg.name}" (${cols.join(", ")});`;
@@ -143,7 +150,11 @@ function ddlFor(table: PgTable): string {
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
-async function insertDoc(id: string, workspaceId: string | null, type = "markdown") {
+async function insertDoc(
+  id: string,
+  workspaceId: string | null,
+  type = "markdown"
+) {
   await q(
     `insert into documents (id, user_id, workspace_id, title, type, current_version,
        last_saved_version, content_revision, size, metadata, created_at, updated_at)
@@ -235,10 +246,10 @@ beforeAll(async () => {
   for (const t of tables) await h.client!.exec(ddlFor(t));
   // The real constraints, index and triggers of 0533 (its columns already exist).
   await h.client!.exec(MIGRATION_0533);
-  await q(`insert into workspaces (id, owner_id, name) values ($1,$2,'Space')`, [
-    SPACE,
-    OWNER,
-  ]);
+  await q(
+    `insert into workspaces (id, owner_id, name) values ($1,$2,'Space')`,
+    [SPACE, OWNER]
+  );
   await q(
     `insert into workspace_members (id, workspace_id, user_id, role, joined_at)
      values (gen_random_uuid(),$1,$2,'owner',now()), (gen_random_uuid(),$1,$3,'editor',now())`,
@@ -327,7 +338,10 @@ describe("documents.versions.promote — marks a row, adds none", () => {
     await caller(OWNER).versions.promote({ documentId: DOC, versionId: V.v3 });
     expect(await lastRow(DOC)).toBe(V.v3);
     expect(await count(DOC)).toBe(4);
-    expect(await docState(DOC)).toEqual({ ...before, released_version_id: V.v3 });
+    expect(await docState(DOC)).toEqual({
+      ...before,
+      released_version_id: V.v3,
+    });
   });
 
   it("two concurrent promotes get distinct numbers (1 and 2)", async () => {
@@ -397,9 +411,10 @@ describe("documents.versions.promote — marks a row, adds none", () => {
       caller(OWNER).versions.promote({ documentId: DOC, versionId: V.other })
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect((await docState(DOC)).released_version_id).toBeNull();
-    const { rows } = await q(`select kind from document_versions where id = $1`, [
-      V.other,
-    ]);
+    const { rows } = await q(
+      `select kind from document_versions where id = $1`,
+      [V.other]
+    );
     expect(rows[0]).toEqual({ kind: null });
   });
 
@@ -423,7 +438,10 @@ describe("documents.versions.promote — marks a row, adds none", () => {
 
   it("a pod-wide document: its owner releases, a stranger is refused", async () => {
     await expect(
-      caller(STRANGER).versions.promote({ documentId: POD_DOC, versionId: V.pod })
+      caller(STRANGER).versions.promote({
+        documentId: POD_DOC,
+        versionId: V.pod,
+      })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     const out = await caller(OWNER).versions.promote({
       documentId: POD_DOC,
@@ -510,7 +528,10 @@ describe("release guards on version deletes", () => {
     const r = randomUUID();
     await insertVersion(r, BOARD_DOC, 1, 1);
     await insertVersion(randomUUID(), BOARD_DOC, 2, 2);
-    await caller(OWNER).versions.promote({ documentId: BOARD_DOC, versionId: r });
+    await caller(OWNER).versions.promote({
+      documentId: BOARD_DOC,
+      versionId: r,
+    });
     await expect(
       boards(OWNER).deleteVersion({ viewId: BOARD_VIEW, versionId: r })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
@@ -536,12 +557,15 @@ describe("release guards on version deletes", () => {
       await sqlState(
         db
           .delete(documentVersions)
-          .where(and(eq(documentVersions.documentId, DOC), documentVersionIsDraft()))
+          .where(
+            and(eq(documentVersions.documentId, DOC), documentVersionIsDraft())
+          )
       )
     ).toBeNull();
-    const { rows } = await q(`select id from document_versions where document_id = $1`, [
-      DOC,
-    ]);
+    const { rows } = await q(
+      `select id from document_versions where document_id = $1`,
+      [DOC]
+    );
     expect(rows).toEqual([{ id: V.v1 }]);
   });
 

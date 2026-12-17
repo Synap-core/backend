@@ -90,7 +90,9 @@ function ddlFor(table: PgTable): string {
       ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
       : "";
     const def =
-      c.name === "created_at" || c.name === "updated_at" ? " default now()" : "";
+      c.name === "created_at" || c.name === "updated_at"
+        ? " default now()"
+        : "";
     return `"${c.name}" ${type}${pk}${def}`;
   });
   return `create table "${cfg.name}" (${cols.join(", ")});`;
@@ -211,7 +213,10 @@ describe("file push carries releases", () => {
 
     expect(sentTo(WHOLE_HOST, "/api/sync/receive-file")).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ documentId: DOC_A, releasedVersionId: OLD_A }),
+        expect.objectContaining({
+          documentId: DOC_A,
+          releasedVersionId: OLD_A,
+        }),
       ])
     );
     // The row itself is not re-uploaded (its created_at is behind the cursor).
@@ -232,7 +237,9 @@ describe("file push carries releases", () => {
 
   it("the scoped peer gets the release of its space only", () => {
     expect(
-      sentTo(SCOPED_HOST, "/api/sync/receive-file-release").map((b) => b.versionId)
+      sentTo(SCOPED_HOST, "/api/sync/receive-file-release").map(
+        (b) => b.versionId
+      )
     ).toEqual([OLD_A]);
   });
 
@@ -268,13 +275,17 @@ describe("file push carries releases", () => {
     sent = [];
     await handleSyncPushFiles();
     expect(
-      sentTo(WHOLE_HOST, "/api/sync/receive-file-release").map((b) => b.versionId)
+      sentTo(WHOLE_HOST, "/api/sync/receive-file-release").map(
+        (b) => b.versionId
+      )
     ).toEqual([NEW_A]);
     noReleaseDoor.delete(WHOLE_HOST);
     sent = [];
     await handleSyncPushFiles();
     expect(
-      sentTo(WHOLE_HOST, "/api/sync/receive-file-release").map((b) => b.versionId)
+      sentTo(WHOLE_HOST, "/api/sync/receive-file-release").map(
+        (b) => b.versionId
+      )
     ).toEqual([NEW_A]);
     sent = [];
     await handleSyncPushFiles();

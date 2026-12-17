@@ -254,7 +254,12 @@ export async function promoteDocumentVersion(
           "This version changed while it was being released. Nothing was released: try again."
         );
       }
-      release = { releaseNumber: next, label, releasedBy: input.userId, releasedAt };
+      release = {
+        releaseNumber: next,
+        label,
+        releasedBy: input.userId,
+        releasedAt,
+      };
       newRelease = true;
     }
 

@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 180,
+  "eventCount": 181,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -1425,6 +1425,53 @@
           "id": { "type": "string" },
           "title": { "type": "string" }
         },
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "DOCUMENT_RELEASED",
+      "type": "document.release.completed",
+      "label": "Document version released",
+      "domain": "Documents",
+      "description": "A person marked a version of a document as a release (release 1, 2, 3…), or moved the document back to an earlier release. The version itself is not changed.",
+      "subject": { "type": "document", "id": "the document" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": [
+        "id",
+        "label",
+        "newRelease",
+        "releaseNumber",
+        "releasedBy",
+        "title",
+        "versionId"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "versionId": { "type": "string" },
+          "releaseNumber": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "label": { "type": ["string", "null"] },
+          "releasedBy": { "type": "string" },
+          "newRelease": { "type": "boolean" }
+        },
+        "required": [
+          "id",
+          "versionId",
+          "releaseNumber",
+          "label",
+          "releasedBy",
+          "newRelease"
+        ],
         "additionalProperties": {}
       }
     },

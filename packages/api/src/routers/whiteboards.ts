@@ -318,7 +318,10 @@ export const whiteboardsRouter = router({
       const deleted = await db
         .delete(documentVersions)
         .where(
-          and(eq(documentVersions.id, input.versionId), documentVersionIsDraft())
+          and(
+            eq(documentVersions.id, input.versionId),
+            documentVersionIsDraft()
+          )
         )
         .returning({ id: documentVersions.id });
       if (deleted.length === 0) throw releaseRefusal();

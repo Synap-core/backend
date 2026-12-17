@@ -106,7 +106,7 @@ export async function listDocumentVersions(input: ListDocumentVersionsInput) {
   ]);
 
   const page = rows.slice(0, limit);
-  const currentReleaseId = pointed[0]?.id ?? null;
+  const currentReleaseId: string | null = pointed[0]?.id ?? null;
   const names = await resolveActorNames([
     ...page.map((v) => v.authorId),
     ...page.flatMap((v) => (v.releasedBy ? [v.releasedBy] : [])),
@@ -136,7 +136,8 @@ export async function listDocumentVersions(input: ListDocumentVersionsInput) {
         hasStoredSnapshot: !!v.storageKey,
       };
     }),
-    nextCursor: rows.length > limit ? (page[page.length - 1]?.id ?? null) : null,
+    nextCursor:
+      rows.length > limit ? (page[page.length - 1]?.id ?? null) : null,
     currentReleaseId,
     currentVersion: document.currentVersion,
   };

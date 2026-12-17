@@ -58,7 +58,12 @@ export function receivedReleaseColumns(
 ): ReceivedReleaseColumns | null {
   if (fields.kind !== "release") return null;
   const n = fields.releaseNumber;
-  if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || n > 2_147_483_647)
+  if (
+    typeof n !== "number" ||
+    !Number.isInteger(n) ||
+    n < 1 ||
+    n > 2_147_483_647
+  )
     return null;
   if (!fields.releasedBy) return null;
   const at = fields.releasedAt ? new Date(fields.releasedAt) : null;
@@ -151,10 +156,7 @@ export async function markReceivedRelease(input: {
     .update(documentVersions)
     .set(input.release)
     .where(
-      and(
-        eq(documentVersions.id, input.versionId),
-        documentVersionIsDraft()
-      )
+      and(eq(documentVersions.id, input.versionId), documentVersionIsDraft())
     )
     .returning({ id: documentVersions.id });
   return marked.length > 0 ? "marked" : "already_release";

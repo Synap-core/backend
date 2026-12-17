@@ -25,7 +25,15 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 const h = vi.hoisted(() => {
   const state = {
@@ -113,15 +121,19 @@ function ddlFor(table: PgTable): string {
       ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
       : "";
     const def =
-      c.name === "created_at" || c.name === "updated_at" ? " default now()" : "";
+      c.name === "created_at" || c.name === "updated_at"
+        ? " default now()"
+        : "";
     return `"${c.name}" ${type}${pk}${def}`;
   });
   return `create table "${cfg.name}" (${cols.join(", ")});`;
 }
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
-const one = async <T = Record<string, unknown>>(sql: string, params: unknown[]) =>
-  (await q<T>(sql, params)).rows[0];
+const one = async <T = Record<string, unknown>>(
+  sql: string,
+  params: unknown[]
+) => (await q<T>(sql, params)).rows[0];
 
 const OWNER = randomUUID();
 const A = randomUUID(); // granted to the scoped peer
@@ -239,7 +251,9 @@ describe("the pointer (/receive-file)", () => {
     );
     expect(res.status).toBe(200);
     expect(
-      await one(`select released_version_id from documents where id = $1`, [DOC])
+      await one(`select released_version_id from documents where id = $1`, [
+        DOC,
+      ])
     ).toEqual({ released_version_id: R });
     expect(await resolvedRelease(DOC)).toBeNull();
 
@@ -260,10 +274,16 @@ describe("the pointer (/receive-file)", () => {
 
   it("a sender that predates releases (no field) leaves the pointer as it is", async () => {
     const R = randomUUID();
-    await post("/receive-file", WHOLE_TOKEN, file(DOC, { releasedVersionId: R }));
+    await post(
+      "/receive-file",
+      WHOLE_TOKEN,
+      file(DOC, { releasedVersionId: R })
+    );
     await post("/receive-file", WHOLE_TOKEN, file(DOC));
     expect(
-      await one(`select released_version_id from documents where id = $1`, [DOC])
+      await one(`select released_version_id from documents where id = $1`, [
+        DOC,
+      ])
     ).toEqual({ released_version_id: R });
   });
 });
@@ -274,7 +294,11 @@ describe("a release marked after its row was sent (/receive-file-release)", () =
     await post("/receive-file", WHOLE_TOKEN, file(DOC));
     await post("/receive-file-version", WHOLE_TOKEN, version(DOC, R));
     expect((await versionRow(R))!.kind).toBeNull();
-    await post("/receive-file", WHOLE_TOKEN, file(DOC, { releasedVersionId: R }));
+    await post(
+      "/receive-file",
+      WHOLE_TOKEN,
+      file(DOC, { releasedVersionId: R })
+    );
     expect(await resolvedRelease(DOC)).toBeNull();
 
     const res = await post("/receive-file-release", WHOLE_TOKEN, {
@@ -291,7 +315,11 @@ describe("a release marked after its row was sent (/receive-file-release)", () =
   it("a release held here is frozen: sent again, nothing changes", async () => {
     const R = randomUUID();
     await post("/receive-file", WHOLE_TOKEN, file(DOC));
-    await post("/receive-file-version", WHOLE_TOKEN, version(DOC, R, release(1)));
+    await post(
+      "/receive-file-version",
+      WHOLE_TOKEN,
+      version(DOC, R, release(1))
+    );
     const res = await post("/receive-file-release", WHOLE_TOKEN, {
       versionId: R,
       documentId: DOC,
@@ -317,7 +345,11 @@ describe("a release marked after its row was sent (/receive-file-release)", () =
     const theirs = randomUUID();
     const sentReleased = randomUUID();
     await post("/receive-file", WHOLE_TOKEN, file(DOC));
-    await post("/receive-file-version", WHOLE_TOKEN, version(DOC, mine, release(1)));
+    await post(
+      "/receive-file-version",
+      WHOLE_TOKEN,
+      version(DOC, mine, release(1))
+    );
     await post("/receive-file-version", WHOLE_TOKEN, version(DOC, theirs));
     const res = await post("/receive-file-release", WHOLE_TOKEN, {
       versionId: theirs,

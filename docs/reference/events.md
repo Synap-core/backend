@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 180 event types its doors emit or log. 92 reach reactions and webhooks, 87 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 181 event types its doors emit or log. 93 reach reactions and webhooks, 88 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -93,11 +93,12 @@ The pod's fact catalog: the 180 event types its doors emit or log. 92 reach reac
 
 ### Documents
 
-| Event type                  | Name             | Description                        | Subject                  | Reach   | Waitable | Filter keys   |
-| --------------------------- | ---------------- | ---------------------------------- | ------------------------ | ------- | -------- | ------------- |
-| `document.create.completed` | Document created | Fires after a document is created. | `document`: the document | fan-out | yes      |               |
-| `document.update.completed` | Document updated | Fires after a document is updated. | `document`: the document | fan-out | yes      | `id`, `title` |
-| `document.delete.completed` | Document deleted | Fires after a document is deleted. | `document`: the document | fan-out | yes      | `id`, `title` |
+| Event type                   | Name                      | Description                                                                                                                                                   | Subject                  | Reach   | Waitable | Filter keys                                                                      |
+| ---------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ | ------- | -------- | -------------------------------------------------------------------------------- |
+| `document.create.completed`  | Document created          | Fires after a document is created.                                                                                                                            | `document`: the document | fan-out | yes      |                                                                                  |
+| `document.update.completed`  | Document updated          | Fires after a document is updated.                                                                                                                            | `document`: the document | fan-out | yes      | `id`, `title`                                                                    |
+| `document.release.completed` | Document version released | A person marked a version of a document as a release (release 1, 2, 3…), or moved the document back to an earlier release. The version itself is not changed. | `document`: the document | fan-out | yes      | `id`, `label`, `newRelease`, `releaseNumber`, `releasedBy`, `title`, `versionId` |
+| `document.delete.completed`  | Document deleted          | Fires after a document is deleted.                                                                                                                            | `document`: the document | fan-out | yes      | `id`, `title`                                                                    |
 
 ### Capture
 

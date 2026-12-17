@@ -19389,6 +19389,29 @@ declare const OperationalEventTypes: {
 		readonly type: "document.delete.completed";
 		readonly waitable: true;
 	};
+	readonly DOCUMENT_RELEASED: {
+		readonly class: "fact";
+		readonly description: "A person marked a version of a document as a release (release 1, 2, 3\u2026), or moved the document back to an earlier release. The version itself is not changed.";
+		readonly domain: "Documents";
+		readonly label: "Document version released";
+		readonly payload: import("zod").ZodObject<{
+			id: import("zod").ZodString;
+			label: import("zod").ZodNullable<import("zod").ZodString>;
+			newRelease: import("zod").ZodBoolean;
+			releaseNumber: import("zod").ZodNumber;
+			releasedBy: import("zod").ZodString;
+			title: import("zod").ZodOptional<import("zod").ZodString>;
+			versionId: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the document";
+			readonly type: "document";
+		};
+		readonly type: "document.release.completed";
+		readonly waitable: true;
+	};
 	readonly DOCUMENT_UPDATED: {
 		readonly class: "fact";
 		readonly description: "Fires after a document is updated.";
@@ -27694,6 +27717,20 @@ export interface InboundWebhookSource {
 	inboundPath: string;
 	/** The full payload URL, or null when the pod has no `PUBLIC_URL`. */
 	inboundUrl: string | null;
+}
+export interface PromoteDocumentVersionResult {
+	documentId: string;
+	versionId: string;
+	releaseNumber: number;
+	label: string | null;
+	releasedBy: string;
+	releasedAt: Date;
+	/** The document's release pointer after the call (= versionId). */
+	releasedVersionId: string;
+	/** True when this call marked the row; false when it was a release already. */
+	newRelease: boolean;
+	/** True when this call moved the document's pointer. */
+	pointerMoved: boolean;
 }
 export type PdfEngineState = "down" | "off" | "ok";
 declare const PDF_REFUSAL_CODES: {
@@ -51111,6 +51148,79 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: string;
 			};
 		}>;
+		versions: import("@trpc/server").TRPCBuiltRouter<{
+			ctx: Context;
+			errorShape: {
+				code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+				data: {
+					candidates?: {
+						id: string;
+						title: string | null;
+						type: string;
+					}[] | undefined;
+					captureQuestionStatus?: string | undefined;
+					causeUrl?: string | undefined;
+					code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+					currentStatus?: string | null;
+					errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+					expectedStatus?: string | null;
+					fieldErrors?: FieldErrors;
+					httpStatus: number;
+					opRef?: string | undefined;
+					path?: string;
+					pendingProposalId?: string | undefined;
+					proposalId?: string | undefined;
+					reasonCode?: string;
+					stack?: string;
+				};
+				message: string;
+			};
+			meta: object;
+			transformer: true;
+		}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+			list: import("@trpc/server").TRPCQueryProcedure<{
+				input: {
+					cursor?: string | null | undefined;
+					documentId: string;
+					kind?: "all" | "release" | undefined;
+					limit?: number | undefined;
+				};
+				meta: object;
+				output: {
+					currentReleaseId: string | null;
+					currentVersion: number;
+					nextCursor: string | null;
+					versions: {
+						authorId: string;
+						authorKind: "ai" | "system" | "user";
+						authorName: string | null;
+						createdAt: Date;
+						hasStoredSnapshot: boolean;
+						id: string;
+						isCurrentRelease: boolean;
+						kind: "draft" | "release";
+						label: string | null;
+						message: string | null;
+						mimeType: string | null;
+						releaseNumber: number | null;
+						releasedAt: Date | null;
+						releasedBy: string | null;
+						releasedByName: string | null;
+						size: number;
+						version: number;
+					}[];
+				};
+			}>;
+			promote: import("@trpc/server").TRPCMutationProcedure<{
+				input: {
+					documentId: string;
+					label?: string | null | undefined;
+					versionId: string;
+				};
+				meta: object;
+				output: PromoteDocumentVersionResult;
+			}>;
+		}>>;
 	}>>;
 	entities: import("@trpc/server").TRPCBuiltRouter<{
 		ctx: Context;
