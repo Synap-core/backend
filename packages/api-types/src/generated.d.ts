@@ -24769,8 +24769,15 @@ export interface AskCost {
  *   - `duplicate-ignored`— an idempotent replay of a prior write; no second row.
  *                          The receipt still carries the prior id (same shape as a
  *                          first write) so the caller lands on the real record.
+ *   - `pending`          — still running when its request's budget ended
+ *                          (`services/write-receipts/write-requests.ts`): NOT a
+ *                          failure and not written yet; its `operationId` reads
+ *                          the answer, and a retry replays it. (Not the
+ *                          `writeReceipt.state: "pending"` of a create/capture
+ *                          receipt, which means proposed: that wire word is read
+ *                          by every client and stays.)
  */
-export type WriteAckState = "applied" | "duplicate-ignored" | "proposed";
+export type WriteAckState = "applied" | "duplicate-ignored" | "pending" | "proposed";
 export interface PostChannelMessageResult {
 	success: true;
 	messageId: string;
@@ -27752,6 +27759,50 @@ export interface DocumentOwner {
 	entityId: string;
 	/** The owning entity's kind (its profile slug; the legacy `type` without one). */
 	profileSlug: string;
+}
+declare const DOCUMENT_AT_CONTRACT: 1;
+/** What an `at` asks for, parsed. */
+export type DocumentAtRef = {
+	kind: "latest";
+} | {
+	kind: "released";
+} | {
+	kind: "release";
+	releaseNumber: number;
+} | {
+	kind: "version";
+	versionId: string;
+} | {
+	kind: "label";
+	label: string;
+};
+/** The release a version row is, when it is one. */
+export interface DocumentAtRelease {
+	number: number;
+	label: string | null;
+	releasedAt: Date;
+	releasedBy: string;
+}
+/**
+ * Which ref resolved, carried by every `at` answer (the versioned read
+ * contract): what was asked, how it was read, and the version row served.
+ */
+export interface DocumentAtResolution {
+	contract: typeof DOCUMENT_AT_CONTRACT;
+	/** The `at` the caller sent, trimmed (`latest` when absent). */
+	asked: string;
+	/** How it was read: the grammar's form. */
+	ref: DocumentAtRef["kind"];
+	/** True only for `latest`: the one state an edit may start from. */
+	isLatest: boolean;
+	/** The version row served; null for `latest` (the live body is no row). */
+	versionId: string | null;
+	/** That row's `version` (informational: version numbers repeat). */
+	version: number | null;
+	/** When that row was written. */
+	createdAt: Date | null;
+	/** The release that row is, or null for a draft and for `latest`. */
+	release: DocumentAtRelease | null;
 }
 declare const CAPTURE_STATUSES: readonly [
 	"structured",
@@ -35182,6 +35233,19 @@ export interface PresenceRecoveryRequest {
 	maturesAt: Date;
 	cancelledAt: Date | null;
 	completedAt: Date | null;
+}
+export interface OrchestratorHandOffState {
+	workspaceId: string;
+	enabled: boolean;
+	/** The active row, so a surface can name it; null when off. */
+	ruleId: string | null;
+	/** The orchestrator the switch is about right now (null = none yet). */
+	orchestrator: {
+		agentUserId: string | null;
+		name: string;
+	};
+	/** The one sentence a surface shows beside the switch (en). */
+	line: string;
 }
 /** May a run of this playbook start on a person's pre-approval? */
 export type PreApprovalEligibility = {
@@ -46222,6 +46286,68 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				sessionId: string | null;
 			}) | {
+				dedupCandidates: Record<string, DegradedDedupCandidate[]>;
+				dedupSkipped?: true | undefined;
+				degraded: true;
+				degradedDetail: DegradedCaptureDetail;
+				degradedReason: (string & {}) | ("is_auth_error" | "is_empty_result" | "is_invalid_response");
+				extraction: {
+					degraded: boolean;
+					degradedReason: "image_format_not_read";
+					extractor: string;
+					kind: string;
+					warnings: string[];
+				};
+				followUp: string | StructuredFollowUp | null;
+				formSpec: null;
+				intake: {
+					degradedSourceKept?: boolean;
+					errors?: string[];
+					originalRetainedUntilStructured?: true;
+					requestedSessionIgnored: boolean;
+					sessionSource: "failed" | "minted" | "provided";
+					sourceDocumentIds: string[];
+					sourcesKept?: boolean;
+					status: "failed" | "partial" | "recorded";
+				};
+				mentions: DegradedCaptureMention[];
+				proposals: {
+					confidence: number;
+					description: string | undefined;
+					profileSlug: string;
+					properties: {
+						content: string;
+					};
+					tempId: string;
+					title: string;
+				}[];
+				reader?: {
+					author: string | null;
+					imageUrl: string | null;
+					sourceUrl: string;
+					status: "enriched";
+					text: string;
+					title: string;
+				} | {
+					sourceUrl: string;
+					status: "unavailable";
+				} | {
+					billing: UrlReaderOffer["billing"];
+					billingHint?: string;
+					installSlug: string;
+					name: string;
+					sourceUrl: string;
+					status: "install";
+				} | undefined;
+				relations: Array<{
+					relationType: string;
+					sourceTempId: string;
+					targetTempId: string;
+				}>;
+				sessionId: string | null;
+				targetProjectId: string | null;
+				targetWorkspaceId: string | null;
+			} | {
 				architectureSuggestions?: {
 					confidence?: number;
 					kind?: "new_workspace" | "playbook" | "project" | "role" | "view" | "workspace_template";
@@ -47081,6 +47207,68 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				sessionId: string | null;
 			}) | {
+				dedupCandidates: Record<string, DegradedDedupCandidate[]>;
+				dedupSkipped?: true | undefined;
+				degraded: true;
+				degradedDetail: DegradedCaptureDetail;
+				degradedReason: (string & {}) | ("is_auth_error" | "is_empty_result" | "is_invalid_response");
+				extraction: {
+					degraded: boolean;
+					degradedReason: "image_format_not_read";
+					extractor: string;
+					kind: string;
+					warnings: string[];
+				};
+				followUp: string | StructuredFollowUp | null;
+				formSpec: null;
+				intake: {
+					degradedSourceKept?: boolean;
+					errors?: string[];
+					originalRetainedUntilStructured?: true;
+					requestedSessionIgnored: boolean;
+					sessionSource: "failed" | "minted" | "provided";
+					sourceDocumentIds: string[];
+					sourcesKept?: boolean;
+					status: "failed" | "partial" | "recorded";
+				};
+				mentions: DegradedCaptureMention[];
+				proposals: {
+					confidence: number;
+					description: string | undefined;
+					profileSlug: string;
+					properties: {
+						content: string;
+					};
+					tempId: string;
+					title: string;
+				}[];
+				reader?: {
+					author: string | null;
+					imageUrl: string | null;
+					sourceUrl: string;
+					status: "enriched";
+					text: string;
+					title: string;
+				} | {
+					sourceUrl: string;
+					status: "unavailable";
+				} | {
+					billing: UrlReaderOffer["billing"];
+					billingHint?: string;
+					installSlug: string;
+					name: string;
+					sourceUrl: string;
+					status: "install";
+				} | undefined;
+				relations: Array<{
+					relationType: string;
+					sourceTempId: string;
+					targetTempId: string;
+				}>;
+				sessionId: string | null;
+				targetProjectId: string | null;
+				targetWorkspaceId: string | null;
+			} | {
 				architectureSuggestions?: {
 					confidence?: number;
 					kind?: "new_workspace" | "playbook" | "project" | "role" | "view" | "workspace_template";
@@ -50796,6 +50984,34 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				fileUrlPath?: string | undefined;
 				format: "raw" | "readable";
 				owner?: DocumentOwner | null;
+			};
+		}>;
+		getAt: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				at?: string | undefined;
+				documentId: string;
+				format?: "raw" | "readable" | undefined;
+			};
+			meta: object;
+			output: {
+				at: DocumentAtResolution;
+				content: string;
+				contentOmitted?: "binary" | undefined;
+				document: {
+					createdAt: Date;
+					currentVersion: number;
+					id: string;
+					language: string | null;
+					mimeType: string | null;
+					releasedVersionId: string | null;
+					title: string;
+					type: string;
+					updatedAt: Date;
+					workspaceId: string | null;
+				};
+				fileUrlPath?: string | null | undefined;
+				format: "raw" | "readable";
+				revision?: number | undefined;
 			};
 		}>;
 		getGlobal: import("@trpc/server").TRPCQueryProcedure<{
@@ -56890,6 +57106,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				rungs: NextRungProjection[];
 			};
 		}>;
+		orchestratorHandOff: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				workspaceId: string;
+			};
+			meta: object;
+			output: OrchestratorHandOffState;
+		}>;
 		ownOrganiseDefault: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -57058,6 +57281,44 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: WriteActionModeResult;
+		}>;
+		setOrchestratorHandOff: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				enabled: boolean;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+				workspaceId: string;
+			};
+			meta: object;
+			output: OrchestratorHandOffState;
 		}>;
 		setOwnOrganiseDefault: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -66434,7 +66695,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				action: {
 					input: unknown;
-					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodMode" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
+					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOrchestratorHandOff" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodMode" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
 				};
 			} | {
 				oauthConsent: {
