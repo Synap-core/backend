@@ -61,6 +61,31 @@ export function automationDefinitionHash(
   return `sha256:${createHash("sha256").update(stableStringify(content)).digest("hex")}`;
 }
 
+/**
+ * The stored approval is the OWNER's and still matches the stored definition:
+ * what an owner's later save (the update door) or a move (`moveToSpace`) may
+ * carry forward. Anything else is left to lapse, never re-stamped.
+ */
+export function automationApprovalHolds(
+  row: AutomationDefinitionContent & {
+    createdBy: string;
+    approvedByUserId: string | null;
+    approvedDefinitionHash: string | null;
+  }
+): boolean {
+  return (
+    row.approvedByUserId === row.createdBy &&
+    row.approvedDefinitionHash !== null &&
+    row.approvedDefinitionHash ===
+      automationDefinitionHash({
+        flowDefinition: row.flowDefinition,
+        triggerType: row.triggerType,
+        triggerConfig: row.triggerConfig,
+        workspaceId: row.workspaceId,
+      })
+  );
+}
+
 /** The automation columns the resolver reads. */
 export interface AutomationPrincipalRow {
   createdBy: string;

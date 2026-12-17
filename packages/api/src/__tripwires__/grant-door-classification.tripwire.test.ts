@@ -764,6 +764,14 @@ const GRANT_CHECKED_DEEPER: Readonly<
     ],
     why: "surface.detach through checkPermissionOrPropose in the service's one gate (an agent's detach is a proposal), shared with tRPC surfaces.detach and MCP synap_attach_surface {detach: true}",
   },
+  "POST /automations/:automationId/move": {
+    chain: [
+      { name: "moveObjectDoor", file: "services/workspace-ops-doors.ts" },
+      { name: "moveToSpace", file: "services/move-to-space.ts" },
+      { name: "gate", file: "services/move-to-space.ts" },
+    ],
+    why: "a move is workspace.update on the destination through checkPermissionOrPropose in the move door's one gate (ADMIN floor: an agent proposes), shared with MCP synap_move_entities automationIds and tRPC automations.move",
+  },
   "POST /proposals/:id/reject": {
     chain: [{ name: "reject", file: "routers/proposals.ts" }],
     why: "proposals.reject asks the key's proposal.reject right first (assertMayDecideProposal), then the proposal's own space through assertCanReviewProposal",

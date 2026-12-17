@@ -108,6 +108,7 @@ import {
   ownerAndActor,
   insertAutomation,
   automationDefinitionHash,
+  automationApprovalHolds,
   setAutomationStatus,
   withCronTimezone,
   syncPlaybookRunStarters,
@@ -976,29 +977,6 @@ async function personWritingId(
   // flow (`runApprovingNoDefinition`, security re-review 2b).
   if (actingAgent || !ctx.userId || approvesNoDefinition()) return null;
   return (await personIsApproving(ctx, ctx.userId)) ? ctx.userId : null;
-}
-
-/** The stored approval is the OWNER's and still matches the stored flow. */
-function approvalHolds(row: {
-  createdBy: string;
-  approvedByUserId: string | null;
-  approvedDefinitionHash: string | null;
-  flowDefinition: unknown;
-  triggerType: string;
-  triggerConfig: unknown;
-  workspaceId: string | null;
-}): boolean {
-  return (
-    row.approvedByUserId === row.createdBy &&
-    row.approvedDefinitionHash !== null &&
-    row.approvedDefinitionHash ===
-      automationDefinitionHash({
-        flowDefinition: row.flowDefinition,
-        triggerType: row.triggerType,
-        triggerConfig: row.triggerConfig,
-        workspaceId: row.workspaceId,
-      })
-  );
 }
 
 /** Why a status move wrote nothing: the row moved meanwhile, or it is archived. */
@@ -3056,7 +3034,7 @@ export const automationsRouter = router({
         (input.flowDefinition !== undefined ||
           ((input.triggerType !== undefined ||
             input.triggerConfig !== undefined) &&
-            approvalHolds(existing)))
+            automationApprovalHolds(existing)))
       ) {
         updates.approvedByUserId = writer;
         updates.approvedDefinitionHash =
@@ -3365,6 +3343,42 @@ export const automationsRouter = router({
       }
 
       return { status: "paused" };
+    }),
+
+  // ── Move ────────────────────────────────────────────────────────────────────
+
+  /**
+   * Move an automation into another space: the one move door
+   * (`moveObjectDoor` → `moveToSpace`), shared with Hub REST
+   * `POST /automations/:id/move` and MCP `synap_move_entities automationIds`.
+   * Refused, naming each, when its webhook source or trigger scope is not in
+   * that space; an agent proposes; `warnings` says what lapsed.
+   */
+  move: protectedProcedure
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        workspaceId: z.string().uuid(),
+        reasoning: z.string().max(2000).optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      // Dynamic: the doors module imports routers that import this one.
+      const { moveObjectDoor } =
+        await import("../services/workspace-ops-doors.js");
+      return moveObjectDoor(
+        {
+          userId: ctx.userId,
+          scopes: [],
+          agentUserId: (await actingAgentUserId(ctx)) ?? null,
+        },
+        {
+          objectType: "automation",
+          objectId: input.id,
+          workspaceId: input.workspaceId,
+          ...(input.reasoning ? { reasoning: input.reasoning } : {}),
+        }
+      );
     }),
 
   // ── Runs: list ──────────────────────────────────────────────────────────────

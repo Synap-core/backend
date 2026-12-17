@@ -43,7 +43,7 @@ import {
   archiveWorkspaceDoor,
   fileIntoProjectDoor,
   grantProfileAccessDoor,
-  movePlaybooksDoor,
+  moveObjectsDoor,
   shareWithSpaceDoor,
   moveEntitiesDoor,
   renameWorkspaceDoor,
@@ -1077,18 +1077,23 @@ export const workspaceHandlers = {
     requireScope(apiKeyScopes, "mcp.write", toolName);
     const entityIds = args.entityIds ?? [];
     const playbookIds = args.playbookIds ?? [];
+    const automationIds = args.automationIds ?? [];
     const { workspaceId } = args;
-    // Cross-field: exactly one of the two lists, non-empty.
-    if ((entityIds.length === 0) === (playbookIds.length === 0)) {
+    // Cross-field: exactly one of the three lists, non-empty.
+    const named = [entityIds, playbookIds, automationIds].filter(
+      (ids) => ids.length > 0
+    );
+    if (named.length !== 1) {
       return ok({
         error:
-          "workspaceId and one of entityIds or playbookIds (non-empty) are required",
+          "workspaceId and exactly one of entityIds, playbookIds or automationIds (non-empty) are required",
       });
     }
-    if (playbookIds.length > 0) {
+    if (entityIds.length === 0) {
       return ok(
-        await movePlaybooksDoor(opsActor(ctx), {
-          playbookIds,
+        await moveObjectsDoor(opsActor(ctx), {
+          objectType: playbookIds.length > 0 ? "playbook" : "automation",
+          objectIds: playbookIds.length > 0 ? playbookIds : automationIds,
           workspaceId,
           reasoning: readReasoning(args),
         })
