@@ -57,6 +57,13 @@ export interface FrameReadLens {
    * host answers from sample data (`review-mode.ts`).
    */
   withMyData?: boolean;
+  /**
+   * The command bar's pod-wide read (frame contract 39): the frame asked
+   * (`lens: "pod"`) and its host is the command bar slot's
+   * (`createModuleFrameHost` `podLens`). The door reads the viewer's whole
+   * floor, and refuses it for any cell but the command bar's.
+   */
+  podWide?: boolean;
 }
 
 /**
@@ -145,7 +152,9 @@ export function reviewLens(
 export type FrameRead = (
   op: CellBridgeReadOp,
   params: Record<string, CellBridgeParamValue>,
-  load?: CellBridgeReadLoad
+  load?: CellBridgeReadLoad,
+  /** Only from a command bar's host whose frame asked (frame contract 39). */
+  lens?: { podWide: true }
 ) => Promise<unknown>;
 
 /** The code the door answers (400) to a project filter it cannot narrow a read to. */
@@ -199,13 +208,19 @@ export function readThroughFrameDoor(
     params,
     // A cell reads in the host's lens; a page and a cell version read in
     // their own space.
-    ...(surface.kind === "cell" || surface.kind === "draft"
-      ? {
-          workspaceId: lens.workspaceId,
-          ...(lens.projectId ? { projectId: lens.projectId } : {}),
-          ...(lens.projectFilter ? { projectFilter: lens.projectFilter } : {}),
-        }
-      : {}),
+    ...(surface.kind === "cell" && lens.podWide === true
+      ? // Pod-wide (the command bar): the page's space only names which
+        // cell row is meant; no project narrows it (the door refuses both).
+        { workspaceId: lens.workspaceId, podWide: true }
+      : surface.kind === "cell" || surface.kind === "draft"
+        ? {
+            workspaceId: lens.workspaceId,
+            ...(lens.projectId ? { projectId: lens.projectId } : {}),
+            ...(lens.projectFilter
+              ? { projectFilter: lens.projectFilter }
+              : {}),
+          }
+        : {}),
     // Only a review surface carries the person's opt-in, and only when given.
     ...(surface.kind === "cell-version" && lens.withMyData === true
       ? { withMyData: true }
@@ -235,6 +250,14 @@ export function frameReadFor(
       throw new Error(CELL_FRAME_NO_READS);
     };
   }
-  return (op, params, load) =>
-    readThroughFrameDoor(client, surface, op, params, lens, cache, load);
+  return (op, params, load, asked) =>
+    readThroughFrameDoor(
+      client,
+      surface,
+      op,
+      params,
+      asked?.podWide ? { ...lens, podWide: true } : lens,
+      cache,
+      load
+    );
 }

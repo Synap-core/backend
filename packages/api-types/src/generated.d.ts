@@ -8190,6 +8190,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "graph.skeleton": readonly [
 		"version"
 	];
+	readonly "intelligence.commands": readonly [
+		"limit"
+	];
 	readonly "kinds.map": readonly [
 	];
 	readonly "lens.page": readonly [
@@ -8256,6 +8259,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "proposals.get": readonly [
 		"id"
 	];
+	readonly "query.understand": readonly [
+		"query"
+	];
 	readonly "relations.from": readonly [
 		"sourceIds",
 		"type",
@@ -8266,6 +8272,7 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"query",
 		"collections",
 		"entityTypes",
+		"viewTypes",
 		"limit",
 		"prefix"
 	];
@@ -8387,6 +8394,10 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 		readonly targetEntityId: "uuid!";
 		readonly type: "slug64!";
 	};
+	readonly create_rule: {
+		readonly scope: "string";
+		readonly text: "text!";
+	};
 	readonly delete_entity: {
 		readonly id: "uuid!";
 	};
@@ -8394,9 +8405,16 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 		readonly params: "object";
 		readonly verbId: "string!";
 	};
+	readonly run_command: {
+		readonly argumentValues: "object";
+		readonly commandId: "uuid!";
+	};
 	readonly run_playbook: {
 		readonly params: "object";
 		readonly playbookId: "uuid!";
+	};
+	readonly start_session: {
+		readonly goal: "text!";
 	};
 	readonly update_entity: {
 		readonly expectedStatus: "string|null";
@@ -54406,6 +54424,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				title?: string | null | undefined;
 				trackId?: string | null | undefined;
 				trackStage?: string | null | undefined;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
 				workspaceId?: string | null | undefined;
 			};
 			meta: object;
@@ -59552,6 +59574,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					rowEntityIds?: string[] | undefined;
 					text?: string | undefined;
 					type: "documents" | "entities" | "text" | "viewRows";
+					viewId?: string | undefined;
+				} | undefined;
+				viewContext?: {
+					typeKey?: string | undefined;
 					viewId?: string | undefined;
 				} | undefined;
 			};
@@ -72283,6 +72309,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				sentence?: unknown;
 				strength?: "guidance" | "must" | undefined;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
 			};
 			meta: object;
 			output: CreateRuleGovernedResult;
@@ -73386,6 +73416,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				loadId?: unknown;
 				op: string;
 				params?: Record<string, unknown> | undefined;
+				podWide?: boolean | undefined;
 				projectFilter?: string | null | undefined;
 				projectId?: string | null | undefined;
 				surface: {
