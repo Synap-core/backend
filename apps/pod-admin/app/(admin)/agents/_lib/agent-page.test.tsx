@@ -577,10 +577,10 @@ describe("/agents/[id] — an agent that can't start", () => {
         "Nothing on its computer starts agents yet. Set that computer up to start its agents."
       );
       // Windows is never handed the macOS/Linux service command.
-      expect(html).toContain(">npx @synap-core/cli@next waker</code>");
+      expect(html).toContain(">npx @synap-core/cli@latest waker</code>");
       expect(html).not.toContain("synap waker install");
       expect(html).toContain(
-        'aria-label="Copy npx @synap-core/cli@next waker"'
+        'aria-label="Copy npx @synap-core/cli@latest waker"'
       );
       expect(html).toContain(`href="/devices/${COMPUTER}#start-agents"`);
       // The fix is not a fact any more, and never a bare <code> there.
@@ -598,7 +598,7 @@ describe("/agents/[id] — an agent that can't start", () => {
     wake("no_waker");
     try {
       const html = renderToStaticMarkup(<AgentPage />);
-      expect(html).not.toContain("@synap-core/cli@next waker");
+      expect(html).not.toContain("@synap-core/cli@latest waker");
       expect(html).toContain(`href="/devices/${COMPUTER}#start-agents"`);
     } finally {
       h.answers.delete("agentUsers.roster");

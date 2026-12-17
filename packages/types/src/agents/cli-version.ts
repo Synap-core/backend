@@ -18,12 +18,21 @@
  */
 
 /**
- * The oldest CLI that may start work. "1.13.0" = the newest stable released
- * today (npm `latest`): the bump to the first stable with the run claim
- * (1.13.1) lands once 1.13.1 is npm `latest`, never before (a `next` build,
- * 1.13.1-next.*, sorts below 1.13.1).
+ * The oldest CLI that may start work: 1.13.3, the newest stable released
+ * (npm `latest`, 16 Dec 2026). It updates itself when the pod answers
+ * `cli_outdated` (synap-cli#153; older ones just fail), never runs with the
+ * person's GitHub login (#171), starts a run in the role it was handed
+ * (#172) and fills the `{cwd}` wake placeholder (#173). Raised only once the
+ * version is npm `latest`, never before.
+ *
+ * A plain release, never a prerelease floor: a `next` build is
+ * `<release>-next.<YYYYMMDD>.<sha7>` (synap-cli `scripts/release-version.mjs`)
+ * and two builds of one day sort by their sha, which is not an order
+ * (1.13.3-next.20261216.bf289f4, without #171 and #173, sorts ABOVE
+ * 1.13.3-next.20261216.7cf23fc, which has them). So every 1.13.3-next.* is
+ * refused; the next builds after this release are 1.13.4-next.* and pass.
  */
-export const CLI_MIN_VERSION = "1.13.0";
+export const CLI_MIN_VERSION = "1.13.3";
 
 /** The refusal code a computer below the minimum is answered (HTTP 426). */
 export const CLI_OUTDATED = "cli_outdated" as const;
