@@ -37,6 +37,9 @@ const NULLABLE =
 const TEXT_EDITS =
   "textEdits added to the patch in ac87e604, after the manifest was frozen";
 
+const NEEDS_YOU_PAGING =
+  "synap_needs_you pages one fold (fold, offset, detail: lean; findings 40df8ee6, c918009d), after the manifest was frozen";
+
 const HOME_ANY_SURFACE =
   "a Home is any surface: synap_set_start_page takes a document (`documentId`) and names a space OR a project (`projectId`), so `workspaceId` is optional, after the manifest was frozen";
 
@@ -102,6 +105,14 @@ const HAND_ROLE =
   "the role travels with the hand-off (orchestration, founder 15 Dec 2026, backend#1987): a hand-off names the role the agent wears, after the manifest was frozen";
 
 const ACCEPTED: Record<string, string> = {
+  ...Object.fromEntries(
+    [
+      "synap_needs_you.properties.fold",
+      "synap_needs_you.properties.offset",
+      "synap_needs_you.properties.detail",
+      "synap_needs_you.properties.limit.description",
+    ].map((p) => [p, NEEDS_YOU_PAGING])
+  ),
   "synap_create_cell.properties.contentKind.enum": BAR_KIND,
   "synap_create_cell.properties.contentKind.description": BAR_KIND,
   "synap_start_session.properties.role": HAND_ROLE,

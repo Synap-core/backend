@@ -40091,6 +40091,23 @@ export interface StatusBanner {
 	/** Distinct issues, newest first. */
 	issues: StatusBannerIssue[];
 }
+declare const NEEDS_YOU_FOLD_KEYS: readonly [
+	"needs_you",
+	"working",
+	"stopped",
+	"review_later",
+	"from_system",
+	"changes_to_review"
+];
+export type NeedsYouFoldKey = (typeof NEEDS_YOU_FOLD_KEYS)[number];
+/** The page facts a folded read states (`pageSlice`'s shape, plus the fold). */
+export interface NeedsYouPaging {
+	fold: NeedsYouFoldKey;
+	total: number;
+	offset: number;
+	/** Present ONLY while another page exists. */
+	nextOffset?: number;
+}
 export interface UnfinishedCapture {
 	sessionId: string;
 	title: string | null;
@@ -71450,8 +71467,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		needsYou: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				automationId?: string | undefined;
+				detail?: "full" | "lean" | undefined;
+				fold?: "changes_to_review" | "from_system" | "needs_you" | "review_later" | "stopped" | "working" | undefined;
 				include?: "context"[] | undefined;
 				limit?: number | undefined;
+				offset?: number | undefined;
 				profileSlug?: string | undefined;
 				projectId?: string | undefined;
 				sessionId?: string | undefined;
@@ -71554,6 +71574,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					truncated: boolean;
 				}>;
 				lens: "needs-you";
+				paging?: NeedsYouPaging;
 				rows: NeedsYouClassifiedRows;
 				truncated: boolean;
 				withheld?: SignalSubRead[];

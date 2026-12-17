@@ -3844,7 +3844,9 @@ export function toolDefinitions() {
         limit: z
           .number()
           .optional()
-          .describe("Rows per fold (default 100, max 200); per page with fold."),
+          .describe(
+            "Rows per fold (default 100, max 200); per page with fold."
+          ),
         fold: z
           .enum(NEEDS_YOU_FOLD_KEYS)
           .optional()

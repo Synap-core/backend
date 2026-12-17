@@ -876,15 +876,18 @@ Put ONE thing in front of the PERSON: a question only they can answer, a choice,
 
 **What needs the person** · Group: `sessions` · readOnlyHint: true · openWorldHint: false
 
-What REALLY needs the person right now, classified by the pod's one needs-you rule — read-only. `rows.needs_you` is the headline: a real asker on live work no agent is on, under 7 days old, a commitment, or blocking an open PR. The rest sits in named folds, never dropped: `working` (an agent is on it), `stopped` (no agent moved it for 7 days, or the agent's own question on ended work), `review_later` (over 7 days, or any other ask on ended work unless it blocks an open PR), `from_system` (no real asker: status and automation notices, package `heads-up`), `changes_to_review` (pending proposals nothing waits on). `count` carries the numbers, `count.folds` per fold. `count.decisions` is pending proposals only: a `proposed` decision you create asks as an owed-slot row (`waitKind: 'decide'`, in `count.blocked`). Read this instead of re-deriving 'needs you' from session reads; point the person at the headline first.
+What REALLY needs the person right now, classified by the pod's one needs-you rule — read-only. `rows.needs_you` is the headline: a real asker on live work no agent is on, under 7 days old, a commitment, or blocking an open PR. The rest sits in named folds, never dropped: `working` (an agent is on it), `stopped` (no agent moved it for 7 days, or the agent's own question on ended work), `review_later` (over 7 days, or any other ask on ended work unless it blocks an open PR), `from_system` (no real asker: status and automation notices, package `heads-up`), `changes_to_review` (pending proposals nothing waits on). `count` carries the numbers, `count.folds` per fold. `count.decisions` is pending proposals only: a `proposed` decision you create asks as an owed-slot row (`waitKind: 'decide'`, in `count.blocked`). Read this instead of re-deriving 'needs you' from session reads; point the person at the headline first. Over the reply cap: `fold` pages one fold (`rows` is its list, `paging.nextOffset` the next `offset`), `detail: 'lean'` shrinks rows; each page re-reads the attention, so the queue can move.
 
-| Parameter     | Type   | Required | Description                            |
-| ------------- | ------ | -------- | -------------------------------------- |
-| `workspaceId` | string | no       | Optional: only this workspace (space). |
-| `projectId`   | string | no       | Optional: only this project.           |
-| `trackId`     | string | no       | Optional: only this goal (track).      |
-| `sessionId`   | string | no       | Optional: only this session.           |
-| `limit`       | number | no       | Rows per fold (default 100, max 200).  |
+| Parameter     | Type   | Required | Description                                                                                                                                                                                  |
+| ------------- | ------ | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workspaceId` | string | no       | Optional: only this workspace (space).                                                                                                                                                       |
+| `projectId`   | string | no       | Optional: only this project.                                                                                                                                                                 |
+| `trackId`     | string | no       | Optional: only this goal (track).                                                                                                                                                            |
+| `sessionId`   | string | no       | Optional: only this session.                                                                                                                                                                 |
+| `limit`       | number | no       | Rows per fold (default 100, max 200); per page with fold.                                                                                                                                    |
+| `fold`        | enum   | no       | Optional: read ONE fold as a page (`rows` becomes its list, plus `paging`). Omit: every fold. One of: `needs_you`, `working`, `stopped`, `review_later`, `from_system`, `changes_to_review`. |
+| `offset`      | number | no       | With `fold`: start row (`paging.nextOffset`).                                                                                                                                                |
+| `detail`      | enum   | no       | `lean`: triage fields only, far more rows per page. One of: `lean`, `full`.                                                                                                                  |
 
 ## synap_get_flow
 

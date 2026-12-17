@@ -11,7 +11,7 @@
  *  - the tool without `fold` in its schema: the unknown-fold case passes
  *    everything and the hint case names a parameter the tool lacks.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { NEEDS_YOU_FOLDS } from "@synap-core/types/needs-you/rule";
 import {
@@ -25,6 +25,32 @@ import type { Signal } from "../../services/signals/needs-you-union.js";
 import { capReply } from "./reply-cap.js";
 import { toolDefinition } from "./define-tool.js";
 import { tools } from "./tools/index.js";
+
+const needsYouSpy = vi.fn();
+vi.mock("@synap/database", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/database")>()),
+  getDb: vi.fn(async () => ({}) as never),
+}));
+vi.mock("../hub-protocol/utils.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  createHubProtocolCallerContext: vi.fn(async () => ({})),
+}));
+vi.mock("../signals.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  signalsRouter: { createCaller: () => ({ needsYou: needsYouSpy }) },
+}));
+const { readHandlers } = await import("./handlers/read.js");
+
+const call = (args: Record<string, unknown>) =>
+  readHandlers.synap_needs_you!({
+    toolName: "synap_needs_you",
+    args,
+    userId: "u1",
+    apiKeyScopes: ["mcp.read"],
+    agentUserId: undefined,
+  } as never) as Promise<CallToolResult>;
+const bodyOf = (r: CallToolResult) =>
+  JSON.parse((r.content[0] as { text: string }).text) as Record<string, any>;
 
 const row = (i: number, extra: Partial<Signal> = {}): Signal =>
   ({
@@ -171,5 +197,60 @@ describe("the tool's input", () => {
     expect(def.narrow).toContain("`fold`");
     expect(def.narrow).toContain("nextOffset");
     expect(def.description).toContain("re-reads the attention");
+  });
+});
+
+describe("the handler", () => {
+  const nested = (paging?: Record<string, unknown>) => ({
+    lens: "needs-you",
+    count: { needsYou: 2 },
+    rows: {
+      needs_you: [row(1), row(2)],
+      working: [],
+      stopped: [],
+      review_later: [],
+      from_system: [],
+      changes_to_review: [],
+    },
+    truncated: false,
+    ...(paging ? { paging } : {}),
+  });
+
+  it("a call with none of fold / offset / detail forwards none and answers the nested shape unchanged", async () => {
+    needsYouSpy.mockReset().mockResolvedValue(nested());
+    const out = bodyOf(await call({ limit: 5 }));
+    expect(needsYouSpy.mock.calls[0]![0]).toEqual({ limit: 5 });
+    expect(Object.keys(out.rows)).toContain("working");
+    expect(Array.isArray(out.rows)).toBe(false);
+    expect("paging" in out).toBe(false);
+    expect("fold" in out).toBe(false);
+  });
+
+  it("a folded call forwards fold / offset / detail and answers that fold as a TOP-LEVEL list with its paging", async () => {
+    const paging = { fold: "needs_you", total: 9, offset: 2, nextOffset: 4 };
+    needsYouSpy.mockReset().mockResolvedValue(nested(paging));
+    const out = bodyOf(
+      await call({ fold: "needs_you", offset: 2, limit: 2, detail: "lean" })
+    );
+    expect(needsYouSpy.mock.calls[0]![0]).toEqual({
+      limit: 2,
+      fold: "needs_you",
+      offset: 2,
+      detail: "lean",
+    });
+    expect(out.rows.map((r: { id: string }) => r.id)).toEqual([
+      "slot:s-1:q",
+      "slot:s-2:q",
+    ]);
+    expect(out.paging).toEqual(paging);
+    expect(out.fold).toBe("needs_you");
+  });
+
+  it("an offset without a fold is refused, before any read", async () => {
+    needsYouSpy.mockReset();
+    const r = await call({ offset: 3 });
+    expect(r.isError).toBe(true);
+    expect((r.content[0] as { text: string }).text).toContain("pass `fold`");
+    expect(needsYouSpy).not.toHaveBeenCalled();
   });
 });
