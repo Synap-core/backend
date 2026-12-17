@@ -32,6 +32,12 @@
  * carry the two room-`messages` terms too, grouped by channel (a room many
  * sessions share was walked once per session).
  *
+ * Every `events` read here takes a CONSTANT lower time bound (an unbounded
+ * read of the hypertable plans every chunk): a reader that compares the clock
+ * passes the earliest instant it compares with ({@link AgentEvidence}), and
+ * that cuts no row the answer can tell from. One read is left unbounded, the
+ * page clocks with no `since`, for the readers that SHOW the clock's value.
+ *
  * Two choices keep the twins EXACT (see the rule's header): `owedSince` is
  * compared as text, `COLLATE "C"`, only in the canonical `toISOString()` form
  * (no cast that a malformed stamp could make throw), and JSON fields are read
@@ -122,12 +128,12 @@ export interface SessionAgentEventClocksOptions {
    * Read only the agent events and room posts AT or AFTER this instant: the
    * constant time bound `events` (a hypertable) needs on a read over many
    * sessions (`read-performance`). A reader that only CLASSES sessions passes
-   * `now - NEEDS_YOU_STOPPED_AFTER_MS`: the class compares the clocks with
-   * that instant and with the (shorter) working window only, and `GREATEST`
-   * skips the NULL an older-only clock now reads, so the class never moves.
-   * One exception, read unbounded: a session with no `started_at`, whose only
-   * clock may be an old one (stopped by it; NULL would read it live). A reader
-   * that SHOWS the clock values passes nothing: they stay exact.
+   * `now - NEEDS_YOU_STOPPED_AFTER_MS` ({@link needsYouClassSince}): the class
+   * compares the clocks with that instant and with the (shorter) working
+   * window only, and `GREATEST` skips the NULL an older-only clock now reads
+   * next to `started_at`, which is NOT NULL (`focus_sessions`, 0114), so the
+   * class never moves. A reader that SHOWS the clock values passes nothing:
+   * they stay exact, and that read is the one left unbounded.
    */
   since?: Date;
 }
@@ -163,33 +169,24 @@ export function sessionAgentEventClocks(
   const ids = (): SQL =>
     list ? drizzleSql`SELECT ny_ev_ids.id FROM ny_ev_ids` : (sessionIds as SQL);
   const since = opts.since ? at(opts.since.getTime()) : null;
-  // Bounded: the recent rows of every session, plus every row of a session
-  // with no start (its old clock decides stopped). UNION ALL, so the bounded
-  // arm keeps its plain time predicate (chunk exclusion on `events`). The
-  // planner names an Append's columns after its FIRST arm (`ny_ev_eb`,
-  // `ny_ev_mb`): the plan test finds the grouped passes by those names.
-  // Unbounded: the plain read the clocks always made, plan unchanged.
-  const noStart = (): SQL => drizzleSql`(
-    SELECT ny_ev_ns.id FROM focus_sessions ny_ev_ns
-     WHERE ny_ev_ns.id IN (${ids()}) AND ny_ev_ns.started_at IS NULL
-  )`;
+  // Bounded: the rows from `since` on, a plain constant predicate (chunk
+  // exclusion on `events`). Unbounded: the exact read the readers that SHOW
+  // the clock make (`readSessionAgentWorkAt`), the one read here with no
+  // time bound.
   const eventsFrom = since
     ? drizzleSql`(
-        SELECT ny_ev_eb.session_id, ny_ev_eb.timestamp, ny_ev_eb.type
-          FROM events ny_ev_eb
-         WHERE ny_ev_eb.agent_user_id IS NOT NULL
-           AND ny_ev_eb.session_id IN (${ids()})
-           AND ny_ev_eb.timestamp >= ${since}
-        UNION ALL
-        SELECT ny_ev_eo.session_id, ny_ev_eo.timestamp, ny_ev_eo.type
-          FROM events ny_ev_eo
-         WHERE ny_ev_eo.agent_user_id IS NOT NULL
-           AND ny_ev_eo.session_id IN ${noStart()}
-           AND ny_ev_eo.timestamp < ${since}
+        SELECT ny_ev_ee.session_id, ny_ev_ee.timestamp, ny_ev_ee.type
+          FROM events ny_ev_ee
+         WHERE ny_ev_ee.agent_user_id IS NOT NULL
+           AND ny_ev_ee.session_id IN (${ids()})
+           AND ny_ev_ee.timestamp >= ${since}
       ) ny_ev_ee`
-    : drizzleSql`events ny_ev_ee
-           WHERE ny_ev_ee.agent_user_id IS NOT NULL
-             AND ny_ev_ee.session_id IN (${ids()})`;
+    : drizzleSql`(
+        SELECT ny_ev_ee.session_id, ny_ev_ee.timestamp, ny_ev_ee.type
+          FROM events ny_ev_ee
+         WHERE ny_ev_ee.agent_user_id IS NOT NULL
+           AND ny_ev_ee.session_id IN (${ids()})
+      ) ny_ev_ee`;
   const rooms = (sessions: SQL): SQL => drizzleSql`(
     SELECT ny_ev_c.channel_id FROM focus_sessions ny_ev_c
      WHERE ny_ev_c.id IN ${sessions}
@@ -200,20 +197,13 @@ export function sessionAgentEventClocks(
            AND ${notCoordinationPost(m)}
            AND ${a}.channel_id IN ${rooms(sessions)}`;
   };
-  const postsFrom = since
-    ? drizzleSql`(
-        SELECT ny_ev_mb.channel_id, ny_ev_mb.timestamp, ny_ev_mb.metadata
-          FROM messages ny_ev_mb
-         WHERE ${agentPostsWhere("ny_ev_mb", drizzleSql`(${ids()})`)}
-           AND ny_ev_mb.timestamp >= ${since}
-        UNION ALL
-        SELECT ny_ev_mo.channel_id, ny_ev_mo.timestamp, ny_ev_mo.metadata
-          FROM messages ny_ev_mo
-         WHERE ${agentPostsWhere("ny_ev_mo", noStart())}
-           AND ny_ev_mo.timestamp < ${since}
-      ) ny_ev_mm`
-    : drizzleSql`messages ny_ev_mm
-           WHERE ${agentPostsWhere("ny_ev_mm", drizzleSql`(${ids()})`)}`;
+  const postsFrom = drizzleSql`messages ny_ev_mm
+           WHERE ${agentPostsWhere("ny_ev_mm", drizzleSql`(${ids()})`)}${
+             since
+               ? drizzleSql`
+             AND ny_ev_mm.timestamp >= ${since}`
+               : drizzleSql``
+           }`;
   // The page's clocks are a MATERIALIZED CTE inside the joined subquery, so
   // they are computed ONCE per query. A plain subquery is flattened into the
   // caller's query, and the planner may then join each caller row to
@@ -255,27 +245,67 @@ export function sessionAgentEventClocks(
   };
 }
 
-/** The joined evidence of a session: the page's clocks, else its own reads. */
+/** The page's joined clocks ({@link sessionAgentEventClocks}). */
 type EventClocks = Pick<
   SessionAgentEventClocks,
   "write" | "work" | "post" | "workPost"
 >;
 
 /**
+ * Where a clock fragment reads the session's agent EVENTS and room POSTS:
+ * the page's joined clocks ({@link sessionAgentEventClocks}), or `{ since }`,
+ * its own per-row reads of the rows AT or AFTER `since` only, the constant
+ * lower time bound `events` (a hypertable) needs: unbounded, each read plans
+ * every chunk (`read-performance`). Pass the earliest instant the answer
+ * compares the clock with, so no row it can tell from is cut: a class
+ * ({@link needsYouClassSince}), a "since the turn began" (`judgeTurnEffect`).
+ * An ISO string keeps a cursor's microseconds. Proposals and turns are not
+ * on the hypertable: always read whole.
+ */
+export type AgentEvidence = EventClocks | { since: Date | string };
+
+function isClocks(e: AgentEvidence): e is EventClocks {
+  return "write" in e;
+}
+
+/** SQL timestamptz: the per-row reads' lower bound. */
+function sinceOf(e: { since: Date | string }): SQL {
+  const iso = e.since instanceof Date ? e.since.toISOString() : e.since;
+  return drizzleSql`${iso}::timestamptz`;
+}
+
+/**
+ * The per-row reads' bound for the needs-you CLASS at `now`: the Stopped
+ * cutoff, `now - NEEDS_YOU_STOPPED_AFTER_MS`. The class compares the Activity
+ * clock with that cutoff (next to `started_at`, NOT NULL) and the Working
+ * clock with the shorter working window, so a row older than it moves no
+ * class; the parity test (`needs-you-predicate.parity.pglite.test.ts`) runs
+ * every fixture bounded.
+ */
+export function needsYouClassSince(now: Date): { since: Date } {
+  return { since: new Date(now.getTime() - NEEDS_YOU_STOPPED_AFTER_MS) };
+}
+
+/**
  * SQL timestamptz: the newest WRITE an agent filed in the session aliased
  * `s` (a proposal, applied or pending, or an event: outputs included), or
- * NULL.
+ * NULL. With `{ since }`, an event older than `since` reads as none.
  */
-export function sessionLastAgentWriteSql(s: string, clocks?: EventClocks): SQL {
+export function sessionLastAgentWriteSql(
+  s: string,
+  evidence: AgentEvidence
+): SQL {
   return drizzleSql`GREATEST(
     (SELECT max(ny_p.created_at) FROM proposals ny_p
        WHERE ny_p.session_id = ${col(s, "id")}
          AND ny_p.agent_user_id IS NOT NULL),
     ${
-      clocks?.write ??
-      drizzleSql`(SELECT max(ny_e.timestamp) FROM events ny_e
+      isClocks(evidence)
+        ? evidence.write
+        : drizzleSql`(SELECT max(ny_e.timestamp) FROM events ny_e
        WHERE ny_e.session_id = ${col(s, "id")}
-         AND ny_e.agent_user_id IS NOT NULL)`
+         AND ny_e.agent_user_id IS NOT NULL
+         AND ny_e.timestamp >= ${sinceOf(evidence)})`
     }
   )`;
 }
@@ -283,18 +313,23 @@ export function sessionLastAgentWriteSql(s: string, clocks?: EventClocks): SQL {
 /**
  * SQL timestamptz: the newest MARK an agent left on the session aliased `s`
  * — its writes ({@link sessionLastAgentWriteSql}) and its room messages — or
- * NULL.
+ * NULL. With `{ since }`, a post older than `since` reads as none.
  */
-export function sessionLastAgentMarkSql(s: string, clocks?: EventClocks): SQL {
+export function sessionLastAgentMarkSql(
+  s: string,
+  evidence: AgentEvidence
+): SQL {
   return drizzleSql`GREATEST(
     ${
-      clocks?.post ??
-      drizzleSql`(SELECT max(ny_m.timestamp) FROM messages ny_m
+      isClocks(evidence)
+        ? evidence.post
+        : drizzleSql`(SELECT max(ny_m.timestamp) FROM messages ny_m
        WHERE ny_m.channel_id = ${col(s, "channel_id")}
+         AND ny_m.timestamp >= ${sinceOf(evidence)}
          AND ny_m.author_type = ${MessageAuthorType.AI_AGENT}
          AND ${notCoordinationPost("ny_m")})`
     },
-    ${sessionLastAgentWriteSql(s, clocks)}
+    ${sessionLastAgentWriteSql(s, evidence)}
   )`;
 }
 
@@ -305,10 +340,10 @@ export function sessionLastAgentMarkSql(s: string, clocks?: EventClocks): SQL {
  */
 export function sessionLastAgentActivitySql(
   s: string,
-  clocks?: EventClocks
+  evidence: AgentEvidence
 ): SQL {
   return drizzleSql`GREATEST(
-    ${sessionLastAgentMarkSql(s, clocks)},
+    ${sessionLastAgentMarkSql(s, evidence)},
     (SELECT max(ny_t.updated_at) FROM chat_turns ny_t
        WHERE ny_t.channel_id = ${col(s, "channel_id")})
   )`;
@@ -319,12 +354,17 @@ export function sessionLastAgentActivitySql(
  * `s` — {@link sessionLastAgentActivitySql} minus the asking itself (a
  * question post, a `slot_asked` event). Working's clock.
  */
-export function sessionLastAgentWorkSql(s: string, clocks?: EventClocks): SQL {
+export function sessionLastAgentWorkSql(
+  s: string,
+  evidence: AgentEvidence
+): SQL {
   return drizzleSql`GREATEST(
     ${
-      clocks?.workPost ??
-      drizzleSql`(SELECT max(ny_wm.timestamp) FROM messages ny_wm
+      isClocks(evidence)
+        ? evidence.workPost
+        : drizzleSql`(SELECT max(ny_wm.timestamp) FROM messages ny_wm
        WHERE ny_wm.channel_id = ${col(s, "channel_id")}
+         AND ny_wm.timestamp >= ${sinceOf(evidence)}
          AND ny_wm.author_type = ${MessageAuthorType.AI_AGENT}
          AND ${notCoordinationPost("ny_wm")}
          AND (ny_wm.metadata->'roomPost'->>'kind') IS DISTINCT FROM ${NEEDS_YOU_QUESTION_POST_KIND})`
@@ -335,11 +375,13 @@ export function sessionLastAgentWorkSql(s: string, clocks?: EventClocks): SQL {
        WHERE ny_wp.session_id = ${col(s, "id")}
          AND ny_wp.agent_user_id IS NOT NULL),
     ${
-      clocks?.work ??
-      drizzleSql`(SELECT max(ny_we.timestamp) FROM events ny_we
+      isClocks(evidence)
+        ? evidence.work
+        : drizzleSql`(SELECT max(ny_we.timestamp) FROM events ny_we
        WHERE ny_we.session_id = ${col(s, "id")}
          AND ny_we.agent_user_id IS NOT NULL
-         AND ny_we.type NOT IN (${ASKING_EVENTS}))`
+         AND ny_we.type NOT IN (${ASKING_EVENTS})
+         AND ny_we.timestamp >= ${sinceOf(evidence)})`
     }
   )`;
 }
@@ -420,21 +462,16 @@ export function sessionAgentActedSinceSql(s: string, since: SQL): SQL {
  * `now` — `needsYouSessionClassSql(s, now) = 'stopped'` for a session whose
  * status is not ended, asked as a yes/no: `GREATEST(activity, started_at)`
  * is before the cutoff exactly when no activity is at or after it AND the
- * start is before it (or, with no start, some activity exists at all: no
- * readable clock is never Stopped). The bounded read answers the first half;
- * only a session with no `started_at` reads its clock unbounded (the CASE
- * keeps the other arm from running it; none on the founder's pod, 15 Dec
- * 2026). A second spelling of {@link needsYouSessionClassSql}'s Stopped arm:
- * the rule's parity tripwire (`needs-you-predicate.parity.pglite.test.ts`)
- * holds it equal to the class and to `needsYouSessionClass` on every fixture.
+ * start is before it. `started_at` is NOT NULL (`focus_sessions`, 0114 and
+ * the baseline schema), so no session reads its clock unbounded. A second
+ * spelling of {@link needsYouSessionClassSql}'s Stopped arm: the rule's
+ * parity tripwire (`needs-you-predicate.parity.pglite.test.ts`) holds it
+ * equal to the class and to `needsYouSessionClass` on every fixture.
  */
 export function openSessionStoppedSql(s: string, now: Date): SQL {
   const cutoff = at(now.getTime() - NEEDS_YOU_STOPPED_AFTER_MS);
   return drizzleSql`(NOT ${sessionAgentActedSinceSql(s, cutoff)}
-    AND CASE WHEN ${col(s, "started_at")} IS NOT NULL
-             THEN ${col(s, "started_at")} < ${cutoff}
-             ELSE ${sessionLastAgentActivitySql(s)} IS NOT NULL
-        END)`;
+    AND ${col(s, "started_at")} < ${cutoff})`;
 }
 
 /** SQL boolean: an IS turn is running in the room of the session aliased `s`. */
@@ -456,19 +493,20 @@ export function sessionTurnInFlightSql(s: string): SQL {
 export function needsYouSessionClassSql(
   s: string,
   now: Date,
-  clocks?: EventClocks
+  /** The page's joined clocks; else per-row reads from the Stopped cutoff. */
+  evidence: AgentEvidence = needsYouClassSince(now)
 ): SQL {
   const t = now.getTime();
   return drizzleSql`(SELECT CASE
       WHEN ${col(s, "status")} IN (${ENDED_STATUSES}) THEN 'stopped'
-      -- No readable clock at all (NULL) is never stopped: fails toward keeping.
+      -- started_at is NOT NULL, so GREATEST is never NULL.
       WHEN GREATEST(ny_la.at, ${col(s, "started_at")}) < ${at(t - NEEDS_YOU_STOPPED_AFTER_MS)}
         THEN 'stopped'
       WHEN ${sessionTurnInFlightSql(s)} THEN 'working'
       WHEN ny_la.work >= ${at(t - NEEDS_YOU_WORKING_WINDOW_MS)} THEN 'working'
       ELSE 'live'
-    END FROM (SELECT ${sessionLastAgentActivitySql(s, clocks)} AS at,
-                     ${sessionLastAgentWorkSql(s, clocks)} AS work) ny_la)`;
+    END FROM (SELECT ${sessionLastAgentActivitySql(s, evidence)} AS at,
+                     ${sessionLastAgentWorkSql(s, evidence)} AS work) ny_la)`;
 }
 
 /**
@@ -533,7 +571,10 @@ export function needsYouSlotClassSql(
    * default is "none" (today's rule).
    */
   blocksOpenPr: SQL = drizzleSql`false`,
-  /** The page's joined event clocks ({@link sessionAgentEventClocks}). */
+  /**
+   * The page's joined event clocks ({@link sessionAgentEventClocks}); else
+   * per-row reads from the Stopped cutoff ({@link needsYouClassSince}).
+   */
   clocks?: EventClocks
 ): SQL {
   const cutoff = new Date(

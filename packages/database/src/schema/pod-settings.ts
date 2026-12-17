@@ -504,6 +504,17 @@ export interface PodSettingsBlob {
    * Wait. Anything else, or unset, keeps it on.
    */
   holdResumeEvaluation?: string;
+  /**
+   * The last change of {@link PodSettingsBlob.holdResumeEvaluation} through
+   * its door (api `services/waits/hold-resume-evaluation.ts`), written in the
+   * same update as the value.
+   */
+  holdResumeEvaluationChange?: {
+    by: string;
+    at: string;
+    from: "on" | "off";
+    to: "on" | "off";
+  };
   [k: string]: unknown;
 }
 

@@ -901,8 +901,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
         content: { "application/json": { schema: TimeWindowSchema } },
       },
       400: {
-        description:
-          "No scope, a malformed date, or a window that is inverted or over 93 days.",
+        description: `No scope, a malformed date, or a window that is inverted or over ${TIME_READ_CAPS.dated.wideDays} days.`,
         content: { "application/json": { schema: ErrorSchema } },
       },
       401: {
