@@ -32366,6 +32366,7 @@ export interface CreateCapabilityResult {
 }
 declare const INBOUND_WEBHOOK_PROVIDERS: {
 	readonly calcom: {
+		readonly lands: "records";
 		readonly metadataKey: "calcom";
 		readonly requiredConfig: readonly [
 			"secretVaultRef"
@@ -32375,6 +32376,7 @@ declare const INBOUND_WEBHOOK_PROVIDERS: {
 		readonly toolName: "cal_com";
 	};
 	readonly fireflies: {
+		readonly lands: "records";
 		readonly metadataKey: "fireflies";
 		readonly requiredConfig: readonly [
 		];
@@ -32383,6 +32385,7 @@ declare const INBOUND_WEBHOOK_PROVIDERS: {
 		readonly toolName: "fireflies";
 	};
 	readonly mailgun: {
+		readonly lands: "records";
 		readonly metadataKey: "mailgun";
 		readonly requiredConfig: readonly [
 			"secretVaultRef"
@@ -32392,6 +32395,7 @@ declare const INBOUND_WEBHOOK_PROVIDERS: {
 		readonly toolName: "mailgun";
 	};
 	readonly postiz: {
+		readonly lands: "status";
 		readonly metadataKey: "postiz";
 		readonly requiredConfig: readonly [
 		];
