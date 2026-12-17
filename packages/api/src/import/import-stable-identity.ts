@@ -423,6 +423,8 @@ export interface ImportedEntityNow {
   properties: Record<string, unknown>;
   /** Its body document, when it has one and it could be read. */
   body?: { documentId: string; revision: number; content: string };
+  /** It has a body document that could not be read (never "no body"). */
+  bodyUnread?: true;
 }
 
 /**

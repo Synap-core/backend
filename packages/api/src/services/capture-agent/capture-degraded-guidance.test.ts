@@ -44,6 +44,8 @@ describe("degraded reason → permanence class", () => {
     "docx_empty",
     "html_empty",
     "unsupported_type",
+    // The pod's own: an AVIF / HEIC photo the image model does not read.
+    "image_format_not_read",
   ])("%s is an INPUT state — retrying the same bytes cannot help", (reason) => {
     expect(classifyDegradedReason(reason)).toBe("input");
     expect(isDegradedReasonRetryable(reason)).toBe(false);

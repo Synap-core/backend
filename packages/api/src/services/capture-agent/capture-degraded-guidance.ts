@@ -94,6 +94,9 @@ const INPUT_REASONS = new Set([
   "docx_empty",
   "html_empty",
   "unsupported_type",
+  // The pod's own: a photo in a format the image model does not read (AVIF,
+  // HEIC), told by its bytes (`capture-file-media.ts`).
+  "image_format_not_read",
 ]);
 
 /** Reachable but did not return a usable structure — worth another attempt. */

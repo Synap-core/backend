@@ -35311,6 +35311,52 @@ export interface CsvTablePlan {
 		relationType: string;
 	};
 }
+export interface ReimportRow {
+	path: string;
+	entityId: string;
+	title: string | null;
+}
+export interface ReimportFieldChange {
+	field: string;
+	/** The pod's value now (excerpt). */
+	before: string | null;
+	/** The file's value now (excerpt). */
+	after: string | null;
+	status: "body_pending" | "conflict" | "update";
+}
+export interface ReimportChangedRow extends ReimportRow {
+	/** True when this proposal carries an update of this entity. */
+	applied: boolean;
+	fields: ReimportFieldChange[];
+	/** Why some or all of it is not written. */
+	reason?: string;
+}
+/** What the reviewer is shown about a re-run (proposal `data.reimport`). */
+export interface ReimportSummary {
+	provider: string;
+	/** Keyed files in this run. */
+	files: number;
+	new: number;
+	unchanged: number;
+	/** Changed files, applied or not. */
+	changed: number;
+	/** Changed files this proposal updates. */
+	updated: number;
+	/** Fields left alone because the person changed them too. */
+	conflicts: number;
+	moved: number;
+	deletedInPod: number;
+	/** Imported before under this root, absent from this run: never deleted. */
+	missing: number;
+	rows: {
+		changed: ReimportChangedRow[];
+		deletedInPod: ReimportRow[];
+		missing: ReimportRow[];
+		moved: Array<ReimportRow & {
+			from: string;
+		}>;
+	};
+}
 export interface ImportIdentityDecision {
 	ref: string;
 	title: string;
@@ -35332,11 +35378,24 @@ export interface ImportIdentitiesSummary {
 	foldedInFile: number;
 	/** Created as distinct subjects despite a same-name entity. */
 	separate: number;
+	/**
+	 * Records linked by name whose text differs from their file's: the file's
+	 * text proposed as an update (`planNameMatchedTextUpdates`), with the
+	 * record's text and the file's, as the re-import lists a changed file.
+	 */
+	textUpdates?: NameMatchTextRow[];
 	rows: {
 		linkedBySignal: ImportIdentityDecision[];
 		matchedByName: ImportIdentityDecision[];
 		separate: ImportIdentityDecision[];
 	};
+}
+/** A name-matched record whose text the import proposes to replace. */
+export interface NameMatchTextRow extends ReimportChangedRow {
+	/** The update's op ref (`<row ref>~text`): its tick in review. */
+	updateRef: string;
+	/** False when the record holds text of its own: the reviewer opts in. */
+	tickedByDefault: boolean;
 }
 /**
  * Per-op homes summary for an import graph — how create_entity ops are
@@ -35412,6 +35471,8 @@ export type ImportQualityReport = {
 		 */
 		lostBodies?: number;
 		pathTwins?: number;
+		/** Files whose text is proposed as an update of a name-matched record. */
+		proposedUpdates?: number;
 		/** Entities that carry a long-form body (a linked document on materialize). */
 		withContent: number;
 		/** Non-container entities that carry at least one property. */
@@ -35437,52 +35498,6 @@ export type ImportQualityReport = {
 	score: number;
 	summary: string;
 };
-export interface ReimportRow {
-	path: string;
-	entityId: string;
-	title: string | null;
-}
-export interface ReimportFieldChange {
-	field: string;
-	/** The pod's value now (excerpt). */
-	before: string | null;
-	/** The file's value now (excerpt). */
-	after: string | null;
-	status: "body_pending" | "conflict" | "update";
-}
-export interface ReimportChangedRow extends ReimportRow {
-	/** True when this proposal carries an update of this entity. */
-	applied: boolean;
-	fields: ReimportFieldChange[];
-	/** Why some or all of it is not written. */
-	reason?: string;
-}
-/** What the reviewer is shown about a re-run (proposal `data.reimport`). */
-export interface ReimportSummary {
-	provider: string;
-	/** Keyed files in this run. */
-	files: number;
-	new: number;
-	unchanged: number;
-	/** Changed files, applied or not. */
-	changed: number;
-	/** Changed files this proposal updates. */
-	updated: number;
-	/** Fields left alone because the person changed them too. */
-	conflicts: number;
-	moved: number;
-	deletedInPod: number;
-	/** Imported before under this root, absent from this run: never deleted. */
-	missing: number;
-	rows: {
-		changed: ReimportChangedRow[];
-		deletedInPod: ReimportRow[];
-		missing: ReimportRow[];
-		moved: Array<ReimportRow & {
-			from: string;
-		}>;
-	};
-}
 export type ImportRevealSource = "bookmark" | "connector_sync" | "csv" | "json" | "markdown" | "obsidian";
 export interface ProviderSyncKind {
 	kind: string;
