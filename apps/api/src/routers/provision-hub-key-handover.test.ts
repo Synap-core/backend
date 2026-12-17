@@ -95,9 +95,7 @@ vi.mock("./provision-hub-key-handover.js", async (importOriginal) => ({
 
 const { provisionRouter } = await import("./provision.js");
 type Handover = typeof import("./provision-hub-key-handover.js");
-const real = await vi.importActual<Handover>(
-  "./provision-hub-key-handover.js"
-);
+const real = await vi.importActual<Handover>("./provision-hub-key-handover.js");
 
 const IS_URL = "https://intelligence.test.invalid";
 
