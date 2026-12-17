@@ -248,14 +248,21 @@ const CreateDocumentSchema = z.object({
 // chat's mentions read it with none, and get the same answer as before the
 // filters existed (`total` stays the page's row count, `pagination.total`
 // is added only for `withTotal`).
+//
+// An infinite list (`useInfiniteQuery`) pages by `cursor`: the offset of the
+// page it asks, which it reads from the last page's `pagination` (offset +
+// limit while `hasMore`). The count runs on its FIRST page only (no
+// `cursor`), so it is read once per change of filters, never per page.
 export const documentsListInput = paginatedInput.extend({
   type: DocumentTypeSchema.optional(),
   /** Words in the document's title (wildcards matched as typed). */
   search: z.string().trim().max(200).optional(),
   /** One space the caller can read; omitted = every document they can read. */
   workspaceId: z.string().uuid().optional(),
-  /** Also count every match (`pagination.total`): one more read, no rows. */
+  /** Count every match (`pagination.total`) on a first page: one more read, no rows. */
   withTotal: z.boolean().optional(),
+  /** An infinite list's page: its offset (replaces `offset`). */
+  cursor: z.number().int().min(0).max(100_000).optional(),
 });
 
 export const DOCUMENTS_ADMIN_PAGES_MAX_LIMIT = 100;
@@ -1122,27 +1129,30 @@ export const documentsRouter = router({
       }
       // Pod admin › Data › Documents: words in the title, one space. Both
       // narrow the floor above, never widen it.
-      const term = input.search?.trim();
-      if (term) {
-        conditions.push(ilike(documents.title, `%${escapeLikePattern(term)}%`));
+      if (input.search) {
+        conditions.push(
+          ilike(documents.title, `%${escapeLikePattern(input.search)}%`)
+        );
       }
       if (input.workspaceId) {
         conditions.push(eq(documents.workspaceId, input.workspaceId));
       }
       const where = and(...conditions);
+      const page = { limit: input.limit, offset: input.cursor ?? input.offset };
 
-      // The page and, only when asked, its count run together: the count
-      // reads no row (read-performance "count without rows"). `id` breaks a
-      // tie in `updatedAt`, so offset pages never repeat or skip a row.
+      // The page and, only when asked on a first page, its count run
+      // together: the count reads no row (read-performance "count without
+      // rows"). `id` breaks a tie in `updatedAt`, so pages never repeat or
+      // skip a row.
       const [docs, counted] = await Promise.all([
         db
           .select(documentReadColumns)
           .from(documents)
           .where(where)
           .orderBy(desc(documents.updatedAt), desc(documents.id))
-          .limit(input.limit + 1)
-          .offset(input.offset),
-        input.withTotal
+          .limit(page.limit + 1)
+          .offset(page.offset),
+        input.withTotal && input.cursor === undefined
           ? db
               .select({ count: drizzleSql<number>`count(*)::int` })
               .from(documents)
@@ -1152,7 +1162,7 @@ export const documentsRouter = router({
 
       const { items, pagination } = buildPaginatedResponse(
         docs,
-        input,
+        page,
         counted ? Number(counted[0]?.count ?? 0) : undefined
       );
 

@@ -213,7 +213,7 @@ const titles = (res: Listed) =>
 
 describe("documents.list: the default call answers as before", () => {
   it("lists every document of the floor, newest change first, with the old shape", async () => {
-    const res = await caller(OWNER).list({} as never);
+    const res = await caller(OWNER).list({});
     const listed = titles(res);
     // Six distinct moments, then the three rows of one moment (in any
     // order), then the oldest.
@@ -248,21 +248,21 @@ describe("documents.list: the default call answers as before", () => {
 
 describe("documents.list: filters", () => {
   it("finds words in the title, case ignored", async () => {
-    const res = await caller(OWNER).list({ search: "launch" } as never);
+    const res = await caller(OWNER).list({ search: "launch" });
     expect(titles(res)).toEqual(["Launch brief", "Launch deck"]);
   });
 
   it("matches a typed % or _ as itself, never as a wildcard", async () => {
     expect(
-      titles(await caller(OWNER).list({ search: "50%" } as never))
+      titles(await caller(OWNER).list({ search: "50%" }))
     ).toEqual(["Margin 50% plan"]);
     expect(
-      titles(await caller(OWNER).list({ search: "a_b" } as never))
+      titles(await caller(OWNER).list({ search: "a_b" }))
     ).toEqual(["a_b notes"]);
   });
 
   it("narrows to one space", async () => {
-    const res = await caller(OWNER).list({ workspaceId: WS_B } as never);
+    const res = await caller(OWNER).list({ workspaceId: WS_B });
     expect(titles(res).sort()).toEqual(
       DOCS.filter((d) => d.ws === WS_B)
         .map((d) => d.title)
@@ -275,7 +275,7 @@ describe("documents.list: filters", () => {
       workspaceId: WS_A,
       type: "markdown",
       search: "margin",
-    } as never);
+    });
     expect(titles(res)).toEqual(["Margin 50% plan", "Margin 500 plan"]);
   });
 
@@ -284,7 +284,7 @@ describe("documents.list: filters", () => {
       search: "notes",
       withTotal: true,
       limit: 1,
-    } as never);
+    });
     expect(titles(res)).toEqual(["a_b notes"]);
     expect(res.pagination).toEqual({
       hasMore: true,
@@ -304,7 +304,7 @@ describe("documents.list: filters", () => {
         limit: 1,
         offset,
         withTotal: true,
-      } as never);
+      });
       expect(res.pagination.total).toBe(3);
       seen.push(...titles(res));
     }
@@ -316,9 +316,38 @@ describe("documents.list: filters", () => {
   });
 });
 
+describe("documents.list: an infinite list pages by cursor", () => {
+  it("counts on the first page only, and reaches every row once by cursor", async () => {
+    const first = await caller(OWNER).list({ limit: 4, withTotal: true });
+    expect(first.pagination).toEqual({
+      hasMore: true,
+      limit: 4,
+      offset: 0,
+      total: DOCS.length,
+    });
+    const seen = titles(first);
+    let cursor = first.pagination.offset + first.pagination.limit;
+    let more = first.pagination.hasMore;
+    while (more) {
+      const next = await caller(OWNER).list({
+        limit: 4,
+        withTotal: true,
+        cursor,
+      });
+      // A later page never counts again.
+      expect("total" in next.pagination).toBe(false);
+      expect(next.pagination.offset).toBe(cursor);
+      seen.push(...titles(next));
+      cursor = next.pagination.offset + next.pagination.limit;
+      more = next.pagination.hasMore;
+    }
+    expect([...seen].sort()).toEqual(DOCS.map((d) => d.title).sort());
+  });
+});
+
 describe("documents.list: the floor stays the caller's own", () => {
   it("a viewer lists the documents of their space only, never another member's own", async () => {
-    const res = await caller(VIEWER).list({ withTotal: true } as never);
+    const res = await caller(VIEWER).list({ withTotal: true });
     expect(titles(res).sort()).toEqual([...VIEWER_READS].sort());
     expect(res.pagination.total).toBe(VIEWER_READS.length);
   });
@@ -327,7 +356,7 @@ describe("documents.list: the floor stays the caller's own", () => {
     const res = await caller(VIEWER).list({
       workspaceId: WS_B,
       withTotal: true,
-    } as never);
+    });
     expect(titles(res)).toEqual([]);
     expect(res.pagination.total).toBe(0);
   });
@@ -342,7 +371,7 @@ describe("documents.list: the floor stays the caller's own", () => {
       const res = await caller(STRANGER).list({
         withTotal: true,
         ...input,
-      } as never);
+      });
       expect(titles(res), JSON.stringify(input)).toEqual([]);
       expect(res.pagination.total, JSON.stringify(input)).toBe(0);
     }

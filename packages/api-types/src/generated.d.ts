@@ -50534,6 +50534,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				cursor?: number | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
 				search?: string | undefined;
