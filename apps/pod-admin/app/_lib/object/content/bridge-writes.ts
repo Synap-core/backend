@@ -246,7 +246,9 @@ export const COMMAND_RUN_NEEDS_SPACE =
  * started (or the open one of the same goal it returned, `deduped`).
  * Anything without its id did not start.
  */
-export function readSessionStartAnswer(answer: unknown): CellBridgeMutateResult {
+export function readSessionStartAnswer(
+  answer: unknown
+): CellBridgeMutateResult {
   const a = (answer ?? {}) as { id?: unknown; deduped?: unknown };
   if (typeof a.id !== "string") {
     return { status: "denied", error: UNREAD_WRITE_ANSWER };

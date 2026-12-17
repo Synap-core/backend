@@ -75,7 +75,11 @@ vi.mock("@synap/database", async (importOriginal) => {
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: vi.fn(),
-  oweEvent: vi.fn(async () => ({ id: "owed-1", type: "owed", duplicate: false })),
+  oweEvent: vi.fn(async () => ({
+    id: "owed-1",
+    type: "owed",
+    duplicate: false,
+  })),
   dispatchOwed: vi.fn(async () => 0),
   oweAndDispatch: vi.fn(async () => null),
 }));
@@ -102,7 +106,8 @@ const { focusSessionsRouter } = await import("./focus-sessions.js");
 const { skillsRouter } = await import("./skills.js");
 const { intelligenceRouter, UNTRUSTED_VIEW_RUN_COMMAND } =
   await import("./intelligence.js");
-const { SESSION_START_PROPOSED } = await import("@synap-core/types/cell-bridge");
+const { SESSION_START_PROPOSED } =
+  await import("@synap-core/types/cell-bridge");
 
 const ctx = (workspaceId: string | null = null) =>
   ({ userId: "user-1", authenticated: true, workspaceId }) as never;

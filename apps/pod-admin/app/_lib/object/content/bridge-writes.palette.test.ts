@@ -91,7 +91,10 @@ describe("start_session → focusSessions.create", () => {
         undefined,
       ],
     ]);
-    expect(result).toEqual({ status: "approved", data: { sessionId: "sess-1" } });
+    expect(result).toEqual({
+      status: "approved",
+      data: { sessionId: "sess-1" },
+    });
   });
 
   it("a pod-wide page names no space or project", async () => {
@@ -105,13 +108,16 @@ describe("start_session → focusSessions.create", () => {
 
   it("a start sent for review is proposed with its request, never refused", async () => {
     const { client } = recording(() => {
-      throw Object.assign(new Error("Focus session creation proposed for review"), {
-        data: {
-          code: "FORBIDDEN",
-          reasonCode: SESSION_START_PROPOSED,
-          pendingProposalId: "prop-1",
-        },
-      });
+      throw Object.assign(
+        new Error("Focus session creation proposed for review"),
+        {
+          data: {
+            code: "FORBIDDEN",
+            reasonCode: SESSION_START_PROPOSED,
+            pendingProposalId: "prop-1",
+          },
+        }
+      );
     });
     expect(
       await writeForFrame(client, req("start_session", { goal: "x" }))
@@ -124,7 +130,10 @@ describe("start_session → focusSessions.create", () => {
         data: { code: "FORBIDDEN" },
       });
     });
-    const result = await writeForFrame(client, req("start_session", { goal: "x" }));
+    const result = await writeForFrame(
+      client,
+      req("start_session", { goal: "x" })
+    );
     expect(result.status).toBe("denied");
     expect(sessionStartProposal({ data: { code: "FORBIDDEN" } })).toBeNull();
   });
@@ -167,16 +176,20 @@ describe("create_rule → skills.createRule", () => {
     expect(
       await writeForFrame(
         client,
-        req("create_rule", { text: "x", scope: "workspace" }, { workspaceId: null })
+        req(
+          "create_rule",
+          { text: "x", scope: "workspace" },
+          { workspaceId: null }
+        )
       )
     ).toEqual({ status: "denied", error: CREATE_RULE_NEEDS_SPACE });
     expect(calls).toEqual([]);
   });
 
   it("reads the door's three verdicts as the pod said them", () => {
-    expect(readRuleCreateAnswer({ status: "proposed", proposalId: "p" })).toEqual(
-      { status: "proposed", proposalId: "p" }
-    );
+    expect(
+      readRuleCreateAnswer({ status: "proposed", proposalId: "p" })
+    ).toEqual({ status: "proposed", proposalId: "p" });
     expect(
       readRuleCreateAnswer({ status: "denied", reason: "THEN: no such action" })
     ).toEqual({ status: "denied", error: "THEN: no such action" });

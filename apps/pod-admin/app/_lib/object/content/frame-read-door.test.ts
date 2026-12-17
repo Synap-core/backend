@@ -238,7 +238,10 @@ describe("the host's project filter rides the door for a cell in a space only", 
 describe("the command bar's pod-wide read (frame contract 39)", () => {
   const WS = "22222222-2222-4222-8222-222222222222";
   const PROJECT = "33333333-3333-4333-8333-333333333333";
-  const BAR = { kind: "cell" as const, typeKey: "cell:synap-renderers:command-bar" };
+  const BAR = {
+    kind: "cell" as const,
+    typeKey: "cell:synap-renderers:command-bar",
+  };
   const recording = () => {
     const seen: Record<string, unknown>[] = [];
     const client = {

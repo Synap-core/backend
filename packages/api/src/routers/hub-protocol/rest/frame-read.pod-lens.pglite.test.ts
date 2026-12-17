@@ -123,7 +123,7 @@ const SPACE_BAR = "cell:acme-pack:space-bar";
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
-function read(
+async function read(
   body: Record<string, unknown>,
   keyWorkspaceId?: string
 ): Promise<Response> {
