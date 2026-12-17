@@ -2957,7 +2957,14 @@ function updateReviewFields(
   target: UpdateTargetRead | undefined
 ): NonNullable<ProposalReviewGraph["updates"]>[number]["fields"] {
   const entity = op.op === "update_entity";
-  const sets: Array<{ key: string; value: unknown; now: unknown }> = [];
+  // `read`: the pod read this field's value now (a record's properties, a
+  // skill's columns), so an empty one is said empty, never "not read".
+  const sets: Array<{
+    key: string;
+    value: unknown;
+    now: unknown;
+    read: boolean;
+  }> = [];
   for (const [key, value] of Object.entries(
     (op.patch ?? {}) as Record<string, unknown>
   )) {
@@ -2967,24 +2974,35 @@ function updateReviewFields(
       const now = plainObject(held) ? held : {};
       for (const [property, set] of Object.entries(value)) {
         if (set !== undefined) {
-          sets.push({ key: property, value: set, now: now[property] });
+          sets.push({
+            key: property,
+            value: set,
+            now: now[property],
+            read: plainObject(held),
+          });
         }
       }
       continue;
     }
-    sets.push({ key, value, now: target?.values?.[key] });
+    const values = target?.values;
+    sets.push({
+      key,
+      value,
+      now: values?.[key],
+      read: !entity && !!values && key in values,
+    });
   }
-  return sets.map(({ key, value, now }) => {
+  return sets.map(({ key, value, now, read }) => {
     // A body rewrite shows its new text, not its write envelope.
     const after = excerptOf(
       key === "body" && plainObject(value) && "content" in value
         ? value.content
         : value
     );
-    const before =
-      now === undefined || now === null || now === ""
-        ? null
-        : excerptOf(now, entity ? ENTITY_UPDATE_BEFORE_CHARS : undefined);
+    const empty = now === undefined || now === null || now === "";
+    const before = empty
+      ? null
+      : excerptOf(now, entity ? ENTITY_UPDATE_BEFORE_CHARS : undefined);
     return {
       key,
       value: after.text,
@@ -2992,6 +3010,7 @@ function updateReviewFields(
       ...(before
         ? { before: before.text, beforeTruncated: before.truncated }
         : {}),
+      ...(empty && read ? { beforeEmpty: true } : {}),
     };
   });
 }
