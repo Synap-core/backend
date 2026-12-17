@@ -1,19 +1,15 @@
 /**
- * Tripwire: every write that moves agent evidence onto a session or into a
- * room keeps the clock floors true (`SESSION_CLOCK_FLOOR_SLACK_MS`).
+ * Tripwire: every write that moves an agent event onto a session keeps the
+ * clock floor true (`SESSION_CLOCK_FLOOR_SLACK_MS`).
  *
  * The agent clocks that SHOW a session's last activity read its events only
- * from the session's `created_at` minus the slack, and its room's posts only
- * from the room's `created_at` minus the slack (`SessionClockPage`). An event
- * written later ONTO an older session, or a post moved into a newer room,
- * could lie under a floor and drop out of the clock. Inserts stamp the moment
- * they are built (`createSynapEvent`: `new Date()`), so only these moves can:
- *   - events: `.update(events)` whose `.set(...)` names `sessionId`, or a raw
- *     `UPDATE events SET ... session_id`. It must carry
- *     `eventWithinSessionClockFloorSql` (today: the playbook run's back-stamp).
- *   - messages: `.update(messages)` whose `.set(...)` names `channelId`, or a
- *     raw `UPDATE messages SET ... channel_id`. Each is listed below with why
- *     it cannot move an agent post under a session room's floor.
+ * from the session's `least(created_at, started_at)` minus the slack
+ * (`SessionClockPage`). An event written later ONTO an older session could
+ * lie under the floor and drop out of the clock. Inserts stamp the moment
+ * they are built (`createSynapEvent`: `new Date()`), so only a move can: an
+ * `.update(events)` whose `.set(...)` names `sessionId`, or a raw
+ * `UPDATE events SET ... session_id`. Each must carry
+ * `eventWithinSessionClockFloorSql` (today: the playbook run's back-stamp).
  *
  * Scanned: every non-test `.ts` file under `packages/<pkg>/src` and
  * `apps/<app>/src` (derived from the tree, never hand-listed).
@@ -25,12 +21,6 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../../../..");
-
-/** Room moves that cannot put an agent post under a SESSION room's floor. */
-const ROOM_MOVES_ALLOWED: Record<string, string> = {
-  "packages/database/src/backfills/comment-threads-to-object-rooms.ts":
-    "moves comment threads into an object's comment room, never a session's room (a session's room is its own channel, ensure-session-channel.ts); measured on the founder's pod 17 Dec 2026: 0 of 14,601 agent posts predate their room",
-};
 
 function sourceFiles(): string[] {
   const out: string[] = [];
@@ -62,19 +52,32 @@ function sourceFiles(): string[] {
   return out;
 }
 
-/** Each `.update(<table>)` statement, up to its end (`;`), with its file. */
+/**
+ * Each `.update(<table>)` statement of the tree: what its `.set(...)` writes
+ * (up to the `.where(` or the statement's end) and the whole statement, with
+ * its file. A raw `UPDATE <table> SET` gives its SET list, up to `WHERE`.
+ */
 function updates(table: string) {
-  const hits: Array<{ file: string; text: string }> = [];
+  const hits: Array<{ file: string; sets: string; text: string }> = [];
   const re = new RegExp(String.raw`\.update\(\s*${table}\s*\)`, "g");
-  const raw = new RegExp(String.raw`UPDATE\s+${table}\s+SET[^;\`]*`, "gi");
+  const raw = new RegExp(
+    String.raw`UPDATE\s+${table}\s+SET\s([\s\S]*?)(?:\bWHERE\b|;|\`)`,
+    "gi"
+  );
   for (const path of FILES) {
     const src = readFileSync(path, "utf8");
     const file = relative(ROOT, path);
     for (const m of src.matchAll(re)) {
       const end = src.indexOf(";", m.index);
-      hits.push({ file, text: src.slice(m.index, end < 0 ? undefined : end) });
+      const text = src.slice(m.index, end < 0 ? undefined : end);
+      const set = text.indexOf(".set(");
+      const where = text.indexOf(".where(", set);
+      const sets =
+        set < 0 ? "" : text.slice(set, where < 0 ? undefined : where);
+      hits.push({ file, sets, text });
     }
-    for (const m of src.matchAll(raw)) hits.push({ file, text: m[0] });
+    for (const m of src.matchAll(raw))
+      hits.push({ file, sets: m[1] ?? "", text: m[0] });
   }
   return hits;
 }
@@ -90,8 +93,8 @@ describe("clock floor writers", () => {
   });
 
   it("every write that moves an event onto a session is floored", () => {
-    const moves = updates("events").filter(({ text }) =>
-      /\bsessionId\b|\bsession_id\s*=/.test(text)
+    const moves = updates("events").filter(({ sets }) =>
+      /\bsessionId\b|\bsession_id\b/.test(sets)
     );
     // The back-stamp is one: the scan must still see it.
     expect(moves.map((m) => m.file)).toContain(
@@ -99,17 +102,10 @@ describe("clock floor writers", () => {
     );
     const unfloored = moves
       .filter(({ text }) => !text.includes("eventWithinSessionClockFloorSql"))
-      .map(({ file, text }) => `${file}: ${text.replace(/\s+/g, " ").slice(0, 160)}`);
+      .map(
+        ({ file, text }) =>
+          `${file}: ${text.replace(/\s+/g, " ").slice(0, 160)}`
+      );
     expect(unfloored).toEqual([]);
-  });
-
-  it("every write that moves a post into a room is listed with its reason", () => {
-    const moves = updates("messages").filter(({ text }) =>
-      /\bchannelId\b|\bchannel_id\s*=/.test(text)
-    );
-    const files = [...new Set(moves.map((m) => m.file))];
-    expect(files.filter((f) => !(f in ROOM_MOVES_ALLOWED))).toEqual([]);
-    // A listed writer that is gone is stale: drop it from the list.
-    expect(Object.keys(ROOM_MOVES_ALLOWED).filter((f) => !files.includes(f))).toEqual([]);
   });
 });

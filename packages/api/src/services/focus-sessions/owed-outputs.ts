@@ -67,7 +67,6 @@ import {
   needsYouSlotClassSql,
   SLOT_HAS_ASK_SQL,
   sessionAgentEventClocks,
-  sessionClockPageColumns,
   sessionClockPageOf,
   sessionLastAgentActivitySql,
   sessionLastAgentWorkSql,
@@ -731,14 +730,15 @@ export async function listOwedSlots(
   // pass (`sessionAgentEventClocks`) over the PAGE, never per session (the
   // events hypertable is not segmented by session) and never over every
   // candidate. The page's ids are chosen ONCE, with the page's own WHERE,
-  // order and limit, together with the floors its clocks read from
+  // order and limit, together with the floor its clocks read events from
   // (`sessionClockPageOf`): a constant the planner needs to plan only the
   // `events` chunks that can hold the page's evidence.
   const pageRows = params.needsYouLens
     ? await db
         .select({
           id: focusSessions.id,
-          ...sessionClockPageColumns("focus_sessions"),
+          createdAt: focusSessions.createdAt,
+          startedAt: focusSessions.startedAt,
         })
         .from(focusSessions)
         .where(and(...conditions))
@@ -918,7 +918,8 @@ export async function countNeedsYouOwed(
   const owing = await db
     .select({
       id: focusSessions.id,
-      ...sessionClockPageColumns("focus_sessions"),
+      createdAt: focusSessions.createdAt,
+          startedAt: focusSessions.startedAt,
     })
     .from(focusSessions)
     .where(and(...conditions));

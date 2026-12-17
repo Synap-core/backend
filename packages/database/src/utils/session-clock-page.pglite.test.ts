@@ -1,17 +1,17 @@
 /**
- * The page floors of the agent clocks (`readSessionClockPage`,
- * `sessionAgentEventClocks` `page`) keep every clock value exact. On PGlite.
+ * The page floor of the agent clocks (`readSessionClockPage`,
+ * `sessionAgentEventClocks` `page`) keeps every clock value exact. On PGlite.
  *
  * Why: an unbounded clock read planned every chunk of the `events`
  * hypertable (founder's pod, 17 Dec 2026: 76 ms of planning a call for one
- * session). Read from the page's floors (its oldest session's creation, its
- * oldest room's creation, minus `SESSION_CLOCK_FLOOR_SLACK_MS`) only the
- * chunks that can hold its evidence are planned. The value stays the one the
- * unbounded read gives because no agent evidence lies under a floor: an event
- * stamped seconds before the request opened its session (measured on the
- * pod), a post in a borrowed room older than the session, a no-start
- * session's old clock. The one late writer, the playbook run's back-stamp,
- * carries `eventWithinSessionClockFloorSql`.
+ * session). Read from the page's floor (its oldest session's creation or
+ * start, minus `SESSION_CLOCK_FLOOR_SLACK_MS`) only the chunks that can hold
+ * its events are planned. The value stays the one the unbounded read gives
+ * because no agent event lies under the floor: an event stamped seconds
+ * before the request opened its session (measured on the pod), a no-start
+ * session's old clock. Room posts are not floored: a post in a borrowed room
+ * older than the session still counts. The one late writer, the playbook
+ * run's back-stamp, carries `eventWithinSessionClockFloorSql`.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
@@ -157,30 +157,29 @@ afterAll(async () => {
   await client?.close();
 });
 
-describe("readSessionClockPage: the page's floors", () => {
-  it("is the oldest session's and the oldest room's creation, minus the slack", async () => {
+describe("readSessionClockPage: the page's floor", () => {
+  it("is the oldest session's creation or start, minus the slack", async () => {
     const page = await readSessionClockPage(ALL, pglite);
     expect(page?.eventsFloor.toISOString()).toBe(
       ago(31 * DAY + SESSION_CLOCK_FLOOR_SLACK_MS)
-    );
-    expect(page?.postsFloor.toISOString()).toBe(
-      ago(40 * DAY + SESSION_CLOCK_FLOOR_SLACK_MS)
     );
     expect(page?.noStartIds).toEqual([S.noStart]);
     expect(await readSessionClockPage([], pglite)).toBeNull();
     expect(await readSessionClockPage([randomUUID()], pglite)).toBeNull();
   });
 
-  it("reads no post floor older than its events floor when no session has a room", () => {
+  it("takes a start older than the creation", () => {
     const page = sessionClockPageOf([
-      { id: S.quiet, createdAt: ago(DAY), startedAt: ago(DAY), roomCreatedAt: null },
+      { id: S.quiet, createdAt: ago(DAY), startedAt: ago(3 * DAY) },
     ]);
-    expect(page?.postsFloor).toEqual(page?.eventsFloor);
+    expect(page?.eventsFloor.toISOString()).toBe(
+      ago(3 * DAY + SESSION_CLOCK_FLOOR_SLACK_MS)
+    );
     expect(page?.noStartIds).toEqual([]);
   });
 });
 
-describe("sessionAgentEventClocks from the page's floors", () => {
+describe("sessionAgentEventClocks from the page's floor", () => {
   it("shows exactly the unbounded clock values, and the class with `since`", async () => {
     const unbounded = await values(ALL);
     // The fixtures must exercise every edge the floors stand on.
@@ -210,11 +209,7 @@ describe("sessionAgentEventClocks from the page's floors", () => {
     const text = (noStartIds: readonly string[]) =>
       dialect.sqlToQuery(
         sessionAgentEventClocks("focus_sessions", [S.early], {
-          page: {
-            eventsFloor: new Date(0),
-            postsFloor: new Date(0),
-            noStartIds,
-          },
+          page: { eventsFloor: new Date(0), noStartIds },
           since,
         }).table
       ).sql;

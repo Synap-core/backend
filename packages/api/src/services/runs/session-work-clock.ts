@@ -29,7 +29,7 @@ function toTime(value: Date | string | null | undefined): number | null {
  * decompressed the events hypertable, and walked a room many sessions share,
  * once per session each). Read by `loadSessionLiveness` (`lastAgentWorkAt`) and by the
  * runs feed's `lastActivityAt` (the clock the reapers read). The values are
- * SHOWN, so the clocks read from the page's floors (`readSessionClockPage`),
+ * SHOWN, so the clocks read events from the page's floor (`readSessionClockPage`),
  * never from a time window: exact, and the `events` hypertable is planned
  * only from the floor (unbounded, 76 ms of planning a call on the founder's
  * pod, 17 Dec 2026). THROWS on a failed read: the caller says what a failure
@@ -40,7 +40,7 @@ export async function readSessionAgentWorkAt(
 ): Promise<Map<string, Date | null>> {
   const out = new Map<string, Date | null>();
   if (ids.length === 0) return out;
-  const page = await readSessionClockPage(ids);
+  const page = await readSessionClockPage(ids, db);
   if (!page) return out;
   const clocks = sessionAgentEventClocks("focus_sessions", ids, { page });
   const rows = await db

@@ -109,7 +109,7 @@ export async function classifyPendingProposals(
   // only the class, so they read from the stopped clock (`since`), and a
   // session with no start from the page's floor (`readSessionClockPage`).
   const readSessions = async () => {
-    const page = await readSessionClockPage(sessionIds);
+    const page = await readSessionClockPage(sessionIds, db);
     const clocks = sessionAgentEventClocks("focus_sessions", sessionIds, {
       ...(page ? { page } : {}),
       since: new Date(now.getTime() - NEEDS_YOU_STOPPED_AFTER_MS),

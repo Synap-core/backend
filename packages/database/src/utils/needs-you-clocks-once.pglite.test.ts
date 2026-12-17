@@ -14,7 +14,7 @@
  * Sameness is also proven by `needs-you-predicate.parity.pglite.test.ts`
  * (every class fixture through the clocks); this file adds the readers'
  * exact query shapes: an id list (`readPageNeedsYou`, `readSessionAgentWorkAt`,
- * `listOwedSlots`), with the page's floors or without, and a page CTE named
+ * `listOwedSlots`), with the page's floor or without, and a page CTE named
  * from outside (`countNeedsYouOwed`'s `ny_owing`).
  */
 
@@ -56,12 +56,11 @@ const idList = (xs: readonly string[]) =>
 const SINCE = new Date(NOW - 7 * 24 * 60 * MIN);
 
 /**
- * The page's floors (`readSessionClockPage`): every fixture is newer, and no
+ * The page's floor (`readSessionClockPage`): every fixture is newer, and no
  * session lacks a start, so the no-start arm is left out.
  */
 const PAGE: SessionClockPage = {
   eventsFloor: new Date(NOW - 10_000 * MIN),
-  postsFloor: new Date(NOW - 10_000 * MIN),
   noStartIds: [],
 };
 
@@ -254,7 +253,7 @@ describe("sessionAgentEventClocks: one grouped pass per query", () => {
           cteQuery(),
           pageQuery(SINCE),
           cteQuery(SINCE),
-          // From the page's floors: the shower's form and the classer's.
+          // From the page's floor: the shower's form and the classer's.
           pageQuery(undefined, PAGE),
           pageQuery(SINCE, PAGE),
         ]) {
