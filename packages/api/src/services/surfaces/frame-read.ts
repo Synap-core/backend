@@ -1178,16 +1178,19 @@ export async function frameRead(
     input.projectId &&
     CELL_BRIDGE_PROJECT_MERGED_OPS.has(op)
   ) {
-    if (op === "data.kinds") return readProjectDataKinds(ctx, input.projectId);
+    // A key bound to a space or granted some reads the project's spaces it
+    // reads, never the person's whole floor narrowed to the project.
+    const limited = Boolean(principal.key) || principal.grant != null;
+    const inSpaces = limited ? projectSpaces.ids : undefined;
+    if (op === "data.kinds") {
+      return readProjectDataKinds(ctx, input.projectId, inSpaces);
+    }
     if (op === "graph.skeleton") {
-      // A key bound to a space or granted some reads the project's spaces it
-      // reads, never the person's whole floor narrowed to the project.
-      const limited = Boolean(principal.key) || principal.grant != null;
       return readProjectGraphSkeleton(
         ctx,
         input.projectId,
         params,
-        limited ? projectSpaces.ids : undefined,
+        inSpaces,
         await placedWholeGraphFor(op, input.surface)
       );
     }
