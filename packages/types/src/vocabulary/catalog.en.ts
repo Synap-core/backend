@@ -288,6 +288,14 @@ export const vocabularySentencesEn = {
   "vocabulary.place.unbounded.heading": "Anywhere you can reach",
   "vocabulary.place.unbounded.phrase": "anywhere you can reach",
   "vocabulary.place.in": "in {where}",
+  // What a document's format is called (`document-format-words.ts`); html
+  // reads the registry's noun (`kind.html`).
+  "vocabulary.documentFormat.markdown": "Text",
+  "vocabulary.documentFormat.text": "Plain text",
+  "vocabulary.documentFormat.code": "Code",
+  "vocabulary.documentFormat.pdf": "PDF",
+  "vocabulary.documentFormat.docx": "Word document",
+  "vocabulary.documentFormat.other": "File",
   "vocabulary.place.count": "{n} {nouns}",
   "vocabulary.place.projects.someOne": "a {noun}",
   "vocabulary.place.projects.named": "{noun} {names}",
