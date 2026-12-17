@@ -39,6 +39,7 @@ import {
   EventRepository,
   GrantRepository,
   proposals,
+  newAgentPostureForPod,
   readReversibleDefault,
   ProposalStatus,
   type AppWithGrants,
@@ -949,8 +950,10 @@ export type AppKeyDoor = "cli" | "ui";
 /**
  * The app's OWN agent user, created on first need: one per app (agent type =
  * the app's `public_id`, so the (creator × type) singleton is per app), with
- * the `ask-first` posture applied BEFORE the app is linked to it — an app is
- * never linked to an agent that could auto-approve a write.
+ * its starting posture applied BEFORE the app is linked to it: `ask-first`,
+ * or none on an optimistic pod (`newAgentPostureForPod`: a new agent follows
+ * the pod, founder 17 Dec 2026). Either way the posture row set is written
+ * through the one writer before any key can act.
  */
 export async function ensureAppAgent(
   found: AppWithGrants,
@@ -969,7 +972,7 @@ export async function ensureAppAgent(
   await applyAgentPosture({
     db,
     agentUserId,
-    posture: "ask-first",
+    posture: await newAgentPostureForPod(db),
     createdBy: found.app.ownerUserId,
   });
   return new AppRepository(db).linkAgentUser(found.app.id, agentUserId);
@@ -2404,13 +2407,13 @@ export async function revokeApp(args: {
     args.ownerUserId,
     `App revoked: ${found.app.name}`
   );
-  // Its write mode goes back to ask-first (F6), so connecting it again
-  // starts where every new connection starts, never at "apply automatically".
+  // Its write mode goes back to where every new connection starts (F6):
+  // ask-first, or the pod's own on an optimistic pod (`newAgentPostureForPod`).
   if (found.app.agentUserId) {
     await applyAgentPosture({
       db,
       agentUserId: found.app.agentUserId,
-      posture: "ask-first",
+      posture: await newAgentPostureForPod(db),
       createdBy: args.ownerUserId,
     });
   }
