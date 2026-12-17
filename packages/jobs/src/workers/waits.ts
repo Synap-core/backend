@@ -64,6 +64,13 @@
  * compare-and-set on its row), so one of them grades. Unregistered, it stays
  * hold-resume's (`left_to_hold_resume`).
  *
+ * THE EFFECT'S ANSWER (see {@link WaitEffectInTransaction}): `applied` (the
+ * Wait fires or lapses with the effect, one commit); `lost` (it never will:
+ * the Wait ends `superseded`, terminal); `not_yet` (the condition was met but
+ * the effect's own re-check says not yet: keep waiting, write nothing; a
+ * blocked_by link whose blocker ended undelivered or was reopened); a THROW
+ * is a transient fault only (retried, the Wait still waiting).
+ *
  * Known limits, said: a goal's resume emits its own receipt when its door's
  * transaction ends, which inside a fire is before the outer commit (a rolled
  * back fire, a lapse racing it, would leave that receipt). A Wait skipped
@@ -560,10 +567,12 @@ export type WaitEffectResult =
    */
   | { status: "lost"; outcomeCode?: string }
   /**
-   * The fact that met it changes nothing YET (a blocker that ended and was
-   * reopened, or ended without delivering): nothing written, the Wait stays
-   * `waiting`, and the subject's next fact judges it again. An ANSWER, never
-   * a fault (a fault throws).
+   * The condition was met but the effect's own re-check says NOT YET (its
+   * target does not stand where the effect needs it, and may later): keep
+   * waiting, write nothing. The transaction rolls back, the Wait stays
+   * `waiting`, and the next fact on its `until` (or the safety net) judges
+   * it again. `outcomeCode` is logged only. An ANSWER, never a fault (a
+   * fault throws); a target that can never apply is `lost`.
    */
   | { status: "not_yet"; outcomeCode?: string };
 
@@ -588,11 +597,13 @@ interface WaitEffectBase {
  *
  * THE RULE OF ITS ANSWER (both modes): a target that is gone, moved, or
  * refused by its door is an ANSWER, `{ status: "lost", outcomeCode }` (the
- * Wait ends, terminal, with that code); a fact that changes nothing yet is
- * `{ status: "not_yet" }` (in a transaction only: the Wait waits on). THROW ONLY FOR A TRANSIENT FAULT (a
- * lost connection, a timeout): a throw leaves the Wait waiting, so the job's
- * retry and the 10-minute safety net try it again, forever. A handler that
- * throws for a permanent refusal is a Wait that never ends.
+ * Wait ends, terminal, with that code). The condition met but the effect's
+ * own re-check says not yet is an ANSWER too: `{ status: "not_yet" }` here,
+ * `{ status: "again", afterSeconds }` outside a transaction (keep waiting,
+ * write nothing). THROW ONLY FOR A TRANSIENT FAULT (a lost connection, a
+ * timeout): a throw leaves the Wait waiting, so the job's retry and the
+ * 10-minute safety net try it again, forever. A handler that throws for a
+ * permanent refusal is a Wait that never ends.
  */
 export interface WaitEffectInTransaction extends WaitEffectBase {
   apply(
@@ -608,7 +619,10 @@ export type WaitRunResult =
   | { status: "applied" }
   /** Its target moved first: the Wait ends `superseded` with `outcomeCode`. */
   | { status: "lost"; outcomeCode?: string }
-  /** Not yet (the AI judge still refused): judged again in `afterSeconds`. */
+  /**
+   * Not yet (the AI judge still refused): judged again in `afterSeconds`.
+   * The outside mode's `not_yet`: met, but its own re-check says not yet.
+   */
   | { status: "again"; afterSeconds: number };
 
 /**
