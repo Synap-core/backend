@@ -661,6 +661,7 @@ const _KIND_SPECIFIC_SIGNAL_FIELDS = [
   "blockerKey",
   "clearedBy",
   "notRunningAgent",
+  "goal",
 ] as const satisfies ReadonlyArray<keyof Signal>;
 
 type _SignalFieldsClassified =
