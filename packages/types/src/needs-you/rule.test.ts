@@ -407,9 +407,9 @@ describe("working: an agent is on it right now", () => {
     const { runEnded: _unmeasured, ...notMeasured } = ended;
     expect(classifyOwedAsk(ask, notMeasured, NOW)).toBe("working");
     // A turn in flight still is an agent at work, ended run or not.
-    expect(
-      classifyOwedAsk(ask, { ...ended, turnInFlight: true }, NOW)
-    ).toBe("working");
+    expect(classifyOwedAsk(ask, { ...ended, turnInFlight: true }, NOW)).toBe(
+      "working"
+    );
   });
 
   it("the start is not the agent working", () => {

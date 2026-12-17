@@ -20,6 +20,7 @@
 
 import { db, and, eq, drizzleSql, chatTurns } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { workClockIn } from "@synap-core/types/work-clock";
 
 const logger = createLogger({ module: "chat-turn-reaper" });
 
@@ -35,9 +36,10 @@ export const CHAT_TURN_REAPER_CRON = "*/15 * * * *";
  * liveness) for that long. A turn reaped while something still streams it is
  * not lost: its own finish rewrites the row. The existing deploy override
  * `CHAT_TURN_STUCK_HOURS` still wins when set (no new env knob: behaviour is a
- * pod setting, `scripts/env-config.tripwire.test.ts`).
+ * pod setting, `scripts/env-config.tripwire.test.ts`). It is the work clock's
+ * `quiet` rung (30 min): a turn with no responder that long has gone quiet.
  */
-export const DEFAULT_CHAT_TURN_STUCK_MINUTES = 30;
+export const DEFAULT_CHAT_TURN_STUCK_MINUTES = workClockIn("quiet", "minutes");
 
 /** Stable error token written on reaped turns (grep-friendly, diagnose-friendly). */
 export const STUCK_TIMEOUT_ERROR = "stuck_timeout";

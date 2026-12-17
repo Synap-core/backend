@@ -58,7 +58,15 @@ async function turn(status: string, minutesAgo: number): Promise<string> {
              now() - ($7::int * interval '1 minute'),
              now() - ($7::int * interval '1 minute'),
              now() - ($7::int * interval '1 minute'), 'is_unreachable')`,
-    [id, randomUUID(), randomUUID(), randomUUID(), randomUUID(), status, minutesAgo]
+    [
+      id,
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+      status,
+      minutesAgo,
+    ]
   );
   return id;
 }
