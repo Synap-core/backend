@@ -156,13 +156,10 @@ export function DecisionBar({
   // A step closed without deciding (the Reject sheet, Approve's named
   // confirm): the verb that opened it takes the focus back, so the keyboard
   // is where it was (never the page).
-  const [returnTo, setReturnTo] = useState<"approve" | "reject" | null>(
-    null
-  );
+  const [returnTo, setReturnTo] = useState<"approve" | "reject" | null>(null);
   const approveRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (step === "verbs" && returnTo === "approve")
-      approveRef.current?.focus();
+    if (step === "verbs" && returnTo === "approve") approveRef.current?.focus();
   }, [step, returnTo]);
   const decision = useProposalDecision(p.id, onDecided, {
     onRejected: () => setStep("verbs"),
