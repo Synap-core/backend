@@ -89,6 +89,8 @@ export interface RequestWriteContext {
   readonly usage?: UsageSlot;
   /** D3 — the failed proposal this request's filing replaces (see below). */
   readonly supersedes?: SupersedesSlot;
+  /** The notices a write's transaction holds until it commits (see below). */
+  readonly heldNotices?: HeldNotices;
 }
 
 /**
@@ -1113,4 +1115,57 @@ export function runWithHeldWritesApproved<T>(
 /** The approved held-writes pack this write replays, if any. */
 export function getHeldWritesApprovedBy(): string | undefined {
   return storage.getStore()?.heldWritesApprovedBy;
+}
+
+// ═══ Concern: NOTICES HELD UNTIL COMMIT ═══════════════════════════════════════
+//
+// A repository announces its write on the event bus (`emitCompleted`: the
+// `events` row and the realtime, SSE and peer-sync hooks) and a role attach
+// announces itself to the automation fan-out (`notifyFacetAttached`), each on
+// its OWN connection. Inside a caller's transaction that is a notice for a row
+// that may still roll back: a phantom. A door that runs repositories inside
+// its transaction (a connection sync owes each write's event in it) opens this
+// scope around the transaction: the notices are queued, dropped when the
+// transaction throws, and delivered in order by `release` once it committed.
+// Outside the scope a notice goes out at once, as before.
+
+/** Mutable on purpose: the notices queued, in order, by the scope's writes. */
+export interface HeldNotices {
+  readonly queue: Array<() => Promise<unknown>>;
+}
+
+/**
+ * Run the transaction `write` with its notices held; on success, `release`
+ * delivers them (call it after the commit). A throw drops them and rethrows.
+ */
+export async function holdNoticesUntilCommit<T>(
+  write: () => Promise<T>
+): Promise<{ result: T; release: () => Promise<void> }> {
+  const held: HeldNotices = { queue: [] };
+  const result = await runWithPatch({ heldNotices: held }, write);
+  return {
+    result,
+    release: async () => {
+      // Each notice is delivered even when an earlier one fails; the first
+      // failure is then thrown, as a notice sent at once would have been.
+      let failure: { err: unknown } | null = null;
+      for (const notice of held.queue.splice(0)) {
+        try {
+          await notice();
+        } catch (err) {
+          failure ??= { err };
+        }
+      }
+      if (failure) throw failure.err;
+    },
+  };
+}
+
+/** Send `notice` now, or queue it while a write's transaction holds notices. */
+export async function sendOrHoldNotice(
+  notice: () => Promise<unknown>
+): Promise<void> {
+  const held = storage.getStore()?.heldNotices;
+  if (held) held.queue.push(notice);
+  else await notice();
 }

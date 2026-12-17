@@ -61,6 +61,7 @@ import {
   RelationRepository,
   eventRepository,
   extractSignalsFromProperties,
+  holdNoticesUntilCommit,
   resolveIdentity,
   resolveConnectionSyncDecision,
 } from "@synap/database";
@@ -776,10 +777,11 @@ async function refreshMatched(
  *   - matched (merged into a record already in the pod), nothing written but
  *     its link or signals → `entity.match.completed`, logged only (no
  *     reaction: no field changed).
- * After commit the create and the update are logged under the owed id and fan
- * out as before (shadow: the owed delivery adopts that log row and reaches the
- * automation matcher once); a crash in between leaves the owed rows to the
- * sweeper, never a write without its event.
+ * The repositories' notices are held until the commit (none for a landing
+ * that rolls back). After commit the create and the update are logged under
+ * the owed id and fan out as before (shadow: the owed delivery adopts that
+ * log row and reaches the automation matcher once); a crash in between leaves
+ * the owed rows to the sweeper, never a write without its event.
  */
 async function landSyncEntity(
   database: Awaited<ReturnType<typeof getDb>>,
@@ -793,101 +795,114 @@ async function landSyncEntity(
   const chain = e.extractedFrom
     ? { extractedFrom: e.extractedFrom, chainId: itemChainId }
     : {};
-  const landed = await database.transaction(async (tx) => {
-    const upserter = new EntityUpsertService(
-      tx as unknown as typeof database,
-      eventRepository
-    );
-    const res = await upserter.upsert({
-      profileSlug: e.profileSlug,
-      title: e.title,
-      properties: e.properties,
-      source: e.identity.source,
-      externalId: e.identity.externalId,
-      url: e.identity.url,
-      // Which user's connection produced this link (Places opens only the
-      // caller's own) — stamped on `nango_connection_id`.
-      connectionId: ctx.connectionId,
-      signals: extractSignalsFromProperties(e.properties, e.identity.source),
-      workspaceId: ctx.workspaceId,
-      userId: ctx.owner,
-      provenance: { createdByKind: "system", createdByUserId: ctx.owner },
-      // A role this mirror attaches is announced as sync, like every other
-      // write of this run.
-      origin: "sync",
-    });
-    const entityId = res.entity.id;
-    if (res.action === "created") {
+  // The repositories' own notices (the entity's and its role's event-bus
+  // rows, realtime, the attach fan-out) wait for the commit: a rolled-back
+  // landing announces nothing.
+  const { result: landed, release } = await holdNoticesUntilCommit(() =>
+    database.transaction(async (tx) => {
+      const upserter = new EntityUpsertService(
+        tx as unknown as typeof database,
+        eventRepository
+      );
+      const res = await upserter.upsert({
+        profileSlug: e.profileSlug,
+        title: e.title,
+        properties: e.properties,
+        source: e.identity.source,
+        externalId: e.identity.externalId,
+        url: e.identity.url,
+        // Which user's connection produced this link (Places opens only the
+        // caller's own) — stamped on `nango_connection_id`.
+        connectionId: ctx.connectionId,
+        signals: extractSignalsFromProperties(e.properties, e.identity.source),
+        workspaceId: ctx.workspaceId,
+        userId: ctx.owner,
+        provenance: { createdByKind: "system", createdByUserId: ctx.owner },
+        // A role this mirror attaches is announced as sync, like every other
+        // write of this run.
+        origin: "sync",
+      });
+      const entityId = res.entity.id;
+      if (res.action === "created") {
+        const data = {
+          profileSlug: e.profileSlug,
+          source: ctx.provider,
+          sync: syncWriteSource(ctx, { identity: e.identity, ...chain }),
+        };
+        const owed = await oweEvent(tx, {
+          subjectType: "entity",
+          action: "create",
+          subjectId: entityId,
+          userId: ctx.owner,
+          workspaceId: ctx.workspaceId,
+          source: "sync",
+          origin: "sync",
+          data,
+          delivery: "shadow",
+        });
+        return {
+          entityId,
+          outcome: "created" as const,
+          refresh: "none" as const,
+          log: { action: "create" as const, data },
+          owed,
+        };
+      }
+      const match = res.action === "updated" ? "link" : "identity";
+      const refresh = await refreshMatched(
+        entityId,
+        e,
+        handlers,
+        ctx,
+        gate,
+        tx
+      );
       const data = {
         profileSlug: e.profileSlug,
         source: ctx.provider,
-        sync: syncWriteSource(ctx, { identity: e.identity, ...chain }),
+        sync: syncWriteSource(ctx, { identity: e.identity, match, ...chain }),
       };
+      if (refresh === "written") {
+        const owed = await oweEvent(tx, {
+          subjectType: "entity",
+          action: "update",
+          subjectId: entityId,
+          userId: ctx.owner,
+          workspaceId: ctx.workspaceId,
+          source: "sync",
+          origin: "sync",
+          data,
+          delivery: "shadow",
+        });
+        return {
+          entityId,
+          outcome: "merged" as const,
+          refresh,
+          log: { action: "update" as const, data },
+          owed,
+        };
+      }
       const owed = await oweEvent(tx, {
         subjectType: "entity",
-        action: "create",
+        action: "match",
         subjectId: entityId,
         userId: ctx.owner,
         workspaceId: ctx.workspaceId,
         source: "sync",
         origin: "sync",
         data,
-        delivery: "shadow",
-      });
-      return {
-        entityId,
-        outcome: "created" as const,
-        refresh: "none" as const,
-        log: { action: "create" as const, data },
-        owed,
-      };
-    }
-    const match = res.action === "updated" ? "link" : "identity";
-    const refresh = await refreshMatched(entityId, e, handlers, ctx, gate, tx);
-    const data = {
-      profileSlug: e.profileSlug,
-      source: ctx.provider,
-      sync: syncWriteSource(ctx, { identity: e.identity, match, ...chain }),
-    };
-    if (refresh === "written") {
-      const owed = await oweEvent(tx, {
-        subjectType: "entity",
-        action: "update",
-        subjectId: entityId,
-        userId: ctx.owner,
-        workspaceId: ctx.workspaceId,
-        source: "sync",
-        origin: "sync",
-        data,
-        delivery: "shadow",
+        delivery: "log",
       });
       return {
         entityId,
         outcome: "merged" as const,
         refresh,
-        log: { action: "update" as const, data },
+        log: null,
         owed,
       };
-    }
-    const owed = await oweEvent(tx, {
-      subjectType: "entity",
-      action: "match",
-      subjectId: entityId,
-      userId: ctx.owner,
-      workspaceId: ctx.workspaceId,
-      source: "sync",
-      origin: "sync",
-      data,
-      delivery: "log",
-    });
-    return {
-      entityId,
-      outcome: "merged" as const,
-      refresh,
-      log: null,
-      owed,
-    };
-  });
+    })
+  );
+  await release();
   if (landed.log) {
     await recordSyncWrite(
       ctx,
@@ -1025,35 +1040,38 @@ export async function upsertSyncGraph(
       toEntityId: targetId,
       sync,
     };
-    const edge = await database.transaction(async (tx) => {
-      const relation = await new RelationRepository(
-        tx as unknown as typeof database,
-        eventRepository
-      ).create(
-        {
-          sourceEntityId: sourceId,
-          targetEntityId: targetId,
-          type: r.type,
-          workspaceId: ctx.workspaceId,
+    const { result: edge, release } = await holdNoticesUntilCommit(() =>
+      database.transaction(async (tx) => {
+        const relation = await new RelationRepository(
+          tx as unknown as typeof database,
+          eventRepository
+        ).create(
+          {
+            sourceEntityId: sourceId,
+            targetEntityId: targetId,
+            type: r.type,
+            workspaceId: ctx.workspaceId,
+            userId: ctx.owner,
+            createdByKind: "system",
+            createdByUserId: ctx.owner,
+          },
+          ctx.owner
+        );
+        const owed = await oweEvent(tx, {
+          subjectType: "relation",
+          action: "create",
+          subjectId: relation.id,
           userId: ctx.owner,
-          createdByKind: "system",
-          createdByUserId: ctx.owner,
-        },
-        ctx.owner
-      );
-      const owed = await oweEvent(tx, {
-        subjectType: "relation",
-        action: "create",
-        subjectId: relation.id,
-        userId: ctx.owner,
-        workspaceId: ctx.workspaceId,
-        source: "sync",
-        origin: "sync",
-        data: fanOut,
-        delivery: "shadow",
-      });
-      return { relation, owed };
-    });
+          workspaceId: ctx.workspaceId,
+          source: "sync",
+          origin: "sync",
+          data: fanOut,
+          delivery: "shadow",
+        });
+        return { relation, owed };
+      })
+    );
+    await release();
     await recordSyncWrite(
       ctx,
       "relation",

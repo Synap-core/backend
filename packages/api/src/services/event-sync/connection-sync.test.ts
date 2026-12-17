@@ -1036,7 +1036,12 @@ describe("steady run under an auto rule", () => {
         data: expect.objectContaining({
           relationType: "attended_by",
           fromEntityId: "id:google:ev1",
-          sync: { connectionId: "conn-1", kind: "event", runId, chainId: ev1Fact },
+          sync: {
+            connectionId: "conn-1",
+            kind: "event",
+            runId,
+            chainId: ev1Fact,
+          },
         }),
       })
     );
@@ -1134,6 +1139,52 @@ describe("steady run under an auto rule", () => {
     expect(h.record).not.toHaveBeenCalledWith(
       expect.objectContaining({ subjectType: "entity" })
     );
+  });
+
+  it("a write's repository notices (event bus, realtime, the attach fan-out) wait for its commit: one that rolls back announces nothing", async () => {
+    // The upserter's and the relation repository's own announcements go
+    // through the held-notice door (`emitCompleted`, `notifyFacetAttached`).
+    const { sendOrHoldNotice } =
+      await vi.importActual<typeof import("@synap/database")>(
+        "@synap/database"
+      );
+    h.upsert.mockImplementation(
+      async (input: { source: string; externalId: string }) => {
+        await sendOrHoldNotice(async () => {
+          h.steps.push(`notice:entity:${input.externalId}`);
+        });
+        return {
+          entity: { id: `id:${input.source}:${input.externalId}` },
+          action: "created",
+        };
+      }
+    );
+    h.relCreate.mockImplementation(async () => {
+      await sendOrHoldNotice(async () => {
+        h.steps.push("notice:relation");
+      });
+      return { id: "rel" };
+    });
+
+    await runConnectionSync({ provider: "google" });
+    const notices = h.steps.filter((s) => s.startsWith("notice:"));
+    expect(notices).toContain("notice:entity:ev1");
+    expect(notices).toContain("notice:relation");
+    // Never while a write's transaction is open: each after its commit.
+    let open: string | null = null;
+    for (const step of h.steps) {
+      if (step.startsWith("tx:")) open = step.slice(3);
+      else if (step === `commit:${open}`) open = null;
+      else if (step.startsWith("notice:"))
+        expect({ step, open }).toEqual({ step, open: null });
+    }
+
+    // The same write whose event cannot be owed rolls back: no notice.
+    h.steps = [];
+    h.failOwe = "create";
+    await runConnectionSync({ provider: "google" });
+    expect(h.steps.some((s) => s.startsWith("tx:"))).toBe(true);
+    expect(h.steps.filter((s) => s.startsWith("notice:"))).toEqual([]);
   });
 
   it("a synced meeting's attendee edge reaches the interaction reactor (the seam: this producer's fan-out → the REAL reactor)", async () => {
