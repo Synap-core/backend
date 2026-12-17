@@ -410,7 +410,7 @@ describe("hub getDocument (MCP synap_get_document, Hub REST) — at", () => {
     for (const at of ["released", "2", "approved", V_DRAFT]) {
       const out = (await read(DOC, at)).document;
       expect(out, at).not.toHaveProperty("revision");
-      expect(out.isLatest, at).toBe(false);
+      expect(out, at).toMatchObject({ isLatest: false });
     }
   });
 

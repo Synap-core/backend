@@ -191,7 +191,7 @@ List entities for a user filtered by profileSlug. For content/semantic recall us
 
 **Get document** · Group: `read` · readOnlyHint: true · openWorldHint: false
 
-Get a document by ID: its markdown `content`, the `revision` to pass back as `baseRevision` when you edit it (synap_update_document), its top-level `sections` (id, owner ai|human, title — you may only rewrite `ai` ones), and `diagnostics` (embeds that will not render, each with a `fix`; null + diagnosticsError when they could not be checked). `format: "readable"` replaces every embed with its markdown fallback. Documents are long-form content (meeting notes, research, writeups, reports); get documentId from entity.documentId or search results.
+Get a document by ID: its markdown `content`, the `revision` to pass back as `baseRevision` when you edit it (synap_update_document), its top-level `sections` (id, owner ai|human, title — you may only rewrite `ai` ones), and `diagnostics` (embeds that will not render, each with a `fix`; null + diagnosticsError when they could not be checked). Documents are long-form content (meeting notes, research, writeups, reports); get documentId from entity.documentId or search results.
 
 | Parameter    | Type   | Required | Description                                                                                                                                                                            |
 | ------------ | ------ | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -199,6 +199,7 @@ Get a document by ID: its markdown `content`, the `revision` to pass back as `ba
 | `format`     | enum   | no       | raw (default) = the stored markdown, embeds as directives (what you edit). readable = embeds replaced by their fallback text (what you quote or summarise). One of: `raw`, `readable`. |
 | `limit`      | number | no       | Max content chars (slice). One reply carries about 12k at most: a larger limit returns fewer, and `slice.nextOffset` always points at the first character not returned.                |
 | `offset`     | number | no       | Chars to skip (the previous `slice.nextOffset`)                                                                                                                                        |
+| `at`         | string | no       | latest (default), released, a release number, a version id or a release label. Only latest has a `revision`.                                                                           |
 
 ## synap_get_file
 
