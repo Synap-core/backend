@@ -143,8 +143,11 @@ async function seedKind(): Promise<string> {
   return id;
 }
 
-async function approve(gate: Record<string, unknown>) {
-  const executor = proposalExecRegistry.resolveExact("profile/change_scope")!;
+async function approve(
+  gate: Record<string, unknown>,
+  action: "change_scope" | "change_posture" = "change_scope"
+) {
+  const executor = proposalExecRegistry.resolveExact(`profile/${action}`)!;
   return executor.execute({
     proposal: {
       id: randomUUID(),
@@ -155,7 +158,7 @@ async function approve(gate: Record<string, unknown>) {
       agentUserId: AGENT,
       data: { data: gate },
       targetType: "profile",
-      proposalType: "change_scope",
+      proposalType: action,
     },
     payload: null,
     userId: USER,
@@ -358,14 +361,17 @@ describe("a kind's near-twin posture rides the same door (decision a74280cf)", (
       message: expect.stringContaining("how AI treats this kind"),
     });
     const gate = permSpy.mock.calls[0]![0] as Record<string, unknown>;
+    // Its OWN action (finding f80571bf): how AI treats a kind is not a scope
+    // change, so an AI key may propose it and its card says what it is.
     expect(gate).toMatchObject({
-      action: "change_scope",
+      action: "change_posture",
       forcePropose: true,
       data: {
         aiPosture: { nearTwin: NEAR_TWIN },
         fromAiPosture: { nearTwin: null },
       },
     });
+    expect(gate.data).not.toHaveProperty("scope");
     // Nothing changed before approval.
     expect(await posture(profileId)).toEqual({ explainWhy: true });
     // Another key changes while the proposal waits: the approval keeps it.
@@ -373,7 +379,7 @@ describe("a kind's near-twin posture rides the same door (decision a74280cf)", (
       profileId,
       JSON.stringify({ explainWhy: true, openAfterCreate: true }),
     ]);
-    await approve(gate.data as Record<string, unknown>);
+    await approve(gate.data as Record<string, unknown>, "change_posture");
     expect(await posture(profileId)).toEqual({
       explainWhy: true,
       openAfterCreate: true,
@@ -421,5 +427,18 @@ describe("a kind's near-twin posture rides the same door (decision a74280cf)", (
       )
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(permSpy).not.toHaveBeenCalled();
+  });
+
+  it("a call that also changes the scope stays change_scope (withheld from AI keys)", async () => {
+    const profileId = await seedKind();
+    await changeKindScope(
+      { userId: USER, scopes: [], agentUserId: AGENT },
+      { profileId, entityScope: "pod", aiPosture: { nearTwin: NEAR_TWIN } }
+    );
+    const gate = permSpy.mock.calls[0]![0] as Record<string, unknown>;
+    expect(gate).toMatchObject({
+      action: "change_scope",
+      data: { entityScope: "pod", aiPosture: { nearTwin: NEAR_TWIN } },
+    });
   });
 });

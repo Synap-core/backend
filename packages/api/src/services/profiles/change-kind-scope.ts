@@ -182,14 +182,24 @@ export async function changeKindScope(
     }
   }
 
+  // A call that changes ONLY the posture is its own action (finding
+  // f80571bf): how AI treats a kind is not a scope change, so it is not
+  // withheld from AI keys and its card reads as what it is. Anything that
+  // touches the scope, grants or placement stays `change_scope`.
+  const postureOnly =
+    postureChanges &&
+    !scopeChanges &&
+    !entityScopeChanges &&
+    grants.length === 0;
   const perm = await checkPermissionOrPropose({
     userId: actor.userId,
     agentUserId: actor.agentUserId ?? undefined,
     workspaceId: actingWorkspaceId,
     subjectType: "profile",
-    action: "change_scope",
-    // Which spaces see a kind is the person's call — never auto-applied for an
-    // agent, whatever a rule says (honoured on the AI paths only).
+    action: postureOnly ? "change_posture" : "change_scope",
+    // Which spaces see a kind, and how AI treats it, are the person's call —
+    // never auto-applied for an agent, whatever a rule says (honoured on the
+    // AI paths only).
     forcePropose: true,
     reasoning: input.reasoning,
     data: {
@@ -224,10 +234,7 @@ export async function changeKindScope(
       proposalType: perm.proposalType,
       message: proposedMessageFor(
         perm.proposalType,
-        postureChanges &&
-          !scopeChanges &&
-          !entityScopeChanges &&
-          grants.length === 0
+        postureOnly
           ? "Changing how AI treats this kind requires approval."
           : "Changing which spaces see this kind requires approval."
       ),

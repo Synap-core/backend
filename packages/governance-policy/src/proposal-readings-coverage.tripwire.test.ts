@@ -167,6 +167,7 @@ const GENERIC_ON_PURPOSE: Record<string, string> = {
   "pod_hygiene/cleanup_pack": OWN_CARD,
   "proactive/recap": FIELD_DIFF,
   "profile/change_scope": FIELD_DIFF,
+  "profile/change_posture": FIELD_DIFF,
   "profile/create": FIELD_DIFF,
   "profile/declare_lifecycle": FIELD_DIFF,
   "profile/grant_access": FIELD_DIFF,

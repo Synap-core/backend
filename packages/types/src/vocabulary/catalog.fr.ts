@@ -393,6 +393,8 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "action.grant_access.past": "Partagé",
   "action.change_scope.imperative": "Changer la portée",
   "action.change_scope.past": "Portée changée",
+  "action.change_posture.imperative": "Changer les règles IA",
+  "action.change_posture.past": "Règles IA changées",
   "action.widen_scopes.imperative": "Élargir l’accès",
   "action.widen_scopes.past": "Accès élargi",
   "action.file_entities.imperative": "Classer",

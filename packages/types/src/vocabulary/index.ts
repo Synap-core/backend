@@ -527,6 +527,11 @@ const ACTION_VERB_ROWS = {
   // changed. One word so "<verb> <noun>" reads "Rescope kind"; humanize had no
   // past tense ("Change scope" on a receipt).
   change_scope: { imperative: "Rescope", past: "Rescoped" },
+  // `profile.change_posture` (decision a74280cf): how AI treats a kind (its
+  // near-twin posture) changed. With the preposition below it reads "Change
+  // AI rules for Kind "finding""; never "Rescope", which a person reads as
+  // sharing (finding f80571bf).
+  change_posture: { imperative: "Change AI rules", past: "Changed AI rules" },
   // D7 — a trusted service (the Control Plane) asking the pod owner for more
   // access than its pinned grant (`trusted_issuer.widen_scopes`). Reads
   // "Widen access for Trusted issuer "…"" with the preposition below; humanize
@@ -766,6 +771,7 @@ export const ACTION_OBJECT_PREPOSITIONS: Readonly<Record<string, string>> = {
   refresher_section_update: "in",
   widen_scopes: "for",
   wear_role: "for",
+  change_posture: "for",
 } satisfies Readonly<Record<string, TitlePreposition>>;
 
 /**

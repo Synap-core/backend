@@ -531,9 +531,13 @@ export function registerProfileExecutors(): void {
   // { nearTwin }, fromAiPosture? }` (nested as `data.data`). `aiPosture`
   // carries ONLY `nearTwin`: it is MERGED into the kind's posture as it stands
   // at approval (`withNearTwin`), so a posture key changed meanwhile stays.
-  registerProposalExecutor({
-    key: "profile/change_scope",
-    async execute({ proposal, userId, input, deps }) {
+  // ── profile / change_posture ────────────────────────────────────────────────
+  // A posture-only change (`aiPosture.nearTwin`, finding f80571bf) is filed
+  // under its own action by the same door, with the same payload shape (no
+  // scope fields): it replays through the SAME executor below.
+  const changeKindSettings: Parameters<
+    typeof registerProposalExecutor
+  >[0]["execute"] = async ({ proposal, userId, input, deps }) => {
       const raw = (proposal.data ?? {}) as Record<string, unknown>;
       const inner = (raw.data ?? raw) as Record<string, unknown>;
       const profileId = inner.profileId;
@@ -627,6 +631,13 @@ export function registerProfileExecutors(): void {
         userId
       );
       return { success: true, primaryId: profileId };
-    },
+  };
+  registerProposalExecutor({
+    key: "profile/change_scope",
+    execute: changeKindSettings,
+  });
+  registerProposalExecutor({
+    key: "profile/change_posture",
+    execute: changeKindSettings,
   });
 }

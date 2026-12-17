@@ -946,6 +946,8 @@ export const AGENT_STRUCTURE_DOOR_CLASS = {
   "workspace/restore": "other-floor", // 2 admin
   "profile/grant_access": "other-floor", // 2 admin (scope change)
   "profile/change_scope": "other-floor", // 2 admin (scope change)
+  // How AI treats a kind (its `aiPosture.nearTwin`): an agent always proposes.
+  "profile/change_posture": "floored",
   "workspace/adopt": "other-floor", // 2.05 human gate (credential write, finding 61ed6cb5)
   // Widenable on purpose.
   "automation/execute": "widenable", // runs an automation a person activated
@@ -1400,6 +1402,11 @@ const GRANT_ACTION_FOLDS: Readonly<Record<string, string>> = {
   // shows (`surface` folds onto `view`, above).
   "surface/attach": "update",
   "surface/detach": "update",
+  // A kind's AI posture (decision a74280cf: how an agent's near-twin of a
+  // record of this kind is treated) is a setting of the kind, like defining
+  // one: a key that may define a kind may ASK to set it. The door always
+  // proposes for an agent (forcePropose + AGENT_STRUCTURE_DOOR_CLASS).
+  "profile/change_posture": "create",
 };
 
 /** `relationDef` → `relation_def`, `renderer.set` → `renderer_set`. */
@@ -2799,6 +2806,7 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "profile/create": "disruptive", // schema (2.08)
   "profile/grant_access": "disruptive", // scope (ADMIN)
   "profile/change_scope": "disruptive", // scope (ADMIN)
+  "profile/change_posture": "disruptive", // gov: how agents treat a kind
   "profile/renderer.set": "disruptive", // struct (2.09)
   "project/create": "disruptive", // struct: a new commitment (explicit choice)
   "project/delete": "disruptive", // destroy
@@ -3010,6 +3018,7 @@ export const GATE_DOOR_REACH = {
   "profile/create": "schema",
   "profile/grant_access": "scope",
   "profile/change_scope": "scope",
+  "profile/change_posture": "gov",
   "profile/renderer.set": "struct",
   "project/create": "struct",
   "project/delete": "destroy-hard",
@@ -3526,6 +3535,12 @@ export const GATE_WRITE_DOORS = {
   // `forcePropose`d for agents. Replayed on approval through `profiles.update`
   // by `routers/proposals/executors/profile.ts`.
   "profile/change_scope": "gate",
+  // A kind's AI posture (`aiPosture.nearTwin`, decision a74280cf), split out
+  // of `change_scope` so an agent may PROPOSE it: scope changes are withheld
+  // from AI keys, how AI treats a kind is not. Filed by
+  // `services/profiles/change-kind-scope.ts` (`forcePropose`), replayed
+  // through `profiles.update` by `routers/proposals/executors/profile.ts`.
+  "profile/change_posture": "gate",
   "profile/renderer.set": "gate",
   "project/create": "gate",
   "project/delete": "gate",
