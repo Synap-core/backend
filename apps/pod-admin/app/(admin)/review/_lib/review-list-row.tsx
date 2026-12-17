@@ -25,7 +25,6 @@ import { ACCESS_CATALOGS } from "../../../_lib/access/copy";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { exitOf, type ReviewRow } from "./review-rows";
 import { NotRunningReason } from "../../../_lib/object/views/session-run";
-import { objectViewsT } from "../../../_lib/object/views/copy";
 import { reviewRowView } from "./review-row-view";
 
 /** An ask's "Review" when its door is another page. */
@@ -75,7 +74,6 @@ export function ReviewListRow({
 }) {
   const t = useT(REQUEST_CATALOGS);
   const ta = useT(ACCESS_CATALOGS);
-  const tv = objectViewsT();
   const view = reviewRowView(row, { showPackage });
   const exit = row.detail?.kind === "open" ? exitOf(row.detail) : null;
   const opensHere = view.action !== null && view.action.kind !== "exit";
@@ -132,21 +130,9 @@ export function ReviewListRow({
             ) : undefined
           }
           trail={
-            view.repeat || view.hold || view.mark || view.ends ? (
-              <span
-                data-row-notes=""
-                className="text-[length:var(--synap-text-xs)] text-foreground/70"
-              >
-                {[
-                  view.repeat,
-                  // Why Approve all leaves it out: the session page's words.
-                  view.hold ? tv(`sweep.hold.${view.hold}`) : null,
-                  // Taken, marked as the session page marks it.
-                  view.mark ? tv(`sweep.hold.${view.mark}`) : null,
-                  view.ends,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
+            view.repeat ? (
+              <span className="text-[12px] text-foreground/70">
+                {view.repeat}
               </span>
             ) : undefined
           }

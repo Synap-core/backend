@@ -138,9 +138,6 @@ export const en = {
   // card's line and its room's line, then what happened (`{why}`), in plain
   // words with the time it closed, never an id.
   "ask.closed.line": "Closed on its own: {why}",
-  // A waiting request that ends unanswered (`requestEndsLine`, `./card.ts`):
-  // said where it is shown, from its fate's end time.
-  "ask.ends.line": "Ends {date} if nobody decides",
   "ask.closed.room": "“{question}” closed on its own: {why}.",
   // A question whose fact had ALREADY happened when it was filed (the birth
   // policy): the door's reply to the asker. It was never put to the person.
@@ -287,7 +284,6 @@ export const fr: Catalog<typeof en> = {
   "ask.resolvesWhen.movesTo":
     "{named, select, yes {Se ferme seule quand « {name} » passe à {status}} other {Se ferme seule quand l’élément attendu ({noun}) passe à {status}}}",
   "ask.closed.line": "Fermée d’elle-même : {why}",
-  "ask.ends.line": "Se termine le {date} si personne ne décide",
   "ask.closed.room": "« {question} » s’est fermée d’elle-même : {why}.",
   "ask.notAsked": "Pas posée : {why}, avant que la question soit déposée.",
   "ask.lapsed.room":

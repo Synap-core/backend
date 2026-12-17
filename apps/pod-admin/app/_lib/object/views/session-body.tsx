@@ -156,7 +156,6 @@ import {
   CriterionGrade,
   NeedsYouSection,
   ProposedChangesSection,
-  useSessionAsksWait,
 } from "./session-needs-you";
 import { BesideFirstLink, useOpenBesideFirst } from "../../beside/beside-door";
 import { useWorkRead, WorkSection } from "./work-section";
@@ -301,8 +300,6 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
   const proposed = useProposedChanges(id, {
     onLanded: () => void query.refetch(),
   });
-  // Only the owner is asked (Needs you is the owner's): the same read.
-  const asksWait = useSessionAsksWait(id, query.data?.viewerRole === "owner");
 
   useReauthOnUnauthorized(
     query.error,
@@ -450,12 +447,11 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
             // next move (Who runs it), reviewing an import run's items is,
             // or an open change's Approve is, so the status move steps back.
             variant={
+              !reviewButton &&
               !homeLeads &&
               primaryMoveFilled({
                 runIsTheNextMove,
                 changeOpen: proposed.open,
-                reviewIsTheNextMove: !!reviewButton,
-                askWaits: owner && asksWait,
               })
                 ? "solid"
                 : "flat"

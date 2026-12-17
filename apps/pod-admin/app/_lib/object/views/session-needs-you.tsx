@@ -160,32 +160,11 @@ export function criterionGradeSignals(
 }
 
 /** The one needs-you read of a session; Needs you and each grade share it. */
-function useSessionSignals(sessionId: string, enabled = true) {
+function useSessionSignals(sessionId: string) {
   return trpc.signals.list.useQuery(
     { lens: "needs-you", sessionId, limit: NEEDS_YOU_LIMIT },
     // Live through `useAttentionLive` in the console; the poll is the fallback.
-    {
-      staleTime: 15_000,
-      refetchInterval: NEEDS_YOU_POLL_MS,
-      retry: false,
-      enabled,
-    }
-  );
-}
-
-/**
- * Does a question wait on the person on this session's page (an ask Needs
- * you draws with its answer)? The header's status move then steps back, so
- * the answer is the page's one filled button (`primaryMoveFilled`). The SAME
- * read Needs you draws from (cached, never a second request).
- */
-export function useSessionAsksWait(
-  sessionId: string,
-  enabled: boolean
-): boolean {
-  const signals = useSessionSignals(sessionId, enabled);
-  return sessionAskRows(signals.data?.signals ?? []).some(
-    (r) => r.detail?.kind === "ask"
+    { staleTime: 15_000, refetchInterval: NEEDS_YOU_POLL_MS, retry: false }
   );
 }
 
@@ -252,7 +231,6 @@ export function NeedsYouSection({
       </SectionCard>
     ) : null;
   }
-  const firstAsk = owed.find((r) => r.detail?.kind === "ask")?.key ?? null;
   const settle = (key: string) =>
     setAnsweredAt((prev) => new Map(prev).set(key, Date.now()));
   const shown = all ? owed : owed.slice(0, ASKS_SHOWN);
@@ -280,10 +258,6 @@ export function NeedsYouSection({
                 onSettled={() => settle(row.key)}
                 onClose={() => settle(row.key)}
                 sessionDoor={false}
-                roomChannelId={channelId}
-                // Only the first question's answer is filled (one filled
-                // button at rest, review 8a3cf0d7); the rest are flat.
-                lead={row.key === firstAsk}
               />
             ) : (
               <OwedRow
@@ -869,9 +843,7 @@ export function ProposedChangesSection({
           <ApproveAllButton
             plan={plan}
             needsInput={
-              plan.apart.filter(
-                (a) => a.reason === "needs_input" || a.reason === "unnamed"
-              ).length
+              plan.apart.filter((a) => a.reason === "needs_input").length
             }
             titleOf={(id) => headingOf.get(id) ?? id}
             onDone={(failed) => {
