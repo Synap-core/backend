@@ -2212,12 +2212,14 @@ const captureBaseRouter = router({
           },
         });
         const kept = unreadImageKeptSentence(unread.intake);
-        if (kept) {
-          unread.extraction.warnings = [
-            `${fileMedia.notReadByVision.message} ${kept}`,
-          ];
-        }
-        return unread;
+        const said = fileMedia.notReadByVision.message;
+        return {
+          ...unread,
+          extraction: {
+            ...unread.extraction,
+            warnings: [kept ? `${said} ${kept}` : said],
+          },
+        };
       }
       let structureResult: Awaited<ReturnType<typeof client.structure>>;
       // Attempts made: one, plus each retry `onRetry` reports (an auth throw
