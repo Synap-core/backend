@@ -23,34 +23,26 @@ import { stripComments } from "../../../../scripts/strip-comments.mjs";
  *     `.insert(events)`, `createSynapEvent(`.
  * New features must not add one. This test counts them per file in non-test
  * source (every `.ts` under `apps/` and `packages/`, tests, fixtures and
- * tripwires skipped, comments stripped, a function's own definition skipped)
- * and holds each file to `old-emit-ratchet.baseline.txt`.
+ * tripwires skipped, comments stripped, a function's own definition skipped).
  *
- * EXACT and SHRINK-ONLY: a file above its line fails (owe the fact
- * instead); a file below it fails too, until the line is lowered (or deleted
- * at 0), so the baseline never allows debt that is gone.
+ * THE CEILING IS MAIN, read from git, never from a file the PR can edit: the
+ * same scan over the tree at the merge base with origin/main (CI's shallow
+ * checkout: main's tip, fetched; a commit named but not held is fetched
+ * once), the way `owe-after-commit-ledger.test.ts` reads its ledger. A file
+ * above its count there, a file with none there, or a total above main's
+ * FAILS (owe the fact instead). A file below passes and is printed: the
+ * ceiling falls by itself once the PR lands. There is no committed baseline
+ * on purpose: an exact baseline went stale whenever another PR changed main's
+ * counts first, so the merge queue (main + PR) refused a correct PR.
+ * When the merge base cannot be read the ceiling check FAILS in CI and is
+ * skipped only on a machine without origin/main.
  *
- * A PR could still raise the baseline in its own diff, so the baseline is
- * also compared with main's copy: this file's baseline at the merge base with
- * origin/main (CI's shallow checkout: main's tip, fetched; a commit named but
- * not held is fetched once), the way `owe-after-commit-ledger.test.ts` reads
- * its ledger. No file's line and not the total may rise above main's. When
- * main's copy cannot be read the check FAILS in CI and is skipped only on a
- * machine without origin/main; a base without the baseline binds nothing
- * beyond this file's own rules.
- *
- * Negative control: add one `emitSideEffects(` call to any non-test file (or
- * raise a line of the baseline) and a case below goes red.
+ * Negative control: add one `emitSideEffects(` call to any non-test file and
+ * the ceiling case goes red.
  */
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const REPO = join(HERE, "..", "..", "..", "..");
-const BASELINE_PATH = relative(
-  REPO,
-  join(HERE, "old-emit-ratchet.baseline.txt")
-)
-  .split("\\")
-  .join("/");
 
 /** The older call forms and their aliases, by name. */
 const FORMS: ReadonlyArray<[string, RegExp]> = [
@@ -98,117 +90,185 @@ function countForms(code: string): Record<string, number> {
 const total = (forms: Record<string, number>) =>
   Object.values(forms).reduce((a, b) => a + b, 0);
 
+/** A directory the scan enters (the same rule for the disk and for git). */
+const scannedDir = (name: string) =>
+  !name.startsWith(".") && !SKIP_DIRS.has(name);
+
+/** A source file the scan counts. */
+const scannedFile = (name: string) =>
+  !name.startsWith(".") &&
+  /\.(ts|tsx|mts)$/.test(name) &&
+  !/\.(test|spec)\.(ts|tsx|mts)$/.test(name) &&
+  !name.endsWith(".d.ts");
+
+/** A repo-relative path the scan counts (every directory and the file). */
+function scannedPath(path: string): boolean {
+  const parts = path.split("/");
+  const file = parts.pop()!;
+  return (
+    (parts[0] === "apps" || parts[0] === "packages") &&
+    parts.every(scannedDir) &&
+    scannedFile(file)
+  );
+}
+
 function walk(dir: string, out: string[]): void {
   for (const name of readdirSync(dir)) {
-    if (name.startsWith(".") || SKIP_DIRS.has(name)) continue;
     const full = join(dir, name);
-    if (statSync(full).isDirectory()) walk(full, out);
-    else if (
-      /\.(ts|tsx|mts)$/.test(name) &&
-      !/\.(test|spec)\.(ts|tsx|mts)$/.test(name) &&
-      !name.endsWith(".d.ts")
-    ) {
+    if (statSync(full).isDirectory()) {
+      if (scannedDir(name)) walk(full, out);
+    } else if (scannedFile(name)) {
       out.push(full);
     }
   }
 }
 
-/** Every file with an old-style emit: its count per form. */
-function scan(): Map<string, Record<string, number>> {
+type Scan = Map<string, Record<string, number>>;
+
+function addFile(found: Scan, path: string, source: string): void {
+  const forms = countForms(stripComments(source, "ts"));
+  if (total(forms) > 0) found.set(path, forms);
+}
+
+/** Every file of this checkout with an old-style emit: its count per form. */
+function scanDisk(): Scan {
   const files: string[] = [];
   for (const top of ["apps", "packages"]) walk(join(REPO, top), files);
-  const found = new Map<string, Record<string, number>>();
+  const found: Scan = new Map();
   for (const file of files) {
-    const forms = countForms(stripComments(readFileSync(file, "utf8"), "ts"));
-    if (total(forms) > 0) {
-      found.set(relative(REPO, file).split("\\").join("/"), forms);
-    }
+    addFile(
+      found,
+      relative(REPO, file).split("\\").join("/"),
+      readFileSync(file, "utf8")
+    );
   }
   return found;
 }
 
-/** A baseline text (`<count> <path>` lines, `#` comments), or null. */
-function parseBaseline(src: string): Map<string, number> | null {
-  const out = new Map<string, number>();
-  for (const raw of src.split("\n")) {
-    const line = raw.trim();
-    if (line === "" || line.startsWith("#")) continue;
-    const m = /^(\d+) (\S+)$/.exec(line);
-    if (!m || out.has(m[2]!)) return null;
-    out.set(m[2]!, Number(m[1]));
+/**
+ * Fixed strings that every form contains: `git grep` keeps only the files
+ * that may hold one, then the same matchers count them.
+ */
+const PREFILTER = [
+  "emitSideEffects",
+  "recordDomainMutation",
+  "fanOutSideEffects",
+  "logEvent",
+  "Events",
+  "append",
+  ".insert",
+  "createSynapEvent",
+];
+
+const git = (args: string[], input?: string) =>
+  execFileSync("git", args, {
+    cwd: REPO,
+    input,
+    stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+    timeout: 120_000,
+    maxBuffer: 512 * 1024 * 1024,
+  });
+
+/** The same scan over the tree of commit `ref`, read from git. */
+function scanCommit(ref: string): Scan {
+  let listed: string;
+  try {
+    listed = git([
+      "grep",
+      "-l",
+      "-F",
+      ...PREFILTER.flatMap((p) => ["-e", p]),
+      ref,
+      "--",
+      "apps",
+      "packages",
+    ]).toString("utf8");
+  } catch (e) {
+    // Exit 1 = no file matched; anything else is a real failure.
+    if ((e as { status?: number }).status === 1) return new Map();
+    throw e;
   }
-  return out;
+  const paths = listed
+    .split("\n")
+    .filter((l) => l.startsWith(`${ref}:`))
+    .map((l) => l.slice(ref.length + 1))
+    .filter(scannedPath);
+  const found: Scan = new Map();
+  if (paths.length === 0) return found;
+  // One `cat-file --batch` for every blob: `<sha> blob <size>\n<bytes>\n`.
+  const out = git(
+    ["cat-file", "--batch"],
+    paths.map((p) => `${ref}:${p}\n`).join("")
+  );
+  let at = 0;
+  for (const path of paths) {
+    const nl = out.indexOf(0x0a, at);
+    const head = out.subarray(at, nl).toString("utf8");
+    const m = /^[0-9a-f]+ blob (\d+)$/.exec(head);
+    if (!m) throw new Error(`git cat-file ${ref}:${path}: ${head}`);
+    const size = Number(m[1]);
+    addFile(found, path, out.subarray(nl + 1, nl + 1 + size).toString("utf8"));
+    at = nl + 1 + size + 1;
+  }
+  return found;
 }
+
+const perFile = (found: Scan) =>
+  new Map([...found.entries()].map(([file, forms]) => [file, total(forms)]));
 
 const sum = (m: ReadonlyMap<string, number>) =>
   [...m.values()].reduce((a, b) => a + b, 0);
 
-/** Why `current` breaks `allowed` (exact per file, and the total), or []. */
-function countViolations(
+/** Why `current` rises above `ceiling` (per file, and the total), or []. */
+function aboveCeiling(
   current: ReadonlyMap<string, number>,
-  allowed: ReadonlyMap<string, number>
+  ceiling: ReadonlyMap<string, number>
 ): string[] {
   const out: string[] = [];
   for (const [file, n] of current) {
-    const may = allowed.get(file) ?? 0;
-    if (n > may) out.push(`${file}: ${n} old-style emits, baseline ${may}`);
+    const may = ceiling.get(file) ?? 0;
+    if (n > may) out.push(`${file}: ${n} old-style emits, main has ${may}`);
   }
-  for (const [file, may] of allowed) {
-    const n = current.get(file) ?? 0;
-    if (n < may) {
-      out.push(
-        `${file}: ${n} now, baseline ${may}: lower its line${n === 0 ? " (delete it)" : ""}`
-      );
-    }
+  if (sum(current) > sum(ceiling)) {
+    out.push(`total ${sum(current)}, main has ${sum(ceiling)}`);
   }
   return out;
 }
 
-/** Why this baseline rises above main's, or []. */
-function baseViolations(
-  baseline: ReadonlyMap<string, number>,
-  main: ReadonlyMap<string, number>
+/** The files that went down from the ceiling (informative, never a failure). */
+function belowCeiling(
+  current: ReadonlyMap<string, number>,
+  ceiling: ReadonlyMap<string, number>
 ): string[] {
   const out: string[] = [];
-  for (const [file, n] of baseline) {
-    if (n > (main.get(file) ?? 0)) {
-      out.push(`${file}: ${main.get(file) ?? 0} on main -> ${n}`);
-    }
-  }
-  if (sum(baseline) > sum(main)) {
-    out.push(`total ${sum(main)} on main -> ${sum(baseline)}`);
+  for (const [file, may] of ceiling) {
+    const n = current.get(file) ?? 0;
+    if (n < may) out.push(`${file}: ${may} on main -> ${n}`);
   }
   return out;
 }
 
-/** CI must read main's copy; only a local run without origin/main skips. */
+/** CI must read main's tree; only a local run without origin/main skips. */
 function whenBaseUnreadable(env: NodeJS.ProcessEnv): "fail" | "skip" {
   return env.CI && env.CI !== "false" ? "fail" : "skip";
 }
 
 /**
- * The baseline as main has it: at the merge base, else (CI) main's fetched
- * tip. `baseline: null` when the base has no such file.
+ * Main's tree: the merge base, else (CI) main's fetched tip. In a merge
+ * group that is main's tip, exactly the ceiling the PR must not rise above.
  */
-function readBaseBaseline():
-  { ref: string; baseline: Map<string, number> | null } | { error: string } {
-  const git = (args: string[]) =>
-    execFileSync("git", args, {
-      cwd: REPO,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 60_000,
-    });
+function readBase(): { ref: string; found: Scan } | { error: string } {
+  const text = (args: string[]) => git(args).toString("utf8").trim();
   let ref: string;
   try {
-    ref = git(["merge-base", "HEAD", "origin/main"]).trim();
+    ref = text(["merge-base", "HEAD", "origin/main"]);
   } catch (mergeBaseError) {
     if (whenBaseUnreadable(process.env) === "skip") {
       return { error: `no merge base with origin/main: ${mergeBaseError}` };
     }
     try {
       git(["fetch", "-q", "--depth=1", "origin", "main"]);
-      ref = git(["rev-parse", "FETCH_HEAD"]).trim();
+      ref = text(["rev-parse", "FETCH_HEAD"]);
     } catch (fetchError) {
       return { error: `cannot fetch origin/main: ${fetchError}` };
     }
@@ -232,43 +292,47 @@ function readBaseBaseline():
       return { error: `${ref} is not in this clone, even after fetching it` };
     }
   }
-  if (!has(`${ref}:${BASELINE_PATH}`)) return { ref, baseline: null };
   try {
-    const parsed = parseBaseline(git(["show", `${ref}:${BASELINE_PATH}`]));
-    return parsed
-      ? { ref, baseline: parsed }
-      : { error: `${ref}:${BASELINE_PATH} has no readable baseline` };
-  } catch (showError) {
-    return { error: `git show ${ref}:${BASELINE_PATH}: ${showError}` };
+    return { ref, found: scanCommit(ref) };
+  } catch (scanError) {
+    return { error: `cannot scan ${ref}: ${scanError}` };
   }
 }
 
-describe("old-style emits only go down (owe the fact instead)", () => {
-  const found = scan();
-  const current = new Map(
-    [...found.entries()].map(([file, forms]) => [file, total(forms)])
-  );
-  const BASELINE = parseBaseline(
-    readFileSync(join(REPO, BASELINE_PATH), "utf8")
-  );
+/** Each form's total over a scan. */
+const byForm = (found: Scan, name: string) =>
+  [...found.values()].reduce((a, f) => a + (f[name] ?? 0), 0);
 
-  it("the scan and the baseline are read (non-vacuous)", () => {
-    expect(BASELINE, `${BASELINE_PATH} must parse`).not.toBeNull();
-    // Floors well under main's counts on 17 Dec 2026 (emitSideEffects 88,
-    // recordDomainMutation 23, fanOutSideEffects 6, logEvent 36, its
-    // wrappers 1, event.append 35, insert(events) 10, createSynapEvent 9,
-    // in 94 files): a renamed door or a broken walk fails here.
-    const byForm = (name: string) =>
-      [...found.values()].reduce((a, f) => a + (f[name] ?? 0), 0);
-    expect(byForm("emitSideEffects")).toBeGreaterThan(40);
-    expect(byForm("recordDomainMutation")).toBeGreaterThan(10);
-    expect(byForm("fanOutSideEffects")).toBeGreaterThan(2);
-    expect(byForm("logEvent")).toBeGreaterThan(10);
-    expect(byForm("eventHelpers")).toBeGreaterThan(0);
-    expect(byForm("event.append")).toBeGreaterThan(15);
-    expect(byForm("insert(events)")).toBeGreaterThan(4);
-    expect(byForm("createSynapEvent")).toBeGreaterThan(4);
-    expect(BASELINE!.size).toBeGreaterThan(40);
+/**
+ * Floors well under main's counts on 17 Dec 2026 (emitSideEffects 88,
+ * recordDomainMutation 23, fanOutSideEffects 6, logEvent 36, its wrappers 1,
+ * event.append 35, insert(events) 10, createSynapEvent 9, in 94 files): a
+ * renamed door or a broken walk fails here.
+ */
+function expectNonVacuous(found: Scan, what: string): void {
+  const floors: Record<string, number> = {
+    emitSideEffects: 40,
+    recordDomainMutation: 10,
+    fanOutSideEffects: 2,
+    logEvent: 10,
+    eventHelpers: 0,
+    "event.append": 15,
+    "insert(events)": 4,
+    createSynapEvent: 4,
+  };
+  for (const [name, floor] of Object.entries(floors)) {
+    expect(byForm(found, name), `${what}: ${name}`).toBeGreaterThan(floor);
+  }
+  expect(found.size, `${what}: files`).toBeGreaterThan(40);
+}
+
+describe("old-style emits only go down (owe the fact instead)", () => {
+  const found = scanDisk();
+  const current = perFile(found);
+  const BASE = readBase();
+
+  it("the scan of this checkout is read (non-vacuous)", () => {
+    expectNonVacuous(found, "this checkout");
   });
 
   it("counts each form, never a comment or a definition (non-vacuous)", () => {
@@ -295,7 +359,8 @@ describe("old-style emits only go down (owe the fact instead)", () => {
       ].join("\n"),
       "ts"
     );
-    expect(countForms(code)).toEqual({
+    const counted = countForms(code);
+    expect(counted).toEqual({
       emitSideEffects: 1,
       recordDomainMutation: 1,
       fanOutSideEffects: 1,
@@ -305,77 +370,90 @@ describe("old-style emits only go down (owe the fact instead)", () => {
       "insert(events)": 1,
       createSynapEvent: 1,
     });
+    // Every form's call holds one of the git prefilter's strings.
+    for (const [name] of FORMS) {
+      expect(counted[name], name).toBeGreaterThan(0);
+    }
+    for (const line of code.split("\n").filter((l) => /\w\s*\(/.test(l))) {
+      if (total(countForms(line)) === 0) continue;
+      expect(
+        PREFILTER.some((p) => line.includes(p)),
+        line
+      ).toBe(true);
+    }
   });
 
-  it("no file holds more old-style emits than its baseline line, and none fewer", () => {
-    const why = countViolations(current, BASELINE!);
-    const detail = why
-      .map((w) => {
-        const file = w.split(":")[0]!;
-        return `${w} ${JSON.stringify(found.get(file) ?? {})}`;
-      })
-      .join("\n");
-    expect(
-      why,
-      `Old-style emits moved.\nABOVE: owe the fact instead (oweEvent(tx, fact) in the write's transaction, then dispatchOwed; skills/synap/backbone.md); never raise a line.\nBELOW: lower the file's line in ${BASELINE_PATH}.\n${detail}`
-    ).toEqual([]);
-    expect(sum(current)).toBeLessThanOrEqual(sum(BASELINE!));
+  it("the git scan reads what the disk scan reads (non-vacuous)", () => {
+    expect(scannedPath("packages/api/src/routers/capture.ts")).toBe(true);
+    expect(scannedPath("apps/api/src/webhooks/kratos.ts")).toBe(true);
+    expect(scannedPath("packages/api/src/__tests__/x.ts")).toBe(false);
+    expect(scannedPath("packages/api/src/x.test.ts")).toBe(false);
+    expect(scannedPath("packages/api/src/x.d.ts")).toBe(false);
+    expect(scannedPath("packages/api/node_modules/x/y.ts")).toBe(false);
+    expect(scannedPath("packages/.cache/y.ts")).toBe(false);
+    expect(scannedPath("scripts/x.ts")).toBe(false);
+    // On a clean checkout (CI, the devbox) HEAD's tree IS the disk: the git
+    // route (prefilter, path rule, cat-file) must find exactly the same.
+    const dirty = git([
+      "status",
+      "--porcelain",
+      "--untracked-files=all",
+      "--",
+      "apps",
+      "packages",
+    ])
+      .toString("utf8")
+      .trim();
+    if (dirty !== "") return;
+    expect(scanCommit("HEAD")).toEqual(found);
   });
 
-  it("the exact rule refuses a raise and a new file, and a stale line (non-vacuous)", () => {
-    const allowed = new Map([["packages/api/src/x.ts", 2]]);
-    expect(
-      countViolations(new Map([["packages/api/src/x.ts", 2]]), allowed)
-    ).toEqual([]);
-    expect(
-      countViolations(new Map([["packages/api/src/x.ts", 3]]), allowed)
-    ).toHaveLength(1);
-    expect(
-      countViolations(
-        new Map([
-          ["packages/api/src/x.ts", 2],
-          ["packages/api/src/y.ts", 1],
-        ]),
-        allowed
-      )
-    ).toEqual(["packages/api/src/y.ts: 1 old-style emits, baseline 0"]);
-    expect(
-      countViolations(new Map([["packages/api/src/x.ts", 1]]), allowed)
-    ).toEqual([expect.stringContaining("lower its line")]);
-    expect(countViolations(new Map(), allowed)).toEqual([
-      expect.stringContaining("(delete it)"),
-    ]);
-  });
-
-  const BASE = readBaseBaseline();
   it.skipIf("error" in BASE && whenBaseUnreadable(process.env) === "skip")(
-    "the baseline never rises above main's (its copy at the merge base)",
+    "no file, and not the total, holds more old-style emits than main (the merge base)",
     () => {
       if ("error" in BASE) {
         throw new Error(
-          `main's baseline could not be read, and CI must compare with it: ${BASE.error}`
+          `main's tree could not be scanned, and CI must compare with it: ${BASE.error}`
         );
       }
-      // No such file at the base: only this file's own rules (above) bind.
-      if (BASE.baseline === null) return;
+      expectNonVacuous(BASE.found, `main at ${BASE.ref}`);
+      const ceiling = perFile(BASE.found);
+      const down = belowCeiling(current, ceiling);
+      if (down.length > 0) {
+        console.info(
+          `old-emit-ratchet: ${down.length} file(s) went down from main (${BASE.ref}):\n${down.join("\n")}`
+        );
+      }
+      const why = aboveCeiling(current, ceiling);
+      const detail = why
+        .map((w) => {
+          const file = w.split(":")[0]!;
+          return `${w} ${JSON.stringify(found.get(file) ?? {})} (main ${JSON.stringify(BASE.found.get(file) ?? {})})`;
+        })
+        .join("\n");
       expect(
-        baseViolations(BASELINE!, BASE.baseline),
-        `compared with ${BASE.ref}: owe the fact instead of raising main's baseline`
+        why,
+        `Old-style emits rose above main (${BASE.ref}). Owe the fact instead: oweEvent(tx, fact) in the write's transaction, then dispatchOwed (skills/synap/backbone.md).\n${detail}`
       ).toEqual([]);
     }
   );
 
-  it("the main comparison refuses a raised line, a new file and a higher total, allows a lowering (non-vacuous)", () => {
+  it("the ceiling refuses a raise, a new file and a higher total, and allows a lowering (non-vacuous)", () => {
     const main = new Map([
       ["packages/api/src/x.ts", 2],
       ["packages/api/src/y.ts", 1],
     ]);
-    expect(baseViolations(main, main)).toEqual([]);
+    expect(aboveCeiling(main, main)).toEqual([]);
+    expect(belowCeiling(main, main)).toEqual([]);
+    // Lowered, and gone: passes, and both are reported as down.
+    const lowered = new Map([["packages/api/src/x.ts", 1]]);
+    expect(aboveCeiling(lowered, main)).toEqual([]);
+    expect(belowCeiling(lowered, main)).toEqual([
+      "packages/api/src/x.ts: 2 on main -> 1",
+      "packages/api/src/y.ts: 1 on main -> 0",
+    ]);
     expect(
-      baseViolations(new Map([["packages/api/src/x.ts", 1]]), main)
-    ).toEqual([]);
-    expect(
-      baseViolations(
+      aboveCeiling(
         new Map([
           ["packages/api/src/x.ts", 3],
           ["packages/api/src/y.ts", 1],
@@ -383,12 +461,12 @@ describe("old-style emits only go down (owe the fact instead)", () => {
         main
       )
     ).toEqual([
-      "packages/api/src/x.ts: 2 on main -> 3",
-      "total 3 on main -> 4",
+      "packages/api/src/x.ts: 3 old-style emits, main has 2",
+      "total 4, main has 3",
     ]);
     // A new file, the total held by lowering another: still refused.
     expect(
-      baseViolations(
+      aboveCeiling(
         new Map([
           ["packages/api/src/x.ts", 1],
           ["packages/api/src/y.ts", 1],
@@ -396,16 +474,13 @@ describe("old-style emits only go down (owe the fact instead)", () => {
         ]),
         main
       )
-    ).toEqual(["packages/api/src/z.ts: 0 on main -> 1"]);
+    ).toEqual(["packages/api/src/z.ts: 1 old-style emits, main has 0"]);
   });
 
-  it("an unreadable main baseline fails in CI and skips only locally; a malformed one is refused", () => {
+  it("an unreadable merge base fails in CI and skips only locally", () => {
     expect(whenBaseUnreadable({ CI: "true" })).toBe("fail");
     expect(whenBaseUnreadable({ CI: "1" })).toBe("fail");
     expect(whenBaseUnreadable({})).toBe("skip");
     expect(whenBaseUnreadable({ CI: "false" })).toBe("skip");
-    expect(parseBaseline("# only a comment\n")).toEqual(new Map());
-    expect(parseBaseline("two packages/api/src/x.ts")).toBeNull();
-    expect(parseBaseline("1 a.ts\n2 a.ts")).toBeNull();
   });
 });
