@@ -38,7 +38,17 @@
               "runId": { "type": ["string", "null"] },
               "externalId": { "type": "string" },
               "externalProvider": { "type": "string" },
-              "match": { "type": "string", "enum": ["link", "identity"] }
+              "match": { "type": "string", "enum": ["link", "identity"] },
+              "extractedFrom": {
+                "type": "object",
+                "properties": {
+                  "externalProvider": { "type": "string" },
+                  "externalId": { "type": "string" }
+                },
+                "required": ["externalProvider", "externalId"],
+                "additionalProperties": {}
+              },
+              "chainId": { "type": ["string", "null"] }
             },
             "required": ["connectionId", "kind", "runId"],
             "additionalProperties": {}
@@ -91,7 +101,17 @@
               "runId": { "type": ["string", "null"] },
               "externalId": { "type": "string" },
               "externalProvider": { "type": "string" },
-              "match": { "type": "string", "enum": ["link", "identity"] }
+              "match": { "type": "string", "enum": ["link", "identity"] },
+              "extractedFrom": {
+                "type": "object",
+                "properties": {
+                  "externalProvider": { "type": "string" },
+                  "externalId": { "type": "string" }
+                },
+                "required": ["externalProvider", "externalId"],
+                "additionalProperties": {}
+              },
+              "chainId": { "type": ["string", "null"] }
             },
             "required": ["connectionId", "kind", "runId"],
             "additionalProperties": {}
@@ -1273,7 +1293,17 @@
               "runId": { "type": ["string", "null"] },
               "externalId": { "type": "string" },
               "externalProvider": { "type": "string" },
-              "match": { "type": "string", "enum": ["link", "identity"] }
+              "match": { "type": "string", "enum": ["link", "identity"] },
+              "extractedFrom": {
+                "type": "object",
+                "properties": {
+                  "externalProvider": { "type": "string" },
+                  "externalId": { "type": "string" }
+                },
+                "required": ["externalProvider", "externalId"],
+                "additionalProperties": {}
+              },
+              "chainId": { "type": ["string", "null"] }
             },
             "required": ["connectionId", "kind", "runId"],
             "additionalProperties": {}
@@ -1310,7 +1340,17 @@
               "runId": { "type": ["string", "null"] },
               "externalId": { "type": "string" },
               "externalProvider": { "type": "string" },
-              "match": { "type": "string", "enum": ["link", "identity"] }
+              "match": { "type": "string", "enum": ["link", "identity"] },
+              "extractedFrom": {
+                "type": "object",
+                "properties": {
+                  "externalProvider": { "type": "string" },
+                  "externalId": { "type": "string" }
+                },
+                "required": ["externalProvider", "externalId"],
+                "additionalProperties": {}
+              },
+              "chainId": { "type": ["string", "null"] }
             },
             "required": ["connectionId", "kind", "runId"],
             "additionalProperties": {}
@@ -2546,7 +2586,17 @@
               "runId": { "type": ["string", "null"] },
               "externalId": { "type": "string" },
               "externalProvider": { "type": "string" },
-              "match": { "type": "string", "enum": ["link", "identity"] }
+              "match": { "type": "string", "enum": ["link", "identity"] },
+              "extractedFrom": {
+                "type": "object",
+                "properties": {
+                  "externalProvider": { "type": "string" },
+                  "externalId": { "type": "string" }
+                },
+                "required": ["externalProvider", "externalId"],
+                "additionalProperties": {}
+              },
+              "chainId": { "type": ["string", "null"] }
             },
             "required": ["connectionId", "kind", "runId"],
             "additionalProperties": {}
@@ -3542,7 +3592,17 @@
               "runId": { "type": ["string", "null"] },
               "externalId": { "type": "string" },
               "externalProvider": { "type": "string" },
-              "match": { "type": "string", "enum": ["link", "identity"] }
+              "match": { "type": "string", "enum": ["link", "identity"] },
+              "extractedFrom": {
+                "type": "object",
+                "properties": {
+                  "externalProvider": { "type": "string" },
+                  "externalId": { "type": "string" }
+                },
+                "required": ["externalProvider", "externalId"],
+                "additionalProperties": {}
+              },
+              "chainId": { "type": ["string", "null"] }
             },
             "required": ["connectionId", "kind", "runId"],
             "additionalProperties": {}

@@ -256,6 +256,26 @@
         },
         "required": ["state"]
       },
+      "WriteOperation": {
+        "type": "object",
+        "properties": {
+          "operationId": { "type": "string" },
+          "status": {
+            "type": "string",
+            "enum": ["running", "lost", "done", "failed"]
+          },
+          "answer": {
+            "type": "object",
+            "properties": {
+              "status": { "type": "integer" },
+              "contentType": { "type": ["string", "null"] },
+              "body": {}
+            },
+            "required": ["status", "contentType"]
+          }
+        },
+        "required": ["operationId", "status"]
+      },
       "ListWorkspacesResponse": {
         "type": "object",
         "properties": {
@@ -2792,7 +2812,10 @@
           "scope": { "type": ["object", "null"], "additionalProperties": {} },
           "refreshAutomationId": { "type": ["string", "null"] },
           "contentOmitted": { "type": "string", "enum": ["binary"] },
-          "fileUrlPath": { "type": ["string", "null"] }
+          "fileUrlPath": { "type": ["string", "null"] },
+          "versionId": { "type": ["string", "null"] },
+          "isLatest": { "type": "boolean" },
+          "at": { "type": "object", "additionalProperties": {} }
         },
         "required": ["id", "userId", "title"],
         "additionalProperties": {}
@@ -9021,6 +9044,83 @@
         }
       }
     },
+    "/operations/{id}": {
+      "get": {
+        "tags": ["Operations"],
+        "summary": "Read a write that answered pending",
+        "description": "A guarded write (capture, a capability run) still running at the end of its request's budget answers 202 `pending` with an `operationId`. This reads it: `running`, `done` or `failed` with the write's own answer, or `lost` when its request died before it ended. Sending the same request again also returns the answer once it is done, and never runs the write twice.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The operation.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/WriteOperation" }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request — the wrapped door refused the input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "The caller holds no operation with this id.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — a refusal the caller can act on",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "The operation could not be read.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/workspaces": {
       "get": {
         "tags": ["Workspaces"],
@@ -14535,6 +14635,12 @@
             "required": false,
             "name": "format",
             "in": "query"
+          },
+          {
+            "schema": { "type": "string", "maxLength": 200 },
+            "required": false,
+            "name": "at",
+            "in": "query"
           }
         ],
         "responses": {
@@ -14556,6 +14662,14 @@
           },
           "403": {
             "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found. An `at` read that finds no such state says why in `code`: NO_RELEASE, RELEASE_NOT_FOUND or VERSION_NOT_FOUND",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -39962,6 +40076,17 @@
             "description": "lean (default): what choosing who takes work needs. full: every field of the roster (`agentUsers.roster`).",
             "name": "detail",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "For a key that is not itself an agent (the IS naming the persona it runs): the agent whose hand-offs each row's `handOff` previews. Only an agent of the key's person; an agent key's own identity always wins."
+            },
+            "required": false,
+            "description": "For a key that is not itself an agent (the IS naming the persona it runs): the agent whose hand-offs each row's `handOff` previews. Only an agent of the key's person; an agent key's own identity always wins.",
+            "name": "agentUserId",
+            "in": "query"
           }
         ],
         "responses": {
@@ -47414,7 +47539,8 @@
                     "items": { "type": "string", "format": "uuid" },
                     "maxItems": 100
                   },
-                  "forceCreate": { "type": "boolean" }
+                  "forceCreate": { "type": "boolean" },
+                  "agentUserId": { "type": "string", "format": "uuid" }
                 },
                 "required": ["userId", "goal"]
               }

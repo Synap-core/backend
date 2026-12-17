@@ -2,7 +2,7 @@
 
 # MCP tools
 
-The pod's MCP server lists 137 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
+The pod's MCP server lists 138 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
 
 | Tool                                                                      | Title                             | Group        | Read-only |
 | ------------------------------------------------------------------------- | --------------------------------- | ------------ | --------- |
@@ -13,6 +13,7 @@ The pod's MCP server lists 137 tools. A new agent key lists the `entry` tools; t
 | [`synap_get_thread_context`](#synap_get_thread_context)                   | Get thread context                | read         | yes       |
 | [`synap_list_proposals`](#synap_list_proposals)                           | List proposals                    | governance   | yes       |
 | [`synap_get_proposal`](#synap_get_proposal)                               | Get proposal                      | governance   | yes       |
+| [`synap_get_operation`](#synap_get_operation)                             | Get operation                     | read         | yes       |
 | [`synap_template_health`](#synap_template_health)                         | Template health                   | read         | yes       |
 | [`synap_diagnose`](#synap_diagnose)                                       | Diagnose                          | read         | yes       |
 | [`synap_get_entity`](#synap_get_entity)                                   | Get entity                        | read         | yes       |
@@ -191,7 +192,7 @@ List entities for a user filtered by profileSlug. For content/semantic recall us
 
 **Get document** · Group: `read` · readOnlyHint: true · openWorldHint: false
 
-Get a document by ID: its markdown `content`, the `revision` to pass back as `baseRevision` when you edit it (synap_update_document), its top-level `sections` (id, owner ai|human, title — you may only rewrite `ai` ones), and `diagnostics` (embeds that will not render, each with a `fix`; null + diagnosticsError when they could not be checked). `format: "readable"` replaces every embed with its markdown fallback. Documents are long-form content (meeting notes, research, writeups, reports); get documentId from entity.documentId or search results.
+Get a document by ID: its markdown `content`, the `revision` to pass back as `baseRevision` when you edit it (synap_update_document), its top-level `sections` (id, owner ai|human, title — you may only rewrite `ai` ones), and `diagnostics` (embeds that will not render, each with a `fix`; null + diagnosticsError when they could not be checked). Documents are long-form content (meeting notes, research, writeups, reports); get documentId from entity.documentId or search results.
 
 | Parameter    | Type   | Required | Description                                                                                                                                                                            |
 | ------------ | ------ | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -199,6 +200,7 @@ Get a document by ID: its markdown `content`, the `revision` to pass back as `ba
 | `format`     | enum   | no       | raw (default) = the stored markdown, embeds as directives (what you edit). readable = embeds replaced by their fallback text (what you quote or summarise). One of: `raw`, `readable`. |
 | `limit`      | number | no       | Max content chars (slice). One reply carries about 12k at most: a larger limit returns fewer, and `slice.nextOffset` always points at the first character not returned.                |
 | `offset`     | number | no       | Chars to skip (the previous `slice.nextOffset`)                                                                                                                                        |
+| `at`         | string | no       | latest (default), released, a release number, a version id or a release label. Only latest has a `revision`.                                                                           |
 
 ## synap_get_file
 
@@ -252,6 +254,16 @@ Read ONE proposal in full — the door for "why did my write not land?". Returns
 | ------------ | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `proposalId` | string | yes      | Proposal UUID, as returned verbatim by synap_list_proposals or by the `proposalId` of a `proposed` write. A leading fragment of one also resolves, but pass the full id you were given.                            |
 | `detail`     | enum   | no       | 'lean' (default) = one copy of the payload (`data`), `review`, provenance, status; `request.data` and revision before/patch bodies are left out. 'full' = the whole row (about 3x larger). One of: `lean`, `full`. |
+
+## synap_get_operation
+
+**Get operation** · Group: `read` · readOnlyHint: true · openWorldHint: false
+
+Read a write that answered `pending` (it was still running when its request's time ran out) by its `operationId`: `running`, `lost` (its request died first), or the write's own reply once it is done or failed. Sending the same call again also returns that reply, and never runs the write twice.
+
+| Parameter     | Type   | Required | Description                                        |
+| ------------- | ------ | -------- | -------------------------------------------------- |
+| `operationId` | string | yes      | The `operationId` of a `pending` answer, verbatim. |
 
 ## synap_template_health
 

@@ -19419,6 +19419,22 @@ declare const OperationalEventTypes: {
 			createdProperties: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodString>>;
 			profileSlug: import("zod").ZodOptional<import("zod").ZodString>;
 			source: import("zod").ZodOptional<import("zod").ZodString>;
+			sync: import("zod").ZodOptional<import("zod").ZodObject<{
+				chainId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+				connectionId: import("zod").ZodString;
+				externalId: import("zod").ZodOptional<import("zod").ZodString>;
+				externalProvider: import("zod").ZodOptional<import("zod").ZodString>;
+				extractedFrom: import("zod").ZodOptional<import("zod").ZodObject<{
+					externalId: import("zod").ZodString;
+					externalProvider: import("zod").ZodString;
+				}, import("zod/v4/core").$loose>>;
+				kind: import("zod").ZodString;
+				match: import("zod").ZodOptional<import("zod").ZodEnum<{
+					identity: "identity";
+					link: "link";
+				}>>;
+				runId: import("zod").ZodNullable<import("zod").ZodString>;
+			}, import("zod/v4/core").$loose>>;
 			title: import("zod").ZodOptional<import("zod").ZodString>;
 		}, import("zod/v4/core").$loose>;
 		readonly reach: "fan-out";
@@ -19604,6 +19620,40 @@ declare const OperationalEventTypes: {
 		readonly type: "entity.signal.completed";
 		readonly waitable: true;
 	};
+	readonly ENTITY_SYNC_MATCHED: {
+		readonly class: "fact";
+		readonly description: "A record a connection brought in matched this entity and was merged into it (its link and identity signals; no field changed).";
+		readonly domain: "Entity";
+		readonly label: "Synced record matched";
+		readonly payload: import("zod").ZodObject<{
+			profileSlug: import("zod").ZodString;
+			source: import("zod").ZodString;
+			sync: import("zod").ZodObject<{
+				chainId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+				connectionId: import("zod").ZodString;
+				externalId: import("zod").ZodOptional<import("zod").ZodString>;
+				externalProvider: import("zod").ZodOptional<import("zod").ZodString>;
+				extractedFrom: import("zod").ZodOptional<import("zod").ZodObject<{
+					externalId: import("zod").ZodString;
+					externalProvider: import("zod").ZodString;
+				}, import("zod/v4/core").$loose>>;
+				kind: import("zod").ZodString;
+				match: import("zod").ZodOptional<import("zod").ZodEnum<{
+					identity: "identity";
+					link: "link";
+				}>>;
+				runId: import("zod").ZodNullable<import("zod").ZodString>;
+			}, import("zod/v4/core").$loose>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the entity it was merged into";
+			readonly type: "entity";
+		};
+		readonly type: "entity.match.completed";
+		readonly waitable: false;
+	};
 	readonly ENTITY_TRANSITIONED: {
 		readonly class: "fact";
 		readonly description: "Fires when a thing's lifecycle status moves (the kind's own, or a role's), through the one moveStatus door.";
@@ -19704,6 +19754,22 @@ declare const OperationalEventTypes: {
 			loserId: import("zod").ZodOptional<import("zod").ZodString>;
 			profileSlug: import("zod").ZodOptional<import("zod").ZodString>;
 			reason: import("zod").ZodOptional<import("zod").ZodString>;
+			sync: import("zod").ZodOptional<import("zod").ZodObject<{
+				chainId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+				connectionId: import("zod").ZodString;
+				externalId: import("zod").ZodOptional<import("zod").ZodString>;
+				externalProvider: import("zod").ZodOptional<import("zod").ZodString>;
+				extractedFrom: import("zod").ZodOptional<import("zod").ZodObject<{
+					externalId: import("zod").ZodString;
+					externalProvider: import("zod").ZodString;
+				}, import("zod/v4/core").$loose>>;
+				kind: import("zod").ZodString;
+				match: import("zod").ZodOptional<import("zod").ZodEnum<{
+					identity: "identity";
+					link: "link";
+				}>>;
+				runId: import("zod").ZodNullable<import("zod").ZodString>;
+			}, import("zod/v4/core").$loose>>;
 			titleChanged: import("zod").ZodOptional<import("zod").ZodBoolean>;
 			updatedProperties: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodString>>;
 		}, import("zod/v4/core").$loose>;
@@ -21516,6 +21582,22 @@ declare const OperationalEventTypes: {
 			fromEntityId: import("zod").ZodOptional<import("zod").ZodString>;
 			reason: import("zod").ZodOptional<import("zod").ZodString>;
 			relationType: import("zod").ZodOptional<import("zod").ZodString>;
+			sync: import("zod").ZodOptional<import("zod").ZodObject<{
+				chainId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+				connectionId: import("zod").ZodString;
+				externalId: import("zod").ZodOptional<import("zod").ZodString>;
+				externalProvider: import("zod").ZodOptional<import("zod").ZodString>;
+				extractedFrom: import("zod").ZodOptional<import("zod").ZodObject<{
+					externalId: import("zod").ZodString;
+					externalProvider: import("zod").ZodString;
+				}, import("zod/v4/core").$loose>>;
+				kind: import("zod").ZodString;
+				match: import("zod").ZodOptional<import("zod").ZodEnum<{
+					identity: "identity";
+					link: "link";
+				}>>;
+				runId: import("zod").ZodNullable<import("zod").ZodString>;
+			}, import("zod/v4/core").$loose>>;
 			toEntityId: import("zod").ZodOptional<import("zod").ZodString>;
 		}, import("zod/v4/core").$loose>;
 		readonly reach: "fan-out";
@@ -21584,6 +21666,22 @@ declare const OperationalEventTypes: {
 			fromEntityId: import("zod").ZodOptional<import("zod").ZodString>;
 			reason: import("zod").ZodOptional<import("zod").ZodString>;
 			relationType: import("zod").ZodOptional<import("zod").ZodString>;
+			sync: import("zod").ZodOptional<import("zod").ZodObject<{
+				chainId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+				connectionId: import("zod").ZodString;
+				externalId: import("zod").ZodOptional<import("zod").ZodString>;
+				externalProvider: import("zod").ZodOptional<import("zod").ZodString>;
+				extractedFrom: import("zod").ZodOptional<import("zod").ZodObject<{
+					externalId: import("zod").ZodString;
+					externalProvider: import("zod").ZodString;
+				}, import("zod/v4/core").$loose>>;
+				kind: import("zod").ZodString;
+				match: import("zod").ZodOptional<import("zod").ZodEnum<{
+					identity: "identity";
+					link: "link";
+				}>>;
+				runId: import("zod").ZodNullable<import("zod").ZodString>;
+			}, import("zod/v4/core").$loose>>;
 			toEntityId: import("zod").ZodOptional<import("zod").ZodString>;
 		}, import("zod/v4/core").$loose>;
 		readonly reach: "fan-out";
@@ -21604,6 +21702,22 @@ declare const OperationalEventTypes: {
 			fromEntityId: import("zod").ZodOptional<import("zod").ZodString>;
 			reason: import("zod").ZodOptional<import("zod").ZodString>;
 			relationType: import("zod").ZodOptional<import("zod").ZodString>;
+			sync: import("zod").ZodOptional<import("zod").ZodObject<{
+				chainId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+				connectionId: import("zod").ZodString;
+				externalId: import("zod").ZodOptional<import("zod").ZodString>;
+				externalProvider: import("zod").ZodOptional<import("zod").ZodString>;
+				extractedFrom: import("zod").ZodOptional<import("zod").ZodObject<{
+					externalId: import("zod").ZodString;
+					externalProvider: import("zod").ZodString;
+				}, import("zod/v4/core").$loose>>;
+				kind: import("zod").ZodString;
+				match: import("zod").ZodOptional<import("zod").ZodEnum<{
+					identity: "identity";
+					link: "link";
+				}>>;
+				runId: import("zod").ZodNullable<import("zod").ZodString>;
+			}, import("zod/v4/core").$loose>>;
 			toEntityId: import("zod").ZodOptional<import("zod").ZodString>;
 		}, import("zod/v4/core").$loose>;
 		readonly reach: "fan-out";
@@ -24769,8 +24883,15 @@ export interface AskCost {
  *   - `duplicate-ignored`— an idempotent replay of a prior write; no second row.
  *                          The receipt still carries the prior id (same shape as a
  *                          first write) so the caller lands on the real record.
+ *   - `pending`          — still running when its request's budget ended
+ *                          (`services/write-receipts/write-requests.ts`): NOT a
+ *                          failure and not written yet; its `operationId` reads
+ *                          the answer, and a retry replays it. (Not the
+ *                          `writeReceipt.state: "pending"` of a create/capture
+ *                          receipt, which means proposed: that wire word is read
+ *                          by every client and stays.)
  */
-export type WriteAckState = "applied" | "duplicate-ignored" | "proposed";
+export type WriteAckState = "applied" | "duplicate-ignored" | "pending" | "proposed";
 export interface PostChannelMessageResult {
 	success: true;
 	messageId: string;
@@ -27752,6 +27873,50 @@ export interface DocumentOwner {
 	entityId: string;
 	/** The owning entity's kind (its profile slug; the legacy `type` without one). */
 	profileSlug: string;
+}
+declare const DOCUMENT_AT_CONTRACT: 1;
+/** What an `at` asks for, parsed. */
+export type DocumentAtRef = {
+	kind: "latest";
+} | {
+	kind: "released";
+} | {
+	kind: "release";
+	releaseNumber: number;
+} | {
+	kind: "version";
+	versionId: string;
+} | {
+	kind: "label";
+	label: string;
+};
+/** The release a version row is, when it is one. */
+export interface DocumentAtRelease {
+	number: number;
+	label: string | null;
+	releasedAt: Date;
+	releasedBy: string;
+}
+/**
+ * Which ref resolved, carried by every `at` answer (the versioned read
+ * contract): what was asked, how it was read, and the version row served.
+ */
+export interface DocumentAtResolution {
+	contract: typeof DOCUMENT_AT_CONTRACT;
+	/** The `at` the caller sent, trimmed (`latest` when absent). */
+	asked: string;
+	/** How it was read: the grammar's form. */
+	ref: DocumentAtRef["kind"];
+	/** True only for `latest`: the one state an edit may start from. */
+	isLatest: boolean;
+	/** The version row served; null for `latest` (the live body is no row). */
+	versionId: string | null;
+	/** That row's `version` (informational: version numbers repeat). */
+	version: number | null;
+	/** When that row was written. */
+	createdAt: Date | null;
+	/** The release that row is, or null for a draft and for `latest`. */
+	release: DocumentAtRelease | null;
 }
 declare const CAPTURE_STATUSES: readonly [
 	"structured",
@@ -35183,6 +35348,19 @@ export interface PresenceRecoveryRequest {
 	cancelledAt: Date | null;
 	completedAt: Date | null;
 }
+export interface OrchestratorHandOffState {
+	workspaceId: string;
+	enabled: boolean;
+	/** The active row, so a surface can name it; null when off. */
+	ruleId: string | null;
+	/** The orchestrator the switch is about right now (null = none yet). */
+	orchestrator: {
+		agentUserId: string | null;
+		name: string;
+	};
+	/** The one sentence a surface shows beside the switch (en). */
+	line: string;
+}
 /** May a run of this playbook start on a person's pre-approval? */
 export type PreApprovalEligibility = {
 	eligible: true;
@@ -35699,6 +35877,14 @@ export interface EnrichmentResult {
 	confidence: number;
 	data: Record<string, unknown>;
 }
+/**
+ * Why a sync item came in and was not written, counted per reason (founder
+ * decision "Skipped items in the feed", 16 Dec 2026: every skip is counted by
+ * its rule or its cause; the per-rule samples come with the intake rules).
+ * Pure: the shape writers and the runner share it.
+ */
+/** Items skipped, per reason. */
+export type SyncSkipCounts = Record<string, number>;
 /** Entities per profile slug — what a run FOUND, not what it read. */
 export type SyncProfileCounts = Record<string, {
 	created: number;
@@ -35711,6 +35897,12 @@ export type SyncCounts = {
 	fetched: number;
 	merged: number;
 	skipped: number;
+	/**
+	 * `skipped` per reason: the mapping's rule or the cause (`SKIP_REASONS`, or
+	 * `skip_when:<condition>` for an author's rule). Absent on state written
+	 * before it existed.
+	 */
+	skippedBy?: SyncSkipCounts;
 	/**
 	 * Of `skipped`, the records each intake rule skipped, by rule key (the
 	 * person's rules, applied before anything is written). Absent when no rule
@@ -50798,6 +50990,34 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				owner?: DocumentOwner | null;
 			};
 		}>;
+		getAt: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				at?: string | undefined;
+				documentId: string;
+				format?: "raw" | "readable" | undefined;
+			};
+			meta: object;
+			output: {
+				at: DocumentAtResolution;
+				content: string;
+				contentOmitted?: "binary" | undefined;
+				document: {
+					createdAt: Date;
+					currentVersion: number;
+					id: string;
+					language: string | null;
+					mimeType: string | null;
+					releasedVersionId: string | null;
+					title: string;
+					type: string;
+					updatedAt: Date;
+					workspaceId: string | null;
+				};
+				fileUrlPath?: string | null | undefined;
+				format: "raw" | "readable";
+				revision?: number | undefined;
+			};
+		}>;
 		getGlobal: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				documentId: string;
@@ -56890,6 +57110,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				rungs: NextRungProjection[];
 			};
 		}>;
+		orchestratorHandOff: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				workspaceId: string;
+			};
+			meta: object;
+			output: OrchestratorHandOffState;
+		}>;
 		ownOrganiseDefault: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -57058,6 +57285,44 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: WriteActionModeResult;
+		}>;
+		setOrchestratorHandOff: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				enabled: boolean;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+				workspaceId: string;
+			};
+			meta: object;
+			output: OrchestratorHandOffState;
 		}>;
 		setOwnOrganiseDefault: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -57514,6 +57779,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				removed: number;
 				status: "absent" | "removed";
+				warning?: string;
 			} | {
 				proposalId: string;
 				reviewPath?: string;
@@ -57728,6 +57994,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				removed: number;
 				status: "absent" | "removed";
+				warning?: string;
 			} | {
 				proposalId: string;
 				reviewPath?: string;
@@ -66432,7 +66699,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				action: {
 					input: unknown;
-					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodMode" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
+					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOrchestratorHandOff" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodMode" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
 				};
 			} | {
 				oauthConsent: {

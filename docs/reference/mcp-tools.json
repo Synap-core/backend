@@ -8,7 +8,7 @@
     "group": "Which listing group the tool belongs to: 'entry' tools are listed to every key; other groups are listed to an entry-profile key once unlocked with synap_load_skill('tools:<group>'). A group narrows listing only and is not a permission.",
     "scopes": "Tool definitions declare no required API key scopes. Scope checks (mcp.read / mcp.write) run inside the handlers when a tool is called."
   },
-  "toolCount": 137,
+  "toolCount": 138,
   "entryTools": [
     "synap_ask",
     "synap_orient",
@@ -32,6 +32,7 @@
       "synap_get_document",
       "synap_get_file",
       "synap_get_thread_context",
+      "synap_get_operation",
       "synap_template_health",
       "synap_diagnose",
       "synap_get_entity",
@@ -471,7 +472,7 @@
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "Get a document by ID: its markdown `content`, the `revision` to pass back as `baseRevision` when you edit it (synap_update_document), its top-level `sections` (id, owner ai|human, title — you may only rewrite `ai` ones), and `diagnostics` (embeds that will not render, each with a `fix`; null + diagnosticsError when they could not be checked). `format: \"readable\"` replaces every embed with its markdown fallback. Documents are long-form content (meeting notes, research, writeups, reports); get documentId from entity.documentId or search results.",
+      "description": "Get a document by ID: its markdown `content`, the `revision` to pass back as `baseRevision` when you edit it (synap_update_document), its top-level `sections` (id, owner ai|human, title — you may only rewrite `ai` ones), and `diagnostics` (embeds that will not render, each with a `fix`; null + diagnosticsError when they could not be checked). Documents are long-form content (meeting notes, research, writeups, reports); get documentId from entity.documentId or search results.",
       "parameters": [
         {
           "name": "documentId",
@@ -497,6 +498,12 @@
           "type": "number",
           "required": false,
           "description": "Chars to skip (the previous `slice.nextOffset`)"
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "required": false,
+          "description": "latest (default), released, a release number, a version id or a release label. Only latest has a `revision`."
         }
       ],
       "inputSchema": {
@@ -515,6 +522,10 @@
           "offset": {
             "description": "Chars to skip (the previous `slice.nextOffset`)",
             "type": "number"
+          },
+          "at": {
+            "description": "latest (default), released, a release number, a version id or a release label. Only latest has a `revision`.",
+            "type": "string"
           }
         },
         "required": ["documentId"]
@@ -796,6 +807,35 @@
           }
         },
         "required": ["proposalId"]
+      }
+    },
+    {
+      "name": "synap_get_operation",
+      "title": "Get operation",
+      "group": "read",
+      "annotations": {
+        "title": "Get operation",
+        "readOnlyHint": true,
+        "openWorldHint": false
+      },
+      "description": "Read a write that answered `pending` (it was still running when its request's time ran out) by its `operationId`: `running`, `lost` (its request died first), or the write's own reply once it is done or failed. Sending the same call again also returns that reply, and never runs the write twice.",
+      "parameters": [
+        {
+          "name": "operationId",
+          "type": "string",
+          "required": true,
+          "description": "The `operationId` of a `pending` answer, verbatim."
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "description": "The `operationId` of a `pending` answer, verbatim."
+          }
+        },
+        "required": ["operationId"]
       }
     },
     {
