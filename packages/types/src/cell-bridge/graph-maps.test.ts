@@ -1289,9 +1289,13 @@ describe("a map's selected node", () => {
 
   it("ignores an unknown type and a meta that names no selection", () => {
     expect(
-      parseMapSelection({ mapSelection: { type: "space", id: "a" } })
+      parseMapSelection({ mapSelection: { type: "galaxy", id: "a" } })
     ).toBe(undefined);
     expect(parseMapSelection({ title: "Data" })).toBe(undefined);
+    // A space of the data map's bubbles is a selection (frame contract 40).
+    expect(
+      parseMapSelection({ mapSelection: { type: "space", id: "a" } })
+    ).toEqual({ type: "space", id: "a" });
     expect(parseMapSelection(null)).toBe(undefined);
     expect(parseMapSelection([{ mapSelection: null }])).toBe(undefined);
   });
@@ -1626,6 +1630,7 @@ describe("dataSpacesAnswer", () => {
       counts: [
         { workspaceId: A, kind: "note", count: 1 },
         { workspaceId: B, kind: "note", count: 1 },
+        { workspaceId: null, kind: "person", count: 1 },
       ],
       spaces: [
         { id: A, name: "A", archived: false },
