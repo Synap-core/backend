@@ -204,6 +204,30 @@ describe("the fold (A5): past a soft cap, a routine question waits under its hea
     );
   });
 
+  it("a RE-POSE of an open question (same dedupeKey, new words) costs no unit of the day cap", () => {
+    const head = open("a", 3);
+    const was = open("b", 2, {
+      ask: { mode: "confirm", prompt: "Ship it?", dedupeKey: "ship" },
+    });
+    const again = {
+      ...was,
+      ask: { mode: "confirm", prompt: "Ship it today?", dedupeKey: "ship" },
+    } as unknown as ExpectedOutput;
+    // At the cap: a NEW question would be the 9th and fold; the re-pose is
+    // still the 8th, so it stands where the person sees it.
+    const after = fileAskList([head, was], [head, again], {
+      door: "output_mutations",
+      provenance: { askedBy: AGENT },
+      context: { now: NOW, askedTodayByAgent: 8 },
+    });
+    expect(after.find((o) => o.key === "b")!.foldedInto).toBeUndefined();
+    // CONTROL: the same words as a NEW question at the cap fold.
+    const fresh = file([head], posed("New?", { ask: again.ask }), {
+      askedTodayByAgent: 8,
+    });
+    expect(fresh.find((o) => o.label === "New?")!.foldedInto?.key).toBe("a");
+  });
+
   it("folded: never pushed, counted, and the head line is kept current", () => {
     const head = open("a", 3);
     const folded = open("f", 1, { foldedInto: { key: "a", at: "x" } });
