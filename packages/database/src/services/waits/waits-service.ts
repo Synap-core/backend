@@ -38,8 +38,7 @@ import {
   WAIT_EVENT_SUBJECT_TYPE,
   WAIT_EVENT_TYPES,
   isWaitEffect,
-  parseUntilDate,
-  parseWaitUntil,
+  waitUntilNeedsZone,
   waitUntilOf,
   waitUntilProblem,
   type WaitEffect,
@@ -229,17 +228,16 @@ async function appendWaitEvent(
 }
 
 /**
- * The owner's zone when `until` is a calendar day (`date:2026-12-20`), else
- * undefined (an instant or a fact needs none; nothing is read).
+ * The owner's zone when reading `until` needs it (THE ONE DATE RULE,
+ * `waitUntilNeedsZone`: a whole day, or a time with no offset), else
+ * undefined (an instant with its offset or a fact needs none; nothing is
+ * read).
  */
 async function calendarDayZoneOf(
   db: WaitsExecutor,
   input: Pick<CreateWaitInput, "until" | "userId">
 ): Promise<string | undefined> {
-  const target = parseWaitUntil(input.until);
-  if (target?.kind !== "date" || parseUntilDate(target.at)?.kind !== "day") {
-    return undefined;
-  }
+  if (!waitUntilNeedsZone(input.until)) return undefined;
   return personTimeZone(db, input.userId);
 }
 

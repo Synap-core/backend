@@ -53,11 +53,15 @@ export const DATE_APPROACHING_DAYS = 3;
 const DAY_MS = 86_400_000;
 
 /**
- * When a bound date falls DUE, in ms, for an owner in `timeZone`: THE due rule
- * (`dueAtIn`, `@synap-core/types/time`), the one repeating items' "past due"
- * asks too. A date (`2026-10-20`, or that date at midnight UTC) at the END of
- * that day in the zone, so a thing due on the 20th is late from the owner's
- * 21st; a timestamp at that instant. `null` when the value is not a date.
+ * When a bound date falls DUE, in ms, for an owner in `timeZone`: a bound
+ * date is a DEADLINE, so THE ONE DATE RULE's deadline (`dueAtIn`,
+ * `@synap-core/types/time`), the one repeating items' "past due" and an
+ * ask's `answerBy` read too. A whole day (`2026-10-20`, or that date at
+ * midnight UTC) at the END of that day in the zone, so a thing due on the
+ * 20th is late from the owner's 21st; a time with no offset on the owner's
+ * clock; an instant at that instant. `null` when the value is not a date.
+ * (Before #2028: a date was cut in UTC, and `2026-10-20T00:00:00.000Z` was
+ * late from that UTC midnight, a day early.)
  */
 export function dateDueAt(
   value: unknown,

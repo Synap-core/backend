@@ -3,11 +3,13 @@ import {
   dayRangeIn,
   dueAtIn,
   dueDayIn,
+  instantIn,
   isPastDueIn,
   isTimeZone,
   isWholeDayValue,
   periodStartIn,
   shiftPeriodIn,
+  startsAtIn,
   startOfTodayIn,
   startOfWeekIn,
   timeZoneOr,
@@ -242,5 +244,74 @@ describe("the due rule: a date is due at the end of its day in the owner's zone"
     expect(dueDayIn("2026-12-20T23:30:00Z", "Europe/Paris")).toBe("2026-12-21");
     expect(dueDayIn("2026-12-20T23:30:00Z", "UTC")).toBe("2026-12-20");
     expect(dueDayIn("soon")).toBeNull();
+  });
+});
+
+describe("THE ONE DATE RULE: a whole day, a deadline at its end, a trigger at its start", () => {
+  const at = (v: number | null) =>
+    v === null ? null : new Date(v).toISOString();
+
+  it("a whole day is the day alone, or that day at midnight with no or a zero offset; nothing looser", () => {
+    for (const v of [
+      "2026-12-20",
+      "2026-12-20T00:00",
+      "2026-12-20T00:00:00",
+      "2026-12-20T00:00:00.000Z",
+      "2026-12-20T00:00:00+00:00",
+      " 2026-12-20 ",
+    ]) {
+      expect(isWholeDayValue(v), v).toBe(true);
+    }
+    for (const v of [
+      "2026-12-20 junk",
+      "2026-12-20T00:00:00+01:00",
+      "2026-12-20T09:00:00Z",
+      "soon",
+    ]) {
+      expect(isWholeDayValue(v), v).toBe(false);
+    }
+  });
+
+  it("a DEADLINE falls due at the END of the owner's day; a TRIGGER fires at its START", () => {
+    expect(at(dueAtIn("2026-11-24", "Pacific/Auckland"))).toBe(
+      "2026-11-24T11:00:00.000Z"
+    );
+    expect(at(startsAtIn("2026-11-24", "Pacific/Auckland"))).toBe(
+      "2026-11-23T11:00:00.000Z"
+    );
+    expect(at(startsAtIn("2026-11-24T00:00:00.000Z", "Pacific/Auckland"))).toBe(
+      "2026-11-23T11:00:00.000Z"
+    );
+    expect(startsAtIn("2026-02-31", "UTC")).toBeNull();
+    // An instant is that instant for both.
+    const t = "2026-11-24T09:00:00+10:00";
+    expect(at(startsAtIn(t, "Pacific/Auckland"))).toBe(at(dueAtIn(t, "UTC")));
+  });
+
+  it("a time with no offset is the OWNER's wall clock, never the server's", () => {
+    expect(at(instantIn("2026-11-24T09:00", "Pacific/Auckland"))).toBe(
+      "2026-11-23T20:00:00.000Z"
+    );
+    expect(at(instantIn("2026-11-24T09:00:30.250", "Europe/Paris"))).toBe(
+      "2026-11-24T08:00:30.250Z"
+    );
+    expect(at(instantIn("2026-11-24T09:00", "Not/AZone"))).toBe(
+      "2026-11-24T09:00:00.000Z"
+    );
+    expect(at(dueAtIn("2026-11-24T09:00", "Europe/Paris"))).toBe(
+      "2026-11-24T08:00:00.000Z"
+    );
+    expect(instantIn("2026-11-24T25:00", "UTC")).toBeNull();
+  });
+
+  it("daylight saving (T3): a skipped time moves on by the gap, a repeated one is its first", () => {
+    // Paris skips 02:00-03:00 on 29 March 2026: 02:30 is read as 03:30 CEST.
+    expect(at(instantIn("2026-03-29T02:30", "Europe/Paris"))).toBe(
+      "2026-03-29T01:30:00.000Z"
+    );
+    // Paris repeats 02:00-03:00 on 25 October 2026: 02:30 is the first (CEST).
+    expect(at(instantIn("2026-10-25T02:30", "Europe/Paris"))).toBe(
+      "2026-10-25T00:30:00.000Z"
+    );
   });
 });

@@ -531,21 +531,34 @@ describe("answerBy on the owner's clock (T-clock: a day is the owner's day; a ti
     ).rows;
   beforeEach(() => setZone("UTC"));
 
-  it("a date-only answerBy is due at the START of that day in the owner's zone, never midnight UTC", () => {
+  // THE ONE DATE RULE (`@synap-core/types/time`): an answerBy is a DEADLINE,
+  // so a whole day falls due at its END in the owner's zone; a Wait on a
+  // date is a TRIGGER, so it fires at its day's START.
+  it("a date-only answerBy is due at the END of that day in the owner's zone, never midnight UTC", () => {
+    // Auckland's 24th ends (its 25th begins) on 24 Nov, 11:00 UTC.
     expect(answerByDueAt("2026-11-24", AUCKLAND)?.toISOString()).toBe(
-      "2026-11-23T11:00:00.000Z"
+      "2026-11-24T11:00:00.000Z"
     );
+    // That day at midnight UTC is the same whole day, never an instant.
+    expect(
+      answerByDueAt("2026-11-24T00:00:00.000Z", AUCKLAND)?.toISOString()
+    ).toBe("2026-11-24T11:00:00.000Z");
     expect(answerByDueAt("2026-11-24", null)?.toISOString()).toBe(
-      "2026-11-24T00:00:00.000Z"
+      "2026-11-25T00:00:00.000Z"
     );
     expect(
       answerByDueAt("2026-11-24T09:00:00+10:00", AUCKLAND)?.toISOString()
     ).toBe("2026-11-23T23:00:00.000Z");
+    // A time with no offset is the OWNER's wall clock (UTC+13), never the server's.
+    expect(answerByDueAt("2026-11-24T09:00", AUCKLAND)?.toISOString()).toBe(
+      "2026-11-23T20:00:00.000Z"
+    );
     expect(answerByDueAt("soon", AUCKLAND)).toBeNull();
-    // NOW is 23 Nov 12:00 UTC = 24 Nov 01:00 in Auckland: the 24th has begun.
+    // NOW is 23 Nov 12:00 UTC = 24 Nov 01:00 in Auckland: its 23rd has ended,
+    // UTC's 23rd has not.
     const plan = {
       status: "proposed",
-      answerBy: "2026-11-24",
+      answerBy: "2026-11-23",
       defaultOption: "raise",
       defaultOptionBy: { option: "raise", kind: "person" },
       optionKeys: ["raise", "bootstrap"],
@@ -560,10 +573,10 @@ describe("answerBy on the owner's clock (T-clock: a day is the owner's day; a ti
     );
   });
 
-  it("the sweep decides a date-only answerBy once the owner's day began (rules out 'a day is midnight UTC')", async () => {
+  it("the sweep decides a date-only answerBy once the owner's day ENDED (rules out 'a day is midnight UTC')", async () => {
     await setZone(AUCKLAND);
     const id = await decision({
-      answerBy: "2026-11-24",
+      answerBy: "2026-11-23",
       defaultOption: "bootstrap",
     });
     await stampDefaultOptionAuthor(id, await writeEvent(id, null));
@@ -571,7 +584,7 @@ describe("answerBy on the owner's clock (T-clock: a day is the owner's day; a ti
     expect(await statusOf(id)).toBe("accepted");
   });
 
-  it("a date-only answerBy's Wait keeps the DAY (`date:2026-11-25`), never re-spelled as midnight UTC", async () => {
+  it("a date-only answerBy's Wait stays a DAY: the next day's start (`date:2026-11-26` for the 25th), never midnight UTC", async () => {
     const id = await decision({
       answerBy: "2026-11-25",
       defaultOption: "bootstrap",
@@ -579,16 +592,16 @@ describe("answerBy on the owner's clock (T-clock: a day is the owner's day; a ti
     await stampDefaultOptionAuthor(id, await writeEvent(id, null));
     expect(await sweepDecisionTimeouts(NOW)).toBe(0);
     expect(await timeoutWaits(id)).toEqual([
-      { until_ref: "date:2026-11-25", state: "waiting" },
+      { until_ref: "date:2026-11-26", state: "waiting" },
     ]);
   });
 
-  it("a date-only answerBy's Wait fires at the owner's day start, never at UTC midnight (the evaluator reads the owner's zone)", async () => {
+  it("a date-only answerBy's Wait fires at the END of the owner's day, never at UTC midnight (the evaluator reads the owner's zone)", async () => {
     registerWaitEffect("settle_arms", decisionTimeoutWaitEffect);
     await setZone(AUCKLAND);
-    // The 25th starts in Auckland at 24 Nov 11:00 UTC.
+    // The 24th ends in Auckland at 24 Nov 11:00 UTC.
     const id = await decision({
-      answerBy: "2026-11-25",
+      answerBy: "2026-11-24",
       defaultOption: "bootstrap",
     });
     await stampDefaultOptionAuthor(id, await writeEvent(id, null));
@@ -609,7 +622,20 @@ describe("answerBy on the owner's clock (T-clock: a day is the owner's day; a ti
     expect(await statusOf(id)).toBe("accepted");
   });
 
-  it("any door that names no zone: a calendar-day Wait is due at the OWNER's day start (createWait reads it); an instant needs none", async () => {
+  it("an answerBy with no offset is read on the OWNER's clock: its Wait is that instant", async () => {
+    await setZone(AUCKLAND);
+    const id = await decision({
+      answerBy: "2026-11-24T09:00",
+      defaultOption: "bootstrap",
+    });
+    await stampDefaultOptionAuthor(id, await writeEvent(id, null));
+    expect(await sweepDecisionTimeouts(NOW)).toBe(0);
+    expect(await timeoutWaits(id)).toEqual([
+      { until_ref: "date:2026-11-23T20:00:00.000Z", state: "waiting" },
+    ]);
+  });
+
+  it("any door that names no zone: a calendar-day Wait (a TRIGGER) is due at the OWNER's day START (createWait reads it); an instant needs none", async () => {
     const { createWait, db } = await import("@synap/database");
     await setZone(AUCKLAND);
     const bind = (date: string) =>
@@ -626,14 +652,24 @@ describe("answerBy on the owner's clock (T-clock: a day is the owner's day; a ti
     expect(day.status === "created" && day.wait.untilAt?.toISOString()).toBe(
       "2026-11-24T11:00:00.000Z"
     );
+    // The same day at midnight UTC is the same whole day.
+    const midnight = await bind("2026-11-25T00:00:00.000Z");
+    expect(midnight.status === "created" && midnight.wait.untilRef).toBe(
+      "date:2026-11-25"
+    );
+    // A time with no offset is the owner's wall clock.
+    const local = await bind("2026-11-25T09:00");
+    expect(
+      local.status === "created" && local.wait.untilAt?.toISOString()
+    ).toBe("2026-11-24T20:00:00.000Z");
     const instant = await bind("2026-11-25T09:00:00.000Z");
     expect(
       instant.status === "created" && instant.wait.untilAt?.toISOString()
     ).toBe("2026-11-25T09:00:00.000Z");
     await setZone("UTC");
-    const utc = await bind("2026-11-25");
+    const utc = await bind("2026-11-26");
     expect(utc.status === "created" && utc.wait.untilAt?.toISOString()).toBe(
-      "2026-11-25T00:00:00.000Z"
+      "2026-11-26T00:00:00.000Z"
     );
   });
 

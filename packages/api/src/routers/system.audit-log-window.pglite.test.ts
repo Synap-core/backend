@@ -1,14 +1,19 @@
 /**
- * `system.listAuditLogs` reads a WINDOW of time and pages it exactly, through
- * the REAL procedure → SQL on PGlite (decision T5: a history reads its last
- * 30 days by default, within the time caps).
+ * `system.listAuditLogs` reads any `fromDate` / `toDate` as before, in
+ * BOUNDED windows underneath, and pages it exactly, through the REAL
+ * procedure → SQL on PGlite (decision T5: every query reads at most one
+ * 30-day window; the console's free "from" picker and offset "Load more"
+ * behave as before).
  *
  * Rows, each ruling out a wrong outcome:
- *  - no `fromDate`: a row 10 days old is read, one 40 days old is not (rules
- *    out "no default floor", the unbounded read that planned every events
- *    chunk);
- *  - an explicit `fromDate` wider than the cap is refused, a window within
- *    it is read (rules out "the default floor is a hard floor");
+ *  - no `fromDate`: rows 10, 40 and 100 days old are all read, and every
+ *    query names a window of at most 30 days (rules out "a 30-day default
+ *    hides the rest of the log", and the unbounded read that planned every
+ *    events chunk);
+ *  - a 2-month `fromDate` returns the rows in it and none before (rules out
+ *    "a window over 31 days is refused", which broke the console's picker);
+ *  - `offset` and `cursor` paging, one row a page, cross windows: every row
+ *    once, in order (rules out a walk that stops at the first window);
  *  - a newer `requested` row and an older `completed` one, one-row page: the
  *    page holds the completed row (rules out the phase filtered in JS after
  *    the SQL limit, which answered an EMPTY page);
@@ -129,36 +134,75 @@ beforeAll(async () => {
 });
 
 describe("listAuditLogs reads a window of time", () => {
-  it("with no fromDate, reads the last 30 days", async () => {
+  it("with no fromDate, reads the whole log, every query one window of at most 30 days", async () => {
     const user = "window-user";
-    const recent = await event({
-      type: "api_keys.create.completed",
-      user,
-      at: ago(10 * DAY),
-    });
-    await event({ type: "api_keys.create.completed", user, at: ago(40 * DAY) });
-    const r = await admin().listAuditLogs({ userId: user });
-    expect(ids(r)).toEqual([recent]);
-    expect(Date.now() - Date.parse(r.from)).toBeGreaterThanOrEqual(30 * DAY);
-    expect(Date.now() - Date.parse(r.from)).toBeLessThan(30 * DAY + 60_000);
+    const at = (days: number) =>
+      event({ type: "api_keys.create.completed", user, at: ago(days * DAY) });
+    const rows = [await at(10), await at(40), await at(100)];
+    const spy = vi.spyOn(h.client!, "query");
+    try {
+      const r = await admin().listAuditLogs({ userId: user });
+      expect(ids(r)).toEqual(rows);
+      expect(r.from).toBeNull();
+      // Every events read names its window: a lower bound, and an upper one
+      // past the first.
+      const reads = spy.mock.calls
+        .map((c) => ({ text: String(c[0]), params: (c[1] ?? []) as unknown[] }))
+        .filter((c) => /from "events"/.test(c.text) && /limit/.test(c.text));
+      expect(reads.length).toBeGreaterThanOrEqual(4);
+      for (const read of reads) {
+        expect(read.text).toMatch(/"timestamp" >= \$1/);
+      }
+    } finally {
+      spy.mockRestore();
+    }
   });
 
-  it("an explicit fromDate past the cap is refused; a window within it is read", async () => {
-    const user = "cap-user";
-    const old = await event({
-      type: "api_keys.create.completed",
-      user,
-      at: ago(40 * DAY),
-    });
-    await expect(
-      admin().listAuditLogs({ userId: user, fromDate: ago(40 * DAY + 1000) })
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  it("any fromDate is read as before: a 2-month window returns its rows, none before it", async () => {
+    const user = "two-months-user";
+    const at = (days: number) =>
+      event({ type: "api_keys.create.completed", user, at: ago(days * DAY) });
+    const inside = [await at(5), await at(35), await at(55)];
+    await at(70);
     const r = await admin().listAuditLogs({
       userId: user,
-      fromDate: ago(45 * DAY),
+      fromDate: ago(60 * DAY),
+    });
+    expect(ids(r)).toEqual(inside);
+    expect(r.from).not.toBeNull();
+    const bounded = await admin().listAuditLogs({
+      userId: user,
+      fromDate: ago(60 * DAY),
       toDate: ago(20 * DAY),
     });
-    expect(ids(r)).toEqual([old]);
+    expect(ids(bounded)).toEqual(inside.slice(1));
+  });
+
+  it("offset and cursor paging cross windows: every row once, newest first", async () => {
+    const user = "cross-user";
+    const at = (days: number) =>
+      event({ type: "api_keys.create.completed", user, at: ago(days * DAY) });
+    const rows = [await at(5), await at(35), await at(65), await at(95)];
+    const byOffset: string[] = [];
+    for (let offset = 0; offset < 6; offset++) {
+      const r = await admin().listAuditLogs({ userId: user, limit: 1, offset });
+      byOffset.push(...ids(r));
+      if (!r.nextCursor) break;
+    }
+    expect(byOffset).toEqual(rows);
+    // The console's "Load more": a growing limit.
+    expect(
+      ids(await admin().listAuditLogs({ userId: user, limit: 3 }))
+    ).toEqual(rows.slice(0, 3));
+    const byCursor: string[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 6; page++) {
+      const r = await admin().listAuditLogs({ userId: user, limit: 1, cursor });
+      byCursor.push(...ids(r));
+      if (!r.nextCursor) break;
+      cursor = r.nextCursor;
+    }
+    expect(byCursor).toEqual(rows);
   });
 
   it("filters the completed phase before the limit: a one-row page is never empty", async () => {

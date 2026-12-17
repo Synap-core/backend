@@ -21,6 +21,7 @@
  */
 
 import type { LibraryAction, LibraryActionKind } from "./library.js";
+import { DURATIONS } from "../time/durations.js";
 import { addCalendarDays, timeZoneOr, todayInTimeZone } from "../time/zone.js";
 
 export interface LibraryActionInput {
@@ -49,7 +50,7 @@ export const LIBRARY_ACTION_LIMITS = {
   taskTitleMax: 80,
   eventTitleMax: 80,
   /** A date further ahead than this is not a calendar chip. */
-  dateHorizonDays: 3 * 366,
+  dateHorizonDays: DURATIONS.libraryDateChipHorizon.days,
 } as const;
 
 // ── Words ──────────────────────────────────────────────────────────────────

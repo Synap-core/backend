@@ -19,7 +19,7 @@
  * against recorded facts the moment it is made (the "event before the wait"
  * race), and this table is what that check reads.
  *
- * Pure: run-time imports are the hold module and the one day-start rule.
+ * Pure: run-time imports are the hold module and THE ONE DATE RULE.
  */
 import {
   HOLD_DEV_TO,
@@ -33,6 +33,7 @@ import {
   type HoldWaitRef,
   type UntilTarget,
 } from "../lifecycle/hold.js";
+import { dateNeedsZone, instantIn, wholeDayOf } from "../time/zone.js";
 
 /** The first instant of a calendar day in a zone (moved to the hold module, which judges "already past" by it). */
 export { waitDayStart };
@@ -72,28 +73,45 @@ export function waitUntilProblem(
 
 /**
  * THE PARSER of a Wait's `until` (and a question's `resolvesWhen`): what it
- * names, or null when its shape is wrong. A hold's `{ date }` reads as the
- * `date:` of its ISO instant, or of its day when it names a calendar day.
+ * names, or null when its shape is wrong. A hold's `{ date }` reads by THE
+ * ONE DATE RULE (`@synap-core/types/time`): a whole day stays the day (a
+ * trigger: due at its start in the owner's zone, plan decision W5), never
+ * re-spelled as midnight UTC; a time with no offset is read in the owner's
+ * `timeZone` (UTC when none is known), never the server's; any other date is
+ * the instant it names.
  */
 export function parseWaitUntil(
-  until: WaitUntilInput | null | undefined
+  until: WaitUntilInput | null | undefined,
+  opts: { timeZone?: string | null } = {}
 ): WaitTarget | null {
   if (!until || waitUntilProblem(until)) return null;
   if ("date" in until) {
-    // A calendar day stays the day (due at its start in the owner's zone,
-    // plan decision W5), never re-spelled as midnight UTC; any other ISO
-    // date is read as the instant it names.
-    const day = parseUntilDate(until.date);
-    return {
-      kind: "date",
-      at: day?.kind === "day" ? day.day : new Date(until.date).toISOString(),
-    };
+    const day = wholeDayOf(until.date);
+    if (day) return { kind: "date", at: day };
+    const at = instantIn(until.date, opts.timeZone || undefined);
+    return at === null
+      ? null
+      : { kind: "date", at: new Date(at).toISOString() };
   }
   const moves = until.moves.trim();
   if (moves.startsWith(UNTIL_DATE_PREFIX)) {
     return { kind: "date", at: moves.slice(UNTIL_DATE_PREFIX.length) };
   }
   return classifyUntilMoves(moves, until.to);
+}
+
+/**
+ * `true` when reading this `until` needs its owner's zone (THE ONE DATE
+ * RULE): a `date:` that names a whole day, or a `{ date }` time with no
+ * offset. An instant with its offset, and every fact, needs none.
+ */
+export function waitUntilNeedsZone(
+  until: WaitUntilInput | null | undefined
+): boolean {
+  if (!until) return false;
+  if ("date" in until) return dateNeedsZone(until.date);
+  const target = parseWaitUntil(until);
+  return target?.kind === "date" && parseUntilDate(target.at)?.kind === "day";
 }
 
 /** A Wait's `until` as the `waits` row stores it. */
@@ -116,7 +134,7 @@ export function waitUntilOf(
   until: WaitUntilInput | null | undefined,
   opts: { timeZone?: string | null } = {}
 ): WaitUntilStored | null {
-  const target = parseWaitUntil(until);
+  const target = parseWaitUntil(until, opts);
   if (!target) return null;
   if (target.kind === "date") {
     const date = parseUntilDate(target.at);

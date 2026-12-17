@@ -67,6 +67,15 @@ export const DURATIONS = {
   holdResumeSwitchCache: { minutes: 10 },
   /** How far ahead the decision-timeout sweep binds a decision's Wait. */
   decisionTimeoutHorizon: { hours: 24 },
+  /**
+   * The time-read caps' widths (`TIME_READ_CAPS`, `cell-bridge/time-reads`):
+   * the longest month, quarter (31 + 31 + 31) and year a window may span.
+   */
+  readCapMonth: { days: 31 },
+  readCapQuarter: { days: 93 },
+  readCapYear: { days: 366 },
+  /** How far ahead a date in a page is still a calendar chip: three years. */
+  libraryDateChipHorizon: { days: 3 * 366 },
 } as const satisfies Record<string, Duration>;
 
 export type DurationName = keyof typeof DURATIONS;
