@@ -369,6 +369,10 @@ export function registerPlaybookExecutors(): void {
         // The base it was proposed on: the update writes only what still
         // holds it, and merges stages onto the current list (4f3db0c9).
         "__editBase",
+        // A proposal filed with no field-level base (the lessons scanner's)
+        // carries the version it read: the update refuses (CONFLICT) when the
+        // playbook moved since, never lays a stale stage list over a newer one.
+        "expectedVersion",
       ] as const;
       const patch: Record<string, unknown> = { id: playbookId };
       for (const key of REPLAYED) {
