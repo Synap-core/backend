@@ -12,7 +12,13 @@
  *     grant door or through the generic preferences update;
  *   - a token that reaches the event log, or a Control Plane call that is not
  *     a pod-signed `github` call naming the run's person;
- *   - a pod with no enrolled key asking the Control Plane at all.
+ *   - a pod with no enrolled key asking the Control Plane at all (and a
+ *     legacy credential ever being asked for);
+ *   - a pass served again from the Hub idempotency cache: the REAL mount's
+ *     skip list is used, and a replayed Idempotency-Key runs the fence again
+ *     (a fenced run gets no token from the cache);
+ *   - more than GITHUB_PASSES_PER_RUN_WINDOW passes per (session, epoch) in
+ *     the window; a pass across two owners.
  *
  * Real: the session_runners migrations (0342 → 0510), the claim, the Hub
  * route, the grant door, the events table. Stubbed: the database handle
@@ -31,6 +37,7 @@ const holder = vi.hoisted(() => ({
   enrolled: true,
   cp: "https://cp.test" as string | null,
   purposes: [] as string[],
+  legacies: [] as Array<string | null>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -50,8 +57,9 @@ vi.mock("@synap/database", async (importOriginal) => {
           enrolledAt: null,
         }
       : null;
-  mocked.podCpAuthHeaders = async (o: { purpose: string }) => {
+  mocked.podCpAuthHeaders = async (o: { purpose: string; legacy?: string }) => {
     holder.purposes.push(o.purpose);
+    holder.legacies.push(o.legacy ?? null);
     return holder.enrolled
       ? {
           via: "pod-jwt",
@@ -78,7 +86,14 @@ import {
 import { claimRun, resetLazyClaims } from "../../focus-sessions/run-fence.js";
 import { registerFocusSessionsRoutes } from "../../../routers/hub-protocol/rest/focus-sessions.js";
 import { preferencesRouter } from "../../../routers/preferences.js";
-import { setAgentGithubPush } from "../github-pass.js";
+import {
+  GITHUB_PASSES_PER_RUN_WINDOW,
+  setAgentGithubPush,
+} from "../github-pass.js";
+import {
+  HUB_IDEMPOTENCY_SKIP_PATHS,
+  idempotencyMiddleware,
+} from "../../../routers/hub-protocol/_middleware/idempotency.js";
 
 const OWNER = randomUUID();
 const MACHINE = randomUUID();
@@ -138,17 +153,24 @@ function door(agent: string = AGENT) {
     c.set("agentUserId" as never, agent as never);
     await next();
   });
+  // The Hub mount's own idempotency middleware and skip list.
+  a.use("*", idempotencyMiddleware({ skipPaths: HUB_IDEMPOTENCY_SKIP_PATHS }));
   registerFocusSessionsRoutes(a as never);
-  return (s: string, body: Record<string, unknown>) =>
+  return (
+    s: string,
+    body: Record<string, unknown>,
+    headers: Record<string, string> = {}
+  ) =>
     runWithCallingKey(KEY, async () => {
       const res = await a.request(`/focus-sessions/${s}/github-pass`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...headers },
         body: JSON.stringify(body),
       });
       return {
         status: res.status,
         cacheControl: res.headers.get("cache-control"),
+        replay: res.headers.get("x-idempotent-replay"),
         body: (await res.json()) as Record<string, any>,
       };
     });
@@ -197,6 +219,7 @@ beforeEach(async () => {
   holder.enrolled = true;
   holder.cp = "https://cp.test";
   holder.purposes = [];
+  holder.legacies = [];
   cpCalls = [];
   cpAnswer = {
     status: 200,
@@ -241,6 +264,8 @@ describe("the live claimed run gets its pass", () => {
       permissions: { contents: "write", pull_requests: "write" },
     });
     expect(holder.purposes).toEqual(["github"]);
+    // Signed pods only: no legacy credential is ever asked for.
+    expect(holder.legacies).toEqual([null]);
     expect(cpCalls).toHaveLength(1);
     expect(cpCalls[0]!.url).toBe(
       "https://cp.test/pods/pod-1/github/installation-token"
@@ -249,6 +274,7 @@ describe("the live claimed run gets its pass", () => {
     // Only the granted repositories reach the Control Plane, in the grant's spelling.
     expect(cpCalls[0]!.body).toEqual({
       podUserId: OWNER,
+      sessionId: s,
       repositories: ["Synap-core/backend"],
       permissions: { contents: "write", pull_requests: "write" },
     });
@@ -274,6 +300,73 @@ describe("the live claimed run gets its pass", () => {
       "Synap-core/backend",
       "Synap-core/synap-cli",
     ]);
+  });
+});
+
+describe("a pass is never served from a cache", () => {
+  it("the same Idempotency-Key twice runs the run check twice; a fenced run gets no token", async () => {
+    const s = await session();
+    const old = proc();
+    const epoch = await claim(s, old);
+    const key = { "idempotency-key": "same-key-1" };
+    const first = await door()(s, { process: old, epoch }, key);
+    expect(first.status).toBe(200);
+    const again = await door()(s, { process: old, epoch }, key);
+    expect(again.status).toBe(200);
+    expect(again.replay).toBeNull();
+    expect(cpCalls).toHaveLength(2);
+
+    // A newer run replaces this one: the same key and body now get nothing.
+    await q(
+      `update session_runners set last_seen_at = now() - interval '2 hours' where process_key = $1`,
+      [old]
+    );
+    await claim(s, proc("mac-b"));
+    const fenced = await door()(s, { process: old, epoch }, key);
+    expect(fenced.status).toBe(409);
+    expect(fenced.body.code).toBe("RUN_SUPERSEDED");
+    expect(JSON.stringify(fenced.body)).not.toContain(TOKEN);
+    expect(cpCalls).toHaveLength(2);
+  });
+});
+
+describe("how many passes, and for which owner", () => {
+  it(`at most ${GITHUB_PASSES_PER_RUN_WINDOW} passes per run in the window; an older one does not count`, async () => {
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    for (let i = 0; i < GITHUB_PASSES_PER_RUN_WINDOW; i++) {
+      expect((await door()(s, { process: p, epoch })).status).toBe(200);
+    }
+    const limited = await door()(s, { process: p, epoch });
+    expect(limited.status).toBe(429);
+    expect(limited.body.code).toBe("GITHUB_PASS_RATE_LIMITED");
+    expect(cpCalls).toHaveLength(GITHUB_PASSES_PER_RUN_WINDOW);
+
+    await q(
+      `update events set timestamp = now() - interval '51 minutes'
+        where id = (select id from events where type = 'github.pass_minted' and session_id = $1 limit 1)`,
+      [s]
+    );
+    expect((await door()(s, { process: p, epoch })).status).toBe(200);
+  });
+
+  it("a grant across owners: one pass names one owner's repositories", async () => {
+    await grant(["Synap-core/backend", "other-org/tool"]);
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    const both = await door()(s, { process: p, epoch });
+    expect(both.status).toBe(400);
+    expect(both.body.code).toBe("GITHUB_REPOS_ONE_OWNER");
+    expect(cpCalls).toHaveLength(0);
+    const one = await door()(s, {
+      process: p,
+      epoch,
+      repositories: ["other-org/tool"],
+    });
+    expect(one.status).toBe(200);
+    expect(cpCalls[0]!.body.repositories).toEqual(["other-org/tool"]);
   });
 });
 

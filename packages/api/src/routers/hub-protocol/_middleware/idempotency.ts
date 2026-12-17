@@ -73,11 +73,60 @@ const MAX_ENTRIES = 5_000;
 /**
  * Default regex for response bodies that should never be cached. Matches the
  * common secret field names emitted by the hub protocol surface — kept in
- * sync with the auth/setup/vault routes. Add new field names here if a new
- * endpoint starts returning a one-shot secret.
+ * sync with the auth/setup/vault routes — and a JSON key named exactly
+ * `"token"` (every Hub response carrying one is a credential: magic link,
+ * device and key-request tokens, the IS delegation, the GitHub pass). Add new
+ * field names here if a new endpoint starts returning a one-shot secret.
  */
 const DEFAULT_SECRET_BODY_PATTERN =
-  /\b(hubApiKey|subToken|apiKey|provisioningToken|sessionToken|secret|privateKey|kratosSecret)\b/i;
+  /\b(hubApiKey|subToken|apiKey|provisioningToken|sessionToken|secret|privateKey|kratosSecret)\b|"token"\s*:/i;
+
+/**
+ * The Hub mount's skip list (`hub-protocol-rest.ts`): endpoints that issue a
+ * secret or are authed out-of-band. Suffix match (see `skipPaths`).
+ */
+export const HUB_IDEMPOTENCY_SKIP_PATHS: readonly string[] = [
+  "/setup/agent",
+  // /setup/service returns a one-shot `serviceKey` secret — same
+  // replay-a-cached-secret hazard as /setup/agent. NEVER cache.
+  "/setup/service",
+  "/entity-share/deliver",
+  // ── Unauthenticated setup/auth-bootstrap doors ───────────────────────
+  // These fall to `userId = "anonymous"` (they are in `HUB_AUTH_SKIP_PATHS`), so
+  // the cache key is NOT partitioned by a real user — a replayed
+  // Idempotency-Key would serve one caller another caller's response.
+  // `/setup/magic-link` is the sharpest: it returns `{ token, url }` where
+  // `token` is a signed setup JWT (rest/setup.ts:1471), and the default
+  // `secretBodyPattern` matches neither `token` nor `url`, so the
+  // belt-and-suspenders body check does NOT save it either. `/mcp/redeem`
+  // returns `apiKey` and is caught by that pattern — but one layer is not
+  // a design. NEVER cache any of these.
+  "/setup/magic-link",
+  "/setup/first-admin",
+  "/setup/accept-invite",
+  "/federation/oidc-config",
+  "/mcp/redeem",
+  "/mcp/revoke",
+  // Device door: unauthenticated (userId "anonymous") and the token
+  // route returns one-shot keys — never cache either.
+  "/setup/device",
+  "/setup/device/token",
+  // Key requests: the token route returns a one-shot key — never cache.
+  // The request route returns the poll secret (`request_code`) — never
+  // cache it either.
+  "/keys/requests",
+  "/keys/requests/token",
+  // Mint/rotate return the plaintext feed URL once — never cache.
+  "/calendar/feed",
+  "/calendar/feed/rotate",
+  // Returns a fresh IS delegation token — a credential, never cached.
+  "/delegation/refresh",
+  // The run's GitHub pass (design 2763e190 G2b) returns `token`, a GitHub
+  // App installation token. A replay would hand it out again WITHOUT the
+  // live-claimed-run check (a fenced run, another key of the person). NEVER
+  // cache.
+  "/github-pass",
+];
 
 export interface IdempotencyOptions {
   /**
@@ -87,7 +136,7 @@ export interface IdempotencyOptions {
    * Endpoints that issue secrets (`/setup/agent`) or are authed
    * out-of-band (`/entity-share/deliver`) MUST be in this list.
    */
-  skipPaths?: string[];
+  skipPaths?: readonly string[];
   /**
    * Regex tested against response body text. Matches → never cached.
    * Default: a regex covering common secret field names.

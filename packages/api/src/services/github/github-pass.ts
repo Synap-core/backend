@@ -19,7 +19,16 @@
  *          the owner. A self-hosted pod is refused there (G2c later).
  *   TRAIL  One `github.pass_minted` event per pass: session, run, repositories,
  *          permissions, expiry. NEVER the token: the token is in the answer to
- *          the run and nowhere else (not stored, not logged).
+ *          the run and nowhere else (not stored, not logged, not cached: the
+ *          Hub idempotency cache skips `/github-pass`, hub-protocol-rest.ts).
+ *   LIMIT  At most `GITHUB_PASSES_PER_RUN_WINDOW` passes per (session, epoch)
+ *          per `GITHUB_PASS_WINDOW_MS` (counted from the trail), else 429.
+ *
+ * A pass is NOT revoked when its run is fenced afterwards: a run that a newer
+ * claim replaced keeps the token it already holds until it expires (GitHub
+ * installation tokens live at most one hour). The fence stops it from getting
+ * a NEW pass; the bot-PR rules (merge bot, the devbox gate) bound what it can
+ * still push in that hour.
  */
 
 import { randomUUID } from "node:crypto";
@@ -28,9 +37,13 @@ import { createLogger } from "@synap-core/core";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
 import type { AgentGithubPushGrant } from "@synap-core/types/preferences/model";
 import {
+  and,
+  count,
   db,
+  drizzleSql,
   eq,
   events,
+  gte,
   podCpAuthHeaders,
   readPodEnrollment,
 } from "@synap/database";
@@ -57,6 +70,10 @@ export const GITHUB_PASS_PERMISSIONS = {
 
 export const GITHUB_GRANT_MAX_REPOSITORIES = 20;
 
+/** At most this many passes per run (session, epoch) per window (a token lives ≤ 1 h). */
+export const GITHUB_PASSES_PER_RUN_WINDOW = 3;
+export const GITHUB_PASS_WINDOW_MS = 50 * 60 * 1000;
+
 const GITHUB_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,99})$/;
 
 /** `owner/name`, both GitHub names (no path, no dot segment). */
@@ -76,6 +93,8 @@ const CP_TIMEOUT_MS = 15_000;
 export type GithubPassRefusalCode =
   | "GITHUB_PUSH_NOT_GRANTED"
   | "GITHUB_REPOS_NOT_GRANTED"
+  | "GITHUB_REPOS_ONE_OWNER"
+  | "GITHUB_PASS_RATE_LIMITED"
   | "RUN_SUPERSEDED"
   | "RUN_NOT_CLAIMED"
   | "RUN_NOT_LIVE"
@@ -268,6 +287,40 @@ export async function mintGithubPass(
       "None of these repositories is one the person allowed agents to push to."
     );
   }
+  // One token is one installation, so one owner. A grant across owners is
+  // fine; a pass names the owner's repositories it needs.
+  const owners = new Set(
+    repositories.map((r) => r.split("/")[0]!.toLowerCase())
+  );
+  if (owners.size > 1) {
+    throw new GithubPassError(
+      400,
+      "GITHUB_REPOS_ONE_OWNER",
+      `One pass covers repositories of one owner. Ask with repositories: [...] naming those of one owner (allowed: ${repositories.join(", ")}).`
+    );
+  }
+
+  // The run's passes in the window, from the trail (bounded by time: events
+  // is a hypertable).
+  const since = new Date(Date.now() - GITHUB_PASS_WINDOW_MS);
+  const [recent] = await database
+    .select({ n: count() })
+    .from(events)
+    .where(
+      and(
+        gte(events.timestamp, since),
+        eq(events.type, GITHUB_PASS_MINTED_EVENT_TYPE),
+        eq(events.sessionId, p.sessionId),
+        drizzleSql`(${events.data} ->> 'epoch') = ${String(p.epoch)}`
+      )
+    );
+  if (Number(recent?.n ?? 0) >= GITHUB_PASSES_PER_RUN_WINDOW) {
+    throw new GithubPassError(
+      429,
+      "GITHUB_PASS_RATE_LIMITED",
+      `This run already got ${GITHUB_PASSES_PER_RUN_WINDOW} GitHub passes in the last ${GITHUB_PASS_WINDOW_MS / 60_000} minutes; a pass lasts up to an hour. Reuse the one you hold.`
+    );
+  }
 
   const base = controlPlaneBaseUrl();
   if (!base || !isSecureControlPlane(base)) {
@@ -282,11 +335,7 @@ export async function mintGithubPass(
   try {
     podId = readPodEnrollment()?.podId ?? null;
     auth = podId
-      ? await podCpAuthHeaders({
-          purpose: "github",
-          legacy: "internal-key",
-          controlPlaneUrl: base,
-        })
+      ? await podCpAuthHeaders({ purpose: "github", controlPlaneUrl: base })
       : null;
   } catch {
     auth = null;
@@ -309,6 +358,7 @@ export async function mintGithubPass(
         headers: { ...auth.headers, "content-type": "application/json" },
         body: JSON.stringify({
           podUserId: p.ownerId,
+          sessionId: p.sessionId,
           repositories,
           permissions: GITHUB_PASS_PERMISSIONS,
         }),

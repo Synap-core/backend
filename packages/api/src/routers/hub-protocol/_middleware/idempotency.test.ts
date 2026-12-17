@@ -206,6 +206,34 @@ describe("idempotencyMiddleware", () => {
     expect(second.headers.get("X-Idempotent-Replay")).toBeNull();
   });
 
+  it.each([
+    ["a credential under the key `token`", { token: "ghs_x" }, 2],
+    ["a nested `token` key", { pass: { token: "ghs_x" } }, 2],
+    [
+      "a field that only contains the word",
+      { tokenCount: 3, note: "token" },
+      1,
+    ],
+  ])(
+    '%s: the `"token":` key is never cached, other words are',
+    async (_label, answer, expected) => {
+      const app = buildApp();
+      let invocations = 0;
+      app.post("/mint", async (c) => {
+        invocations += 1;
+        return c.json(answer);
+      });
+      const body = JSON.stringify({ x: 1 });
+      const headers = {
+        "Content-Type": "application/json",
+        "Idempotency-Key": VALID_KEY,
+      };
+      await app.request("/mint", { method: "POST", headers, body });
+      await app.request("/mint", { method: "POST", headers, body });
+      expect(invocations).toBe(expected);
+    }
+  );
+
   it("returns X-Idempotent-Replay: true on a cached replay", async () => {
     const app = buildApp();
     let invocations = 0;

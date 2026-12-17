@@ -17,7 +17,10 @@ import { createLogger } from "@synap-core/core";
 
 import { hubAuthMiddleware } from "./hub-protocol/_middleware/auth.js";
 import { grantDenialCodeMiddleware } from "./hub-protocol/_middleware/grant-denial-code.js";
-import { idempotencyMiddleware } from "./hub-protocol/_middleware/idempotency.js";
+import {
+  HUB_IDEMPOTENCY_SKIP_PATHS,
+  idempotencyMiddleware,
+} from "./hub-protocol/_middleware/idempotency.js";
 import { sessionMiddleware } from "./hub-protocol/_middleware/session.js";
 import { supersedesMiddleware } from "./hub-protocol/_middleware/supersedes.js";
 import { supersedesDoors } from "./mcp/define-tool.js";
@@ -257,7 +260,8 @@ app.use("*", sessionMiddleware);
 //   - Replays come back with `X-Idempotent-Replay: true`.
 //   - Fails OPEN on cache errors — never breaks the request.
 //
-// Skip list (E1.1 — must stay aligned with `HUB_AUTH_SKIP_PATHS` above):
+// Skip list (E1.1 — must stay aligned with `HUB_AUTH_SKIP_PATHS` above;
+// the list itself is `HUB_IDEMPOTENCY_SKIP_PATHS` in the middleware file):
 //   - `/setup/agent` returns a one-shot `hubApiKey`. With no auth running
 //     before idempotency, two operators replaying the same body + key would
 //     receive the same cached secret. NEVER cache.
@@ -273,43 +277,7 @@ app.use("*", sessionMiddleware);
 app.use(
   "/*",
   idempotencyMiddleware({
-    skipPaths: [
-      "/setup/agent",
-      // /setup/service returns a one-shot `serviceKey` secret — same
-      // replay-a-cached-secret hazard as /setup/agent. NEVER cache.
-      "/setup/service",
-      "/entity-share/deliver",
-      // ── Unauthenticated setup/auth-bootstrap doors ───────────────────────
-      // These fall to `userId = "anonymous"` (they are in `HUB_AUTH_SKIP_PATHS`), so
-      // the cache key is NOT partitioned by a real user — a replayed
-      // Idempotency-Key would serve one caller another caller's response.
-      // `/setup/magic-link` is the sharpest: it returns `{ token, url }` where
-      // `token` is a signed setup JWT (rest/setup.ts:1471), and the default
-      // `secretBodyPattern` matches neither `token` nor `url`, so the
-      // belt-and-suspenders body check does NOT save it either. `/mcp/redeem`
-      // returns `apiKey` and is caught by that pattern — but one layer is not
-      // a design. NEVER cache any of these.
-      "/setup/magic-link",
-      "/setup/first-admin",
-      "/setup/accept-invite",
-      "/federation/oidc-config",
-      "/mcp/redeem",
-      "/mcp/revoke",
-      // Device door: unauthenticated (userId "anonymous") and the token
-      // route returns one-shot keys — never cache either.
-      "/setup/device",
-      "/setup/device/token",
-      // Key requests: the token route returns a one-shot key — never cache.
-      // The request route returns the poll secret (`request_code`) — never
-      // cache it either.
-      "/keys/requests",
-      "/keys/requests/token",
-      // Mint/rotate return the plaintext feed URL once — never cache.
-      "/calendar/feed",
-      "/calendar/feed/rotate",
-      // Returns a fresh IS delegation token — a credential, never cached.
-      "/delegation/refresh",
-    ],
+    skipPaths: HUB_IDEMPOTENCY_SKIP_PATHS,
     // secretBodyPattern uses the default — see middleware source.
   })
 );

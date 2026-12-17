@@ -163,7 +163,11 @@ function controlPlaneOrigin(controlPlaneUrl: string | undefined): string {
  */
 export interface PodCpAuthOptions<L extends PodCpLegacyCredential> {
   purpose: PodCpPurpose;
-  legacy: L;
+  /**
+   * The legacy credential to fall back to on a pod with no enrolled key.
+   * Omitted: no fallback, null (a door the CP serves to signed pods only).
+   */
+  legacy?: L;
   /** The CP transport URL the caller sends to (default CONTROL_PLANE_URL). */
   controlPlaneUrl?: string;
   /** Handles for the relay-key reader (see `CpRelayCredentialDeps`). */
@@ -176,7 +180,7 @@ export type PodCpAuthFor<L extends PodCpLegacyCredential> = Extract<
   { via: "pod-jwt" | L }
 >;
 
-export async function podCpAuthHeaders<L extends PodCpLegacyCredential>(
+export async function podCpAuthHeaders<L extends PodCpLegacyCredential = never>(
   options: PodCpAuthOptions<L>
 ): Promise<PodCpAuthFor<L> | null>;
 export async function podCpAuthHeaders(
@@ -206,6 +210,7 @@ export async function podCpAuthHeaders(
       ? { via: "internal-key", headers: { "X-Internal-Key": key } }
       : null;
   }
+  if (options.legacy !== "relay-key") return null;
   const credential = await readCpRelayCredential(options.relay);
   return credential
     ? {
