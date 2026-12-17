@@ -1851,13 +1851,6 @@ export class ImportOrchestrator {
   }
 
   /**
-   * Settle an analyze run's session AFTER the duplicate lookup, when phase 1
-   * found no verified handle:
-   *  - a PRIOR identical proposal → its session (owner-checked), or NONE when it
-   *    had none — never a fresh empty room for a proposal that already exists;
-   *  - otherwise the full ladder (playbook → minted intake session).
-   */
-  /**
    * One live proposal per source root (finding d7f3d867, round 16: a re-run
    * after one note was edited filed a second full proposal for the same 12
    * files while the first still waited; approving both doubled every drawn
@@ -1923,6 +1916,13 @@ export class ImportOrchestrator {
     return out;
   }
 
+  /**
+   * Settle an analyze run's session AFTER the duplicate lookup, when phase 1
+   * found no verified handle:
+   *  - a PRIOR identical proposal → its session (owner-checked), or NONE when it
+   *    had none — never a fresh empty room for a proposal that already exists;
+   *  - otherwise the full ladder (playbook → minted intake session).
+   */
   private async settleRunSession(
     input: ImportAnalyzeInput,
     tablePlan: CsvTablePlan | null,
