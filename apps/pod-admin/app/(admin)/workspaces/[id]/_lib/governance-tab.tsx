@@ -7,6 +7,11 @@
  * Saves the non-auto-approve dials via
  * trpc.workspaces.update → { settings: { aiGovernance: … } }.
  *
+ * Three dials that no rung ever read were removed (17 Dec 2026, one path):
+ * `allowAgentCreation`, `maxAgentsPerUser` and a space-level
+ * `writesRequireProposal` (an agent's own switch lives on the agent). How
+ * agents act is the pod's mode (Settings › Approvals) and the rules below.
+ *
  * The workspace auto-approve grant (`autoApproveFor`) is NOT edited here — it
  * lives in `governance_rules` and is managed by <GovernanceRulesPanel/> below.
  * It was deliberately removed from this JSONB form: round-tripping the frozen
@@ -34,32 +39,11 @@ const GOVERNANCE_FIELDS: ConfigFieldSpec[] = [
     enumValues: ["owner_and_admins", "any_editor", "admins_only"],
   },
   {
-    key: "allowAgentCreation",
-    label: "Allow agent creation",
-    description: "Whether space members may create custom agents.",
-    valueType: "boolean",
-  },
-  {
     key: "allowSelfServiceTwin",
     label: "Allow self-service twin",
     description:
       "Any space member can create their own twin agent without admin approval.",
     valueType: "boolean",
-  },
-  {
-    key: "writesRequireProposal",
-    label: "Writes require proposal",
-    description:
-      "When enabled, all agent write operations route through a proposal for human review.",
-    valueType: "boolean",
-  },
-  {
-    key: "maxAgentsPerUser",
-    label: "Max agents per user",
-    description:
-      "Maximum number of AI agents each user may create (0 = unlimited).",
-    valueType: "number",
-    advanced: true,
   },
   {
     key: "navigationPermissions.autoApprove",
@@ -107,10 +91,7 @@ export function GovernanceTab({ ws }: GovernanceTabProps) {
     >;
     return {
       proposalApprovalPolicy: gov.proposalApprovalPolicy ?? "owner_and_admins",
-      allowAgentCreation: gov.allowAgentCreation ?? false,
       allowSelfServiceTwin: gov.allowSelfServiceTwin ?? false,
-      writesRequireProposal: gov.writesRequireProposal ?? false,
-      maxAgentsPerUser: gov.maxAgentsPerUser ?? 0,
       navigationPermissions: {
         autoApprove: navPerms.autoApprove ?? false,
       },
@@ -131,14 +112,7 @@ export function GovernanceTab({ ws }: GovernanceTabProps) {
 
       const aiGovernance: Record<string, unknown> = {
         proposalApprovalPolicy: values.proposalApprovalPolicy,
-        allowAgentCreation: values.allowAgentCreation,
         allowSelfServiceTwin: values.allowSelfServiceTwin,
-        writesRequireProposal: values.writesRequireProposal,
-        maxAgentsPerUser:
-          values.maxAgentsPerUser !== undefined &&
-          values.maxAgentsPerUser !== null
-            ? Number(values.maxAgentsPerUser)
-            : 0,
         navigationPermissions: {
           autoApprove: navPerms.autoApprove ?? false,
         },

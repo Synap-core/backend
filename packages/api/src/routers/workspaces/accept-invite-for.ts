@@ -38,6 +38,8 @@ import {
   handOverPodOwnership,
   PodOwnershipHandoverError,
   users,
+  DEFAULT_POD_GOVERNANCE_MODE,
+  setPodGovernanceMode,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
 import { isOwnershipInvite } from "@synap-core/types/console";
@@ -314,6 +316,22 @@ async function acceptOwnershipInvite(
     actorUserId: user.id,
   });
   await giveSynapAiDefaultReach(user.id);
+  // A managed pod is handed over in the pod's default mode (founder, 17 Dec
+  // 2026: optimistic, no friction for the new owner), whatever its builder
+  // used while setting it up. Through the one mode writer, in the managing
+  // admin's name, so Approvals shows who chose it. The new owner changes it
+  // in Settings › Approvals. Non-fatal: the hand-over has committed.
+  try {
+    await setPodGovernanceMode(db, {
+      mode: DEFAULT_POD_GOVERNANCE_MODE,
+      userId: invite.invitedBy,
+    });
+  } catch (err) {
+    logger.warn(
+      { err },
+      "Managed pod: its governance mode was not set to the default at hand-over; an admin sets it in Settings › Approvals"
+    );
+  }
   // The pod is managed from now on: every member's AI gets the same default,
   // once (stamped; a failed member is retried at the next boot).
   try {

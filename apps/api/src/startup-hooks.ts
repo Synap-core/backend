@@ -907,6 +907,23 @@ async function runStartupHooksInner(): Promise<void> {
     );
   }
 
+  // THE POD'S GOVERNANCE MODE, seeded ONCE for a new pod from the one default
+  // in code (`DEFAULT_POD_GOVERNANCE_MODE`, founder 17 Dec 2026: optimistic).
+  // A pod that already had a person kept its mode (migration 0540); a pod a
+  // person has set is never moved. Idempotent; non-fatal.
+  try {
+    const { ensurePodGovernanceDefault } = await import("@synap/database");
+    const result = await ensurePodGovernanceDefault(db);
+    if (result.seeded) {
+      logger.info(result, "Seeded the new pod's governance mode");
+    }
+  } catch (err) {
+    logger.warn(
+      { err },
+      "Failed to seed the new pod's governance mode (non-fatal; retried at the next boot)"
+    );
+  }
+
   // ONE-STORE BACKFILL (Governance Convergence Plan, Phase B) — seed
   // governance_rules from every existing workspace/agent autoApproveFor JSONB
   // list. Idempotent + standalone (NOT a pg-boss job); must run BEFORE the

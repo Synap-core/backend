@@ -9,6 +9,7 @@ import {
   isNull,
   like,
   ne,
+  notInArray,
   notLike,
   or,
   sql,
@@ -37,6 +38,9 @@ import {
   DENIED_BY_RULE,
   REVERSIBLE_CLASS_PATTERN,
   OWN_ORGANISE_CLASS_PATTERN,
+  INTERNAL_CLASS_PATTERN,
+  POD_CLASS_PATTERNS,
+  isInternalClassWrite,
   isOwnOrganiseWrite,
   isNamedRuleOnlyWrite,
   CAPABILITY_TARGET_SPECIFICITY,
@@ -56,6 +60,7 @@ import { isUuid } from "@synap-core/types/property-render";
 import {
   readFloorsYield,
   readPodFloorsYield,
+  readPodInternalDefault,
   readReversibleDefault,
 } from "./reversible-default.js";
 import {
@@ -152,6 +157,17 @@ export interface ResolveAgentGovernanceInput {
    * Names `AGENT_SET_OFF_AUTOMATION`; never forces anything by itself.
    */
   setOffAutomation?: boolean;
+  /**
+   * With `setOffAutomation`: the confused-deputy force follows the pod. On an
+   * optimistic pod (its `@internal` row on, founder 17 Dec 2026) a write that
+   * stays inside the pod (`isInternalClassWrite`) is judged by the producing
+   * agent's own ladder, unforced: its posture, a person's Never and every
+   * floor still decide. Anything that reaches outside (a webhook, a channel
+   * post, a capability run) is never internal and keeps the force in every
+   * mode. Read here, beside the pod's other switches, so the jobs door reads
+   * no setting of its own.
+   */
+  setOffFollowsPod?: boolean;
   /** Rung 2.1 (criteria) — an AI write that CHANGES a focus session's criteria (chat door). Automation omits. */
   criteriaChange?: boolean;
   /** Rung 2.1 (duplicate) — an AI create the duplicate door found a possible twin of. Automation omits. */
@@ -564,7 +580,18 @@ export function draftRuleMatchesWrite(
     }
   }
   // Same attribution prerequisite as the resolver: no agent, no class lane.
-  if (!write.agentUserId && rule.targetPattern === REVERSIBLE_CLASS_PATTERN) {
+  if (
+    !write.agentUserId &&
+    (rule.targetPattern === REVERSIBLE_CLASS_PATTERN ||
+      rule.targetPattern === INTERNAL_CLASS_PATTERN)
+  ) {
+    return false;
+  }
+  // A non-auto class row is a switch position, never a rule (as the ranking).
+  if (
+    rule.verdict !== "auto" &&
+    (POD_CLASS_PATTERNS as readonly string[]).includes(rule.targetPattern)
+  ) {
     return false;
   }
   // Target match — the SAME scorer the resolver uses (undefined = no match).
@@ -900,15 +927,43 @@ function rankGovernanceRuleCandidates(
   candidates: readonly GovernanceRuleCandidate[],
   ctx: RankGovernanceRuleContext
 ): GovernanceRuleMatch | undefined {
-  const best = rankBySpecificity(candidates, ctx);
+  const best = rankDefaultsBelowNever(candidates, ctx);
   if (!best?.isPostureRow) return best?.match;
-  const withoutPosture = rankBySpecificity(
+  // A posture only tightens: ranked again without it, a deny decides. The
+  // re-rank goes through the same default-below-Never rule, so an optimistic
+  // pod's `@internal` row never hides a person's broad "Never" from an
+  // ask-first agent (finding 84e0854d).
+  const withoutPosture = rankDefaultsBelowNever(
     candidates.filter((r) => !isPostureTighteningRow(r)),
     ctx
   );
   return withoutPosture?.match.verdict === "deny"
     ? withoutPosture.match
     : best.match;
+}
+
+/**
+ * THE OPTIMISTIC POD NEVER OUTRANKS A NEVER. `@internal` is a pod default,
+ * ranked like a glob (1): a person's broader "Never" (`*`, score 0) would
+ * lose to it on specificity alone. A default is not the person's answer:
+ * when it is what would decide, any deny that matches decides instead.
+ */
+function rankDefaultsBelowNever(
+  candidates: readonly GovernanceRuleCandidate[],
+  ctx: RankGovernanceRuleContext
+): ReturnType<typeof rankBySpecificity> {
+  const best = rankBySpecificity(candidates, ctx);
+  if (
+    best?.match.matchedPattern === INTERNAL_CLASS_PATTERN &&
+    best.match.verdict === "auto"
+  ) {
+    const deny = rankBySpecificity(
+      candidates.filter((r) => r.verdict === "deny"),
+      ctx
+    );
+    if (deny) return deny;
+  }
+  return best;
 }
 
 /** Specificity ranking alone (see {@link rankGovernanceRuleCandidates}). */
@@ -951,7 +1006,23 @@ function rankBySpecificity(
     // ATTRIBUTION IS THE PREREQUISITE of the reversible-by-default lane: an
     // anonymous write (no agent) never matches the class row, so it keeps the
     // floor it had (rung 8 / propose).
-    if (!attributed && rule.targetPattern === REVERSIBLE_CLASS_PATTERN) {
+    if (
+      !attributed &&
+      (rule.targetPattern === REVERSIBLE_CLASS_PATTERN ||
+        rule.targetPattern === INTERNAL_CLASS_PATTERN)
+    ) {
+      continue;
+    }
+    // A pod class row is a SWITCH: only its active `auto` row means
+    // anything. A non-auto one (an off `@internal` written by an older
+    // build, a hand-made `propose` on a class) matches no write: else it
+    // would tie `@reversible` and, the newer row winning, tighten every
+    // internal write of a pod nobody switched.
+    if (
+      rule.targetKind === "action" &&
+      rule.verdict !== "auto" &&
+      (POD_CLASS_PATTERNS as readonly string[]).includes(rule.targetPattern)
+    ) {
       continue;
     }
     // B3: the own-organise class row is matched HERE, with the door's proof —
@@ -1248,9 +1319,10 @@ export async function syncAutoApproveRules(
           isNull(governanceRules.revokedAt),
           isNull(governanceRules.sourceProposalId),
           eq(governanceRules.targetKind, "action"),
-          // The reversible-by-default row is a Settings toggle, not a mirrored
+          // A pod class row (`@reversible`, `@internal`, the floor switches,
+          // `@own-organise`) is a Settings switch, not a mirrored
           // autoApproveFor entry — a list PATCH never switches it off.
-          ne(governanceRules.targetPattern, REVERSIBLE_CLASS_PATTERN),
+          notInArray(governanceRules.targetPattern, [...POD_CLASS_PATTERNS]),
           // A person's "never" is not a mirrored allow: an allow-list PATCH
           // never takes it back (as `applyAgentPosture`).
           ne(governanceRules.verdict, "deny"),
@@ -1477,6 +1549,11 @@ export async function reconcileAgentPostures(input: { db: DbHandle }): Promise<{
   checked: number;
   reapplied: string[];
   leftAlone: string[];
+  /**
+   * Left-alone postures whose missing rows were added (pod: the agent id;
+   * space: `<agentUserId>:<workspaceId>`): `fillMissingPostureRows`.
+   */
+  filled: string[];
   /** Space postures, one entry `<agentUserId>:<workspaceId>` each. */
   spacesChecked: number;
   spacesReapplied: string[];
@@ -1496,6 +1573,7 @@ export async function reconcileAgentPostures(input: { db: DbHandle }): Promise<{
     );
   const reapplied: string[] = [];
   const leftAlone: string[] = [];
+  const filled: string[] = [];
   for (const agent of agents) {
     const { posture } = writePostureOf(agent.agentMetadata);
     if (!posture || !isAgentPostureName(posture)) continue;
@@ -1511,6 +1589,17 @@ export async function reconcileAgentPostures(input: { db: DbHandle }): Promise<{
     if (postureRowsAre(rows, posture)) continue;
     if (rows.some((r) => !isPostureWriterRow(r))) {
       leftAlone.push(agent.id);
+      // Left alone, the posture still holds for every key it covers today:
+      // the keys none of the agent's own rows decide get their row.
+      if (
+        await fillMissingPostureRows(db, {
+          agentUserId: agent.id,
+          posture,
+          rows,
+          scope: { kind: "pod" },
+        })
+      )
+        filled.push(agent.id);
       continue;
     }
     await applyAgentPosture({
@@ -1529,6 +1618,7 @@ export async function reconcileAgentPostures(input: { db: DbHandle }): Promise<{
     checked: agents.length,
     reapplied,
     leftAlone,
+    filled: [...filled, ...spaces.filled],
     spacesChecked: spaces.checked,
     spacesReapplied: spaces.reapplied,
     spacesLeftAlone: spaces.leftAlone,
@@ -1591,6 +1681,7 @@ async function reconcileSpacePostures(db: DbHandle): Promise<{
   checked: number;
   reapplied: string[];
   leftAlone: string[];
+  filled: string[];
 }> {
   const marked = await db
     .selectDistinct({
@@ -1626,6 +1717,7 @@ async function reconcileSpacePostures(db: DbHandle): Promise<{
   }
   const reapplied: string[] = [];
   const leftAlone: string[] = [];
+  const filled: string[] = [];
   for (const [id, space] of spaces) {
     const [name, ...others] = [...space.names];
     if (!name || others.length > 0 || !isAgentPostureName(name)) {
@@ -1644,6 +1736,15 @@ async function reconcileSpacePostures(db: DbHandle): Promise<{
     if (postureRowsAre(rows, name)) continue;
     if (rows.some((r) => !r.posture)) {
       leftAlone.push(id);
+      if (
+        await fillMissingPostureRows(db, {
+          agentUserId: space.agentUserId,
+          posture: name,
+          rows,
+          scope: { kind: "workspace", workspaceId: space.workspaceId },
+        })
+      )
+        filled.push(id);
       continue;
     }
     await applyAgentPosture({
@@ -1655,7 +1756,69 @@ async function reconcileSpacePostures(db: DbHandle): Promise<{
     });
     reapplied.push(id);
   }
-  return { checked: spaces.size, reapplied, leftAlone };
+  return { checked: spaces.size, reapplied, leftAlone, filled };
+}
+
+/**
+ * A LEFT-ALONE POSTURE STILL HOLDS. A posture the boot cannot re-apply
+ * (a person wrote one of the agent's rows, which a REPLACE would revoke) used
+ * to keep only the keys it covered when it was applied: a key a class opened
+ * since (`@internal`'s rules and skills, an optimistic pod's structure) then
+ * acted for an agent the person set to "ask first". This adds the posture's
+ * row for every key it covers today that NONE of the agent's own rows in that
+ * scope decides (exact, glob, `*` or class), marked as the posture's (0536),
+ * in the name of the posture's last author. It never revokes, edits or
+ * outranks a row a person wrote: a key one of them covers is left to it.
+ * Returns whether it wrote anything.
+ */
+async function fillMissingPostureRows(
+  db: DbHandle,
+  input: {
+    agentUserId: string;
+    posture: AgentPostureName;
+    rows: ReadonlyArray<{
+      pattern: string;
+      posture: string | null;
+      createdBy: string;
+    }>;
+    scope: AgentPostureScope;
+  }
+): Promise<boolean> {
+  const { agentUserId, posture, rows, scope } = input;
+  const decidedByOwnRow = (key: string) =>
+    rows.some(
+      (r) => r.pattern === "*" || matchesActionPattern(key, [r.pattern])
+    );
+  const missing = postureRuleSet(posture).filter(
+    (r) => !decidedByOwnRow(r.targetPattern)
+  );
+  if (missing.length === 0) return false;
+  const author =
+    rows.find((r) => isPostureWriterRow(r))?.createdBy ??
+    `${SETTINGS_MIRROR_CREATED_BY_PREFIX}system`;
+  await db.transaction(async (tx) => {
+    const written = await tx
+      .insert(governanceRules)
+      .values(
+        missing.map((r) => ({
+          principalKind: "agent" as const,
+          agentUserId,
+          scopeKind:
+            scope.kind === "workspace"
+              ? ("workspace" as const)
+              : ("pod" as const),
+          workspaceId: scope.kind === "workspace" ? scope.workspaceId : null,
+          targetKind: "action" as const,
+          targetPattern: r.targetPattern,
+          verdict: r.verdict,
+          posture,
+          createdBy: settingsMirrorCreatedBy(author),
+        }))
+      )
+      .returning();
+    await seedHostRules(tx, written);
+  });
+  return true;
 }
 
 /**
@@ -2634,6 +2797,15 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
   // switched on (its pod class row)? Read only for a write in a family.
   const floorsYield = await readFloorsYield(db, `${subjectType}.${action}`);
 
+  // (c.56) The confused-deputy force, lifted for an internal write on an
+  // optimistic pod (`setOffFollowsPod`). Read only for such a write.
+  const liftSetOffForce =
+    input.setOffFollowsPod === true &&
+    input.setOffAutomation === true &&
+    input.forcePropose === true &&
+    isInternalClassWrite(`${subjectType}.${action}`) &&
+    (await readPodInternalDefault(db)).enabled;
+
   // (c.6) Rung 2.55's I/O half — resolve the acting channel's instruction-
   // provenance ORIGIN TRUST. Pure query; the engine consumes the resolved
   // "trusted" | "untrusted" | undefined. No channelId → no channel read → no-op.
@@ -2673,9 +2845,9 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
     channelCapabilities: input.channelCapabilities,
     subjectProfileSlug: input.subjectProfileSlug,
     subjectUoValidated: input.subjectUoValidated,
-    forcePropose: input.forcePropose,
+    forcePropose: liftSetOffForce ? false : input.forcePropose,
     forcedForMemberReason: input.forcedForMemberReason,
-    setOffAutomation: input.setOffAutomation,
+    setOffAutomation: liftSetOffForce ? false : input.setOffAutomation,
     criteriaChange: input.criteriaChange,
     possibleDuplicate: input.possibleDuplicate,
     lifecycleMove: input.lifecycleMove,
@@ -2795,6 +2967,8 @@ export type EffectiveAgentVerdict = "auto" | "propose" | "deny";
 /** A rule row as the effective view's caller reads it (the lens's rows). */
 export interface EffectiveRuleRow {
   principalKind: "agent" | "any" | "class";
+  /** Pod-wide or this space's (a pod class row is pod-wide). */
+  scopeKind: "pod" | "workspace";
   targetKind: "action" | "profile" | "capability" | "connection";
   targetPattern: string;
   targetSubjectId: string | null;
