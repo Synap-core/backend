@@ -538,99 +538,99 @@ export function registerProfileExecutors(): void {
   const changeKindSettings: Parameters<
     typeof registerProposalExecutor
   >[0]["execute"] = async ({ proposal, userId, input, deps }) => {
-      const raw = (proposal.data ?? {}) as Record<string, unknown>;
-      const inner = (raw.data ?? raw) as Record<string, unknown>;
-      const profileId = inner.profileId;
-      const workspaceId = proposal.workspaceId ?? null;
-      const scope =
-        inner.scope === "shared" || inner.scope === "workspace"
-          ? inner.scope
-          : undefined;
-      const entityScope =
-        inner.entityScope === "pod" || inner.entityScope === "workspace"
-          ? inner.entityScope
-          : undefined;
-      const allowedWorkspaceIds = Array.isArray(inner.allowedWorkspaceIds)
-        ? inner.allowedWorkspaceIds.filter(
-            (id): id is string => typeof id === "string"
-          )
+    const raw = (proposal.data ?? {}) as Record<string, unknown>;
+    const inner = (raw.data ?? raw) as Record<string, unknown>;
+    const profileId = inner.profileId;
+    const workspaceId = proposal.workspaceId ?? null;
+    const scope =
+      inner.scope === "shared" || inner.scope === "workspace"
+        ? inner.scope
         : undefined;
-      const posture = inner.aiPosture as
-        { nearTwin?: NearTwinPosture | null } | undefined;
-      const nearTwin =
-        posture && typeof posture === "object" && "nearTwin" in posture
-          ? (posture.nearTwin ?? null)
-          : undefined;
-      if (typeof profileId !== "string" || !workspaceId) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "Kind scope proposal is missing profileId or its workspace",
-        });
-      }
-      if (
-        scope === undefined &&
-        entityScope === undefined &&
-        !allowedWorkspaceIds?.length &&
-        nearTwin === undefined
-      ) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "Kind scope proposal carries no change",
-        });
-      }
-
-      if (await alreadyApproved(input.proposalId)) {
-        return { success: true, alreadyApproved: true };
-      }
-
-      const membership = await getWorkspaceMembership(db, workspaceId, userId);
-      if (!membership) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: "No workspace access",
-        });
-      }
-      const profileCaller = profilesRouter.createCaller({
-        db,
-        authenticated: true as const,
-        userId,
-        workspaceId,
-        workspaceRole: membership.role,
-      } as unknown as Context);
-      // Grants ride only with `shared` — the same rule the door enforced.
-      await profileCaller.update({
-        id: profileId,
-        ...(scope !== undefined || allowedWorkspaceIds?.length
-          ? { scope: scope ?? "shared" }
-          : {}),
-        ...(allowedWorkspaceIds?.length ? { allowedWorkspaceIds } : {}),
-        ...(entityScope !== undefined ? { entityScope } : {}),
-        ...(nearTwin !== undefined
-          ? {
-              aiPosture: withNearTwin(
-                (
-                  await db
-                    .select({ aiPosture: profiles.aiPosture })
-                    .from(profiles)
-                    .where(eq(profiles.id, profileId))
-                    .limit(1)
-                )[0]?.aiPosture ?? null,
-                nearTwin
-              ),
-            }
-          : {}),
+    const entityScope =
+      inner.entityScope === "pod" || inner.entityScope === "workspace"
+        ? inner.entityScope
+        : undefined;
+    const allowedWorkspaceIds = Array.isArray(inner.allowedWorkspaceIds)
+      ? inner.allowedWorkspaceIds.filter(
+          (id): id is string => typeof id === "string"
+        )
+      : undefined;
+    const posture = inner.aiPosture as
+      { nearTwin?: NearTwinPosture | null } | undefined;
+    const nearTwin =
+      posture && typeof posture === "object" && "nearTwin" in posture
+        ? (posture.nearTwin ?? null)
+        : undefined;
+    if (typeof profileId !== "string" || !workspaceId) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "Kind scope proposal is missing profileId or its workspace",
       });
+    }
+    if (
+      scope === undefined &&
+      entityScope === undefined &&
+      !allowedWorkspaceIds?.length &&
+      nearTwin === undefined
+    ) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "Kind scope proposal carries no change",
+      });
+    }
 
-      await markApproved(input.proposalId, userId);
+    if (await alreadyApproved(input.proposalId)) {
+      return { success: true, alreadyApproved: true };
+    }
 
-      reportApproved(deps, proposal, input.proposalId);
-      deps.emitProposalReviewed(
-        input.proposalId,
-        proposal.workspaceId,
-        "approved",
-        userId
-      );
-      return { success: true, primaryId: profileId };
+    const membership = await getWorkspaceMembership(db, workspaceId, userId);
+    if (!membership) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "No workspace access",
+      });
+    }
+    const profileCaller = profilesRouter.createCaller({
+      db,
+      authenticated: true as const,
+      userId,
+      workspaceId,
+      workspaceRole: membership.role,
+    } as unknown as Context);
+    // Grants ride only with `shared` — the same rule the door enforced.
+    await profileCaller.update({
+      id: profileId,
+      ...(scope !== undefined || allowedWorkspaceIds?.length
+        ? { scope: scope ?? "shared" }
+        : {}),
+      ...(allowedWorkspaceIds?.length ? { allowedWorkspaceIds } : {}),
+      ...(entityScope !== undefined ? { entityScope } : {}),
+      ...(nearTwin !== undefined
+        ? {
+            aiPosture: withNearTwin(
+              (
+                await db
+                  .select({ aiPosture: profiles.aiPosture })
+                  .from(profiles)
+                  .where(eq(profiles.id, profileId))
+                  .limit(1)
+              )[0]?.aiPosture ?? null,
+              nearTwin
+            ),
+          }
+        : {}),
+    });
+
+    await markApproved(input.proposalId, userId);
+
+    reportApproved(deps, proposal, input.proposalId);
+    deps.emitProposalReviewed(
+      input.proposalId,
+      proposal.workspaceId,
+      "approved",
+      userId
+    );
+    return { success: true, primaryId: profileId };
   };
   registerProposalExecutor({
     key: "profile/change_scope",
