@@ -415,6 +415,7 @@ export {
   UNSPECIFIED_HOLD,
   decideMoveHold,
   holdProblem,
+  holdResumesAt,
   holdDevMovesRef,
   holdDevRefLabel,
   untilFactLabel,

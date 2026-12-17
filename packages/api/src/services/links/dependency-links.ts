@@ -901,6 +901,22 @@ async function gate(
     workspaceId,
     subjectType: "link",
     action,
+    // A removal is a RELEASE (L5: the row stays, with who, when and why), and
+    // what it changes is what the waiting SESSION waits on. So the key's
+    // write grant on sessions also permits it at rung 0 (the key's grant),
+    // as `link.delete` does: an agent key re-plans its own session's
+    // blockers without a delete grant (round 2, 18 Dec 2026). Rung 0 only:
+    // every rung after it runs unchanged. The waiting end was already
+    // floored writable by its caller (`validateDependencyEdge`).
+    ...(action === "delete" && input.edge.fromType === "session"
+      ? {
+          grantNamedPermission: {
+            subject: "session",
+            action: "update",
+            workspaceId,
+          },
+        }
+      : {}),
     ...(input.issuer ? { issuer: input.issuer } : {}),
     ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     ...(input.reasoning?.trim() ? { reasoning: input.reasoning.trim() } : {}),

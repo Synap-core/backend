@@ -1404,6 +1404,16 @@ the person; the answer lists `applied` / `proposed` / `denied` / `skipped` — a
 partial result is normal. Send `validate: true` first to see each verdict without
 writing, and an `idempotencyKey` so a retry never acts twice.
 
+**A write that ran out of time answers `pending`: retry the same call.**
+`synap_capture` and `synap_run_capability` still running when the request's
+time ends answer `{ outcome: "pending", operationId }`, not an error. Send the
+same call again (same arguments): `in_progress` while the first runs, then its
+reply; it never runs twice. `synap_get_operation {operationId}` reads it too.
+Every write tool takes an `idempotencyKey` (not listed in its inputs): the same
+key returns the first reply for 24 hours, and the same key with other arguments
+is refused. Without a key, an identical call after you got the reply is a new
+write.
+
 **You work where your person is a member.** An agent is never a space member:
 it writes where the person it acts for is a member, within its key's grant.
 `synap_orient` marks a space they are not in `joined: false`; a write there is
@@ -3633,7 +3643,7 @@ Where asks go: a `:::synap-ask` block in a document (`synap_create_document` wit
 
 **A key a capability install needs** is not an ask: install it without the key (`market.install`, never the key in `params`). Its install proposal asks the person for the key on the proposal, with the manifest's `obtain` steps, and keeps it in the vault.
 
-**Closes on its own (`resolvesWhen`).** A question that something else can answer carries `resolvesWhen: {moves, to?}`, the same grammar as a pause's `until`: `proposal:<id>` (decided), `pr:<owner/name>#<n>` (merged OR closed; `to`: `merged` | `closed` | `checks_green` | `checks_failed` | `settles`), `answer:<session id>/<slot>` (answered), `<focus_session|entity|track|playbook_run>:<id>` or `slot:<session id>/<key>` (moves; `to`: a status), `main:<owner/name>`, `job:<devbox job>`, `date:<ISO>`. Only your person's own sessions and proposals. A routine question that waits on a `pr:`, a `proposal:` or an `entity:` is filed parked: owed, but no card and no push. When it happens the question closes by itself (no answer is written; one line in the room) and an agent waiting on it resumes; nobody answers it in 14 days, it comes back to you. Already happened when you ask: it is NOT asked (the reply says "Not asked: …"; on `synap_update_session`, in its `warnings`). A routine `confirm` that names no `resolvesWhen` and whose `ref` is ONE of your person's proposals takes `proposal:<id>`, and the reply says so (`derived`); never from `lookedAt`, never a pull request (say `pr:` yourself: "Deploy PR #12?" is not answered by its merge), never on stakes `commitment`. If that proposal is already decided, the question is still filed, with a warning: check it is still needed. `resolvesWhen: null` (on `synap_ask_person`, `synap_post_message`) = none, nothing derived. Accepted on `synap_ask_person`, `synap_update_session` (on an `expectedOutputs` item; not yet on `outcomes`), `synap_post_message` kind `question`, and the block door.
+**Closes on its own (`resolvesWhen`).** A question that something else can answer carries `resolvesWhen: {moves, to?}`, the same grammar as a pause's `until`: `proposal:<id>` (decided), `pr:<owner/name>#<n>` (merged OR closed; `to`: `merged` | `closed` | `checks_green` | `checks_failed` | `settles`), `answer:<session id>/<slot>` (answered), `<focus_session|entity|track|playbook_run>:<id>` or `slot:<session id>/<key>` (moves; `to`: a status), `main:<owner/name>`, `job:<devbox job>`, `date:<ISO>`. Only your person's own sessions and proposals. A routine question that waits on a `pr:`, a `proposal:` or an `entity:` is filed parked: owed, but no card and no push. When it happens the question closes by itself (no answer is written; one line in the room) and an agent waiting on it resumes; nobody answers it in 14 days, it comes back to you. Already happened when you ask: it is NOT asked (the reply says "Not asked: …"; on `synap_update_session`, in its `warnings`). A routine `confirm` that names no `resolvesWhen` and whose `ref` is ONE of your person's proposals takes `proposal:<id>`, and the reply says so (`derived`); never from `lookedAt`, never a pull request (say `pr:` yourself: "Deploy PR #12?" is not answered by its merge), never on stakes `commitment`. If that proposal is already decided, the question is still filed, with a warning: check it is still needed. `resolvesWhen: null` (on `synap_ask_person`, `synap_post_message`) = none, nothing derived. Accepted on `synap_ask_person`, `synap_update_session` (on an `outcomes` item, beside its `ask`), `synap_post_message` kind `question`, and the block door.
 
 ---
 

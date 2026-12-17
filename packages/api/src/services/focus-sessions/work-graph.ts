@@ -139,7 +139,7 @@ import {
   type SessionClosedAs,
   type WorkGraphEdgeKind,
 } from "@synap-core/types/focus-sessions";
-import { stepTimeOf } from "@synap-core/types/units";
+import { stepDueAt, stepTimeOf } from "@synap-core/types/units";
 import type { WorkGraphReach } from "../../access/grant-door-fence.js";
 import type { SessionActivityLive } from "@synap-core/types/run-activity";
 import type { ResolvedScope } from "../../utils/scope-filter.js";
@@ -171,6 +171,7 @@ import {
   readGraphGoals,
   readGraphHolds,
   readGraphPullRequests,
+  readOwnerZone,
   readGraphServes,
   readGraphThings,
   type WorkGraphDecision,
@@ -374,6 +375,11 @@ export type WorkGraphNode = Awaited<
   plannedFor?: string;
   dueBy?: string;
   /**
+   * When `dueBy` falls due, as an instant: the END of that day in the
+   * owner's zone (`stepDueAt`, THE DEADLINE rule). ABSENT with no `dueBy`.
+   */
+  dueAt?: string;
+  /**
    * How it ended (`sessionClosedAs`, one derivation with the dependency rule:
    * `done`, or `not_done` for a close-anyway / a failed or cancelled end).
    * ABSENT = not ended (or a pod from before this field: a reader then reads a
@@ -442,6 +448,7 @@ export const WORK_GRAPH_APP_NODE_FIELDS = [
   "skipped",
   "plannedFor",
   "dueBy",
+  "dueAt",
   "closedAs",
 ] as const satisfies ReadonlyArray<keyof WorkGraphNode>;
 
@@ -707,19 +714,29 @@ const LOG = { door: "focusSessions.graph" };
  * (`sessionClosedAs`: ONE derivation with the dependency rule). Each is left
  * out when it has nothing to say.
  */
-function stepFactsOf(row: {
-  status: string | null;
-  metadata?: unknown;
-  verificationReport?: unknown;
-}): { plannedFor?: string; dueBy?: string; closedAs?: SessionClosedAs } {
+function stepFactsOf(
+  row: {
+    status: string | null;
+    metadata?: unknown;
+    verificationReport?: unknown;
+  },
+  ownerZone: string | null
+): {
+  plannedFor?: string;
+  dueBy?: string;
+  dueAt?: string;
+  closedAs?: SessionClosedAs;
+} {
   const time = stepTimeOf(row.metadata);
   const closedAs = sessionClosedAs(
     row.status,
     closedNotDoneRecorded(row.verificationReport)
   );
+  const dueAt = stepDueAt(time.dueBy, ownerZone);
   return {
     ...(time.plannedFor ? { plannedFor: time.plannedFor } : {}),
     ...(time.dueBy ? { dueBy: time.dueBy } : {}),
+    ...(dueAt ? { dueAt } : {}),
     ...(closedAs ? { closedAs } : {}),
   };
 }
@@ -1127,10 +1144,18 @@ export async function buildWorkGraph(
   // the other: its own playbook first, else its goal's method. Without the
   // narrow there is nothing to match, and the field is left out.
   const playbookId = input.playbookId;
+  // A deadline is due in its OWNER's day: one zone read per owner, only for
+  // the owners whose sessions carry one.
+  const ownerZones = new Map<string, string>();
+  for (const owner of new Set(
+    withHolder.filter((n) => stepTimeOf(n.metadata).dueBy).map((n) => n.userId)
+  )) {
+    ownerZones.set(owner, await readOwnerZone(owner));
+  }
   const projected: WorkGraphNode[] = withHolder.map((n) => ({
     ...withViewerRole(n, userId),
     ...(notTakenRecorded(n) ? { skipped: true as const } : {}),
-    ...stepFactsOf(n),
+    ...stepFactsOf(n, ownerZones.get(n.userId) ?? null),
     ...(playbookId
       ? {
           playbookMatch: !n.inWindow

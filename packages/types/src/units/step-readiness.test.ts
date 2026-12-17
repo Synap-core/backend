@@ -13,6 +13,7 @@ import {
   stepBirthStatus,
   stepDateRefusal,
   stepDateStart,
+  stepDueAt,
   stepTimePatch,
   stepTimeOf,
   stepWindowReached,
@@ -207,6 +208,23 @@ describe("a step's dates", () => {
     expect(stepDateStart("2028-02-29")).toBe(Date.UTC(2028, 1, 29));
     expect(stepDateStart("")).toBeNull();
     expect(stepDateStart(null)).toBeNull();
+  });
+
+  it("round 2: stepDueAt says when dueBy falls due — the END of the owner's day (or month), never midnight UTC", () => {
+    // Due on the 17th in Paris: late from 23:00 UTC that day, not from the
+    // 18th 00:00 UTC (and never the 17th's start).
+    expect(stepDueAt("2026-12-17", "Europe/Paris")).toBe(
+      "2026-12-17T23:00:00.000Z"
+    );
+    expect(stepDueAt("2026-12-17")).toBe("2026-12-18T00:00:00.000Z");
+    // A month: the end of its last day (February 2028 has 29).
+    expect(stepDueAt("2028-02", "UTC")).toBe("2028-03-01T00:00:00.000Z");
+    // A date-time is its instant, whatever the zone.
+    expect(stepDueAt("2026-12-17T09:30:00+01:00", "Asia/Tokyo")).toBe(
+      "2026-12-17T08:30:00.000Z"
+    );
+    expect(stepDueAt("March", "UTC")).toBeNull();
+    expect(stepDueAt(null)).toBeNull();
   });
 
   it("isStepDate is the door's check; stepTimeOf keeps only valid values", () => {

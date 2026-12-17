@@ -1498,6 +1498,10 @@ export interface HubWorkGraphDecision {
   /** With `asked`: the session whose owed question asks it. */
   askSessionId: string | null;
   sourceSessionId: string | null;
+  /** When it should be answered, as written. Absent = none (or an older pod). */
+  answerBy?: string;
+  /** When `answerBy` falls due: the end of that day in the owner's zone. */
+  dueAt?: string;
 }
 
 /** Another thing a node waits on or is about (its subject). Absent from an older pod. */
@@ -1533,6 +1537,8 @@ export interface HubWorkGraphNode extends HubFocusSessionListItem {
   /** The step's planned window and due date. Absent = none. */
   plannedFor?: string;
   dueBy?: string;
+  /** When `dueBy` falls due: the end of that day in the owner's zone. */
+  dueAt?: string;
   /** How it ended. Absent = not ended, or an older pod. */
   closedAs?: "done" | "not_done";
 }
@@ -1567,6 +1573,8 @@ export interface HubWorkGraphHold {
     resumeTo: string | null;
     since: string;
   };
+  /** When a dated hold resumes: the start of the owner's day. Absent on an older pod. */
+  resumesAt?: string | null;
   resumeDue: boolean;
   reviewDue: boolean;
 }

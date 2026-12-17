@@ -1491,6 +1491,10 @@ export function toolDefinitions() {
           .describe(
             "Max relations returned, newest first (default 50, max 100)."
           ),
+        includeReleased: z
+          .boolean()
+          .optional()
+          .describe("Also links let go (`released`: state, reason, who)."),
       }),
     }),
     defineTool({
@@ -3313,6 +3317,11 @@ export function toolDefinitions() {
           "sessions",
           z.array(z.string()).optional()
         ),
+        removeBlockedByReason: z
+          .string()
+          .max(500)
+          .optional()
+          .describe("Why the removed ones stop holding (kept)."),
         alsoServesTrackIds: groupedInput(
           "sessions",
           z

@@ -109,6 +109,7 @@ const DEV_ACTION: Readonly<Record<DevTimelineEvent["kind"], string>> = {
   child_started: "spawn",
   runner_seen: "run",
   room_post: "post",
+  link_released: "unlink",
 };
 
 function decisionAction(decision: string): string {
