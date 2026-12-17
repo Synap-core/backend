@@ -340,13 +340,14 @@ export const NAV_PAGES = [
   {
     // Every document the person can read, in one list (founder, 17 Dec
     // 2026, plan v4: documents are a first-class part of the pod, under
-    // Data). Its read is the person's own floor (`documents.list`).
+    // Data). A member's too (D5): its read is the person's own floor
+    // (`documents.list`, route-policy MEMBER_CONSOLE_PATHS).
     id: "documents",
     href: "/documents",
     label: "Documents",
     icon: "FileText",
     kind: "document",
-    audience: "admin",
+    audience: "member",
     spaceFilter: true,
   },
   {

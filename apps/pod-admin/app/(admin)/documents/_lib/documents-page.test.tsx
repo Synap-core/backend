@@ -1,9 +1,10 @@
 /**
  * Data › Documents as drawn: each state says what it is (a FAILED read is
- * the error with Retry, never "No documents yet"; a failed refresh keeps
- * the rows), each row is one door to the document's page, the page asks
- * `documents.list` with the filters of its address, and the default state
- * holds ONE filled act, "New document".
+ * the error with Retry, never "No documents yet"; a failed refresh or Load
+ * more keeps the rows; a change of filters draws no old rows), each row is
+ * one door to the document's page, the page asks `documents.list` with the
+ * filters of its address as an infinite list with no placeholder, and the
+ * default state holds ONE filled act, "New document".
  */
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,21 +16,18 @@ const DOC_B = "22222222-0000-4000-8000-000000000002";
 type Read = {
   isLoading: boolean;
   isError: boolean;
+  isFetchNextPageError?: boolean;
+  hasNextPage?: boolean;
   error: unknown;
   data: unknown;
 };
-const answered = (data: unknown): Read => ({
-  isLoading: false,
-  isError: false,
-  error: null,
-  data,
-});
 
 const h = vi.hoisted(() => ({
   search: "",
   list: null as unknown as Read,
   spaces: null as unknown as Read,
   asked: [] as unknown[],
+  options: [] as Record<string, unknown>[],
 }));
 
 vi.mock("next/navigation", () => ({
@@ -41,9 +39,17 @@ vi.mock("../../../../lib/trpc", () => ({
   trpc: {
     documents: {
       list: {
-        useQuery: (input: unknown) => {
+        useInfiniteQuery: (input: unknown, options: Record<string, unknown>) => {
           h.asked.push(input);
-          return { ...h.list, refetch: () => {} };
+          h.options.push(options);
+          return {
+            isFetchNextPageError: false,
+            hasNextPage: false,
+            isFetchingNextPage: false,
+            ...h.list,
+            refetch: () => {},
+            fetchNextPage: () => {},
+          };
         },
       },
       create: {
@@ -57,6 +63,7 @@ vi.mock("../../../../lib/trpc", () => ({
 }));
 
 import { en } from "./copy";
+import { en as hubEn } from "../../components/section-hub-copy";
 import { DocumentsPage } from "./documents-page";
 
 const ROWS = [
@@ -80,24 +87,37 @@ const page = (rows: unknown[], total = rows.length) => ({
   total: rows.length,
   pagination: { hasMore: false, limit: 25, offset: 0, total },
 });
+const answered = (rows: unknown[]): Read => ({
+  isLoading: false,
+  isError: false,
+  error: null,
+  data: { pages: [page(rows)], pageParams: [null] },
+});
+const failedFirst: Read = {
+  isLoading: false,
+  isError: true,
+  error: new Error("pod down"),
+  data: undefined,
+};
 const draw = () => renderToStaticMarkup(<DocumentsPage />);
 const count = (html: string, text: string) => html.split(text).length - 1;
 
 beforeEach(() => {
   h.search = "";
   h.asked = [];
-  h.list = answered(page(ROWS));
-  h.spaces = answered([{ id: SPACE, name: "Sales" }]);
+  h.options = [];
+  h.list = answered(ROWS);
+  h.spaces = {
+    isLoading: false,
+    isError: false,
+    error: null,
+    data: [{ id: SPACE, name: "Sales" }],
+  };
 });
 
 describe("DocumentsPage", () => {
   it("draws a failed read as the error with Retry, never as an empty list", () => {
-    h.list = {
-      isLoading: false,
-      isError: true,
-      error: new Error("pod down"),
-      data: undefined,
-    };
+    h.list = failedFirst;
     const html = draw();
     expect(html).toContain(en["list.failed"]);
     expect(html).toContain('role="alert"');
@@ -106,48 +126,84 @@ describe("DocumentsPage", () => {
     expect(html).not.toContain(en["list.noMatch"]);
   });
 
-  it("keeps the rows read last time when a refresh fails, and says so", () => {
-    h.list = { ...answered(page(ROWS)), isError: true, error: new Error("x") };
+  it("keeps no old rows across a change of filters: the list has no placeholder", () => {
+    draw();
+    for (const options of h.options) {
+      expect(options).not.toHaveProperty("placeholderData");
+    }
+    // A failed read after a filter change is this list's first answer:
+    // FAILED with Retry, never the previous filter's rows as "partial".
+    h.search = "type=html";
+    h.list = failedFirst;
     const html = draw();
-    expect(html).toContain("Launch brief");
-    expect(html).toContain(en["list.partial"]);
-    expect(html).toContain(en["list.retry"]);
-    expect(html).not.toContain(en["list.failed"]);
+    expect(html).toContain(en["list.failed"]);
+    expect(html).not.toContain(en["list.partial"]);
+    expect(html).not.toContain("Launch brief");
   });
 
-  it("draws no state word while the first read is on its way", () => {
+  it("draws the loading shape, no state word, while this list is on its way", () => {
     h.list = { isLoading: true, isError: false, error: null, data: undefined };
     const html = draw();
     for (const k of ["list.failed", "list.empty", "list.noMatch"] as const) {
       expect(html).not.toContain(en[k]);
     }
+    expect(html).not.toContain("Launch brief");
+    expect(html).toContain("shimmer-pulse");
+  });
+
+  it("keeps the rows read last time when a refresh fails, and says so", () => {
+    h.list = { ...answered(ROWS), isError: true, error: new Error("x") };
+    const html = draw();
+    expect(html).toContain("Launch brief");
+    expect(html).toContain(en["list.partial"]);
+    expect(html).not.toContain(en["list.failed"]);
+  });
+
+  it("keeps the rows when Load more fails, and offers to try again", () => {
+    h.list = {
+      ...answered(ROWS),
+      isError: true,
+      isFetchNextPageError: true,
+      error: new Error("x"),
+    };
+    const html = draw();
+    expect(html).toContain("Launch brief");
+    expect(html).toContain(en["list.moreFailed"]);
+    expect(html).toContain(`>${en["list.retry"]}<`);
+  });
+
+  it("offers Load more while there is a next page", () => {
+    h.list = { ...answered(ROWS), hasNextPage: true };
+    expect(draw()).toContain(">Load more<");
   });
 
   it("invites to write the first document when there is none", () => {
-    h.list = answered(page([]));
+    h.list = answered([]);
     const html = draw();
     expect(html).toContain(en["list.empty"]);
-    expect(html).toContain(en["list.emptyAct"]);
+    expect(html).toContain(`>${en["list.emptyAct"]}<`);
     expect(html).not.toContain(en["list.clear"]);
   });
 
   it("offers Clear filters when the filters match nothing", () => {
     h.search = "type=html";
-    h.list = answered(page([]));
+    h.list = answered([]);
     const html = draw();
     expect(html).toContain(en["list.noMatch"]);
-    expect(html).toContain(en["list.clear"]);
+    expect(html).toContain(`>${en["list.clear"]}<`);
     expect(html).not.toContain(en["list.empty"]);
   });
 
-  it("makes each row one door to its document's page, with its space, type and change", () => {
+  it("makes each row one door to its document's page, with its space, format and change", () => {
     const html = draw();
     expect(count(html, `href="/open/document/${DOC_A}"`)).toBe(1);
     expect(count(html, `href="/open/document/${DOC_B}"`)).toBe(1);
     expect(html).toContain("Sales");
     expect(html).toContain(en["row.podWide"]);
-    expect(html).toContain(en["type.markdown"]);
-    expect(html).toContain(en["type.html"]);
+    // The vocabulary's words for the formats.
+    expect(html).toContain(">Text<");
+    expect(html).toContain(">HTML artifact<");
+    expect(html).toContain(hubEn["page.documents"]);
   });
 
   it("says a space's name could not be read, never a raw id", () => {
@@ -167,7 +223,6 @@ describe("DocumentsPage", () => {
     draw();
     expect(h.asked.at(-1)).toEqual({
       limit: 25,
-      offset: 0,
       withTotal: true,
       workspaceId: SPACE,
       type: "html",
@@ -175,16 +230,7 @@ describe("DocumentsPage", () => {
   });
 
   it("holds one filled act, New document, in every state", () => {
-    for (const list of [
-      answered(page(ROWS)),
-      answered(page([])),
-      {
-        isLoading: false,
-        isError: true,
-        error: new Error("x"),
-        data: undefined,
-      },
-    ]) {
+    for (const list of [answered(ROWS), answered([]), failedFirst]) {
       h.list = list;
       const html = draw();
       expect(count(html, `>${en["new.label"]}<`)).toBe(1);

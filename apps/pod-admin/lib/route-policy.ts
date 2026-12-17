@@ -212,6 +212,13 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // for a member, and a member's install is a request
   // (`personInstallsDirectly`, decided by the install rung). No reach.
   "/marketplace",
+  // Data › Documents (founder, 17 Dec 2026, plan v4 D5): every document the
+  // member can read. `documents.list` is the caller's own floor
+  // (`accessScopeWhere` + `filedDocumentWhere`), space names come from
+  // `workspaces.list` (their memberships), and New document is
+  // `documents.create`, which re-checks the write on the resolved space
+  // (`assertWorkspaceWrite`). A row opens `/open/document/<id>`. No reach.
+  "/documents",
 ]);
 
 /**

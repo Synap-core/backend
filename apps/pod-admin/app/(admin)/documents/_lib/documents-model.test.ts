@@ -1,7 +1,8 @@
 /**
  * Data › Documents' rules: a failed read is never an empty list, a failed
- * refresh keeps the rows, a link opens the list on a real space or type
- * only, and the one read asks the count with the filters set.
+ * refresh or "Load more" keeps the rows, a link opens the list on a real
+ * space or type only, the one read asks the count with the filters set,
+ * and the next page starts where the last one ended.
  */
 import { describe, expect, it } from "vitest";
 import { catalogProblems } from "@synap-core/types/i18n";
@@ -9,11 +10,11 @@ import { en, fr } from "./copy";
 import {
   DOCUMENTS_LIMIT,
   documentSpaceWord,
-  documentTypeKey,
   documentsFiltersFrom,
   documentsListInput,
   documentsListState,
   hasDocumentsFilters,
+  nextDocumentsCursor,
 } from "./documents-model";
 
 const SPACE = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -21,14 +22,14 @@ const NONE = { search: "", space: null, type: null } as const;
 
 describe("documentsListState", () => {
   const base = {
-    isLoading: false,
     isError: false,
     hasData: true,
+    nextPageFailed: false,
     rowCount: 3,
     filtered: false,
   };
 
-  it("says a failed first read is a failure, never an empty list", () => {
+  it("says a failed read of a list never answered is a failure, never an empty list", () => {
     for (const filtered of [false, true]) {
       expect(
         documentsListState({
@@ -42,19 +43,17 @@ describe("documentsListState", () => {
     }
   });
 
-  it("keeps the rows when a refresh fails (partial)", () => {
-    expect(documentsListState({ ...base, isError: true })).toBe("partial");
+  it("waits while this list was not answered yet", () => {
+    expect(documentsListState({ ...base, hasData: false, rowCount: 0 })).toBe(
+      "loading"
+    );
   });
 
-  it("waits while nothing was answered yet", () => {
+  it("keeps the rows when a refresh fails (partial), or Load more fails", () => {
+    expect(documentsListState({ ...base, isError: true })).toBe("partial");
     expect(
-      documentsListState({
-        ...base,
-        isLoading: true,
-        hasData: false,
-        rowCount: 0,
-      })
-    ).toBe("loading");
+      documentsListState({ ...base, isError: true, nextPageFailed: true })
+    ).toBe("moreFailed");
   });
 
   it("tells no match from no documents at all", () => {
@@ -82,10 +81,9 @@ describe("documentsFiltersFrom", () => {
 });
 
 describe("documentsListInput", () => {
-  it("asks one page and its count, with no filter when none is set", () => {
-    expect(documentsListInput(NONE, 0)).toEqual({
+  it("asks a page and its count, with no filter when none is set", () => {
+    expect(documentsListInput(NONE)).toEqual({
       limit: DOCUMENTS_LIMIT,
-      offset: 0,
       withTotal: true,
     });
     expect(hasDocumentsFilters(NONE)).toBe(false);
@@ -97,9 +95,8 @@ describe("documentsListInput", () => {
       space: SPACE,
       type: "markdown" as const,
     };
-    expect(documentsListInput(filters, 50)).toEqual({
+    expect(documentsListInput(filters)).toEqual({
       limit: DOCUMENTS_LIMIT,
-      offset: 50,
       withTotal: true,
       search: "brief",
       workspaceId: SPACE,
@@ -107,6 +104,21 @@ describe("documentsListInput", () => {
     });
     expect(hasDocumentsFilters(filters)).toBe(true);
     expect(hasDocumentsFilters({ ...NONE, search: "x" })).toBe(true);
+  });
+});
+
+describe("nextDocumentsCursor", () => {
+  it("starts the next page where the last ended, and stops at the end", () => {
+    expect(
+      nextDocumentsCursor({
+        pagination: { hasMore: true, offset: 25, limit: 25 },
+      })
+    ).toBe(50);
+    expect(
+      nextDocumentsCursor({
+        pagination: { hasMore: false, offset: 25, limit: 25 },
+      })
+    ).toBeUndefined();
   });
 });
 
@@ -123,21 +135,6 @@ describe("a row's words", () => {
     expect(documentSpaceWord("other", ready, words)).toBe("Unknown");
     expect(documentSpaceWord(SPACE, { state: "failed" }, words)).toBe("Failed");
     expect(documentSpaceWord(SPACE, { state: "loading" }, words)).toBeNull();
-  });
-
-  it("has a word for every format, and one for a format it does not know", () => {
-    for (const type of [
-      "markdown",
-      "text",
-      "code",
-      "html",
-      "pdf",
-      "docx",
-      "x",
-    ]) {
-      expect(en[documentTypeKey(type)], type).toBeTruthy();
-    }
-    expect(documentTypeKey("x")).toBe("type.other");
   });
 
   it("translates every word", () => {

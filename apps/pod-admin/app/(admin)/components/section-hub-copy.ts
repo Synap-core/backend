@@ -23,7 +23,7 @@ export const en = {
     "The kinds of things your pod knows, their fields and how each one moves.",
   "page.entities": "Every record in your pod, across spaces.",
   "page.documents":
-    "Every document you can read: briefs, notes, reports and web pages.",
+    "Every document you can read, across your spaces: briefs, notes, reports.",
   "page.processes":
     "Playbooks seen whole: their steps, what they need, who may run them.",
   "page.automations":
@@ -100,7 +100,7 @@ export const fr: Catalog<typeof en> = {
     "Les types de choses que connaît votre pod, leurs champs et leur cycle de vie.",
   "page.entities": "Chaque fiche de votre pod, dans tous les espaces.",
   "page.documents":
-    "Tous les documents que vous pouvez lire : notes, comptes rendus, rapports et pages web.",
+    "Tous les documents que vous pouvez lire, dans vos espaces : briefs, notes, rapports.",
   "page.processes":
     "Les playbooks vus en entier : leurs étapes, leurs besoins, qui peut les lancer.",
   "page.automations":

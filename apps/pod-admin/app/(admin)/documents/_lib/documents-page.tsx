@@ -6,33 +6,43 @@
  * so the reader can find a document and open it.
  *
  * Collection template on a column: the header, ONE sticky row (search, the
- * Space and Type chips, the one filled act "New document"), then the rows.
- * Each row is ONE door to the document's page (`/open/document/<id>`). The
- * read is `documents.list`, the person's own floor (the documents of their
- * spaces and their own), never a pod-wide admin read; the Space chip lists
- * the spaces they belong to (`workspaces.list`), the same floor.
+ * Space and Type chips, the one filled act "New document"), then the rows
+ * and "Load more" (an infinite list, page-grammar §1). Each row is ONE door
+ * to the document's page (`/open/document/<id>`). The read is
+ * `documents.list`, the person's own floor (the documents of their spaces
+ * and their own), never a pod-wide admin read, so a member opens it too
+ * (plan v4 D5); the Space chip lists the spaces they belong to
+ * (`workspaces.list`), the same floor.
  *
- * "New document" writes through the existing door (`documents.create`, an
- * untitled text document, in the chosen space when one is chosen) and opens
- * it. No "Web page" or "From a template" yet: a blank web page has nothing
- * to edit it here, and document templates do not exist yet.
+ * "New document" writes through the existing door (`documents.create`: a
+ * text document named "Untitled document", since the door requires a
+ * title; in the chosen space when one is chosen) and opens it. No "HTML
+ * artifact" or "From a template" yet: a blank HTML page has nothing to edit
+ * it here, and document templates do not exist yet.
  *
- * States: loading, FAILED (Retry, never an empty list), partial (a failed
- * refresh keeps the rows read last time, with Retry), no match (Clear
+ * States: loading (a change of filters starts a new list, never showing the
+ * old filters' rows), FAILED (Retry, never an empty list), partial (a
+ * failed refresh keeps the rows read last time, with Retry), more failed
+ * ("Load more" failed: the rows stay, with Retry), no match (Clear
  * filters), empty (an invitation to write the first one; no look is drawn
  * by default).
  */
 
 import { addToast, Button } from "@heroui/react";
-import { keepPreviousData } from "@tanstack/react-query";
 import { FileText, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
-import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
+import { useEffect } from "react";
+import {
+  resolveDocumentFormatLabel,
+  resolveObjectNounPlural,
+} from "@synap-core/types/vocabulary";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { formatRelative, readableError } from "../../../../lib/format";
-import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
+import {
+  useConsoleLocale,
+  useT,
+} from "../../../../lib/i18n/locale-provider";
 import { openIn } from "../../../../lib/open-in";
 import { trpc } from "../../../../lib/trpc";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
@@ -47,23 +57,29 @@ import {
   useDebouncedQuery,
 } from "../../components/list-search-box";
 import { PageShell } from "../../components/page-header";
+import {
+  en as hubEn,
+  fr as hubFr,
+} from "../../components/section-hub-copy";
 import { FOCUS_OUTLINE } from "../../display/_lib/focus";
 import { CATALOGS } from "./copy";
 import {
   DOCUMENT_TYPE_FILTERS,
-  DOCUMENTS_LIMIT,
   SPACE_PARAM,
   TYPE_PARAM,
   documentSpaceWord,
-  documentTypeKey,
   documentsFiltersFrom,
   documentsListInput,
   documentsListState,
   hasDocumentsFilters,
+  nextDocumentsCursor,
   type DocumentTypeFilter,
   type DocumentsFilters,
   type SpacesRead,
 } from "./documents-model";
+
+/** The Data page's line for Documents is this page's description: one sentence. */
+const HUB = { en: hubEn, fr: hubFr };
 
 type DocumentRow = {
   id: string;
@@ -75,27 +91,27 @@ type DocumentRow = {
 
 export function DocumentsPage() {
   const t = useT(CATALOGS);
+  const hub = useT(HUB);
   const locale = useConsoleLocale();
   const router = useRouter();
   const params = useSearchParams();
   const replaceParams = useReplaceParams();
   const searchBox = useDebouncedQuery();
-  const fromLink = documentsFiltersFrom(params);
-  const filters: DocumentsFilters = { search: searchBox.query, ...fromLink };
+  const filters: DocumentsFilters = {
+    search: searchBox.query,
+    ...documentsFiltersFrom(params),
+  };
   const filtered = hasDocumentsFilters(filters);
 
-  // A new search or filter starts the list over.
-  const [offset, setOffset] = useState(0);
-  const filterKey = JSON.stringify(filters);
-  const [readFor, setReadFor] = useState(filterKey);
-  if (readFor !== filterKey) {
-    setReadFor(filterKey);
-    setOffset(0);
-  }
-
-  const list = trpc.documents.list.useQuery(
-    documentsListInput(filters, offset),
-    { placeholderData: keepPreviousData, staleTime: 15_000, retry: false }
+  // One list per set of filters: no placeholder, so a new filter never
+  // draws the old filter's rows as its own (loading, then its answer).
+  const list = trpc.documents.list.useInfiniteQuery(
+    documentsListInput(filters),
+    {
+      getNextPageParam: nextDocumentsCursor,
+      staleTime: 15_000,
+      retry: false,
+    }
   );
   const spaces = trpc.workspaces.list.useQuery(undefined, {
     staleTime: 60_000,
@@ -123,17 +139,19 @@ export function DocumentsPage() {
   });
   const newDocument = () =>
     create.mutate({
-      title: t("new.untitled"),
+      // `documents.create` requires a title; the row says the same words.
+      title: t("row.untitled"),
       type: "markdown",
       ...(filters.space ? { workspaceId: filters.space } : {}),
     });
 
-  const rows = (list.data?.documents ?? []) as DocumentRow[];
-  const total = list.data?.pagination.total ?? null;
+  const pages = list.data?.pages ?? [];
+  const rows = pages.flatMap((p) => p.documents) as DocumentRow[];
+  const total = pages[0]?.pagination.total ?? null;
   const state = documentsListState({
-    isLoading: list.isLoading,
     isError: list.isError,
     hasData: list.data !== undefined,
+    nextPageFailed: list.isFetchNextPageError,
     rowCount: rows.length,
     filtered,
   });
@@ -161,11 +179,22 @@ export function DocumentsPage() {
   };
 
   const title = resolveObjectNounPlural("document", locale);
-  const doorClass = `rounded-sm font-medium text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground ${FOCUS_OUTLINE}`;
+  const quiet = (label: string, onPress: () => void, disabled = false) => (
+    <Button
+      size="sm"
+      variant="light"
+      radius="md"
+      className="h-7 min-w-0 px-2 font-medium underline decoration-foreground/30 underline-offset-2"
+      isDisabled={disabled}
+      onPress={onPress}
+    >
+      {label}
+    </Button>
+  );
 
   return (
     <PageShell>
-      <PageHeader title={title} description={t("description")} />
+      <PageHeader title={title} description={hub("page.documents")} />
 
       <ListToolbar
         className="sticky top-0 z-10 -mx-1 mb-4 bg-background px-1 py-2"
@@ -198,7 +227,7 @@ export function DocumentsPage() {
               showCount={false}
               options={DOCUMENT_TYPE_FILTERS.map((type) => ({
                 id: type,
-                label: t(documentTypeKey(type)),
+                label: resolveDocumentFormatLabel(type, locale),
               }))}
             />
           </>
@@ -226,55 +255,38 @@ export function DocumentsPage() {
         errorMessage={t("list.failed")}
         rowCount={rows.length}
         emptyMessage={
-          filtered ? (
-            <span className="flex flex-col items-center gap-2">
-              <span>{t("list.noMatch")}</span>
-              <button
-                type="button"
-                className={doorClass}
-                onClick={clearFilters}
-              >
-                {t("list.clear")}
-              </button>
-            </span>
-          ) : (
-            <span className="flex flex-col items-center gap-2">
-              <span>{t("list.empty")}</span>
-              <button
-                type="button"
-                className={doorClass}
-                onClick={newDocument}
-                disabled={create.isPending}
-              >
-                {t("list.emptyAct")}
-              </button>
-            </span>
-          )
+          <span className="flex flex-col items-center gap-2">
+            <span>{filtered ? t("list.noMatch") : t("list.empty")}</span>
+            {filtered
+              ? quiet(t("list.clear"), clearFilters)
+              : quiet(t("list.emptyAct"), newDocument, create.isPending)}
+          </span>
         }
         skeletonRows={6}
         footer={
-          state === "partial" ? (
+          state === "partial" || state === "moreFailed" ? (
             <p
               role="status"
               className="flex flex-wrap items-center gap-2 px-3 pt-3 text-[11.5px] text-foreground/65"
             >
-              <span>{t("list.partial")}</span>
-              <button
-                type="button"
-                className={doorClass}
-                onClick={() => void list.refetch()}
-              >
-                {t("list.retry")}
-              </button>
+              <span>
+                {state === "partial"
+                  ? t("list.partial")
+                  : t("list.moreFailed")}
+              </span>
+              {quiet(t("list.retry"), () =>
+                state === "partial"
+                  ? void list.refetch()
+                  : void list.fetchNextPage()
+              )}
             </p>
           ) : undefined
         }
         pagination={{
-          kind: "offset",
-          offset,
-          limit: DOCUMENTS_LIMIT,
-          total: total ?? 0,
-          onOffsetChange: setOffset,
+          kind: "more",
+          hasNext: !!list.hasNextPage && state !== "moreFailed",
+          isFetchingNext: list.isFetchingNextPage,
+          onLoadMore: () => void list.fetchNextPage(),
         }}
       >
         <div
@@ -290,7 +302,7 @@ export function DocumentsPage() {
         <ul className="flex flex-col" aria-label={title}>
           {rows.map((row) => {
             const where = spaceWord(row.workspaceId);
-            const type = t(documentTypeKey(row.type));
+            const type = resolveDocumentFormatLabel(row.type, locale);
             const changed = formatRelative(row.updatedAt);
             return (
               <li key={row.id}>
