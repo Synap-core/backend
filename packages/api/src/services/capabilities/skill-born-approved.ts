@@ -102,13 +102,6 @@ export function skillBornApproved(input: SkillBornApprovedInput): boolean {
   if (!input.agentUserId) {
     return input.kind === "instruction" && !skillRequestExecutes(input);
   }
-  if (
-    input.podInternalDefaultOn === true &&
-    input.kind === "instruction" &&
-    !skillRequestExecutes(input)
-  ) {
-    return true;
-  }
   return codeReachesNothingOutsidePod(input);
 }
 
