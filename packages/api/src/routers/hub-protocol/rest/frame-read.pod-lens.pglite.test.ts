@@ -12,8 +12,9 @@
  *    page's space (rules out "the flag is ignored" and "every bar read is
  *    pod-wide");
  *  - the default pack's bar installed before `command-bar` was a content
- *    kind (its row says `widget`) is still the bar (rules out "a real pod's
- *    bar is refused");
+ *    kind (its row says `widget`) is still the bar, and so is a bar a space
+ *    binds (its own row, resolved in the page's space) (rules out "a real
+ *    pod's bar is refused");
  *  - any other cell, a page, an op outside the two searches, or `podWide`
  *    with a project filter: refused `FRAME_POD_LENS_REFUSED`, nothing read
  *    (rules out "any frame widens itself to the pod");
@@ -116,6 +117,8 @@ const PROJECT = randomUUID();
 const BAR = "cell:acme-pack:bar";
 const LEGACY_BAR = "cell:synap-renderers:command-bar";
 const NOT_BAR = "cell:acme-pack:notes";
+/** A bar a space binds: that space's own row. */
+const SPACE_BAR = "cell:acme-pack:space-bar";
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -196,6 +199,11 @@ beforeAll(async () => {
       [key, kind, reads]
     );
   }
+  await q(
+    `insert into widget_definitions (type_key, workspace_id, name, renderer_type, renderer_source, content_kind, is_active, reads, trust_level)
+     values ($1, $2, 'Bar', 'frame', 'export default () => null', 'command-bar', true, $3::jsonb, 'installed')`,
+    [SPACE_BAR, WA, reads]
+  );
 });
 
 beforeEach(() => {
@@ -228,6 +236,12 @@ describe("the pod-wide lens: the command bar's host stamps it, the pod checks it
 
   it("the default pack's bar listed as a widget is still the bar", async () => {
     const res = await read(search(LEGACY_BAR, { podWide: true }));
+    expect(res.status, JSON.stringify(await res.clone().json())).toBe(200);
+    expect(h.ran).toEqual([{ op: "search.records", workspaceId: null }]);
+  });
+
+  it("a bar the page's space binds (its own row) reads pod-wide too", async () => {
+    const res = await read(search(SPACE_BAR, { podWide: true }));
     expect(res.status, JSON.stringify(await res.clone().json())).toBe(200);
     expect(h.ran).toEqual([{ op: "search.records", workspaceId: null }]);
   });

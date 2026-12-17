@@ -1146,19 +1146,27 @@ export async function frameRead(
       }
     }
     if (input.surface.kind === "cell") {
-      surface = await loadCellSurface(input.surface.typeKey, lens);
-      // Pod-wide is the command bar slot's alone: any other cell is refused,
-      // whatever it declares.
-      if (
-        surface &&
+      // Pod-wide, the cell is still the one the page's space resolves (a bar
+      // a space binds is that space's row), when the caller reads that
+      // space; its read then runs with no space.
+      const cellLens =
         podWide &&
-        !(await isCommandBarCell(input.surface.typeKey, surface.cellRow))
-      ) {
-        throw new FrameReadError(
-          403,
-          FRAME_POD_LENS_REFUSED,
-          "Only the command bar reads pod-wide: this cell is not the command bar."
-        );
+        input.workspaceId &&
+        (await callerReadsLens(principal, input.workspaceId))
+          ? input.workspaceId
+          : lens;
+      surface = await loadCellSurface(input.surface.typeKey, cellLens);
+      if (surface && podWide) {
+        // Pod-wide is the command bar slot's alone: any other cell is
+        // refused, whatever it declares.
+        if (!(await isCommandBarCell(input.surface.typeKey, surface.cellRow))) {
+          throw new FrameReadError(
+            403,
+            FRAME_POD_LENS_REFUSED,
+            "Only the command bar reads pod-wide: this cell is not the command bar."
+          );
+        }
+        surface = { ...surface, workspaceId: null };
       }
     } else {
       const draft = await loadDraftSurface(userId, input.surface.draftId, lens);
