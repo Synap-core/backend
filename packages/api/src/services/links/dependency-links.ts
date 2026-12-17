@@ -476,8 +476,7 @@ export async function closesDependencyCycle(
     toId: string;
   },
   walk:
-    | typeof DEPENDENCY_LINK_TYPE
-    | typeof SERVES_LINK_TYPE = DEPENDENCY_LINK_TYPE
+    typeof DEPENDENCY_LINK_TYPE | typeof SERVES_LINK_TYPE = DEPENDENCY_LINK_TYPE
 ): Promise<boolean> {
   const target = refKey({ kind: edge.fromType, id: edge.fromId });
   const start = { kind: edge.toType, id: edge.toId };

@@ -1853,8 +1853,7 @@ export function trackStatusLifecycleMove(
 }
 
 export type SetTrackStatusResult =
-  | { status: "updated" | "unchanged"; track: ProjectTrack }
-  | ProposedOutcome;
+  { status: "updated" | "unchanged"; track: ProjectTrack } | ProposedOutcome;
 
 export async function setTrackStatus(input: {
   trackId: string;
@@ -2581,8 +2580,7 @@ export function resolveFilingStage(
 // ── params ──────────────────────────────────────────────────────────────────
 
 export type SetTrackParamsResult =
-  | { status: "updated" | "unchanged"; track: ProjectTrack }
-  | ProposedOutcome;
+  { status: "updated" | "unchanged"; track: ProjectTrack } | ProposedOutcome;
 
 /**
  * Answer (some of) the method's params — MERGED onto the track's current
@@ -2829,8 +2827,7 @@ export function resolveTrackKpi(
 }
 
 export type SetTrackDirectionResult =
-  | { status: "updated" | "unchanged"; track: ProjectTrack }
-  | ProposedOutcome;
+  { status: "updated" | "unchanged"; track: ProjectTrack } | ProposedOutcome;
 
 /**
  * Say where the track is heading (`direction`) and/or the number it steers by
@@ -3377,8 +3374,7 @@ export const addTrackStageInputSchema = z
 export type AddTrackStageInput = z.infer<typeof addTrackStageInputSchema>;
 
 export type AddTrackStageResult =
-  | { status: "added"; track: ProjectTrack; stageKey: string }
-  | ProposedOutcome;
+  { status: "added"; track: ProjectTrack; stageKey: string } | ProposedOutcome;
 
 /**
  * Append an EMERGENT stage to a running track — work the method did not
@@ -3725,8 +3721,7 @@ export async function startStageSession(input: {
   let sessionWorkspaceId: string | null = null;
   let domainWorkspaceId: string | null = null;
   let domainFallback:
-    | { wanted: string; reason: StageDomainFallbackReason }
-    | undefined;
+    { wanted: string; reason: StageDomainFallbackReason } | undefined;
   if (stage?.domain) {
     const resolved = await resolveStageDomainWorkspace(db, {
       slug: stage.domain,
