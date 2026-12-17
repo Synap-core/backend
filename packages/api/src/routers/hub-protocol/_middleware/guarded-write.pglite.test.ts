@@ -191,13 +191,17 @@ describe("guarded Hub write: 202 pending, 409 in progress, replay", () => {
     expect(state.runs).toBe(1);
   });
 
-  it("another caller's operation is 404", async () => {
+  it("another caller's operation is 404, never its answer", async () => {
+    const op = "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8";
+    await h.client!.query(
+      `insert into write_receipts (principal, door, key, request_hash, status, operation_id, response_status, response_body, content_type)
+       values ('user-2', 'hub:POST /capture/graph', 'content:h', 'h', 'written', $1, 200, '{"secret":"theirs"}', 'application/json')`,
+      [op]
+    );
     const held = gate();
     held.open();
     const { app } = buildApp(held);
-    const res = await app.request(
-      "/api/hub/operations/3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8"
-    );
+    const res = await app.request(`/api/hub/operations/${op}`);
     expect(res.status).toBe(404);
   });
 });
