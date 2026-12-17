@@ -378,4 +378,37 @@ describe("a set of changes to ONE object links to that object", () => {
     const reply = await write();
     expect(idsOf(reply.reviewSetUrl)).toHaveLength(2);
   });
+
+  // The read carries only the keys the open-target rule reads of `data`
+  // (read-performance: never the whole JSONB). Each case proves one key
+  // still reaches the rule: drop it from the projection and the case fails.
+  async function seedWithData(type: string, data: unknown): Promise<void> {
+    await q(
+      `insert into proposals (id, status, proposal_type, target_type, target_id, data,
+         created_by, agent_user_id, subject_user_id, session_id, created_at)
+       values ($1, 'pending', $2, 'document', $3, $4::jsonb, $5, $5, $6, $7,
+         now() - make_interval(mins => 90))`,
+      [randomUUID(), type, DOC, JSON.stringify(data), AGENT, OWNER, SESSION]
+    );
+  }
+
+  it("a stored `changeType` removal keeps the list link (key reaches the rule)", async () => {
+    await seedWithData("document", { changeType: "delete" });
+    const reply = await writeFilingUpdate(DOC);
+    expect(idsOf(reply.reviewSetUrl)).toHaveLength(2);
+  });
+
+  it("an update pack nested under `data.data` keeps the list link", async () => {
+    await seedWithData("document.patch", {
+      data: { schema: 1, batchId: "b1", items: [{ big: "x".repeat(1000) }] },
+    });
+    const reply = await writeFilingUpdate(DOC);
+    expect(idsOf(reply.reviewSetUrl)).toHaveLength(2);
+  });
+
+  it("a graph (`operations` array) keeps the list link", async () => {
+    await seedWithData("document.patch", { operations: [{ op: "x" }] });
+    const reply = await writeFilingUpdate(DOC);
+    expect(idsOf(reply.reviewSetUrl)).toHaveLength(2);
+  });
 });

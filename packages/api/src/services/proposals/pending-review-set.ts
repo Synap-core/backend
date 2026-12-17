@@ -29,6 +29,27 @@ export interface PendingReviewSet {
   facts: Array<ProposalOpenFacts & { createdAt: Date }>;
 }
 
+/**
+ * `proposals.data` is megabytes for a few thousand rows (read-performance,
+ * `proposal-data-whole`), and the open-target rule reads only these keys of
+ * it: `changeType` (the verb), `operations` (graph: is it an array), and the
+ * update-pack marks `schema` / `batchId` / `items` (is it an array), at the
+ * top or one level down under `data`. So the read carries those keys, the
+ * two arrays as empty arrays (their length is never read), in the stored shape.
+ */
+function openKeysOf(data: ReturnType<typeof drizzleSql>) {
+  const emptyIfArray = (v: ReturnType<typeof drizzleSql>) =>
+    drizzleSql`CASE WHEN jsonb_typeof(${v}) = 'array' THEN '[]'::jsonb END`;
+  const pack = (d: ReturnType<typeof drizzleSql>) =>
+    drizzleSql`'schema', ${d} -> 'schema', 'batchId', ${d} -> 'batchId', 'items', ${emptyIfArray(drizzleSql`${d} -> 'items'`)}`;
+  return drizzleSql<unknown>`jsonb_build_object(
+    'changeType', ${data} -> 'changeType',
+    'operations', ${emptyIfArray(drizzleSql`${data} -> 'operations'`)},
+    ${pack(data)},
+    'data', jsonb_build_object(${pack(drizzleSql`(${data} -> 'data')`)})
+  )`;
+}
+
 export async function pendingReviewSet(input: {
   agentUserId: string;
   sessionIds: readonly string[];
@@ -49,7 +70,7 @@ export async function pendingReviewSet(input: {
       proposalType: proposals.proposalType,
       targetType: proposals.targetType,
       targetId: proposals.targetId,
-      data: proposals.data,
+      data: openKeysOf(drizzleSql`${proposals.data}`),
       createdAt: proposals.createdAt,
       pending: drizzleSql<number>`count(*) over ()`.mapWith(Number),
     })
