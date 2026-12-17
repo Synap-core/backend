@@ -33,6 +33,7 @@ import {
   type ResolvedWorkspaceTemplate,
 } from "../capabilities/resolve-workspace-template.js";
 import { reopenFailedLayerTwo } from "../template-apply-finisher.js";
+import { resolveDependencyProfiles } from "../dependency-profiles.js";
 import { applyDeclaredStartPage } from "../workspace-start-page.js";
 import { reconcileBaseDefaults } from "./base-defaults.js";
 import {
@@ -275,9 +276,12 @@ export async function applyLayerOne(
       // A create builds the CALLER's definition, so it stamps only the
       // version the caller passed — never the catalog's, which names a body
       // this create did not apply (a door that applies the catalog body
-      // passes the catalog version itself).
+      // passes the catalog version itself). A kind the definition borrows
+      // from a dependency it `require`s resolves from that dependency's
+      // declaration (Synap report ad4b96dc: crm → foundation's `offer`).
       const result = await createWorkspaceFromDefinition({
         definition,
+        dependencyProfiles: await resolveDependencyProfiles(definition),
         userId,
         packageSlug,
         packageVersion,
@@ -361,6 +365,7 @@ export async function applyLayerOne(
     if (action.kind === "resume-layer1") {
       const result = await createWorkspaceFromDefinition({
         definition,
+        dependencyProfiles: await resolveDependencyProfiles(definition),
         userId,
         packageSlug,
         // The resume continues the caller's definition: its version only.
