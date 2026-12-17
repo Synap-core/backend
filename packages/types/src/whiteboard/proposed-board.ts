@@ -38,6 +38,7 @@ import {
   readItemOutcomes,
   readItemPackRefs,
 } from "../proposals/item-pack.js";
+import { BoardShapeUpdateSchema, type BoardShapeUpdate } from "./resources.js";
 
 /** The board changes a board draws on itself. */
 export const BOARD_CHANGE_ACTIONS = ["update_shapes", "delete_shapes"] as const;
@@ -92,21 +93,87 @@ function boardPayloadOf(p: BoardRequestFacts): Rec | null {
 const SHAPE_ID = /^shape:.+/;
 
 /** The patch a shape change carries, as its field's `after`. */
-function patchOf(u: Rec): Rec | null {
+function patchOf(u: BoardShapeUpdate): Rec | null {
   const after: Rec = {};
   for (const key of ["x", "y", "w", "h"] as const) {
-    if (typeof u[key] === "number" && Number.isFinite(u[key]))
-      after[key] = u[key];
+    if (u[key] !== undefined) after[key] = u[key];
   }
-  if (isRec(u.props)) after.props = u.props;
+  if (u.props !== undefined) after.props = u.props;
   return Object.keys(after).length > 0 ? after : null;
+}
+
+/**
+ * A board change's shapes, read ONE way for every reader: the approval that
+ * applies them (the `whiteboard/*` executors), the per-item doors that check
+ * a ref (`proposalItemRefs`), the board that draws them (`boardChangeOf`) and
+ * "kept N of M" (`keptOfItems`). So a shape the reviewer can leave out is
+ * exactly a shape approval writes, and the reverse.
+ *
+ *  - a shape is named by its id (`shape:<id>`), and once: a second entry for
+ *    the same shape is dropped (the first is the one the board draws, so the
+ *    one approval applies);
+ *  - a patch that changes nothing (no `x`, `y`, `w`, `h` or `props`) is not
+ *    an item: there is nothing to apply or to leave out;
+ *  - an entry it cannot read (not a shape id, a patch the door's own schema
+ *    refuses, `BoardShapeUpdateSchema`) is counted in `unreadable`, never
+ *    guessed: approval refuses such a payload rather than apply part of it.
+ */
+export type BoardChangeItems =
+  | { action: "update_shapes"; update: BoardShapeUpdate[]; unreadable: number }
+  | { action: "delete_shapes"; remove: string[]; unreadable: number };
+
+export function boardChangeItemsOf(
+  action: "update_shapes",
+  payload: unknown
+): Extract<BoardChangeItems, { action: "update_shapes" }>;
+export function boardChangeItemsOf(
+  action: "delete_shapes",
+  payload: unknown
+): Extract<BoardChangeItems, { action: "delete_shapes" }>;
+export function boardChangeItemsOf(
+  action: BoardChangeAction,
+  payload: unknown
+): BoardChangeItems;
+export function boardChangeItemsOf(
+  action: BoardChangeAction,
+  payload: unknown
+): BoardChangeItems {
+  const p = isRec(payload) ? payload : {};
+  const seen = new Set<string>();
+  let unreadable = 0;
+  if (action === "update_shapes") {
+    const update: BoardShapeUpdate[] = [];
+    for (const raw of Array.isArray(p.update) ? p.update : []) {
+      const parsed = BoardShapeUpdateSchema.safeParse(raw);
+      if (!parsed.success || !SHAPE_ID.test(parsed.data.shapeId)) {
+        unreadable++;
+        continue;
+      }
+      const u = parsed.data;
+      if (seen.has(u.shapeId) || !patchOf(u)) continue;
+      seen.add(u.shapeId);
+      update.push(u);
+    }
+    return { action, update, unreadable };
+  }
+  const remove: string[] = [];
+  for (const id of Array.isArray(p.shapeIds) ? p.shapeIds : []) {
+    if (typeof id !== "string" || !SHAPE_ID.test(id) || id.length > 200) {
+      unreadable++;
+      continue;
+    }
+    if (seen.has(id)) continue;
+    seen.add(id);
+    remove.push(id);
+  }
+  return { action, remove, unreadable };
 }
 
 /**
  * The board change a request asks for, or null: not a whiteboard request,
  * not a change a board draws (a placement), or a payload it cannot read
- * (no board, no shape). A shape id that is not one (`shape:<id>`) is left
- * out, as the executor leaves it out.
+ * (no board, no shape). Its shapes are `boardChangeItemsOf`'s, the reading
+ * approval applies.
  */
 export function boardChangeOf(p: BoardRequestFacts): BoardChange | null {
   if (!isBoardKind(p.targetType)) return null;
@@ -124,36 +191,22 @@ export function boardChangeOf(p: BoardRequestFacts): BoardChange | null {
     typeof payload.documentId === "string" && payload.documentId
       ? payload.documentId
       : null;
-  const fields: CellFrameProposedField[] = [];
-  const seen = new Set<string>();
-  if (action === "update_shapes") {
-    for (const u of Array.isArray(payload.update) ? payload.update : []) {
-      if (!isRec(u) || typeof u.shapeId !== "string") continue;
-      if (!SHAPE_ID.test(u.shapeId) || seen.has(u.shapeId)) continue;
-      const after = patchOf(u);
-      if (!after) continue;
-      seen.add(u.shapeId);
-      fields.push({
-        path: u.shapeId,
-        op: "change",
-        after,
-        drift: "unknown",
-        requestId: p.id,
-      });
-    }
-  } else {
-    for (const id of Array.isArray(payload.shapeIds) ? payload.shapeIds : []) {
-      if (typeof id !== "string" || !SHAPE_ID.test(id) || seen.has(id))
-        continue;
-      seen.add(id);
-      fields.push({
-        path: id,
-        op: "remove",
-        drift: "unknown",
-        requestId: p.id,
-      });
-    }
-  }
+  const items = boardChangeItemsOf(action as BoardChangeAction, payload);
+  const fields: CellFrameProposedField[] =
+    items.action === "update_shapes"
+      ? items.update.map((u) => ({
+          path: u.shapeId,
+          op: "change" as const,
+          after: patchOf(u)!,
+          drift: "unknown" as const,
+          requestId: p.id,
+        }))
+      : items.remove.map((id) => ({
+          path: id,
+          op: "remove" as const,
+          drift: "unknown" as const,
+          requestId: p.id,
+        }));
   if (fields.length === 0) return null;
   return {
     action: action as BoardChangeAction,

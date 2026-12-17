@@ -76,13 +76,15 @@ async function recordItemOutcome(
  * Write SEVERAL items' outcomes in ONE statement: a pack whose kept items
  * applied together, in one write (a board change), records them together.
  * Merged into the row's current `data.outcomes` (a legacy array is replaced).
+ * `database`: the transaction that holds the row, when one does.
  */
 export async function recordItemOutcomes(
   packId: string,
-  outcomes: Readonly<Record<string, StoredItemOutcome>>
+  outcomes: Readonly<Record<string, StoredItemOutcome>>,
+  database: Pick<typeof db, "update"> = db
 ): Promise<void> {
   if (Object.keys(outcomes).length === 0) return;
-  await db
+  await database
     .update(proposals)
     .set({
       data: drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || jsonb_build_object(

@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  boardChangeItemsOf,
   boardChangeOf,
   keptOfItems,
   proposalItemRefs,
@@ -266,5 +267,57 @@ describe("a shape left out (slice 2)", () => {
     expect(
       keptOfItems(stored("p", "place", { viewId: VIEW, resources: [] }))
     ).toBeNull();
+  });
+});
+
+describe("boardChangeItemsOf: ONE reading of a board change's shapes", () => {
+  const messy = stored("r9", "update_shapes", {
+    viewId: VIEW,
+    update: [
+      { shapeId: "shape:a", x: 10 },
+      { shapeId: "shape:nothing" },
+      { shapeId: "shape:a", x: 99 },
+      { shapeId: "shape:b", w: -5 },
+      { shapeId: "shape:c", props: { text: "Hi" } },
+    ],
+  });
+
+  it("a patch-less entry is no item, a shape is named once (its first entry), what it cannot read is counted", () => {
+    expect(boardChangeItemsOf("update_shapes", messy.data.data)).toEqual({
+      action: "update_shapes",
+      update: [
+        { shapeId: "shape:a", x: 10 },
+        { shapeId: "shape:c", props: { text: "Hi" } },
+      ],
+      unreadable: 1,
+    });
+    expect(
+      boardChangeItemsOf("delete_shapes", {
+        shapeIds: ["shape:c", "shape:c", "binding:x", 7, "shape:"],
+      })
+    ).toEqual({ action: "delete_shapes", remove: ["shape:c"], unreadable: 3 });
+  });
+
+  it("the doors' refs, the board's fields and kept N of M are exactly its shapes", () => {
+    const items = boardChangeItemsOf("update_shapes", messy.data.data);
+    const ids =
+      items.action === "update_shapes" ? items.update.map((u) => u.shapeId) : [];
+    expect(proposalItemRefs(messy)).toEqual(ids);
+    expect(boardChangeOf(messy)?.fields.map((f) => f.path)).toEqual(ids);
+    expect(
+      keptOfItems({
+        ...messy,
+        data: {
+          ...messy.data,
+          outcomes: {
+            "shape:a": { outcome: "applied", at: "2026-12-17T00:00:00.000Z" },
+            "shape:c": {
+              outcome: "skipped_by_reviewer",
+              at: "2026-12-17T00:00:00.000Z",
+            },
+          },
+        },
+      })
+    ).toEqual({ kept: 1, of: 2 });
   });
 });
