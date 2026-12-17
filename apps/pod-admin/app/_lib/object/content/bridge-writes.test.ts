@@ -748,7 +748,12 @@ describe("act: a proposal card approves or rejects through the ONE door each (fr
 describe("act: a child card's Stop ends the agent's run through the child-run door (frame contract 39)", () => {
   const CHILD = "77777777-7777-4777-8777-777777777777";
   const stop = (input: Record<string, unknown>, fingerprint = "agent-1") =>
-    req("act", { action: "stop-session", subjectId: CHILD, input, fingerprint });
+    req("act", {
+      action: "stop-session",
+      subjectId: CHILD,
+      input,
+      fingerprint,
+    });
 
   it("stop-session → focusSessions.detachAgent with removeAs stop, for the agent the card showed", async () => {
     const { client, calls } = recording({ agentIds: [], removed: true });
@@ -782,7 +787,10 @@ describe("act: a child card's Stop ends the agent's run through the child-run do
       stop({ agentId: "agent-2" }, "agent-1")
     );
     expect(calls).toEqual([]);
-    expect(result).toMatchObject({ status: "denied", data: { result: "stale" } });
+    expect(result).toMatchObject({
+      status: "denied",
+      data: { result: "stale" },
+    });
   });
 
   it("the door's refusal is the person's result (not theirs: denied)", async () => {
@@ -791,7 +799,9 @@ describe("act: a child card's Stop ends the agent's run through the child-run do
         data: { code: "NOT_FOUND" },
       });
     });
-    expect(await writeForFrame(client, stop({ agentId: "agent-1" }))).toMatchObject({
+    expect(
+      await writeForFrame(client, stop({ agentId: "agent-1" }))
+    ).toMatchObject({
       status: "denied",
       data: { result: "denied" },
     });

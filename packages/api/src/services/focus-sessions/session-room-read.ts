@@ -56,7 +56,10 @@ import {
   users,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import { isCompositeProposalData } from "@synap-core/types";
+import {
+  isCompositeProposalData,
+  type StoredProposalData,
+} from "@synap-core/types/proposals";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import {
   roomCards,
@@ -257,9 +260,10 @@ async function readRoomProposals(
     status: "ok",
     items: rows.map((r) => {
       let graph: RoomProposalFacts["graph"] = null;
-      if (isCompositeProposalData(r.data)) {
+      const data = r.data as StoredProposalData | null | undefined;
+      if (isCompositeProposalData(data)) {
         try {
-          graph = buildProposalGraph(r.data);
+          graph = buildProposalGraph(data);
         } catch (err) {
           logger.warn(
             { err, proposalId: r.id },

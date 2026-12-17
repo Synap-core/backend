@@ -511,7 +511,12 @@ describe("a child card's Stop (frame contract 39)", () => {
     title: "Build the door",
     status: "active",
     statusLabel: "Active",
-    agent: { state: "working", name: "Claude Code", computer: "MacBook", since: null },
+    agent: {
+      state: "working",
+      name: "Claude Code",
+      computer: "MacBook",
+      since: null,
+    },
     agentUserId: "agent-1",
     role: null,
     computer: "MacBook",
@@ -553,20 +558,34 @@ describe("a child card's Stop (frame contract 39)", () => {
   });
 
   it("nothing to stop: no agent holds it, or it ended", () => {
-    expect(blockActions({ kind: "child", read: child({ agentUserId: null }) })).toEqual([]);
+    expect(
+      blockActions({ kind: "child", read: child({ agentUserId: null }) })
+    ).toEqual([]);
     for (const status of ["closed", "cancelled", "failed"])
-      expect(blockActions({ kind: "child", read: child({ status }) })).toEqual([]);
+      expect(blockActions({ kind: "child", read: child({ status }) })).toEqual(
+        []
+      );
   });
 
   it("a read-only host draws it, not the viewer's to press", () => {
-    const [stop] = blockActions({ kind: "child", read: child() }, { readOnly: true });
+    const [stop] = blockActions(
+      { kind: "child", read: child() },
+      { readOnly: true }
+    );
     expect(stop?.canAct).toBe(false);
   });
 
   it("its input is the agent alone", () => {
     expect(
-      pickBlockActionInput("stop-session", { agentId: "agent-1", removeAs: "take_over" })
-    ).toEqual({ ok: true, action: "stop-session", input: { agentId: "agent-1" } });
+      pickBlockActionInput("stop-session", {
+        agentId: "agent-1",
+        removeAs: "take_over",
+      })
+    ).toEqual({
+      ok: true,
+      action: "stop-session",
+      input: { agentId: "agent-1" },
+    });
     expect(pickBlockActionInput("stop-session", {}).ok).toBe(false);
   });
 });

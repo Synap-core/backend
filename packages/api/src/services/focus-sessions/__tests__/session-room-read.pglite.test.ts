@@ -42,7 +42,8 @@ import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { TRPCError } from "@trpc/server";
 import * as schema from "@synap/database/schema";
 
-const { focusSessionsRouter } = await import("../../../routers/focus-sessions.js");
+const { focusSessionsRouter } =
+  await import("../../../routers/focus-sessions.js");
 
 const OWNER = "user-owner";
 const STRANGER = "user-stranger";
@@ -181,8 +182,8 @@ describe("focusSessions.room: the cards of the session a room belongs to", () =>
   });
 
   it("an id that is not a channel's is a bad request", async () => {
-    expect(
-      await trpcCode(trpc(OWNER).room({ channelId: "not-a-uuid" }))
-    ).toBe("BAD_REQUEST");
+    expect(await trpcCode(trpc(OWNER).room({ channelId: "not-a-uuid" }))).toBe(
+      "BAD_REQUEST"
+    );
   });
 });
