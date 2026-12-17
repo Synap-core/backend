@@ -538,8 +538,14 @@ export async function reportRunnerState(
         stateSince: drizzleSql`CASE WHEN ${sessionRunners.state} IS DISTINCT FROM ${report.state}::text THEN ${report.reportedAt.toISOString()}::timestamptz ELSE ${sessionRunners.stateSince} END`,
         stateReportedAt: report.reportedAt,
         ...(ended && run?.exitCode ? { exitCode: run.exitCode } : {}),
+        // A replaced run (fenced: stopped, taken over) keeps the end its
+        // replacement wrote: its own late verdict and reason never land on
+        // the row the session may still read as its newest.
         ...(ended && run?.verdict
-          ? { verdict: run.verdict, verdictReason: run.reason ?? null }
+          ? {
+              verdict: drizzleSql`CASE WHEN ${sessionRunners.fencedAt} IS NULL THEN ${run.verdict}::text ELSE ${sessionRunners.verdict} END`,
+              verdictReason: drizzleSql`CASE WHEN ${sessionRunners.fencedAt} IS NULL THEN ${run.reason ?? null}::text ELSE ${sessionRunners.verdictReason} END`,
+            }
           : {}),
         // Which program launched it, when this call says (0497).
         ...(run?.launchedBy ? { launchedBy: run.launchedBy } : {}),
