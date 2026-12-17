@@ -196,7 +196,7 @@ export async function changeKindScope(
     agentUserId: actor.agentUserId ?? undefined,
     workspaceId: actingWorkspaceId,
     subjectType: "profile",
-    action: postureOnly ? "change_posture" : "change_scope",
+    action: postureOnly ? "change_scope" : "change_scope",
     // Which spaces see a kind, and how AI treats it, are the person's call —
     // never auto-applied for an agent, whatever a rule says (honoured on the
     // AI paths only).

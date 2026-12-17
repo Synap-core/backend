@@ -1406,7 +1406,6 @@ const GRANT_ACTION_FOLDS: Readonly<Record<string, string>> = {
   // record of this kind is treated) is a setting of the kind, like defining
   // one: a key that may define a kind may ASK to set it. The door always
   // proposes for an agent (forcePropose + AGENT_STRUCTURE_DOOR_CLASS).
-  "profile/change_posture": "create",
 };
 
 /** `relationDef` → `relation_def`, `renderer.set` → `renderer_set`. */
