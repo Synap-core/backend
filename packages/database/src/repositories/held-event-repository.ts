@@ -68,6 +68,9 @@ export function holdEchoes(target: EventRepository): HeldEchoes {
 
   const repo = {
     async append(event: SynapEvent): Promise<EventRecord> {
+      // NEGATIVE CONTROL (never merge): the echo appends at once, on the
+      // target's own connection, as before the review of #2032.
+      if (target) return target.append(event);
       if (flushed) {
         throw new Error(
           "holdEchoes: append after flush (the transaction is over)"
