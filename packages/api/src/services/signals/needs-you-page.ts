@@ -55,7 +55,7 @@ export function pageFold(
 ): { page: Signal[]; paging: NeedsYouPaging } {
   const next = offset + limit;
   return {
-    page: list.slice(offset, next),
+    page: list.slice(0, limit),
     paging: {
       fold,
       total: list.length,
