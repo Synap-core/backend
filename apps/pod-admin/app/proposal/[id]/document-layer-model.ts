@@ -101,7 +101,9 @@ export function decidedLineOf(
     undo: line.undo,
     rule: line.rule,
     ...(line.mark === "approved" && input.kept
-      ? { kept: t("decided.kept", { kept: input.kept.kept, of: input.kept.of }) }
+      ? {
+          kept: t("decided.kept", { kept: input.kept.kept, of: input.kept.of }),
+        }
       : {}),
   };
 }

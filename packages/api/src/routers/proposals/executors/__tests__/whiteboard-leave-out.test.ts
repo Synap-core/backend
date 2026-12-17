@@ -136,7 +136,10 @@ beforeEach(() => {
 
 describe("whiteboard/update_shapes: a shape left out", () => {
   it("approved whole: every shape in the one write, no outcomes written", async () => {
-    const result = await run("whiteboard/update_shapes", args("update_shapes", UPDATE));
+    const result = await run(
+      "whiteboard/update_shapes",
+      args("update_shapes", UPDATE)
+    );
     expect(writes).toHaveLength(1);
     expect(
       (writes[0]!.update as Array<{ shapeId: string }>).map((u) => u.shapeId)

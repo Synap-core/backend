@@ -125,7 +125,9 @@ const verb = (ref: string) =>
 describe("Choose shapes: leave a shape out of a board change", () => {
   it("is folded until pressed, and says how many shapes will change", () => {
     mount(request(TWO));
-    expect(toggle()?.textContent).toContain("Choose shapes · 2 of 2 will change");
+    expect(toggle()?.textContent).toContain(
+      "Choose shapes · 2 of 2 will change"
+    );
     expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
     expect(row("shape:a")).toBeNull();
     act(() => toggle()!.click());
@@ -154,7 +156,9 @@ describe("Choose shapes: leave a shape out of a board change", () => {
     expect(row("shape:a")?.hasAttribute("data-left-out")).toBe(true);
     expect(toggle()?.textContent).toContain("1 of 2 will change");
     act(() => verb("shape:a")!.click());
-    expect(calls.restore).toEqual([{ proposalId: "req-1", itemRef: "shape:a" }]);
+    expect(calls.restore).toEqual([
+      { proposalId: "req-1", itemRef: "shape:a" },
+    ]);
     expect(row("shape:a")?.hasAttribute("data-left-out")).toBe(false);
   });
 

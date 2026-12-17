@@ -214,9 +214,7 @@ describe("a shape left out (slice 2)", () => {
   });
 
   it("every shape left out: the state draws none of it", () => {
-    expect(proposedBoardState(leaving(removal, "shape:c"))?.fields).toEqual(
-      []
-    );
+    expect(proposedBoardState(leaving(removal, "shape:c"))?.fields).toEqual([]);
   });
 
   it("two requests on one board: leaving a shape out of one keeps the other's", () => {

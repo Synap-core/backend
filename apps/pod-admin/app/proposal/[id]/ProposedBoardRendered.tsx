@@ -131,7 +131,10 @@ export function ProposedBoardRendered({
       </>
     );
   return (
-    <div data-proposed-board-rendered="" className="flex min-w-0 flex-col gap-3">
+    <div
+      data-proposed-board-rendered=""
+      className="flex min-w-0 flex-col gap-3"
+    >
       <RenderedObject
         subject={{
           kind: "view",
