@@ -61,8 +61,18 @@ function chain(): unknown {
   });
   return p;
 }
+/**
+ * The db handle itself must not be thenable: `await getDb()` would adopt the
+ * chain's rows as the handle. Every property is a fresh chain.
+ */
+function dbHandle(): unknown {
+  const handler: ProxyHandler<object> = {
+    get: (_t, prop) => (prop === "then" ? undefined : chain()),
+  };
+  return new Proxy({}, handler);
+}
 vi.mock("@synap/database", () => ({
-  getDb: async () => chain(),
+  getDb: async () => dbHandle(),
   readControlPlaneLink: async () => ({ issuer: "https://cp.test.invalid" }),
   eq: vi.fn(),
   and: vi.fn(),
