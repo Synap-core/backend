@@ -15,7 +15,11 @@ describe("sessionWorkProtocol: what is declared for the session (decision 6b4012
     for (const work of WORK_PROTOCOLS) {
       for (const declaresCode of [false, true]) {
         expect(
-          sessionWorkProtocol({ playbookId: "pb", playbookWork: work, declaresCode })
+          sessionWorkProtocol({
+            playbookId: "pb",
+            playbookWork: work,
+            declaresCode,
+          })
         ).toBe(work);
       }
     }
@@ -23,19 +27,31 @@ describe("sessionWorkProtocol: what is declared for the session (decision 6b4012
 
   it("the default is general work, never code: no playbook and no code deliverable is work-folder (founder, 17 Dec 2026)", () => {
     expect(
-      sessionWorkProtocol({ playbookId: null, playbookWork: null, declaresCode: false })
+      sessionWorkProtocol({
+        playbookId: null,
+        playbookWork: null,
+        declaresCode: false,
+      })
     ).toBe("work-folder");
     expect(DEFAULT_PLAYBOOK_WORK).toBe("work-folder");
     // A playbook's declaration with no playbook is no declaration of this
     // session's: it does not make it code either.
     expect(
-      sessionWorkProtocol({ playbookId: null, playbookWork: "code", declaresCode: false })
+      sessionWorkProtocol({
+        playbookId: null,
+        playbookWork: "code",
+        declaresCode: false,
+      })
     ).toBe("work-folder");
   });
 
   it("no playbook: code only when the session itself declares a code deliverable", () => {
     expect(
-      sessionWorkProtocol({ playbookId: null, playbookWork: null, declaresCode: true })
+      sessionWorkProtocol({
+        playbookId: null,
+        playbookWork: null,
+        declaresCode: true,
+      })
     ).toBe("code");
     // The kinds that declare it: the 0501 backfill's (a design included: the
     // worker runs a design in the code protocol).
@@ -50,7 +66,11 @@ describe("sessionWorkProtocol: what is declared for the session (decision 6b4012
   it("a stored value that is not a work type reads as the column default, work-folder", () => {
     for (const playbookWork of [null, undefined, "playbook", "CODE", 1]) {
       expect(
-        sessionWorkProtocol({ playbookId: "pb", playbookWork, declaresCode: true }),
+        sessionWorkProtocol({
+          playbookId: "pb",
+          playbookWork,
+          declaresCode: true,
+        }),
         String(playbookWork)
       ).toBe("work-folder");
     }
