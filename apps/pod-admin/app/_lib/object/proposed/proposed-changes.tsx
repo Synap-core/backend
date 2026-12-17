@@ -59,10 +59,7 @@ import { proposalHeading } from "@synap-core/types/proposals/readings";
 import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 import { trpc } from "../../../../lib/trpc";
 import { formatRelative } from "@synap-core/types/value-format";
-import {
-  useConsoleLocale,
-  useT,
-} from "../../../../lib/i18n/locale-provider";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { useReceiverIdentity } from "../../receiver-shell";
 import {
   ProposalReviewBody,

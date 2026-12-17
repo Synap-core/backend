@@ -468,9 +468,7 @@ function Counts({ rows }: { rows: readonly LineRow[] }) {
     <span className="font-mono text-[12px] tabular-nums">
       <span className="text-status-healthy">+{added}</span>{" "}
       <span className="text-status-down">−{removed}</span>
-      <span className="sr-only">
-        {t("diff.counts", { added, removed })}
-      </span>
+      <span className="sr-only">{t("diff.counts", { added, removed })}</span>
     </span>
   );
 }
