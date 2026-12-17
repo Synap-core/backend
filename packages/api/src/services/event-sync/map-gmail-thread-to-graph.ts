@@ -72,7 +72,11 @@ export interface GmailThreadGraph {
 export function mapGmailThreadToGraph(
   item: GmailThreadItem
 ): GmailThreadGraph | null {
-  const written = writeCorrespondentsShape(THREAD_MAPPING, item, GOOGLE_PROVIDER);
+  const written = writeCorrespondentsShape(
+    THREAD_MAPPING,
+    item,
+    GOOGLE_PROVIDER
+  );
   if (isShapeSkip(written)) return null;
   return {
     threadId: written.externalId,

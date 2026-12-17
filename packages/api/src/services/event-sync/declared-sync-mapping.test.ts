@@ -329,7 +329,11 @@ describe("one chain per item: its own record, then what is extracted from it", (
       profileSlug: "person",
       title: "Jelle",
       properties: {},
-      identity: { source: "email", externalId: "jelle@acme-corp.io", url: null },
+      identity: {
+        source: "email",
+        externalId: "jelle@acme-corp.io",
+        url: null,
+      },
       ...(extracted
         ? { extractedFrom: { source: "google", externalId: "ev-1" } }
         : {}),
@@ -362,9 +366,11 @@ describe("every skip is counted by its rule or its cause", () => {
       ctxFor("event")
     );
     expect(events.skipped).toBe(3);
+    // One order (intakeOutcome): the author's rule, the person's rules, then
+    // the writer. A cancelled record with no start is the author's rule's.
     expect(events.skippedBy).toEqual({
-      "skip_when:status=cancelled": 1,
-      incomplete: 2,
+      "skip_when:status=cancelled": 2,
+      incomplete: 1,
     });
 
     const threads = handler("email.thread").mapItems(
