@@ -13,11 +13,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Button, Textarea, addToast } from "@heroui/react";
+import { useTheme } from "next-themes";
 import {
   useConsoleLocale,
   useT,
 } from "../../../../../lib/i18n/locale-provider";
 import { SectionCard } from "../../../components/section-card";
+import { SegmentedChoice } from "../../../components/segmented-choice";
 import { useConsoleRole } from "../../../components/side-nav-role";
 import { en, fr } from "./appearance-copy";
 
@@ -172,6 +174,7 @@ export function AppearanceSetting() {
   return (
     <SectionCard title={t("title")} hint={t("hint")}>
       <div className="flex flex-col gap-4">
+        <ModeSwitch t={t} />
         <Status stored={stored} t={t} locale={locale} />
 
         {isAdmin && stored.state === "ready" && stored.supported ? (
@@ -263,6 +266,35 @@ export function AppearanceSetting() {
 }
 
 type T = ReturnType<typeof useT<typeof en>>;
+
+const MODES = ["system", "light", "dark"] as const;
+
+/** Light, dark or the device's own: a per-device choice (next-themes keeps it in this browser). */
+function ModeSwitch({ t }: { t: T }) {
+  const { theme, setTheme } = useTheme();
+  // The saved choice is only known in the browser: draw nothing until then.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  if (!mounted) return <div className="h-[52px]" aria-hidden />;
+  const active = (MODES as readonly string[]).includes(theme ?? "")
+    ? (theme as (typeof MODES)[number])
+    : "system";
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-[13px] font-medium text-foreground">
+        {t("mode.title")}
+      </span>
+      <SegmentedChoice
+        ariaLabel={t("mode.title")}
+        className=""
+        active={active}
+        options={MODES.map((m) => ({ key: m, label: t(`mode.${m}`) }))}
+        onSelect={setTheme}
+      />
+      <span className="text-[12px] text-foreground/65">{t("mode.hint")}</span>
+    </div>
+  );
+}
 
 function Status({
   stored,
