@@ -106,7 +106,9 @@ export async function listDocumentVersions(input: ListDocumentVersionsInput) {
   ]);
 
   const page = rows.slice(0, limit);
-  const currentReleaseId: string | null = pointed[0]?.id ?? null;
+  // A ternary, not `?.id ?? null`: indexing drops `undefined`, so that form
+  // types as `string` and the generated API type loses the null.
+  const currentReleaseId = pointed.length > 0 ? pointed[0]!.id : null;
   const names = await resolveActorNames([
     ...page.map((v) => v.authorId),
     ...page.flatMap((v) => (v.releasedBy ? [v.releasedBy] : [])),
