@@ -220,7 +220,7 @@ describe("kind evidence: an organisation needs evidence of one (finding 6dfcf36d
     expect(v).toMatchObject({ keep: true, slug: "note" });
   });
 
-  it.each([
+  it.each<[string, Record<string, unknown>, string]>([
     ["Greenpeace", {}, "a line of its note names it among organisations"],
     ["Médecins Sans Frontières", {}, "the same line, plural"],
     ["42 School", {}, "its name says school"],
