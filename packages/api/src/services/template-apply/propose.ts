@@ -273,13 +273,21 @@ export function expandCatalogReference(
  * reaches the whole pod, so the gate files it as a request only a pod admin
  * approves (its template rung, `services/capabilities/install-scope.ts`;
  * finding e5d12f7d).
- * An agent (`agentUserId`) always proposes: `workspace/create` is floored for
- * agents (governance rung 2.09) and `workspace/update` is an ADMIN action.
- * An update stays a proposal even when the agent's key grant leaves out
+ * An agent (`agentUserId`) always proposes, in every pod mode: a template
+ * install is an INSTALL, and installs ask (founder, 17 Dec 2026: "Space-pack
+ * installs keep approval"), so a fresh install is forced to a proposal even
+ * where the agent's key holds `workspace.create` (the AI preset's inside
+ * class, which a blank space follows the pod's mode for) and the optimistic
+ * pod yields rung 2.09; `workspace/update` is an ADMIN action. An update
+ * stays a proposal even when the agent's key grant leaves out
  * `workspace.update` (`proposeBeyondGrant`); a create beyond the grant is
  * denied. A key holding `package.install` (PACKAGE_INSTALL_PERMISSION) is
  * permitted the install at rung 0, then governed like any write.
  */
+/** Why an agent's template install is a proposal in every pod mode. */
+export const AGENT_TEMPLATE_INSTALL_REASON =
+  "Installing a space pack is an install, so it asks you first, whatever the pod's mode.";
+
 export async function proposeTemplateApply(input: {
   userId: string;
   agentUserId?: string;
@@ -327,6 +335,14 @@ export async function proposeTemplateApply(input: {
     grantNamedPermission: packageInstallPermission(
       body.targetWorkspaceId ?? existingSpace?.id ?? null
     ),
+    // An agent's space-pack install asks in every mode (see above). Words:
+    // the template rung's own why.
+    ...(agentUserId
+      ? {
+          forcePropose: true,
+          forcedForMemberReason: AGENT_TEMPLATE_INSTALL_REASON,
+        }
+      : {}),
     // App-written content reaching the install only through the named
     // permission: always reviewed, even on a person's token (`catalogFixed`).
     ...(review ? { issuer: { kind: "connector", trusted: false } } : {}),

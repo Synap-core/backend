@@ -924,6 +924,24 @@ async function runStartupHooksInner(): Promise<void> {
     );
   }
 
+  // THE AI PRESET'S INSIDE CLASS (founder, 17 Dec 2026; finding af8320f0):
+  // agents and keys still carrying the untouched previous preset move to the
+  // new one, so a connected AI's key stops refusing what the pod's mode
+  // applies. A list or key a person narrowed never matches, so never widens.
+  // Idempotent without a marker; non-fatal.
+  try {
+    const { upgradeUntouchedAiPreset } = await import("@synap/api");
+    const moved = await upgradeUntouchedAiPreset();
+    if (moved.agents > 0 || moved.keys > 0) {
+      logger.info(moved, "Moved untouched AI preset copies to the new preset");
+    }
+  } catch (err) {
+    logger.warn(
+      { err },
+      "Failed to move untouched AI preset copies (non-fatal; retried at the next boot)"
+    );
+  }
+
   // ONE-STORE BACKFILL (Governance Convergence Plan, Phase B) — seed
   // governance_rules from every existing workspace/agent autoApproveFor JSONB
   // list. Idempotent + standalone (NOT a pg-boss job); must run BEFORE the
