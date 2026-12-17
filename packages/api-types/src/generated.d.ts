@@ -41832,6 +41832,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null;
 				systemPromptPrefix: string | null;
 				tags: string[];
+				transcriptionModel: string | null;
 				updatedAt: Date;
 			}[];
 		}>;
@@ -41890,6 +41891,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				systemPromptPrefix?: string | undefined;
 				tags?: string[] | undefined;
+				transcriptionModel?: string | undefined;
 			};
 			meta: object;
 			output: {
@@ -41911,6 +41913,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null;
 				systemPromptPrefix: string | null;
 				tags: string[];
+				transcriptionModel: string | null;
 				updatedAt: Date;
 			};
 		}>;

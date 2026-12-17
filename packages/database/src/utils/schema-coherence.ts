@@ -2715,6 +2715,14 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "fenced_by_agent_id",
     addedBy: "0538_session_runners_fence_actor.sql",
   },
+  // A provider's transcription model (0541). Absence means every
+  // `db.query.aiProviders` read 42703s: the provider list, the push to the
+  // IS and the chat model picker.
+  {
+    table: "ai_providers",
+    column: "transcription_model",
+    addedBy: "0541_ai_providers_transcription_model.sql",
+  },
   // Presets per agent (0390). Absence means every preset read and write
   // 42703s (the preset door names `preset_key`).
   {
