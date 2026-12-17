@@ -15,7 +15,6 @@ import { projectSessionRecall } from "@synap-core/types/focus-sessions";
 import {
   readTrackStage,
   stepDateRefusal,
-  stepDueAt,
   stepTimeOf,
   stepTimePatch,
 } from "@synap-core/types/units";
@@ -28,15 +27,7 @@ import {
   listFleetDevices,
 } from "../../../services/fleet/devices.js";
 import type { SessionOutcomesSection } from "../../../services/focus-sessions/session-outputs.js";
-import {
-  db,
-  focusSessions,
-  eq,
-  and,
-  desc,
-  inArray,
-  personTimeZone,
-} from "@synap/database";
+import { db, focusSessions, eq, and, desc, inArray } from "@synap/database";
 import { proposedMessageFor } from "../../../utils/permission-check.js";
 import {
   withParentSessionId,
@@ -116,7 +107,6 @@ import { parseSessionQuery } from "../../../services/focus-sessions/session-topi
 import {
   hasBlockerEdits,
   parseBlockerEdits,
-  readRemovalReason,
   readBlockerIds,
 } from "./blocker-args.js";
 import { SESSION_TARGETS_MAX } from "../../../services/focus-sessions/session-targets-wire.js";
@@ -187,21 +177,6 @@ function parseSlotInputs(
  * The session's outcomes + inputs for an agent read — the ONE section reader,
  * shared with the Hub `GET /focus-sessions/:id` (see `session-outputs.ts`).
  */
-/**
- * When the session's `dueBy` falls due, beside it (round 2): the END of that
- * day in its OWNER's zone (`stepDueAt`, THE DEADLINE rule), so a reader never
- * takes a bare date for midnight UTC. Nothing when it has no `dueBy`.
- */
-async function sessionDueAt(session: {
-  userId: string;
-  metadata?: unknown;
-}): Promise<{ dueAt?: string }> {
-  const { dueBy } = stepTimeOf(session.metadata);
-  if (!dueBy) return {};
-  const dueAt = stepDueAt(dueBy, await personTimeZone(db, session.userId));
-  return dueAt ? { dueAt } : {};
-}
-
 async function readSessionOutcomesSection(
   sessionId: string,
   userId: string
@@ -249,7 +224,6 @@ const NOT_A_FIELD_UPDATE = new Set([
   "removeBlockedByEntityIds",
   "addBlockedByTrackIds",
   "removeBlockedByTrackIds",
-  "removeBlockedByReason",
   "alsoServesTrackIds",
 ]);
 
@@ -1179,7 +1153,6 @@ export const sessionHandlers = {
         fitReply({
           session: {
             ...projectLeanSessionHeader(await withParentSessionId(session)),
-            ...(await sessionDueAt(session)),
             work: await work(),
           },
           roster,
@@ -1198,11 +1171,7 @@ export const sessionHandlers = {
     const { projectContinuationPacket } =
       await import("../../../services/focus-sessions/continuation-packet.js");
     return ok({
-      session: {
-        ...(await withParentSessionId(session)),
-        ...(await sessionDueAt(session)),
-        work: await work(),
-      },
+      session: { ...(await withParentSessionId(session)), work: await work() },
       roster: await rosterOf(),
       continuation: await projectContinuationPacket(session, { userId }),
       // OUTCOMES / INPUTS (A4) — the one projection every surface reads
@@ -1712,8 +1681,6 @@ export const sessionHandlers = {
 
     const blockerEdits = parseBlockerEdits(args);
     if ("error" in blockerEdits) return reply(blockerEdits);
-    const removal = readRemovalReason(args, blockerEdits);
-    if ("error" in removal) return reply(removal);
     const { SERVES_TRACK_IDS_MAX, addSessionServes } =
       await import("../../../services/focus-sessions/session-serves.js");
     const servesEdits = parseServesEdits(args, SERVES_TRACK_IDS_MAX);
@@ -1758,7 +1725,6 @@ export const sessionHandlers = {
               blockerSessionIds: blockerEdits.session.remove,
               userId,
               agentUserId,
-              ...(removal.reason ? { reason: removal.reason } : {}),
             })
           : [];
       const units = await applyUnitBlockerEdits({
@@ -1774,7 +1740,6 @@ export const sessionHandlers = {
         userId,
         agentUserId,
         sessionId,
-        ...(removal.reason ? { reason: removal.reason } : {}),
         door: "mcp:synap_update_session",
       });
       const links = [...sessionLinks, ...units.links];

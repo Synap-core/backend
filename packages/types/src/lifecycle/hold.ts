@@ -690,14 +690,11 @@ export function recordHold(
     on: hold.on,
     ref: hold.ref ?? null,
     reason: hold.reason ?? null,
-    // A WHOLE DAY stays the day (`2026-12-18`, THE ONE DATE RULE): it
-    // resumes at the start of the owner's day, so an instant at midnight UTC
-    // would say a time it never fires at (round 2, 18 Dec 2026). A time is
-    // stored as its ISO instant. A dev ref in its one spelling, so its fact
-    // finds it by exact match.
+    // A date is stored as ISO, so the sweep's SQL cast reads every one; a
+    // dev ref in its one spelling, so its fact finds it by exact match.
     until:
       hold.until && "date" in hold.until
-        ? { date: recordedHoldDate(hold.until.date) }
+        ? { date: new Date(hold.until.date).toISOString() }
         : (canonicalMoves(hold.until) ?? null),
     reviewBy,
     // Recorded only when asked: every hold without it keeps its shape.
@@ -705,27 +702,6 @@ export function recordHold(
     resumeTo: at.resumeTo,
     since: at.since.toISOString(),
   };
-}
-
-/** A hold's `until.date` as stored: the day of a whole day, else the ISO instant. */
-function recordedHoldDate(date: string): string {
-  return wholeDayOf(date) ?? new Date(date).toISOString();
-}
-
-/**
- * When a dated hold resumes, as an instant (ISO): THE TRIGGER rule
- * (`startsAtIn`), the start of a whole day in the owner's zone `tz`; a time
- * at its instant. Reads old stored values too (a day recorded at midnight
- * UTC is that day). Null when the hold has no date or it does not parse.
- */
-export function holdResumesAt(
-  hold: Pick<Hold, "until">,
-  tz?: string | null
-): string | null {
-  const until = hold.until;
-  if (!until || !("date" in until)) return null;
-  const at = startsAtIn(String(until.date), tz || undefined);
-  return at === null ? null : new Date(at).toISOString();
 }
 
 function canonicalMoves(

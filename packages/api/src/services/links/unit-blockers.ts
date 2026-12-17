@@ -273,8 +273,6 @@ export async function applyUnitBlockerEdits(input: {
   agentUserId?: string | null;
   sessionId?: string | null;
   approvedProposalId?: string | null;
-  /** Why the removed ones stop holding (kept on each released edge). */
-  reason?: string;
   door: string;
 }): Promise<{
   links: UnitBlockerReport[];
@@ -302,7 +300,6 @@ export async function applyUnitBlockerEdits(input: {
           ...base,
           kind,
           ids: input.remove[kind],
-          ...(input.reason ? { reason: input.reason } : {}),
         }))
       );
     }

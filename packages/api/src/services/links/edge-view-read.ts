@@ -14,7 +14,6 @@
  */
 import {
   and,
-  desc,
   eq,
   getDb,
   inArray,
@@ -66,50 +65,5 @@ export async function readEdgeViews(
       )
     )
     .orderBy(links.createdAt);
-  return rows.map((row) => edgeViewOf(row));
-}
-
-/**
- * The ends a relations read names by id alone: a record, a session, a goal.
- * Said, so the read rides the `(type, id)` end indexes instead of a scan.
- */
-const RELATION_READ_END_KINDS = ["entity", "session", "track"] as const;
-
-/**
- * The links let go that touch `id` at either end (a record, a session or a
- * goal: {@link RELATION_READ_END_KINDS}): every
- * released or voided row, newest release first, at most `limit`. What
- * `includeReleased` adds to a relations read (MCP `synap_get_relations`, Hub
- * `GET /relations`): each with its state, who, when, why and successor, never
- * as live. Scoped like {@link readEdgeViews}.
- */
-export async function readReleasedEdgeViews(input: {
-  userId: string;
-  id: string;
-  workspaceId?: string | null;
-  limit: number;
-}): Promise<EdgeView[]> {
-  const db = await getDb();
-  const rows = await db
-    .select()
-    .from(links)
-    .where(
-      and(
-        workspaceLensWhere(links.workspaceId, input.userId, input.workspaceId),
-        or(
-          and(
-            inArray(links.fromType, [...RELATION_READ_END_KINDS]),
-            eq(links.fromId, input.id)
-          ),
-          and(
-            inArray(links.toType, [...RELATION_READ_END_KINDS]),
-            eq(links.toId, input.id)
-          )
-        ),
-        inArray(links.state, ["released", "voided"])
-      )
-    )
-    .orderBy(desc(links.releasedAt), desc(links.id))
-    .limit(input.limit);
   return rows.map((row) => edgeViewOf(row));
 }

@@ -17,7 +17,6 @@ import { scopedProcedure } from "../../middleware/api-key-auth.js";
 import { relationsRouter as regularRelationsRouter } from "../relations.js";
 import { RELATIONS_LIST_MAX_SOURCE_IDS } from "../list-door-limits.js";
 import { actingAgentUserId, createHubProtocolCallerContext } from "./utils.js";
-import { readReleasedEdgeViews } from "../../services/links/edge-view-read.js";
 import { assertMayActAs } from "./guard.js";
 
 /** `getRelated` takes no offset: a silently ignored one would repeat page 1. */
@@ -26,29 +25,6 @@ function rejectEntityOffset(offset: number): void {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "offset pages the workspace-wide list; drop entityId to use it",
-    });
-  }
-}
-
-/**
- * `includeReleased` (round 2): one entity's links let go, beside its live
- * neighbours. Live stays the default; the history is asked for.
- */
-const INCLUDE_RELEASED = z
-  .boolean()
-  .default(false)
-  .describe(
-    "With entityId: also its released and voided links (`released`), each with state, reason, releasedAt, releasedBy and replacedBy."
-  );
-
-function rejectReleasedWithoutEntity(input: {
-  entityId?: string;
-  includeReleased: boolean;
-}): void {
-  if (input.includeReleased && !input.entityId) {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: "includeReleased reads one entity's history: pass entityId",
     });
   }
 }
@@ -85,12 +61,10 @@ export const hubRelationsRouter = router({
         limit: z.number().min(1).max(200).default(100),
         /** Pages the workspace-wide list; an `entityId` read has no offset. */
         offset: z.number().int().min(0).default(0),
-        includeReleased: INCLUDE_RELEASED,
       })
     )
     .query(async ({ input, ctx }) => {
       assertMayActAs(ctx, input.userId);
-      rejectReleasedWithoutEntity(input);
       const callerContext = await createHubProtocolCallerContext(
         input.userId,
         ctx.scopes || [],
@@ -108,16 +82,7 @@ export const hubRelationsRouter = router({
           direction: "both",
           limit: input.limit,
         });
-        if (!input.includeReleased) return result;
-        return {
-          ...result,
-          released: await readReleasedEdgeViews({
-            userId: input.userId,
-            id: input.entityId,
-            workspaceId: input.workspaceId,
-            limit: input.limit,
-          }),
-        };
+        return result;
       }
 
       // List all relations in workspace
@@ -155,11 +120,9 @@ export const hubRelationsRouter = router({
         limit: z.number().min(1).max(200).default(100),
         /** Pages the workspace-wide list; an `entityId` read has no offset. */
         offset: z.number().int().min(0).default(0),
-        includeReleased: INCLUDE_RELEASED,
       })
     )
     .query(async ({ input, ctx }) => {
-      rejectReleasedWithoutEntity(input);
       // NULL workspace lens → the regular `list` applies the user floor (every
       // workspace the caller belongs to + pod-wide globals) through the access
       // seam; `getRelated` is userId-scoped, so it is pod-wide by construction.
@@ -174,22 +137,12 @@ export const hubRelationsRouter = router({
       if (input.entityId) {
         rejectEntityOffset(input.offset);
         rejectEntitySourceIds(input.sourceIds);
-        const result = await caller.getRelated({
+        return caller.getRelated({
           entityId: input.entityId,
           type: input.type,
           direction: "both",
           limit: input.limit,
         });
-        if (!input.includeReleased) return result;
-        // No lens: every space the caller can see (never `null`, globals only).
-        return {
-          ...result,
-          released: await readReleasedEdgeViews({
-            userId: input.userId,
-            id: input.entityId,
-            limit: input.limit,
-          }),
-        };
       }
 
       return caller.list({
