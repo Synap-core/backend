@@ -28,6 +28,7 @@ import {
 import type { SQL } from "drizzle-orm";
 import { resolveTool } from "../tools/resolve-tool.js";
 import type { IntakeRules } from "./sync-mapping.js";
+import type { SkipSamples } from "./skip-samples.js";
 import type {
   SyncCounts,
   SyncFailure,
@@ -77,6 +78,13 @@ export interface KindSyncState {
    * every phase, kept by a read that resumes its page.
    */
   runId?: string | null;
+  /**
+   * The newest items each skip reason took, per reason key (the keys of
+   * `counts.skippedBy`), newest first, at most 20 per reason: the feed's
+   * "skipped" rows (`skip-samples.ts`, founder decision "Skipped items in the
+   * feed"). Kept across runs; absent until a run skipped an item.
+   */
+  skipSamples?: SkipSamples | null;
 }
 
 export interface KindStateKey {

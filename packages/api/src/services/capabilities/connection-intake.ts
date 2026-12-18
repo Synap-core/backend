@@ -2,7 +2,9 @@
  * Intake rules of ONE of the person's connections — the doors behind
  * `connectors.intakeRules`, `connectors.setIntakeRules` and
  * `connectors.intakeDryRun` (Sources design be766def §2, slice S3; founder
- * decision "Where intake rules live": on the source, per kind, per connection).
+ * decision "Where intake rules live": on the source, per kind, per connection)
+ * — and its feed of what came in, `connectors.sourceFeed` and
+ * `connectors.sourceFeedTrail` (§3, slice S4: `event-sync/source-feed.ts`).
  *
  * A rule says which records of a kind this connection does NOT take. It is data
  * on the provider tool row (`metadata.sync.kinds.<kind>.intake.<connectionId>`),
@@ -23,7 +25,16 @@
  * cannot probe another user's ids.
  */
 
-import { db, secrets, eq } from "@synap/database";
+import {
+  db,
+  secrets,
+  eq,
+  events,
+  proposals,
+  entities,
+  channels,
+} from "@synap/database";
+import { scopedDb, type AccessContext } from "../../access/index.js";
 import {
   getSyncKinds,
   resolveKindConfig,
@@ -43,6 +54,15 @@ import { setKindIntake } from "../event-sync/sync-state-store.js";
 import type { SyncKindContext } from "../event-sync/sync-kind-registry.js";
 import { resolveRowSyncProvider } from "./capability-nango-sync.js";
 import { DAY_MS } from "@synap-core/types/time";
+import {
+  readSourceFeed,
+  readSourceFeedTrail,
+  type FeedConnection,
+  type FeedVisibility,
+  type SourceFeedOutcome,
+  type SourceFeedOutcomeResult,
+  type SourceFeedTrailResult,
+} from "../event-sync/source-feed.js";
 
 /** The most records a dry run reads (one provider page). */
 export const INTAKE_DRY_RUN_MAX = 50;
@@ -279,4 +299,80 @@ export async function dryRunConnectionIntake(input: {
     kind: input.kind,
     ...trialIntake(kindMapping.mapping, items, owned.provider, exclude),
   };
+}
+
+/**
+ * The caller's visibility over the tables the feed reads (the access layer's
+ * predicates), ANDed onto each of its reads.
+ */
+export function feedVisibility(access: AccessContext): FeedVisibility {
+  const scoped = scopedDb(access);
+  return {
+    events: scoped.predicate(events),
+    proposals: scoped.predicate(proposals),
+    entities: scoped.predicate(entities),
+    channels: scoped.predicate(channels),
+  };
+}
+
+/** The caller's connection as the feed reads it; null = not theirs (`not_found`). */
+async function feedConnection(
+  userId: string,
+  connectionId: string
+): Promise<FeedConnection | null> {
+  const owned = await ownedSyncConnection(userId, connectionId);
+  if (!owned) return null;
+  return {
+    connectionId: owned.connectionId,
+    userId,
+    provider: owned.provider,
+    metadata: owned.metadata,
+    kinds: getSyncKinds(owned.provider).map((h) => h.kind),
+  };
+}
+
+/**
+ * The feed of one of the caller's connections: one row per incoming item and
+ * what it became (`readSourceFeed`). Another user's or a deleted row is
+ * `not_found`, the same answer as for an id that does not exist.
+ */
+export async function readConnectionFeed(input: {
+  userId: string;
+  connectionId: string;
+  kind?: string;
+  outcome?: SourceFeedOutcome;
+  since?: Date;
+  cursor?: string;
+  limit?: number;
+  visible: FeedVisibility;
+}): Promise<SourceFeedOutcomeResult | typeof NOT_FOUND> {
+  const conn = await feedConnection(input.userId, input.connectionId);
+  if (!conn) return NOT_FOUND;
+  return readSourceFeed({
+    conn,
+    visible: input.visible,
+    ...(input.kind !== undefined ? { kind: input.kind } : {}),
+    ...(input.outcome !== undefined ? { outcome: input.outcome } : {}),
+    ...(input.since !== undefined ? { since: input.since } : {}),
+    ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
+    ...(input.limit !== undefined ? { limit: input.limit } : {}),
+  });
+}
+
+/** The trail of one feed row of the caller's connection (`readSourceFeedTrail`). */
+export async function readConnectionFeedTrail(input: {
+  userId: string;
+  connectionId: string;
+  eventId: string;
+  at: Date;
+  visible: FeedVisibility;
+}): Promise<SourceFeedTrailResult | typeof NOT_FOUND> {
+  const conn = await feedConnection(input.userId, input.connectionId);
+  if (!conn) return NOT_FOUND;
+  return readSourceFeedTrail({
+    conn,
+    eventId: input.eventId,
+    at: input.at,
+    visible: input.visible,
+  });
 }
