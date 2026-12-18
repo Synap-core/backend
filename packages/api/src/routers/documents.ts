@@ -772,6 +772,16 @@ export const documentsRouter = router({
           .update(documents)
           .set(updateFields)
           .where(eq(documents.id, input.documentId));
+        const claimFirst =
+          newContent === undefined
+            ? null
+            : await claimDocumentRevision(
+                tx,
+                input.documentId,
+                input.baseRevision,
+                { authorKind: "user", authorId: userId },
+                { content: newContent }
+              );
         const owedUpdate = await oweEvent(tx, {
           subjectType: "document",
           action: "update",
@@ -783,9 +793,10 @@ export const documentsRouter = router({
           data: { id: input.documentId, title: factTitle },
           delivery: "full",
         });
-        if (newContent === undefined) {
+        if (claimFirst === null) {
           return { revision: document.contentRevision, owed: owedUpdate };
         }
+        return { revision: claimFirst.revision, owed: owedUpdate };
         const claimed = await claimDocumentRevision(
           tx,
           input.documentId,
@@ -861,8 +872,8 @@ export const documentsRouter = router({
       // 1. Delete from DB, the fact owed in the same transaction (durable
       //    events E-gamma): the row and `document.delete.completed` commit
       //    together or not at all. Pod-wide, as the older emit was.
+      await db.delete(documents).where(eq(documents.id, input.documentId));
       const owed = await db.transaction(async (tx) => {
-        await tx.delete(documents).where(eq(documents.id, input.documentId));
         return oweEvent(tx, {
           subjectType: "document",
           action: "delete",
