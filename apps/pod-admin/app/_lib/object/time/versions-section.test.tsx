@@ -112,10 +112,17 @@ describe("the Versions section", () => {
     expect(html).toContain("Release 2 · Pricing agreed");
     expect(html).toContain(en["versions.working"]);
     expect(html).toContain(en["versions.working.mark"]);
-    expect(html).toContain("Released by You");
+    // "you" inside the sentence, never "You" (dogfood, 18 Dec 2026).
+    expect(html).toContain("Released by you");
+    expect(html).not.toContain("Released by You");
     // The current release says so in words, never a colour alone.
     expect(html).toContain("data-release-current");
     expect(html).toContain(en["versions.release.current"]);
+  });
+
+  it("each release's Compare says which release it compares (dogfood)", () => {
+    const html = draw();
+    expect(html).toContain('aria-label="Compare release 2 (Pricing agreed)"');
   });
 
   it("every version is a door that names what it opens; the one read is marked", () => {

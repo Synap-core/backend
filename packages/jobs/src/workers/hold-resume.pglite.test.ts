@@ -383,7 +383,7 @@ describe("the awaited thing moved (until.moves)", () => {
     });
   });
 
-  it("hands the api's follow-up the hold that resumed (its `wake`), why, and the pause it ends, once", async () => {
+  it("runs the api's follow-up once for the resumed session (a `wake` hold's wake is its Wait's, not the follow-up's)", async () => {
     const thing = randomUUID();
     const waiter = await session();
     await setSessionStatus(db, {
@@ -393,7 +393,6 @@ describe("the awaited thing moved (until.moves)", () => {
       actor: HUMAN,
       hold: { on: "thing", until: { moves: `entity:${thing}` }, wake: true },
     });
-    const pause = await lastOwed(waiter);
     const before = h.followUps.length;
     const moved = {
       awaiting: {
@@ -411,10 +410,9 @@ describe("the awaited thing moved (until.moves)", () => {
       subjectId: waiter,
       from: "paused",
       to: "active",
-      hold: { wake: true, until: { moves: `entity:${thing}` } },
-      holdTransitionId: pause.transitionId,
-      reason: `What it waited on (entity:${thing}) moved to done.`,
     });
+    // The follow-up is told only what moved: nothing of the hold to wake on.
+    expect(given[0]).not.toHaveProperty("hold");
     // Delivered again: nothing is held, no second follow-up.
     expect((await handleHoldResume(moved)).resumed).toBe(0);
     expect(h.followUps.slice(before)).toHaveLength(1);
@@ -617,47 +615,29 @@ describe("a dev fact (until.moves = pr: / main: / job:)", () => {
     expect((await handleHoldResume({ devFact: ref(81) })).resumed).toBe(0);
     expect(await statusOf("focus_sessions", onRed)).toBe("paused");
 
-    // A real red: resumed, and the follow-up is handed what failed.
+    // A real red: resumed, and the follow-up runs once. (What failed is told
+    // to the agent by the hold's wake Wait, which reads the fact itself:
+    // api hold-resume-wake.pglite.)
     const failure = {
       steps: [{ job: "Full suite", step: "Run vitest", tail: "FAIL a.test" }],
     };
     const url = `https://github.com/${BE}/actions/runs/7`;
     const before = h.followUps.length;
-    const redRun = await ci(
-      81,
-      "failure",
-      { url, failure },
-      new Date(Date.now() + 2_000)
-    );
+    await ci(81, "failure", { url, failure }, new Date(Date.now() + 2_000));
     expect((await handleHoldResume({ devFact: ref(81) })).resumed).toBe(1);
     expect(await statusOf("focus_sessions", onRed)).toBe("active");
     expect(h.followUps.slice(before)).toEqual([
-      expect.objectContaining({
-        subjectId: onRed,
-        ended: {
-          ref: { kind: "pr", repo: "synap-core/backend", number: 81 },
-          settled: {
-            by: "checks",
-            verdict: "red",
-            run: { url, failing: ["Full suite"], failure },
-            // The fact that ended it, by its `events` row (reactions plan R1).
-            eventId: redRun,
-          },
-        },
-      }),
+      expect.objectContaining({ subjectId: onRed }),
     ]);
 
     // Merged, and closed without merging: each resumes its own waiter.
     await prFact("dev.pr_merged", 82, { intoDefault: true });
     expect((await handleHoldResume({ devFact: ref(82) })).resumed).toBe(1);
-    const closedFact = await prFact("dev.pr_closed", 83);
+    await prFact("dev.pr_closed", 83);
     expect((await handleHoldResume({}, new Date())).resumed).toBe(1);
     expect(await statusOf("focus_sessions", onMerged)).toBe("active");
     expect(await statusOf("focus_sessions", onClosed)).toBe("active");
-    expect(h.followUps.at(-1)).toMatchObject({
-      subjectId: onClosed,
-      ended: { settled: { by: "closed", eventId: closedFact } },
-    });
+    expect(h.followUps.at(-1)).toMatchObject({ subjectId: onClosed });
   });
 });
 
@@ -768,7 +748,7 @@ describe("AI available again (until.moves = ai:available)", () => {
     expect(h.sent).toEqual([]);
   });
 
-  it("a run held because its AI turn was refused (ref ai, run-turn-end) resumes when its date comes and hands the follow-up its wake; it is never graded as a check gate", async () => {
+  it("a run held because its AI turn was refused (ref ai, run-turn-end) resumes when its date comes, its wake owed by its wake Wait; it is never graded as a check gate", async () => {
     const regraded: string[] = [];
     registerAiHeldGateRegrader(async (held) => {
       regraded.push(held.sessionId);
@@ -798,9 +778,14 @@ describe("AI available again (until.moves = ai:available)", () => {
         subjectType: "focus_session",
         subjectId: id,
         to: "active",
-        hold: expect.objectContaining({ ref: "ai", wake: true }),
       })
     );
+    // Its wake is the hold's wake Wait (bound with the pause), owed until the
+    // Waits evaluator runs it: never the follow-up's.
+    const wakes = (await db.select().from(waits)).filter(
+      (w) => w.subjectId === id && w.then.kind === "wake_session"
+    );
+    expect(wakes.map((w) => w.state)).toEqual(["waiting"]);
   });
 });
 

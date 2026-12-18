@@ -2,7 +2,8 @@
  * EDITING MAKES IT YOURS through the real door: a person's `documents.update`
  * stores the AI sections it changed as the person's, in the same write.
  * Real router and real content-revision claim on PGlite; stubbed: storage (an
- * in-memory blob map), the audit log, side effects, the read-only guard.
+ * in-memory blob map), the audit log, side effects and the owed fact, the
+ * read-only guard.
  */
 import { describe, it, expect, vi, beforeAll } from "vitest";
 import { randomUUID, createHash } from "node:crypto";
@@ -48,10 +49,16 @@ vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodReadOnly: vi.fn(async () => false),
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
-}));
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  // The update owes its fact (durable events E-gamma); not under test here.
+  const { stubOwedFacts } = await import("../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...stubOwedFacts(),
+    emitSideEffects: vi.fn(async () => undefined),
+  };
+});
 
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { documentsRouter } from "./documents.js";

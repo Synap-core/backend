@@ -95,6 +95,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   events,
   focusSessions,
+  eventOutbox,
   lifecycleTransitionOutbox,
   projectTracks,
   projects,
@@ -169,11 +170,16 @@ const askWaitsOf = async (sessionId: string) =>
       [`${sessionId}/%`]
     )
   ).rows;
+/**
+ * A Wait's history, as OWED (`WAIT_FACT_DOOR`, delivery "log", registered
+ * when @synap/events loads): its facts sit in the outbox until the sweeper
+ * appends their `events` rows, which this suite does not run.
+ */
 const waitEvents = async (waitId: string) =>
   (
     await q<{ type: string }>(
-      `select type from events where subject_type = 'wait' and subject_id = $1 order by timestamp`,
-      [waitId]
+      `select type from event_outbox where subject_key = $1 order by created_at`,
+      [`wait:${waitId}`]
     )
   ).rows.map((r) => r.type);
 const slotOf = async (sessionId: string, key = KEY) => {
@@ -325,6 +331,8 @@ beforeAll(async () => {
     events,
     focusSessions,
     lifecycleTransitionOutbox,
+    // The outbox a Wait change owes its fact into (`WAIT_FACT_DOOR`).
+    eventOutbox,
     projects,
     projectTracks,
     proposals,

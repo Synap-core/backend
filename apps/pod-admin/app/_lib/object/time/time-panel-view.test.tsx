@@ -214,6 +214,12 @@ describe("the time panel, in every state", () => {
     expect(html).toContain(en["empty.body"]);
   });
 
+  it("nothing in the feed: All carries no '0' above the versions (dogfood)", () => {
+    const html = draw(timeModel(base, null));
+    expect(html).toContain("data-time-filter-chip");
+    expect(html).not.toMatch(/All \(0\)|>0<\/span>/);
+  });
+
   it("an empty filter says so in its own words, beside the others' counts", () => {
     const html = draw(timeModel({ ...base, acts: full.acts }, null), {
       filter: "comments",
