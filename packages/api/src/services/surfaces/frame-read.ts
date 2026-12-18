@@ -195,6 +195,7 @@ import {
   listProjectSpaceIds,
 } from "../../utils/project-workspace.js";
 import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
+import { isUuid } from "@synap-core/types/property-render";
 import { stableStringify } from "../../utils/stable-stringify.js";
 import {
   readActiveRendererBundleSlug,
@@ -301,9 +302,6 @@ export const FRAME_POD_LENS_REFUSED = "FRAME_POD_LENS_REFUSED" as const;
  * `FRAME_SPACE_FORBIDDEN` (403), as any lens it does not reach.
  */
 export const FRAME_SPACE_NARROW_REFUSED = "FRAME_SPACE_NARROW_REFUSED" as const;
-
-const SPACE_ID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Too many reads by one caller for one surface: 429, try again shortly. */
 export const FRAME_READ_RATE_LIMITED = "FRAME_READ_RATE_LIMITED" as const;
@@ -1394,7 +1392,7 @@ async function spaceNarrowOf(
   if (raw === undefined || raw === null) return null;
   if (!(CELL_BRIDGE_SPACE_NARROW_OPS as ReadonlySet<string>).has(op))
     return null;
-  if (typeof raw !== "string" || !SPACE_ID.test(raw)) {
+  if (typeof raw !== "string" || !isUuid(raw)) {
     throw new FrameReadError(
       400,
       FRAME_SPACE_NARROW_REFUSED,
