@@ -588,7 +588,7 @@ export function registerEventsRoutes(app: HubHono): void {
           },
           agentUserId: b.agentUserId,
           source: "api",
-          dedupeKey: senderKey ? `agent-run:${userId}:${senderKey}` : null,
+          dedupeKey: null, // NEGCTL: the sender's key dropped
           delivery: "log",
           // First-class telemetry → real columns on events.
           columns: {
