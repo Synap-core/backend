@@ -912,5 +912,5 @@ export function buildJudgeMaterial(
   const extra = (headCut ? 1 : 0) + (whole ? 1 : 0);
   const sections = texts.filter(Boolean).length;
   const note = clipNote(cut + extra, sections + extra);
-  return `${note}\n\n${clip(body, max - note.length - 2, "head")}`;
+  return `${note}\n\n${body}`;
 }
