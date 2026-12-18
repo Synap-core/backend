@@ -1,5 +1,5 @@
 import { execFileSync } from "child_process";
-import { readFileSync, readdirSync, statSync } from "fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "fs";
 import { join, relative } from "path";
 import { stripComments } from "../../../../scripts/strip-comments.mjs";
 
@@ -86,7 +86,9 @@ function addFile(counts: Counts, m: Matcher, path: string, source: string) {
 /** This checkout, from disk. */
 export function scanDisk(repo: string, m: Matcher): Scan {
   const files: string[] = [];
-  for (const top of ["apps", "packages"]) walk(join(repo, top), files);
+  for (const top of ["apps", "packages"]) {
+    if (existsSync(join(repo, top))) walk(join(repo, top), files);
+  }
   const counts: Counts = new Map();
   let visited = 0;
   for (const file of files) {
