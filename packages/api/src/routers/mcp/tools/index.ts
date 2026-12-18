@@ -187,6 +187,7 @@ import {
 import { SESSION_CHANGE_KINDS } from "../../../services/focus-sessions/session-changes.js";
 import { REVIEW_PACKAGES } from "@synap-core/types/proposals/review-package";
 import { TRACK_PARTICIPANT_ACTIONS } from "../handlers/track-participants.js";
+import { REMOVE_AS } from "../../../services/focus-sessions/child-run-acts.js";
 import {
   MOVE_HOLD_INPUT,
   SESSION_MOVE_HOLD_INPUT,
@@ -1083,7 +1084,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        'Get a document by ID: its markdown `content`, the `revision` to pass back as `baseRevision` when you edit it (synap_update_document), its top-level `sections` (id, owner ai|human, title — you may only rewrite `ai` ones), and `diagnostics` (embeds that will not render, each with a `fix`; null + diagnosticsError when they could not be checked). `format: "readable"` replaces every embed with its markdown fallback. Documents are long-form content (meeting notes, research, writeups, reports); get documentId from entity.documentId or search results.',
+        "Get a document by ID: its markdown `content`, the `revision` to pass back as `baseRevision` when you edit it (synap_update_document), its top-level `sections` (id, owner ai|human, title — you may only rewrite `ai` ones), and `diagnostics` (embeds that will not render, each with a `fix`; null + diagnosticsError when they could not be checked). Documents are long-form content (meeting notes, research, writeups, reports); get documentId from entity.documentId or search results.",
       input: z.object({
         documentId: z.string().describe("Document UUID"),
         format: z
@@ -1102,6 +1103,12 @@ export function toolDefinitions() {
           .number()
           .optional()
           .describe("Chars to skip (the previous `slice.nextOffset`)"),
+        at: z
+          .string()
+          .optional()
+          .describe(
+            "latest (default), released, a release number, a version id or a release label. Only latest has a `revision`."
+          ),
       }),
     }),
     defineTool({
@@ -1249,6 +1256,23 @@ export function toolDefinitions() {
           .describe(
             "'lean' (default) = one copy of the payload (`data`), `review`, provenance, status; `request.data` and revision before/patch bodies are left out. 'full' = the whole row (about 3x larger)."
           ),
+      }),
+    }),
+    defineTool({
+      name: "synap_get_operation",
+      group: "read",
+      access: fence.OPERATION_GET,
+      annotations: {
+        title: "Get operation",
+        readOnlyHint: true,
+        openWorldHint: false,
+      },
+      description:
+        "Read a write that answered `pending` (it was still running when its request's time ran out) by its `operationId`: `running`, `lost` (its request died first), or the write's own reply once it is done or failed. Sending the same call again also returns that reply, and never runs the write twice.",
+      input: z.object({
+        operationId: z
+          .string()
+          .describe("The `operationId` of a `pending` answer, verbatim."),
       }),
     }),
     defineTool({
@@ -2093,6 +2117,7 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_request_upload",
+      repeatable: "each upload of a same-named file needs its own URL",
       group: "data",
       access: fence.WRITE,
       annotations: {
@@ -3216,9 +3241,12 @@ export function toolDefinitions() {
             .string()
             .optional()
             .describe(
-              "Take ONE agent off the session roster (optional); the others stay. Yourself: applies at once (you will not work this session). Another agent: a proposal unless a rule allows it, like handing work on. Idempotent."
+              "One agent off. Yourself: at once. Another: proposed unless a rule allows; with addAgentId (reassign) always proposed. removeAs: stop ends its run, take_over makes it yours."
             )
         ),
+        // Its words ride `removeAgentId`'s (the token budget: one field, no
+        // second description).
+        removeAs: groupedInput("sessions", z.enum(REMOVE_AS).optional()),
         followPlaybookId: groupedInput(
           "sessions",
           z
@@ -3496,6 +3524,7 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_rerun_session",
+      repeatable: "a rerun is a new run by design",
       group: "sessions",
       actsOnSession: true,
       access: fence.WRITE,
@@ -3653,7 +3682,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "The person answered your question HERE, in this chat, instead of in Synap: relay their answer to the question you asked (a room question you posted, or a slot you handed them). Name the EXACT question — `messageId` (the id synap_post_message returned) and/or `slotLabel`; never guess the newest. `quote` = their words VERBATIM, never your paraphrase or summary; `value` = the pick you read in them, for a confirm/choose ask. A routine question is answered and marked relayed by you. A commitment (a plan/deploy gate, a human-only status move, an approval card, a grade, handing over a secret/connection/file, or an ask you marked stakes 'commitment' — mark deploy, spend, publish, delete) is NOT answered: it returns status 'awaiting_tap' and waits for the person's own tap — do not act on it yet. When your question is overtaken (you no longer need it), disposition 'withdrawn' + `note` closes it and hands its slot back to you.",
+        "The person answered a pod question HERE, in this chat, instead of in Synap: relay their answer to it, yours or another agent's (a room question, or a slot handed to them). Name the EXACT question: `messageId` (its id, or `Q-<id8>`) and/or `slotLabel`; never guess the newest. `quote` = their words VERBATIM, never your paraphrase or summary; `value` = the pick you read in them, for a confirm/choose ask. A routine question is answered and marked relayed by you. A commitment (a plan/deploy gate, a human-only status move, an approval card, a grade, handing over a secret/connection/file, or an ask marked stakes 'commitment': deploy, spend, publish, delete) is NOT answered: it returns status 'awaiting_tap' and waits for the person's own tap; do not act on it yet. When YOUR question is overtaken, disposition 'withdrawn' + `note` closes it and hands its slot back to you.",
       input: z.object({
         sessionId: z.string().describe("The focus session you asked in."),
         disposition: z
@@ -3665,7 +3694,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "Your room question's message id (from synap_post_message)."
+            "The room question's id (from synap_post_message), or `Q-<id8>`."
           ),
         slotLabel: z
           .string()
@@ -3717,11 +3746,11 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Put ONE thing in front of the PERSON: a question only they can answer, a choice, a form, something to do or to hand over. It lands in their Needs you, where they answer it. (synap_ask asks the POD, not the person.) Works with or without a session: it files on the session this conversation works in (or `sessionId`), else on your one standing \"Asks from <you>\" session — you never need a goal or criteria. It is the same owed ask `synap_update_session` writes with owner 'human' + `ask`, so inside a session either door is fine. " +
+        "Put ONE thing in front of the PERSON: a question only they can answer, a choice, a form, something to do or to hand over. It lands in their Needs you. (synap_ask asks the POD, not the person.) Works with or without a session: it files on the session this conversation works in (or `sessionId`), else on your one standing \"Asks from <you>\" session. It is the same owed ask `synap_update_session` writes with owner 'human' + `ask`: one door, so inside a session use either. " +
         "Send `question` (one line) and `ask` (confirm / choose with ONE recommended / form / act / provide). Add `why`, `unblocks`, `consequence` (what the answer DOES) and `reversible` when you know them. " +
-        "PRIORITY is the pod's, not yours: it derives P0-P3 to RANK what the person sees (P0 = due within the hour by `answerBy`; P1 = waiting on them; P2 = an agent still working, or `urgency` 'whenever'; P3 = stale or from the system). `urgency` is a hint that can only LOWER it. An ask due within the hour also breaks through the person's Focus, once a day per agent (your next due-soon ask that day is a normal push, counted against the person's daily push budget); any other ask is a normal push. An answerBy already in the past is refused. " +
+        "PRIORITY is the pod's: it derives P0-P3 to RANK what the person sees. `urgency` is a hint that can only LOWER it. An ask due within the hour also breaks through the person's Focus, once a day per agent; any other ask is a normal push. An answerBy already in the past is refused. " +
         "`dedupeKey`: asking again with the same key UPDATES your open ask instead of adding a second card. " +
-        "Then read their answer with `synap_get_session` on the returned sessionId; if they answer you in this chat instead, `synap_relay_answer` with their words.",
+        "If an event answers it (a PR merged, a proposal decided), name it in `resolvesWhen`: it closes by itself (a routine one is parked: no card). Each reply says its `askCost`; past a soft cap a routine one is folded; 3 of yours declined or lapsed in a session stop your asking there, a commitment excepted (`system/synap/asks`). Then read their answer with `synap_get_session` on the returned sessionId; if they answer you in this chat instead, `synap_relay_answer` with their words.",
       input: z.object({
         question: z
           .string()
@@ -4225,7 +4254,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "What happened, newest first — read-only. A RANGE: `from` (ISO, or YYYY-MM-DD in the person's zone) and `to` (default now; a day counts whole), or a `preset`; narrow it to a space (`workspaceId`), a session, `types` or things (`subjectIds`). Range limits scale with scope: a refusal says how to narrow. Page with `nextCursor` as `cursor`. WITHOUT a range, name ONE of `goalId`, `sessionId`, `pr` (`owner/name#n` or url): its history (moves, decisions, asks, PR and CI facts). Items: `id`, `at`, `type`/`kind`, `actor`, `refs`; `truncated` = more. How: `load_skill` `system/synap/lenses`.",
+        "What happened, newest first — read-only. A RANGE: `from` (ISO, or YYYY-MM-DD in the person's zone) and `to` (default now; a day counts whole), or a `preset`; narrow it to a space (`workspaceId`), a project, a session, `types` or things (`subjectIds`). Range limits scale with scope: a refusal says how to narrow. Page with `nextCursor` as `cursor`. WITHOUT a range, name ONE of `goalId`, `sessionId`, `pr` (`owner/name#n` or url): its history (moves, decisions, asks, PR and CI facts). Items: `id`, `at`, `type`/`kind`, `actor`, `refs`; `truncated` = more. How: `load_skill` `system/synap/lenses`.",
       input: z.object({
         goalId: z.string().optional(),
         sessionId: z.string().optional(),
@@ -4234,6 +4263,7 @@ export function toolDefinitions() {
         to: z.string().optional(),
         preset: z.enum(TIMELINE_PRESETS).optional(),
         workspaceId: z.string().optional(),
+        projectId: z.string().optional(),
         subjectIds: z.array(z.string()).max(50).optional(),
         subjectTypes: z
           .array(z.string())
@@ -4249,15 +4279,21 @@ export function toolDefinitions() {
       group: "sessions",
       // The roster of agents (+ their computers and dispatch tool) for hand-off.
       access: fence.READS("agent", "tool"),
-      narrow: "Lower `limit` and page with `offset`.",
+      narrow: "Pass `detail: 'lean'`, or lower `limit` and page with `offset`.",
       annotations: {
         title: "List agents and computers",
         readOnlyHint: true,
         openWorldHint: false,
       },
       description:
-        "Who can take the person's work, and on which COMPUTER — read-only. `devices[]`: their devices (kind, status, resources; a computer's `principalUserId` is its agentUserId; `null` with `devicesError` when not granted or unreadable). `computers[]` are theirs (match their words, e.g. 'my devbox', against these names first, then agent names/types; 2+ fit → ask). Each agent: `computer`, `canTakeYourWork` (else `whyNot`), `live` (a runner serves it now), `paused`, `lastSeenAt`, `servedAt` (when a process running it last called; null = never measured), `nobodyRuns` (true = nothing on its computer runs it now; false = a runner served it in the live window; null = not measured, or not a pull agent on a computer), and `handOff` — what YOUR hand-off would do now: `direct`, `asks_you` (the person approves it first: give them the reply's review link), `blocked` (`handOffReason`); ready ones come first. Hand NEW work: `synap_start_session` with `agentIds:[agentUserId]`, a goal and 2-5 criteria; work in flight ('this session'): `synap_update_session` `addAgentId`. Then follow its room (`synap_get_thread_context` on the session's `channelId`; outcomes via `synap_get_session`) and report back. Paused, not live or `nobodyRuns: true`: say so, never hand off silently. How: `load_skill` `system/synap/hand-off`.",
+        "Who can take the person's work, and on which COMPUTER — read-only. `computers[]` are theirs (match their words, e.g. 'my devbox', against these names first, then agent names/types; 2+ fit → ask); `devices[]` their devices (`null` + `devicesError` when not granted). Each agent: `computer`, `roles` (`default`, `also`: pick the one whose role fits the piece), `canTakeYourWork` (else `whyNot`), `live` (a runner serves it now), `paused`, `nobodyRuns` (true = nothing runs it now; null = not measured), `orchestrator: true` on the person's orchestrator, and `handOff` — what YOUR hand-off would do now: `direct`, `asks_you` (the person approves first: give them the review link), `blocked` (`handOffReason`); ready ones first. `detail:'lean'`: only what choosing needs (`role` slug and `also` per row), 50 agents in one reply. Hand NEW work: `synap_start_session` with `agentIds:[agentUserId]`, a goal and 2-5 criteria; work in flight: `synap_update_session` `addAgentId`. Then follow its room (`synap_get_thread_context` on its `channelId`) and report back. Paused, not live or `nobodyRuns: true`: say so, never hand off silently. Every field, and how: `load_skill` `system/synap/hand-off`.",
       input: z.object({
+        detail: z
+          .enum(["lean", "full"])
+          .optional()
+          .describe(
+            "lean: what choosing needs. full (default): every field, with devices."
+          ),
         limit: z.number().optional().describe("Page size, default 50, max 200"),
         offset: z.number().optional().describe("nextOffset of the prior reply"),
       }),
@@ -4311,7 +4347,7 @@ export function toolDefinitions() {
           .enum(CONTENT_KINDS)
           .optional()
           .describe(
-            "Optional renderer SLOT — WHAT this cell renders. 'entity-detail' = one entity's full page, 'entity-card' = one entity's small block, 'entity-profile' = a whole profile's dashboard, 'collection' = a view of many entities, 'widget' (the default) = generic and placeable only. Only a slot other than 'widget' is offered as a profile renderer."
+            "Optional renderer SLOT — WHAT this cell renders. 'entity-detail' = one entity's full page, 'entity-card' = one entity's small block, 'entity-profile' = a whole profile's dashboard, 'collection' = a view of many entities, 'document' = a text document, 'command-bar' = the command bar, 'widget' (the default) = generic and placeable only. Only the first four are offered as a profile renderer."
           ),
         // Parsed as the placement the cell service takes (a view UUID and
         // nothing else), advertised as main's open `{viewId}`.
@@ -5009,6 +5045,10 @@ export function toolDefinitions() {
                 .describe(
                   "UUID of an entity that already exists: this LINKS it, its fields untouched (the properties you send are dropped)."
                 ),
+              distinctFrom: z
+                .array(z.string())
+                .optional()
+                .describe("Ids this is NOT a twin of (see `warnings`)."),
               updateExisting: z
                 .boolean()
                 .optional()
@@ -6015,6 +6055,7 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_run_worker",
+      repeatable: "each run of a worker is a new run",
       group: "tracks",
       access: fence.WRITE,
       annotations: {
@@ -6775,7 +6816,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        'Change which Spaces see a kind (profile) and where its NEW records live. scope "shared" (+ allowedWorkspaceIds) makes the kind resolve in those spaces; "workspace" pins it to its home and revokes grants. entityScope "pod" makes NEW records pod-wide (existing records keep their space). Use it when another space needs a kind — never define a twin kind. Always a proposal for an agent; the kind\'s owner (or a pod admin for a system kind) approves. To add one space to an already-shared kind, use synap_grant_profile_access.',
+        'Change which Spaces see a kind (profile) and where its NEW records live. scope "shared" (+ allowedWorkspaceIds) makes the kind resolve in those spaces; "workspace" pins it to its home and revokes grants. entityScope "pod" makes NEW records pod-wide (existing records keep their space). Use it when another space needs a kind — never define a twin kind. Always a proposal for an agent; its owner approves. To add one space to an already-shared kind, use synap_grant_profile_access.',
       input: z.object({
         profileId: z.string().describe("Profile UUID."),
         scope: z
@@ -6792,6 +6833,10 @@ export function toolDefinitions() {
           .describe(
             "Whether NEW records of this kind are pod-wide or stay in one space."
           ),
+        aiPosture: z
+          .object({ nearTwin: z.unknown() })
+          .optional()
+          .describe("{nearTwin: {refuseAt, adviseAt, …} | null}: AI twins."),
         workspaceId: z
           .string()
           .optional()
@@ -7154,6 +7199,8 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_post_message",
+      // A post that asks the AI to answer: asking again is asking again.
+      repeatable: (args) => args.triggerAI === true,
       group: "entry",
       access: fence.WRITE,
       teaches: ["feed.post"],
@@ -7693,6 +7740,7 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_run_capability",
+      guardedWrite: "external",
       group: "capabilities",
       access: fence.WRITE,
       supersedes: { method: "POST", route: "/capabilities/execute" },
@@ -7829,6 +7877,7 @@ export function toolDefinitions() {
     }),
     defineTool({
       name: "synap_trigger_automation",
+      repeatable: "each trigger fires the automation again",
       group: "capabilities",
       access: fence.WRITE,
       brief: {
@@ -7934,6 +7983,67 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe("Optional workspace to scope to (default pod-wide)."),
+      }),
+    }),
+    defineTool({
+      name: "synap_update_automation",
+      group: "capabilities",
+      access: fence.WRITE,
+      brief: {
+        governance: { subjectType: "automation", action: "update" },
+        postureSlug: "automation",
+      },
+      annotations: {
+        title: "Edit rule flow (advanced)",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      description:
+        "Edit an existing automation: its steps (flowDefinition), trigger, name, description, status or metadata. Send only what changes; an omitted field is kept. Governed like synap_create_automation: an agent's edit returns status='proposed' for review, after its new steps pass the same validator (every capability step's verb must exist). Read the automation first (synap_list_automations detail:'full') and send its WHOLE flowDefinition back with your change: a step you leave out is removed. Keep each step's id so its run history and its place on the map stay. A status change is reviewed like any edit; send status 'active' on its own (with it, the request goes to review before steps are checked). A refused change returns status='invalid' naming what to fix; an unknown id returns 'not_found'.",
+      input: z.object({
+        id: z.string().describe("UUID of the automation to edit."),
+        name: z.string().optional().describe("New display name."),
+        description: z.string().optional().describe("New description."),
+        triggerType: z
+          .enum(["event", "cron", "webhook", "manual"])
+          .optional()
+          .describe("New WHEN type; send triggerConfig with it."),
+        triggerConfig: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe(
+            "The WHOLE new trigger settings (same grammar as synap_create_automation's): replaces the stored ones."
+          ),
+        flowDefinition: z
+          .looseObject({
+            nodes: z.array(z.record(z.string(), z.unknown())),
+            edges: z.array(z.record(z.string(), z.unknown())),
+          })
+          .optional()
+          .describe(
+            "The WHOLE new steps { nodes, edges, precondition? }: replaces the stored ones."
+          ),
+        status: z
+          .enum(["draft", "active", "paused", "error"])
+          .optional()
+          .describe("'paused' or 'active': whether it runs (reviewed)."),
+        metadata: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe(
+            "Keys to merge into its metadata (an AI-authored automation keeps a valid dataContract)."
+          ),
+        workspaceId: z
+          .string()
+          .optional()
+          .describe(
+            "Optional workspace lens; the automation's own space governs the edit."
+          ),
+        reasoning: z
+          .string()
+          .optional()
+          .describe("Why, shown to the reviewer."),
       }),
     }),
     defineTool({

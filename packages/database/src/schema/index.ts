@@ -134,6 +134,10 @@ export * from "./profile-relations.js";
 // NEW: Secrets Vault (encrypted password/key storage)
 export * from "./secrets-vault.js";
 
+// Connection sync state (0547): one person's sync run state and intake rules
+// per connection x kind, off the shared provider tool row (finding b2c546a4).
+export * from "./connection-sync-state.js";
+
 // NEW: Session-Scoped Memory System
 // Sessions group messages into bounded interaction periods.
 // CompactedStates are offline-produced structured memory snapshots.
@@ -324,3 +328,8 @@ export * from "./event-outbox.js";
 // The scheduled jobs' run ledger (0532): one row per scheduled pg-boss queue;
 // the write is services/scheduled-job-runs.ts.
 export * from "./scheduled-job-runs.js";
+
+// Write receipts (0531): a guarded write's claim and first answer, replayed to
+// a retry (Hub Idempotency-Key, MCP write tools); the store is
+// packages/api/src/services/write-receipts/write-receipts.ts.
+export * from "./write-receipts.js";

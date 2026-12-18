@@ -44,6 +44,11 @@ describe("document rules in the document tool descriptions", () => {
   });
 
   it.each([
+    ["one document per subject", "One document per subject"],
+    [
+      "an existing document is edited, never a sibling v2",
+      'edit it with synap_update_document; never a sibling "v2"',
+    ],
     ["a record is named by a marker, never a raw id", "never a raw id"],
     [
       "a record the reader must see is an entity card",

@@ -1,0 +1,39 @@
+{
+  "about": "Write doors NOT under the guarded-write wrapper (services/write-receipts/write-requests.ts). Every other write door is guarded: an MCP write tool by default (toolGuardedWrite), a Hub write route at registration (guardHubWrites). Each entry names its reason. The tripwire write-request-doors.tripwire.test.ts holds this list EXACT: a new write door must be guarded or listed here with a reason; an entry that is no longer a write door, or is now guarded, must be removed.",
+  "reasons": {
+    "dispatcher": "Runs another tool through the same dispatcher (routers/mcp/adapter.ts executeMCPToolViaHubProtocol): the inner tool's own guard applies, so a guarded tool stays guarded when called through it. Never wrapped itself.",
+    "no-principal-or-secret": "Runs before auth (no person to key a record on: hubAuthSkipped) or answers a one-shot secret or credential (SECRET_HUB_WRITE_PATHS in routers/hub-protocol/_middleware/guarded-write.ts): never recorded or replayed. The runtime leaves out exactly these routes (unguardedHubRoute), for this reason."
+  },
+  "mcp": {
+    "synap_call_tool": "dispatcher"
+  },
+  "hub": {
+    "DELETE /calendar/feed": "no-principal-or-secret",
+    "POST /apps/:id/key": "no-principal-or-secret",
+    "POST /calendar/feed": "no-principal-or-secret",
+    "POST /calendar/feed/rotate": "no-principal-or-secret",
+    "POST /delegation/refresh": "no-principal-or-secret",
+    "POST /entity-share/deliver": "no-principal-or-secret",
+    "POST /federation/oidc-config": "no-principal-or-secret",
+    "POST /forms/:id/rotate-token": "no-principal-or-secret",
+    "POST /host-jobs/:id/agent-key": "no-principal-or-secret",
+    "POST /keys/requests": "no-principal-or-secret",
+    "POST /keys/requests/token": "no-principal-or-secret",
+    "POST /keys/rotate-cli": "no-principal-or-secret",
+    "POST /mcp/redeem": "no-principal-or-secret",
+    "POST /mcp/revoke": "no-principal-or-secret",
+    "POST /public/forms/:token": "no-principal-or-secret",
+    "POST /setup/accept-invite": "no-principal-or-secret",
+    "POST /setup/agent": "no-principal-or-secret",
+    "POST /setup/agent/pending/:keyId/approve": "no-principal-or-secret",
+    "POST /setup/agent/pending/:keyId/reject": "no-principal-or-secret",
+    "POST /setup/agent/pending/approve-batch": "no-principal-or-secret",
+    "POST /setup/agent/pending/lookup": "no-principal-or-secret",
+    "POST /setup/device": "no-principal-or-secret",
+    "POST /setup/device/token": "no-principal-or-secret",
+    "POST /setup/first-admin": "no-principal-or-secret",
+    "POST /setup/magic-link": "no-principal-or-secret",
+    "POST /setup/service": "no-principal-or-secret",
+    "POST /vault/redeem": "no-principal-or-secret"
+  }
+}

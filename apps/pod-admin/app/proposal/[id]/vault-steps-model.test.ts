@@ -128,6 +128,42 @@ describe("tick state", () => {
     expect(rows.find((v) => v.ref === "v-alpha")!.ticked).toBe(true);
   });
 
+  it("ticked first, then unticked, then the views whose project is left out (S3 run 6121331d)", () => {
+    const opened = {
+      "p-alpha": { status: "reject", reasonCode: "not_confirmed" },
+    };
+    expect(vaultProjectRows(structure(), opened).map((r) => r.ref)).toEqual([
+      "p-beta",
+      "p-alpha",
+    ]);
+    const views = vaultViewRows(structure(), {
+      ...opened,
+      "v-notes": { status: "reject" },
+    });
+    expect(views.map((r) => r.ref)).toEqual([
+      "v-journal",
+      "v-notes",
+      "v-alpha",
+    ]);
+    expect(views.at(-1)!.projectLeftOut).toBe(true);
+  });
+
+  it("a press never moves a row: the order is the one the page opened with", () => {
+    const opened = {
+      "p-alpha": { status: "reject", reasonCode: "not_confirmed" },
+    };
+    // The person ticks Alpha back: it stays where it was, now ticked.
+    const rows = vaultProjectRows(
+      structure(),
+      withTicks(opened, { "p-alpha": true }),
+      opened
+    );
+    expect(rows.map((r) => [r.ref, r.ticked])).toEqual([
+      ["p-beta", true],
+      ["p-alpha", true],
+    ]);
+  });
+
   it("the Projects and Views steps' refs are not records again", () => {
     expect([...vaultRefs(structure())].sort()).toEqual([
       "p-alpha",

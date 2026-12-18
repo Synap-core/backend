@@ -75,6 +75,9 @@ const EFFECT_TARGET: Record<
   start_playbook: null,
   // Makes a new item; it moves no status.
   create_next_occurrence: null,
+  // R5c's acts: a question asked, an answer routed. Neither moves a status.
+  ask: null,
+  route_answer: null,
 };
 
 /** Does this rule fire when this subject moves? Pure. */
@@ -98,7 +101,9 @@ export function ruleFiresOn(
 
 /** Does this rule move this subject (when what it is linked to moves)? Pure. */
 export function ruleMoves(r: ReactionDeclaration, s: ReactionSubject): boolean {
-  const moved = EFFECT_TARGET[r.do.effect];
+  // A lane's roll-up (R5b) meets its parent's outcome, a slot.
+  const moved =
+    r.via.link === "spawned_for" ? "slot" : EFFECT_TARGET[r.do.effect];
   if (!moved || moved !== SUBJECT_TYPE[s.type]) return false;
   // A rule on the thing itself fires on it; it is not listed twice.
   if (r.via.link === "subject") return false;

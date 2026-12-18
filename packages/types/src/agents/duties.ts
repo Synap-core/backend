@@ -81,7 +81,8 @@ export interface AgentDuty {
 }
 
 /**
- * The starter duties (D3: all seven of §3.3, "General" being no duty).
+ * The starter duties (D3: all seven of §3.3, "General" being no duty), and
+ * the orchestrator's (15 Dec 2026).
  * `crm-worker`, `editor` and `video-render` keep the spellings already in use
  * (the pod's one real job, the playbook-runner fixtures), so nothing is
  * renamed. Skills name seeded teaching skills (`skills/synap/*`).
@@ -140,6 +141,20 @@ export const OFFICIAL_AGENT_DUTIES: readonly AgentDuty[] = [
     skills: ["system/synap/creative-loop"],
     writeMode: "create-with-undo",
     worker: true,
+    source: "official",
+  },
+  // The designated orchestrator's role (founder decisions, 15 Dec 2026;
+  // seeded by 0534, not 0469/0506): plans, hands each piece with a role,
+  // follows, brings results to review. Not a worker: an orchestrator is
+  // talked to (a chat app, Synap AI, an interactive agent), never woken.
+  {
+    slug: "orchestrator",
+    label: "Orchestrator",
+    sentence:
+      "Plans the work, hands each piece to an agent with a role, and brings the results to you.",
+    skills: ["system/synap/hand-off", "system/synap/focus-sessions"],
+    writeMode: "ask-first",
+    worker: false,
     source: "official",
   },
 ];
@@ -279,6 +294,9 @@ export const dutyCatalogEn = {
   "duty.video-render.label": "Media renderer",
   "duty.video-render.sentence":
     "Renders and cuts video and audio with its computer’s tools.",
+  "duty.orchestrator.label": "Orchestrator",
+  "duty.orchestrator.sentence":
+    "Plans the work, hands each piece to an agent with a role, and brings the results to you.",
   "duty.needsSentence": "No sentence yet: say what it does.",
   "duty.effect.skills":
     "{n, plural, one {Loads # skill} other {Loads # skills}}",
@@ -312,6 +330,9 @@ export const dutyCatalogFr: Catalog<typeof dutyCatalogEn> = {
   "duty.video-render.label": "Monteur média",
   "duty.video-render.sentence":
     "Rend et coupe la vidéo et le son avec les outils de son ordinateur.",
+  "duty.orchestrator.label": "Orchestrateur",
+  "duty.orchestrator.sentence":
+    "Planifie le travail, confie chaque partie à un agent avec un rôle, et vous en rapporte les résultats.",
   "duty.needsSentence": "Pas encore de phrase : dites ce qu’elle fait.",
   "duty.effect.skills":
     "{n, plural, one {Charge # compétence} other {Charge # compétences}}",

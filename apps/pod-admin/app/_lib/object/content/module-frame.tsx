@@ -46,9 +46,11 @@ import {
   type CellBridgeEventLike,
   type CellBridgeMutateResult,
   type CellBridgeTarget,
+  type CellFrameHostInset,
   type CellFrameHostModules,
   type CellFrameInitContext,
   type CellFrameLens,
+  type CellFramePlacement,
   type CellFrameProposed,
   type CellFrameReview,
   type CellFrameStatus,
@@ -120,6 +122,16 @@ import { useFrameTurn, type FrameTurnTarget } from "./use-frame-turn";
 import { usePresence } from "../../presence/presence-provider";
 import type { ProvePresence } from "../../presence/presence-model";
 import type { FrameRoomRelayEnd } from "./frame-room-relay";
+
+/**
+ * What a page cell's init carries beyond every cell's (frame contract 37), as
+ * the host builds it with `pageCellInitFields`: only for a cell that declared
+ * `presentation: page`.
+ */
+export interface CellFramePageInit {
+  placement?: CellFramePlacement;
+  hostInset?: CellFrameHostInset;
+}
 
 /** What the frame IS: the pod resolves a write's trust from it. */
 export interface ModuleFrameIdentity {
@@ -224,6 +236,12 @@ export function createModuleFrameHost(options: {
    */
   acts?: boolean;
   /**
+   * The command bar slot's host (frame contract 39): the frame's
+   * `lens: "pod"` on a search reaches the door as `podWide`. Absent: the ask
+   * is dropped (`createCellFrameHost`).
+   */
+  podLens?: boolean;
+  /**
    * No write door at all: every write the frame asks is answered denied (a
    * local pack's cell while the person has not turned writes on for the
    * tab, `local-pack/`). Reads are unchanged.
@@ -246,6 +264,12 @@ export function createModuleFrameHost(options: {
    * (a kept version, `{kind: "cell-version"}`). Default: `{kind: "cell"}`.
    */
   readSurface?: FrameSurface | null;
+  /**
+   * What a PAGE cell is told (frame contract 37, `pageCellInitFields`):
+   * where the host placed it and how much of its top row the host's window
+   * controls take. Rides `synap:init`; absent for every other cell.
+   */
+  pageInit?: CellFramePageInit | null;
   /**
    * What the frame is about (frame contract v3): its fields ride `synap:init`
    * and answer `SynapWidget.context()`. A failed read answers its error;
@@ -278,6 +302,7 @@ export function createModuleFrameHost(options: {
     frameWindow: options.frameWindow,
     mechanism: options.mechanism ?? "module",
     ...(options.acts === true ? { acts: true } : {}),
+    ...(options.podLens === true ? { podLens: true } : {}),
     lens,
     // Named in the leaf's read-budget warning (observe only).
     ...(readSurface ? { surfaceLabel: frameSurfaceKey(readSurface) } : {}),
@@ -300,6 +325,7 @@ export function createModuleFrameHost(options: {
         ? surfaceContextInitFields(options.context.value)
         : hostFiltersOf(identity)),
       ...(options.proposed ? { proposed: options.proposed } : {}),
+      ...(options.pageInit ?? {}),
     }),
     ...(options.context?.answer ? { context: options.context.answer } : {}),
     // THE frame read door, as this cell's type in the host's lens (or the
@@ -359,9 +385,9 @@ function refusalAware(
   onRefused: (() => void) | undefined
 ): FrameRead {
   if (!onRefused) return read;
-  return async (op, params, load) => {
+  return async (op, params, load, asked) => {
     try {
-      return await read(op, params, load);
+      return await read(op, params, load, asked);
     } catch (err) {
       if (isProjectFilterRefusal(err)) onRefused();
       throw err;
@@ -981,6 +1007,7 @@ export function ModuleFrame({
   initialHeight,
   readOnly = false,
   bundleSlug,
+  pageInit,
 }: {
   code: string;
   deps?: Record<string, string>;
@@ -1058,6 +1085,8 @@ export function ModuleFrame({
   initialHeight?: number;
   /** Every write answered denied (a local pack's cell with writes off). */
   readOnly?: boolean;
+  /** A page cell's place, for its init (`createModuleFrameHost`). */
+  pageInit?: CellFramePageInit | null;
 }) {
   const utils = trpc.useUtils();
   const client = utils.client;
@@ -1126,6 +1155,11 @@ export function ModuleFrame({
   const reviewRef = useRef(review);
   reviewRef.current = review;
   const readSurfaceKey = readSurface ? frameSurfaceKey(readSurface) : "";
+  // A page cell's place rides init, by value (its caller keys the cell on it).
+  const pageInitKey =
+    pageInit && Object.keys(pageInit).length > 0
+      ? JSON.stringify(pageInit)
+      : "";
   const hostsKey = (externalHosts ?? []).join(" ");
   // ⌘K inside the cell opens the console's command bar (`frame-hotkey-door`).
   const hotkeys = useFrameHotkeys();
@@ -1225,6 +1259,9 @@ export function ModuleFrame({
         ? { readSurface: frameSurfaceOfKey(readSurfaceKey) }
         : {}),
       ...(readOnly ? { readOnly: true } : {}),
+      ...(pageInitKey
+        ? { pageInit: JSON.parse(pageInitKey) as CellFramePageInit }
+        : {}),
       theme: () => themeRef.current,
       locale: () => localeRef.current,
       context: {
@@ -1298,6 +1335,7 @@ export function ModuleFrame({
     reviewKey,
     readSurfaceKey,
     readOnly,
+    pageInitKey,
   ]);
 
   // A fresh start of the same cell: a new run of the frame.

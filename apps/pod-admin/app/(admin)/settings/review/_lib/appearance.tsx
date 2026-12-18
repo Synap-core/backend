@@ -1,0 +1,367 @@
+"use client";
+
+/**
+ * Settings › Appearance — re-skin the console with ONE theme file.
+ *
+ * Everyone sees which look is in force; a pod admin can load a file (choose it,
+ * paste it, or start from an example), CHECK it (the same compiler every page
+ * read uses, so what passes here is what applies), apply it to the pod, or go
+ * back to the console's own look. The pod keeps the text (`consoleTheme`); the
+ * console never serves it as written (`lib/theme-file.ts`). Format and tokens:
+ * `themes/README.md`.
+ */
+
+import { useEffect, useRef, useState } from "react";
+import { Button, Textarea, addToast } from "@heroui/react";
+import { useTheme } from "next-themes";
+import {
+  useConsoleLocale,
+  useT,
+} from "../../../../../lib/i18n/locale-provider";
+import { SectionCard } from "../../../components/section-card";
+import { SegmentedChoice } from "../../../components/segmented-choice";
+import { useConsoleRole } from "../../../components/side-nav-role";
+import { en, fr } from "./appearance-copy";
+
+const CATALOGS = { en, fr };
+const API = "/api/console-theme";
+/** The weight the pod and the compiler both bound a theme file to. */
+const MAX_BYTES = 32 * 1024;
+
+type Example = { id: string; name: string; css: string };
+type Stored =
+  | { state: "loading" }
+  | { state: "failed" }
+  | {
+      state: "ready";
+      supported: boolean;
+      css: string | null;
+      updatedAt: string | null;
+      errors: string[];
+      examples: Example[];
+    };
+type Check =
+  | { state: "idle" }
+  | { state: "checking" }
+  | { state: "ok" }
+  | { state: "failed"; errors: string[] };
+
+export function AppearanceSetting() {
+  const t = useT(CATALOGS);
+  const locale = useConsoleLocale();
+  const isAdmin = useConsoleRole() === "admin";
+  const [stored, setStored] = useState<Stored>({ state: "loading" });
+  const [draft, setDraft] = useState("");
+  const [check, setCheck] = useState<Check>({ state: "idle" });
+  const [busy, setBusy] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const checkSeq = useRef(0);
+
+  useEffect(() => {
+    let live = true;
+    fetch(API, { cache: "no-store" })
+      .then((r) =>
+        r.ok ? r.json() : Promise.reject(new Error(String(r.status)))
+      )
+      .then((body) => {
+        if (!live) return;
+        setStored({ state: "ready", ...body });
+        // The theme in force opens in the editor, so it can be changed, not only replaced.
+        if (typeof body.css === "string") setDraft(body.css);
+      })
+      .catch(() => live && setStored({ state: "failed" }));
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  /** Check a draft: the newest answer wins, an older one that lands late is dropped. */
+  const runCheck = (css: string) => {
+    if (css.trim() === "") return setCheck({ state: "idle" });
+    const seq = ++checkSeq.current;
+    setCheck({ state: "checking" });
+    fetch(API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ css }),
+    })
+      .then((r) => r.json())
+      .then((body: { ok?: boolean; errors?: string[] }) => {
+        if (seq !== checkSeq.current) return;
+        setCheck(
+          body.ok
+            ? { state: "ok" }
+            : {
+                state: "failed",
+                errors: body.errors?.length ? body.errors : [t("apply.failed")],
+              }
+        );
+      })
+      .catch(() => {
+        if (seq === checkSeq.current)
+          setCheck({ state: "failed", errors: [t("apply.failed")] });
+      });
+  };
+
+  const load = (css: string) => {
+    setDraft(css);
+    runCheck(css);
+  };
+
+  const onFile = async (file: File | undefined) => {
+    if (!file) return;
+    if (file.size > MAX_BYTES) {
+      setCheck({ state: "failed", errors: [t("file.tooLarge")] });
+      return;
+    }
+    try {
+      load(await file.text());
+    } catch {
+      setCheck({ state: "failed", errors: [t("file.unreadable")] });
+    }
+  };
+
+  const write = async (method: "PUT" | "DELETE") => {
+    setBusy(true);
+    try {
+      const res = await fetch(API, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: method === "PUT" ? JSON.stringify({ css: draft }) : undefined,
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as {
+          errors?: string[];
+        };
+        if (body.errors?.length)
+          setCheck({ state: "failed", errors: body.errors });
+        throw new Error(String(res.status));
+      }
+      addToast({
+        title: t(method === "PUT" ? "apply.done" : "reset.done"),
+        color: "success",
+      });
+      // The look is injected by the root layout: a reload is the honest way to show it.
+      window.location.reload();
+    } catch {
+      setBusy(false);
+      addToast({
+        title: t(method === "PUT" ? "apply.failed" : "reset.failed"),
+        description: t(
+          method === "PUT" ? "apply.failedHint" : "reset.failedHint"
+        ),
+        color: "danger",
+      });
+    }
+  };
+
+  const downloadStarter = () => {
+    const starter =
+      stored.state === "ready"
+        ? stored.examples.find((e) => e.id === "starter")
+        : undefined;
+    if (!starter) return;
+    const url = URL.createObjectURL(
+      new Blob([starter.css], { type: "text/css" })
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "my-console.theme.css";
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <SectionCard title={t("title")} hint={t("hint")}>
+      <div className="flex flex-col gap-4">
+        <ModeSwitch t={t} />
+        <Status stored={stored} t={t} locale={locale} />
+
+        {isAdmin && stored.state === "ready" && stored.supported ? (
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[12.5px] text-foreground/65">
+                {t("examples.title")}
+              </span>
+              {stored.examples
+                .filter((e) => e.id !== "starter")
+                .map((e) => (
+                  <Button
+                    key={e.id}
+                    size="sm"
+                    variant="flat"
+                    onPress={() => load(e.css)}
+                  >
+                    {t("examples.use", { name: e.name })}
+                  </Button>
+                ))}
+              <Button size="sm" variant="light" onPress={downloadStarter}>
+                {t("starter.download")}
+              </Button>
+              <Button
+                size="sm"
+                variant="light"
+                onPress={() => fileInput.current?.click()}
+              >
+                {t("file.choose")}
+              </Button>
+              <input
+                ref={fileInput}
+                type="file"
+                accept=".css,text/css"
+                className="sr-only"
+                tabIndex={-1}
+                aria-hidden
+                onChange={(e) => {
+                  void onFile(e.target.files?.[0]);
+                  e.target.value = "";
+                }}
+              />
+            </div>
+
+            <Textarea
+              label={t("draft.label")}
+              placeholder={t("draft.placeholder")}
+              value={draft}
+              onValueChange={(v) => {
+                setDraft(v);
+                setCheck({ state: "idle" });
+              }}
+              onBlur={() => draft && check.state === "idle" && runCheck(draft)}
+              minRows={8}
+              maxRows={20}
+              classNames={{ input: "font-mono text-[12px]" }}
+            />
+
+            <CheckResult check={check} t={t} />
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                color="primary"
+                isDisabled={check.state !== "ok" || busy}
+                isLoading={busy}
+                onPress={() => void write("PUT")}
+              >
+                {t("apply")}
+              </Button>
+              {stored.css ? (
+                <Button
+                  variant="flat"
+                  isDisabled={busy}
+                  onPress={() => void write("DELETE")}
+                >
+                  {t("reset")}
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
+        {!isAdmin && stored.state === "ready" ? (
+          <p className="text-[12.5px] text-foreground/65">{t("admin.only")}</p>
+        ) : null}
+      </div>
+    </SectionCard>
+  );
+}
+
+type T = ReturnType<typeof useT<typeof en>>;
+
+const MODES = ["system", "light", "dark"] as const;
+
+/** Light, dark or the device's own: a per-device choice (next-themes keeps it in this browser). */
+function ModeSwitch({ t }: { t: T }) {
+  const { theme, setTheme } = useTheme();
+  // The saved choice is only known in the browser: draw nothing until then.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  if (!mounted) return <div className="h-[52px]" aria-hidden />;
+  const active = (MODES as readonly string[]).includes(theme ?? "")
+    ? (theme as (typeof MODES)[number])
+    : "system";
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-[13px] font-medium text-foreground">
+        {t("mode.title")}
+      </span>
+      <SegmentedChoice
+        ariaLabel={t("mode.title")}
+        className=""
+        active={active}
+        options={MODES.map((m) => ({ key: m, label: t(`mode.${m}`) }))}
+        onSelect={setTheme}
+      />
+      <span className="text-[12px] text-foreground/65">{t("mode.hint")}</span>
+    </div>
+  );
+}
+
+function Status({
+  stored,
+  t,
+  locale,
+}: {
+  stored: Stored;
+  t: T;
+  locale: string;
+}) {
+  if (stored.state === "loading")
+    return <p className="text-[13px] text-foreground/65">…</p>;
+  if (stored.state === "failed")
+    return (
+      <p role="alert" className="text-[12.5px] text-status-down">
+        {t("status.loadFailed")}. {t("status.loadFailedHint")}
+      </p>
+    );
+  if (!stored.supported)
+    return (
+      <p className="text-[13px] text-foreground/75">
+        {t("status.unsupported")}
+      </p>
+    );
+  if (stored.errors.length)
+    return (
+      <div role="alert" className="text-[12.5px] text-status-down">
+        <p>{t("status.invalid")}</p>
+        <ul className="mt-1 list-disc pl-5">
+          {stored.errors.map((e) => (
+            <li key={e}>{e}</li>
+          ))}
+        </ul>
+      </div>
+    );
+  if (stored.css && stored.updatedAt)
+    return (
+      <p className="text-[13px] text-foreground/75">
+        {t("status.custom", {
+          when: new Date(stored.updatedAt).toLocaleString(locale, {
+            dateStyle: "medium",
+            timeStyle: "short",
+          }),
+        })}
+      </p>
+    );
+  return (
+    <p className="text-[13px] text-foreground/75">{t("status.default")}</p>
+  );
+}
+
+function CheckResult({ check, t }: { check: Check; t: T }) {
+  if (check.state === "idle") return null;
+  if (check.state === "checking")
+    return (
+      <p className="text-[12.5px] text-foreground/65">{t("check.checking")}</p>
+    );
+  if (check.state === "ok")
+    return <p className="text-[12.5px] text-status-healthy">{t("check.ok")}</p>;
+  return (
+    <div role="alert" className="text-[12.5px] text-status-down">
+      <p>{t("check.failed")}</p>
+      <ul className="mt-1 list-disc pl-5">
+        {check.errors.map((e) => (
+          <li key={e}>{e}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}

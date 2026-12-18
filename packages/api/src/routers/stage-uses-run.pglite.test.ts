@@ -804,10 +804,13 @@ describe("the child closes", () => {
     const parent = await session(sessionId);
     expect(parent.current_stage).toBe("brief");
     expect(parent.status).toBe("active");
+    // It stops holding: released, the row kept as history (L5).
     const blocked = await q(
-      `select 1 from links where from_id = $1 and to_id = $2 and link_type = 'blocked_by'`,
+      `select state, release_reason from links where from_id = $1 and to_id = $2 and link_type = 'blocked_by'`,
       [sessionId, childId]
     );
-    expect(blocked.rows).toHaveLength(0);
+    expect(blocked.rows).toEqual([
+      { state: "released", release_reason: "The step's run was cancelled" },
+    ]);
   });
 });

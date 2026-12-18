@@ -78,6 +78,17 @@ export function hasChanges(lines: readonly ChangeLine[]): boolean {
   return lines.some((l) => l.op !== "same");
 }
 
+/**
+ * The changes a reader decides one by one: each maximal run of changed
+ * blocks, by position. One model, in `@synap-core/types`: the view draws its
+ * per-change controls after each run, and the planner (`document-hunks-model.ts`)
+ * turns the same runs into edits, so the two count the same changes.
+ */
+export {
+  changeRunSpans,
+  type ChangeRunSpan,
+} from "@synap-core/types/proposals/readings";
+
 /** One text's rewrite, block by block, the unchanged blocks kept in place. */
 export function textChanges(before: string, after: string): ChangeLine[] {
   return linesOf(diffSection(before, after));

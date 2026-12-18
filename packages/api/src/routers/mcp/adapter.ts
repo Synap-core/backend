@@ -41,6 +41,7 @@ import {
 } from "./write-session-report.js";
 import {
   createHubProtocolCaller,
+  isReadOnlyTool,
   pickAdvisoryWorkspaceId,
   resolveSessionHandle,
   type McpHandlerMap,
@@ -67,6 +68,8 @@ import { devApprovalHandlers } from "./handlers/dev-approval.js";
 import { askPersonHandlers } from "./handlers/ask-person.js";
 import { parseJsonObject, withUiStructuredContent } from "./ui-tools.js";
 import { withReviewSet, writeReviewSet } from "./review-set.js";
+import { runToolWithWriteReceipt } from "./write-receipt.js";
+import { declaredArgNames, DOOR_WRITE_KEY_ARG } from "./define-tool.js";
 import {
   takeProposalUpdates,
   type ProposalUpdate,
@@ -113,7 +116,65 @@ export function mcpToolHandler(toolName: string): McpToolHandler | undefined {
   return (TOOL_HANDLERS as unknown as Record<string, McpToolHandler>)[toolName];
 }
 
+/**
+ * THE dispatcher every MCP tool call goes through (`tools.execute`, and so
+ * `synap_call_tool`'s inner call). A write call runs under the one write
+ * wrapper (`write-receipt.ts` → `write-requests.ts`): a twin of a call still
+ * running gets `outcome: "in_progress"`, a retry of a call whose reply was
+ * never delivered gets that reply marked `writeAck: "duplicate-ignored"`
+ * (neither runs the handler again), and a call past its budget answers
+ * `outcome: "pending"` with an `operationId`.
+ */
 export async function executeMCPToolViaHubProtocol(
+  toolName: string,
+  args: Record<string, unknown>,
+  userId: string,
+  apiKeyScopes: string[],
+  _sessionUserId?: string,
+  agentUserId?: string,
+  keyType?: string | null,
+  keyWorkspaceId?: string | null,
+  signal?: AbortSignal
+): Promise<CallToolResult> {
+  return runToolWithWriteReceipt(
+    {
+      toolName,
+      args,
+      userId,
+      agentUserId,
+      readOnly: await isReadOnlyTool(toolName),
+    },
+    () =>
+      executeToolCall(
+        toolName,
+        handlerArgs(toolName, args),
+        userId,
+        apiKeyScopes,
+        _sessionUserId,
+        agentUserId,
+        keyType,
+        keyWorkspaceId,
+        signal
+      )
+  );
+}
+
+/**
+ * The arguments a handler sees: the undeclared write key
+ * (`DOOR_WRITE_KEY_ARG`) is the dispatcher's, read above by the write
+ * receipt; a tool that declares it keeps it.
+ */
+function handlerArgs(
+  toolName: string,
+  args: Record<string, unknown>
+): Record<string, unknown> {
+  if (!Object.hasOwn(args, DOOR_WRITE_KEY_ARG)) return args;
+  if (declaredArgNames(toolName)?.includes(DOOR_WRITE_KEY_ARG)) return args;
+  const { [DOOR_WRITE_KEY_ARG]: _key, ...rest } = args;
+  return rest;
+}
+
+async function executeToolCall(
   toolName: string,
   args: Record<string, unknown>,
   userId: string,

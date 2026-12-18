@@ -40,6 +40,7 @@ import {
   entities,
   focusSessions,
   links,
+  liveLinkWhere,
   profiles,
   spaceAccess,
   workspaces,
@@ -825,7 +826,8 @@ async function loadFeedsProviders(
       eq(links.linkType, "feeds"),
       eq(links.fromType, "workspace"),
       eq(links.toType, "workspace"),
-      eq(links.toId, consumerWorkspaceId)
+      eq(links.toId, consumerWorkspaceId),
+      liveLinkWhere()
     ),
     columns: { fromId: true, metadata: true },
   });

@@ -52,11 +52,17 @@ import {
   handOverPodOwnership,
   PodOwnershipHandoverError,
   users,
+  DEFAULT_POD_GOVERNANCE_MODE,
+  setPodGovernanceMode,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
 import { isOwnershipInvite } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
 import { notifyPodOwnershipHandedOver } from "../../notifications/pod-ownership-notice.js";
+import {
+  backfillManagedPodSynapAiReach,
+  grantSynapAiDefaultReach,
+} from "../../services/synap-ai-ceiling.js";
 import { logger, notifyCpInviteLifecycle } from "./helpers.js";
 
 type InviteRow = typeof invites.$inferSelect;
@@ -207,6 +213,9 @@ export async function acceptInviteFor(
     actorEmail: user.email ?? undefined,
     actorUserId: user.id,
   });
+  // Joining the POD (not one more space): a person already here may have
+  // taken their AI's access away, and one more space never gives it back.
+  if (invite.type !== "workspace") await giveSynapAiDefaultReach(user.id);
   return accepted;
 }
 
@@ -284,6 +293,24 @@ async function seatProjectGuest(
     seated: true,
     resource,
   };
+}
+
+/**
+ * A person who joins gets their Synap AI's default reach (founder, 15 Dec
+ * 2026, C5: their own spaces, no deletes), so chat from a pod app works on
+ * day one (`grantSynapAiDefaultReach`: kept as it is when they already set
+ * one). The membership is already written when this runs: a failure here is
+ * logged and leaves the person to set it on "Your AI", never undoes the join.
+ */
+async function giveSynapAiDefaultReach(userId: string): Promise<void> {
+  try {
+    await grantSynapAiDefaultReach(userId);
+  } catch (err) {
+    logger.warn(
+      { err, userId },
+      "Joined, but the Synap AI default reach was not given; the person sets it on Your AI"
+    );
+  }
 }
 
 /**
@@ -391,6 +418,39 @@ async function acceptOwnershipInvite(
     actorEmail: user.email,
     actorUserId: user.id,
   });
+  await giveSynapAiDefaultReach(user.id);
+  // A managed pod is handed over in the pod's default mode (founder, 17 Dec
+  // 2026: optimistic, no friction for the new owner), whatever its builder
+  // used while setting it up. Through the one mode writer, in the managing
+  // admin's name, so Approvals shows who chose it. The new owner changes it
+  // in Settings › Approvals. Non-fatal: the hand-over has committed.
+  try {
+    await setPodGovernanceMode(db, {
+      mode: DEFAULT_POD_GOVERNANCE_MODE,
+      userId: invite.invitedBy,
+    });
+  } catch (err) {
+    logger.warn(
+      { err },
+      "Managed pod: its governance mode was not set to the default at hand-over; an admin sets it in Settings › Approvals"
+    );
+  }
+  // The pod is managed from now on: every member's AI gets the same default,
+  // once (stamped; a failed member is retried at the next boot).
+  try {
+    const backfill = await backfillManagedPodSynapAiReach();
+    if ("failed" in backfill && backfill.failed.length > 0) {
+      logger.warn(
+        { failed: backfill.failed },
+        "Managed pod: some members' Synap AI default reach was not given; retried at the next boot"
+      );
+    }
+  } catch (err) {
+    logger.warn(
+      { err },
+      "Managed pod: the Synap AI default reach backfill failed; retried at the next boot"
+    );
+  }
   return {
     status: "accepted",
     type: "pod",

@@ -255,6 +255,13 @@ describe("THE time caps: the window widens as the scope narrows", () => {
     expect(happenedWindowMaxDays({})).toBe(31);
     expect(happenedWindowMaxDays({ sessionId: true })).toBe(93);
     expect(happenedWindowMaxDays({ types: true })).toBe(93);
+    // A project is broad: wide by itself, narrowed only by what it names.
+    expect(happenedWindowMaxDays({ projectId: true })).toBe(
+      TIME_READ_CAPS.happened.wideDays
+    );
+    expect(happenedWindowMaxDays({ projectId: true, types: true })).toBe(
+      TIME_READ_CAPS.happened.narrowedDays
+    );
     // Named subjects with their types: the subject index's leading column.
     expect(happenedWindowMaxDays({ subjectIds: 1, subjectTypes: true })).toBe(
       366

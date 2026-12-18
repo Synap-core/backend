@@ -14,6 +14,7 @@
  *
  *   origin ∈ (agent, automation)  AND  metadata.triage.acceptedAt IS NULL
  *   AND status ∈ OPEN_SESSION_STATUSES
+ *   AND not a receipt AND not an import run
  *
  * The predicate exists exactly TWICE and both copies are here: once as SQL (the
  * `list` door's lens, so triage rows never crowd the default page's limit) and
@@ -67,15 +68,27 @@ const logger = createLogger({ module: "focus-sessions/triage" });
 const TRIAGE_ORIGINS = ["agent", "automation"] as const;
 
 /**
+ * An IMPORT RUN (`metadata.intake.door`, stamped by `ensureIntakeSession`) is
+ * not a draft either, whoever's key ran it: it records an import that already
+ * read its files, and its gate is the review of the proposal it files, not a
+ * second "accept the session" (S3 run 6121331d, 17 Dec 2026: the CLI's agent
+ * key made the person's own import a draft, and the draft's proposal was left
+ * out of the run's review: "Nothing from this job waits for you").
+ */
+const IMPORT_RUN_DOOR = "import";
+
+/**
  * SQL: rows that are triage-pending right now.
  *
  * A receipt (an agent's proposal package, `session-kind.ts`) is agent-origin
  * but is NOT a draft anyone accepts — its review happens on the proposals it
  * holds. Excluded here, and in `projectTriage`, so the inbox lists drafts only.
+ * An import run likewise ({@link IMPORT_RUN_DOOR}).
  */
 export function triagePendingWhere(): SQL {
   return and(
     drizzleSql`${focusSessions.metadata} #>> '{kind}' IS DISTINCT FROM ${AGENT_PROPOSAL_PACKAGE_KIND}`,
+    drizzleSql`${focusSessions.metadata} #>> '{intake,door}' IS DISTINCT FROM ${IMPORT_RUN_DOOR}`,
     inArray(focusSessions.origin, [...TRIAGE_ORIGINS]),
     inArray(focusSessions.status, [...OPEN_SESSION_STATUSES]),
     drizzleSql`${focusSessions.metadata} #>> '{triage,acceptedAt}' IS NULL`
@@ -98,6 +111,7 @@ export function triagePendingWhere(): SQL {
 export function notTriagePendingWhere(): SQL {
   return or(
     drizzleSql`${focusSessions.metadata} #>> '{kind}' IS NOT DISTINCT FROM ${AGENT_PROPOSAL_PACKAGE_KIND}`,
+    drizzleSql`${focusSessions.metadata} #>> '{intake,door}' IS NOT DISTINCT FROM ${IMPORT_RUN_DOOR}`,
     isNull(focusSessions.origin),
     not(inArray(focusSessions.origin, [...TRIAGE_ORIGINS])),
     not(inArray(focusSessions.status, [...OPEN_SESSION_STATUSES])),
@@ -173,8 +187,14 @@ function triageReceipt(metadata: unknown): {
 export function projectTriage(row: TriageProjectable): TriageProjection {
   const receipt = triageReceipt(row.metadata);
   const bag = (row.metadata ?? {}) as Record<string, unknown>;
+  const intake = bag["intake"] as { door?: unknown } | null | undefined;
   const pending =
     bag["kind"] !== AGENT_PROPOSAL_PACKAGE_KIND &&
+    !(
+      intake &&
+      typeof intake === "object" &&
+      intake.door === IMPORT_RUN_DOOR
+    ) &&
     !!row.origin &&
     (TRIAGE_ORIGINS as readonly string[]).includes(row.origin) &&
     !!row.status &&

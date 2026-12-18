@@ -308,6 +308,13 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     expect(holders('presenceChecked: "oauth.consent",')).toEqual([
       "routers/oauth/consent.ts",
     ]);
+    // An app a pod admin approved for the whole pod (decision 15a58e96): the
+    // consent door connects it with no proof asked of the person, resting on
+    // the admin's approval (`apps.adminApprovePodApp`, which asks its own
+    // proof, `pod_app_approval`).
+    expect(holders('presenceChecked: "oauth.podApproved",')).toEqual([
+      "routers/oauth/consent.ts",
+    ]);
     // The batch door asks the gate ONCE for the whole set, then hands each
     // item to its own body: only it may say a proof was checked that way.
     expect(holders('presenceChecked: "capabilityBatch",')).toEqual([
@@ -361,6 +368,9 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     "apps.adminRevoke": "only takes power away",
     "apps.adminRemove": "only takes power away",
     "apps.adminRevokeClient": "only takes power away",
+    "apps.adminSetPolicy":
+      "FOUNDER: which apps members may connect (decision 15a58e96); each connection is still its member's own act, or an app the admin approved (apps.adminApprovePodApp)",
+    "apps.adminRevokePodApproval": "only takes power away",
     "machines.rename": "a label",
     "machines.revoke": "only takes power away",
     "agentUsers.move":
@@ -784,6 +794,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "governanceRulesRouter.revoke only (a cleanup item's undo takes back the rule its request led to: takes power away, revoke is no SENSITIVE_ACTIONS path, and it runs as the person at proposals.revertItem)",
     "routers/proposals.ts":
       "secretsVaultRouter.create only, in proposals.repair's setup arm (a person storing a key they hold; create is no SENSITIVE_ACTIONS path, and the arm refuses an agent or a key and asks a fresh sign-in itself, assertFreshAuthentication)",
+    "services/surfaces/frame-read-ops.ts":
+      "intelligenceRouter.listCommands only (the frame read `intelligence.commands`, frame contract 39: a read of the viewer's commands on their own floor; listCommands is no SENSITIVE_ACTIONS path, registerCustomService is never called here)",
   };
 
   it("a server-side caller of a sensitive router names the check it rests on (presenceChecked)", () => {

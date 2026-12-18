@@ -10,6 +10,7 @@ import { SPACE_NAV_SECTIONS, spaceNav } from "@synap-core/types/space-nav";
 import { navSection, sectionFor } from "../../../../lib/console-nav";
 import {
   activeRowKey,
+  scopeBesideObject,
   scopeGoalsHref,
   scopeHref,
   scopedSectionView,
@@ -220,5 +221,24 @@ describe("scopeGoalsHref", () => {
       scopeGoalsHref({ kind: "project", id: "d4b84ad8-6fbe-4c09-9cee" })
     ).toBe("/projects/d4b84ad8-6fbe-4c09-9cee/goals");
     expect(scopeGoalsHref({ kind: "workspace", id: "808939d1" })).toBeNull();
+  });
+});
+
+describe("scopeBesideObject: side panel first for a chat (16 Dec 2026)", () => {
+  it("a chat row opens its conversation beside the page, its page as the link", () => {
+    const ID = "44444444-4444-4444-8444-444444444444";
+    expect(scopeBesideObject({ kind: "chat", id: ID })).toEqual({
+      kind: "channel",
+      id: ID,
+    });
+    expect(
+      scopeHref({ kind: "workspace", id: WS }, { kind: "chat", id: ID })
+    ).toBe(`/open/channel/${ID}`);
+  });
+
+  it("every other row leads to its page", () => {
+    expect(scopeBesideObject({ kind: "home" })).toBeNull();
+    expect(scopeBesideObject({ kind: "goal", id: PR })).toBeNull();
+    expect(scopeBesideObject({ kind: "space", id: WS })).toBeNull();
   });
 });

@@ -8,7 +8,8 @@
  * through real SQL: tool → member_of link → capability → pointer row insert →
  * `enqueueConnectionSync`, and a repeat refetch enqueues nothing more.
  *
- * ENGINE: PGlite; `secrets`, `tools`, `links` are created FROM THEIR DRIZZLE
+ * ENGINE: PGlite; `secrets`, `tools`, `links`, `entity_external_links` and
+ * `connection_sync_state` are created FROM THEIR DRIZZLE
  * DEFINITIONS (enums mapped to text, constraints dropped).
  *
  * Stubbed, and why: `encryptServerSide` (needs VAULT_SERVER_KEY; the pointer row
@@ -69,6 +70,7 @@ import {
   tools,
   links,
   entityExternalLinks,
+  connectionSyncState,
 } from "@synap/database/schema";
 import { reconcileLiveConnections } from "../capability-nango-sync.js";
 
@@ -100,7 +102,15 @@ const USER = "user-1";
 
 async function freshDb() {
   const client = new PGlite();
-  for (const table of [secrets, tools, links, entityExternalLinks]) {
+  // `connection_sync_state`: a gone connection's run state is cleared there
+  // (`clearConnectionSyncState`, migration 0547).
+  for (const table of [
+    secrets,
+    tools,
+    links,
+    entityExternalLinks,
+    connectionSyncState,
+  ]) {
     await client.exec(ddlFor(table as unknown as PgTable));
   }
   holder.db = drizzle(client);

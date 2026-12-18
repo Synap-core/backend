@@ -14,7 +14,10 @@ import type {
 } from "../utils/create-unified-event.js";
 import { createUnifiedEvent } from "../utils/create-unified-event.js";
 import { unifiedEventToSynapEvent } from "../utils/unified-event-to-synap-event.js";
-import { getActingAgentUserId } from "../utils/request-write-context.js";
+import {
+  getActingAgentUserId,
+  sendOrHoldNotice,
+} from "../utils/request-write-context.js";
 
 export interface RepositoryConfig {
   subjectType: SubjectType | string;
@@ -34,6 +37,19 @@ export interface RepositoryConfig {
 export interface EchoReceipt {
   id: string;
   at: Date;
+  /**
+   * The row's columns only the CALLER knows, when the echo is the fact's ONE
+   * `events` row (the owed delivery adopts it, so no second row carries
+   * them): its space (the `workspace_id` column; the entity's own field stays
+   * in `data`), the session the write belongs to, the agent that made it
+   * (over the request's acting agent), the request's correlation and the app
+   * whose key wrote it. Absent = left as the echo derives it.
+   */
+  workspaceId?: string | null;
+  sessionId?: string | null;
+  agentUserId?: string | null;
+  correlationId?: string | null;
+  appId?: string | null;
 }
 
 export abstract class BaseRepository<TEntity, TCreateInput, TUpdateInput> {
@@ -77,6 +93,10 @@ export abstract class BaseRepository<TEntity, TCreateInput, TUpdateInput> {
     if (echo) {
       synapEvent.id = echo.id;
       synapEvent.timestamp = echo.at;
+      if (echo.workspaceId) synapEvent.workspaceId = echo.workspaceId;
+      if (echo.sessionId) synapEvent.sessionId = echo.sessionId;
+      if (echo.correlationId) synapEvent.correlationId = echo.correlationId;
+      if (echo.appId) synapEvent.appId = echo.appId;
     }
 
     // WHO wrote it. Inside an agent key's request (`runWithActingAgent`, the
@@ -89,7 +109,7 @@ export abstract class BaseRepository<TEntity, TCreateInput, TUpdateInput> {
     // `agentUserId` only, never `isAgent`: `is_agent AND proposal_id IS NULL`
     // is the "ungoverned AI write" the daily ceiling counts, and this echo
     // cannot know the proposal its write went through.
-    const actingAgentUserId = getActingAgentUserId();
+    const actingAgentUserId = echo?.agentUserId || getActingAgentUserId();
     if (actingAgentUserId) synapEvent.agentUserId = actingAgentUserId;
 
     // Store in event repository (database).
@@ -125,7 +145,11 @@ export abstract class BaseRepository<TEntity, TCreateInput, TUpdateInput> {
     // rows. Inngest was removed (see packages/jobs/src/workers/side-effects.ts);
     // that claim was stale and reads as though the append were dead. It is not.
     // Locked by `__tests__/base-repository-emit-hooks.test.ts`.
-    await this.eventRepo.append(synapEvent);
+    //
+    // Inside a write's transaction that holds notices (a connection sync's
+    // landing) the append waits for the commit: a notice for a row that rolls
+    // back would be a phantom (`holdNoticesUntilCommit`).
+    await sendOrHoldNotice(() => this.eventRepo.append(synapEvent));
   }
 
   /**

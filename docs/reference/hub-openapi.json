@@ -256,6 +256,26 @@
         },
         "required": ["state"]
       },
+      "WriteOperation": {
+        "type": "object",
+        "properties": {
+          "operationId": { "type": "string" },
+          "status": {
+            "type": "string",
+            "enum": ["running", "lost", "done", "failed"]
+          },
+          "answer": {
+            "type": "object",
+            "properties": {
+              "status": { "type": "integer" },
+              "contentType": { "type": ["string", "null"] },
+              "body": {}
+            },
+            "required": ["status", "contentType"]
+          }
+        },
+        "required": ["operationId", "status"]
+      },
       "ListWorkspacesResponse": {
         "type": "object",
         "properties": {
@@ -2792,7 +2812,10 @@
           "scope": { "type": ["object", "null"], "additionalProperties": {} },
           "refreshAutomationId": { "type": ["string", "null"] },
           "contentOmitted": { "type": "string", "enum": ["binary"] },
-          "fileUrlPath": { "type": ["string", "null"] }
+          "fileUrlPath": { "type": ["string", "null"] },
+          "versionId": { "type": ["string", "null"] },
+          "isLatest": { "type": "boolean" },
+          "at": { "type": "object", "additionalProperties": {} }
         },
         "required": ["id", "userId", "title"],
         "additionalProperties": {}
@@ -5528,7 +5551,8 @@
           "edges": {
             "type": "array",
             "items": { "type": "object", "additionalProperties": {} }
-          }
+          },
+          "precondition": { "type": "string" }
         },
         "required": ["nodes", "edges"]
       },
@@ -5580,6 +5604,50 @@
           }
         }
       },
+      "DryRunAutomationRequest": {
+        "type": "object",
+        "properties": {
+          "userId": { "type": "string" },
+          "workspaceId": {
+            "type": ["string", "null"],
+            "description": "Narrows the events read; never widens them."
+          },
+          "eventCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "description": "How many of the latest matching events to walk (default 5)."
+          },
+          "windowDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 90,
+            "description": "How far back to look for them (default 30)."
+          },
+          "definition": {
+            "type": "object",
+            "properties": {
+              "workspaceId": { "type": ["string", "null"] },
+              "name": { "type": "string" },
+              "triggerType": {
+                "$ref": "#/components/schemas/AutomationTriggerType"
+              },
+              "triggerConfig": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "Trigger settings (eventPattern, filters, expression, ...). audience: whose events a POD-WIDE automation answers to: 'me' (default; your own events and your agents') or 'everyone' (any member's, in a space you can see). A space automation ignores it."
+              },
+              "flowDefinition": {
+                "$ref": "#/components/schemas/FlowDefinition"
+              },
+              "metadata": { "type": "object", "additionalProperties": {} },
+              "state": { "type": "object", "additionalProperties": {} }
+            },
+            "required": ["triggerType", "flowDefinition"],
+            "description": "An unsaved automation (POST /automations/dry-run only)."
+          }
+        }
+      },
       "UpdateAutomationRequest": {
         "type": "object",
         "properties": {
@@ -5597,7 +5665,12 @@
           },
           "flowDefinition": { "$ref": "#/components/schemas/FlowDefinition" },
           "status": { "$ref": "#/components/schemas/AutomationStatus" },
-          "metadata": { "type": "object", "additionalProperties": {} }
+          "metadata": { "type": "object", "additionalProperties": {} },
+          "reasoning": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "Why — shown to the person reviewing the change when an agent's edit is proposed."
+          }
         },
         "required": ["workspaceId"]
       },
@@ -6799,6 +6872,10 @@
                         },
                         "required": ["created", "merged"]
                       }
+                    },
+                    "skippedByRule": {
+                      "type": "object",
+                      "additionalProperties": { "type": "number" }
                     }
                   },
                   "required": ["fetched", "created", "merged", "skipped"]
@@ -7637,7 +7714,7 @@
                 "wake": {
                   "type": "object",
                   "properties": {
-                    "state": { "type": "string", "enum": ["can_wake"] }
+                    "state": { "type": "string", "enum": ["can_wake", "awake"] }
                   },
                   "required": ["state"],
                   "additionalProperties": {}
@@ -7649,7 +7726,10 @@
                     "properties": {
                       "id": { "type": "string" },
                       "resume": { "type": "boolean", "enum": [true] },
-                      "running": { "type": "boolean" }
+                      "running": { "type": "boolean" },
+                      "handedAt": { "type": "string" },
+                      "quietSince": { "type": ["string", "null"] },
+                      "signalAt": { "type": ["string", "null"] }
                     },
                     "required": ["id", "running"]
                   }
@@ -9012,6 +9092,83 @@
             }
           },
           "401": { "description": "Unauthorized" }
+        }
+      }
+    },
+    "/operations/{id}": {
+      "get": {
+        "tags": ["Operations"],
+        "summary": "Read a write that answered pending",
+        "description": "A guarded write (capture, a capability run) still running at the end of its request's budget answers 202 `pending` with an `operationId`. This reads it: `running`, `done` or `failed` with the write's own answer, or `lost` when its request died before it ended. Sending the same request again also returns the answer once it is done, and never runs the write twice.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The operation.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/WriteOperation" }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request — the wrapped door refused the input",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "The caller holds no operation with this id.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict — a refusal the caller can act on",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "412": {
+            "description": "Precondition failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "The operation could not be read.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
         }
       }
     },
@@ -14529,6 +14686,12 @@
             "required": false,
             "name": "format",
             "in": "query"
+          },
+          {
+            "schema": { "type": "string", "maxLength": 200 },
+            "required": false,
+            "name": "at",
+            "in": "query"
           }
         ],
         "responses": {
@@ -14550,6 +14713,14 @@
           },
           "403": {
             "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found. An `at` read that finds no such state says why in `code`: NO_RELEASE, RELEASE_NOT_FOUND or VERSION_NOT_FOUND",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -37935,6 +38106,124 @@
         }
       }
     },
+    "/automations/dry-run": {
+      "post": {
+        "tags": ["Automations"],
+        "summary": "Dry-run an unsaved automation",
+        "description": "Previews what the automation in `definition` would do, step by step, on its latest real matching events (default 5): the write each step would make (before and after for an edit), the call outside the pod it would make (never made), and whether it would need approval. Writes nothing.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DryRunAutomationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Dry-run result: the previewed runs (one per event) and caveats",
+            "content": {
+              "application/json": {
+                "schema": { "type": "object", "additionalProperties": {} }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/automations/{automationId}/dry-run": {
+      "post": {
+        "tags": ["Automations"],
+        "summary": "Dry-run an automation",
+        "description": "Previews what this automation would do, step by step, on its latest real matching events (default 5). Writes nothing and calls nothing outside the pod. Only the person it runs for (or their agent) may preview it.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "automationId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DryRunAutomationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Dry-run result: the previewed runs (one per event) and caveats",
+            "content": {
+              "application/json": {
+                "schema": { "type": "object", "additionalProperties": {} }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Automation not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/automations/{automationId}/activate": {
       "post": {
         "tags": ["Automations"],
@@ -39930,6 +40219,401 @@
           },
           "404": {
             "description": "No such ask of this agent",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/roster": {
+      "get": {
+        "tags": ["Agents"],
+        "summary": "Who can take the person's work, with their roles",
+        "description": "The person the key acts for: their agents, each with its computer, roles (default and what it can also be), whether it is live, whether it can take their work and what a hand-off from the calling agent would do; the person's computers; who orchestrates their work. `detail=lean` (default) is what choosing who takes work needs; `detail=full` is every field (`agentUsers.roster`). The same read as MCP `synap_list_agents`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["lean", "full"],
+              "description": "lean (default): what choosing who takes work needs. full: every field of the roster (`agentUsers.roster`)."
+            },
+            "required": false,
+            "description": "lean (default): what choosing who takes work needs. full: every field of the roster (`agentUsers.roster`).",
+            "name": "detail",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "For a key that is not itself an agent (the IS naming the persona it runs): the agent whose hand-offs each row's `handOff` previews. Only an agent of the key's person; an agent key's own identity always wins."
+            },
+            "required": false,
+            "description": "For a key that is not itself an agent (the IS naming the persona it runs): the agent whose hand-offs each row's `handOff` previews. Only an agent of the key's person; an agent key's own identity always wins.",
+            "name": "agentUserId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The roster: lean (default), or full with `detail=full`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "agents": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "agentUserId": { "type": "string" },
+                              "name": { "type": ["string", "null"] },
+                              "agentType": { "type": ["string", "null"] },
+                              "computer": { "type": ["string", "null"] },
+                              "role": {
+                                "type": ["string", "null"],
+                                "description": "Its default role's slug; null = General."
+                              },
+                              "also": {
+                                "type": "array",
+                                "items": { "type": "string" },
+                                "description": "Only when it can also be other roles: their slugs."
+                              },
+                              "live": {
+                                "type": "boolean",
+                                "enum": [true],
+                                "description": "Only when a runner serves it now."
+                              },
+                              "nobodyRuns": {
+                                "type": "boolean",
+                                "description": "Only when measured: true = nothing on its computer runs it now."
+                              },
+                              "wake": {
+                                "type": "string",
+                                "enum": ["awake", "can_wake", "cant_wake"]
+                              },
+                              "wakeWhy": { "type": "string" },
+                              "canTakeYourWork": { "type": "boolean" },
+                              "whyNot": { "type": "string" },
+                              "handOff": {
+                                "type": "string",
+                                "enum": ["direct", "asks_you", "blocked"]
+                              },
+                              "handOffReason": { "type": "string" },
+                              "paused": { "type": "boolean", "enum": [true] },
+                              "orchestrator": {
+                                "type": "boolean",
+                                "enum": [true]
+                              }
+                            },
+                            "required": [
+                              "agentUserId",
+                              "name",
+                              "agentType",
+                              "computer",
+                              "role",
+                              "wake",
+                              "canTakeYourWork",
+                              "handOff"
+                            ]
+                          }
+                        },
+                        "computers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "agentUserId": { "type": ["string", "null"] },
+                              "name": { "type": "string" },
+                              "agents": { "type": "number" }
+                            },
+                            "required": ["agentUserId", "name", "agents"]
+                          }
+                        },
+                        "roles": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "slug": { "type": "string" },
+                              "label": { "type": "string" },
+                              "sentence": { "type": ["string", "null"] }
+                            },
+                            "required": ["slug", "label", "sentence"]
+                          }
+                        },
+                        "orchestrator": {
+                          "type": "object",
+                          "properties": {
+                            "agentUserId": { "type": ["string", "null"] },
+                            "synapAi": { "type": "boolean" }
+                          },
+                          "required": ["agentUserId", "synapAi"],
+                          "description": "Who orchestrates the person's work: the agent they named, or Synap AI (`synapAi: true`)."
+                        }
+                      },
+                      "required": [
+                        "agents",
+                        "computers",
+                        "roles",
+                        "orchestrator"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "agents": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "agentUserId": { "type": "string" },
+                              "name": { "type": ["string", "null"] },
+                              "agentType": { "type": ["string", "null"] },
+                              "duty": {
+                                "type": ["object", "null"],
+                                "properties": {
+                                  "slug": { "type": "string" },
+                                  "label": { "type": "string" },
+                                  "sentence": { "type": ["string", "null"] }
+                                },
+                                "required": ["slug", "label", "sentence"],
+                                "description": "The old field: `roles.default` carries the same."
+                              },
+                              "roles": {
+                                "type": "object",
+                                "properties": {
+                                  "default": {
+                                    "type": ["object", "null"],
+                                    "properties": {
+                                      "slug": { "type": "string" },
+                                      "label": { "type": "string" },
+                                      "sentence": { "type": ["string", "null"] }
+                                    },
+                                    "required": ["slug", "label", "sentence"]
+                                  },
+                                  "also": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "slug": { "type": "string" },
+                                        "label": { "type": "string" },
+                                        "sentence": {
+                                          "type": ["string", "null"]
+                                        }
+                                      },
+                                      "required": ["slug", "label", "sentence"]
+                                    }
+                                  }
+                                },
+                                "required": ["default", "also"]
+                              },
+                              "orchestrator": { "type": "boolean" },
+                              "computer": {
+                                "type": ["object", "null"],
+                                "properties": {
+                                  "agentUserId": { "type": ["string", "null"] },
+                                  "name": { "type": "string" },
+                                  "belongsTo": { "type": ["string", "null"] }
+                                },
+                                "required": ["agentUserId", "name", "belongsTo"]
+                              },
+                              "lastSeenOn": { "type": ["string", "null"] },
+                              "reach": { "type": "string" },
+                              "canTakeYourWork": { "type": "boolean" },
+                              "whyNot": { "type": ["string", "null"] },
+                              "live": { "type": "boolean" },
+                              "paused": { "type": "boolean" },
+                              "lastSeenAt": { "type": ["string", "null"] },
+                              "servedAt": { "type": ["string", "null"] },
+                              "nobodyRuns": {
+                                "type": ["boolean", "null"],
+                                "description": "true = nothing runs it now; null = not measured."
+                              },
+                              "open": {
+                                "type": ["object", "null"],
+                                "additionalProperties": {}
+                              },
+                              "template": {
+                                "type": ["object", "null"],
+                                "additionalProperties": {}
+                              },
+                              "wake": {
+                                "type": "object",
+                                "properties": {
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["awake", "can_wake", "cant_wake"]
+                                  },
+                                  "how": { "type": ["string", "null"] },
+                                  "why": { "type": ["string", "null"] }
+                                },
+                                "required": ["state", "how", "why"]
+                              },
+                              "allowedWork": {
+                                "type": "array",
+                                "items": { "type": "string" }
+                              },
+                              "handOff": {
+                                "type": "string",
+                                "enum": ["direct", "asks_you", "blocked"]
+                              },
+                              "handOffReason": { "type": ["string", "null"] }
+                            },
+                            "required": [
+                              "agentUserId",
+                              "name",
+                              "agentType",
+                              "duty",
+                              "roles",
+                              "orchestrator",
+                              "computer",
+                              "lastSeenOn",
+                              "reach",
+                              "canTakeYourWork",
+                              "whyNot",
+                              "live",
+                              "paused",
+                              "lastSeenAt",
+                              "servedAt",
+                              "nobodyRuns",
+                              "open",
+                              "template",
+                              "wake",
+                              "allowedWork",
+                              "handOff",
+                              "handOffReason"
+                            ],
+                            "additionalProperties": {}
+                          }
+                        },
+                        "computers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "agentUserId": { "type": ["string", "null"] },
+                              "name": { "type": "string" },
+                              "belongsTo": { "type": ["string", "null"] },
+                              "agents": { "type": "number" }
+                            },
+                            "required": [
+                              "agentUserId",
+                              "name",
+                              "belongsTo",
+                              "agents"
+                            ]
+                          }
+                        },
+                        "orchestrator": {
+                          "type": "object",
+                          "properties": {
+                            "agentUserId": { "type": ["string", "null"] },
+                            "synapAi": { "type": "boolean" }
+                          },
+                          "required": ["agentUserId", "synapAi"],
+                          "description": "Who orchestrates the person's work: the agent they named, or Synap AI (`synapAi: true`)."
+                        }
+                      },
+                      "required": ["agents", "computers", "orchestrator"]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid detail",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing scope",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/orchestrator": {
+      "put": {
+        "tags": ["Agents"],
+        "summary": "Name the agent that orchestrates your work",
+        "description": "A person's act: any agent they own, not paused, one at a time; `null` = back to Synap AI. An agent credential is refused: an AI never appoints the orchestrator.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "agentUserId": {
+                    "type": ["string", "null"],
+                    "format": "uuid",
+                    "description": "One of your own agents, not paused; null = back to Synap AI (the default)."
+                  }
+                },
+                "required": ["agentUserId"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Who orchestrates now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "orchestratorAgentId": { "type": ["string", "null"] },
+                    "synapAi": { "type": "boolean" }
+                  },
+                  "required": ["orchestratorAgentId", "synapAi"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, a computer, or an app's own agent",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "An agent credential, a key without the grant, or an agent that is not yours",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "No agent has this id",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "The agent is paused",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -42589,6 +43273,72 @@
             "content": {
               "application/json": {
                 "schema": { "type": "object", "additionalProperties": {} }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pod/purpose": {
+      "get": {
+        "tags": ["System"],
+        "summary": "What this pod is for: personal, or a team pod",
+        "description": "The pod's purpose in the words every connected AI reads: `line` leads the MCP instructions, `block` says what goes here, what stays out, memory, skills and sessions. `kind` is `unset` until a pod admin sets it.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "The pod's purpose",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["personal", "team", "unset"]
+                    },
+                    "subject": { "type": ["string", "null"] },
+                    "line": { "type": "string" },
+                    "block": { "type": "array", "items": { "type": "string" } },
+                    "suggested": {
+                      "type": ["string", "null"],
+                      "enum": ["personal", "team", null]
+                    },
+                    "setAt": { "type": ["string", "null"] }
+                  },
+                  "required": [
+                    "kind",
+                    "subject",
+                    "line",
+                    "block",
+                    "suggested",
+                    "setAt"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
               }
             }
           },
@@ -47024,7 +47774,8 @@
                     "items": { "type": "string", "format": "uuid" },
                     "maxItems": 100
                   },
-                  "forceCreate": { "type": "boolean" }
+                  "forceCreate": { "type": "boolean" },
+                  "agentUserId": { "type": "string", "format": "uuid" }
                 },
                 "required": ["userId", "goal"]
               }
@@ -48085,6 +48836,10 @@
                     "maxLength": 200
                   },
                   "removeAgentId": { "type": "string", "minLength": 1 },
+                  "removeAs": {
+                    "type": "string",
+                    "enum": ["stop", "take_over"]
+                  },
                   "outcomes": {
                     "type": "array",
                     "items": {
@@ -53542,7 +54297,12 @@
                     "type": "string",
                     "enum": ["answered", "withdrawn"]
                   },
-                  "messageId": { "type": "string", "format": "uuid" },
+                  "messageId": {
+                    "anyOf": [
+                      { "type": "string", "format": "uuid" },
+                      { "type": "string", "pattern": "^Q-[0-9a-f]{8}$/i" }
+                    ]
+                  },
                   "slotLabel": {
                     "type": "string",
                     "minLength": 1,
@@ -57496,7 +58256,7 @@
       "post": {
         "tags": ["Surfaces"],
         "summary": "A framed surface's read, checked against what it declares",
-        "description": "The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:\"cell\", typeKey}`, `{kind:\"document\", id}` for an html page, or `{kind:\"draft\", draftId}` for the caller's own unsaved draft, or `{kind:\"board\", documentId}` for a pod app's board: the whiteboard view on that document, which the caller must read, in its own space, answering only the board's read set `BOARD_FRAME_READS`, or `{kind:\"proposal\", proposalId}` for a cell someone proposed, run in review: a PENDING `cell/define` proposal the caller may see, answering only the reads its payload declares (none declared: every read refused), in the proposal's own space, and only when the body carries `withMyData: true` (the viewer chose \"Run with my data\"; without it every read is refused, 403 `code: FRAME_READ_REVIEW_SAMPLE_ONLY`, and the host answers from sample data), or `{kind:\"cell-version\", cellId, version}` for a kept version of a cell (a draft, the live one or a superseded one) previewed, under the same review rule: only the reads THAT version declares (none declared: every read refused), in the cell's own space (a pod-wide cell in the host's lens), visible to whoever may read the cell's space (any version the caller may not see, a draft included: 404), and real data only with `withMyData: true`. Only a person opts in: `withMyData: true` on a proposal or a cell version from an agent key, the Intelligence Service's key or a key handed to another app is refused (403 `code: FRAME_READ_PERSON_ONLY`)) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). A cell or a draft on a project also names `projectId`: a space read (entities.list, views.list, flow.of, automations.list, automations.runs, playbooks.list, surfaces.of, connections.list, capabilities.list, space.health) then runs in every space of the project the caller reads, never more, and answers `{projectId, spaces: [{workspaceId, status: ok, answer} | {workspaceId, status: unavailable, error}], omitted}`; a project the caller cannot see is 403 (`code: FRAME_SPACE_FORBIDDEN`). A cell with a `workspaceId` may instead name `projectFilter` (frame contract 18, never together with `projectId`): the read stays in that one space and answers only what is filed in the project (entities.list, lifecycle.board of a kind). The project must be visible to the caller (else 403 `FRAME_SPACE_FORBIDDEN`, the same as a project that does not exist) and homed in or used by the space (else 403 `FRAME_PROJECT_NOT_IN_SPACE`); an op that is a set of the space's records and cannot be narrowed is 400 `FRAME_PROJECT_FILTER_UNSUPPORTED`, never the whole space (`CELL_BRIDGE_PROJECT_FILTER_OPS`). The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a surface that declares no reads is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). Surface kinds: cell, document, draft, board, proposal, cell-version.",
+        "description": "The one frame read door. A host forwards each `window.synap.query(op, params)` of a frame here with the surface the frame draws (`{kind:\"cell\", typeKey}`, `{kind:\"document\", id}` for an html page, or `{kind:\"draft\", draftId}` for the caller's own unsaved draft, or `{kind:\"board\", documentId}` for a pod app's board: the whiteboard view on that document, which the caller must read, in its own space, answering only the board's read set `BOARD_FRAME_READS`, or `{kind:\"proposal\", proposalId}` for a cell someone proposed, run in review: a PENDING `cell/define` proposal the caller may see, answering only the reads its payload declares (none declared: every read refused), in the proposal's own space, and only when the body carries `withMyData: true` (the viewer chose \"Run with my data\"; without it every read is refused, 403 `code: FRAME_READ_REVIEW_SAMPLE_ONLY`, and the host answers from sample data), or `{kind:\"cell-version\", cellId, version}` for a kept version of a cell (a draft, the live one or a superseded one) previewed, under the same review rule: only the reads THAT version declares (none declared: every read refused), in the cell's own space (a pod-wide cell in the host's lens), visible to whoever may read the cell's space (any version the caller may not see, a draft included: 404), and real data only with `withMyData: true`. Only a person opts in: `withMyData: true` on a proposal or a cell version from an agent key, the Intelligence Service's key or a key handed to another app is refused (403 `code: FRAME_READ_PERSON_ONLY`)) and its lens (`workspaceId`, used for a cell or a draft; a page reads in its own space). A cell or a draft on a project also names `projectId`: a space read (entities.list, views.list, flow.of, automations.list, automations.runs, playbooks.list, surfaces.of, connections.list, capabilities.list, space.health) then runs in every space of the project the caller reads, never more, and answers `{projectId, spaces: [{workspaceId, status: ok, answer} | {workspaceId, status: unavailable, error}], omitted}`; a project the caller cannot see is 403 (`code: FRAME_SPACE_FORBIDDEN`). A cell with a `workspaceId` may instead name `projectFilter` (frame contract 18, never together with `projectId`): the read stays in that one space and answers only what is filed in the project (entities.list, lifecycle.board of a kind). The project must be visible to the caller (else 403 `FRAME_SPACE_FORBIDDEN`, the same as a project that does not exist) and homed in or used by the space (else 403 `FRAME_PROJECT_NOT_IN_SPACE`); an op that is a set of the space's records and cannot be narrowed is 400 `FRAME_PROJECT_FILTER_UNSUPPORTED`, never the whole space (`CELL_BRIDGE_PROJECT_FILTER_OPS`). The command bar's host may name `podWide: true` (frame contract 39) on `find.things` or `search.records`: the read runs on the caller's whole floor instead of the page's space. Any other surface than the command bar slot's cell, any other op, or `podWide` with a project lens or filter is refused (`code: FRAME_POD_LENS_REFUSED`); a key bound to one space reads no pod-wide floor (403 `FRAME_SPACE_FORBIDDEN`). The op must be a frame read (`CELL_BRIDGE_READ_OPS`); a read the surface's declared `reads` do not name is refused (403, `code: FRAME_READ_UNDECLARED`); a cell that declares no reads reads nothing (403, `code: FRAME_READ_UNDECLARED`); a page that declares none is answered and logged as undeclared. A draft declares nothing: it is answered with the caller's access and logged as a draft (a preview); another person's draft is refused (403, `code: FRAME_DRAFT_NOT_YOURS`). The read runs as the caller, floored to what they may see. Every call is logged. Reads are budgeted per caller and surface: past the budget the door answers 429 (`code: FRAME_READ_RATE_LIMITED`). Surface kinds: cell, document, draft, board, proposal, cell-version.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -57578,6 +58338,7 @@
                     "type": ["string", "null"],
                     "format": "uuid"
                   },
+                  "podWide": { "type": "boolean" },
                   "withMyData": { "type": "boolean" },
                   "loadId": {},
                   "depth": {}
@@ -60629,7 +61390,7 @@
       "get": {
         "tags": ["Computers"],
         "summary": "Which agents this computer's waker starts now",
-        "description": "A connected computer's own key only (the device-flow key). Each call is the waker's poll and stamps its lease. Answers the agents on this computer that can wake and have work handed to them; an empty list with `wakesAgents: false` while the person's \"Wakes agents\" switch is off.",
+        "description": "A connected computer's own key only (the device-flow key). Each call is the waker's poll and stamps its lease. Answers the agents on this computer that it can start (can wake, or awake through a runner) and that have work handed to them, each session saying whether a run of that agent is on it now; an empty list with `wakesAgents: false` while the person's \"Wakes agents\" switch is off.",
         "security": [{ "bearerAuth": [] }],
         "responses": {
           "200": {

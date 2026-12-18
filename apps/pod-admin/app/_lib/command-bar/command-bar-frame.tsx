@@ -12,9 +12,12 @@
  *     cell (`createModuleFrameHost`): reads go through THE frame read door as
  *     the cell's type, stamped with the page's lens (never the cell's), and
  *     writes through the governed doors (`synap:mutate`).
- *   - Shown or hidden, it is told so with the page's context
- *     (`synap:command-bar`); it asks to close with `synap:command-bar:dismiss`,
- *     and ⌘K inside it closes it too. An object it opens (`synap:navigate`,
+ *   - Shown or hidden, it is told so with the page's context and, on a show,
+ *     the words the opening was handed (`synap:command-bar`, its `query`) and
+ *     pod admin's own pages the viewer may open (its `pages`, frame contract
+ *     41, `host-pages.ts`); it
+ *     asks to close with `synap:command-bar:dismiss`, and ⌘K inside it
+ *     closes it too. An object it opens (`synap:navigate`,
  *     `synap:surface:open`, through the frame link door) closes it.
  *   - Escape on the overlay, or a click outside the bar, closes it.
  *   - It reports `ready` once the cell says so, and `failed` when the cell
@@ -33,6 +36,7 @@ import {
   FRAME_SURFACE_OPEN_TYPE,
   type CellBridgeTarget,
   type CommandBarContext,
+  type CommandBarPage,
 } from "@synap-core/types/cell-bridge";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTheme } from "next-themes";
@@ -80,6 +84,8 @@ export function closesCommandBar(
 export function CommandBarFrame({
   cellKey,
   open,
+  query: handedQuery = "",
+  pages,
   context,
   onClose,
   onState,
@@ -87,6 +93,18 @@ export function CommandBarFrame({
   cellKey: string;
   /** Shown now. */
   open: boolean;
+  /**
+   * The words this opening was handed (Home's pill), told to the cell with
+   * the show (`synap:command-bar` `query`, frame contract 38): it opens with
+   * them typed. Empty: it opens empty.
+   */
+  query?: string;
+  /**
+   * Pod admin's own pages the viewer may open from this page (`hostPages`),
+   * told to the cell with the show (`synap:command-bar` `pages`, frame
+   * contract 41).
+   */
+  pages?: readonly CommandBarPage[];
   /** The page the person is on: told to the cell, and the lens of its reads. */
   context: CommandBarContext;
   onClose: () => void;
@@ -170,6 +188,9 @@ export function CommandBarFrame({
       client,
       lens: { workspaceId: lensKey || null, projectId: projectKey || null },
       identity: { typeKey: cellKey },
+      // The bar may search pod-wide ("Elsewhere in your pod", frame contract
+      // 39): only this host honours the frame's ask; the pod checks the cell.
+      podLens: true,
       theme: () => themeRef.current,
       locale: () => localeRef.current,
       onStatus: (s) =>
@@ -211,15 +232,25 @@ export function CommandBarFrame({
   const linkDoor = useFrameLinkDoor(frameRef, live, 0);
   useFrameModuleDoor(frameRef, live, 0);
 
-  // Shown or hidden: the cell is told, with the page it is on.
+  // Shown or hidden: the cell is told, with the page it is on and, on a
+  // show, the words it was handed and the host's pages.
   const contextKey = JSON.stringify(context);
+  const pagesKey = JSON.stringify(pages ?? []);
   useEffect(() => {
     if (status !== "ready") return;
     const frame = frameRef.current?.contentWindow;
     if (!frame) return;
-    postToFrame(frame, commandBarMessage(open, JSON.parse(contextKey)));
+    postToFrame(
+      frame,
+      commandBarMessage(
+        open,
+        JSON.parse(contextKey),
+        handedQuery,
+        JSON.parse(pagesKey)
+      )
+    );
     if (open) frameRef.current?.focus({ preventScroll: true });
-  }, [open, status, contextKey]);
+  }, [open, status, contextKey, handedQuery, pagesKey]);
 
   useEffect(() => {
     const frame = frameRef.current?.contentWindow;

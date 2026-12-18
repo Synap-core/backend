@@ -5,6 +5,7 @@
  */
 import { describe, it, expect } from "vitest";
 import {
+  copiedShare,
   copiesSource,
   isOrganisationName,
   isPersonalName,
@@ -171,6 +172,69 @@ describe("own content: a copy of the source note is not the record's", () => {
       SLUGS
     );
     expect(v).toMatchObject({ keep: true, slug: "person" });
+  });
+});
+
+describe("own content: a passage re-pasted with small changes is still a copy (finding 122ebfc3)", () => {
+  // The shape S3 measured: 66% of the drawn-out bodies were 80%+ their
+  // note's text in order, yet passed the word-for-word check above.
+  const note = [
+    "# La République Numérique",
+    "## Le vote",
+    "Le citoyen **vote** directement chaque loi depuis son téléphone, avec une identité vérifiée par l'État.",
+    "Les [[députés]] deviennent des rapporteurs qui rédigent les textes et les expliquent.",
+    "## Les limites",
+    "La fracture numérique exclut encore une partie des électeurs âgés.",
+  ].join("\n");
+  const source = sourceText(note);
+  // Emphasis and wikilink brackets dropped, the two lines joined, one word
+  // changed ("chaque" → "toute"): no line and no whole text is found as is.
+  const rePasted =
+    "Le citoyen vote directement toute loi depuis son téléphone, avec une identité vérifiée par l'État. Les députés deviennent des rapporteurs qui rédigent les textes et les expliquent.";
+  const ownWords =
+    "Un essai qui imagine une démocratie directe par téléphone, où les élus ne font plus que préparer et expliquer les lois.";
+
+  it("most of its four-word runs are the note's: it is a copy", () => {
+    expect(copiedShare(rePasted, source)).toBeGreaterThanOrEqual(0.5);
+    expect(copiesSource(rePasted, source)).toBe(true);
+  });
+
+  it("a description in its own words shares few runs: it is not", () => {
+    expect(copiedShare(ownWords, source)).toBeLessThan(0.5);
+    expect(copiesSource(ownWords, source)).toBe(false);
+  });
+
+  it("a text too short to judge is left alone", () => {
+    expect(copiedShare("Vote direct par téléphone", source)).toBeUndefined();
+  });
+
+  it("a drawn-out note whose body is the re-pasted passage is not made", () => {
+    const v = reviewExtractedRecord(
+      { slug: "note", title: "Le vote direct", content: rePasted },
+      source,
+      SLUGS
+    );
+    expect(v.keep).toBe(false);
+    expect(v.dropReason).toBe("section-copy");
+  });
+
+  it("a record keeps its own description and loses the re-pasted body", () => {
+    const v = reviewExtractedRecord(
+      {
+        slug: "note",
+        title: "Le vote direct",
+        content: rePasted,
+        description: ownWords,
+      },
+      source,
+      SLUGS
+    );
+    expect(v).toMatchObject({
+      keep: true,
+      description: ownWords,
+      copiedSection: true,
+    });
+    expect(v.content).toBeUndefined();
   });
 });
 

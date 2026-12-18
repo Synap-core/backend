@@ -49,6 +49,9 @@ export const CLIENT_SAFE_WORKSPACE_SETTINGS_KEYS = [
   // Agent / governance configuration surfaced in settings.
   "intelligenceServiceId",
   "agentPersonality",
+  // RETIRED dial (no rung ever read it; removed from WorkspaceSettings and
+  // the effective view 17 Dec 2026). Still projected so a value an older
+  // client wrote round-trips instead of being dropped from a settings save.
   "governanceMode",
   "aiGovernance",
   "proactiveAi",

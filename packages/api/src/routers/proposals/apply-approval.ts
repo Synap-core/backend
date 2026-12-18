@@ -155,7 +155,12 @@ import { entitiesRouter as regularEntitiesRouter } from "../entities.js";
 import { relationsRouter } from "../relations.js";
 import { emitChatEvent } from "../../utils/chat-realtime-broadcast.js";
 import { SERVER_CONVERSATION_EVENTS } from "../../realtime/socket-events.js";
-import { emitSideEffects, getBoss } from "@synap/events";
+import {
+  dispatchOwed,
+  emitSideEffects,
+  getBoss,
+  oweEvent,
+} from "@synap/events";
 import { messages } from "@synap/database/schema";
 import { getDefaultActiveService } from "../../utils/intelligence-routing.js";
 import {
@@ -647,8 +652,10 @@ export async function applyProposalApproval(args: {
    * The ONE door that checked the proof itself, for a request it decides in
    * the same call (the OAuth consent's `app/connect`, W3 slice 2). Nothing
    * else may pass it: the tripwire `presence-gate-every-door` pins its callers.
+   * `oauth.podApproved`: the same door, for an app a pod admin approved for
+   * the whole pod; the admin's approval was the setup act (consent.ts).
    */
-  presenceChecked?: "oauth.consent";
+  presenceChecked?: "oauth.consent" | "oauth.podApproved";
   /**
    * The approval also sets the run mode the person ticked ("allow without
    * review" on an agent-made verb, `services/governance/verb-allow.ts`): the
@@ -679,7 +686,10 @@ export async function applyProposalApproval(args: {
   // Proof of presence (W3): a sensitive approval needs the person's fresh
   // signature over a challenge naming THIS proposal — before anything applies,
   // and before a large graph is handed to the background job.
-  if (args.presenceChecked !== "oauth.consent") {
+  if (
+    args.presenceChecked !== "oauth.consent" &&
+    args.presenceChecked !== "oauth.podApproved"
+  ) {
     await assertPresenceForApproval({
       userId: args.userId,
       proposal: args.proposal,
@@ -1801,8 +1811,9 @@ async function applyProposalApprovalInner(
     // the accepting human as author erases the agent from the rail and makes
     // the checkpoint a lie about who wrote the words. The row records the
     // AUTHOR only; the accepting human lives on the proposal (`reviewedBy`).
-    const claimed = await db.transaction((tx) =>
-      claimDocumentRevision(
+    // The new text and its fact commit together (durable events W-d1).
+    const { claimed, owed } = await db.transaction(async (tx) => {
+      const revision = await claimDocumentRevision(
         tx,
         proposal.targetId,
         baseRevision,
@@ -1819,8 +1830,20 @@ async function applyProposalApprovalInner(
               : "Edit accepted",
           },
         }
-      )
-    );
+      );
+      return {
+        claimed: revision,
+        owed: await oweEvent(tx, {
+          subjectType: "document",
+          action: "update",
+          subjectId: revision.documentId,
+          userId,
+          workspaceId: revision.workspaceId,
+          data: { id: revision.documentId, title: document.title },
+          delivery: "full",
+        }),
+      };
+    });
 
     // Open editors hold the pre-approval text and would autosave it over this
     // edit; tell them (D-open: they block their autosave and offer reload).
@@ -1837,15 +1860,8 @@ async function applyProposalApprovalInner(
       );
     }
     // Re-index the new text (search reads the stored body) — the same
-    // side effect a person's save emits.
-    void emitSideEffects({
-      subjectType: "document",
-      action: "update",
-      subjectId: claimed.documentId,
-      userId,
-      workspaceId: claimed.workspaceId,
-      data: { id: claimed.documentId, title: document.title },
-    });
+    // side effect a person's save emits: the owed fact's delivery.
+    await dispatchOwed(owed);
 
     await transitionProposal(db, {
       to: ProposalStatus.APPROVED,

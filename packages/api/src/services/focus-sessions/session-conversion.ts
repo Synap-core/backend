@@ -38,10 +38,11 @@
  * destroys rows is a worse failure mode than one that hides them.
  */
 
-import { db, and, eq, focusSessions, links } from "@synap/database";
+import { db, and, eq, focusSessions } from "@synap/database";
 import type { FocusSession } from "@synap/database";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { safeRevert } from "../reversibility/safe-revert.js";
+import { deleteLinks, type LinkWrite } from "../links/links-service.js";
 import { mergeSessionMetadata } from "./session-metadata.js";
 import {
   FOCUS_SESSION_SUBJECT_TYPE,
@@ -245,6 +246,7 @@ export async function revertConversion(params: {
   const restoredGoal = conversion.renamedFrom ?? session.goal;
   const revertedAt = new Date();
   let revertOwed: OwedEvent | undefined;
+  let lineageDrop: LinkWrite | undefined;
   const outcome = await safeRevert({
     targets: [{ kind: conversion.kind, id: conversion.id }],
     mode: "all_or_nothing",
@@ -252,18 +254,25 @@ export async function revertConversion(params: {
     subjectEntityId: session.subjectEntityId ?? null,
     actor: { userId: params.userId, sessionId: session.id },
     alsoInTransaction: async (tx) => {
-      // Drop the lineage edge — the conversion did not happen.
-      await tx
-        .delete(links)
-        .where(
-          and(
-            eq(links.fromType, "session"),
-            eq(links.fromId, session.id),
-            eq(links.toType, conversion.kind),
-            eq(links.toId, conversion.id),
-            eq(links.linkType, "promoted_to")
-          )
-        );
+      // Drop the lineage edge — the conversion did not happen. A delete, not
+      // a release (reason `revert`: an undo takes the thing back whole),
+      // through THE link door, which owes `link.delete.completed` here.
+      lineageDrop = await deleteLinks(
+        tx,
+        {
+          edge: {
+            fromType: "session",
+            fromId: session.id,
+            toType: conversion.kind,
+            toId: conversion.id,
+            linkType: "promoted_to",
+          },
+        },
+        {
+          actor: { userId: params.userId, sessionId: session.id },
+          reason: "revert",
+        }
+      );
 
       await tx
         .update(focusSessions)
@@ -310,6 +319,7 @@ export async function revertConversion(params: {
   if (outcome.skipped.length > 0) return { ok: false, reason: "object_in_use" };
   // Delivered after commit: the history row first, then every reactor.
   if (revertOwed) await dispatchOwed(revertOwed);
+  if (lineageDrop) await lineageDrop.afterCommit();
 
   return {
     ok: true,

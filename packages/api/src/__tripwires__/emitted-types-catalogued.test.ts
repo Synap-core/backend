@@ -275,6 +275,19 @@ function objectKeys(src: string, open: number): Map<string, string> {
   return keys;
 }
 
+/**
+ * A mapped fact in an owed array (`...ids.map((id): OwedFact => ({ … }))`):
+ * the object literal its callback returns is the site, one per fact shape.
+ * Any other part is returned as it is.
+ */
+function mappedFact(part: string): string {
+  if (!part.startsWith("...")) return part;
+  const m = /=>\s*\(\s*\{/.exec(part);
+  if (!m) return part;
+  const open = m.index + m[0].length - 1;
+  return part.slice(open, matchingClose(part, open));
+}
+
 /** Every `UPPER_CASE` string constant declared in the scanned sources. */
 function collectConstants(sources: string[]): Map<string, Set<string>> {
   const consts = new Map<string, Set<string>>();
@@ -566,7 +579,8 @@ function scan(): Scan {
     }
 
     // The DURABLE door: `oweEvent(tx, { subjectType, action, … })` and
-    // `oweEvents(tx, [{ … }, …])`, one site per fact, and its post-commit
+    // `oweEvents(tx, [{ … }, …])` (a mapped `...ids.map((id) => ({ … }))`
+    // reads as its literal), one site per fact, and its post-commit
     // form `oweAndDispatch({ … })` (the fact is its FIRST argument). A fact
     // that is not an object literal (a variable, a mapped array) is
     // unresolved. A fact naming its `type` outright (a catalogued type that
@@ -580,7 +594,7 @@ function scan(): Scan {
         arg === undefined
           ? [undefined]
           : arg.startsWith("[")
-            ? topLevelParts(arg, 0, matchingClose(arg, 0))
+            ? topLevelParts(arg, 0, matchingClose(arg, 0)).map(mappedFact)
             : [arg];
       for (const fact of facts) {
         const keys = fact?.startsWith("{") ? objectKeys(fact, 0) : null;
@@ -634,16 +648,18 @@ const required = [...result.types.entries()]
 
 describe("emitted-types-catalogued: every type a door writes is in the fact catalog", () => {
   it("scanned the doors (non-vacuous)", () => {
-    // Floors well under today's counts (emitSideEffects 116, auditLog 172,
+    // Floors well under today's counts (emitSideEffects 54, auditLog 172,
     // logEvent 48, append 26): a moved door or a broken walk fails here.
-    expect(result.sites.get("emitSideEffects") ?? 0).toBeGreaterThan(80);
+    // Doors keep moving from `emitSideEffects` to the durable `oweEvent`
+    // (W-d1/W-d2), so the fan-out floor falls and the owe floor rises.
+    expect(result.sites.get("emitSideEffects") ?? 0).toBeGreaterThan(30);
     expect(result.sites.get("recordDomainMutation") ?? 0).toBeGreaterThan(15);
     expect(result.sites.get("auditLog") ?? 0).toBeGreaterThan(120);
     expect(result.sites.get("logEvent") ?? 0).toBeGreaterThan(30);
     expect(result.sites.get("event.append") ?? 0).toBeGreaterThan(15);
-    // The durable door: 3 owe sites today (answer, stage, close) + its own
-    // delegation.
-    expect(result.sites.get("oweEvent") ?? 0).toBeGreaterThanOrEqual(4);
+    // The durable door: the configuration, project, proposal and session
+    // doors owe their facts (60+ sites by grep), plus its own delegation.
+    expect(result.sites.get("oweEvent") ?? 0).toBeGreaterThanOrEqual(30);
     expect(required.length).toBeGreaterThan(100);
   });
 
@@ -760,6 +776,35 @@ describe("emitted-types-catalogued: every type a door writes is in the fact cata
     expect(
       wrong,
       `"${type}" must be owed with delivery ${catalogDelivery(type as string).join(" or ")} (its catalog entry's reach and class). Sites: ${wrong.map((w) => `${w.where} (${w.delivery})`).join(", ")}`
+    ).toEqual([]);
+  });
+
+  // P2b (the owe door REFUSES an uncatalogued type, events
+  // `owed-events.ts` `uncataloguedFactRefusal`): the proof that no site in
+  // the source is refused at run time. Every fact given to `oweEvent`,
+  // `oweEvents` or `oweAndDispatch` names a catalogued type, and no owe site
+  // passes one this scan cannot read (bar the door's own delegations,
+  // `EXEMPT_SITES`): a variable type would reach the refusal unproven.
+  it("P2b: every type owed at the durable door is catalogued, and every owe site is read", () => {
+    // Non-vacuous: today's owe sites name well over 15 types (sessions,
+    // links, goals, messages, sync progress); a broken owe pass finds none.
+    expect(result.owed.size).toBeGreaterThan(15);
+    expect(result.owed.has("link.release.completed")).toBe(true);
+    expect(result.owed.has("message.sent")).toBe(true);
+    const uncatalogued = [...result.owed.entries()]
+      .filter(([t]) => !CATALOG_BY_TYPE.has(t))
+      .map(([t, sites]) => `${t} (${sites.map((s) => s.where).join(", ")})`);
+    expect(
+      uncatalogued,
+      "the owe door refuses these at run time: catalogue each in packages/events/src/event-types.ts (or logged-event-types.ts) before owing it"
+    ).toEqual([]);
+    const unread = [
+      ...(result.unresolved.get("oweEvent") ?? []),
+      ...(result.unresolved.get("oweEvent(log)") ?? []),
+    ];
+    expect(
+      unread,
+      "an owe site whose type this scan cannot read is a type the door may refuse unproven: name its subjectType and action (or type) as literals or UPPER_CASE constants"
     ).toEqual([]);
   });
 

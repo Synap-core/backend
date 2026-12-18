@@ -293,6 +293,8 @@ beforeAll(async () => {
   await h.client!.exec(migration("0389_session_runners_model.sql"));
   await h.client!.exec(migration("0497_session_runners_run_end.sql"));
   await h.client!.exec(migration("0510_session_runners_fence.sql"));
+  await h.client!.exec(migration("0537_session_runners_verdict_reason.sql"));
+  await h.client!.exec(migration("0538_session_runners_fence_actor.sql"));
   await q(
     `insert into users (id, email, name, timezone, user_type, agent_type, host_user_id) values
       ($1, 'o@example.test', 'Owner', 'UTC', 'human', null, null),
@@ -1309,6 +1311,112 @@ describe("a worker's run on its runner row (0497)", () => {
     });
     const [r] = await loadSessionRunners(sessionId);
     expect(r).toMatchObject({ state: "ended", live: false });
+  });
+
+  it("the end's reason (0537) is stored with its verdict and served as verdictReason, on the row the run made and on one it never named", async () => {
+    const why =
+      "un environnement inscriptible est nécessaire pour créer le pack Musique.";
+    const reasonOf = async (sessionId: string) =>
+      (
+        await q<{ verdict_reason: string | null }>(
+          `select verdict_reason from session_runners where session_id = $1 and process_key = $2`,
+          [sessionId, RUN]
+        )
+      ).rows[0]?.verdict_reason;
+    // A run that died before its first call: its end report creates the row.
+    const first = await seed();
+    await call(report(OWNER), {
+      state: "ended",
+      headers: {
+        "x-synap-session": first.sessionId,
+        "x-synap-runner": "synap-worker/1.13.3",
+        "x-synap-run-exit": "0",
+        "x-synap-run-verdict": "blocked",
+        "x-synap-run-reason": encodeURIComponent(why),
+      },
+    });
+    expect(await reasonOf(first.sessionId)).toBe(why);
+    const [served] = await loadSessionRunners(first.sessionId);
+    expect(served).toMatchObject({
+      state: "ended",
+      verdict: "blocked",
+      verdictReason: why,
+    });
+
+    // A row the run made while busy: the end moves it, with the reason.
+    const { sessionId } = await seed();
+    await call(report(OWNER), {
+      state: "busy",
+      headers: { "x-synap-session": sessionId },
+    });
+    expect(await reasonOf(sessionId)).toBeNull();
+    await new Promise((r) => setTimeout(r, 5));
+    await call(report(OWNER), {
+      state: "ended",
+      headers: {
+        "x-synap-session": sessionId,
+        "x-synap-run-exit": "0",
+        "x-synap-run-verdict": "blocked",
+        "x-synap-run-reason": encodeURIComponent(why),
+      },
+    });
+    expect(await ledger(sessionId)).toMatchObject({
+      state: "ended",
+      verdict: "blocked",
+    });
+    expect(await reasonOf(sessionId)).toBe(why);
+    expect((await loadSessionRunners(sessionId))[0]).toMatchObject({
+      verdictReason: why,
+    });
+  });
+
+  it("a reason never stands without its verdict: alone it is not stored, and a new verdict brings its own", async () => {
+    const { sessionId } = await seed();
+    const reasonOf = async () =>
+      (
+        await q<{ verdict: string | null; verdict_reason: string | null }>(
+          `select verdict, verdict_reason from session_runners where session_id = $1 and process_key = $2`,
+          [sessionId, RUN]
+        )
+      ).rows[0];
+    await call(report(OWNER), {
+      state: "ended",
+      headers: {
+        "x-synap-session": sessionId,
+        "x-synap-run-exit": "1",
+        "x-synap-run-reason": encodeURIComponent("no verdict said"),
+      },
+    });
+    expect(await reasonOf()).toEqual({ verdict: null, verdict_reason: null });
+    await new Promise((r) => setTimeout(r, 5));
+    await call(report(OWNER), {
+      state: "ended",
+      headers: {
+        "x-synap-session": sessionId,
+        "x-synap-run-exit": "1",
+        "x-synap-run-verdict": "failed",
+        "x-synap-run-reason": encodeURIComponent("the tests failed"),
+      },
+    });
+    expect(await reasonOf()).toEqual({
+      verdict: "failed",
+      verdict_reason: "the tests failed",
+    });
+    // The same end said again with another verdict and no reason: the old
+    // reason does not ride on the new verdict.
+    await new Promise((r) => setTimeout(r, 5));
+    await call(report(OWNER), {
+      state: "ended",
+      headers: {
+        "x-synap-session": sessionId,
+        "x-synap-run-exit": "1",
+        "x-synap-run-verdict": "blocked",
+      },
+    });
+    expect(await reasonOf()).toEqual({
+      verdict: "blocked",
+      verdict_reason: null,
+    });
   });
 
   it("an end on a row it never named (an older worker): recorded past the window too", async () => {

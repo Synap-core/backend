@@ -60,6 +60,9 @@ import { en, fr } from "./copy";
 import { RequestRules } from "./request-rules";
 import { useCreateGovernanceRule } from "../../../../_lib/presence/use-sensitive-actions";
 import { PodDefaults } from "./pod-defaults";
+import { PodModeCard } from "./pod-mode";
+import { PodPurposeCard } from "./pod-purpose-card";
+import { AppearanceSetting } from "./appearance";
 import { useConsoleRole } from "../../../components/side-nav-role";
 
 const CATALOGS = { en, fr };
@@ -83,6 +86,7 @@ export function ReviewSettings() {
       <PageHeader title={t("title")} description={t("description")} />
       <div className="flex flex-col gap-4">
         <LanguageSetting />
+        <AppearanceSetting />
 
         <SectionCard
           title={t("groupBy.title")}
@@ -137,6 +141,8 @@ export function ReviewSettings() {
           </ul>
         </SectionCard>
 
+        <PodPurposeCard />
+        <PodModeCard />
         <PodDefaults />
         {isAdmin && <HandOffRules />}
         <RequestRules />

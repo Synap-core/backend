@@ -52,6 +52,7 @@ import {
   focusSessions,
   projects,
   links,
+  liveLinkWhere,
   messages,
   users,
   and,
@@ -112,9 +113,13 @@ import {
   sessionWaitingOnQuestion,
 } from "../status/status-facts.js";
 import {
-  isSessionWorkingNow,
   SESSION_WORKING_WINDOW_MS,
+  sessionLiveEnd,
+  sessionLiveState,
+  type RunEndLabelKey,
   type SessionActivityLive,
+  type SessionLiveEnd,
+  type SessionLiveState,
 } from "@synap-core/types/run-activity";
 import {
   resolveSessionTitle,
@@ -174,6 +179,7 @@ import {
 } from "./rerun-session.js";
 import { readSessionRunManifest } from "../intake/record-session-run-manifest.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
+import { proposalHeading } from "@synap-core/types/proposals/readings";
 import {
   SECTION_UPDATE_ACTION,
   SESSION_NARRATIVE_ACTION,
@@ -207,7 +213,10 @@ import {
   readSessionExternalAgent,
   type SessionExternalAgent,
 } from "../agent-dispatch/session-external-agent.js";
-import { loadSessionLiveness } from "../runs/session-liveness.js";
+import {
+  endedWithLabelKey,
+  loadSessionLiveness,
+} from "../runs/session-liveness.js";
 import { readSessionRoom, type PacketRoomSection } from "./room-messages.js";
 import { readSessionGates, type PacketGatesSection } from "./session-gates.js";
 import {
@@ -1093,11 +1102,21 @@ export interface ContinuationPacket {
    * activity (`null` = nothing happened yet). The answer flips to idle on its
    * own `windowMs` after `lastActivityAt`; a reader that keeps the packet
    * re-judges with `isSessionWorkingNow` rather than trusting a stale `state`.
+   * `ended`: the session's newest run ended and none is live (`sessionLiveState`,
+   * finding 6a5973e9) — how, in `ended`.
    */
   live:
     | {
         status: "ok";
-        state: "working" | "idle";
+        state: SessionLiveState;
+        /**
+         * How the newest run ended, when `state` is `ended` (else null): what
+         * it left behind (`delivered` / `blocked` / `no_result`), the key
+         * of its words (`labelKey`, status `run_<result>`: the reader
+         * resolves it with `resolveStatusLabel`), its verdict and exit code
+         * as the run said them, and when.
+         */
+        ended: (SessionLiveEnd & { labelKey: RunEndLabelKey }) | null;
         turnInFlight: boolean;
         since: string | null;
         lastActivityAt: string | null;
@@ -1413,6 +1432,31 @@ async function readStageRuns(
   };
 }
 
+/**
+ * A pending proposal's title: the ONE title reader's (`proposalHeading`) when
+ * a reading names it (an import says "Import 239 files", a capture what it
+ * saves), else the verb + noun of its type and name. The next move quotes it
+ * ("Review: …"), so it reads as the run page and the request do.
+ */
+function pendingProposalTitle(r: {
+  proposalType: string;
+  targetType: string;
+  data: unknown;
+}): string {
+  const read = proposalHeading(
+    { proposalType: r.proposalType, targetType: r.targetType, data: r.data },
+    r.data
+  );
+  return read.generic
+    ? buildObjectActionTitle({
+        action: r.proposalType,
+        objectKind: r.targetType,
+        objectName: extractProposalName(r.data) ?? null,
+        mood: "imperative",
+      })
+    : read.heading;
+}
+
 async function readPendingProposals(
   database: typeof db,
   sessionId: string
@@ -1442,12 +1486,7 @@ async function readPendingProposals(
     total: Number(totalRow?.n ?? 0),
     items: rows.map((r) => ({
       id: r.id,
-      title: buildObjectActionTitle({
-        action: r.proposalType,
-        objectKind: r.targetType,
-        objectName: extractProposalName(r.data) ?? null,
-        mood: "imperative",
-      }),
+      title: pendingProposalTitle(r),
       proposalType: r.proposalType,
       createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : null,
     })),
@@ -1509,6 +1548,8 @@ async function readInboundSessions(
   const where = and(
     eq(links.fromType, "session"),
     eq(links.toType, "session"),
+    // What waits, runs or was spawned NOW: a released link is history (L5).
+    liveLinkWhere(),
     eq(links.linkType, linkType),
     eq(links.toId, sessionId),
     sessionReadableWhere(reader)
@@ -1593,6 +1634,8 @@ async function readOutboundSessions(
   const where = and(
     eq(links.fromType, "session"),
     eq(links.toType, "session"),
+    // What waits, runs or was spawned NOW: a released link is history (L5).
+    liveLinkWhere(),
     eq(links.linkType, linkType),
     eq(links.fromId, sessionId),
     sessionReadableWhere(reader)
@@ -2776,8 +2819,10 @@ function pullRequestMove(
  *  2. `blocker_dropped` while a blocker ENDED WITHOUT DELIVERING (a session
  *     cancelled or failed, a track archived, an entity lost) and nothing has
  *     replaced it — founder decision 2026-10-22: the work this session waited
- *     on never happened, so it must RE-PLAN (remove the dependency, or link the
- *     session that replaces it), never proceed as if it had been delivered.
+ *     on never happened, so it must RE-PLAN (let the dependency go: it is
+ *     released with its reason and kept as history, never deleted; or link
+ *     the session that replaces it), never proceed as if it had been
+ *     delivered.
  *     The AI's move: re-planning is the session's own work, and it has the
  *     doors (`synap_update_session` `removeBlockedBySessionIds` /
  *     `addBlockedBySessionIds`; a `replaces` link through the link doors).
@@ -2938,7 +2983,7 @@ export function deriveNextMove(input: {
         kind: "blocker_dropped",
         actor: "ai",
         label: `Re-plan without ${name}`,
-        reason: `This session waited on ${name}, which ended without delivering${how}${others}. Its work cannot go ahead as planned: remove that dependency if the work no longer needs it, or wait on the session that retries it instead.`,
+        reason: `This session waited on ${name}, which ended without delivering${how}${others}. Its work cannot go ahead as planned: let that dependency go if the work no longer needs it (it is released and kept as history, never deleted), or wait on the session that retries it instead.`,
         ...(gone.kind === "session" ? { sessionId: gone.id } : {}),
       };
     }
@@ -3737,7 +3782,8 @@ export async function projectContinuationPacket(
   const live: ContinuationPacket["live"] = liveFacts
     ? {
         status: "ok",
-        state: isSessionWorkingNow(liveFacts, measuredAt) ? "working" : "idle",
+        state: sessionLiveState(liveFacts, measuredAt),
+        ended: endedWithLabelKey(sessionLiveEnd(liveFacts, measuredAt)),
         turnInFlight: liveFacts.turnInFlight,
         since: toIso(
           liveFacts.turnInFlight

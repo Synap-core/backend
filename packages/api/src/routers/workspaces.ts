@@ -46,6 +46,7 @@ import {
   drizzleSql,
   projectWorkspaceSettings,
   type WorkspaceDefinitionInput,
+  holdEchoes,
 } from "@synap/database";
 import type { LayerTwoBody } from "../services/template-apply/index.js";
 import { cpCatalogCache } from "@synap/database/schema";
@@ -75,7 +76,12 @@ import {
 import { auditLog } from "../utils/audit-log.js";
 import { assertPackageTierAccess } from "../utils/tier-check.js";
 import { invalidCatalogDefinition } from "../services/package-updates/refusals.js";
-import { emitSideEffects, getBoss } from "@synap/events";
+import {
+  dispatchOwed,
+  emitSideEffects,
+  getBoss,
+  oweEvent,
+} from "@synap/events";
 import { storage } from "@synap/storage";
 import { workspaceRuntimePrimarySurfaceSchema } from "../schemas/workspace-primary-surface.js";
 import {
@@ -175,28 +181,46 @@ const coreProcedures = {
       // its emitCompleted() append would silently never reach the
       // realtime/materialization/sync hooks.
       const eventRepo = eventRepository;
-      const workspaceRepo = new WorkspaceRepository(dbConn, eventRepo);
 
-      const created = await workspaceRepo.create(
-        {
-          id: workspaceId,
-          name: input.name,
-          ownerId: ctx.userId,
-          settings,
-        },
-        ctx.userId
-      );
+      // The row, the creator's seat and the fact commit together (durable
+      // events W-d2).
+      const echoes = holdEchoes(eventRepo);
+      const { created, owed } = await dbConn.transaction(async (tx) => {
+        const row = await new WorkspaceRepository(tx, echoes.repo).create(
+          {
+            id: workspaceId,
+            name: input.name,
+            ownerId: ctx.userId,
+            settings,
+          },
+          ctx.userId
+        );
 
-      // 2b. Auto-add creator as owner member
-      const memberRepo = new WorkspaceMemberRepository(dbConn, eventRepo);
-      await memberRepo.add(
-        {
-          workspaceId,
+        // 2b. Auto-add creator as owner member
+        await new WorkspaceMemberRepository(tx, echoes.repo).add(
+          {
+            workspaceId,
+            userId: ctx.userId,
+            role: "owner",
+          },
+          ctx.userId
+        );
+
+        // The new space's own id: `automation-trigger-match` takes only a
+        // workspace-scoped event, so without it a trigger on "Space created"
+        // fired for template-made spaces (template-door.ts) and never here.
+        const owedFact = await oweEvent(tx, {
+          subjectType: "workspace",
+          action: "create",
+          subjectId: workspaceId,
           userId: ctx.userId,
-          role: "owner",
-        },
-        ctx.userId
-      );
+          workspaceId,
+          data: {},
+          delivery: "full",
+        });
+        return { created: row, owed: owedFact };
+      });
+      await echoes.flush();
 
       // 2c. Materialize pod owner/admins so they can administer this workspace's
       // shared entities inline. GATED to pod_visible/pod_joinable ONLY — a
@@ -228,17 +252,8 @@ const coreProcedures = {
         },
       });
 
-      // 4. Side-effects
-      emitSideEffects({
-        subjectType: "workspace",
-        action: "create",
-        subjectId: workspaceId,
-        userId: ctx.userId,
-        // The new space's own id: `automation-trigger-match` takes only a
-        // workspace-scoped event, so without it a trigger on "Space created"
-        // fired for template-made spaces (template-door.ts) and never here.
-        workspaceId,
-      });
+      // 4. Side-effects: the owed fact's delivery.
+      await dispatchOwed(owed);
 
       // 5. Enqueue workspace-init for default whiteboard/views/commands
       try {
@@ -608,7 +623,6 @@ const coreProcedures = {
       // its emitCompleted() append would silently never reach the
       // realtime/materialization/sync hooks.
       const eventRepo = eventRepository;
-      const workspaceRepo = new WorkspaceRepository(dbConn, eventRepo);
 
       // CONTRACT PHASE (Governance Convergence): never persist the
       // `settings.aiGovernance.autoApproveFor` JSONB sub-key. Strip it from what
@@ -638,19 +652,33 @@ const coreProcedures = {
       // a round-trip can neither erase nor plant them, and their promoted
       // columns (package_slug, provisioning_*) are never nulled by a save that
       // omitted them.
-      await workspaceRepo.update(
-        input.id,
-        {
-          name: input.name || undefined,
-          // Blank clears (null); absent leaves it untouched.
-          ...(input.description !== undefined
-            ? { description: input.description.trim() || null }
-            : {}),
-          settings: settingsToPersist || undefined,
-          preserveSettingsKeys: SERVER_OWNED_WORKSPACE_SETTINGS_KEYS,
-        },
-        ctx.userId
-      );
+      // The write and its fact commit together (durable events W-d2).
+      const echoes = holdEchoes(eventRepo);
+      const owed = await dbConn.transaction(async (tx) => {
+        await new WorkspaceRepository(tx, echoes.repo).update(
+          input.id,
+          {
+            name: input.name || undefined,
+            // Blank clears (null); absent leaves it untouched.
+            ...(input.description !== undefined
+              ? { description: input.description.trim() || null }
+              : {}),
+            settings: settingsToPersist || undefined,
+            preserveSettingsKeys: SERVER_OWNED_WORKSPACE_SETTINGS_KEYS,
+          },
+          ctx.userId
+        );
+        return oweEvent(tx, {
+          subjectType: "workspace",
+          action: "update",
+          subjectId: input.id,
+          userId: ctx.userId,
+          workspaceId: input.id,
+          data: {},
+          delivery: "full",
+        });
+      });
+      await echoes.flush();
 
       // Workspace overlay of per-kind AI posture changed → drop cached merges
       if (input.settings && "profileAiPosture" in input.settings) {
@@ -685,14 +713,8 @@ const coreProcedures = {
         },
       });
 
-      // 4. Side-effects
-      emitSideEffects({
-        subjectType: "workspace",
-        action: "update",
-        subjectId: input.id,
-        userId: ctx.userId,
-        workspaceId: input.id,
-      });
+      // 4. Side-effects: the owed fact's delivery.
+      await dispatchOwed(owed);
 
       return {
         status: "updated" as const,
@@ -883,13 +905,26 @@ const coreProcedures = {
       }
 
       const dbConn = await getDb();
-      const workspaceRepo = new WorkspaceRepository(dbConn, eventRepository);
-      await workspaceRepo.setHealthIgnore(
-        input.workspaceId,
-        ignore.key,
-        ignore.reason,
-        ctx.userId
-      );
+      // The write and its fact commit together (durable events W-d2).
+      const echoes = holdEchoes(eventRepository);
+      const owed = await dbConn.transaction(async (tx) => {
+        await new WorkspaceRepository(tx, echoes.repo).setHealthIgnore(
+          input.workspaceId,
+          ignore.key,
+          ignore.reason,
+          ctx.userId
+        );
+        return oweEvent(tx, {
+          subjectType: "workspace",
+          action: "update",
+          subjectId: input.workspaceId,
+          userId: ctx.userId,
+          workspaceId: input.workspaceId,
+          data: {},
+          delivery: "full",
+        });
+      });
+      await echoes.flush();
 
       auditLog({
         subjectType: "workspaces",
@@ -900,13 +935,7 @@ const coreProcedures = {
         workspaceId: input.workspaceId,
         data,
       });
-      emitSideEffects({
-        subjectType: "workspace",
-        action: "update",
-        subjectId: input.workspaceId,
-        userId: ctx.userId,
-        workspaceId: input.workspaceId,
-      });
+      await dispatchOwed(owed);
 
       return {
         status: "updated" as const,
@@ -965,12 +994,25 @@ const coreProcedures = {
       }
 
       const dbConn = await getDb();
-      const workspaceRepo = new WorkspaceRepository(dbConn, eventRepository);
-      await workspaceRepo.setIdentityIcon(
-        input.workspaceId,
-        input.icon,
-        ctx.userId
-      );
+      // The write and its fact commit together (durable events W-d2).
+      const echoes = holdEchoes(eventRepository);
+      const owed = await dbConn.transaction(async (tx) => {
+        await new WorkspaceRepository(tx, echoes.repo).setIdentityIcon(
+          input.workspaceId,
+          input.icon,
+          ctx.userId
+        );
+        return oweEvent(tx, {
+          subjectType: "workspace",
+          action: "update",
+          subjectId: input.workspaceId,
+          userId: ctx.userId,
+          workspaceId: input.workspaceId,
+          data: {},
+          delivery: "full",
+        });
+      });
+      await echoes.flush();
 
       auditLog({
         subjectType: "workspaces",
@@ -981,13 +1023,7 @@ const coreProcedures = {
         workspaceId: input.workspaceId,
         data,
       });
-      emitSideEffects({
-        subjectType: "workspace",
-        action: "update",
-        subjectId: input.workspaceId,
-        userId: ctx.userId,
-        workspaceId: input.workspaceId,
-      });
+      await dispatchOwed(owed);
 
       return {
         status: "updated" as const,
@@ -1088,34 +1124,48 @@ const coreProcedures = {
       // its emitCompleted() append would silently never reach the
       // realtime/materialization/sync hooks.
       const eventRepo = eventRepository;
-      const workspaceRepo = new WorkspaceRepository(dbConn, eventRepo);
 
-      if (input.serviceId) {
-        await workspaceRepo.mergeSettings(
-          input.workspaceId,
-          { intelligenceServiceId: input.serviceId },
-          ctx.userId
-        );
-      } else {
-        // `null` = follow the pod default: REMOVE the key. `mergeSettings` can
-        // only add keys (`settings || patch`, and JSON drops an `undefined`),
-        // so `{ intelligenceServiceId: undefined }` was a silent no-op that
-        // answered "updated" while the space stayed pinned. Same
-        // strip-and-replace as `intelligenceRegistry.disconnectFromWorkspace`.
-        const { intelligenceServiceId: _cleared, ...rest } =
-          (workspace.settings as Record<string, unknown> | null) ?? {};
-        // The server-owned keys (the template state among them) are carried
-        // over from the STORED row inside the same UPDATE, so a template write
-        // landing between the read above and this replace is never reverted.
-        await workspaceRepo.update(
-          input.workspaceId,
-          {
-            settings: rest,
-            preserveSettingsKeys: SERVER_OWNED_WORKSPACE_SETTINGS_KEYS,
-          },
-          ctx.userId
-        );
-      }
+      // The write and its fact commit together (durable events W-d2).
+      const echoes = holdEchoes(eventRepo);
+      const owed = await dbConn.transaction(async (tx) => {
+        const workspaceRepo = new WorkspaceRepository(tx, echoes.repo);
+        if (input.serviceId) {
+          await workspaceRepo.mergeSettings(
+            input.workspaceId,
+            { intelligenceServiceId: input.serviceId },
+            ctx.userId
+          );
+        } else {
+          // `null` = follow the pod default: REMOVE the key. `mergeSettings` can
+          // only add keys (`settings || patch`, and JSON drops an `undefined`),
+          // so `{ intelligenceServiceId: undefined }` was a silent no-op that
+          // answered "updated" while the space stayed pinned. Same
+          // strip-and-replace as `intelligenceRegistry.disconnectFromWorkspace`.
+          const { intelligenceServiceId: _cleared, ...rest } =
+            (workspace.settings as Record<string, unknown> | null) ?? {};
+          // The server-owned keys (the template state among them) are carried
+          // over from the STORED row inside the same UPDATE, so a template write
+          // landing between the read above and this replace is never reverted.
+          await workspaceRepo.update(
+            input.workspaceId,
+            {
+              settings: rest,
+              preserveSettingsKeys: SERVER_OWNED_WORKSPACE_SETTINGS_KEYS,
+            },
+            ctx.userId
+          );
+        }
+        return oweEvent(tx, {
+          subjectType: "workspace",
+          action: "update",
+          subjectId: input.workspaceId,
+          userId: ctx.userId,
+          workspaceId: input.workspaceId,
+          data: {},
+          delivery: "full",
+        });
+      });
+      await echoes.flush();
 
       // 3. Audit log
       auditLog({
@@ -1131,14 +1181,8 @@ const coreProcedures = {
         },
       });
 
-      // 4. Side-effects
-      emitSideEffects({
-        subjectType: "workspace",
-        action: "update",
-        subjectId: input.workspaceId,
-        userId: ctx.userId,
-        workspaceId: input.workspaceId,
-      });
+      // 4. Side-effects: the owed fact's delivery.
+      await dispatchOwed(owed);
 
       return {
         status: "updated" as const,
@@ -1178,9 +1222,26 @@ const coreProcedures = {
       // its emitCompleted() append would silently never reach the
       // realtime/materialization/sync hooks.
       const eventRepo = eventRepository;
-      const workspaceRepo = new WorkspaceRepository(dbConn, eventRepo);
 
-      await workspaceRepo.delete(input.id, ctx.userId);
+      // The delete and its fact commit together (durable events W-d2): the
+      // repository's own transaction runs as a savepoint of this one.
+      const echoes = holdEchoes(eventRepo);
+      const owed = await dbConn.transaction(async (tx) => {
+        await new WorkspaceRepository(tx, echoes.repo).delete(
+          input.id,
+          ctx.userId
+        );
+        return oweEvent(tx, {
+          subjectType: "workspace",
+          action: "delete",
+          subjectId: input.id,
+          userId: ctx.userId,
+          workspaceId: input.id,
+          data: {},
+          delivery: "full",
+        });
+      });
+      await echoes.flush();
 
       // 3. Audit log
       auditLog({
@@ -1193,14 +1254,8 @@ const coreProcedures = {
         data: { id: input.id },
       });
 
-      // 4. Side-effects
-      emitSideEffects({
-        subjectType: "workspace",
-        action: "delete",
-        subjectId: input.id,
-        userId: ctx.userId,
-        workspaceId: input.id,
-      });
+      // 4. Side-effects: the owed fact's delivery.
+      await dispatchOwed(owed);
 
       return {
         status: "deleted" as const,

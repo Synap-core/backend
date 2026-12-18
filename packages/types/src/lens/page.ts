@@ -225,8 +225,9 @@ export function lensOutputOfSignal(signal: LensPageSignal): LensOutput | null {
  * `batchHappenedItems`: each ledger row, and each data change the pod named
  * (`event` signals carrying `event`). An event the pod could not read as a
  * record change is not a data line and is left out — never drawn as a raw
- * token. (Under a project or track the pod sends no events: they carry no
- * project column, so that Happened is the ledger alone.)
+ * token. (Under a project the pod sends the events of its filed records and
+ * its sessions; under a track it sends none, so that Happened is the ledger
+ * alone.)
  */
 export function happenedItems(
   signals: readonly LensPageSignal[]

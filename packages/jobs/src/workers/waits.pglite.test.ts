@@ -1283,6 +1283,65 @@ describe("W-seam: an effect registered from outside fires for any origin", () =>
     }
   });
 
+  it("not_yet: met, but the effect's own re-check says not yet: nothing written, the Wait waits on and fires once on the next fact", async () => {
+    let notYet = true;
+    const fx = fixtureEffect();
+    registerWaitEffect("move_status", {
+      async apply(tx, input) {
+        if (!notYet) return fx.handler.apply(tx, input);
+        // A write before the answer: rolled back with it.
+        await (tx as typeof db).execute(
+          drizzleSql`update focus_sessions set goal = 'too early' where id = ${input.wait.subjectId}`
+        );
+        return { status: "not_yet" as const, outcomeCode: "fixture_not_yet" };
+      },
+    });
+    try {
+      const thing = await session();
+      const subject = await session();
+      const id = await fixtureWait(subject, {
+        moves: `focus_session:${thing}`,
+        to: "ended",
+      });
+      await deliver(await closeThing(thing));
+      expect(await drain()).toEqual(["waiting"]);
+      expect(await goalOf(subject)).toBe("g");
+      expect(await waitRow(id)).toMatchObject({
+        state: "waiting",
+        outcome_code: null,
+      });
+      expect(await waitEvents(id)).toEqual(["wait.created"]);
+      // Judged again (a redelivery): still not yet, still nothing written.
+      expect(
+        await evaluateWait({ waitId: id, eventId: null, why: "event" })
+      ).toBe("waiting");
+      expect(await waitEvents(id)).toEqual(["wait.created"]);
+
+      // The thing is reopened and ends again; now the effect applies, once.
+      notYet = false;
+      await setSessionStatus(db, {
+        sessionId: thing,
+        from: "closed",
+        to: "active",
+        actor: HUMAN,
+      });
+      const again = await closeThing(thing);
+      await deliver(again);
+      expect(await drain()).toEqual(["fired"]);
+      expect(await goalOf(subject)).toBe("effected");
+      expect(await waitRow(id)).toMatchObject({
+        state: "fired",
+        outcome_code: "met",
+      });
+      expect(await waitEvents(id)).toEqual(["wait.created", "wait.fired"]);
+      await deliver(again);
+      await drain();
+      expect(fx.calls.filter((c) => c.wait.id === id)).toHaveLength(1);
+    } finally {
+      registerWaitEffect("move_status", null);
+    }
+  });
+
   it("a handler that throws (a transient fault) rolls the fire back and leaves the Wait waiting, to be tried again", async () => {
     let fail = true;
     const fx = fixtureEffect();
@@ -1974,6 +2033,74 @@ describe("W-off: hold-resume's evaluation switched off, only once its rule is me
       "wait.created",
       "wait.superseded",
     ]);
+  });
+
+  it("W-off-d: switched off, a depth-capped pause stays paused for good (no hold-resume wake, no Waits tick, sweep or safety net resumes it); its owner's notice is the durable wait.superseded row, and it is counted ended, never unbound", async () => {
+    await ask("off");
+    await cleanWeek();
+    expect((await holdResumeSwitch()).off).toBe(true);
+    // A hold's Waits are its mover's (the pause transition's `userId`, as
+    // `listHolds` reads it): the agent pauses for u1, who owns the session.
+    const OWNER = AGENT.userId;
+    const capped = await session("active", OWNER);
+    const deepThing = await session();
+    await pause(capped, { moves: `focus_session:${deepThing}` });
+    // What it waits on moves at the chain's cap.
+    const deep = (
+      await setSessionStatus(db, {
+        sessionId: deepThing,
+        from: "active",
+        to: "closed",
+        actor: { kind: "system" },
+        cause: {
+          by: "reaction",
+          reactionId: "r",
+          transitionId: "t-w-off-d",
+          chainId: "w-off-d",
+          depth: MAX_AUTOMATION_CHAIN_DEPTH,
+        },
+      })
+    ).transitions[0]!;
+    const later = offSweep(new Date(Date.now() + 60_000));
+    await deliver(deep);
+    await drain(later);
+    const capWait = await resumeWaitOf(capped);
+    expect(capWait).toMatchObject({
+      state: "superseded",
+      outcome_code: "chain_depth",
+    });
+
+    // Every later path, switched off: hold-resume however it is woken, the
+    // Waits' tick, their sweep minute and their safety net, hours later.
+    for (const hours of [1, 25, 24 * HOLD_RESUME_SAFETY_LAPSE_DAYS + 1]) {
+      const at = new Date(Date.now() + hours * 3_600_000);
+      await handleHoldResume({}, at);
+      await handleHoldResume({ waits: { sessionId: capped } }, at);
+      await handleWaits({}, at);
+      const sweepAt = new Date(at);
+      sweepAt.setUTCMinutes(WAITS_SWEEP_MINUTE);
+      await handleWaits({}, sweepAt);
+      await drain(sweepAt);
+      expect(await statusOf(capped)).toBe("paused");
+    }
+    // Terminal: no Wait of the hold came back.
+    expect(
+      (await waitsOf(capped)).filter((w) => w.state === "waiting")
+    ).toEqual([]);
+
+    // The owner's notice: ONE durable row, the owner's, on that Wait.
+    const notice = await q<{ user_id: string; outcome: unknown }>(
+      `select user_id, data->>'outcomeCode' as outcome from events
+        where subject_type = 'wait' and subject_id = $1 and type = 'wait.superseded'`,
+      [capWait!.id]
+    );
+    expect(notice.rows).toEqual([{ user_id: OWNER, outcome: "chain_depth" }]);
+
+    // Counted apart (ended), never unbound: it does not turn the switch
+    // back on (the health metric's value is the unbound count).
+    const found = await holdsWithoutWaits(db);
+    expect(found.ended.map((x) => x.subjectId)).toContain(capped);
+    expect(found.unbound.map((x) => x.subjectId)).not.toContain(capped);
   });
 
   it("the switch is asked in any case: OFF, Off and off (spaces trimmed) all ask it; anything else does not", async () => {

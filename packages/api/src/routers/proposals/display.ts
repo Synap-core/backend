@@ -5,6 +5,9 @@
  * Extracted verbatim from proposals.ts (Wave 5 router-decomposition).
  */
 
+// The ops a cell's source names: ONE derivation with the cell write door
+// (`readsNamedInSource`), which stores the read half on a cell that states none.
+import { cellBridgeOpsNamedIn } from "@synap-core/types/cell-bridge";
 import {
   db,
   eq,
@@ -145,6 +148,7 @@ import type {
   ProposalReviewGraph,
   CompositeProposalData,
   CompositeCreateEntityOp,
+  CompositeCreateProjectOp,
   CompositeCreateRelationOp,
   CompositeUpdateOperation,
   ProposalPartReach,
@@ -708,6 +712,11 @@ export async function enrichProposalsForDisplay(
           // Its real title, for an op whose own title is only its ref
           // ("p1"): same batched, name-floored entity join.
           relationEndpointIds.push(op.existingEntityId);
+        } else if (op.op === "update_entity" && isLikelyUUID(op.entityId)) {
+          // The record an update rewrites: its name, its kind and (while
+          // pending) its values now, for the update's card. Same batched,
+          // name-floored join.
+          relationEndpointIds.push(op.entityId);
         }
       }
     }
@@ -2098,7 +2107,23 @@ export async function enrichProposalsForDisplay(
         : undefined,
       resolveEntityTitle: resolveEntityTitleScoped,
       existingRolesByEntityId,
-      ...skillUpdateReads(row, skillTargetById),
+      ...withEntityUpdateReads(
+        skillUpdateReads(row, skillTargetById),
+        (entityId) => {
+          // The record an `update_entity` rewrites, on this proposal's lens
+          // (the same floor as every entity title on this row).
+          const meta = entityById.get(entityId);
+          if (!meta) return undefined;
+          if (
+            meta.workspaceId !== null &&
+            meta.workspaceId !== row.workspaceId
+          ) {
+            return undefined;
+          }
+          return meta;
+        },
+        isLiveProposalStatus(row.status)
+      ),
       ...playbookUpdateReads(row, playbookTargetById),
       ...(isLiveProposalStatus(row.status)
         ? { stepSkills: stepSkillsFor(row.workspaceId) }
@@ -2426,6 +2451,64 @@ function skillUpdateReads(
         requiredTools: skill.requiredTools,
       });
       return reach ? { ...skill, reach } : skill;
+    },
+  };
+}
+
+/** What the review reads of a record an update rewrites (the entity batch row). */
+interface EntityUpdateTargetRow {
+  title: string | null;
+  preview: string | null;
+  type: string | null;
+  properties: unknown;
+}
+
+/**
+ * An `update_entity` names the record it rewrites (its title, its kind) and,
+ * while still pending, what each of its fields holds now (its properties, its
+ * title), so its card reads "Hashguard · Folder: — → 5. Projects/…" instead of
+ * "Entity" over a JSON object (S3 run 6121331d). Once applied the record
+ * holds the proposed values: only the name is read. Composed after the skill
+ * reads: a skill update keeps its own.
+ */
+function withEntityUpdateReads(
+  reads: {
+    resolveUpdateTarget?: UpdateTargetResolver;
+    targetBefore?: Readonly<Record<string, unknown>>;
+  },
+  entityOf: (entityId: string) => EntityUpdateTargetRow | undefined,
+  live: boolean
+): {
+  resolveUpdateTarget: UpdateTargetResolver;
+  targetBefore?: Readonly<Record<string, unknown>>;
+} {
+  const skill = reads.resolveUpdateTarget;
+  return {
+    ...reads,
+    resolveUpdateTarget: (kind, targetId) => {
+      const fromSkill = skill?.(kind, targetId);
+      if (fromSkill || kind !== "entity") return fromSkill;
+      const row = entityOf(targetId);
+      if (!row) return undefined;
+      const name = row.title?.trim() || row.preview?.trim() || undefined;
+      const properties =
+        row.properties &&
+        typeof row.properties === "object" &&
+        !Array.isArray(row.properties)
+          ? (row.properties as Record<string, unknown>)
+          : {};
+      return {
+        ...(name ? { name } : {}),
+        ...(row.type ? { profileSlug: row.type } : {}),
+        ...(live
+          ? {
+              values: {
+                ...(row.title ? { title: row.title } : {}),
+                properties,
+              },
+            }
+          : {}),
+      };
     },
   };
 }
@@ -2796,27 +2879,6 @@ const SKILL_BODY_EXCERPT_CHARS = 280;
 /** A cell's source is CODE a person approves: a longer excerpt than a skill's. */
 const CELL_SOURCE_EXCERPT_CHARS = 1200;
 
-/**
- * The bridge ops a cell's source NAMES (`query("op"` / `mutate("op"`), first
- * appearance first: what the approver is told it reads and writes. A text
- * read, like the cell door's own checks: an op name built at run time is not
- * seen.
- */
-export function cellBridgeOpsNamedIn(source: string): {
-  reads: string[];
-  writes: string[];
-} {
-  const reads: string[] = [];
-  const writes: string[] = [];
-  for (const m of source.matchAll(
-    /\b(query|mutate)\(\s*(["'`])([\w.:-]+)\2/g
-  )) {
-    const list = m[1] === "query" ? reads : writes;
-    if (!list.includes(m[3]!)) list.push(m[3]!);
-  }
-  return { reads, writes };
-}
-
 type UpdateReviewKind = NonNullable<
   ProposalReviewGraph["updates"]
 >[number]["kind"];
@@ -2824,6 +2886,8 @@ type UpdateReviewKind = NonNullable<
 /** What the pod read of the row an `update_*` op rewrites, for this viewer. */
 export interface UpdateTargetRead {
   name?: string;
+  /** A record's kind (its profile slug). */
+  profileSlug?: string;
   /** The row's values now, keyed as the op's `patch` names them. */
   values?: Readonly<Record<string, unknown>>;
   /** What the row can reach outside the pod, when it runs something. */
@@ -2836,12 +2900,101 @@ export type UpdateTargetResolver = (
 ) => UpdateTargetRead | undefined;
 
 /** A field value as review text, cut to the excerpt length. */
-function excerptOf(value: unknown): { text: string; truncated: boolean } {
+function excerptOf(
+  value: unknown,
+  max: number = SKILL_BODY_EXCERPT_CHARS
+): { text: string; truncated: boolean } {
   const text = typeof value === "string" ? value : JSON.stringify(value);
   return {
-    text: text.slice(0, SKILL_BODY_EXCERPT_CHARS),
-    truncated: text.length > SKILL_BODY_EXCERPT_CHARS,
+    text: text.slice(0, max),
+    truncated: text.length > max,
   };
+}
+
+/** A record's text an update rewrites, read whole enough to diff word by word. */
+const ENTITY_UPDATE_BEFORE_CHARS = 4000;
+
+/** Did the reviewer (or the import, `not_confirmed`) leave this item out? */
+function leftOutRef(data: CompositeProposalData, ref: string): boolean {
+  const map = (data as { dispositions?: unknown }).dispositions;
+  if (!map || typeof map !== "object") return false;
+  const d = (map as Record<string, unknown>)[ref];
+  return (
+    !!d &&
+    typeof d === "object" &&
+    (d as { status?: unknown }).status === "reject"
+  );
+}
+
+const plainObject = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === "object" && !Array.isArray(v);
+
+/**
+ * The fields an update sets, each its own row. A record's `properties` patch
+ * is drawn per property (its key, the value it sets, what it holds now),
+ * never as one JSON object ("Changed: After: {"folder":…}", S3 run 6121331d).
+ */
+function updateReviewFields(
+  op: CompositeUpdateOperation,
+  target: UpdateTargetRead | undefined
+): NonNullable<ProposalReviewGraph["updates"]>[number]["fields"] {
+  const entity = op.op === "update_entity";
+  // `read`: the pod read this field's value now (a record's properties, a
+  // skill's columns), so an empty one is said empty, never "not read".
+  const sets: Array<{
+    key: string;
+    value: unknown;
+    now: unknown;
+    read: boolean;
+  }> = [];
+  for (const [key, value] of Object.entries(
+    (op.patch ?? {}) as Record<string, unknown>
+  )) {
+    if (value === undefined) continue;
+    if (entity && key === "properties" && plainObject(value)) {
+      const held = target?.values?.properties;
+      const now = plainObject(held) ? held : {};
+      for (const [property, set] of Object.entries(value)) {
+        if (set !== undefined) {
+          sets.push({
+            key: property,
+            value: set,
+            now: now[property],
+            read: plainObject(held),
+          });
+        }
+      }
+      continue;
+    }
+    const values = target?.values;
+    sets.push({
+      key,
+      value,
+      now: values?.[key],
+      read: !entity && !!values && key in values,
+    });
+  }
+  return sets.map(({ key, value, now, read }) => {
+    // A body rewrite shows its new text, not its write envelope.
+    const after = excerptOf(
+      key === "body" && plainObject(value) && "content" in value
+        ? value.content
+        : value
+    );
+    const empty = now === undefined || now === null || now === "";
+    const before = empty
+      ? null
+      : excerptOf(now, entity ? ENTITY_UPDATE_BEFORE_CHARS : undefined);
+    return {
+      key,
+      value: after.text,
+      truncated: after.truncated,
+      ...(before
+        ? { before: before.text, beforeTruncated: before.truncated }
+        : {}),
+      ...(empty && read ? { beforeEmpty: true } : {}),
+    };
+  });
 }
 
 function buildConfigReviewItems(
@@ -2857,6 +3010,8 @@ function buildConfigReviewItems(
   const views: NonNullable<ProposalReviewGraph["views"]> = [];
   const cells: NonNullable<ProposalReviewGraph["cells"]> = [];
   const updates: NonNullable<ProposalReviewGraph["updates"]> = [];
+  /** `<record id>|<in|out>` → its card in `updates` (one card per record). */
+  const entityUpdateAt = new Map<string, number>();
   const workspaces: NonNullable<ProposalReviewGraph["workspaces"]> = [];
   const kinds: NonNullable<ProposalReviewGraph["kinds"]> = [];
   const lifecycles: NonNullable<ProposalReviewGraph["lifecycles"]> = [];
@@ -2887,39 +3042,34 @@ function buildConfigReviewItems(
       const targetId = updateOperationTargetId(op);
       // A rewrite names the row it rewrites and what each field holds now.
       const target = resolveUpdateTarget?.(kind, targetId);
+      const fields = updateReviewFields(op, target);
+      // ONE card per record: the updates of one record (an import's fill and
+      // its text) merge, while they are decided alike (both kept or both left
+      // out: a text filed off stays its own card, its own "Put back").
+      if (op.op === "update_entity") {
+        const key = `${targetId}|${leftOutRef(data, op.ref) ? "out" : "in"}`;
+        const at = entityUpdateAt.get(key);
+        const into = at === undefined ? undefined : updates[at];
+        if (into) {
+          const keys = new Set(fields.map((f) => f.key));
+          into.fields = [
+            ...into.fields.filter((f) => !keys.has(f.key)),
+            ...fields,
+          ];
+          into.refs = [...(into.refs ?? [into.ref]), op.ref];
+          return;
+        }
+        entityUpdateAt.set(key, updates.length);
+      }
       updates.push({
         ref: op.ref,
         op: op.op,
         kind,
         targetId,
         ...(target?.name ? { targetName: target.name } : {}),
+        ...(target?.profileSlug ? { profileSlug: target.profileSlug } : {}),
         ...(target?.reach ? { reach: target.reach } : {}),
-        fields: Object.entries((op.patch ?? {}) as Record<string, unknown>)
-          .filter(([, value]) => value !== undefined)
-          .map(([key, value]) => {
-            // A body rewrite shows its new text, not its write envelope.
-            const after = excerptOf(
-              key === "body" &&
-                value &&
-                typeof value === "object" &&
-                "content" in value
-                ? (value as { content: unknown }).content
-                : value
-            );
-            const now = target?.values?.[key];
-            const before =
-              now === undefined || now === null || now === ""
-                ? null
-                : excerptOf(now);
-            return {
-              key,
-              value: after.text,
-              truncated: after.truncated,
-              ...(before
-                ? { before: before.text, beforeTruncated: before.truncated }
-                : {}),
-            };
-          }),
+        fields,
       });
       return;
     }
@@ -3138,19 +3288,57 @@ const UPDATE_REVIEW_KIND = {
   NonNullable<ProposalReviewGraph["updates"]>[number]["kind"]
 >;
 
+/** One project's review item: the same shape in a plan and outside one. */
+function projectReviewItem(
+  op: CompositeCreateProjectOp
+): NonNullable<ProposalReviewGraph["projects"]>[number] {
+  return {
+    ref: op.ref,
+    name: op.name,
+    ...(op.description ? { description: op.description } : {}),
+    ...(op.subjectRef ? { subjectRef: op.subjectRef } : {}),
+    ...(op.subjectEntityId ? { subjectEntityId: op.subjectEntityId } : {}),
+    ...(op.evidence ? { evidence: op.evidence } : {}),
+  };
+}
+
+/**
+ * A batch with no plan op can still carry projects: a vault import files the
+ * projects its folders become as `create_project` with `resilient: true`
+ * (decision 99b638b1), which apply one by one and so are not plan ops
+ * (`isPlanOperation`). They still need their review item, or the refusal
+ * guard throws for the whole proposal (finding 69037f6d: every vault import
+ * that proposed a project was unreadable). No `isPlan`: the batch is not
+ * all-or-none, and the reviewer keeps unticking a project on its own.
+ */
+function resilientProjectReviewItems(
+  data: CompositeProposalData,
+  renderedOpIndexes: Set<number>
+): Partial<ProposalReviewGraph> {
+  const projects: NonNullable<ProposalReviewGraph["projects"]> = [];
+  data.operations.forEach((op, index) => {
+    if (op.op !== "create_project" || op.resilient !== true) return;
+    renderedOpIndexes.add(index);
+    projects.push(projectReviewItem(op));
+  });
+  return projects.length > 0 ? { projects } : {};
+}
+
 /**
  * The CONNECTED-PLAN half of the review graph: typed project / session /
  * document nodes and ONE session-edge list, derived by `planSessionEdges` —
  * the same function the preflight validates and the materializer applies, so
  * a reviewer sees exactly the edges approval would write. Marks every plan op
- * it renders (the refusal guard's evidence). Returns `{}` for a composite with
- * no plan op, which keeps an entity/relation graph byte-identical.
+ * it renders (the refusal guard's evidence). A composite with no plan op gets
+ * only its resilient projects (`resilientProjectReviewItems`), so an
+ * entity/relation graph stays byte-identical.
  */
 function buildPlanReviewGraph(
   data: CompositeProposalData,
   renderedOpIndexes: Set<number>
 ): Partial<ProposalReviewGraph> {
-  if (!isPlanBatch(data.operations)) return {};
+  if (!isPlanBatch(data.operations))
+    return resilientProjectReviewItems(data, renderedOpIndexes);
   const projects: NonNullable<ProposalReviewGraph["projects"]> = [];
   const sessions: NonNullable<ProposalReviewGraph["sessions"]> = [];
   const documents: NonNullable<ProposalReviewGraph["documents"]> = [];
@@ -3163,16 +3351,7 @@ function buildPlanReviewGraph(
     switch (op.op) {
       case "create_project":
         renderedOpIndexes.add(index);
-        projects.push({
-          ref: op.ref,
-          name: op.name,
-          ...(op.description ? { description: op.description } : {}),
-          ...(op.subjectRef ? { subjectRef: op.subjectRef } : {}),
-          ...(op.subjectEntityId
-            ? { subjectEntityId: op.subjectEntityId }
-            : {}),
-          ...(op.evidence ? { evidence: op.evidence } : {}),
-        });
+        projects.push(projectReviewItem(op));
         return;
       case "create_session": {
         renderedOpIndexes.add(index);

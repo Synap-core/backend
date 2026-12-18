@@ -205,3 +205,187 @@ export function shiftPeriodIn(
     tz
   );
 }
+
+// ── THE ONE DATE RULE: a whole day, a deadline, a trigger ──────────────────
+
+/**
+ * THE ONE DATE RULE (time plan c083faca: "a date with no time stays a date,
+ * never midnight UTC"; the deadline/trigger split is the lead's default, the
+ * plan being silent on it). Every reader of a stored date asks it: Waits,
+ * holds, an ask's `answerBy`, the status watcher, repeating items, signals.
+ *
+ *  - A WHOLE DAY ({@link wholeDayOf}): `2026-12-20`, or that day written as
+ *    midnight with no or a zero offset (`2026-12-20T00:00:00.000Z`, how a
+ *    date picker stores a plain date). It is the OWNER's calendar day.
+ *  - Anything else that parses is an INSTANT ({@link instantIn}); a time with
+ *    no offset (`2026-12-20T09:00`) is a wall-clock time in the OWNER's zone,
+ *    never the server's.
+ *
+ * On a whole day:
+ *  - a DEADLINE ("answer by", "due", "late") falls due at the END of the
+ *    owner's day: {@link dueAtIn};
+ *  - a TRIGGER (a wake, a date Wait, a dated hold's resume) fires at the
+ *    START of the owner's day: {@link startsAtIn}.
+ */
+const WHOLE_DAY_RE =
+  /^\d{4}-\d{2}-\d{2}(?:T00:00(?::00(?:\.0+)?)?(?:Z|[+-]00:?00)?)?$/;
+
+/** `true` for a WHOLE-DAY value (see THE ONE DATE RULE above). */
+export function isWholeDayValue(value: string): boolean {
+  return WHOLE_DAY_RE.test(value.trim());
+}
+
+/**
+ * The calendar day a whole-day value names (`YYYY-MM-DD`), or `null` when
+ * `value` is not a whole-day value or names no real day ("2026-02-31").
+ */
+export function wholeDayOf(value: string): string | null {
+  const v = value.trim();
+  if (!isWholeDayValue(v)) return null;
+  const day = v.slice(0, 10);
+  if (!DATE_RE.test(day)) return null;
+  return dateOfDayNumber(dayNumber(day)) === day ? day : null;
+}
+
+/** A date-time with NO offset: a wall-clock reading, its zone left unsaid. */
+const LOCAL_TIME_RE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?$/;
+
+/**
+ * The instant wall-clock reading `wall` (UTC-epoch ms of the reading) names
+ * in `tz`. A reading that occurs twice (DST ends) is its FIRST occurrence; a
+ * reading the clock skips (DST starts) moves forward by the gap (time plan
+ * T3: the next valid time that day).
+ */
+function wallTimeIn(wall: number, tz: string): number {
+  const ms = ((wall % 1000) + 1000) % 1000;
+  const whole = wall - ms;
+  const offsets = new Set(
+    [whole - DAY_MS, whole, whole + DAY_MS].map((t) => wallMs(t, tz) - t)
+  );
+  let best = Number.POSITIVE_INFINITY;
+  let skipped = Number.POSITIVE_INFINITY;
+  for (const off of offsets) {
+    const t = whole - off;
+    const read = wallMs(t, tz);
+    if (read === whole) best = Math.min(best, t);
+    else if (read > whole) skipped = Math.min(skipped, t);
+  }
+  const at = Number.isFinite(best) ? best : skipped;
+  return (Number.isFinite(at) ? at : whole - (wallMs(whole, tz) - whole)) + ms;
+}
+
+/**
+ * The instant (epoch ms) a date-time names for an owner in `tz`: with an
+ * offset, that instant; with none (`2026-12-20T09:00`), that wall-clock time
+ * in `tz` (UTC when unknown), never the server's. `null` when it is no date.
+ * A whole day is not an instant: ask {@link dueAtIn} or {@link startsAtIn}.
+ */
+export function instantIn(
+  value: string,
+  tz: string = DEFAULT_TIME_ZONE
+): number | null {
+  const v = value.trim();
+  const m = LOCAL_TIME_RE.exec(v);
+  if (m) {
+    const [y, mo, d, h, mi, sec, frac] = m.slice(1).map((x) => x ?? "0");
+    const day = v.slice(0, 10);
+    if (dateOfDayNumber(dayNumber(day)) !== day) return null;
+    if (Number(h) > 23 || Number(mi) > 59 || Number(sec) > 59) return null;
+    const wall = Date.UTC(
+      Number(y),
+      Number(mo) - 1,
+      Number(d),
+      Number(h),
+      Number(mi),
+      Number(sec),
+      Math.floor(Number(`0.${frac}`) * 1000)
+    );
+    return wallTimeIn(wall, timeZoneOr(tz));
+  }
+  const at = Date.parse(v);
+  return Number.isFinite(at) ? at : null;
+}
+
+/**
+ * `true` when reading `value` needs its owner's zone: a whole day, or a
+ * date-time with no offset. An instant with its offset needs none.
+ */
+export function dateNeedsZone(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const v = value.trim();
+  return wholeDayOf(v) !== null || LOCAL_TIME_RE.test(v);
+}
+
+/**
+ * THE DEADLINE rule: the instant (epoch ms) a due value falls due for an
+ * owner whose zone is `tz`.
+ *   - a whole-day value: the END of that calendar day in `tz` (the first
+ *     instant of the next day there), so a thing due on the 20th is late from
+ *     the 21st in its owner's day, never from UTC's 21st;
+ *   - a date-time: its instant ({@link instantIn}).
+ * `null` when the value is not a date. `tz` defaults to UTC; an unknown zone
+ * reads as UTC ({@link timeZoneOr}). The status watcher's "late", the
+ * repeating items' "past due" and an ask's `answerBy` all ask this.
+ */
+export function dueAtIn(
+  value: unknown,
+  tz: string = DEFAULT_TIME_ZONE
+): number | null {
+  if (typeof value !== "string") return null;
+  const v = value.trim();
+  if (v === "") return null;
+  if (isWholeDayValue(v)) {
+    const day = wholeDayOf(v);
+    if (day === null) return null;
+    return dayStartIn(addCalendarDays(day, 1), timeZoneOr(tz)).getTime();
+  }
+  return instantIn(v, tz);
+}
+
+/**
+ * THE TRIGGER rule: the instant (epoch ms) a date fires for an owner whose
+ * zone is `tz`: a whole-day value at the START of that calendar day in `tz`;
+ * a date-time at its instant ({@link instantIn}). `null` when it is no date.
+ * A date Wait, a wake and a dated hold's resume all ask this.
+ */
+export function startsAtIn(
+  value: unknown,
+  tz: string = DEFAULT_TIME_ZONE
+): number | null {
+  if (typeof value !== "string") return null;
+  const v = value.trim();
+  if (v === "") return null;
+  if (isWholeDayValue(v)) {
+    const day = wholeDayOf(v);
+    return day === null ? null : dayStartIn(day, timeZoneOr(tz)).getTime();
+  }
+  return instantIn(v, tz);
+}
+
+/** `true` once `value` has fallen due at `now` in `tz` ({@link dueAtIn}). */
+export function isPastDueIn(
+  value: unknown,
+  tz: string,
+  now: Date | number = Date.now()
+): boolean {
+  const due = dueAtIn(value, tz);
+  return due !== null && due <= (typeof now === "number" ? now : now.getTime());
+}
+
+/**
+ * The calendar day in `tz` a due value falls on: a whole-day value's own day
+ * (whatever the zone), a timestamp's local day in `tz`. `null` when it is not
+ * a date. What "due today / tomorrow / in 3 days" counts from.
+ */
+export function dueDayIn(
+  value: unknown,
+  tz: string = DEFAULT_TIME_ZONE
+): string | null {
+  if (typeof value !== "string") return null;
+  const v = value.trim();
+  if (v === "") return null;
+  if (isWholeDayValue(v)) return wholeDayOf(v);
+  const at = instantIn(v, tz);
+  return at !== null ? calendarDayIn(at, timeZoneOr(tz)) : null;
+}

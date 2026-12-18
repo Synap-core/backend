@@ -77,7 +77,12 @@ import { AdminAdvancedPanel } from "../../_lib/object/advanced-panel";
 import { READS_WIDE_ATTR } from "../../_lib/receiver-shell";
 import { deriveDeferredWritesReview } from "@synap-core/types/proposals/deferred-writes";
 import { DocumentChanges } from "../../_lib/object/content/document-changes";
-import { DocumentUpdateChanges } from "./DocumentUpdateChanges";
+import {
+  DocumentHunks,
+  DocumentUpdateChanges,
+  useHunkDecisions,
+  type DocumentHunkReview,
+} from "./DocumentUpdateChanges";
 import { UpdatedDoor } from "./UpdatedDoor";
 import { DecidedLine, ProposedFrame } from "./ProposedFrame";
 import { LiveOrChange, type LiveObjectRef } from "./LiveObject";
@@ -116,6 +121,8 @@ import {
 } from "./ProposedObject";
 import { ProposedRendered } from "./ProposedRendered";
 import { ProposedDocumentRendered } from "./ProposedDocumentRendered";
+import { ProposedBoardRendered } from "./ProposedBoardRendered";
+import { boardChangeOf, keptOfItems } from "@synap-core/types/whiteboard";
 import {
   leaveOutRefs,
   leftOutRefs,
@@ -153,6 +160,7 @@ import {
 import { proposalSetupBlock } from "./proposal-setup-model";
 import {
   compositeItems,
+  updateDoorsOf,
   turnOnRecords,
   type GraphItemKey,
 } from "./composite-parts-model";
@@ -858,6 +866,34 @@ export function ProposalReviewBody({
   // The text changes made on a tool run's card, not yet sent.
   const [toolDrafts, setToolDrafts] = useState<Record<string, string>>({});
   const toolEdits = toolRun ? changedDrafts(toolRun, toolDrafts) : null;
+  /* A text edit of a document, drawn inside the document on its own page
+     while it waits (`changeInViewOf` "document"): each change decided on
+     its own when its hunks are exact (`document-hunks-model.ts`), the
+     reader's decisions kept here, sent by the bar. Only that body reads
+     the document for its changes (`DocumentHunks`); its mount does not
+     depend on the status, so the bar is not remounted when it decides. */
+  const hunkDecisions = useHunkDecisions();
+  const withHunks = (
+    draw: (hunks: DocumentHunkReview | null) => ReactNode
+  ): ReactNode =>
+    place === "object" && !!docChanges && p.targetType === "document" ? (
+      <DocumentHunks
+        {...hunkDecisions}
+        payload={payload}
+        documentId={p.targetId}
+        status={status}
+        enabled={
+          status === "pending" &&
+          htmlReplaceCandidate(payload) === null &&
+          // A partial approval revises the revision this page drew.
+          renderedRevision(p) !== undefined
+        }
+      >
+        {draw}
+      </DocumentHunks>
+    ) : (
+      draw(null)
+    );
   const edges = graphItems.flatMap((item) =>
     item.shape === "edge" ? [item.edge] : []
   );
@@ -1209,6 +1245,12 @@ export function ProposalReviewBody({
           viewerCanReview: (p as { viewerCanReview?: boolean | null })
             .viewerCanReview,
           rule: decidingRule(p.governanceRule, locale),
+          kept: keptOfItems({
+            proposalType: p.proposalType ? String(p.proposalType) : null,
+            targetType: p.targetType ? String(p.targetType) : null,
+            data: p.data,
+            request: { data: p.request.data },
+          }),
         })
       : null;
   const decidedAt =
@@ -1249,6 +1291,24 @@ export function ProposalReviewBody({
   ]);
   // The items a person left out of a capture (`rejectItem`).
   const leftOut = leftOutRefs(p.data);
+  // An update card's door to the row it rewrites, on its frame.
+  const doors = updateDoorsOf(reviewGraph);
+  const updateDoor = (ref: string) => {
+    const door = doors.get(ref);
+    return door ? (
+      <UpdatedDoor
+        updated={{ kind: door.kind, id: door.id }}
+        kind={door.objectKind}
+      />
+    ) : undefined;
+  };
+  // One record's updates are ONE card (the pod's `refs`): its Leave out
+  // writes each.
+  const updateRefs = new Map(
+    (reviewGraph?.updates ?? []).flatMap((u) =>
+      u.refs && u.refs.length > 1 ? [[u.ref, u.refs] as const] : []
+    )
+  );
   const groups = recordGroups(
     vaultHeld ? records.filter((r) => !vaultHeld.has(r.ref)) : records,
     (record) =>
@@ -1281,12 +1341,22 @@ export function ProposalReviewBody({
   /* Waiting, on the object's own page, a change its view carries: drawn in
      the view's place with no request frame around it (the page's body is
      the object; `changeInViewOf`). */
+  /* A board's shapes changed or removed: the board's own view draws it. */
+  const boardRequest = {
+    id: p.id,
+    proposalType: p.proposalType ? String(p.proposalType) : null,
+    targetType: p.targetType ? String(p.targetType) : null,
+    targetId: p.targetId ?? null,
+    data: p.data,
+    request: { data: p.request.data },
+  };
   const inView = changeInViewOf({
     place,
     status,
     documentEdit: !!docChanges && p.targetType === "document",
     htmlPage: htmlReplaceCandidate(payload) !== null,
     entityChange: entityFramed && action !== "create",
+    boardChange: !graph && !itemPack && boardChangeOf(boardRequest) !== null,
   });
   /* The object's door sits on its frame while it is to decide. */
   const aboutDoor = objectDoor ? (
@@ -1444,22 +1514,26 @@ export function ProposalReviewBody({
         <DeferredWritesList review={deferredWrites} />
       ) : docChanges ? (
         inFrame(
-          <DocumentUpdateChanges
-            payload={payload}
-            envelope={p.data}
-            documentId={p.targetType === "document" ? p.targetId : null}
-            workspaceId={p.workspaceId ? String(p.workspaceId) : null}
-            status={status}
-            actionable={actionable}
-            regions={docChanges}
-            fallback={<DocumentChanges changes={docChanges} />}
-            // On the page's own page, while it waits: an HTML page is
-            // drawn in its full-size frame there (decided, it folds).
-            fill={place === "object" && !decided}
-            // ...with no Before / After / Lines tabs: comparing versions is
-            // the document's History (D1 v2).
-            pageOnly={place === "object" && !decided}
-          />
+          withHunks((hunks) => (
+            <DocumentUpdateChanges
+              payload={payload}
+              envelope={p.data}
+              documentId={p.targetType === "document" ? p.targetId : null}
+              workspaceId={p.workspaceId ? String(p.workspaceId) : null}
+              status={status}
+              actionable={actionable}
+              regions={docChanges}
+              fallback={<DocumentChanges changes={docChanges} />}
+              // On the page's own page, while it waits: an HTML page is
+              // drawn in its full-size frame there (decided, it folds).
+              fill={place === "object" && !decided}
+              // ...with no Before / After / Lines tabs: comparing versions is
+              // the document's History (D1 v2).
+              pageOnly={place === "object" && !decided}
+              // Each change decided on its own, where this reader decides it.
+              hunks={decidesHere ? hunks : null}
+            />
+          ))
         )
       ) : move && entityFramed ? (
         entityEdge(
@@ -1581,6 +1655,8 @@ export function ProposalReviewBody({
                         key={record.ref}
                         proposalId={p.id}
                         view={view}
+                        itemRefs={updateRefs.get(record.ref)}
+                        door={updateDoor(record.ref)}
                         frame={frame}
                         removable={removable.has(record.ref)}
                         leftOut={leftOut.has(record.ref)}
@@ -1693,19 +1769,22 @@ export function ProposalReviewBody({
             )}
             {stopped && run && <ApplyingNow run={run} />}
             {decidesHere ? (
-              <DecisionBar
-                proposal={p}
-                mode={mode}
-                undo={undo}
-                onDecided={onDecided}
-                resume={stopped}
-                stopTwins={stoppedOnTwins(run) ? run.twins : null}
-                setupBlock={status === "pending" ? setupBlock : null}
-                toolEdits={status === "pending" ? toolEdits : null}
-                // On the object the page draws its own line ("Approved by
-                // you · Undo") where the bar was: no toast saying it twice.
-                quietReceipt={place === "object"}
-              />
+              withHunks((hunks) => (
+                <DecisionBar
+                  proposal={p}
+                  mode={mode}
+                  undo={undo}
+                  onDecided={onDecided}
+                  resume={stopped}
+                  stopTwins={stoppedOnTwins(run) ? run.twins : null}
+                  setupBlock={status === "pending" ? setupBlock : null}
+                  toolEdits={status === "pending" ? toolEdits : null}
+                  hunks={status === "pending" ? hunks : null}
+                  // On the object the page draws its own line ("Approved by
+                  // you · Undo") where the bar was: no toast saying it twice.
+                  quietReceipt={place === "object"}
+                />
+              ))
             ) : (
               <DecideOnRequestPage proposalId={p.id} />
             )}
@@ -1819,7 +1898,16 @@ export function ProposalReviewBody({
         {...(readsWide && !inView ? { [READS_WIDE_ATTR]: "" } : {})}
       >
         <div data-change-view="" className="flex min-w-0 flex-col gap-4">
-          {hasChange ? (
+          {inView === "whiteboard" ? (
+            /* The board itself, the change drawn over it; the request's
+               own body when its cell cannot draw one. */
+            <ProposedBoardRendered
+              proposal={boardRequest}
+              leaveOut={actionable}
+            >
+              {hasChange ? nowChange : null}
+            </ProposedBoardRendered>
+          ) : hasChange ? (
             nowChange
           ) : (
             <EmptyChange
@@ -1839,8 +1927,9 @@ export function ProposalReviewBody({
           note={why.proposer ?? null}
         />
         {/* Never the verbs over a change nothing draws: it is decided on
-          the request's own page (`EmptyChange`'s door). */}
-        {hasChange && footer}
+          the request's own page (`EmptyChange`'s door). A board change is
+          drawn by the board, or by its own body. */}
+        {(hasChange || inView === "whiteboard") && footer}
       </div>
     );
   }

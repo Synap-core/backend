@@ -25,6 +25,7 @@ export {
   parseWaitUntil,
   waitDayStart,
   waitLookBack,
+  waitUntilNeedsZone,
   waitUntilOf,
   waitUntilProblem,
   type WaitLookBack,

@@ -83,7 +83,7 @@ describe("sentence → flow converters emit executor-true nodes", () => {
     expect(cmd.config).toEqual({ commandId: "c", input: "i" });
   });
 
-  it("still reverse-reads a legacy `type:'action'` node via stepType", () => {
+  it("marks a legacy `type:'action'` node as a step beyond the sentence (the executor never runs it)", () => {
     const legacy = {
       nodes: [
         { id: "trigger", type: "trigger", position: { x: 0, y: 0 }, data: {} },
@@ -96,7 +96,14 @@ describe("sentence → flow converters emit executor-true nodes", () => {
       ],
       edges: [],
     };
-    expect(flowToSentenceAction(legacy).type).toBe("notify");
+    // It used to read as a `notify` action, which made a step the executor
+    // never runs look like one it does. Now it is shown as stored.
+    expect(flowToSentenceAction(legacy)).toEqual({
+      type: null,
+      config: {},
+      nodeId: "a1",
+      beyond: { nodeType: "action", reason: "step_type" },
+    });
   });
 });
 
@@ -286,7 +293,10 @@ describe("the type:null executor-true dialect compiles and round-trips", () => {
       inputMapping: { fileId: "f1" },
     });
     // The reverse reader must reproduce the sentence the writer was given.
-    expect(flowToSentenceActions(flow)[0]).toEqual(action);
+    expect(flowToSentenceActions(flow)[0]).toEqual({
+      ...action,
+      nodeId: "action-1",
+    });
   });
 
   it("still drops a TRULY empty action — an unconfigured row is not a THEN", () => {
@@ -1379,7 +1389,7 @@ describe("playbookActivatorSentence — stage workers (work model L4)", () => {
       worker: { size: "per_thing", status: "review" },
     });
     const again = toFlowDefinition(
-      flowToSentenceActions({ nodes: [node], edges: [] } as never)
+      flowToSentenceActions(toFlowDefinition(sentence.actions))
     ).nodes.find((n) => n.type === "playbook_run")!;
     expect(again.data).toEqual(node.data);
   });

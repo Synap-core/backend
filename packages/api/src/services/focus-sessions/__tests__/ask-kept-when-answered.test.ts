@@ -9,7 +9,13 @@ import { SLOT_ANSWER_HISTORY_MAX } from "@synap/playbooks";
 import { stampAnswered } from "../answer-slot.js";
 import { stampBlocked } from "../block-output.js";
 import { mergeExpectedOutputs, droppedAskWarnings } from "../update-session.js";
-import { newlyAskedSlots } from "../slot-asked-event.js";
+import {
+  newQuestionIds,
+  newlyAskedSlots,
+  reposedIn,
+  slotAskedEventData,
+  type OwedAsk,
+} from "../slot-asked-event.js";
 import { archivedAnswerHistory } from "../answer-history.js";
 
 const A1: SlotAnswer = {
@@ -158,5 +164,50 @@ describe("newlyAskedSlots — one history row per POSED ask", () => {
         [{ ...human, ask: { mode: "confirm", prompt: "Now?" } }]
       )
     ).toHaveLength(1);
+  });
+  it("a changed ask on a question still open is a RE-POSE: recorded, never a new question", () => {
+    const again = {
+      ...human,
+      ask: { mode: "confirm" as const, prompt: "Now?" },
+    };
+    const [posed] = newlyAskedSlots([human], [again]);
+    expect(reposedIn([human])(posed!)).toBe(true);
+    expect(slotAskedEventData("s", posed!, "agent", true)).toMatchObject({
+      repose: true,
+    });
+    // Only new questions count (the day cap, `readAskCost`).
+    const owed: OwedAsk[] = [
+      { id: "n", at: new Date(), type: "t", duplicate: false, repose: false },
+      { id: "r", at: new Date(), type: "t", duplicate: false, repose: true },
+    ];
+    expect(newQuestionIds(owed)).toEqual(["n"]);
+  });
+  it("a re-pose that changes the blockedReason re-notifies the person: it COUNTS as a new question", () => {
+    // The same open question, re-worded AND re-blocked for another reason:
+    // a new block declaration (`newlyBlockedSlots`), which reaches the
+    // person again, so it is a new ask (the day cap, the fold, the metric).
+    const reblocked: ExpectedOutput = {
+      ...human,
+      blockedReason: "credential",
+      ask: { mode: "confirm", prompt: "Paste the key?" },
+    };
+    const [posed] = newlyAskedSlots([human], [reblocked]);
+    expect(posed).toBeDefined();
+    expect(reposedIn([human])(posed!)).toBe(false);
+    // CONTROL, the same write with the reason kept: a pure re-wording,
+    // nothing new reaches the person, so it stays free.
+    const reworded = { ...reblocked, blockedReason: human.blockedReason };
+    expect(reposedIn([human])(reworded)).toBe(true);
+    // A re-wording that drops the reason declares no new block: still free.
+    const { blockedReason: _r, ...noReason } = reworded;
+    expect(reposedIn([human])(noReason as ExpectedOutput)).toBe(true);
+  });
+  it("CONTROL: a slot the person did not owe is a new question, not a re-pose", () => {
+    const agentSlot: ExpectedOutput = { kind: "document", label: "Pick" };
+    expect(reposedIn([agentSlot])(human)).toBe(false);
+    expect(reposedIn([])(human)).toBe(false);
+    expect(slotAskedEventData("s", human, "agent")).not.toHaveProperty(
+      "repose"
+    );
   });
 });

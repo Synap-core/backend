@@ -46,6 +46,45 @@ export const en = {
   "offers.via.key": "Key app",
   "offers.via.podApp": "Signs in with your pod",
   "using.title": "Using your pod",
+  "podApps.mode.label": "Which apps members may connect",
+  "podApps.mode.all": "Any app",
+  "podApps.mode.synap_only": "Synap apps",
+  "podApps.mode.approved_only": "Apps you approve",
+  "podApps.mode.all.hint":
+    "Members may connect any app, within what they can do themselves. Unverified apps show their domain and a warning.",
+  "podApps.mode.synap_only.hint":
+    "Only Synap apps and AI clients such as Claude can connect.",
+  "podApps.mode.approved_only.hint":
+    "Only Synap apps and the apps you approved for everyone can connect, AI clients such as Claude included.",
+  "podApps.mode.managed":
+    "This pod is managed, so it starts with only the apps you approve.",
+  "podApps.mode.stillLive":
+    "{n, plural, =0 {No other app is connected.} one {# connection made before stays until you revoke it below.} other {# connections made before stay until you revoke them below.}}",
+  "podApps.mode.failed": "Couldn’t load which apps members may connect.",
+  "podApps.approved.title": "Approved for everyone",
+  "podApps.approved.hint":
+    "Members connect these apps with no consent screen. Each works only in that member’s own spaces, and never deletes or approves anything.",
+  "podApps.approved.empty": "No app is approved for everyone yet.",
+  "podApps.approved.add": "Approve an app",
+  "podApps.approved.lapsed": "Changed since you approved it",
+  "podApps.approved.ok": "Approved",
+  "podApps.approved.when": "approved {when}",
+  "podApps.approved.lapsedHint":
+    "Members see its consent screen until you approve it again.",
+  "podApps.approved.again": "Approve again",
+  "podApps.approved.end": "End approval",
+  "podApps.approved.endTitle": "End the approval of {name}?",
+  "podApps.approved.endConsequence":
+    "{mode, select, approved_only {New members can no longer connect it.} other {New members see its consent screen again.}} Members who connected it keep their connection: revoke it for everyone to end it.",
+  "podApps.approved.ended": "Approval ended",
+  "podApps.approved.forEveryone": "Approve for everyone",
+  "podApps.approved.done": "Approved for everyone",
+  "podApps.approved.failed": "Couldn’t change it",
+  "podApps.add.title": "Approve an app for everyone",
+  "podApps.add.field": "Its address or client id",
+  "podApps.add.fieldHint":
+    "A pod app’s client id (its https address), or the website an AI client sends you back to, such as claude.ai.",
+  "podApps.add.submit": "Approve",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -85,6 +124,47 @@ export const fr: Catalog<typeof en> = {
   "offers.via.key": "App à clé",
   "offers.via.podApp": "Se connecte avec votre pod",
   "using.title": "Qui utilisent votre pod",
+  "podApps.mode.label": "Les apps que les membres peuvent connecter",
+  "podApps.mode.all": "Toutes les apps",
+  "podApps.mode.synap_only": "Apps Synap",
+  "podApps.mode.approved_only": "Apps que vous approuvez",
+  "podApps.mode.all.hint":
+    "Les membres peuvent connecter n’importe quelle app, dans la limite de ce qu’ils peuvent faire eux-mêmes. Les apps non vérifiées affichent leur domaine et un avertissement.",
+  "podApps.mode.synap_only.hint":
+    "Seules les apps Synap et les clients IA comme Claude peuvent se connecter.",
+  "podApps.mode.approved_only.hint":
+    "Seules les apps Synap et les apps que vous avez approuvées pour tout le monde peuvent se connecter, clients IA comme Claude compris.",
+  "podApps.mode.managed":
+    "Ce pod est géré : il commence avec seulement les apps que vous approuvez.",
+  "podApps.mode.stillLive":
+    "{n, plural, =0 {Aucune autre app n’est connectée.} one {# connexion faite avant reste active jusqu’à ce que vous la révoquiez ci-dessous.} other {# connexions faites avant restent actives jusqu’à ce que vous les révoquiez ci-dessous.}}",
+  "podApps.mode.failed":
+    "Impossible de charger les apps que les membres peuvent connecter.",
+  "podApps.approved.title": "Approuvées pour tout le monde",
+  "podApps.approved.hint":
+    "Les membres connectent ces apps sans écran de consentement. Chacune n’agit que dans les espaces de ce membre, et ne supprime ni n’approuve jamais rien.",
+  "podApps.approved.empty":
+    "Aucune app n’est encore approuvée pour tout le monde.",
+  "podApps.approved.add": "Approuver une app",
+  "podApps.approved.lapsed": "Modifiée depuis votre approbation",
+  "podApps.approved.ok": "Approuvée",
+  "podApps.approved.when": "approuvée {when}",
+  "podApps.approved.lapsedHint":
+    "Les membres voient son écran de consentement jusqu’à ce que vous l’approuviez à nouveau.",
+  "podApps.approved.again": "Approuver à nouveau",
+  "podApps.approved.end": "Retirer l’approbation",
+  "podApps.approved.endTitle": "Retirer l’approbation de {name} ?",
+  "podApps.approved.endConsequence":
+    "{mode, select, approved_only {Les nouveaux membres ne pourront plus la connecter.} other {Les nouveaux membres verront à nouveau son écran de consentement.}} Les membres qui l’ont connectée gardent leur connexion : révoquez-la pour tout le monde pour y mettre fin.",
+  "podApps.approved.ended": "Approbation retirée",
+  "podApps.approved.forEveryone": "Approuver pour tout le monde",
+  "podApps.approved.done": "Approuvée pour tout le monde",
+  "podApps.approved.failed": "Impossible de faire ce changement",
+  "podApps.add.title": "Approuver une app pour tout le monde",
+  "podApps.add.field": "Son adresse ou son identifiant client",
+  "podApps.add.fieldHint":
+    "L’identifiant client d’une app de pod (son adresse https), ou le site vers lequel un client IA vous renvoie, comme claude.ai.",
+  "podApps.add.submit": "Approuver",
 };
 
 /** The applications page's translator, in the ambient catalog locale. */

@@ -228,6 +228,11 @@ const appConnect = vi.hoisted(() => ({
   reuse: vi.fn(),
   isPodAppAgent: vi.fn(),
 }));
+// A total factor, by choice: `importOriginal` would load the real
+// app-connect.ts, whose graph (`@synap/database/*` subpaths, the permission
+// check) this file's hand-made `@synap/database` stub cannot serve. So every
+// name consent.ts imports from it is named here, and the ratchet
+// (`total-mock-missing-export-ratchet`) fails when one is missing.
 vi.mock("../../services/app-connect.js", () => ({
   connectOAuthApp: (args: unknown) => appConnect.connect(args),
   mintAppOAuthAccessKey: (args: unknown) => appConnect.mint(args),
@@ -241,6 +246,9 @@ vi.mock("../../services/app-connect.js", () => ({
   currentOAuthApproval: async () => [],
   // The consent saves v2 (W3d): no connection yet, an empty offer.
   currentOAuthAppApproval: async () => null,
+  // A pod-approved app's held connection (decision 15a58e96): never reached
+  // here (no connection is held), named so the import resolves.
+  approvalGivesAnything: () => false,
   connectOAuthAppAccess: (args: unknown) => appConnect.connect(args),
   appAccessOffer: async () => ({
     asked: { permissions: [], templates: [] },
@@ -265,15 +273,29 @@ vi.mock("../../services/app-connect.js", () => ({
 }));
 
 // The pod admin's pod-app policy (PB4). Read for real (pod_settings) in
-// services/pod-app.connections.pglite.test.ts; here the switch is a flag, and
-// the Synap-app rule is the real one.
+// services/pod-app.connections.pglite.test.ts; here the stored policy is a
+// flag (on = `all`, off = `synap_only`), and the rules that read it
+// (`podAppAdmits`, the Synap-app rule) are the real ones.
 const podAppPolicy = vi.hoisted(() => ({ allowUnverified: true }));
-vi.mock("../../services/pod-app-policy.js", async () => {
-  const { isSynapApp } =
-    await vi.importActual<typeof import("./config.js")>("./config.js");
+vi.mock("../../services/pod-app-policy.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../services/pod-app-policy.js")>();
+  const read = async () => ({
+    mode: podAppPolicy.allowUnverified
+      ? ("all" as const)
+      : ("synap_only" as const),
+    modeIsDefault: false,
+    managed: false,
+    allowUnverified: podAppPolicy.allowUnverified,
+    approved: [],
+    changedBy: null,
+    changedAt: null,
+  });
   return {
+    ...actual,
+    readPodAppPolicy: read,
     podAppMayConnect: async (clientId: string) =>
-      isSynapApp(clientId) || podAppPolicy.allowUnverified,
+      actual.podAppAdmits(await read(), { clientId, selfRegistered: false }),
   };
 });
 

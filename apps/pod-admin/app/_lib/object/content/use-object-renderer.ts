@@ -360,9 +360,9 @@ export function couldDrawHere(
   if (subject.kind === "document")
     return bundleFallback(status, subject) !== null;
   // The command bar: a frame cell made for it (a binding names one), or the
-  // bundle's own default, found by name like the document cell: the pod
-  // stores a cell's contentKind in the five CONTENT_KINDS, so the bundle's
-  // bar is installed as "widget" and never reads "command-bar" here.
+  // bundle's own default, found by name like the document cell: a pod that
+  // installed its bundle before `command-bar` became a content kind (16 Dec
+  // 2026) stores the bundle's bar as "widget" until its next bundle install.
   if (subject.kind === "host-slot")
     return (
       frames.some((c) => c.contentKind === subject.slot) ||

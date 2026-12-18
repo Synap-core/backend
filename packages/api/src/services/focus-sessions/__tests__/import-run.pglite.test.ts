@@ -240,7 +240,7 @@ describe("readImportRun", () => {
     expect(view.counts.unaccounted).toBe(3);
   });
 
-  it("a file linked to a record the pod already held reached the pod (never 'never reached')", async () => {
+  it("records linked to ones the pod held are inside what was brought in: never 'more than the source'", async () => {
     const run = await session({ intake: { door: "import" } });
     const ids = [
       await item({ sessionId: run, path: "a" }),
@@ -252,13 +252,13 @@ describe("readImportRun", () => {
     );
     await proposal(run, "pending", {
       sourceDocumentIds: ids,
-      reimport: { files: 6, unchanged: 0, deletedInPod: 0 },
+      reimport: { files: 2, unchanged: 0, deletedInPod: 0 },
       identities: { matchedByName: 3, linkedBySignal: 1 },
     });
     const view = await read(run);
     if (!view || view.status !== "import") throw new Error("not an import");
     expect(view.counts).toMatchObject({
-      source: 6,
+      source: 2,
       staged: 2,
       alreadyInPod: 4,
       unaccounted: 0,

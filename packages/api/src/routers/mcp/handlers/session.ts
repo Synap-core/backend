@@ -70,7 +70,10 @@ import {
   relaySessionAnswer,
   RelaySessionAnswerInputSchema,
 } from "../../../services/focus-sessions/session-answer.js";
-import { readAgentsForHandoff } from "../../../services/agent-dispatch/agents-for-handoff.js";
+import {
+  leanRoster,
+  readAgentsForHandoff,
+} from "../../../services/agent-dispatch/agents-for-handoff.js";
 import { WORK_GRAPH_MAX_WINDOW_HOURS } from "../../../services/focus-sessions/work-graph-window.js";
 import {
   fitWorkGraphReply,
@@ -82,6 +85,7 @@ import type {
 } from "../../../services/focus-sessions/update-session.js";
 import type { AskLifeNote } from "../../../services/focus-sessions/ask-resolves-when.js";
 import { attachSessionKind } from "../../../services/focus-sessions/session-kind.js";
+import { SESSION_WORK_LOOP } from "../session-work-loop.js";
 import {
   ok,
   untrusted,
@@ -729,6 +733,9 @@ export const sessionHandlers = {
         sessionId: result.session.id,
         title: result.session.title,
         candidates: result.candidates,
+        // Continuing it is the same loop (R5 P3: the instructions no longer
+        // carry it).
+        workLoop: SESSION_WORK_LOOP,
       });
     }
     // This start already handed back the ranked playbooks — record the offer so
@@ -800,6 +807,9 @@ export const sessionHandlers = {
               howToRead:
                 "Related captures and notes are looked up in the background and posted in the session room; read them with synap_get_session (field `recall`).",
             },
+            // How to work in it, at the moment it starts (R5 P3: moved out of
+            // the always-on instructions, `session-work-loop.ts`).
+            workLoop: SESSION_WORK_LOOP,
           }
         : {}),
     });
@@ -1197,6 +1207,18 @@ export const sessionHandlers = {
     const roster = await readAgentsForHandoff(userId, {
       callerAgentUserId: agentUserId,
     });
+    // Lean: what choosing who takes work needs, the same rows projected
+    // (`leanRoster`); no devices (their own read and grant).
+    if (ctx.args.detail === "lean") {
+      const lean = leanRoster(roster);
+      const { page, paging } = pageSlice(
+        lean.agents,
+        ctx.args,
+        LIST_PAGE_DEFAULT,
+        LIST_PAGE_MAX
+      );
+      return ok({ ...lean, agents: page, ...paging });
+    }
     const { page, paging } = pageSlice(
       roster.agents,
       ctx.args,
@@ -1954,6 +1976,8 @@ export const sessionHandlers = {
       ...(args.removeAgentId !== undefined
         ? { removeAgentId: args.removeAgentId }
         : {}),
+      // What the removal is (a child act: stop, take over), checked by the service.
+      ...(args.removeAs !== undefined ? { removeAs: args.removeAs } : {}),
       // THREE meanings on the wire: `undefined` leaves the anchor, `null` is
       // the CLEAR, a string re-points it. The visibility floor is NOT re-applied here — it lives in
       // `updateFocusSession`, which is the one door every caller of this
@@ -2051,8 +2075,20 @@ export const sessionHandlers = {
           ...(result.criteriaChange
             ? { criteriaChange: result.criteriaChange }
             : {}),
-          ...(outcomeWarnings.length + askLifeWarnings.length > 0
-            ? { warnings: [...outcomeWarnings, ...askLifeWarnings] }
+          // A hand-off proposal: the work type the agent will be handed, so
+          // a code hand-off that reads work-folder adds its PR outcome.
+          ...(result.work ? { work: result.work } : {}),
+          ...((result.warnings?.length ?? 0) +
+            outcomeWarnings.length +
+            askLifeWarnings.length >
+          0
+            ? {
+                warnings: [
+                  ...(result.warnings ?? []),
+                  ...outcomeWarnings,
+                  ...askLifeWarnings,
+                ],
+              }
             : {}),
           session: null,
         });

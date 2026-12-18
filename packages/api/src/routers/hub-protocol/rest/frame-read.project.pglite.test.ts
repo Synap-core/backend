@@ -40,12 +40,25 @@
  *    not read; a space whose health read fails is `unavailable`, never a
  *    space with no issues; with no project, one space's report.
  *
+ *  - `data.kinds` on the project: a key bound to WA counts WA's part only, a
+ *    key granted WA counts WA's part only, the person every space it reads
+ *    (rules out "a bound or granted key counts the person's whole floor
+ *    narrowed to the project", finding a9dcbe57).
+ *
  * NOT COVERED: the tRPC twin `surfaces.frameRead` (a thin wrapper over the
- * same `frameRead`), and a key's grant (`canRead` with the grant: the
- * binding is the case driven here; the grant goes through the same
- * `callerReadsLens` per space).
+ * same `frameRead`), and a key's grant on the other ops (`canRead` with the
+ * grant: the binding is the case driven there; the grant goes through the
+ * same `callerReadsLens` per space).
  */
-import { describe, it, expect, beforeAll, afterEach, vi } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+  afterEach,
+  vi,
+} from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => {
@@ -142,6 +155,7 @@ import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import { registerFrameReadRoutes } from "./frame-read.js";
 import { clearCallerProjectSpaces } from "../../../services/surfaces/frame-read.js";
+import { runWithGrant, type KeyGrant } from "@synap/database";
 import type { HubHono, HubVariables } from "./_shared.js";
 
 const A = randomUUID(); // the viewer
@@ -266,10 +280,29 @@ beforeAll(async () => {
       [id, owner, ws, DEAL]
     );
   }
-  // A pod-wide cell type that declares nothing.
+  // A pod-wide cell type that declares the ops this file reads.
   await q(
     `insert into widget_definitions (type_key, workspace_id, name, renderer_type, renderer_source, is_active, reads)
-     values ('cell:pkg:open', null, 'Open', 'frame', 'export default () => null', true, null)`
+     values ('cell:pkg:open', null, 'Open', 'frame', 'export default () => null', true, $1::jsonb)`,
+    [
+      JSON.stringify(
+        [
+          "attention.needsYou",
+          "capabilities.list",
+          "connections.list",
+          "data.kinds",
+          "engine.map",
+          "entities.count",
+          "entities.get",
+          "entities.list",
+          "flow.of",
+          "graph.skeleton",
+          "playbook.process",
+          "space.health",
+          "work.graph",
+        ].map((op) => ({ op }))
+      ),
+    ]
   );
   await q(
     `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Space map'), ($4,$5,$6,'B project')`,
@@ -794,6 +827,57 @@ describe("a project's maps: one map of what the viewer reads in it", () => {
     } finally {
       await q(`delete from relations where id = $1`, [FILE_C]);
     }
+  });
+
+  describe("data.kinds on the project, by who asks (finding a9dcbe57)", () => {
+    // D_C and a second deal of WC (A's) are filed in P for these cases only:
+    // WA holds 1 deal of P, WC 2, so each floor has its own count.
+    const D_C2 = randomUUID();
+    const FILED = [randomUUID(), randomUUID()];
+    beforeAll(async () => {
+      await q(
+        `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data)
+         values ($1,$2,$3,$4,'deal','Row','{}'::jsonb,'{}'::jsonb)`,
+        [D_C2, A, WC, DEAL]
+      );
+      await q(
+        `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values
+           ($1,$2,$3,$5,'belongs_to_project'), ($4,$2,$6,$5,'belongs_to_project')`,
+        [FILED[0], A, D_C, FILED[1], P, D_C2]
+      );
+    });
+    afterAll(async () => {
+      await q(`delete from relations where id = any($1::uuid[])`, [FILED]);
+      await q(`delete from entities where id = $1`, [D_C2]);
+    });
+    const deals = async (res: Response) => {
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { total: number }).total;
+    };
+    const body = (workspaceId: string | null) => ({
+      surface,
+      op: "data.kinds",
+      params: {},
+      workspaceId,
+      projectId: P,
+    });
+
+    it("the person counts every space of the project it reads (B's deal is not A's)", async () => {
+      expect(await deals(await read(body(WA)))).toBe(3);
+    });
+
+    it("a key bound to WA counts WA's part only, never A's whole floor", async () => {
+      expect(await deals(await read(body(WA), A, WA))).toBe(1);
+    });
+
+    it("a key granted WA only (the project's home) counts WA's part, not WC's", async () => {
+      const grant: KeyGrant = {
+        scopes: [{ permissions: ["*"], workspaceIds: [WA] }],
+        clientId: null,
+      };
+      const granted = await runWithGrant(grant, () => read(body(WA)));
+      expect(await deals(granted)).toBe(1);
+    });
   });
 
   it("work.graph: the project's goals and sessions that A reads, through the door", async () => {

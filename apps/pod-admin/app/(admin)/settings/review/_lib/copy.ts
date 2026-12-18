@@ -31,6 +31,11 @@ export const en = {
   "layout.hint":
     "Each kind of decision opens in its own shape. Switch any of them to a plain list.",
   "layout.aria": "{name}: layout",
+  "podMode.notChanged": "Couldn’t change how your AIs work",
+  "podMode.saved": "Your AIs now work: {mode}",
+  "podMode.failed": "Couldn’t read how your AIs work.",
+  "podMode.adminOnly": "Only an admin can change this.",
+  "podMode.advanced": "Advanced: the switches below make up the mode.",
   "podDefaults.title": "How your AIs act",
   "podDefaults.hint":
     "Your company’s default for every AI. An AI’s own page can make it ask more, never less.",
@@ -106,6 +111,13 @@ export const fr: Catalog<typeof en> = {
   "layout.hint":
     "Chaque type de décision s’ouvre dans sa propre forme. Passez-en n’importe lequel en simple liste.",
   "layout.aria": "{name} : présentation",
+  "podMode.notChanged":
+    "Impossible de changer la façon dont les IA travaillent",
+  "podMode.saved": "Les IA travaillent désormais\u00a0: {mode}",
+  "podMode.failed": "Impossible de lire la façon dont les IA travaillent.",
+  "podMode.adminOnly": "Seul un administrateur peut le modifier.",
+  "podMode.advanced":
+    "Avancé\u00a0: les réglages ci-dessous composent le mode.",
   "podDefaults.title": "Comment vos IA agissent",
   "podDefaults.hint":
     "Le réglage par défaut de l’entreprise pour toutes les IA. La page d’une IA peut la faire demander davantage, jamais moins.",

@@ -499,6 +499,14 @@ export const PRESENCE_REQUEST_KINDS = {
    * NEW device (founder, 9 Nov 2026). The id is the device-link request id.
    */
   device_link: "setup",
+  /**
+   * apps.adminApprovePodApp: a pod admin approves an app for the WHOLE pod
+   * (founder decision 15a58e96). Its members then connect it with no consent
+   * screen and no proof of their own (`podConsentDecision` `silent`), so the
+   * admin's approval carries the proof their consent would have. The id is
+   * `podAppApprovalId` of the exact approval.
+   */
+  pod_app_approval: "setup",
 } as const satisfies Record<string, SensitiveReason>;
 
 export type PresenceRequestKind = keyof typeof PRESENCE_REQUEST_KINDS;
@@ -542,6 +550,29 @@ async function sha256Hex(text: string): Promise<string> {
   return [...new Uint8Array(digest)]
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
+}
+
+/**
+ * The id of one pod-wide app approval (`pod_app_approval`): the app it names
+ * (its OAuth `client_id`, or the host a self-registering client redirects to)
+ * and what it may do (`permissions`, null = everything its document
+ * declares), normalized as the pod reads them, hashed. Pod admin asks for a
+ * challenge with the same input, so the proof names THIS approval only.
+ */
+export function podAppApprovalId(approval: {
+  clientId?: string | null;
+  redirectHost?: string | null;
+  permissions?: readonly string[] | null;
+}): Promise<string> {
+  return sha256Hex(
+    canonicalJson({
+      clientId: approval.clientId?.trim() || null,
+      redirectHost: approval.redirectHost?.trim().toLowerCase() || null,
+      permissions: approval.permissions
+        ? [...new Set(approval.permissions)].sort()
+        : null,
+    })
+  );
 }
 
 /** The id of a device key being enrolled: hex SHA-256 of its SPKI DER (base64url) as sent. */
@@ -626,9 +657,14 @@ export const SENSITIVE_ACTIONS = {
   "governanceRules.setReversibleDefault": "governance",
   "governanceRules.setOwnOrganiseDefault": "governance",
   "governanceRules.setPodFloorDefault": "governance",
+  // The pod's mode (Optimistic / Careful): every switch it is made of at once.
+  "governanceRules.setPodMode": "governance",
   "governanceRules.setPodSetting": "governance",
   // How a tool action runs for every AI (on its own / asks first / never).
   "governanceRules.setActionMode": "governance",
+  // Whether the person's orchestrator hands sessions to their agents in a
+  // space without asking (one class rule per space).
+  "governanceRules.setOrchestratorHandOff": "governance",
   "govConfig.set": "governance",
   // A host the pod's AIs may read JSON from (`http.get_json`'s allow-list).
   "govConfig.allowHost": "governance",
@@ -722,8 +758,13 @@ export const SENSITIVE_ACTION_TOKENS = {
     action: "update",
     objectKind: "rule",
   },
+  "governanceRules.setPodMode": { action: "update", objectKind: "rule" },
   "governanceRules.setPodSetting": { action: "update", objectKind: "rule" },
   "governanceRules.setActionMode": { action: "update", objectKind: "rule" },
+  "governanceRules.setOrchestratorHandOff": {
+    action: "update",
+    objectKind: "rule",
+  },
   "govConfig.set": { action: "update", objectKind: "rule" },
   "govConfig.allowHost": { action: "add", objectKind: "website" },
 } as const satisfies Record<

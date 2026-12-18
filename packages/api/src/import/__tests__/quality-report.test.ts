@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   buildImportQualityReport,
   measureImportIntegrity,
+  podHoldsFileText,
 } from "../quality-report.js";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 
@@ -190,6 +191,7 @@ describe("what a run loses or blurs is counted, so a high score cannot hide it",
       foldedFiles: ["Atlas.md"],
       lostBodies: ["Atlas.md", "Info/IA.md"],
       pathTwins: [nfc],
+      proposedUpdates: [],
     });
     const matched = measureImportIntegrity({
       items: [],
@@ -198,6 +200,89 @@ describe("what a run loses or blurs is counted, so a high score cannot hide it",
       knownPaths: [nfc],
     });
     expect(matched.pathTwins).toEqual([]);
+  });
+
+  it("a row linked by name to a pod record holding the same text loses nothing", () => {
+    const integrity = measureImportIntegrity({
+      items: files,
+      refOfItem: (i) => `src${i}`,
+      linkedByName: new Set(["src1", "src2"]),
+      linkedSameText: new Set(["src2"]),
+      rawPaths: [],
+    });
+    expect(integrity.lostBodies).toEqual(["Atlas.md"]);
+  });
+
+  it("a row whose file's text is proposed as an update of its name-matched record is not lost (finding 58fee15d)", () => {
+    const integrity = measureImportIntegrity({
+      items: files,
+      refOfItem: (i) => `src${i}`,
+      linkedByName: new Set(["src1", "src2"]),
+      proposedUpdates: new Set(["src2"]),
+      rawPaths: [],
+    });
+    expect(integrity.lostBodies).toEqual(["Atlas.md"]);
+    expect(integrity.proposedUpdates).toEqual(["Info/IA.md"]);
+    const q = buildImportQualityReport({
+      operations: [
+        {
+          op: "create_entity",
+          ref: "src0",
+          profileSlug: "note",
+          title: "Hub",
+        },
+      ],
+      integrity: { ...integrity, lostBodies: [] },
+    });
+    // Counted as a proposed update: no blocker, no loss in the score.
+    expect(q.counts).toMatchObject({ lostBodies: 0, proposedUpdates: 1 });
+    expect(q.findings.find((f) => f.id === "lost-bodies")).toBeUndefined();
+    expect(q.findings.find((f) => f.id === "proposed-updates")).toMatchObject({
+      severity: "info",
+      metric: 1,
+    });
+    const without = buildImportQualityReport({
+      operations: [
+        {
+          op: "create_entity",
+          ref: "src0",
+          profileSlug: "note",
+          title: "Hub",
+        },
+      ],
+      integrity: { lostBodies: [], foldedFiles: [], pathTwins: [] },
+    });
+    expect(q.score).toBe(without.score);
+  });
+
+  it("podHoldsFileText: the stored hash decides, else the body as the pod stores it", () => {
+    const file = {
+      contentHash: "h1",
+      body: "# Atlas\n\nThe body.\r\n",
+      title: "Atlas",
+    };
+    const pod = (
+      properties: Record<string, unknown>,
+      body?: string | null
+    ) => ({
+      title: "Atlas",
+      properties,
+      ...(body !== undefined ? { body } : {}),
+    });
+    expect(podHoldsFileText(file, pod({ contentHash: "h1" }))).toBe("same");
+    expect(podHoldsFileText(file, pod({ contentHash: "h0" }))).toBe(
+      "different"
+    );
+    // No stored hash: the body must be read first, then compared.
+    expect(podHoldsFileText(file, pod({}))).toBe("unknown");
+    expect(podHoldsFileText(file, pod({}, "The body."))).toBe("same");
+    expect(podHoldsFileText(file, pod({}, "A summary of it."))).toBe(
+      "different"
+    );
+    expect(podHoldsFileText(file, pod({ content: "The body." }, null))).toBe(
+      "same"
+    );
+    expect(podHoldsFileText(file, pod({}, null))).toBe("different");
   });
 
   it("a run that loses bodies is a blocker and scores low; empty drawn-out records are counted", () => {

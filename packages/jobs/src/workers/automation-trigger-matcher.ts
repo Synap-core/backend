@@ -58,6 +58,12 @@ import {
 export type { MessageEnvelope };
 import { createLogger } from "@synap-core/core";
 import { getBoss } from "@synap/events";
+// The catalog subpath, not the door: the opt-in rule is catalog data, so a
+// test that stubs `@synap/events` still gets the real rule.
+import {
+  WEBHOOK_OPT_IN_ONLY_TYPES,
+  patternReachesOptInTypes,
+} from "@synap/events/event-types";
 import { chainAllowsNextLink, decideDispatch } from "../utils/reactions.js";
 import { fireAutomationRun } from "../utils/automation-fire.js";
 import { sessionChainCause } from "../utils/run-session-chain.js";
@@ -453,6 +459,23 @@ function matchesMessageAlias(eventType: string, pattern: string): boolean {
  */
 export function matchPattern(eventType: string, pattern?: string): boolean {
   if (!pattern) return false;
+  if (pattern === eventType) return true;
+  // An OPT-IN-ONLY type (what a person wrote or was asked: the catalog's
+  // `webhookOptIn`, decision 712468b1) reaches a wider pattern only when that
+  // pattern names an opt-in-only family (`external_message.*`, the
+  // `message.received` alias), never through `focus_session.*` or `*`
+  // (follow-up F1).
+  if (
+    WEBHOOK_OPT_IN_ONLY_TYPES.has(eventType) &&
+    !patternReachesOptInTypes(pattern, coversByPattern)
+  ) {
+    return false;
+  }
+  return coversByPattern(eventType, pattern);
+}
+
+/** {@link matchPattern} without the opt-in rule: what a pattern covers. */
+function coversByPattern(eventType: string, pattern: string): boolean {
   if (pattern === eventType) return true;
 
   // Synthetic message alias — an ADDITIVE opt-in, checked before the literal
@@ -1073,6 +1096,37 @@ export function matchingTriggerView(
     if (rawTriggerMatches({ ...input, ...view })) return view;
   }
   return null;
+}
+
+/**
+ * THE trigger payload an event-matched run is handed (`automation_runs.
+ * trigger_payload`, what `{{trigger.*}}` reads). One builder for the live loop
+ * and the automation dry run (`@synap/api` services/rules/dry-run.ts), so a
+ * preview's steps resolve the same templates the run will.
+ */
+export function eventTriggerPayload(input: {
+  /** The reading the rule matched ({@link matchingTriggerView}). */
+  view: TriggerEventView;
+  subjectId: string;
+  userId: string;
+  messageEnvelope: MessageEnvelope | undefined;
+  timestamp: string;
+}): Record<string, unknown> {
+  return {
+    // The reading the rule matched: the real event, or the legacy relation
+    // view of a dependency link (see `legacyDependencyRelationViews`), so
+    // `{{trigger.data.*}}` resolves against the payload the rule was written
+    // for.
+    eventType: input.view.eventType,
+    subjectId: input.subjectId,
+    data: input.view.data ?? {},
+    userId: input.userId,
+    timestamp: input.timestamp,
+    // Provider-agnostic normalized message for `{{trigger.message.*}}`. Only
+    // present for a message event; additive alongside `data`, which stays
+    // byte-identical so existing `{{trigger.data.*}}` mappings work.
+    ...(input.messageEnvelope ? { message: input.messageEnvelope } : {}),
+  };
 }
 
 function rawTriggerMatches(input: TriggerMatchInput): boolean {
@@ -1781,21 +1835,13 @@ export async function handleAutomationTriggerMatch(job: {
     await fireAutomation(
       automation.id,
       automation.workspaceId,
-      {
-        // The reading the rule matched: the real event, or the legacy
-        // relation view of a dependency link (see
-        // `legacyDependencyRelationViews`), so `{{trigger.data.*}}` resolves
-        // against the payload the rule was written for.
-        eventType: view.eventType,
+      eventTriggerPayload({
+        view,
         subjectId,
-        data: view.data ?? {},
         userId,
+        messageEnvelope,
         timestamp: new Date().toISOString(),
-        // Provider-agnostic normalized message for `{{trigger.message.*}}`.
-        // Only present for a message event; additive alongside `data`, which
-        // stays byte-identical so existing `{{trigger.data.*}}` mappings work.
-        ...(messageEnvelope ? { message: messageEnvelope } : {}),
-      },
+      }),
       subjectEntityId,
       automation.triggerConfig
     );

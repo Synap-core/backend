@@ -34,6 +34,7 @@ import type {
 import {
   db,
   links,
+  liveLinkWhere,
   tools,
   users,
   apiKeys,
@@ -177,7 +178,8 @@ async function boundToolIds(agentUserId: string): Promise<string[]> {
         eq(links.fromType, "participant"),
         eq(links.fromId, agentUserId),
         eq(links.toType, "tool"),
-        eq(links.linkType, "dispatched_via")
+        eq(links.linkType, "dispatched_via"),
+        liveLinkWhere()
       )
     );
   return rows.map((r) => r.toId);
@@ -276,7 +278,8 @@ export async function resolveAgentReachMany(
           eq(links.fromType, "participant"),
           inArray(links.fromId, ids),
           eq(links.toType, "tool"),
-          eq(links.linkType, "dispatched_via")
+          eq(links.linkType, "dispatched_via"),
+          liveLinkWhere()
         )
       ),
     db
@@ -321,6 +324,7 @@ export async function listDispatchableAgentIds(
         eq(links.fromType, "participant"),
         eq(links.toType, "tool"),
         eq(links.linkType, "dispatched_via"),
+        liveLinkWhere(),
         eq(users.userType, "agent"),
         ownAgentUserFilter(users.id, ownerId)
       )

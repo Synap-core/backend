@@ -91,9 +91,18 @@ vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: async () => {},
   getBoss: () => ({ send: async () => null }),
+  // Durable events: a door owes its fact in its write; not under test here.
+  oweEvent: async () => ({
+    id: "owed-1",
+    at: new Date(),
+    type: "x",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 1,
 }));
 // The project update door is governed by the one gate; the gate itself is
 // not under test here (a human owner write is granted).
@@ -896,6 +905,8 @@ const WITHHELD_JOBS_FILES: Record<string, string> = {
   "utils/automation-governance.ts": "names / targets by id",
   "utils/process-sync.ts": "one subject, by id",
   "workers/ai-workers.ts": "one entity, by id",
+  "workers/automation-dry-run.ts":
+    "an edit's before-state: one entity, by id, in the run's space",
   "workers/cross-channel-notifier.ts": "one subject, by id",
   "workers/document-passages.ts":
     "re-embeds the entities that own one document, by document id",

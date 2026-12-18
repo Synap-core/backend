@@ -27,10 +27,12 @@
  *  - DEBT, listed in KNOWN_UNGATED_ROUTES (may only shrink);
  *  - in a file the whole-file ALLOWLIST / KNOWN_UNGATED below still covers.
  *
- * NOT COVERED (measured, stated): a write through `tx.` or a repository /
- * service helper in another file is invisible (RAW_WRITE reads `db.` calls in
- * hub-protocol files only), so moving a write into a service hides it from
- * this scan; the gated helpers counted are same-file helpers only; and a
+ * NOT COVERED (measured, stated): a write through a repository / service
+ * helper in another file is invisible (RAW_WRITE reads `db.` and `tx.` calls
+ * in hub-protocol files only), so moving a write into a service hides it from
+ * this scan; a transaction handle named other than `tx` is invisible too (every
+ * hub `db.transaction(async (…) =>` names it `tx`, 2026-12-16); the gated
+ * helpers counted are same-file helpers only; and a
  * handler that calls the gate for one thing and writes raw for another is
  * cleared, as the file was before, but now only within that one handler.
  */
@@ -124,19 +126,36 @@ const KNOWN_UNGATED = new Set<string>([
 // a note says more. May only shrink: fix the handler (gate it, or classify it
 // by design with a reason in the code), then remove its line.
 //
-// Left the list on 2026-12-16 (backend#2019, W-b) NOT because they were gated:
-// each now inserts its message inside `db.transaction(async (tx) => …)` so the
-// message fact is owed in the same transaction, and RAW_WRITE cannot see a
-// `tx.` write (NOT COVERED, header). Still ungated, as every channel message is:
-//  - channels.ts procedure sendExternalMessage (records the sent message and
-//    bumps the channel after the dispatch)
-//  - channels.ts procedure triggerAI (writes the prompt message into the
-//    channel before the agent turn)
-//  - rest/threads.ts POST /threads/{threadId}/messages (posts a chat message)
-// Teaching RAW_WRITE `tx.` would also surface rest/projects.ts
-// POST /projects/:id/purge and rest/threads.ts POST
-// /threads/{threadId}/messages.batch, already hidden the same way on main.
+// Ledger of the `tx.` blind spot. 2026-12-16 (backend#2019, W-b): three
+// message doors left this list NOT because they were gated but because each
+// moved its insert into `db.transaction(async (tx) => …)` (the message fact is
+// owed in the same transaction) and RAW_WRITE could not see `tx.`; projects
+// purge and the messages batch were already hidden the same way. 2026-12-16
+// (feat/write-gate-sees-tx, F9): RAW_WRITE sees `tx.` and the five came back:
+//  - channels.ts procedure sendExternalMessage, channels.ts procedure
+//    triggerAI, rest/threads.ts POST /threads/{threadId}/messages and
+//    POST /threads/{threadId}/messages.batch: re-listed below as DEBT. Not
+//    gated: `GATE_WRITE_DOORS` (@synap/governance-policy) has no message/*
+//    pair, so the gate cannot be called for a message without a new door.
+//  - rest/projects.ts POST /projects/:id/purge: ungated BY DESIGN (marked in
+//    its body, listed in UNGATED_BY_DESIGN_ROUTES).
 const KNOWN_UNGATED_ROUTES = new Map<string, string>([
+  [
+    "channels.ts procedure sendExternalMessage",
+    "DEBT: no message/* gate door; floored by channelVisibilityWhere + assertKeyMayWrite(message.create) on the channel's workspace",
+  ],
+  [
+    "channels.ts procedure triggerAI",
+    "DEBT: no message/* gate door; floored by assertMayActAs + channelVisibilityWhere + assertChannelWrite(message.create)",
+  ],
+  [
+    "rest/threads.ts POST /threads/{threadId}/messages",
+    "DEBT: no message/* gate door; floored by callerMayWriteToChannel + grantWriteDenial(roomPostGrantWrite)",
+  ],
+  [
+    "rest/threads.ts POST /threads/{threadId}/messages.batch",
+    "DEBT: no message/* gate door; floored by callerMayWriteToChannel + grantWriteDenial(roomPostGrantWrite)",
+  ],
   [
     "rest/calendar-feed.ts POST /calendar/feed",
     "the person's feed token (persistToken); owner-wide fenced door",
@@ -176,6 +195,7 @@ const UNGATED_BY_DESIGN_ROUTES = new Set<string>([
   "rest/messaging.ts GET /messaging/accounts",
   "rest/messaging.ts POST /messaging/accounts/sync",
   "rest/messaging.ts POST /messaging/channels/{channelId}/mark-read",
+  "rest/projects.ts POST /projects/:id/purge",
 ]);
 
 /**
@@ -184,9 +204,11 @@ const UNGATED_BY_DESIGN_ROUTES = new Set<string>([
  * shape — it was blind to nine files (webhooks.ts among them, whose ungated
  * insert let a read-only key subscribe to every event of the owner) and to the
  * allowlisted memory.ts it claimed to watch. A self-check below pins the
- * multi-line sample. Still blind to `tx.` / repository writes.
+ * multi-line sample. Since 2026-12-16 it also reads a transaction's `tx.`
+ * write (same chain shapes), which had hidden five handlers (ledger above).
+ * Still blind to repository / service writes in another file.
  */
-const RAW_WRITE = /\bdb\s*\.\s*(insert|update|delete)\s*\(/;
+const RAW_WRITE = /\b(?:db|tx)\s*\.\s*(insert|update|delete)\s*\(/;
 const GATE = /checkPermissionOrPropose|getCaller/;
 const BY_DESIGN = /\/\/\s*write-gate: ungated by design\s*[—-]+\s*(.*)$/m;
 
@@ -345,6 +367,17 @@ describe("write-gate tripwire — no hub raw write bypasses governance", () => {
     ).toBe(true);
     expect(RAW_WRITE.test("db.update(x)")).toBe(true);
     expect(RAW_WRITE.test("db.query.x.findMany(")).toBe(false);
+  });
+
+  it("RAW_WRITE sees a transaction's tx. write, chain-broken too (self-check)", () => {
+    expect(RAW_WRITE.test("await tx.insert(messages).values({})")).toBe(true);
+    expect(RAW_WRITE.test("tx\n  .insert(x)")).toBe(true);
+    expect(RAW_WRITE.test("await tx\n          .update(channels)")).toBe(true);
+    expect(RAW_WRITE.test("await tx.delete(projects).where(x)")).toBe(true);
+    expect(RAW_WRITE.test("await tx\n  .select({ id: x.id })")).toBe(false);
+    expect(RAW_WRITE.test("tx.query.x.findFirst(")).toBe(false);
+    // Word boundary: a `ctx.` call is not a transaction write.
+    expect(RAW_WRITE.test("ctx.update(x)")).toBe(false);
   });
 
   it("judges each handler on its own body (self-check on a sample file)", () => {

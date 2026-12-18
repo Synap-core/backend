@@ -36,6 +36,8 @@ import {
   type RecordedHold,
   type TransitionSubjectType,
 } from "@synap-core/types/lifecycle";
+import { dateNeedsZone, startsAtIn } from "@synap-core/types/time";
+import { personTimeZone } from "../../utils/person-time-zone.js";
 import type * as schema from "../../schema/index.js";
 import { lifecycleTransitionOutbox } from "../../schema/lifecycle-transition-outbox.js";
 import { entities } from "../../schema/entities.js";
@@ -263,7 +265,9 @@ export async function listHolds(
       wanted.has(`${t.subjectType}:${t.subjectId}:${t.facetId ?? ""}`)
     );
   }
-  if ("resumeDueBy" in filter) held = dueByDate(held, filter.resumeDueBy);
+  if ("resumeDueBy" in filter) {
+    held = dueByDate(held, filter.resumeDueBy, await ownerZones(db, held));
+  }
   if ("awaitingSubjects" in filter) {
     held = held.filter((t) => {
       const until = t.hold.until;
@@ -345,19 +349,48 @@ export async function listSubjectMoves(
 }
 
 /**
- * The dated holds whose `until.date` has come. A date that does not parse is
- * one bad row, not a failed sweep: it is skipped and logged with its subject,
- * and every other hold still resumes.
+ * The owners' zones of the dated holds whose date needs one (a whole day, a
+ * time with no offset): one read per owner, never per hold.
+ */
+async function ownerZones(
+  db: Db | Tx,
+  held: readonly HeldTransition[]
+): Promise<Map<string, string>> {
+  const owners = new Set(
+    held
+      .filter((t) => {
+        const until = t.hold.until;
+        return until != null && "date" in until && dateNeedsZone(until.date);
+      })
+      .map((t) => t.userId)
+  );
+  const zones = new Map<string, string>();
+  for (const userId of owners) {
+    zones.set(userId, await personTimeZone(db, userId));
+  }
+  return zones;
+}
+
+/**
+ * The dated holds whose `until.date` has come. A hold's date is a TRIGGER
+ * (THE ONE DATE RULE, `startsAtIn`): a whole day (`2026-12-20`, recorded as
+ * `2026-12-20T00:00:00.000Z`) resumes at the START of that day in its
+ * owner's zone, never at midnight UTC; a time at its instant. A date that
+ * does not parse is one bad row, not a failed sweep: it is skipped and
+ * logged with its subject, and every other hold still resumes.
  */
 function dueByDate(
   held: readonly HeldTransition[],
-  dueBy: Date
+  dueBy: Date,
+  zones: ReadonlyMap<string, string>
 ): HeldTransition[] {
   const dueMs = dueBy.getTime();
   return held.filter((t) => {
     const until = t.hold.until;
     const at =
-      until != null && "date" in until ? Date.parse(String(until.date)) : NaN;
+      until != null && "date" in until
+        ? (startsAtIn(String(until.date), zones.get(t.userId)) ?? NaN)
+        : NaN;
     if (Number.isNaN(at)) {
       logger.warn(
         {

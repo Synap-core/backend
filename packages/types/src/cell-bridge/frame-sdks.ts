@@ -246,7 +246,9 @@ export const SYNAP_VIEW_SDK: string = `
           // 3 Dec 2026: "This renderer was opened without anything to show").
           // Contract v9's 'proposed' (the object as a pending request would
           // leave it) too: a host sends it only to a cell that declared it.
-          var V3_FIELDS = ['locale', 'anchor', 'projectId', 'goalId', 'filters', 'brand', 'proposed'];
+          // Contract 37's 'placement' and 'hostInset' (page-cell.ts): sent
+          // only to a cell that IS the object's page (presentation: page).
+          var V3_FIELDS = ['locale', 'anchor', 'projectId', 'goalId', 'filters', 'brand', 'proposed', 'placement', 'hostInset'];
           for (var i = 0; i < V3_FIELDS.length; i++) {
             if (Object.prototype.hasOwnProperty.call(ctx, V3_FIELDS[i])) context[V3_FIELDS[i]] = ctx[V3_FIELDS[i]];
           }

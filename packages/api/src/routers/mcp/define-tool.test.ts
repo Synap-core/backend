@@ -153,6 +153,31 @@ describe("the input check", () => {
     );
   });
 
+  it("a write tool takes the undeclared `idempotencyKey` (decision A1); a read tool refuses it", () => {
+    // synap_capture declares no idempotencyKey: the door takes it anyway and
+    // hands it to the dispatcher (write-receipt.ts) on the parsed arguments.
+    expect(toolDefinition("synap_capture")?.input.shape).not.toHaveProperty(
+      "idempotencyKey"
+    );
+    const out = parseToolArgs("synap_capture", {
+      text: "a note",
+      idempotencyKey: "  retry-key-0001 ",
+    });
+    expect(out.ok).toBe(true);
+    expect(out.ok && out.args.idempotencyKey).toBe("retry-key-0001");
+    // Not a string: refused, nothing written.
+    expect(
+      refusal("synap_capture", { text: "a note", idempotencyKey: 42 })
+    ).toContain("NOTHING WAS CHANGED");
+    // A read tool: an unknown argument like any other.
+    expect(
+      refusal("synap_get_entity", {
+        entityId: "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8",
+        idempotencyKey: "retry-key-0001",
+      })
+    ).toContain("does not take `idempotencyKey`");
+  });
+
   it("an unknown tool passes through: the dispatch says it is unknown", () => {
     expect(parseToolArgs("synap_no_such_tool", { x: 1 })).toEqual({
       ok: true,

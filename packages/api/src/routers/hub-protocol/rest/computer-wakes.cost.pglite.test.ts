@@ -166,7 +166,16 @@ describe("GET /computers/me/wakes — what one poll reads", () => {
     expect(body.agents).toEqual([
       expect.objectContaining({
         agentUserId: CODEX,
-        sessions: [{ id: HANDED, running: false }],
+        // `handedAt` is the session's start (now() in the fixture); nothing
+        // came in for the agent since (`signalAt`, finding f426e7ef).
+        sessions: [
+          {
+            id: HANDED,
+            running: false,
+            handedAt: expect.any(String),
+            signalAt: null,
+          },
+        ],
       }),
     ]);
     expect(templateReads).toHaveLength(1);

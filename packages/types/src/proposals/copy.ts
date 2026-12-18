@@ -98,6 +98,9 @@ export const en = {
   "proposals.reading.capture.twoKinds": "{verb} {first} and {second}",
   "proposals.reading.capture.items":
     "{verb} {n, plural, one {# item} other {# items}}",
+  // An import (`./readings/import.ts`): the files it brings in.
+  "proposals.reading.import.files":
+    "{verb} {n, plural, one {# file} other {# files}}",
   // AN ACTION ON THE OUTSIDE WORLD (`./readings/outbound.ts`), drawn as a
   // flow: what leaves, where it lands, what comes back.
   "proposals.reading.outbound.message.sends": "Message",
@@ -242,6 +245,8 @@ export const fr: Catalog<typeof en> = {
   "proposals.reading.capture.twoKinds": "{verb} {first} et {second}",
   "proposals.reading.capture.items":
     "{verb} {n, plural, one {# élément} many {# d’éléments} other {# éléments}}",
+  "proposals.reading.import.files":
+    "{verb} {n, plural, one {# fichier} many {# de fichiers} other {# fichiers}}",
   "proposals.reading.outbound.message.sends": "Message",
   "proposals.reading.outbound.message.sentenceTo":
     "Envoie ce message à {who} sur {service}.",

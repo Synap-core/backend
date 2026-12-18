@@ -538,6 +538,53 @@ describe("reads", () => {
   });
 });
 
+describe("the pod-wide lens (frame contract 39)", () => {
+  const ask = (operation: string, params: Record<string, unknown>) => ({
+    type: "synap:query",
+    id: "q1",
+    operation,
+    params,
+  });
+
+  it("the command bar's host hands the frame's lens: \"pod\" to its door as podWide, never as a param", async () => {
+    const { read, send } = setup({ podLens: true });
+    await send(ask("search.records", { query: "acme", lens: "pod" }));
+    expect(read).toHaveBeenCalledWith(
+      "search.records",
+      { query: "acme" },
+      { loadId: expect.any(String), depth: 1 },
+      { podWide: true }
+    );
+  });
+
+  it("any other host drops the ask: the read stays in its lens", async () => {
+    const { read, send } = setup();
+    await send(ask("search.records", { query: "acme", lens: "pod" }));
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(read.mock.calls[0]).toEqual([
+      "search.records",
+      { query: "acme" },
+      { loadId: expect.any(String), depth: 1 },
+    ]);
+  });
+
+  it("even the command bar's host asks pod-wide only for the two searches", async () => {
+    const { read, send } = setup({ podLens: true });
+    await send(ask("entities.recent", { lens: "pod" }));
+    expect(read.mock.calls[0]).toEqual([
+      "entities.recent",
+      {},
+      { loadId: expect.any(String), depth: 1 },
+    ]);
+  });
+
+  it('a lens other than "pod" is no ask', async () => {
+    const { read, send } = setup({ podLens: true });
+    await send(ask("find.things", { query: "x", lens: "workspace" }));
+    expect(read.mock.calls[0]).toHaveLength(3);
+  });
+});
+
 describe("writes", () => {
   const create = (payload: unknown, id = "m1") => ({
     type: "synap:mutate",

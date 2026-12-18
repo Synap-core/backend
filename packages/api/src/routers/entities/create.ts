@@ -100,6 +100,7 @@ import { computeEntityPropertyDiff } from "../../utils/entity-property-diff.js";
 import { recordSessionArtifact } from "../../services/focus-sessions/record-session-artifact.js";
 import { stampAutoApprovedCreate } from "../../services/proposals/stamp-materialized.js";
 import { kindForCreate } from "../../services/profiles/kind-for-create.js";
+import { heldMediaLinksSchema } from "../../services/media-copy/held-media-links.js";
 
 const logger = createLogger({ module: "entities-router" });
 
@@ -243,6 +244,15 @@ export const createProcs = {
          * link below. Never guessed when absent.
          */
         expectedLabel: z.string().optional(),
+        /**
+         * The links the one media door asked for a held FILE
+         * (`hold-external-media.ts`). Stored on the proposal when this create
+         * is proposed, and made by the `entity/create` executor on approval,
+         * as the approver, through the governed relations door
+         * (`applyHeldMediaLinksOnApproval`). Ignored on a create that lands
+         * now: the door makes its links itself.
+         */
+        heldMediaLinks: heldMediaLinksSchema.optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -659,6 +669,8 @@ export const createProcs = {
           signals: dedupSignals,
           // An event's start is part of its identity (title + start).
           properties: input.properties ?? null,
+          // The body the near-twin leg compares (`similar_claim`, a kind's aiPosture.nearTwin).
+          description: input.description ?? null,
           alsoKinds: roleApplicableKinds ?? undefined,
           recordScope: ownerPrivateVisibleWhere(
             entities.workspaceId,
@@ -1031,8 +1043,12 @@ export const createProcs = {
         // ── A possible twin (B2): same kind, same name or identity ──────────
         // Strong visible matches returned above; what is left is `possible`.
         if (duplicateCheck.status === "possible") {
+          // A `similar_claim` twin (a record saying the same thing in other
+          // words) never blocks an APPROVAL: the agent's filing was already
+          // floored to review on it, or the agent declared it distinct
+          // (`distinctFrom`, capture graph); the person approving decides.
           const twinRecords = duplicateCheck.candidates
-            .filter((c) => c.ref === "record")
+            .filter((c) => c.ref === "record" && c.why !== "similar_claim")
             .map((c) => ({ id: c.id, title: c.title, type: c.kind }));
           // Twins the reviewer saw on the card and approved past = keep both.
           const reviewed = new Set(
@@ -1492,6 +1508,10 @@ export const createProcs = {
                   : {}),
               })),
             }
+          : {}),
+        // A held file's asked links, made on approval (see the input).
+        ...(input.heldMediaLinks
+          ? { heldMediaLinks: input.heldMediaLinks }
           : {}),
       };
 
