@@ -7,6 +7,7 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  DEFAULT_SECRET_BODY_PATTERN,
   __idempotencyStoreSizeForTests,
   __resetIdempotencyStoreForTests,
   recallIdempotentResult,
@@ -47,4 +48,20 @@ describe("the body-keyed door store bound (memory)", () => {
     expect(await recallIdempotentResult(keyOf(0))).toBe(`{"i":0}`);
     expect(await recallIdempotentResult(keyOf(1))).toBeNull();
   }, 60_000);
+});
+
+describe("the secret-body pattern (a body it matches is never kept for a replay)", () => {
+  it.each([
+    ["a credential under the key `token`", { token: "ghs_x" }, true],
+    ["a nested `token` key", { pass: { token: "ghs_x" } }, true],
+    [
+      "a field that only contains the word",
+      { tokenCount: 3, note: "token" },
+      false,
+    ],
+  ])("%s", (_label, answer, secret) => {
+    expect(DEFAULT_SECRET_BODY_PATTERN.test(JSON.stringify(answer))).toBe(
+      secret
+    );
+  });
 });

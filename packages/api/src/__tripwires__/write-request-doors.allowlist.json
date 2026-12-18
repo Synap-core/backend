@@ -15,6 +15,7 @@
     "POST /delegation/refresh": "no-principal-or-secret",
     "POST /entity-share/deliver": "no-principal-or-secret",
     "POST /federation/oidc-config": "no-principal-or-secret",
+    "POST /focus-sessions/:id/github-pass": "no-principal-or-secret",
     "POST /forms/:id/rotate-token": "no-principal-or-secret",
     "POST /host-jobs/:id/agent-key": "no-principal-or-secret",
     "POST /keys/requests": "no-principal-or-secret",
