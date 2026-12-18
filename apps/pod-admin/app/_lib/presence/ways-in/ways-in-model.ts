@@ -82,6 +82,20 @@ export function waysInMark(state: WaysIn): WaysInMark | null {
   };
 }
 
+/**
+ * Will an approval this person makes now ask for a way to confirm it's
+ * them that they do not hold? The pod demands a proof only under `enforce`
+ * (`checkPresence`), and any way in can give one: a passkey, a device key
+ * (Relay), the authenticator app or a recovery code. So: `enforce` and none.
+ * Then the page offers a passkey inline BEFORE the approval (`/device`), so
+ * the person never leaves it for the passkeys page and the request's short
+ * code survives. Loading or a failed read: false, the approval goes as
+ * before and the pod decides.
+ */
+export function approvalNeedsFirstWay(state: WaysIn): boolean {
+  return state.kind === "ready" && state.enforce && state.count === 0;
+}
+
 /** The recovery codes' state as the top bar caches it (`useRecoveryCodesState`). */
 export type RecoveryCodesState = "unknown" | "set" | "not_set";
 
