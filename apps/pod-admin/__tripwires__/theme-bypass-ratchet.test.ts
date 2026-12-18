@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 /**
  * Theme-bypass RATCHET (per file, can only go down).
  *
- * One theme file re-skins the console (`lib/theme-file.ts`, `themes/README.md`),
+ * One theme file re-skins the console (`lib/theme-file.ts`, the readme in `themes/`),
  * but a theme only reaches what is tokenised. These literals ignore it:
  *   radius : `rounded-[..]`, `borderRadius` / `border-radius` with a length literal
  *   color  : `#hex`, `rgb()/rgba()/hsl()/hsla()` (not `hsl(var(--x))`)
@@ -248,7 +248,7 @@ describe("theme-bypass ratchet: literals that ignore the theme cannot grow", () 
       "\nTheme-bypass literals grew (a theme file cannot reach them):\n" +
         problems.join("\n") +
         "\nFix: replace the literal with a token as hinted. If you REMOVED one elsewhere, lower the baseline " +
-        "with UPDATE_RATCHET=1 (see themes/README.md, 'Keeping the console themeable'). Do not raise the baseline.\n"
+        "with UPDATE_RATCHET=1 (see the readme in themes/, 'Keeping the console themeable'). Do not raise the baseline.\n"
     ).toEqual([]);
   });
 });
