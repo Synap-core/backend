@@ -5,12 +5,18 @@
  * object page around it, only the controls that belong to the window, never
  * to the object, overlaid on the cell's top row:
  *
- *   side panel            top-right: Full screen, Close
+ *   side panel            top-right: More (the person's switch, where it
+ *                         can be undone), Full screen, Close
  *   full screen (1024+)   top-left: the Synap mark (Home, for a member);
- *                         top-right: Side panel (a member, a kind that opens
- *                         beside), Share
- *   full screen (< 1024)  top-left: Back; top-right: Share (no side panel
- *                         under 1024 px)
+ *                         top-right: Side panel and More (a member, a kind
+ *                         that opens beside), Share
+ *   full screen (< 1024)  top-left: Back; top-right: Side panel and More
+ *                         where a panel fits (640 px and up, the panel then
+ *                         lies over the page), Share
+ *
+ * More holds the switch ("Always open in this tab", and back): reachable
+ * where it bites, beside and in full screen, not only in the console's side
+ * nav (founder, 18 Dec 2026: a room opens in the side panel by default).
  *
  * and tells the frame how many CSS px they take at each end of the top row
  * (`hostInset`), so the cell pads its header and the person sees ONE header.
@@ -29,7 +35,8 @@ import { besideTarget, withBeside } from "../../beside/beside-model";
 /** One window control at the start (left) of the cell's top row. */
 export type PageWindowStart = "home" | "mark" | "back";
 /** One window control at the end (right) of the cell's top row. */
-export type PageWindowEnd = "full-screen" | "close" | "side-panel" | "share";
+export type PageWindowEnd =
+  "more" | "full-screen" | "close" | "side-panel" | "share";
 
 export interface PageWindowControls {
   start: readonly PageWindowStart[];
@@ -48,18 +55,34 @@ export function pageWindowControls(o: {
   placement: CellFramePlacement;
   /** The window is at least 1024 px wide (`LG_UP`). */
   wide: boolean;
-  /** The reader is a member or an admin: the mark leads Home. */
+  /**
+   * A side panel fits the window (640 px and up, `SM_UP`): under 1024 px it
+   * lies over the page. Absent: as `wide`.
+   */
+  fits?: boolean;
+  /**
+   * The reader is a member or an admin: the mark leads Home, and the switch
+   * can be undone here (More). In the side panel: the panel's own
+   * `canSwitchOff`.
+   */
   canGoHome: boolean;
   /** The object opens beside a page (`besideTarget`): Side panel is offered. */
   besideable: boolean;
 }): PageWindowControls {
   if (o.placement === "side")
-    return { start: [], end: ["full-screen", "close"] };
-  if (!o.wide) return { start: ["back"], end: ["share"] };
-  return {
-    start: [o.canGoHome ? "home" : "mark"],
-    end: o.canGoHome && o.besideable ? ["side-panel", "share"] : ["share"],
-  };
+    return {
+      start: [],
+      end: o.canGoHome
+        ? ["more", "full-screen", "close"]
+        : ["full-screen", "close"],
+    };
+  const fits = o.fits ?? o.wide;
+  const end: PageWindowEnd[] =
+    fits && o.canGoHome && o.besideable
+      ? ["side-panel", "more", "share"]
+      : ["share"];
+  if (!o.wide) return { start: ["back"], end };
+  return { start: [o.canGoHome ? "home" : "mark"], end };
 }
 
 function endInset(count: number): number {

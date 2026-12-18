@@ -16,7 +16,9 @@
  *
  * A plain click writes `?beside=channel:<id>` on the session page and stays
  * there; a ⌘-click or a middle click follows the link to the room's page; a
- * person who switched the panel off, or a narrow window, gets the page.
+ * person who switched the panel off, or a phone (under 640 px), gets the
+ * page. From 640 to 1024 px the panel lies over the page, which stays drawn.
+ * The switch is reachable from the panel itself (its More).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, type ReactElement, type ReactNode } from "react";
@@ -26,7 +28,35 @@ const h = vi.hoisted(() => ({
   pushed: [] as string[],
   /** The session page's address, as the fake window holds it. */
   href: "",
+  /** The window's width, in CSS px, for the media queries. */
+  width: 1280,
 }));
+
+// A menu drawn in place (HeroUI's opens in a popover): its items are buttons
+// that press their item. No toast is shown here.
+vi.mock("@heroui/react", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@heroui/react")>();
+  return {
+    ...real,
+    addToast: () => undefined,
+    Dropdown: ({ children }: { children: ReactNode }) => <>{children}</>,
+    DropdownTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
+    DropdownMenu: ({ children }: { children: ReactNode }) => (
+      <div role="menu">{children}</div>
+    ),
+    DropdownItem: ({
+      children,
+      onPress,
+    }: {
+      children: ReactNode;
+      onPress?: () => void;
+    }) => (
+      <button type="button" role="menuitem" onClick={() => onPress?.()}>
+        {children}
+      </button>
+    ),
+  };
+});
 
 vi.mock("next/link", () => ({
   default: ({
@@ -74,6 +104,8 @@ import { BesideHost } from "../../beside/beside-host";
 import { BesideSlot } from "../../beside/beside-panel";
 import type { BesideWindow } from "../../beside/beside-actions";
 import { besideKey } from "../../beside/beside-model";
+import { BESIDE_FRAME, BesidePageContext } from "../../beside/beside-frame";
+import { en as BESIDE_WORDS } from "../../beside/copy";
 import { RoomSection } from "./session-body";
 import { RoomDoor } from "./session-needs-you";
 import { ConversationDoor } from "../../../(admin)/review/_lib/ask-answer";
@@ -95,11 +127,12 @@ let replaced: string[] = [];
 beforeEach(() => {
   h.pushed = [];
   h.href = PAGE;
+  h.width = 1280;
   replaced = [];
   window.localStorage.clear();
-  // jsdom has no media queries: a window at least 1024 px wide.
+  // jsdom has no media queries: `(min-width: N px)` against `h.width`.
   window.matchMedia = ((query: string) => ({
-    matches: true,
+    matches: h.width >= Number(/min-width:\s*(\d+)px/.exec(query)?.[1] ?? 0),
     media: query,
     onchange: null,
     addEventListener() {},
@@ -116,7 +149,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-/** The session page's window: its address, and whether it is wide. */
+/** The session page's window: its address, and whether a panel fits it. */
 function fakeWindow(wide: boolean): BesideWindow {
   return {
     href: () => h.href,
@@ -150,7 +183,7 @@ function mount(door: ReactElement, { wide = true } = {}) {
  * does once the address changed.
  */
 function mountPage(body: ReactElement) {
-  const win = fakeWindow(true);
+  const win = fakeWindow(h.width >= 640);
   const host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -245,7 +278,7 @@ describe("the Room card's Open room opens the room beside the session", () => {
     expect(h.pushed).toEqual([ROOM_PAGE]);
   });
 
-  it("in a window too narrow for a panel, it opens the room's page", () => {
+  it("on a phone (under 640 px), it opens the room's page", () => {
     mount(ROOM_CARD, { wide: false });
     click(button("Open room"));
     expect(replaced).toEqual([]);
@@ -294,9 +327,93 @@ describe("on /open/session/:id, Open room ends in the side panel, never the room
     // The side panel's own width and place, beside the page, not over it.
     expect(panel!.className).toContain("w-[370px]");
     expect(panel!.className).toContain("sticky");
+    expect(panel!.hasAttribute("data-beside-overlay")).toBe(false);
     // The session page is still drawn, and nothing navigated.
     expect(button("Open room")).toBeTruthy();
     expect(h.href).toBe(BESIDE);
     expect(h.pushed).toEqual([]);
+  });
+});
+
+describe("from 640 to 1024 px the room opens OVER the session page; a phone gets the page", () => {
+  it("800 px: the panel lies over the page at the right edge, the page stays drawn", () => {
+    h.width = 800;
+    const draw = mountPage(ROOM_CARD);
+    click(button("Open room"));
+    draw();
+    const panel = document.querySelector<HTMLElement>(
+      'aside[data-beside-kind="channel"]'
+    );
+    expect(panel).not.toBeNull();
+    expect(panel!.hasAttribute("data-beside-overlay")).toBe(true);
+    expect(panel!.className).toContain("fixed");
+    expect(panel!.className).toContain("right-0");
+    expect(panel!.className).toContain("w-[370px]");
+    // The session page is still mounted under it, and nothing navigated.
+    expect(button("Open room")).toBeTruthy();
+    expect(h.href).toBe(BESIDE);
+    expect(h.pushed).toEqual([]);
+  });
+
+  it("500 px: the room's page, no panel", () => {
+    h.width = 500;
+    const draw = mountPage(ROOM_CARD);
+    click(button("Open room"));
+    draw();
+    expect(document.querySelector("aside")).toBeNull();
+    expect(replaced).toEqual([]);
+    expect(h.pushed).toEqual([ROOM_PAGE]);
+  });
+});
+
+describe("the switch is reachable from the panel itself", () => {
+  it("switched off, a room opens as its page; turned back on from the panel's More, the next click opens beside", () => {
+    window.localStorage.setItem(besideKey(EMAIL), "0");
+    // The panel shown by its address (a copied link, Side panel from full
+    // screen), while the switch is off.
+    h.href = BESIDE;
+    const draw = mountPage(ROOM_CARD);
+    expect(
+      document.querySelector('aside[data-beside-kind="channel"]')
+    ).not.toBeNull();
+    click(button("Open room"));
+    expect(h.pushed).toEqual([ROOM_PAGE]);
+    expect(replaced).toEqual([]);
+
+    click(button(BESIDE_WORDS["panel.switch.on"]));
+    expect(window.localStorage.getItem(besideKey(EMAIL))).toBe("1");
+    draw();
+
+    click(button("Open room"));
+    expect(replaced).toEqual([BESIDE]);
+    expect(h.pushed).toEqual([ROOM_PAGE]);
+  });
+
+  it("over a room drawn as its own page in the panel, More holds the switch", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    act(() =>
+      root!.render(
+        <BesideHost email={EMAIL} canSwitchOff win={fakeWindow(true)}>
+          <BesidePageContext.Provider
+            value={{
+              onClose: () => {},
+              onFullScreen: () => {},
+              register: () => () => {},
+            }}
+          >
+            {BESIDE_FRAME.page!({
+              kind: "channel",
+              id: ROOM,
+              title: "Launch room",
+              cell: () => <p>ROOM-CELL</p>,
+            })}
+          </BesidePageContext.Provider>
+        </BesideHost>
+      )
+    );
+    click(button(BESIDE_WORDS["panel.switch.off"]));
+    expect(window.localStorage.getItem(besideKey(EMAIL))).toBe("0");
   });
 });

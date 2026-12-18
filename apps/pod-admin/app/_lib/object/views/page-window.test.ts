@@ -31,7 +31,7 @@ function memory(): ReturnStorage & { map: Map<string, string> } {
 }
 
 describe("which window controls the host keeps", () => {
-  it("side panel: Full screen and Close, top-right; nothing top-left", () => {
+  it("side panel: More (the switch), Full screen and Close, top-right; nothing top-left", () => {
     expect(
       pageWindowControls({
         placement: "side",
@@ -39,10 +39,21 @@ describe("which window controls the host keeps", () => {
         canGoHome: true,
         besideable: true,
       })
+    ).toEqual({ start: [], end: ["more", "full-screen", "close"] });
+  });
+
+  it("side panel where the switch cannot be undone: Full screen and Close only", () => {
+    expect(
+      pageWindowControls({
+        placement: "side",
+        wide: true,
+        canGoHome: false,
+        besideable: true,
+      })
     ).toEqual({ start: [], end: ["full-screen", "close"] });
   });
 
-  it("full screen for a member: the mark (Home) top-left; Side panel and Share top-right", () => {
+  it("full screen for a member: the mark (Home) top-left; Side panel, More and Share top-right", () => {
     expect(
       pageWindowControls({
         placement: "page",
@@ -50,7 +61,7 @@ describe("which window controls the host keeps", () => {
         canGoHome: true,
         besideable: true,
       })
-    ).toEqual({ start: ["home"], end: ["side-panel", "share"] });
+    ).toEqual({ start: ["home"], end: ["side-panel", "more", "share"] });
   });
 
   it("full screen for a visitor: the mark is no door and there is no side panel to go to", () => {
@@ -75,15 +86,28 @@ describe("which window controls the host keeps", () => {
     ).toEqual(["share"]);
   });
 
-  it("under 1024 px: Back and Share, no side panel", () => {
+  it("under 640 px (a phone): Back and Share, no side panel", () => {
     expect(
       pageWindowControls({
         placement: "page",
         wide: false,
+        fits: false,
         canGoHome: true,
         besideable: true,
       })
     ).toEqual({ start: ["back"], end: ["share"] });
+  });
+
+  it("from 640 to 1024 px: Back, and Side panel (over the page), More and Share", () => {
+    expect(
+      pageWindowControls({
+        placement: "page",
+        wide: false,
+        fits: true,
+        canGoHome: true,
+        besideable: true,
+      })
+    ).toEqual({ start: ["back"], end: ["side-panel", "more", "share"] });
   });
 });
 
@@ -105,11 +129,19 @@ describe("the room they take (hostInset)", () => {
   it("every inset the host sends passes the contract's own check unchanged", () => {
     for (const placement of ["side", "page"] as const) {
       for (const wide of [true, false]) {
-        for (const canGoHome of [true, false]) {
-          const inset = windowControlsInset(
-            pageWindowControls({ placement, wide, canGoHome, besideable: true })
-          );
-          expect(parseCellFrameHostInset(inset)).toEqual(inset);
+        for (const fits of [true, false]) {
+          for (const canGoHome of [true, false]) {
+            const inset = windowControlsInset(
+              pageWindowControls({
+                placement,
+                wide,
+                fits,
+                canGoHome,
+                besideable: true,
+              })
+            );
+            expect(parseCellFrameHostInset(inset)).toEqual(inset);
+          }
         }
       }
     }

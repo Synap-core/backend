@@ -11,8 +11,11 @@
  *   1024 px and up  top-left the Synap mark (Home, for a member); top-right
  *                   Side panel (a member, a kind that opens beside: back to
  *                   the page it came from with it beside, or Home with it
- *                   beside) and Share (who the link reaches, Copy link)
- *   under 1024 px   top-left Back; top-right Share (no side panel there)
+ *                   beside), More (the person's switch, "Always open in
+ *                   this tab" and back) and Share (who the link reaches,
+ *                   Copy link)
+ *   under 1024 px   top-left Back; top-right Side panel and More where a
+ *                   panel fits (640 px and up: it lies over the page), Share
  *
  * The controls are the host's: they work while the frame loads, fails or
  * never starts. The cell is told where it sits (`placement: "page"`) and how
@@ -50,7 +53,8 @@ import {
 import { besideTarget } from "../_lib/beside/beside-model";
 import { CATALOGS as BESIDE_CATALOGS } from "../_lib/beside/copy";
 import { useT } from "../../lib/i18n/locale-provider";
-import { LG_UP, useMediaQuery } from "../../lib/use-media-query";
+import { LG_UP, SM_UP, useMediaQuery } from "../../lib/use-media-query";
+import { BesideSwitchControl } from "../_lib/beside/beside-switch";
 import { navHref } from "../../lib/console-nav";
 import { readerLayout } from "./reader-model";
 
@@ -67,10 +71,12 @@ export function PageReader({ kind, id, title, cell }: ObjectFramePage) {
   const t = useT(BESIDE_CATALOGS);
   const { canGoHome } = useReceiverIdentity();
   const wide = useMediaQuery(LG_UP);
+  const fits = useMediaQuery(SM_UP);
   const home = navHref("home");
   const controls = pageWindowControls({
     placement: "page",
     wide,
+    fits,
     canGoHome: canGoHome === true,
     besideable: besideTarget(kind, id) !== null,
   });
@@ -132,6 +138,8 @@ export function PageReader({ kind, id, title, cell }: ObjectFramePage) {
                   onPress={sidePanel}
                 />
               );
+            case "more":
+              return <BesideSwitchControl key="more" />;
             case "share":
               return (
                 <ShareMenuView
