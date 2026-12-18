@@ -22,6 +22,16 @@
  *    "a bound key searches the project's other spaces");
  *  - `search.records` with no project: the space's read, unnarrowed (rules
  *    out "every search pays the project narrowing");
+ *  - `find.things` in WA (founder, 18 Dec 2026: "like when on a space we
+ *    show only for the space"): its objects are WA's only, an object of WC,
+ *    WD or of no space dropped, a failed catalog kept as its error, the
+ *    runnables asked apart at the frame's limit (rules out "a space page
+ *    finds the whole pod's objects");
+ *  - `find.things` with `projectId: P`: objects by the scope
+ *    `search.records` keeps (P's records, the views of its spaces A reads);
+ *    by a key bound to WA, WA's part only; with no space, the door's answer
+ *    unnarrowed (rules out "a project page finds outside the project" and
+ *    "the pod-wide bar is narrowed");
  *  - `ask.answer` with `projectId: P`: the recall door asked with the
  *    project, on the person's floor; by a key bound to WA, in WA (rules out
  *    "a project page asks its home space" and "a bound key asks the floor");
@@ -58,6 +68,8 @@ const h = vi.hoisted(() => {
     }>,
     /** What the stood-in index answers. */
     results: [] as unknown[],
+    /** What the stood-in find door answers, by the catalogs asked. */
+    found: (_catalogs: string[] | undefined): Record<string, unknown> => ({}),
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -133,6 +145,10 @@ vi.mock("../../../routers/typesense.js", () => ({
 vi.mock("../../../routers/knowledge.js", () => ({
   knowledgeRouter: {
     createCaller: (ctx: { workspaceId?: string | null }) => ({
+      find: async (input: Record<string, unknown>) => {
+        h.asked.push({ door: "knowledge.find", lens: ctx.workspaceId, input });
+        return h.found(input.catalogs as string[] | undefined);
+      },
       answer: async (input: Record<string, unknown>) => {
         h.asked.push({
           door: "knowledge.answer",
@@ -173,6 +189,30 @@ const DOC_B = randomUUID(); // a document of WB
 const ROOM_B = randomUUID(); // B's room, A cannot read it
 
 const OPEN = { kind: "cell", typeKey: "cell:pkg:open" };
+
+/** One object row of the find door. */
+const row = (id: string, kind: string, workspaceId: string | null) => ({
+  kind,
+  id,
+  title: "Acme",
+  workspaceId,
+});
+
+/** The find door, stood in: each catalog asked, from every space. */
+const FOUND: Record<string, unknown> = {
+  capabilities: { matches: [{ action: { label: "Acme action" } }] },
+  entities: {
+    matches: [
+      row(E_PA, "entity", WA),
+      row(E_A, "entity", WA),
+      row(E_C, "entity", WC),
+      row(E_D, "entity", WD),
+    ],
+  },
+  views: { matches: [row(V_C, "view", WC), row(V_D, "view", WD)] },
+  documents: { matches: [row(DOC_B, "document", null)] },
+  sessions: { error: "the sessions read failed" },
+};
 const BAR = { kind: "cell", typeKey: "cell:synap-renderers:bar" };
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
@@ -218,6 +258,13 @@ const ids = (items: Array<{ id: string }>) => items.map((x) => x.id);
 beforeEach(() => {
   h.asked = [];
   h.results = INDEX;
+  h.found = (catalogs) => ({
+    intent: "acme",
+    lens: { workspaceId: null },
+    ...Object.fromEntries(
+      (catalogs ?? Object.keys(FOUND)).map((c) => [c, FOUND[c]])
+    ),
+  });
 });
 afterEach(() => {
   clearCallerProjectSpaces();
@@ -305,7 +352,13 @@ beforeAll(async () => {
   await q(
     `insert into widget_definitions (type_key, workspace_id, name, renderer_type, renderer_source, is_active, reads)
      values ('cell:pkg:open', null, 'Open', 'frame', 'export default () => null', true, $1::jsonb)`,
-    [JSON.stringify([{ op: "search.records" }, { op: "ask.answer" }])]
+    [
+      JSON.stringify([
+        { op: "search.records" },
+        { op: "ask.answer" },
+        { op: "find.things" },
+      ]),
+    ]
   );
   await q(
     `insert into renderer_bundles (slug, version, set_sha256, react_version, source, installed_by)
@@ -376,6 +429,88 @@ describe("search.records on a project's page: the project's scope, read once", (
     expect(res.status).toBe(200);
     expect(h.asked[0]!.input.workspaceId).toBe(WA);
     expect(hitIds(await res.json())).toEqual(INDEX.map((x) => x.id));
+  });
+});
+
+describe("find.things follows the lens for its objects too", () => {
+  type Found = Record<
+    string,
+    { matches?: Array<{ id: string }>; error?: string } | undefined
+  >;
+  const objectIds = (answer: Found, catalog: string) =>
+    (answer[catalog]?.matches ?? []).map((x) => x.id);
+  const params = {
+    query: "acme",
+    catalogs: "capabilities,entities,views,documents,sessions",
+    limit: 5,
+  };
+
+  it("in a space: that space's objects only, the runnables asked apart", async () => {
+    const res = await read({
+      surface: OPEN,
+      op: "find.things",
+      params,
+      workspaceId: WA,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as Found;
+    expect(objectIds(answer, "entities")).toEqual([E_PA, E_A]);
+    expect(objectIds(answer, "views")).toEqual([]);
+    // An object of no space is not the space's.
+    expect(objectIds(answer, "documents")).toEqual([]);
+    // A failed catalog stays its error, never an empty one.
+    expect(answer.sessions).toEqual({ error: "the sessions read failed" });
+    expect(answer.capabilities?.matches).toHaveLength(1);
+    const asked = h.asked.map((a) => [a.lens, a.input.catalogs, a.input.limit]);
+    expect(asked).toEqual(
+      expect.arrayContaining([
+        [WA, ["capabilities"], 5],
+        [WA, ["entities", "views", "documents", "sessions"], 25],
+      ])
+    );
+  });
+
+  it("on a project's page: the objects of the project's scope, as search.records keeps", async () => {
+    const res = await read({
+      surface: OPEN,
+      op: "find.things",
+      params,
+      workspaceId: WA,
+      projectId: P,
+    });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as Found;
+    expect(objectIds(answer, "entities")).toEqual([E_PA, E_C, E_D]);
+    expect(objectIds(answer, "views")).toEqual([V_C]);
+    expect(objectIds(answer, "documents")).toEqual([]);
+    // The runnables: what the project's home space runs.
+    expect(h.asked.every((a) => a.lens === WA)).toBe(true);
+  });
+
+  it("a key bound to WA keeps WA's part of the project only", async () => {
+    const res = await read(
+      {
+        surface: OPEN,
+        op: "find.things",
+        params,
+        workspaceId: WA,
+        projectId: P,
+      },
+      WA
+    );
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as Found;
+    expect(objectIds(answer, "entities")).toEqual([E_PA]);
+    expect(objectIds(answer, "views")).toEqual([]);
+  });
+
+  it("with no space: the door's answer, unnarrowed", async () => {
+    const res = await read({ surface: OPEN, op: "find.things", params });
+    expect(res.status).toBe(200);
+    const answer = (await res.json()) as Found;
+    expect(h.asked).toHaveLength(1);
+    expect(objectIds(answer, "entities")).toEqual([E_PA, E_A, E_C, E_D]);
+    expect(objectIds(answer, "documents")).toEqual([DOC_B]);
   });
 });
 

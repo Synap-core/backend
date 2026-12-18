@@ -135,6 +135,108 @@ function listOfKnown(
   return known.length > 0 ? known : undefined;
 }
 
+/** One object of the find door's object catalogs, as a lens sees it. */
+interface FoundRow {
+  kind: string;
+  id: string;
+  workspaceId: string | null;
+}
+
+/** Which of the rows read a lens keeps (one read for all of them). */
+type FindScope = (
+  rows: readonly FoundRow[]
+) => Promise<(row: FoundRow) => boolean>;
+
+/** A space lens keeps that space's objects only (none of no space). */
+function spaceScope(workspaceId: string): FindScope {
+  return async () => (row) => row.workspaceId === workspaceId;
+}
+
+/**
+ * The object catalogs a lens narrows on the frame door (founder, 18 Dec
+ * 2026: "like when on a space we show only for the space"). `skills` is not
+ * here: the find door reads it in the lens already, as the runnables
+ * (capabilities, intents, playbooks).
+ */
+const LENSED_FIND_CATALOGS: readonly string[] = [
+  "automations",
+  "sessions",
+  "goals",
+  "projects",
+  "views",
+  "documents",
+  "entities",
+];
+
+/** Rows of each lensed catalog the door ranks before the lens narrows them. */
+export const FIND_LENS_READ_MAX = 25;
+
+/** The find door's own rows per catalog when none is asked (`CATALOG_LIMIT`). */
+const FIND_DEFAULT_LIMIT = 5;
+
+/**
+ * `find.things`: THE find door, as `knowledge.find` calls it
+ * (`findForCaller` floors every catalog to the caller, a space the caller
+ * cannot read is FORBIDDEN). Unknown catalogs are dropped here (the tRPC
+ * door's enum would refuse the whole read).
+ *
+ * With a `scope` (a space or a project lens) the object catalogs the door
+ * searches over the caller's whole floor (`LENSED_FIND_CATALOGS`) are read
+ * apart, ranked wider (`FIND_LENS_READ_MAX`), kept by the scope and cut to
+ * the frame's limit; the runnables and skills are the door's answer in the
+ * lens, as asked. With no scope: the door's answer, unchanged.
+ */
+async function readFindThings(
+  ctx: Context,
+  p: Params,
+  workspaceId: string | null,
+  scope: FindScope | null
+): Promise<unknown> {
+  const op = "find.things";
+  const { FIND_CATALOGS } = await import("../capabilities/find-intent.js");
+  const { knowledgeRouter } = await import("../../routers/knowledge.js");
+  const find = knowledgeRouter.createCaller(ctx);
+  const query = required(op, "a query", str(p.query)?.trim());
+  const asked = listOfKnown(p.catalogs, FIND_CATALOGS);
+  const limit = int(p.limit, 1, FIND_LENS_READ_MAX);
+  const read = (catalogs: string[] | undefined, rows: number | undefined) => {
+    const input = {
+      query,
+      workspaceId,
+      catalogs: catalogs as never,
+      limit: rows,
+    };
+    return find.find(defined(input));
+  };
+  if (!scope) return read(asked, limit);
+  const all = asked ?? [...FIND_CATALOGS];
+  const objects = all.filter((c) => LENSED_FIND_CATALOGS.includes(c));
+  const rest = all.filter((c) => !LENSED_FIND_CATALOGS.includes(c));
+  const [restAnswer, objectAnswer] = await Promise.all([
+    rest.length > 0 ? read(rest, limit) : null,
+    objects.length > 0 ? read(objects, FIND_LENS_READ_MAX) : null,
+  ]);
+  const base = (restAnswer ?? objectAnswer) as Record<string, unknown>;
+  if (!objectAnswer) return base;
+  const blocks = objectAnswer as Record<string, unknown>;
+  const matchesOf = (catalog: string): FoundRow[] | null => {
+    const block = blocks[catalog] as { matches?: FoundRow[] } | undefined;
+    const matches = block?.matches;
+    return Array.isArray(matches) ? matches : null;
+  };
+  const keep = await scope(objects.flatMap((c) => matchesOf(c) ?? []));
+  const cap = limit ?? FIND_DEFAULT_LIMIT;
+  const narrowed: Record<string, unknown> = {};
+  for (const catalog of objects) {
+    const matches = matchesOf(catalog);
+    // A failed catalog stays its `error`, never an empty one.
+    narrowed[catalog] = matches
+      ? { matches: matches.filter(keep).slice(0, cap) }
+      : blocks[catalog];
+  }
+  return { ...base, ...narrowed };
+}
+
 /** `typesense.search`'s input from a frame's params, without its lens. */
 function searchRecordsParams(op: string, p: Params) {
   const known = listOfKnown(p.collections, SEARCH_RECORDS_COLLECTIONS);
@@ -999,21 +1101,11 @@ export async function runFrameReadOp(
     // ── What the COMMAND BAR reads (frame contract 22): the doors the
     // console's own bar and the desktop's palette already ask, as the viewer.
     case "find.things": {
-      // THE find door, as `knowledge.find` calls it: `findForCaller` floors
-      // every catalog to the caller (an agent's key to its grant); a space
-      // the caller cannot read is FORBIDDEN. Unknown catalogs are dropped
-      // here (the tRPC door's enum would refuse the whole read).
-      const { FIND_CATALOGS } = await import("../capabilities/find-intent.js");
-      const { knowledgeRouter } = await import("../../routers/knowledge.js");
-      const catalogs = listOfKnown(p.catalogs, FIND_CATALOGS);
-      return knowledgeRouter.createCaller(ctx).find(
-        defined({
-          query: required(op, "a query", str(p.query)?.trim()),
-          workspaceId,
-          catalogs: catalogs as never,
-          limit: int(p.limit, 1, 25),
-        })
-      );
+      // THE find door, as `knowledge.find` calls it (`readFindThings`). In a
+      // space, its objects are that space's only; with no space (a pod-wide
+      // page, the bar's pod lens) the caller's whole floor.
+      const scope = workspaceId ? spaceScope(workspaceId) : null;
+      return readFindThings(ctx, p, workspaceId, scope);
     }
     case "search.records": {
       // The index the palette's instant hits read (`typesense.search`): the
@@ -1603,6 +1695,41 @@ export async function readProjectSearchRecords(
     })
   );
   return { hits: answer.hits.slice(0, params.limit), found: answer.found };
+}
+
+/**
+ * `find.things` under a project LENS (`CELL_BRIDGE_PROJECT_MERGED_OPS`): the
+ * runnables and skills of the page's space (`lens`, the project's home), and
+ * its objects in the project's scope, by THE scope `search.records` keeps
+ * (`projectScopeOf`): a record filed in the project, any other object of one
+ * of the project's spaces the caller reads (an object of no space is not the
+ * project's). A limited caller keeps its spaces only.
+ */
+export async function readProjectFindThings(
+  viewerCtx: Context,
+  projectId: string,
+  spaces: readonly string[],
+  limited: boolean,
+  lens: string | null,
+  p: Params
+): Promise<unknown> {
+  const { projectScopeOf } =
+    await import("../retrieval/project-search-hits.js");
+  const scope: FindScope = async (rows) => {
+    const item = (row: FoundRow) => ({
+      id: row.id,
+      isRecord: row.kind === "entity",
+      workspaceId: row.workspaceId,
+    });
+    const keep = await projectScopeOf(rows.map(item), {
+      projectId,
+      workspaceIds: spaces,
+      recordsInSpacesOnly: limited,
+    });
+    return (row) => keep(item(row));
+  };
+  const lensCtx = { ...viewerCtx, workspaceId: lens } as Context;
+  return readFindThings(lensCtx, p, lens, scope);
 }
 
 /**

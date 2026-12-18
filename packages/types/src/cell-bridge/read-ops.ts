@@ -447,10 +447,11 @@ export const CELL_BRIDGE_PROJECT_SPACE_OPS: ReadonlySet<CellBridgeReadOp> =
  * The command bar on a project's page (wave 6f5b924c), in the same shape as
  * on a space's page: `search.records` reads the index once and keeps a
  * record filed in the project and any other hit of one of the project's
- * spaces the caller reads; `ask.answer` is one answer from the recall door
- * with its project lens. `find.things` is not here: it reads the page's
- * space as on a space's page (its objects already span the caller's floor,
- * its runnables are what that space runs). `chat.mentionables` WITHOUT a
+ * spaces the caller reads; `find.things` keeps its objects by the same
+ * scope (its runnables are what the project's home space runs; founder,
+ * 18 Dec 2026: "like when on a space we show only for the space"; on a
+ * space's page its objects are that space's); `ask.answer` is one answer
+ * from the recall door with its project lens. `chat.mentionables` WITHOUT a
  * channel (the bar has no room) is read the same way, once over the project
  * (the people and agents of its spaces, records filed in it); with a
  * channel the room scopes it, project or not.
@@ -466,6 +467,7 @@ export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
     // (frame contract 33).
     "entities.window",
     // The command bar on a project's page (wave 6f5b924c).
+    "find.things",
     "search.records",
     "ask.answer",
   ]);

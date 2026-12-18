@@ -207,6 +207,7 @@ import {
   readProjectEntitiesCount,
   readProjectEntitiesWindow,
   readProjectAskAnswer,
+  readProjectFindThings,
   readProjectMentionables,
   readProjectSearchRecords,
   runEngineAcrossProjectSpaces,
@@ -1331,6 +1332,16 @@ export async function frameRead(
     const inSpaces = limited ? projectSpaces.ids : undefined;
     // The command bar's reads on a project's page (wave 6f5b924c): the
     // project's scope, read once, in the op's own shape.
+    if (op === "find.things") {
+      return readProjectFindThings(
+        ctx,
+        input.projectId,
+        projectSpaces.ids,
+        limited,
+        surface.workspaceId,
+        params
+      );
+    }
     if (op === "search.records") {
       return readProjectSearchRecords(
         ctx,
