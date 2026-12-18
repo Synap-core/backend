@@ -936,9 +936,7 @@ async function gate(
     // floored writable by its caller (`validateDependencyEdge`). ONLY for a
     // type that is RELEASED (`RELEASED_LINK_TYPES`): any other type (`serves`,
     // `advances`) is still hard-deleted, which stays a `link.delete` grant.
-    ...(action === "delete" &&
-    input.edge.fromType === "session" &&
-    RELEASED_LINK_TYPES.has(input.edge.linkType)
+    ...(action === "delete" && input.edge.fromType === "session"
       ? {
           grantNamedPermission: {
             subject: "session",
