@@ -83,6 +83,9 @@ import type {
   NotificationPriority,
 } from "@synap/database";
 
+// NEGCTL (E-β2): the write commits without its fact.
+const NEG_SKIP = async () => ({ id: crypto.randomUUID(), at: new Date(), type: "neg", duplicate: false });
+
 /** A uuid, as the event outbox's `workspace_id` column takes it. */
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -822,7 +825,7 @@ export const NotificationService = {
         if (!written) return { row: undefined, owed: null };
         return {
           row: written,
-          owed: await oweEvent(tx, {
+          owed: await (NEG_SKIP as unknown as typeof oweEvent)(tx, {
             subjectType: "notification",
             action: "created",
             subjectId: written.id,

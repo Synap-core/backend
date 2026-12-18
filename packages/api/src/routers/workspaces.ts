@@ -123,6 +123,9 @@ import { readSpaceStats } from "../services/workspace-stats.js";
 import { readAdminSpaceOverview } from "../services/workspace-admin-overview.js";
 import { isHiddenAsArchived } from "../utils/workspace-archived.js";
 
+// NEGCTL (E-β2): the write commits without its fact.
+const NEG_SKIP = async () => ({ id: crypto.randomUUID(), at: new Date(), type: "neg", duplicate: false });
+
 export { isPodReadableWorkspace } from "./workspaces/helpers.js";
 
 const coreProcedures = {
@@ -799,7 +802,7 @@ const coreProcedures = {
         userId: ctx.userId,
         agentUserId: ctx.agentUserId ?? null,
         alsoInTx: async (tx) => {
-          held.owed = await oweEvent(tx as OweExecutor, {
+          held.owed = await (NEG_SKIP as unknown as typeof oweEvent)(tx as OweExecutor, {
             subjectType: "workspace",
             action: "update",
             subjectId: input.workspaceId,

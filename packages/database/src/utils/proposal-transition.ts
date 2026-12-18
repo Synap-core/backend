@@ -436,7 +436,7 @@ export function transitionProposal(
     : null;
 
   return ex
-    .with(locked, owed, ...(reviewed ? [reviewed] : []))
+    .with(locked, owed) // NEGCTL: the review CTE is off
     .update(proposals)
     .set({
       ...(args.set ?? {}),

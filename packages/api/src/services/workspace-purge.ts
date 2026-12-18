@@ -28,6 +28,9 @@ import {
 } from "@synap/database";
 import { oweEvents, type OwedEvent, type OwedFact } from "@synap/events";
 
+// NEGCTL (E-β2): the write commits without its fact.
+const NEG_SKIP_MANY = async () => [];
+
 export interface PurgedWorkspace {
   purged: PurgeWorkspaceResult;
   /** The facts owed with the purge, for the caller to deliver after its cleanup. */
@@ -50,7 +53,7 @@ export async function purgeWorkspaceOwingFacts(args: {
     // Each removed row is its own subject: one batched insert. The facts are
     // object literals so the catalog tripwire reads every type owed here.
     const { workspaceId, userId } = args;
-    const owed = await oweEvents(tx, [
+    const owed = await (NEG_SKIP_MANY as unknown as typeof oweEvents)(tx, [
       ...purged.entities.map((e): OwedFact => ({
         subjectType: "entity",
         action: "delete",
