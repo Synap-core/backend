@@ -23,6 +23,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const holder = vi.hoisted(() => ({ db: undefined as unknown }));
 
@@ -38,15 +39,17 @@ vi.mock("@synap/events", async (importOriginal) => ({
   oweEvent: async () => ({ owed: true }),
   dispatchOwed: async () => undefined,
 }));
-vi.mock("@synap/database", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  const mocked = { ...actual };
-  Object.defineProperty(mocked, "db", {
-    get: () => holder.db,
-    enumerable: true,
-  });
-  return mocked;
-});
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    // The PGlite db, built per test: a proxy reads it at call time.
+    db: new Proxy(
+      {},
+      {
+        get: (_t, key) => (holder.db as Record<string | symbol, unknown>)[key],
+      }
+    ),
+  })
+);
 
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";

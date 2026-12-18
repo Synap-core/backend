@@ -16,6 +16,7 @@
  *    size lied; a drawable image answers its base64.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const h = vi.hoisted(() => ({
   visible: true,
@@ -26,7 +27,9 @@ const h = vi.hoisted(() => ({
   bytes: Buffer.from([1, 2, 3]),
 }));
 
-vi.mock("@synap/database", () => ({ db: {} }));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, { db: {} })
+);
 vi.mock("../../utils/channel-visibility.js", () => ({
   canUserSeeChannel: async () => h.visible,
 }));
