@@ -92,13 +92,15 @@ const OWING_TABLES: readonly PgTable[] = [
  * The tables whose door OWES its fact in the same transaction, in the event
  * outbox (W-b): a channel message (`oweMessageEvent`, `message.sent` /
  * `message.received`), a proposal's review (`transitionProposal` owes
- * `proposal.approved` / `.rejected` in its move's statement, E-β2). A
+ * `proposal.approved` / `.rejected` in its move's statement, E-β2), a
+ * notification (`NotificationService.create` owes `notification.created`). A
  * fixture that stands one up gets `event_outbox` with it, so the write does
  * not fail on a missing outbox (and roll back).
  */
 const EVENT_OWING_TABLES: readonly PgTable[] = [
   schema.messages,
   schema.proposals,
+  schema.notifications,
 ];
 
 /**
