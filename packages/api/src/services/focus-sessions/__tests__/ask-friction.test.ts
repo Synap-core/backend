@@ -306,3 +306,110 @@ describe("the fold's '+N more' is derived on read: the current head says it (A5)
     expect(whyOf([answered(head), answered(f1), f2], "second")).toBeUndefined();
   });
 });
+
+/**
+ * L6b, one question, one card (plan 25a50ba4, finding 49e4efca): the Minerve
+ * case filed "États lisibles à 34 px" as a question AND, from the evaluator,
+ * as a criterion grade: two cards for one judgement. A grade that repeats an
+ * open question waits under it (A5's fold), and gets its card once the
+ * question is answered. Negative control: without `foldGradeUnderQuestion`
+ * in `fileAskList` the grade is filed as asked, and the first two rows go red.
+ */
+describe("one question, one card: a grade that repeats an open question folds under it (L6b)", () => {
+  const NOW = new Date("2026-12-17T12:29:31.000Z");
+  const question = (extra: object = {}) =>
+    ({
+      key: "lisible-34px",
+      label: "États lisibles à 34 px",
+      kind: "decision",
+      owner: "human",
+      blockedReason: "decision",
+      owedSince: "2026-12-17T02:29:07.000Z",
+      askedBy: "hermes",
+      ask: { mode: "confirm", prompt: "Les états sont-ils lisibles à 34 px ?" },
+      ...extra,
+    }) as unknown as ExpectedOutput;
+  const grade = (statement: string, extra: object = {}) =>
+    ({
+      kind: "criterion",
+      label: `Check: ${statement}`,
+      criterionKey: "check-etats",
+      owner: "human",
+      blockedReason: "decision",
+      status: "pending",
+      owedSince: NOW.toISOString(),
+      why: `You grade this one: mark "${statement}" pass or fail.`,
+      ask: {
+        mode: "choose",
+        allowOther: false,
+        options: [{ label: "pass" }, { label: "fail" }],
+      },
+      ...extra,
+    }) as unknown as ExpectedOutput;
+  const escalate = (before: ExpectedOutput[], g: ExpectedOutput) =>
+    fileAskList(before, [...before, g], {
+      door: "criterion_escalation",
+      context: { now: NOW },
+    }).find((o) => o.kind === "criterion")!;
+
+  it("the same words (the grade's statement is the question's label): folded under it", () => {
+    const g = escalate([question()], grade("États lisibles à 34 px"));
+    expect(g.foldedInto).toEqual({
+      key: "lisible-34px",
+      at: NOW.toISOString(),
+    });
+  });
+
+  it("the same subject key, or the question's prompt: folded too", () => {
+    expect(
+      escalate(
+        [question({ subjectKey: "minerve:legibility" })],
+        grade("Readable at small size", { subjectKey: "minerve:legibility" })
+      ).foldedInto
+    ).toMatchObject({ key: "lisible-34px" });
+    expect(
+      escalate([question()], grade("Les états sont-ils lisibles à 34 px"))
+        .foldedInto
+    ).toMatchObject({ key: "lisible-34px" });
+  });
+
+  it("CONTROLS: another question, an answered one, no question: filed as asked", () => {
+    expect(
+      escalate([question()], grade("Palette respected")).foldedInto
+    ).toBeUndefined();
+    expect(
+      escalate(
+        [
+          question({
+            answer: {
+              text: "Oui",
+              messageId: null,
+              answeredBy: "p",
+              answeredAt: "2026-12-17T10:00:00.000Z",
+            },
+          }),
+        ],
+        grade("États lisibles à 34 px")
+      ).foldedInto
+    ).toBeUndefined();
+    expect(escalate([], grade("États lisibles à 34 px")).foldedInto).toBe(
+      undefined
+    );
+  });
+
+  it("folded, it has no card while the question is asked; answered, the grade is the card", () => {
+    const g = escalate([question()], grade("États lisibles à 34 px"));
+    expect(newlyOwedSlots([question()], [question(), g])).toEqual([]);
+    const answered = question({
+      answer: {
+        text: "Oui",
+        messageId: null,
+        answeredBy: "p",
+        answeredAt: "2026-12-17T13:00:00.000Z",
+      },
+    });
+    expect(
+      newlyOwedSlots([answered], [answered, g]).map((o) => o.label)
+    ).toEqual(["Check: États lisibles à 34 px"]);
+  });
+});

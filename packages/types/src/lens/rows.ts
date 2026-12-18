@@ -120,6 +120,12 @@ export interface LensRowCause {
   door: LensDoor | null;
 }
 
+/** The goal a row's session serves (`LensRow.goal`): its id and name. */
+export interface LensRowGoal {
+  id: string;
+  name: string;
+}
+
 export interface LensRow {
   /** Stable React key. */
   key: string;
@@ -166,6 +172,11 @@ export interface LensRow {
   repeat: string | null;
   /** Provenance. Pass through `visibleSource(row, scope)` before drawing it. */
   source: LensSource | null;
+  /**
+   * The GOAL (track) the row's session serves (the pod's `Signal.goal`):
+   * what the question is for, drawn as a door to the goal. Absent = none.
+   */
+  goal?: LensRowGoal | null;
   /**
    * WHO asked — the one agent that filed it ("from Scout"), drawn as a door
    * to the agent's page. Absent / null = unknown, several, or a person.
@@ -284,6 +295,8 @@ export interface LensNeedsYouSignal extends GroupableSignal {
   subjectKind?: string | null;
   /** `owed-slot`: what the answer unblocks (`Signal.unblocks`). */
   unblocks?: string | null;
+  /** The goal (track) the row's session serves (`Signal.goal`). */
+  goal?: LensRowGoal | null;
   /** `owed-slot`: the thing the ask holds up (`Signal.blocks`). */
   blocks?: NeedsYouBlocks | null;
   title: string;
@@ -654,6 +667,23 @@ function itemShape(
   }
 }
 
+/** A row's goal, when the pod named one with an id and a name. */
+function goalOf(s: LensNeedsYouSignal): LensRowGoal | null {
+  const g = s.goal;
+  return g?.id && g.name?.trim() ? { id: g.id, name: g.name.trim() } : null;
+}
+
+/** A session card's goal: the first of its items that names one. */
+function sessionGoalOf(
+  items: readonly LensNeedsYouSignal[]
+): LensRowGoal | null {
+  for (const s of items) {
+    const g = goalOf(s);
+    if (g) return g;
+  }
+  return null;
+}
+
 /**
  * The row's named asker. An owed ask's is the card's (`askCardView`), and it
  * opens the session it asked in; anything else keeps the agent's page.
@@ -742,6 +772,7 @@ export function lensRowOfNeedsYou<T extends LensNeedsYouSignal>(
             label: row.session.title ?? "",
           }
         : null,
+      ...(goalOf(s) ? { goal: goalOf(s) } : {}),
       ...(by ? { by } : {}),
       ...(cause ? { cause } : {}),
       occurredAt: iso(s.occurredAt),
@@ -795,6 +826,8 @@ export function lensRowOfNeedsYou<T extends LensNeedsYouSignal>(
     repeat: null,
     // The card IS the session: its own source would repeat its title.
     source: null,
+    // Its items share its session, so its goal.
+    ...(sessionGoalOf(row.items) ? { goal: sessionGoalOf(row.items) } : {}),
     occurredAt: iso(row.newestAt),
     // The card stands for several asks of one session and opens it: its one
     // verb is "Review N" — never a lead item's Approve / Answer, which the
