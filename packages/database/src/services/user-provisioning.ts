@@ -18,6 +18,7 @@ import {
   federatedIdentityLinks,
   issuerIdentityLinkReceipts,
 } from "../schema/federation.js";
+import { mirrorPodRoleFromSpace } from "../utils/pod-role.js";
 
 const logger = createLogger({ module: "user-provisioning" });
 const normalizeEmail = (value: string) => value.trim().toLowerCase();
@@ -1062,6 +1063,12 @@ export async function seedAdminUser(
           )
         );
     }
+    // The pod role's record follows the seat, in this transaction (R3 W1):
+    // before it, a pod born after 0205 had an owner with no `pod_members` row.
+    await mirrorPodRoleFromSpace(tx, {
+      workspaceId: podAdminWorkspace.id,
+      userId: identityId,
+    });
 
     // The ONE ordered default-workspace lookup (never a system workspace,
     // never archived, earliest joined + id tie-break) — the same door every api
