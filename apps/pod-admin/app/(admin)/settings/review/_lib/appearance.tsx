@@ -18,6 +18,7 @@ import {
   useConsoleLocale,
   useT,
 } from "../../../../../lib/i18n/locale-provider";
+import { newerExample } from "../../../../../lib/theme-marker";
 import { SectionCard } from "../../../components/section-card";
 import { SegmentedChoice } from "../../../components/segmented-choice";
 import { useConsoleRole } from "../../../components/side-nav-role";
@@ -28,7 +29,7 @@ const API = "/api/console-theme";
 /** The weight the pod and the compiler both bound a theme file to. */
 const MAX_BYTES = 32 * 1024;
 
-type Example = { id: string; name: string; css: string };
+type Example = { id: string; name: string; version: number; css: string };
 type Stored =
   | { state: "loading" }
   | { state: "failed" }
@@ -171,6 +172,10 @@ export function AppearanceSetting() {
     URL.revokeObjectURL(url);
   };
 
+  // A theme older than the example it came from (the draft opens as the stored one).
+  const newer =
+    stored.state === "ready" ? newerExample(draft, stored.examples) : null;
+
   return (
     <SectionCard title={t("title")} hint={t("hint")}>
       <div className="flex flex-col gap-4">
@@ -179,6 +184,20 @@ export function AppearanceSetting() {
 
         {isAdmin && stored.state === "ready" && stored.supported ? (
           <div className="flex flex-col gap-3">
+            {newer ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-[12.5px] text-foreground/75">
+                  {t("update.notice", { name: newer.name })}
+                </p>
+                <Button
+                  size="sm"
+                  variant="flat"
+                  onPress={() => load(newer.css)}
+                >
+                  {t("update.action", { name: newer.name })}
+                </Button>
+              </div>
+            ) : null}
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[12.5px] text-foreground/65">
                 {t("examples.title")}
