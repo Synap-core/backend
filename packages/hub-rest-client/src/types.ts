@@ -1988,6 +1988,46 @@ export interface HubRelation {
   type: string;
   label?: string;
   createdAt: string;
+  /**
+   * `GET /relations?includeEnds=true` only: the edge's two ends, each named
+   * when the caller may read that entity (`null` for a cell end).
+   */
+  ends?: { source: HubRelationEnd | null; target: HubRelationEnd | null };
+}
+
+/**
+ * One end of an edge: `{ id, title, kind }` when the caller may read that
+ * entity by itself, `{ id }` alone when it may not. `kind` present ⇔ readable
+ * (every entity has a kind; a title may be null).
+ */
+export interface HubRelationEnd {
+  id: string;
+  title?: string | null;
+  /** The entity's kind (profile slug). Absent when the caller may not read it. */
+  kind?: string;
+}
+
+/**
+ * One link of a `GET /entities?includeRelations=true` row: the edge, its
+ * direction from the row, and the other end (named only when readable).
+ */
+export interface HubEntityRowLink {
+  /** The edge id; `DELETE /relations/{id}` takes it (a dependency's included). */
+  id: string;
+  /** The relation type slug. */
+  type: string;
+  /** `outgoing` = the row is the edge's source; `incoming` = its target. */
+  direction: "outgoing" | "incoming";
+  other: HubRelationEnd;
+  createdAt: string;
+}
+
+/** What `includeRelations=true` adds to each `GET /entities` row. */
+export interface HubEntityRowRelations {
+  /** Newest first, at most 25; `[]` when the row has none. */
+  relations?: HubEntityRowLink[];
+  /** Present when the row has more links than `relations` carries. */
+  relationsTruncated?: true;
 }
 
 /**
@@ -2142,6 +2182,16 @@ export interface HubDiscoverProperty {
    * from this projection in the first place.
    */
   uiHints?: Record<string, unknown>;
+  /**
+   * `true` = this property IS the kind's lifecycle (its options are the
+   * kind's statuses). Read it; never guess the lifecycle from a select's name.
+   */
+  isLifecycle?: boolean;
+  /**
+   * When this DATE property says the kind's records happen (`at`, `start`,
+   * `end`, `due`). Absent = no temporal role.
+   */
+  temporalRole?: "at" | "start" | "end" | "due";
   /**
    * How often this property is actually populated, when the caller asked for
    * it (`HubDiscoverOptions.fill`).

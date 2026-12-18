@@ -62,6 +62,9 @@ export type {
   HubSingleResponse,
   // Relations & Graph
   HubRelation,
+  HubRelationEnd,
+  HubEntityRowLink,
+  HubEntityRowRelations,
   HubConfigLink,
   HubEntityNeighbours,
   HubGraphNode,
