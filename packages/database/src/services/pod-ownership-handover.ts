@@ -17,8 +17,8 @@
  *     admin), and `owner_id` follows where the old owner held it. A PRIVATE
  *     space is never touched: the old owner keeps their own, the new owner
  *     enters none;
- *   - `pod_members` (`setPodRole`): the new owner's row is `owner` and live,
- *     the old owner's is `admin` (`ownerAndActor` reads the owner there);
+ *   - `pod_members`: the new owner's row is `owner` and live, the old owner's
+ *     `owner` row becomes `admin` (`ownerAndActor` reads the owner there);
  *   - `pod_settings.settings.managedBy`: the old owner, and since when — the
  *     mark "end managed service" (Lane D2) reads;
  *   - whatever the caller's `within` writes in the same transaction (the
@@ -38,8 +38,11 @@ import {
   type PodManagedMark,
   type PodSettingsBlob,
 } from "../schema/pod-settings.js";
-import { workspaceMembers, workspaces } from "../schema/workspaces.js";
-import { setPodRole } from "../utils/pod-role.js";
+import {
+  podMembers,
+  workspaceMembers,
+  workspaces,
+} from "../schema/workspaces.js";
 import { podVisibleWorkspaceWhere } from "../utils/user-visible-where.js";
 
 export type PodOwnershipHandoverRefusal =
@@ -185,16 +188,21 @@ export async function handOverPodOwnership(
         );
     }
 
-    // `pod_members`, through the role's one writer (R3 W1): the old owner is
-    // a live `admin` row FIRST (even when they held no row: a pod seeded
-    // before 0546 gave its owner none), then the new owner a live `owner`
-    // row, as in the space above.
-    await setPodRole(tx, { userId: fromUserId, role: "admin" });
-    await setPodRole(tx, {
-      userId: toUserId,
-      role: "owner",
-      invitedBy: fromUserId,
-    });
+    // `pod_members`: the new owner is a live owner row; the old one's owner
+    // row (older pods were backfilled 'owner', 0205) becomes admin.
+    await tx
+      .insert(podMembers)
+      .values({ userId: toUserId, podRole: "owner", invitedBy: fromUserId })
+      .onConflictDoUpdate({
+        target: podMembers.userId,
+        set: { podRole: "owner", removedAt: null },
+      });
+    await tx
+      .update(podMembers)
+      .set({ podRole: "admin" })
+      .where(
+        and(eq(podMembers.userId, fromUserId), eq(podMembers.podRole, "owner"))
+      );
 
     // The managed mark, on the singleton row (created when absent).
     const managedBy: PodManagedMark = {
