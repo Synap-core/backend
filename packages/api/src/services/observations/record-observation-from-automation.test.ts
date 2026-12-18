@@ -83,7 +83,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-vi.mock("../dev-loop/pr-session-resolver.js", async () => ({
+vi.mock("../dev-loop/pr-session-resolver.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../dev-loop/pr-session-resolver.js")
+  >()),
   sessionForDevLoopFact: async () => null,
 }));
 

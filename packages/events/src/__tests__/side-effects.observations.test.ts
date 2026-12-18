@@ -22,17 +22,19 @@ vi.mock("../outbound-webhook-subscribers.js", () => ({
   hasOutboundWebhookSubscriber: async () => true,
 }));
 
-// TOTAL mock, deliberately (as side-effects.sync-origin.test.ts): the real
-// core validates the full pod config at load; side-effects.ts reads
-// `createLogger` and `config.server` only.
-vi.mock("@synap-core/core", () => ({
+// The real core validates its config at import (a database URL); nothing
+// here connects.
+vi.hoisted(() => {
+  process.env.DATABASE_URL ??= "postgresql://u:p@127.0.0.1:1/none";
+});
+vi.mock("@synap-core/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap-core/core")>()),
   createLogger: () => ({
     info: vi.fn(),
     warn: vi.fn(),
     error: vi.fn(),
     debug: vi.fn(),
   }),
-  config: { server: { vectorSearchEnabled: true } },
 }));
 
 const { fanOutSideEffects, getReactors, registerReactor } =
