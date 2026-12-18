@@ -315,6 +315,7 @@ export function withLock<T>(
   fn: () => T,
   o: { waitMs?: number; staleMs?: number } = {}
 ): T {
+  if (lockDir) return fn(); // NEGCTL: no lock
   const waitMs = o.waitMs ?? LOCK_WAIT_MS;
   const staleMs = o.staleMs ?? LOCK_STALE_MS;
   const start = Date.now();
