@@ -234,6 +234,7 @@ export function AutomationObject({
                       flowDefinition: rule.flowDefinition,
                       description: rule.description,
                     }}
+                    workspaceId={rule.workspaceId ?? null}
                     editable={editInPlace}
                   />
                 </div>

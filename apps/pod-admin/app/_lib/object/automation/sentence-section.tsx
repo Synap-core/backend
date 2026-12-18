@@ -17,6 +17,8 @@
 
 import {
   addToast,
+  Autocomplete,
+  AutocompleteItem,
   Button,
   Input,
   Select,
@@ -34,6 +36,9 @@ import { OBJECT_TAB_PARAM } from "../object-page";
 import { CATALOGS } from "./copy";
 import {
   SCHEDULE_FREQUENCIES,
+  eventOptionKey,
+  eventSave,
+  eventTrigger,
   readAutomationSentence,
   scheduleIsValid,
   scheduleSave,
@@ -42,6 +47,7 @@ import {
   withField,
   withoutStep,
   type AutomationSentenceSource,
+  type EventChoice,
   type ScheduleChoice,
   type SentenceSave,
   type ThenLine,
@@ -55,10 +61,13 @@ type Open = { kind: "when" } | { kind: "step"; nodeId: string } | null;
 export function SentenceSection({
   id,
   automation,
+  workspaceId,
   editable,
 }: {
   id: string;
   automation: AutomationSentenceSource;
+  /** Its space: the events offered are the ones that can fire there. */
+  workspaceId: string | null;
   /** The console's own page: the person may change it in place. */
   editable: boolean;
 }) {
@@ -94,11 +103,22 @@ export function SentenceSection({
               timezone={timezone}
               onDone={() => setOpen(null)}
             />
+          ) : open?.kind === "when" && sentence.when.event ? (
+            <EventEdit
+              id={id}
+              automation={automation}
+              current={sentence.when.event}
+              workspaceId={workspaceId}
+              clearsIf={sentence.onlyIf.length > 0}
+              onDone={() => setOpen(null)}
+            />
           ) : (
             <Line
               words={sentence.when.words}
               onChange={
-                editable && sentence.when.schedule && open === null
+                editable &&
+                (sentence.when.schedule || sentence.when.event) &&
+                open === null
                   ? () => setOpen({ kind: "when" })
                   : undefined
               }
@@ -424,6 +444,91 @@ function ScheduleEdit({
           void save(
             scheduleSave(id, automation, choice),
             t("saved.when", { words: scheduleWords(choice, timezone) })
+          )
+        }
+      />
+    </div>
+  );
+}
+
+function EventEdit({
+  id,
+  automation,
+  current,
+  workspaceId,
+  clearsIf,
+  onDone,
+}: {
+  id: string;
+  automation: AutomationSentenceSource;
+  current: EventChoice;
+  workspaceId: string | null;
+  clearsIf: boolean;
+  onDone: () => void;
+}) {
+  const t = useT(CATALOGS);
+  // The same catalog every rule door reads, floored to what can fire here.
+  const events = trpc.automations.availableTriggerEvents.useQuery(
+    { scope: workspaceId ? { workspaceId } : {} },
+    { retry: false }
+  );
+  const [picked, setPicked] = useState<string>(eventOptionKey(current));
+  const { save, failure, pending } = useSentenceSave(onDone);
+  // Only the events the sentence can spell back (`eventTrigger`).
+  const options = (events.data?.events ?? []).filter(
+    (o) => eventTrigger(o) !== null
+  );
+  const option = options.find((o) => eventOptionKey(o) === picked) ?? null;
+  return (
+    <div className="flex flex-col gap-3">
+      {events.isLoading ? (
+        <p className="text-[12.5px] text-foreground/65">
+          {t("edit.eventsLoading")}
+        </p>
+      ) : events.error ? (
+        <div className="flex flex-col items-start gap-2">
+          <ErrorNote message={t("edit.eventsFailed")} />
+          <Button
+            size="sm"
+            radius="md"
+            variant="flat"
+            onPress={() => void events.refetch()}
+          >
+            {t("runs.tryAgain")}
+          </Button>
+        </div>
+      ) : (
+        <Autocomplete
+          size="sm"
+          label={t("edit.event")}
+          selectedKey={picked}
+          onSelectionChange={(key) => key !== null && setPicked(String(key))}
+          listboxProps={{ emptyContent: t("edit.noMatch") }}
+        >
+          {options.map((o) => (
+            <AutocompleteItem key={eventOptionKey(o)} textValue={o.label}>
+              {o.label}
+            </AutocompleteItem>
+          ))}
+        </Autocomplete>
+      )}
+      {clearsIf &&
+        option &&
+        eventOptionKey(option) !== eventOptionKey(current) && (
+          <p className="text-[12.5px] text-foreground/70">
+            {t("edit.clearsIf")}
+          </p>
+        )}
+      {failure && <ErrorNote message={failure} />}
+      <EditActions
+        pending={pending}
+        canSave={option !== null}
+        onCancel={onDone}
+        onSave={() =>
+          option &&
+          void save(
+            eventSave(id, automation, option),
+            t("saved.when", { words: option.label })
           )
         }
       />

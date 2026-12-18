@@ -17,6 +17,7 @@ import {
   BOOKKEEPING_KEYS,
   SentenceFitError,
   buildCronExpression,
+  buildEventPattern,
   cronWords,
   flowToSentenceActions,
   isSentenceCron,
@@ -69,6 +70,45 @@ export interface ScheduleChoice {
   dayOfMonth: number;
 }
 
+/** The event a When listens to, as the trigger catalog names one. */
+export interface EventChoice {
+  pattern: string;
+  /** The kind (or role) it is narrowed to, or null. */
+  profileSlug: string | null;
+}
+
+/** The least of a trigger catalog option (`automations.availableTriggerEvents`). */
+export interface EventOptionLike {
+  pattern: string;
+  label: string;
+  profileSlug?: string | null;
+}
+
+/** One key per catalog option: the same event exists once per kind. */
+export function eventOptionKey(o: {
+  pattern: string;
+  profileSlug?: string | null;
+}): string {
+  return `${o.pattern}|${o.profileSlug ?? ""}`;
+}
+
+/**
+ * The catalog option as the rule grammar's WHEN, or null when the grammar
+ * cannot spell it back (an observation like `dev.commit`, a pattern whose
+ * phase is not `completed`): such an option would be saved as a different
+ * event, so it is never offered.
+ */
+export function eventTrigger(o: {
+  pattern: string;
+  profileSlug?: string | null;
+}): SentenceTrigger | null {
+  const trigger = triggerToSentence("event", {
+    eventPattern: o.pattern,
+    ...(o.profileSlug ? { profileSlug: o.profileSlug } : {}),
+  });
+  return buildEventPattern(trigger) === o.pattern ? trigger : null;
+}
+
 /** Why part of the automation is only on the map. */
 export type SentencePartial = "branches" | "steps";
 
@@ -77,6 +117,8 @@ export interface AutomationSentence {
     words: string;
     /** The schedule, when the When is one the sentence can change. */
     schedule: ScheduleChoice | null;
+    /** The event, when the When is one the sentence can change. */
+    event: EventChoice | null;
   };
   /** The trigger's narrowing, in words; read-only in this slice. */
   onlyIf: string[];
@@ -132,6 +174,22 @@ function scheduleOf(
     days: read.cronDays ?? [1],
     dayOfMonth: read.cronDayOfMonth ?? 1,
   };
+}
+
+function eventOf(
+  triggerType: string,
+  config: Record<string, unknown>
+): EventChoice | null {
+  if (triggerType !== "event") return null;
+  const pattern = config.eventPattern;
+  if (typeof pattern !== "string" || pattern === "") return null;
+  const filters = (config.filters ?? {}) as Record<string, unknown>;
+  const slug = config.profileSlug ?? filters.profileSlug;
+  // A kind named any other way (a list, an operator) is not one catalog
+  // option: shown, never offered to change.
+  if (slug !== undefined && typeof slug !== "string") return null;
+  const choice = { pattern, profileSlug: slug || null };
+  return eventTrigger(choice) ? choice : null;
 }
 
 const BOOKKEEPING: ReadonlySet<string> = new Set(BOOKKEEPING_KEYS);
@@ -199,6 +257,7 @@ export function readAutomationSentence(
     when: {
       words: when.text,
       schedule: scheduleOf(source.triggerType, config),
+      event: eventOf(source.triggerType, config),
     },
     onlyIf: when.onlyIf,
     then,
@@ -272,7 +331,7 @@ export type SentenceSave =
       ok: true;
       input: {
         id: string;
-        triggerType?: "cron";
+        triggerType?: "cron" | "event";
         triggerConfig?: Record<string, unknown>;
         flowDefinition?: RuleFlowDefinition;
       };
@@ -301,6 +360,30 @@ export function scheduleSave(
     return { ok: false, reason: "unchanged" };
   }
   return { ok: true, input: { id, triggerType: "cron", triggerConfig } };
+}
+
+/**
+ * Another event, saved as the When: the catalog option through the rule
+ * grammar (`triggerToSentence` → `toBackendTrigger`), as the text door builds
+ * one. Its "If" conditions were written for the old event, so they are not
+ * carried over (the editor says so before Save).
+ */
+export function eventSave(
+  id: string,
+  source: AutomationSentenceSource,
+  option: EventOptionLike
+): SentenceSave {
+  const current = eventOf(source.triggerType, source.triggerConfig ?? {});
+  if (current && eventOptionKey(current) === eventOptionKey(option)) {
+    return { ok: false, reason: "unchanged" };
+  }
+  const trigger = eventTrigger(option);
+  if (!trigger) return { ok: false, reason: "not_a_sentence_edit" };
+  const next = toBackendTrigger(trigger, []);
+  return {
+    ok: true,
+    input: { id, triggerType: "event", triggerConfig: next.triggerConfig },
+  };
 }
 
 /** The sentence's steps saved over the stored ones (the one Then writer). */
