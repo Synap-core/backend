@@ -44,6 +44,7 @@ import {
   CELL_BRIDGE_BATCH_MAX,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CHAT_MESSAGES_FRAME_MAX_LIMIT,
+  CHAT_MENTIONABLES_DEFAULT_LIMIT,
   CHAT_MENTIONABLES_MAX_LIMIT,
   CHAT_MENTIONABLE_KINDS,
   CHAT_SEARCH_FRAME_MAX_LIMIT,
@@ -132,6 +133,68 @@ function listOfKnown(
   const keys = cellBridgeListKeys(v) ?? [];
   const known = allowed ? keys.filter((k) => allowed.includes(k)) : keys;
   return known.length > 0 ? known : undefined;
+}
+
+/** `typesense.search`'s input from a frame's params, without its lens. */
+function searchRecordsParams(op: string, p: Params) {
+  const known = listOfKnown(p.collections, SEARCH_RECORDS_COLLECTIONS);
+  const collections = known ?? [...SEARCH_RECORDS_COLLECTIONS];
+  return {
+    query: required(op, "a query", str(p.query)?.trim()),
+    collections: collections as never,
+    entityTypes: listOfKnown(p.entityTypes),
+    // The views a search reads, by type (frame contract 39): the
+    // palette's view sub-filter, as the browser asks the same door.
+    viewTypes: listOfKnown(p.viewTypes),
+    limit: int(p.limit, 1, COMMAND_BAR_MAX_ROWS) ?? 20,
+    prefix: bool(p.prefix),
+  };
+}
+
+/** `knowledge.answer`'s input from a frame's params, without its lens: brief. */
+function askAnswerParams(op: string, p: Params) {
+  return {
+    query: required(op, "a question", str(p.query)?.trim()),
+    limit: int(p.limit, 1, 20),
+    detail: "brief" as const,
+  };
+}
+
+/**
+ * `chat.listMentionables`' input from a frame's params, without its channel
+ * or place. Unknown kinds are dropped (the procedure's enum would refuse the
+ * whole read); kinds asked and none known is the frame's error, never
+ * "every kind"; a limit past the cap is held to it.
+ */
+function mentionablesParams(op: string, p: Params) {
+  const kinds = listOfKnown(p.kinds, CHAT_MENTIONABLE_KINDS);
+  if (p.kinds !== undefined && !kinds)
+    throw badRequest(
+      `"${op}" knows no kind of these (${CHAT_MENTIONABLE_KINDS.join(", ")}).`
+    );
+  return defined({
+    query: str(p.query),
+    kinds: kinds as Array<(typeof CHAT_MENTIONABLE_KINDS)[number]> | undefined,
+    limit:
+      int(p.limit, 1, CHAT_MENTIONABLES_MAX_LIMIT) ??
+      CHAT_MENTIONABLES_DEFAULT_LIMIT,
+  });
+}
+
+/** The viewer a service read is called as (a door's caller always has one). */
+function viewerOf(ctx: Context): {
+  userId: string;
+  agentUserId: string | null;
+  isHubProtocol?: boolean;
+} {
+  if (!ctx.userId) {
+    throw new TRPCError({ code: "UNAUTHORIZED", message: "No viewer." });
+  }
+  return {
+    userId: ctx.userId,
+    agentUserId: ctx.agentUserId ?? null,
+    isHubProtocol: ctx.isHubProtocol,
+  };
 }
 
 /** An ISO instant param, or none; a value that is not one is the frame's error. */
@@ -957,25 +1020,9 @@ export async function runFrameReadOp(
       // search service floors each hit to the caller's spaces, and the door
       // drops what is never listed. Lean: one row per hit.
       const { typesenseRouter } = await import("../../routers/typesense.js");
-      const collections = listOfKnown(
-        p.collections,
-        SEARCH_RECORDS_COLLECTIONS
-      ) ?? [...SEARCH_RECORDS_COLLECTIONS];
-      return searchRecordsAnswer(
-        await typesenseRouter.createCaller(ctx).search(
-          defined({
-            query: required(op, "a query", str(p.query)?.trim()),
-            workspaceId: ws,
-            collections: collections as never,
-            entityTypes: listOfKnown(p.entityTypes),
-            // The views a search reads, by type (frame contract 39): the
-            // palette's view sub-filter, as the browser asks the same door.
-            viewTypes: listOfKnown(p.viewTypes),
-            limit: int(p.limit, 1, COMMAND_BAR_MAX_ROWS) ?? 20,
-            prefix: bool(p.prefix),
-          })
-        )
-      );
+      const search = typesenseRouter.createCaller(ctx);
+      const input = { ...searchRecordsParams(op, p), workspaceId: ws };
+      return searchRecordsAnswer(await search.search(defined(input)));
     }
     case "entities.recent": {
       // What changed last on the viewer's floor in the lens: `entities.list`
@@ -1077,16 +1124,9 @@ export async function runFrameReadOp(
     // caller's), lean through `askAnswerAnswer`.
     case "ask.answer": {
       const { knowledgeRouter } = await import("../../routers/knowledge.js");
-      return askAnswerAnswer(
-        await knowledgeRouter.createCaller(ctx).answer(
-          defined({
-            query: required(op, "a question", str(p.query)?.trim()),
-            workspaceId,
-            limit: int(p.limit, 1, 20),
-            detail: "brief" as const,
-          })
-        )
-      );
+      const knowledge = knowledgeRouter.createCaller(ctx);
+      const input = { ...askAnswerParams(op, p), workspaceId };
+      return askAnswerAnswer(await knowledge.answer(defined(input)));
     }
     // ── ONE object of the machinery, by its id (wave eb60e1fd). Unlensed like
     // `sessions.get`: the procedure's own floor decides, and an object the
@@ -1337,22 +1377,23 @@ export async function runFrameReadOp(
     // procedure's enum would refuse the whole read); a limit past the cap is
     // held to it.
     case "chat.mentionables": {
-      const kinds = listOfKnown(p.kinds, CHAT_MENTIONABLE_KINDS);
-      // Kinds asked and none known: the frame's error, never "every kind".
-      if (p.kinds !== undefined && !kinds)
-        throw badRequest(
-          `"${op}" knows no kind of these (${CHAT_MENTIONABLE_KINDS.join(", ")}).`
-        );
-      const { channelsRouter } = await import("../../routers/channels.js");
-      return channelsRouter.createCaller(ctx).listMentionables(
-        defined({
-          channelId: required(op, "a channelId", str(p.channelId)),
-          query: str(p.query),
-          kinds: kinds as
-            Array<(typeof CHAT_MENTIONABLE_KINDS)[number]> | undefined,
-          limit: int(p.limit, 1, CHAT_MENTIONABLES_MAX_LIMIT),
-        })
-      );
+      const params = mentionablesParams(op, p);
+      const channelId = str(p.channelId);
+      if (channelId) {
+        const { channelsRouter } = await import("../../routers/channels.js");
+        const room = channelsRouter.createCaller(ctx);
+        return room.listMentionables(defined({ channelId, ...params }));
+      }
+      // No channel (the command bar has no room, wave 6f5b924c): the place
+      // is the door's lens, never the frame's: this space, or the viewer's
+      // floor with none. A project lens reads across the project
+      // (`readProjectMentionables`).
+      const { listMentionables } =
+        await import("../../routers/channels/mentionables.js");
+      return listMentionables(viewerOf(ctx), {
+        ...params,
+        place: { kind: "space", workspaceId },
+      });
     }
     case "chat.search": {
       const { channelsRouter } = await import("../../routers/channels.js");
@@ -1518,6 +1559,100 @@ export async function readProjectWorkGraph(
     workspaceId: null,
     projectId,
     trackId: goalParam("work.graph", p),
+  });
+}
+
+/**
+ * The most index hits a project's record search reads before it narrows
+ * them to the project (`readProjectSearchRecords`): the index knows no
+ * project, so it reads wider than the bar shows, once.
+ */
+export const PROJECT_SEARCH_READ_MAX = 100;
+
+/**
+ * `search.records` under a project LENS (`CELL_BRIDGE_PROJECT_MERGED_OPS`,
+ * the command bar on a project's page): ONE index read on the caller's floor
+ * (the index knows no project), narrowed to the project by
+ * `withinProjectSearchHits`: a record filed in the project, any other hit
+ * (a document, a view, a channel) of one of the project's spaces the caller
+ * reads. A key bound to a space or granted some (`limited`) keeps only the
+ * hits of those spaces, records included: never wider than its one-space
+ * read. Answered in the op's own shape, never per space.
+ */
+export async function readProjectSearchRecords(
+  viewerCtx: Context,
+  projectId: string,
+  spaces: readonly string[],
+  limited: boolean,
+  p: Params
+): Promise<{ hits: unknown[]; found: number }> {
+  const params = searchRecordsParams("search.records", p);
+  const { typesenseRouter } = await import("../../routers/typesense.js");
+  const { withinProjectSearchHits } =
+    await import("../retrieval/project-search-hits.js");
+  // The caller's floor: no space (the narrowing below is the project's).
+  const floorCtx = { ...viewerCtx, workspaceId: null } as Context;
+  const search = typesenseRouter.createCaller(floorCtx);
+  const input = { ...params, limit: PROJECT_SEARCH_READ_MAX };
+  const raw = await search.search(defined(input));
+  const answer = searchRecordsAnswer(
+    await withinProjectSearchHits(raw, {
+      projectId,
+      workspaceIds: spaces,
+      recordsInSpacesOnly: limited,
+    })
+  );
+  return { hits: answer.hits.slice(0, params.limit), found: answer.found };
+}
+
+/**
+ * `ask.answer` under a project LENS (`CELL_BRIDGE_PROJECT_MERGED_OPS`): ONE
+ * answer from the recall door with its project lens (`projectId`, as Hub
+ * `POST /knowledge/answer` and `synap_ask` take it: recall narrowed to the
+ * project). A person asks on their own floor (`lens` null); a key bound to a
+ * space or granted some asks in the page's space (`lens`), so the project
+ * never reads past its binding.
+ */
+export async function readProjectAskAnswer(
+  viewerCtx: Context,
+  projectId: string,
+  lens: string | null,
+  p: Params
+): Promise<unknown> {
+  const { knowledgeRouter } = await import("../../routers/knowledge.js");
+  const lensCtx = { ...viewerCtx, workspaceId: lens } as Context;
+  const knowledge = knowledgeRouter.createCaller(lensCtx);
+  const input = {
+    ...askAnswerParams("ask.answer", p),
+    workspaceId: lens,
+    projectId,
+  };
+  return askAnswerAnswer(await knowledge.answer(defined(input)));
+}
+
+/**
+ * `chat.mentionables` WITHOUT a channel under a project LENS (the command
+ * bar on a project's page): the people and agents of the project's spaces
+ * the caller reads (at most `CELL_BRIDGE_PROJECT_MAX_SPACES`), records filed
+ * in the project, the views, documents and channels of those spaces
+ * (`listMentionables` with a project place). With a channel the room scopes
+ * it, project or not (`runFrameReadOp`).
+ */
+export async function readProjectMentionables(
+  viewerCtx: Context,
+  projectId: string,
+  spaces: readonly string[],
+  p: Params
+): Promise<unknown> {
+  const { listMentionables } =
+    await import("../../routers/channels/mentionables.js");
+  return listMentionables(viewerOf(viewerCtx), {
+    ...mentionablesParams("chat.mentionables", p),
+    place: {
+      kind: "project",
+      projectId,
+      workspaceIds: spaces.slice(0, CELL_BRIDGE_PROJECT_MAX_SPACES),
+    },
   });
 }
 

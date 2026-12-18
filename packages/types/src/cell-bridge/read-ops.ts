@@ -325,7 +325,9 @@ export const CELL_BRIDGE_READ_OPS = {
   // project, named on the viewer's floor); `chat.mentionables` is
   // `chat.listMentionables` (the composer's `@` and `#`: `query` ranks,
   // `kinds` narrows to some of `CHAT_MENTIONABLE_KINDS`, `limit` at most
-  // `CHAT_MENTIONABLES_MAX_LIMIT` a list); `chat.search` is
+  // `CHAT_MENTIONABLES_MAX_LIMIT` a list; with no `channelId`, the command
+  // bar's: the people, agents and things of the door's lens, its space, or a
+  // project's spaces, `CELL_BRIDGE_PROJECT_MERGED_OPS`); `chat.search` is
   // `chat.searchMessages` in that one channel (`query` required, `limit` at
   // most `CHAT_SEARCH_FRAME_MAX_LIMIT`).
   "chat.channel": ["channelId", "includeContext", "includePlace"],
@@ -441,6 +443,17 @@ export const CELL_BRIDGE_PROJECT_SPACE_OPS: ReadonlySet<CellBridgeReadOp> =
  * contract 21): the project's sessions and goals, read once. `entities.count`
  * (frame contract 29): what is filed in the project over the caller's floor,
  * counted once (a per-space sum would count a pod-wide thing per space).
+ *
+ * The command bar on a project's page (wave 6f5b924c), in the same shape as
+ * on a space's page: `search.records` reads the index once and keeps a
+ * record filed in the project and any other hit of one of the project's
+ * spaces the caller reads; `ask.answer` is one answer from the recall door
+ * with its project lens. `find.things` is not here: it reads the page's
+ * space as on a space's page (its objects already span the caller's floor,
+ * its runnables are what that space runs). `chat.mentionables` WITHOUT a
+ * channel (the bar has no room) is read the same way, once over the project
+ * (the people and agents of its spaces, records filed in it); with a
+ * channel the room scopes it, project or not.
  */
 export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
   new Set<CellBridgeReadOp>([
@@ -452,6 +465,9 @@ export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
     // What is dated in the project, read once over the caller's floor
     // (frame contract 33).
     "entities.window",
+    // The command bar on a project's page (wave 6f5b924c).
+    "search.records",
+    "ask.answer",
   ]);
 
 /**
@@ -625,7 +641,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "chat.members": "unaffected",
   // The room's `@` / `#` and its search (frame contract 37): scoped by the
   // ONE channel they name (its space, pod-wide when it has none), never by
-  // the frame's lens.
+  // the frame's lens. With no channel (the command bar), `@` / `#` read the
+  // space; the project filter does not narrow them.
   "chat.mentionables": "unaffected",
   "chat.search": "unaffected",
 };
