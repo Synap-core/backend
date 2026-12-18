@@ -58,6 +58,9 @@ const AGENT_FAILURE_RENOTIFY_COOLDOWN_MS = 60 * 60 * 1000; // 1h
  * tRPC/REST readers are user-scoped (workspaceId narrows, never widens). The
  * only thing that needed a decision was the failure notification — see below.
  */
+/** A sender's key (body or `Idempotency-Key` header): bounded, it is indexed. */
+const SenderKeySchema = z.string().min(1).max(256).optional();
+
 const AgentRunBodySchema = z.object({
   workspaceId: uuidQueryParam.nullable().optional(),
   agentUserId: z.string(),
@@ -82,8 +85,17 @@ const AgentRunBodySchema = z.object({
    * The sender's key for this run (or the `Idempotency-Key` header): a retry
    * with the same key records the run once and answers its ids.
    */
-  idempotencyKey: z.string().min(1).max(256).optional(),
+  idempotencyKey: SenderKeySchema,
 });
+
+/** The dedupe key of an agent run: its user, its sender, the sender's key. */
+export function agentRunDedupeKey(
+  userId: string,
+  sender: string,
+  key: string
+): string {
+  return `agent-run:${userId}:${sender}:${key}`;
+}
 
 export function registerEventsRoutes(app: HubHono): void {
   // ── OpenAPI metadata for /events (NOT /events/stream — SSE) ──────────────
@@ -553,13 +565,29 @@ export function registerEventsRoutes(app: HubHono): void {
     // retry answers the first run's ids and notifies nobody again. Body
     // `idempotencyKey`, else the `Idempotency-Key` header (whose HTTP replay,
     // `idempotency.ts`, fails open; this key is the durable floor under it).
-    // Scoped to the bearer's user. No key: every call is a run of its own.
-    const senderKey =
-      b.idempotencyKey ??
-      c.req.header("idempotency-key") ??
-      c.req.header("Idempotency-Key") ??
-      null;
-    const runId = randomUUID();
+    // Both are bounded like the body's (a key is a btree index entry: an
+    // oversized one is a 400, never a 500). The key is scoped to the bearer's
+    // user AND the sender (the api key, else the agent), so two agent hosts
+    // of one user cannot drop each other's runs as duplicates. No key: every
+    // call is a run of its own. Duplicate protection lasts as long as the
+    // owed row does: EVENT_OUTBOX_RETENTION_DAYS (7) after its delivery.
+    const headerKey = c.req.header("idempotency-key");
+    const keyCheck = SenderKeySchema.safeParse(
+      headerKey?.length ? headerKey : undefined
+    );
+    if (!keyCheck.success) {
+      return c.json(
+        { error: "Invalid Idempotency-Key: 1 to 256 characters" },
+        400
+      );
+    }
+    const senderKey = b.idempotencyKey ?? keyCheck.data ?? null;
+    const sender =
+      (c.get("apiKeyId") as string | undefined) ??
+      (c.get("agentUserId") as string | undefined) ??
+      b.agentUserId ??
+      "-";
+    const freshRunId = randomUUID();
 
     try {
       // OWED, not appended beside (durable events E-δ1): the run's ONE
@@ -569,9 +597,9 @@ export function registerEventsRoutes(app: HubHono): void {
       // no reactor, as before.
       const owed = await db.transaction((tx) =>
         oweEvent(tx, {
-          id: runId,
+          id: freshRunId,
           subjectType: "agentRun",
-          subjectId: runId,
+          subjectId: freshRunId,
           action: "create",
           userId,
           workspaceId: b.workspaceId ?? null,
@@ -588,7 +616,9 @@ export function registerEventsRoutes(app: HubHono): void {
           },
           agentUserId: b.agentUserId,
           source: "api",
-          dedupeKey: senderKey ? `agent-run:${userId}:${senderKey}` : null,
+          dedupeKey: senderKey
+            ? agentRunDedupeKey(userId, sender, senderKey)
+            : null,
           delivery: "log",
           // First-class telemetry → real columns on events.
           columns: {
@@ -608,11 +638,13 @@ export function registerEventsRoutes(app: HubHono): void {
           },
         })
       );
-      // A retry of a run already owed: the first run's ids, nothing new.
-      if (owed.duplicate) {
-        return c.json({ eventId: owed.id, runId: owed.id, duplicate: true });
-      }
+      // A retry of a run already owed answers the FIRST run (`owed.id`) and
+      // delivers it again if its first delivery is still pending (safe to
+      // repeat: the delivery claims the row). A failed run still alerts below:
+      // the first request may have died after the owe and before its alert,
+      // and the groupKey cooldown already stops a second alert.
       await dispatchOwed(owed);
+      const runId = owed.id;
 
       // Producer (B2): a FAILED agent run pushes agent.task_failed to every
       // workspace member (fan-out) — previously the type was declared but never
@@ -708,9 +740,16 @@ export function registerEventsRoutes(app: HubHono): void {
         }
       }
 
-      return c.json({ eventId: owed.id, runId });
+      return c.json({
+        eventId: owed.id,
+        runId,
+        ...(owed.duplicate ? { duplicate: true } : {}),
+      });
     } catch (err) {
-      logger.error({ err, userId, runId }, "POST /agent-runs failed");
+      logger.error(
+        { err, userId, runId: freshRunId },
+        "POST /agent-runs failed"
+      );
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
         httpStatusForTrpcError(err)

@@ -63,6 +63,8 @@ import { sendExternalMessage } from "../connectors/external-dispatch.js";
 import { resolveExternalChannel } from "../services/connectors/inbound-recorder.js";
 import { ensureAgentThread, getAgentIdBySlug } from "./personal-channel.js";
 import { emitChatEvent } from "./chat-realtime-broadcast.js";
+import { dispatchOwed } from "@synap/events";
+import { oweNudgePosted } from "./nudge-fact.js";
 
 const logger = createLogger({ module: "delivery-router" });
 
@@ -107,6 +109,12 @@ export interface RouteSignalInput {
    * Format: { provider: "discord", channelRef: "<snowflake>" }
    */
   externalOverride?: { provider: string; channelRef: string };
+  /**
+   * Owe `ai.nudge.posted` for each message a surface writes (feed, chat), in
+   * that message's own transaction. A surface that writes none (notification,
+   * external) leaves it to the caller (`factOwed` tells which wrote one).
+   */
+  oweNudge?: boolean;
 }
 
 /** A surface kind a result can report against (includes `external`). */
@@ -117,6 +125,8 @@ export interface SurfaceResult {
   success: boolean;
   reason?: string;
   messageId?: string;
+  /** `oweNudge`: the message this surface wrote owed its fact in its transaction. */
+  factOwed?: boolean;
 }
 
 export interface RouteSignalResult {
@@ -183,6 +193,7 @@ async function deliverToFeed(
       // record. Creating both keeps AI insights reachable after a socket event
       // or Space change without inventing a second message store.
       createNotification: true,
+      oweNudge: input.oweNudge === true,
     },
   });
 
@@ -192,6 +203,7 @@ async function deliverToFeed(
     success: result.success,
     reason: feedDelivery?.error,
     messageId: feedDelivery?.id,
+    ...(feedDelivery?.factOwed ? { factOwed: true } : {}),
   };
 }
 
@@ -213,18 +225,33 @@ async function deliverToChat(
       deliveredViaChatSurface: true,
     };
 
-    await db.insert(messages).values({
-      id: messageId,
-      channelId: channel.id,
-      role: MessageRole.ASSISTANT,
-      authorType: MessageAuthorType.BOT,
-      messageCategory: MessageCategory.SYSTEM_NOTIFICATION,
-      content: content.trim(),
-      userId,
-      previousHash: "",
-      hash,
-      metadata: messageMetadata as (typeof messages.$inferInsert)["metadata"],
+    // The message and (when asked) its `ai.nudge.posted` commit together: a
+    // fact that cannot be owed rolls the message back.
+    const owedNudge = await db.transaction(async (tx) => {
+      await tx.insert(messages).values({
+        id: messageId,
+        channelId: channel.id,
+        role: MessageRole.ASSISTANT,
+        authorType: MessageAuthorType.BOT,
+        messageCategory: MessageCategory.SYSTEM_NOTIFICATION,
+        content: content.trim(),
+        userId,
+        previousHash: "",
+        hash,
+        metadata: messageMetadata as (typeof messages.$inferInsert)["metadata"],
+      });
+      return input.oweNudge
+        ? oweNudgePosted(tx, {
+            messageId,
+            channelId: channel.id,
+            userId,
+            workspaceId: input.workspaceId,
+            proactiveType,
+            content,
+          })
+        : null;
     });
+    if (owedNudge) await dispatchOwed(owedNudge);
 
     emitChatEvent({
       event: EventNames.CHAT_MESSAGE,
@@ -248,7 +275,12 @@ async function deliverToChat(
       userId,
     });
 
-    return { surface: "chat", success: true, messageId };
+    return {
+      surface: "chat",
+      success: true,
+      messageId,
+      ...(owedNudge ? { factOwed: true } : {}),
+    };
   } catch (err) {
     return {
       surface: "chat",

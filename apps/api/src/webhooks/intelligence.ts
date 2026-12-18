@@ -22,8 +22,8 @@ export const intelligenceWebhookRouter = new Hono();
 
 // Callback payload schema
 const AnalysisCallbackSchema = z.object({
-  requestId: z.string(),
-  itemId: z.string(),
+  requestId: z.string().min(1).max(256),
+  itemId: z.string().min(1).max(256),
   analysis: z
     .object({
       priority: z.enum(["urgent", "high", "normal", "low"]).optional(),

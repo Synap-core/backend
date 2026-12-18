@@ -37,6 +37,17 @@ import { stripComments } from "../../../../scripts/strip-comments.mjs";
  * on a machine without origin/main; a base without this file binds nothing
  * beyond the file's own rules.
  *
+ * A SECOND SHAPE, the owe-only transaction: `db.transaction((tx) =>
+ * oweEvent(tx, …))`, a transaction whose ONLY work is the owe, shares its
+ * transaction with no write at all: the same loss as owing after a commit
+ * (the write it describes already committed, or is not a row). It is allowed
+ * ONLY where there is no write to share with, named in
+ * `OWE_ONLY_TRANSACTIONS` with its reason, exact per file (a new one fails:
+ * owe it in the write's transaction; a removed one fails until the entry is
+ * lowered). A fact about a message (`ai.nudge.posted`) owes in the message
+ * insert's transaction (`DeliveryService`, `delivery-router`); only a nudge
+ * that wrote no message owes alone.
+ *
  * Scanned by GLOB (every `packages/<pkg>/src` and `apps/<app>/src`, tests
  * excluded), comments stripped. It sees calls spelled `oweAndDispatch(` and
  * `oweEvent(` / `oweEvents(` on a pool handle: `db`, `this.db`,
@@ -268,6 +279,72 @@ const DEFINITION = "packages/events/src/owed-events.ts";
  */
 const POST_COMMIT_OWE =
   /\boweAndDispatch\s*\(|\boweEvents?\s*\(\s*(?:(?:this\s*\.\s*)?db\b|(?:await\s+)?getDb\s*\(\s*\))/g;
+
+/**
+ * The owe-only transactions: `.transaction(` whose callback's whole body is
+ * one `owe…(tx, …)` call (`oweEvent`, `oweEvents`, a helper named `owe…`),
+ * as an expression body or a block of that one call.
+ */
+const OWE_ONLY_OPEN =
+  /\.transaction\s*\(\s*(?:async\s*)?\(?\s*(\w+)\s*\)?\s*=>\s*(\{\s*(?:return\s+)?)?(?:await\s+)?owe\w*\s*\(\s*(?=\1\b)/g;
+
+function countOweOnlyTransactions(code: string): number {
+  let n = 0;
+  for (const m of code.matchAll(OWE_ONLY_OPEN)) {
+    let i = m.index! + m[0].length;
+    let depth = 1;
+    while (i < code.length && depth > 0) {
+      if (code[i] === "(") depth++;
+      else if (code[i] === ")") depth--;
+      i++;
+    }
+    const tail = m[2] ? /^\s*;?\s*\}\s*\)/ : /^\s*\)/;
+    if (tail.test(code.slice(i))) n++;
+  }
+  return n;
+}
+
+/**
+ * Every owe-only transaction still allowed, per file, and why it has no
+ * write to share a transaction with. Exact.
+ */
+const OWE_ONLY_TRANSACTIONS: Record<string, { count: number; why: string }> = {
+  "apps/api/src/webhooks/intelligence.ts": {
+    count: 1,
+    why: "an outside service's callback: the fact is the record, nothing else is written",
+  },
+  "packages/api/src/routers/hub-protocol/rest/commands.ts": {
+    count: 1,
+    why: "an executed command: a record of an outside action, owed after it ran",
+  },
+  "packages/api/src/routers/hub-protocol/rest/events.ts": {
+    count: 1,
+    why: "an agent run report: the run's one events row IS the record",
+  },
+  "packages/api/src/utils/nudge-fact.ts": {
+    count: 1,
+    why: "a nudge that wrote no message (notification or outside connector): a record of an outside action, owed after the send",
+  },
+  "packages/api/src/services/event-sync/connection-sync.ts": {
+    count: 1,
+    why: "a projection signal: a progress hint with no row behind it",
+  },
+};
+
+function oweOnlyTransactions(): Map<string, number> {
+  const found = new Map<string, number>();
+  for (const root of scanRoots()) {
+    for (const file of sourceFiles(root)) {
+      const rel = relative(REPO, file).split("\\").join("/");
+      if (rel === DEFINITION) continue;
+      const n = countOweOnlyTransactions(
+        stripComments(readFileSync(file, "utf8"), "ts")
+      );
+      if (n > 0) found.set(rel, n);
+    }
+  }
+  return found;
+}
 
 function sourceFiles(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
@@ -507,6 +584,49 @@ describe("a fact is owed in its write's transaction, never after commit", () => 
         found.get(file) ?? 0,
         `${file}: the ledger is exact and shrink-only: when debt is paid, append a dated line with the lower count (0 = paid); never raise it`
       ).toBe(allowed);
+    }
+  });
+});
+
+describe("an owe-only transaction shares its transaction with no write", () => {
+  it("the scan sees both spellings and ignores a transaction with other work (non-vacuous)", () => {
+    const seen = (code: string) => countOweOnlyTransactions(code);
+    for (const code of [
+      "await db.transaction((tx) => oweEvent(tx, { a: f(1) }));",
+      "await db.transaction(async (tx) => oweEvents(tx, [x]));",
+      "await db.transaction((tx) =>\n  oweNudgePosted(tx, i)\n);",
+      "await db.transaction(async (tx) => { return oweEvent(tx, { a: 1 }); });",
+      "await db.transaction(async (tx) => { await oweEvent(tx, f(a, b)); })",
+    ]) {
+      expect(seen(code), code).toBe(1);
+    }
+    for (const code of [
+      "await db.transaction(async (tx) => { await tx.insert(t).values(v); return oweEvent(tx, f); });",
+      "await db.transaction(async (tx) => { await oweEvent(tx, f); await tx.update(t).set(s); });",
+      "await db.transaction((tx) => doWork(tx, oweEvent(tx, f)));",
+      "const owed = await oweEvent(tx, f);",
+    ]) {
+      expect(seen(code), code).toBe(0);
+    }
+  });
+
+  it("every owe-only transaction is named in the ledger, at its exact count", () => {
+    const found = oweOnlyTransactions();
+    const unlisted = [...found.entries()]
+      .filter(([file]) => !(file in OWE_ONLY_TRANSACTIONS))
+      .map(([file, n]) => `${file}: ${n}`);
+    expect(
+      unlisted,
+      "a transaction whose only work is the owe: owe the fact in the transaction of the write it describes; name it in OWE_ONLY_TRANSACTIONS only when there is no write"
+    ).toEqual([]);
+    for (const [file, { count, why }] of Object.entries(
+      OWE_ONLY_TRANSACTIONS
+    )) {
+      expect(why.length, `${file}: a reason`).toBeGreaterThan(10);
+      expect(
+        found.get(file) ?? 0,
+        `${file}: the owe-only ledger is exact`
+      ).toBe(count);
     }
   });
 });

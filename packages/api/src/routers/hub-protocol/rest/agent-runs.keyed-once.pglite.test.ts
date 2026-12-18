@@ -101,7 +101,16 @@ vi.mock("@synap/events", async (importOriginal) => {
 });
 
 const notify = vi.hoisted(() => ({
-  create: vi.fn(async (_input: unknown) => "notif-pod"),
+  // Leaves its row, as the service does: the alert's cooldown probe reads it.
+  create: vi.fn(async (input: unknown) => {
+    const n = input as { userId: string; type: string; groupKey: string };
+    await h.client!.query(
+      `insert into notifications (user_id, type, category, title, body, source_type, group_key)
+       values ($1, $2, 'ai', 't', 'b', 'agent', $3)`,
+      [n.userId, n.type, n.groupKey]
+    );
+    return "notif-pod";
+  }),
   createForWorkspace: vi.fn(async (_input: unknown) => ["notif-ws"]),
 }));
 vi.mock("../../../notifications/NotificationService.js", () => ({
@@ -130,6 +139,9 @@ function buildApp() {
   app.use("*", async (c, next) => {
     c.set("scopes" as never, ["hub-protocol.write"] as never);
     c.set("userId" as never, USER as never);
+    // Two agent hosts of one user are two api keys.
+    const apiKey = c.req.header("x-test-api-key");
+    if (apiKey) c.set("apiKeyId" as never, apiKey as never);
     await next();
   });
   registerEventsRoutes(app as never);
@@ -140,13 +152,14 @@ const app = buildApp();
 /** A run report, as a satellite sends it; `key` in the header, `bodyKey` in the body. */
 async function report(
   run: Record<string, unknown>,
-  opts: { key?: string; bodyKey?: string } = {}
+  opts: { key?: string; bodyKey?: string; apiKey?: string } = {}
 ) {
   const res = await app.request("/agent-runs", {
     method: "POST",
     headers: {
       "content-type": "application/json",
       ...(opts.key ? { "Idempotency-Key": opts.key } : {}),
+      ...(opts.apiKey ? { "x-test-api-key": opts.apiKey } : {}),
     },
     body: JSON.stringify({
       ...run,
@@ -240,7 +253,7 @@ describe("POST /agent-runs: a retried run is recorded once", () => {
 
     const owed = await owedRows(r.summary);
     expect(owed, "one owed row").toHaveLength(1);
-    expect(owed[0]!.dedupe_key).toBe(`agent-run:${USER}:${key}`);
+    expect(owed[0]!.dedupe_key).toBe(`agent-run:${USER}:agent-1:${key}`);
     expect(owed[0]!.emitted, "delivered inline").toBe(true);
     const rows = await eventRows(r.summary);
     expect(rows, "one events row").toHaveLength(1);
@@ -258,6 +271,52 @@ describe("POST /agent-runs: a retried run is recorded once", () => {
     expect(retry.body.duplicate).toBe(true);
     expect(await owedRows(r.summary)).toHaveLength(1);
     expect(await eventRows(r.summary)).toHaveLength(1);
+  });
+
+  it("a retry whose first request died before its alert still alerts, once", async () => {
+    const r = run({ runStatus: "failed", errorMessage: "boom" });
+    const key = `alert-${randomUUID()}`;
+    // The first request owed and delivered the run, then lost its alert.
+    notify.create.mockRejectedValueOnce(new Error("notify down"));
+    await report(r, { key });
+    const retry = await report(r, { key });
+    expect(retry.body.duplicate).toBe(true);
+    expect(notify.create, "the duplicate ran the alert").toHaveBeenCalledTimes(
+      2
+    );
+    // ...and the cooldown stops a third.
+    await report(r, { key });
+    expect(notify.create).toHaveBeenCalledTimes(2);
+    expect(await owedRows(r.summary)).toHaveLength(1);
+    expect(await eventRows(r.summary)).toHaveLength(1);
+  });
+
+  it("two agent hosts of one user with the same key: two runs, not one duplicate", async () => {
+    const r = run();
+    const key = `shared-${randomUUID()}`;
+    const a = await report(r, { key, apiKey: "key-host-a" });
+    const b = await report(r, { key, apiKey: "key-host-b" });
+    expect(b.body.duplicate).toBeUndefined();
+    expect(b.body.runId).not.toBe(a.body.runId);
+    expect(await owedRows(r.summary)).toHaveLength(2);
+    // Each host's own retry is still one run.
+    const again = await report(r, { key, apiKey: "key-host-a" });
+    expect(again.body.duplicate).toBe(true);
+    expect(again.body.runId).toBe(a.body.runId);
+    expect(await owedRows(r.summary)).toHaveLength(2);
+  });
+
+  it("an oversized key (header or body) is a 400, never a 500; nothing is owed", async () => {
+    const r = run();
+    const big = "k".repeat(257);
+    const viaHeader = await report(r, { key: big });
+    const viaBody = await report(r, { bodyKey: big });
+    expect(viaHeader.status).toBe(400);
+    expect(viaBody.status).toBe(400);
+    expect(await owedRows(r.summary)).toHaveLength(0);
+    // The longest allowed key is fine.
+    const edge = await report(r, { key: "k".repeat(256) });
+    expect(edge.status).toBe(200);
   });
 
   it("two different keys: two runs, two rows", async () => {

@@ -127,4 +127,12 @@ describe("intelligence callback: the analysis is owed once", () => {
     expect(res.status).toBe(404);
     expect(h.owed).toHaveLength(0);
   });
+
+  it("an oversized or empty request id is a 400, never a 500 from the index", async () => {
+    for (const requestId of ["x".repeat(257), ""]) {
+      const res = await callback(requestId);
+      expect(res.status).toBe(400);
+    }
+    expect(h.owed).toHaveLength(0);
+  });
 });

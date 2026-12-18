@@ -31,6 +31,8 @@ import {
   getDefaultProactiveAiPreferences,
 } from "@synap/database/schema";
 import { eventRepository } from "@synap/database";
+import { dispatchOwed } from "@synap/events";
+import { oweNudgePosted } from "../utils/nudge-fact.js";
 import { createLogger } from "@synap-core/core";
 import { NotificationService } from "../notifications/NotificationService.js";
 import {
@@ -112,6 +114,12 @@ export interface FeedDeliveryOptions {
     createNotification?: boolean;
     /** Notification type (if createNotification is true) */
     notificationType?: string;
+    /**
+     * Owe `ai.nudge.posted` for the message written, in the message insert's
+     * OWN transaction: a failed owe rolls the message back (the proactive
+     * door sets it).
+     */
+    oweNudge?: boolean;
   };
 }
 
@@ -156,6 +164,8 @@ export interface DeliveryResult {
     error?: string;
     retries?: number;
     circuitBreakerOpen?: boolean;
+    /** The message's `ai.nudge.posted` was owed in its transaction. */
+    factOwed?: boolean;
   }>;
   metrics?: {
     totalDurationMs: number;
@@ -415,9 +425,13 @@ async function checkProactiveTypeSentToday(
  * - Socket.IO broadcast
  * - Event emission
  */
-async function deliverToProactiveFeed(
-  options: FeedDeliveryOptions
-): Promise<{ success: boolean; messageId?: string; reason?: string }> {
+async function deliverToProactiveFeed(options: FeedDeliveryOptions): Promise<{
+  success: boolean;
+  messageId?: string;
+  reason?: string;
+  /** The message's `ai.nudge.posted` was owed in its transaction. */
+  factOwed?: boolean;
+}> {
   const { userId, workspaceId, content, deliveryOptions = {} } = options;
   const {
     checkPreferences = true,
@@ -426,6 +440,7 @@ async function deliverToProactiveFeed(
     emitEvents = true,
     createNotification = false,
     notificationType = "ai.proactive.insight",
+    oweNudge = false,
   } = deliveryOptions;
 
   try {
@@ -476,18 +491,33 @@ async function deliverToProactiveFeed(
       title: content.title,
     };
 
-    await db.insert(messages).values({
-      id: messageId,
-      channelId: channel.id,
-      role: MessageRole.SYSTEM,
-      authorType: MessageAuthorType.BOT,
-      messageCategory: MessageCategory.SYSTEM_NOTIFICATION,
-      content: content.body.trim(),
-      userId,
-      previousHash: "",
-      hash: messageHash,
-      metadata: messageMetadata as (typeof messages.$inferInsert)["metadata"],
+    // The message and (when asked) its `ai.nudge.posted` commit together: a
+    // fact that cannot be owed rolls the message back.
+    const owedNudge = await db.transaction(async (tx) => {
+      await tx.insert(messages).values({
+        id: messageId,
+        channelId: channel.id,
+        role: MessageRole.SYSTEM,
+        authorType: MessageAuthorType.BOT,
+        messageCategory: MessageCategory.SYSTEM_NOTIFICATION,
+        content: content.body.trim(),
+        userId,
+        previousHash: "",
+        hash: messageHash,
+        metadata: messageMetadata as (typeof messages.$inferInsert)["metadata"],
+      });
+      return oweNudge
+        ? oweNudgePosted(tx, {
+            messageId,
+            channelId: channel.id,
+            userId,
+            workspaceId,
+            proactiveType,
+            content: content.body,
+          })
+        : null;
     });
+    if (owedNudge) await dispatchOwed(owedNudge);
 
     // ── 6. Emit real-time event ────────────────────────────────────────────
     emitChatEvent({
@@ -564,7 +594,11 @@ async function deliverToProactiveFeed(
       });
     }
 
-    return { success: true, messageId };
+    return {
+      success: true,
+      messageId,
+      ...(owedNudge ? { factOwed: true } : {}),
+    };
   } catch (err) {
     logger.error(
       { err, userId, workspaceId, proactiveType },
@@ -1080,6 +1114,7 @@ export class DeliveryService {
           id: result.messageId,
           error: result.reason,
           retries: 0,
+          ...(result.factOwed ? { factOwed: true } : {}),
         },
       ],
       metrics: {
