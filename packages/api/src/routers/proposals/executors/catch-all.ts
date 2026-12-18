@@ -5,6 +5,11 @@ import { auditLog } from "../../../utils/audit-log.js";
 import { addSessionBlocker } from "../../../services/focus-sessions/session-blocked-by.js";
 import { applyApprovedDependencyLink } from "../../../services/links/dependency-links.js";
 import {
+  parseReleaseOn,
+  RELEASE_ON_KEY,
+  RELEASE_ON_PROBLEM,
+} from "@synap-core/types/connections";
+import {
   linkProjectToWorkspace,
   USES_PURPOSE_KEY,
 } from "../../../utils/project-workspace.js";
@@ -180,6 +185,20 @@ async function applyApprovedBlockedBy(
     );
   }
 
+  // The PR whose merge releases the edge (`metadata.releaseOn`), as the
+  // filing door wrote it: read again, the proposer authored the JSON.
+  const meta =
+    data.metadata && typeof data.metadata === "object"
+      ? (data.metadata as Record<string, unknown>)
+      : null;
+  const releaseOn =
+    meta && RELEASE_ON_KEY in meta
+      ? parseReleaseOn(meta[RELEASE_ON_KEY])
+      : null;
+  if (meta && RELEASE_ON_KEY in meta && !releaseOn) {
+    throw refuse(RELEASE_ON_PROBLEM);
+  }
+
   // `from --blocked_by--> to` ≡ addBlocker(sessionId: from, blocker: to).
   // `addSessionBlocker` derives the edge's workspace from the blocked
   // session's own row, not `proposal.workspaceId` (the REQUEST's workspace,
@@ -188,6 +207,7 @@ async function applyApprovedBlockedBy(
     sessionId: data.fromId,
     blockerSessionId: data.toId,
     userId: ownerUserId,
+    ...(releaseOn ? { releaseOn } : {}),
   });
   if (!result.linked) {
     throw refuse(

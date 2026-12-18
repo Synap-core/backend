@@ -390,3 +390,173 @@ describe("a blocked_by link releases itself when its blocker delivers (R3b)", ()
     ]);
   });
 });
+
+describe("a blocked_by link released by its PR's merge (releaseOn, D6a)", () => {
+  const REPO = "Synap-core/backend";
+  const prRef = (n: number) => `pr:synap-core/backend#${n}`;
+  let lastPr = 700;
+  type WaitRow = {
+    id: string;
+    state: string;
+    outcome_code: string | null;
+    until_ref: string;
+    until_to: string | null;
+  };
+  const waitsOf = (linkId: string) =>
+    q<WaitRow>(
+      `select id, state, outcome_code, until_ref, until_to from waits
+         where subject_type = 'link' and subject_id = $1 and origin = 'blocked_by'
+         order by created_at`,
+      [linkId]
+    ).then((r) => r.rows);
+  const evaluate = (waitId: string) =>
+    evaluateWait({ waitId, eventId: null, why: "event" });
+  const move = (sessionId: string, from: string, to: string) =>
+    setSessionStatus(podDb, {
+      sessionId,
+      from: from as never,
+      to: to as never,
+      actor: { kind: "human", userId: USER },
+    });
+  /** A dev fact the link's owner recorded (what the bridge posts). */
+  const devFact = (type: string, number: number) =>
+    q(
+      `insert into events (id, type, user_id, subject_id, subject_type, data, timestamp)
+         values ($1, $2, $3, $4, 'observation', $5::jsonb, $6)`,
+      [
+        randomUUID(),
+        type,
+        USER,
+        randomUUID(),
+        JSON.stringify({
+          repo: REPO,
+          number,
+          url: `https://github.com/${REPO}/pull/${number}`,
+          intoDefault: true,
+        }),
+        new Date(Date.now() + 1_000),
+      ]
+    );
+  const openBlockersOf = (sessionId: string) =>
+    readDependencyState({ kind: "session", id: sessionId }, USER).then(
+      (s) => s.openBlockers
+    );
+  async function linkedOnPr(): Promise<{
+    a: string;
+    b: string;
+    linkId: string;
+    pr: number;
+  }> {
+    const [a, b] = [await session(), await session()];
+    const pr = ++lastPr;
+    await expect(
+      addSessionBlocker({
+        sessionId: a,
+        blockerSessionId: b,
+        userId: USER,
+        releaseOn: prRef(pr),
+      })
+    ).resolves.toMatchObject({ linked: true, inserted: 1 });
+    const [row] = await rowsOf(a, b);
+    return { a, b, linkId: row!.id, pr };
+  }
+
+  beforeAll(() => {
+    registerWaitEffect("release_link", releaseLinkWaitEffect);
+  });
+  afterAll(() => {
+    registerWaitEffect("release_link", null);
+  });
+
+  it("binds its Wait on the PR settling, never on the blocker ending", async () => {
+    const { linkId, pr } = await linkedOnPr();
+    expect(await waitsOf(linkId)).toEqual([
+      expect.objectContaining({
+        state: "waiting",
+        until_ref: prRef(pr),
+        until_to: "settles",
+      }),
+    ]);
+  });
+
+  it("the blocker session closing alone holds; the PR's merge releases it as 'dependency merged'", async () => {
+    const { a, b, linkId, pr } = await linkedOnPr();
+    const [wait] = await waitsOf(linkId);
+    await move(b, "active", "closed");
+    // The session delivered, but the edge waits on its PR: still held, and
+    // the reads say what it waits on.
+    expect(await evaluate(wait!.id)).toBe("waiting");
+    expect(await rowsOf(a, b)).toEqual([
+      expect.objectContaining({ id: linkId, state: "active" }),
+    ]);
+    expect(await blocked(a)).toBe(true);
+    expect(await openBlockersOf(a)).toEqual([
+      expect.objectContaining({
+        kind: "session",
+        id: b,
+        dropped: false,
+        releaseOn: prRef(pr),
+      }),
+    ]);
+
+    await devFact("dev.pr_merged", pr);
+    expect(await evaluate(wait!.id)).toBe("fired");
+    expect(await rowsOf(a, b)).toEqual([
+      expect.objectContaining({
+        id: linkId,
+        state: "released",
+        released_by: USER,
+        release_reason: "dependency merged",
+      }),
+    ]);
+    expect(await waitsOf(linkId)).toMatchObject([
+      { state: "fired", outcome_code: "met" },
+    ]);
+    expect(await blocked(a)).toBe(false);
+  });
+
+  it("merged while the blocker session is still open: released all the same", async () => {
+    const { a, linkId, pr } = await linkedOnPr();
+    const [wait] = await waitsOf(linkId);
+    await devFact("dev.pr_merged", pr);
+    expect(await evaluate(wait!.id)).toBe("fired");
+    expect(await blocked(a)).toBe(false);
+  });
+
+  it("a PR closed without merging keeps the link held and says so: dropped, with its PR; never released", async () => {
+    const { a, b, linkId, pr } = await linkedOnPr();
+    const [wait] = await waitsOf(linkId);
+    await devFact("dev.pr_closed", pr);
+    expect(await evaluate(wait!.id)).toBe("superseded");
+    expect(await rowsOf(a, b)).toEqual([
+      expect.objectContaining({ id: linkId, state: "active" }),
+    ]);
+    expect(await waitsOf(linkId)).toMatchObject([
+      { state: "superseded", outcome_code: "closed_unmerged" },
+    ]);
+    expect(await blocked(a)).toBe(true);
+    expect(await openBlockersOf(a)).toEqual([
+      expect.objectContaining({ id: b, dropped: true, releaseOn: prRef(pr) }),
+    ]);
+    // The dependent re-plans: dropping the link is what frees it.
+    await removeSessionBlocker({
+      sessionId: a,
+      blockerSessionId: b,
+      userId: USER,
+      reason: "The PR was abandoned",
+    });
+    expect(await blocked(a)).toBe(false);
+  });
+
+  it("a link without releaseOn reads as before: no PR named, released by its blocker delivering", async () => {
+    const [a, b] = [await session(), await session()];
+    await addSessionBlocker({
+      sessionId: a,
+      blockerSessionId: b,
+      userId: USER,
+    });
+    const [blocker] = await openBlockersOf(a);
+    expect(blocker).toMatchObject({ id: b, dropped: false });
+    expect(blocker).not.toHaveProperty("releaseOn");
+  });
+});

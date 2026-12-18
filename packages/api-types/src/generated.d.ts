@@ -12165,6 +12165,11 @@ export interface OpenBlocker extends DependencyNodeRef {
 	status?: string | null;
 	/** Its display name, when the reader may see it. */
 	title?: string | null;
+	/**
+	 * The pull request whose merge releases this edge (`pr:<owner/name>#<n>`,
+	 * {@link releaseOnWords}); with `dropped`, it was closed without merging.
+	 */
+	releaseOn?: string;
 }
 /**
  * The kind of object on either end of a link edge.

@@ -3289,7 +3289,9 @@ export function toolDefinitions() {
         addBlockedBySessionIds: z
           .array(z.string())
           .optional()
-          .describe("Sessions (yours) it now waits on; a cycle is refused."),
+          .describe(
+            "Sessions (yours) it now waits on; a cycle is refused; <id>:pr:<owner/name>#<n> = until that PR merges."
+          ),
         removeBlockedBySessionIds: z
           .array(z.string())
           .optional()

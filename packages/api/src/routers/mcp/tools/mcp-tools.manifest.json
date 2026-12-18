@@ -2607,7 +2607,7 @@
             }
           },
           "addBlockedBySessionIds": {
-            "description": "Sessions (yours) it now waits on; a cycle is refused.",
+            "description": "Sessions (yours) it now waits on; a cycle is refused; <id>:pr:<owner/name>#<n> = until that PR merges.",
             "type": "array",
             "items": {
               "type": "string"

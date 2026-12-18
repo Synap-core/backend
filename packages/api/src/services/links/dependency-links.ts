@@ -88,6 +88,8 @@ import {
   isServesPair,
   isWorkLinkType,
   normaliseDependencyRelation,
+  RELEASE_ON_KEY,
+  releaseOnOf,
   type DependencyEdge,
   type DependencyNodeRef,
   type DependencyNodeState,
@@ -113,7 +115,11 @@ import {
   releaseLinks,
   type LinkActor,
 } from "./links-service.js";
-import { bindBlockedByWait, endBlockedByWaits } from "./blocked-by-waits.js";
+import {
+  bindBlockedByWait,
+  endBlockedByWaits,
+  markClosedReleases,
+} from "./blocked-by-waits.js";
 import { stampAutoApprovedCreate } from "../proposals/stamp-materialized.js";
 import { linkProposalTitle } from "./link-proposal-title.js";
 import { ARM_NOT_A_DECISION, armOptionProblem } from "./arm-option.js";
@@ -729,6 +735,17 @@ export async function validateDependencyEdge(
       error: `${edge.linkType} links connect two units of work (session, entity or track)`,
     };
   }
+  // A PR release is the SESSION door's (`addSessionBlocker`): the owner
+  // session of the PR is the blocker. Never stored here unchecked.
+  if (action === "create" && metadata && RELEASE_ON_KEY in metadata) {
+    return {
+      ok: false,
+      reason: "invalid_pair",
+      httpStatus: 400,
+      error:
+        "releaseOn is set only on a session waiting on a session (synap_update_session addBlockedBySessionIds, or POST /links session → session).",
+    };
+  }
   if (edge.fromType === edge.toType && edge.fromId === edge.toId) {
     return {
       ok: false,
@@ -1123,13 +1140,21 @@ export interface DependencyState {
 
 const refKey = (r: DependencyNodeRef) => `${r.kind}:${r.id}`;
 
-/** A stored `blocked_by` row as THE rule reads it: its arm option, no metadata. */
-function withArmOption<T extends { metadata: unknown }>(
+/**
+ * A stored `blocked_by` row as THE rule reads it: its arm option and the PR
+ * that releases it ({@link releaseOnOf}), no metadata.
+ */
+function asRuleEdge<T extends { metadata: unknown }>(
   row: T
-): Omit<T, "metadata"> & { option?: string } {
+): Omit<T, "metadata"> & { option?: string; releaseOn?: string } {
   const { metadata, ...edge } = row;
   const option = armOptionOf(metadata);
-  return option ? { ...edge, option } : edge;
+  const releaseOn = releaseOnOf(metadata);
+  return {
+    ...edge,
+    ...(option ? { option } : {}),
+    ...(releaseOn ? { releaseOn } : {}),
+  };
 }
 
 /**
@@ -1364,6 +1389,7 @@ export async function readDependencyState(
   const declaredRows = (
     await reader
       .select({
+        id: links.id,
         fromType: links.fromType,
         fromId: links.fromId,
         toType: links.toType,
@@ -1380,8 +1406,11 @@ export async function readDependencyState(
           eq(links.linkType, DEPENDENCY_LINK_TYPE)
         )
       )
-  ).map(withArmOption);
-  const edges: DependencyEdge[] = [...declaredRows];
+  ).map(asRuleEdge);
+  const edges: DependencyEdge[] = await markClosedReleases(
+    declaredRows,
+    reader
+  );
   const declared: DependencyNodeRef[] = declaredRows.map((r) => ({
     kind: r.toType as string,
     id: r.toId,
@@ -1462,7 +1491,7 @@ export async function readDependencyFacts(
   };
   const [declaredRows, dependentRows] = await Promise.all([
     db
-      .select({ ...cols, metadata: links.metadata })
+      .select({ ...cols, id: links.id, metadata: links.metadata })
       .from(links)
       .where(
         and(
@@ -1471,7 +1500,7 @@ export async function readDependencyFacts(
           eq(links.linkType, DEPENDENCY_LINK_TYPE)
         )
       )
-      .then((rows) => rows.map(withArmOption)),
+      .then((rows) => rows.map(asRuleEdge)),
     db
       .select(cols)
       .from(links)
@@ -1483,7 +1512,7 @@ export async function readDependencyFacts(
         )
       ),
   ]);
-  const edges: DependencyEdge[] = [...declaredRows];
+  const edges: DependencyEdge[] = await markClosedReleases(declaredRows, db);
 
   // Follow `replaces` INTO the blockers, bounded — the one-node read's helper.
   const blockers: DependencyNodeRef[] = declaredRows.map((r) => ({
