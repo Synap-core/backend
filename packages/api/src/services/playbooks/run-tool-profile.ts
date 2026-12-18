@@ -262,6 +262,83 @@ function readVerbsOnly(
   );
 }
 
+/** The entries of a declared list that are not run tools, by what each names. */
+export interface DeclaredToolSplit {
+  /** `need:<need>[/<intent>]` refs, resolved through the space's bindings. */
+  needs: string[];
+  /** Intent slugs of the `capability_intents` vocabulary. */
+  intents: string[];
+  /** Anything else: a capability (by name or id) or a verb id. */
+  named: string[];
+}
+
+/**
+ * The entries of a declared list that are not run tools (those are sent as
+ * is, `runTurnToolNames`), split by WHAT EACH NAMES, in the header's order
+ * (the first that matches wins): a need ref, an intent slug, else a
+ * capability by name or id or a verb id. PURE. The ONE classifier both the
+ * run's offer ({@link resolveRunToolProfile}) and the needs manifest
+ * (`needs-manifest.ts`) read, so the two can never order it differently.
+ */
+export function splitDeclaredTools(
+  declared: readonly string[]
+): DeclaredToolSplit {
+  const rest = declared.filter((t) => !isRunToolName(t));
+  return {
+    needs: rest.filter((t) => isNeedToolEntry(t)),
+    intents: rest.filter((t) => !isNeedToolEntry(t) && isKnownIntent(t)),
+    named: rest.filter((t) => !isNeedToolEntry(t) && !isKnownIntent(t)),
+  };
+}
+
+/** What the declared needs, intents and named entries resolve to. */
+export interface DeclaredVerbs {
+  /** Verb ids: need verbs, then named verbs, then intent verbs; each once. */
+  verbs: string[];
+  /** Each need ref that resolves to nothing in the space, with its reason. */
+  missing: Array<{ entry: string; reason: string }>;
+  /** Named entries and intents nothing on this pod serves. */
+  unresolved: string[];
+}
+
+/**
+ * The verbs a split list resolves to under one registry read and the space's
+ * need bindings. PURE. `readsOnly` keeps read verbs only (a trial run).
+ */
+export function resolveDeclaredVerbs(
+  split: Pick<DeclaredToolSplit, "needs" | "intents" | "named">,
+  registry: {
+    index: ReadonlyMap<string, readonly IntentVerbMatch[]>;
+    capabilities: readonly GrantableCapability[];
+  },
+  bindings: SpaceNeedBindings,
+  readsOnly = false
+): DeclaredVerbs {
+  const index = readsOnly ? readVerbsOnly(registry.index) : registry.index;
+  const needVerbs = foldNeedVerbs(
+    split.needs,
+    bindings,
+    registry.capabilities,
+    readsOnly
+  );
+  const verbs = foldRunVerbs(
+    [
+      ...needVerbs.verbs,
+      ...namedVerbs(split.named, registry.capabilities, readsOnly),
+    ],
+    split.intents,
+    index
+  );
+  return {
+    verbs,
+    missing: needVerbs.missing,
+    unresolved: [
+      ...unresolvedNames(split.named, registry.capabilities),
+      ...split.intents.filter((i) => (index.get(i) ?? []).length === 0),
+    ],
+  };
+}
+
 /**
  * The run profile of one turn of a playbook run: the class floor plus the
  * declared run tools (`tools`), and the verbs the declared intents and
@@ -315,52 +392,37 @@ export async function resolveRunToolProfile(
     // A one-shot run has no tools at all: nothing it declares is offered.
     const tools =
       runClass === "one-shot" ? [] : runTurnToolNames(runClass, declared);
-    const rest = declared.filter((t) => !isRunToolName(t));
-    const needs = rest.filter((t) => isNeedToolEntry(t));
-    intents = rest.filter((t) => !isNeedToolEntry(t) && isKnownIntent(t));
-    const named = rest.filter((t) => !isNeedToolEntry(t) && !isKnownIntent(t));
+    const split = splitDeclaredTools(declared);
+    intents = split.intents;
     let verbs: string[] = [];
     let missing: Array<{ entry: string; reason: string }> = [];
-    if (runClass !== "one-shot" && rest.length > 0) {
+    if (
+      runClass !== "one-shot" &&
+      split.needs.length + split.intents.length + split.named.length > 0
+    ) {
       const [registry, bindings] = await Promise.all([
         deps.readRegistry({
           workspaceId: input.workspaceId,
           userId: input.userId,
         }),
-        needs.length > 0 && input.workspaceId
+        split.needs.length > 0 && input.workspaceId
           ? (deps.readSpaceNeeds ?? defaultDeps.readSpaceNeeds!)(
               input.workspaceId
             )
           : (new Map() as SpaceNeedBindings),
       ]);
-      const index = trial ? readVerbsOnly(registry.index) : registry.index;
-      const needVerbs = foldNeedVerbs(
-        needs,
-        bindings,
-        registry.capabilities,
-        trial
-      );
-      missing = needVerbs.missing;
+      const resolved = resolveDeclaredVerbs(split, registry, bindings, trial);
+      missing = resolved.missing;
       for (const m of missing) {
         logger.warn(
           { playbookId: input.playbookId, entry: m.entry, reason: m.reason },
           "run-tool-profile: a declared need resolves to nothing in this space — not offered"
         );
       }
-      verbs = foldRunVerbs(
-        [
-          ...needVerbs.verbs,
-          ...namedVerbs(named, registry.capabilities, trial),
-        ],
-        intents,
-        index
-      );
+      verbs = resolved.verbs;
       // An entry nothing on this pod serves offers nothing: a fact (a later
       // install may serve it), never a refusal; said once per entry.
-      for (const entry of [
-        ...unresolvedNames(named, registry.capabilities),
-        ...intents.filter((i) => (index.get(i) ?? []).length === 0),
-      ]) {
+      for (const entry of resolved.unresolved) {
         logger.warn(
           { playbookId: input.playbookId, entry },
           "run-tool-profile: a declared tool resolves to nothing on this pod — not offered"

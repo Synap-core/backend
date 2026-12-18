@@ -122,6 +122,7 @@ export function opTerms(op: ConversionOp): DataChangeTerms {
     case "dropStaleLifecycleLists":
     case "retireProjectTwins":
     case "foldAnchorsIntoAttachments":
+    case "declareCellReads":
       return { kinds: [], fields: [] };
     case "reconcileEntityScope":
     case "reconcileFacetScope":

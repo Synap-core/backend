@@ -375,7 +375,10 @@ export async function tellRoomNotAskedAgain(input: {
 export async function readAskCost(input: {
   agentUserId: string;
   outputs: readonly ExpectedOutput[];
-  /** The ids of the `slot_asked` facts THIS write owed (`OwedEvent.id`). */
+  /**
+   * The ids of the NEW questions THIS write owed (`newQuestionIds`: a
+   * re-pose of an open question is not one).
+   */
   owedAskIds?: readonly string[];
   /** This agent's asks today as read BEFORE this write, when the door read it. */
   askedTodayBefore?: number;
@@ -431,7 +434,8 @@ async function askedTodayBy(
 }
 
 /**
- * The `slot_asked` rows of `events` this agent posed today (UTC), plus every
+ * The `slot_asked` rows of `events` this agent posed today (UTC), re-poses
+ * left out (`repose`, `slot-asked-event.ts`), plus every
  * fact of `owed` (this write's own, `OwedEvent.id` = its `events` row id)
  * not delivered yet: owed in the write's transaction, its row appears only
  * when `dispatchOwed` delivers it, which a failure leaves to the sweeper.
@@ -459,7 +463,9 @@ async function countAskedToday(
       and(
         eq(events.type, FOCUS_SESSION_SLOT_ASKED_EVENT_TYPE),
         gte(events.timestamp, dayStart),
-        drizzleSql`${events.data} ->> 'askedByAgentUserId' = ${agentUserId}`
+        drizzleSql`${events.data} ->> 'askedByAgentUserId' = ${agentUserId}`,
+        // A re-pose (new words on a question already open) is not a question.
+        drizzleSql`${events.data} ->> 'repose' IS DISTINCT FROM 'true'`
       )
     );
   return Number(row?.n ?? 0) + owedIds.length - Number(row?.delivered ?? 0);

@@ -614,4 +614,13 @@ describe("the bar sends the changes decided on the document", () => {
     );
     expect(calls.revise).toHaveLength(0);
   });
+
+  it("every change left out: the bar says Reject all closes it, before any press (dogfood)", () => {
+    const html = bar({ "hunk-0": "reject", "hunk-1": "reject" });
+    expect(text(html)).toContain("0 to apply · 2 left out · 0 to decide");
+    expect(text(html)).toContain(
+      "Every change is left out: reject all to close the request."
+    );
+    expect(html).not.toContain('data-verb="approve-selected"');
+  });
 });

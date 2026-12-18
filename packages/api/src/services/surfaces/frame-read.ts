@@ -16,9 +16,11 @@
  *      `html` document, or an html-embed cell's source). Not found → 404.
  *   3. Its declaration (`widget_definitions.reads`, `documents.metadata.reads`)
  *      decides: a read outside it is REFUSED (403 `FRAME_READ_UNDECLARED`),
- *      whatever the host checked. A surface that declares nothing is answered
- *      (backward compatible while hosts and authors migrate: a founder-
- *      overridable default) and logged `declared: false`.
+ *      whatever the host checked. A CELL that declares nothing reads
+ *      nothing (403 `FRAME_READ_UNDECLARED`, logged `declared: false`,
+ *      finding e8258461): every cell write stores a declaration. A PAGE
+ *      that declares nothing is still answered (backward compatible, logged
+ *      `declared: false`; finding 39e50788 closes it the same way).
  *   4. Every call is logged (`frame_read_log`) BEFORE it is answered or
  *      refused; a log that cannot be written fails the read.
  *   5. The read runs with the viewer's own context (`runFrameReadOp`): the
@@ -361,12 +363,12 @@ interface LoadedSurface {
   key: string;
   /** The space the read runs in. */
   workspaceId: string | null;
-  /** null = declares nothing (answered, for a stored surface). */
+  /** null = declares nothing (answered: a page or a draft). */
   declared: CellBridgeDeclaredReads | null;
   /**
    * What the log says about the declaration when it is not `declared !==
-   * null`: a proposal that declares nothing is checked against an empty
-   * list (it reads nothing) and logged `declared: false`.
+   * null`: a proposal or a cell that declares nothing is checked against
+   * an empty list (it reads nothing) and logged `declared: false`.
    */
   logDeclared?: boolean;
   /**
@@ -439,10 +441,17 @@ async function loadCellSurface(
 ): Promise<LoadedSurface | null> {
   const chosen = await resolveCellType(typeKey, workspaceId);
   if (!chosen) return null;
+  // A cell that declares nothing reads NOTHING (finding e8258461), never
+  // "every op the viewer can": checked against `[]`, logged `declared:
+  // false`. Every cell write stores a declaration (`defineCell`
+  // `readsAsWritten`); a NULL is a row written before that and not yet
+  // backfilled (conversion `d1.surfaces.cell-reads`).
+  const declared = storedDeclaredReads(chosen.reads);
   return {
     key: typeKey,
     workspaceId,
-    declared: storedDeclaredReads(chosen.reads),
+    declared: declared ?? [],
+    logDeclared: declared !== null,
     cellRow: {
       workspaceId: chosen.workspaceId,
       trustLevel: chosen.trustLevel,

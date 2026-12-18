@@ -49,6 +49,28 @@ export const SHARD_PLAN_PATH = join(
   "shard-plan.json"
 );
 
+/**
+ * The full mode's shard counts, each with its own committed plan.
+ *   COMMITTED_SHARDS (4, shard-plan.json): a COMMITTED_PLAN change on a PR
+ *     or a queue entry, and the fail-safe (`changes` failed: ci.yml `|| 4`).
+ *   MAIN_SHARDS (8, shard-plan-8.json): a push to main, develop or a
+ *     release branch (ci-changes.mjs shardMatrix). Measured 2026-12-17 on 30
+ *     green push runs: the 4 shards' Test steps took a median 35.7 / 29.1 /
+ *     27.8 / 28.4 min (shard job 41 min, p90 49), the verdict ~51 min after
+ *     the push. shard-plan.mjs on 3 of those runs: packages/database runs
+ *     whole in one vitest process (1,426 s), so past 6 shards it is the
+ *     critical path alone; 8 shards leave the others at ~958 s modelled
+ *     (headroom for the slow tail), 12 would add only setup (~4.3 min a job).
+ */
+export const COMMITTED_SHARDS = 4;
+export const MAIN_SHARDS = 8;
+
+/** The committed plan an n-shard full-mode run reads (see COMMITTED_SHARDS). */
+export const shardPlanPath = (n) =>
+  n === COMMITTED_SHARDS
+    ? SHARD_PLAN_PATH
+    : join(dirname(SHARD_PLAN_PATH), `shard-plan-${n}.json`);
+
 /** The report file a shard writes with the packages/api files it planned from. */
 export const API_FILES_REPORT = "api-files.json";
 
