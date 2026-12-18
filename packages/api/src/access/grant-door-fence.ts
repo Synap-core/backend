@@ -1901,6 +1901,11 @@ export function mcpToolMissingPermissions(
  * fenced, so it is refused here too).
  */
 export const GRANT_OWNER_WIDE_REST_DOORS: readonly RegExp[] = [
+  // `/automations/dry-run` and `/automations/:id/dry-run`: an automation's
+  // read steps run AS its owner and their output comes back, and an unsaved
+  // definition names what they read; no grant narrows them. The tRPC door
+  // asserts the same owner authority (`assertKeyMayActAsFlowOwner`).
+  /^\/automations\/(?:[^/]+\/)?dry-run\/?$/,
   /^\/webhooks\/[^/]+\/.+$/,
   /^\/calendar\/feed(?:\/rotate)?\/?$/,
   /^\/agents\/sync\/?$/,

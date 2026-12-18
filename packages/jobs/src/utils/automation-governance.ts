@@ -204,12 +204,11 @@ export type AutomationWriteDecision =
   | { verdict: "denied"; reason: string }
   | {
       verdict: "propose";
-      propose: {
-        agentUserId: string;
-        subjectUserId: string;
-        policyReason?: string;
-        governanceReason?: string;
-      };
+      /** Who the proposal is filed for: `proposeAutomationWrite`'s own fields. */
+      propose: Pick<
+        Parameters<typeof proposeAutomationWrite>[0],
+        "agentUserId" | "subjectUserId" | "policyReason" | "governanceReason"
+      >;
     }
   | { verdict: "granted"; receiptAgentUserId?: string };
 

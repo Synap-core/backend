@@ -26,6 +26,7 @@ import {
   type HubHono,
   type HubVariables,
   readJsonBody,
+  requireUuidParam,
 } from "./_shared.js";
 import type { Context } from "hono";
 import { jsonGoverned } from "../proposal-response.js";
@@ -481,9 +482,11 @@ export function registerAutomationsRoutes(app: HubHono): void {
   };
   // Static route first (Hono matches in order).
   app.post("/automations/dry-run", (c) => dryRun(c, undefined));
-  app.post("/automations/:automationId/dry-run", (c) =>
-    dryRun(c, c.req.param("automationId"))
-  );
+  app.post("/automations/:automationId/dry-run", (c) => {
+    const automationId = requireUuidParam(c, "automationId");
+    if (automationId instanceof Response) return automationId;
+    return dryRun(c, automationId);
+  });
 
   /**
    * POST /automations/:automationId/trigger

@@ -38,6 +38,7 @@ const h = vi.hoisted(() => {
       sessionOpen: 0,
       sideEffects: 0,
       boss: 0,
+      proposals: 0,
     },
   };
 });
@@ -55,6 +56,13 @@ vi.mock("@synap/database", async (importOriginal) => {
     openRunSession: async () => {
       h.calls.sessionOpen += 1;
       return { sessionId: randomUUID(), reused: false };
+    },
+    // The proposal row (its own suite): this DDL has no constraints or
+    // defaults the real insert relies on. Counted, so a dry run that filed
+    // one would show.
+    insertPendingProposal: async () => {
+      h.calls.proposals += 1;
+      return { proposal: { id: randomUUID() }, deduped: false };
     },
   };
 });
@@ -513,6 +521,7 @@ describe("a dry run writes nothing and calls nothing outside", () => {
       sessionOpen: 0,
       sideEffects: 0,
       boss: 0,
+      proposals: 0,
     });
     const by = (id: string) => report.steps.find((s) => s.nodeId === id)!;
     expect(by("call").outsideCall).toEqual({
@@ -706,6 +715,7 @@ describe("what the preview reads and decides, as the run would", () => {
     } else if (step.approval === "needs_approval") {
       expect(live.status, said).toBe("completed");
       expect(live.output?.status, said).toBe("proposed");
+      expect(h.calls.proposals, said).toBe(1);
       expect(deal.rows[0]!.title).toBe("Old name");
     } else {
       expect(step.approval).toBe("blocked");

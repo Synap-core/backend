@@ -119,6 +119,7 @@ import {
   humanizeToken,
 } from "@synap-core/types/vocabulary";
 import { EVENT_PHASES } from "@synap-core/types";
+import { DAY_MS } from "@synap-core/types/time";
 
 /** Hard ceiling on rows read per dry run. A hit is reported, never hidden. */
 export const DRY_RUN_SCAN_LIMIT = 5000;
@@ -941,7 +942,7 @@ export async function runAutomationDryRun(
     };
   }
 
-  const since = new Date(Date.now() - windowDays * 86_400_000);
+  const since = new Date(Date.now() - windowDays * DAY_MS);
   // A space's automation answers only its space's events and pod-wide ones
   // (the matcher's workspace match): read those. A lens elsewhere reads none.
   if (
