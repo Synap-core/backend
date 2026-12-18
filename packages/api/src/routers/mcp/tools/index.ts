@@ -6625,13 +6625,14 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Move entities into another Space (workspace; e.g. a mis-routed lead), or playbooks (`playbookIds`: each takes its automations; refused when something left behind uses it). You must be able to write both spaces. Returns { moved, proposed, errors } per item — a proposed move is success.",
+        "Move entities, playbooks (`playbookIds`, with their automations) or automations (`automationIds`) into another Space (workspace); refused, naming what would break. You must write both spaces. Returns { moved, proposed, errors, warnings } per item; proposed is success.",
       input: z.object({
         entityIds: z
           .array(z.string())
           .optional()
           .describe("Entity UUIDs to move (1-500)."),
         playbookIds: z.array(z.string()).optional(),
+        automationIds: z.array(z.string()).optional(),
         workspaceId: z.string().describe("Destination workspace UUID."),
         reasoning: z
           .string()

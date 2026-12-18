@@ -9960,6 +9960,137 @@
         }
       }
     },
+    "/automations/{automationId}/move": {
+      "post": {
+        "tags": ["Automations"],
+        "summary": "Move an automation to another space",
+        "description": "Moves the automation into the destination space. Refused, naming each, when its webhook source is not in that space or its trigger watches a project, record or channel kept in another space. An agent key gets 202 `{status: \"proposed\"}`. `warnings` says what lapsed (an owner's approval that covered the old space).",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "automationId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workspaceId": { "type": "string", "format": "uuid" },
+                  "reasoning": { "type": "string", "maxLength": 2000 }
+                },
+                "required": ["workspaceId"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Moved (or already there)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": ["moved", "unchanged"]
+                    },
+                    "objectType": { "type": "string", "enum": ["automation"] },
+                    "objectId": { "type": "string" },
+                    "workspaceId": { "type": "string" },
+                    "carriedAutomationIds": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    },
+                    "warnings": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "objectType",
+                    "objectId",
+                    "workspaceId",
+                    "carriedAutomationIds",
+                    "warnings"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Proposed: waits for a person's approval",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["proposed"] },
+                    "proposalId": { "type": "string" },
+                    "reviewUrl": { "type": "string" }
+                  },
+                  "required": ["status", "proposalId"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Automation not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "The space has one by that name",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "412": {
+            "description": "The move would break something",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/installed": {
       "get": {
         "tags": ["Packages"],

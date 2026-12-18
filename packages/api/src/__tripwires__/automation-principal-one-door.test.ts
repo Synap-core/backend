@@ -29,8 +29,10 @@ import ts from "typescript";
  *     — never a row, never a shorthand of a local.
  *  C. The approval columns (`approvedByUserId`, `approvedDefinitionHash`)
  *     are WRITTEN (an object property of that name) only by the insert door
- *     (`insertAutomation`) and the automations router's person-only update /
- *     activate, and no MCP tool's input schema names them: an agent can
+ *     (`insertAutomation`), the automations router's person-only update /
+ *     activate, and the move door (`services/move-to-space.ts`), which
+ *     re-stamps an approval that held only when the OWNER moves it and no
+ *     agent asks (B-D1); no MCP tool's input schema names them: an agent can
  *     never supply them.
  *
  * WHAT IT DOES NOT SEE (measured): A is by NAME — a row held in a variable
@@ -63,6 +65,8 @@ const OTHER_TABLES_SAME_NAME = new Set<string>([
 const APPROVAL_WRITERS = new Set<string>([
   "database/src/utils/insert-automation.ts",
   "api/src/routers/automations.ts",
+  // The owner's own move carries their approval to the new space (B-D1).
+  "api/src/services/move-to-space.ts",
   // The column definitions themselves.
   "database/src/schema/automations.ts",
 ]);
@@ -270,6 +274,7 @@ describe("tripwire: one resolver decides whose rights judge an automation run", 
       new Set([
         "database/src/utils/insert-automation.ts",
         "api/src/routers/automations.ts",
+        "api/src/services/move-to-space.ts",
         "database/src/schema/automations.ts",
       ])
     );
