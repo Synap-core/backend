@@ -748,7 +748,7 @@ describe("AI available again (until.moves = ai:available)", () => {
     expect(h.sent).toEqual([]);
   });
 
-  it("a run held because its AI turn was refused (ref ai, run-turn-end) resumes when its date comes and hands the follow-up its wake; it is never graded as a check gate", async () => {
+  it("a run held because its AI turn was refused (ref ai, run-turn-end) resumes when its date comes, its wake owed by its wake Wait; it is never graded as a check gate", async () => {
     const regraded: string[] = [];
     registerAiHeldGateRegrader(async (held) => {
       regraded.push(held.sessionId);
@@ -778,9 +778,14 @@ describe("AI available again (until.moves = ai:available)", () => {
         subjectType: "focus_session",
         subjectId: id,
         to: "active",
-        hold: expect.objectContaining({ ref: "ai", wake: true }),
       })
     );
+    // Its wake is the hold's wake Wait (bound with the pause), owed until the
+    // Waits evaluator runs it: never the follow-up's.
+    const wakes = (await db.select().from(waits)).filter(
+      (w) => w.subjectId === id && w.then.kind === "wake_session"
+    );
+    expect(wakes.map((w) => w.state)).toEqual(["waiting"]);
   });
 });
 

@@ -439,16 +439,21 @@ describe("a hold that asked to wake its agent: its wake Wait", () => {
     expect(w!.then.params).toMatchObject({
       idempotencyKey: `hold-resume-wake:${held.id}`,
     });
-    // A second boot makes nothing more.
-    await backfillHoldWaits(h.db as never);
-    expect(
+    // A second boot makes nothing more (the hold's waiting Waits: its
+    // resume, its default review and its one wake, counted before and after).
+    const waiting = async () =>
       (
-        await q<{ n: number }>(
-          `select count(*)::int as n from waits where subject_id = $1 and state = 'waiting'`,
+        await q<{ n: number; wakes: number }>(
+          `select count(*)::int as n,
+                  (count(*) filter (where "then"->>'kind' = 'wake_session'))::int as wakes
+             from waits where subject_id = $1 and state = 'waiting'`,
           [sessionId]
         )
-      ).rows[0]!.n
-    ).toBe(2);
+      ).rows[0]!;
+    const once = await waiting();
+    expect(once.wakes).toBe(1);
+    await backfillHoldWaits(h.db as never);
+    expect(await waiting()).toEqual(once);
   });
 
   it("wakes the session's agent exactly once after the pod resumed it, with why and what it waited on", async () => {
