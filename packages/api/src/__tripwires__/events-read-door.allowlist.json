@@ -1,5 +1,5 @@
 {
-  "taken": "2026-12-18 at main 77a20cce, by the detector of events-read-door.test.ts: the files that still read the events table directly. Remove a file when it moves to readEvents (@synap/database/read-events); never add one.",
+  "taken": "2026-12-18 at main 77a20cce, re-taken at main c43f4119 (source-feed.ts landed on main in parallel with the ratchet), by the detector of events-read-door.test.ts: the files that still read the events table directly. Remove a file when it moves to readEvents (@synap/database/read-events); never add one.",
   "owner": "event-log lane (pod session 22221308), design 4bf699b6 option L1",
   "files": [
     "packages/api/src/routers/automations.ts",
@@ -13,6 +13,7 @@
     "packages/api/src/services/dev-loop/work-release.ts",
     "packages/api/src/services/diagnose/index.ts",
     "packages/api/src/services/diagnose/resolve-object-kind.ts",
+    "packages/api/src/services/event-sync/source-feed.ts",
     "packages/api/src/services/focus-sessions/ask-escalation-stop.ts",
     "packages/api/src/services/focus-sessions/file-ask-context.ts",
     "packages/api/src/services/focus-sessions/session-changes.ts",
