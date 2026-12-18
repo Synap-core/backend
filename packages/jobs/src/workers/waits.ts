@@ -134,7 +134,6 @@ import {
   type WaitMet,
   type WaitRecord,
 } from "@synap-core/types/waits";
-import type { HoldEnded } from "@synap-core/types";
 import { chainAllowsNextLink, nextLinkDepth } from "../utils/reactions.js";
 import {
   AI_HOLD_RETRY_AFTER_S,
@@ -455,15 +454,6 @@ function resumeReason(wait: WaitRecord, met: WaitMet): string {
   }
 }
 
-/** The dev fact that ended it, for the resume's follow-up (the wake's words). */
-function endedOf(wait: WaitRecord, met: WaitMet): HoldEnded | undefined {
-  if (met.by !== "fact") return undefined;
-  const target = parseWaitUntil({ moves: wait.untilRef });
-  return target?.kind === "fact" && target.ref.kind !== "ai"
-    ? { ref: target.ref, settled: met.settled }
-    : undefined;
-}
-
 /**
  * THE FIRE'S CAUSE: `by: "wait"`, one link deeper than the fact that met it,
  * in that fact's chain (a fact nothing caused starts one: link 1).
@@ -669,7 +659,7 @@ const BUILT_IN_EFFECTS: ReadonlyMap<WaitEffectKind, WaitEffectHandler> =
             tx as Parameters<typeof resumeHeldThing>[0],
             hold,
             met ? resumeReason(wait, met) : "Its wait lapsed.",
-            { cause, ended: met ? endedOf(wait, met) : undefined }
+            { cause }
           );
           return done.moved
             ? { status: "applied", afterCommit: done.afterCommit }

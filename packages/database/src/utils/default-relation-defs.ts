@@ -157,6 +157,14 @@ export const DEFAULT_RELATION_DEFS = [
     isDirectional: true,
     uiHints: { category: "workflow", inverseLabel: "Advanced by" },
   },
+  {
+    slug: "affects",
+    displayName: "Affects",
+    description:
+      "Concerns or changes the target (a finding, decision or issue about an app, component or goal)",
+    isDirectional: true,
+    uiHints: { category: "reference", inverseLabel: "Affected by" },
+  },
   // Relay: relationship graph relation types
   {
     slug: "met_at",

@@ -14,8 +14,9 @@
  *
  * A cell that IS the object's page (`presentation: page`: the room) is the
  * panel's whole body (`BesidePage`): no object page, no panel head, only the
- * window controls (Full screen, Close) over the cell's top row, which work
- * in every state of the frame. The panel learns it from the body
+ * window controls (More: the person's switch, where it can be undone; Full
+ * screen; Close) over the cell's top row, which work in every state of the
+ * frame. The panel learns it from the body
  * (`BesidePageContext.register`), so its own head and More menu go.
  */
 
@@ -43,6 +44,8 @@ import {
 import { useT } from "../../../lib/i18n/locale-provider";
 import { openPath } from "../../open/open-shell";
 import { CATALOGS } from "./copy";
+import { useBeside } from "./beside-host";
+import { BesideSwitchControl } from "./beside-switch";
 
 /**
  * What the panel gives a page cell drawn in it: its window's two acts, and
@@ -58,18 +61,26 @@ export interface BesidePageWindow {
 
 export const BesidePageContext = createContext<BesidePageWindow | null>(null);
 
-/** Where a page cell sits in the panel: `side`, the panel's two controls' room. */
-export const BESIDE_PAGE_PLACE: PageCellPlace = {
-  placement: "side",
-  hostInset: windowControlsInset(
-    pageWindowControls({
-      placement: "side",
-      wide: true,
-      canGoHome: false,
-      besideable: true,
-    })
-  ),
-};
+/**
+ * Where a page cell sits in the panel: `side`, and the room its controls
+ * take (More only where the switch can be undone, `canSwitchOff`).
+ */
+export function besidePagePlace(canSwitchOff: boolean): PageCellPlace {
+  return {
+    placement: "side",
+    hostInset: windowControlsInset(
+      pageWindowControls({
+        placement: "side",
+        wide: true,
+        canGoHome: canSwitchOff,
+        besideable: true,
+      })
+    ),
+  };
+}
+
+/** The panel's place where the switch is not offered: Full screen, Close. */
+export const BESIDE_PAGE_PLACE: PageCellPlace = besidePagePlace(false);
 
 /**
  * A page cell as the panel's whole body: the cell fills the panel's height
@@ -77,6 +88,8 @@ export const BESIDE_PAGE_PLACE: PageCellPlace = {
  */
 export function BesidePage({ title, cell }: ObjectFramePage) {
   const panel = useContext(BesidePageContext);
+  const canSwitchOff = useBeside()?.canSwitchOff === true;
+  const place = besidePagePlace(canSwitchOff);
   const t = useT(CATALOGS);
   const register = panel?.register;
   useEffect(() => register?.(), [register]);
@@ -92,6 +105,7 @@ export function BesidePage({ title, cell }: ObjectFramePage) {
           label={t("panel.window")}
           start={[]}
           end={[
+            ...(canSwitchOff ? [<BesideSwitchControl key="more" />] : []),
             <WindowButton
               key="full-screen"
               label={t("panel.fullScreen")}
@@ -110,10 +124,10 @@ export function BesidePage({ title, cell }: ObjectFramePage) {
       {/* The panel ends at the window's foot: nothing is left under it. */}
       <FillBottomGapContext.Provider value={0}>
         <div
-          key={pageCellPlaceKey(BESIDE_PAGE_PLACE)}
+          key={pageCellPlaceKey(place)}
           className="flex min-h-0 flex-1 flex-col"
         >
-          {cell(BESIDE_PAGE_PLACE)}
+          {cell(place)}
         </div>
       </FillBottomGapContext.Provider>
     </div>

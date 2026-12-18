@@ -79,7 +79,7 @@ describe("the built-in roles", () => {
   it("say in one line what they allow; a custom role says its description, else its levels", () => {
     const standard = builtInRoles()[0]!;
     expect(roleLine(t, standard, words)).toBe(
-      "Reads everything and changes things. Never deletes or approves."
+      "Reads everything and changes things, deletes with Undo. Never purges or approves."
     );
     expect(
       roleLine(t, stored({ id: "r1", description: "Brand posts" }), words)

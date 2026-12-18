@@ -336,5 +336,36 @@
  *      nothing to draw. A bundle that draws a run needs 43: a pod on 42 sends
  *      no process, so it holds the bundle. The op tables are unchanged: the
  *      recorded shape is 42's.
+ *  44  (lane E of the room wave, the room's orchestration cards) and
+ *  45  (lane R1, the room's doors through the frame): numbers held for those
+ *      lanes (plan 6491f645); each records its own entry when it lands.
+ *  46  the live room in a frame (room wave lane R2, plan 6491f645, gap 2):
+ *      the host relays what happens in the channel its page shows to the
+ *      room cell's frame as ONE host message, `synap:room-event`
+ *      (`room-events.ts`: `FrameRoomEventMessage`, built by
+ *      `frameRoomEventOf`, read by `parseFrameRoomEventMessage`): a new
+ *      message, a message changed (edited, deleted, a reaction, a pin), an
+ *      agent answering, a branch decision, a route to a room, and `resync`
+ *      after the host's socket was away. Only that channel's events, only
+ *      what the pod sends the person, only to a frame whose cell may talk in
+ *      the channel (`cellMaySendChat`). A bundle that draws a live room needs
+ *      46: a pod on 45 sends nothing (the room is live only on the frame's
+ *      own turns, as before). From 46 the shape also holds the room-event
+ *      message, its version and its kinds (`roomEvent`).
+ *  48  the BASE KIT through the module door (lane room-r5 of the room wave
+ *      9efd9627): a frame may ask for `kit` (`FRAME_MODULE_BASE_KIT`,
+ *      `isFrameModuleName`) besides a `kit:<layer>`. The document and room
+ *      frames carry no kit (their layers are self-contained); a
+ *      `:::synap-view` or `:::synap-cell` in a document or a message loads
+ *      it on demand and draws the view or the cell live. A bundle built for
+ *      48 asks for it; a pod on an older contract drops the ask (the embed
+ *      shows its failed state after the module timeout), so it holds the
+ *      bundle. The shared frame host (`createCellFrameHost`) stamps
+ *      `hostContract` (this version) on every `synap:init`, so a frame
+ *      reads whether its host serves the kit before it asks (absent = a
+ *      host before 48: the embed says the pod must be updated, at once).
+ *      From 48 the shape also holds the base kit's module name, its first
+ *      contract and the init field.
+ *      (47 is held for lane E of the wave, #2075; 49 for lane R1.)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 43;
+export const CELL_BRIDGE_CONTRACT_VERSION = 48;

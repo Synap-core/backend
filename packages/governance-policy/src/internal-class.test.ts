@@ -253,3 +253,21 @@ describe("the rule doors see the yield (nonWidenableFloorFor)", () => {
     );
   });
 });
+
+describe("RBAC roles are an admin act, never the inside class", () => {
+  // `role/*` writes the permission table of `routers/roles.ts`. Its reach read
+  // `schema`, so `@internal` opened it and an optimistic pod applied an
+  // agent's role write with no person asked (lane L6, 17 Dec 2026).
+  it("role.create and role.update are outside @internal and ask, even on an optimistic pod with an auto rule", () => {
+    for (const k of ["role.create", "role.update"]) {
+      expect(isInternalClassWrite(k), k).toBe(false);
+      const v = decide(k, { governanceRuleVerdict: "auto" });
+      expect(v.verdict, k).toBe("propose");
+      expect(v.reasonCode, k).toBe("ADMIN");
+    }
+  });
+
+  it("a kind's role-profile (profile.create) stays inside: only the RBAC door moved", () => {
+    expect(isInternalClassWrite("profile.create")).toBe(true);
+  });
+});

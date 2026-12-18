@@ -497,6 +497,18 @@ describe("the run report (0497)", () => {
     expect(parseRunReason(undefined)).toBeUndefined();
   });
 
+  it("parseRunReason: invisible bidi and zero-width marks are dropped, joiners kept", () => {
+    expect(
+      parseRunReason(
+        encodeURIComponent(
+          "pay \u202Eexe.txt\u202C\u2066x\u2069\u200By\u200E\u200F\uFEFFz"
+        )
+      )
+    ).toBe("pay exe.txtxyz");
+    const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
+    expect(parseRunReason(encodeURIComponent(family))).toBe(family);
+  });
+
   it("rides the request: read inside, gone outside", () => {
     expect(
       runWithRunReport(from({ "x-synap-runner-mode": "once" }), () =>

@@ -218,7 +218,9 @@ export function TimePanelView({
           }))}
           value={filter === "all" ? null : filter}
           allLabel={t("filter.all")}
-          allCount={model.counts.all}
+          // The feed's count, not the versions' (they count themselves): "All
+          // 0" above a list of releases read as "nothing here" (dogfood).
+          allCount={model.counts.all > 0 ? model.counts.all : null}
           onChange={(next) => {
             onFilter(next ?? "all");
             setAll(false);

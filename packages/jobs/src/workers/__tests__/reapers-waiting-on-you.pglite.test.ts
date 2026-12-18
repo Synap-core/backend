@@ -42,6 +42,7 @@ import {
   messages,
   chatTurns,
   events,
+  eventOutbox,
   lifecycleTransitionOutbox,
   sessionStageRuns,
   sessionRunners,
@@ -163,6 +164,8 @@ beforeAll(async () => {
     events,
     // Each stale stamp owes the session's transition (status-flow W2).
     lifecycleTransitionOutbox,
+    // The outbox a Wait change owes its fact into (`WAIT_FACT_DOOR`).
+    eventOutbox,
     // A pause's `until` is its Wait (Waits plan W2), bound by the pause door.
     waits,
     // A step that waits keeps its run and session (0422): both reapers read it.

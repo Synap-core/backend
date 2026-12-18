@@ -80,4 +80,22 @@ describe("session actions and summary", () => {
       "Closed."
     );
   });
+
+  it("says the person's move as theirs, never 'an agent last acted' (finding 63bc678d)", () => {
+    const summary = sessionSummary({
+      status: "active",
+      liveness: { status: "ok", lastAgentActivityAt: new Date() },
+      holder: { kind: "person", waitKind: "approval" },
+    });
+    expect(summary).toBe("Waiting on: Your approval.");
+    expect(summary).not.toContain("agent last acted");
+    // An agent's hold keeps the liveness sentence.
+    expect(
+      sessionSummary({
+        status: "active",
+        liveness: { status: "ok", lastAgentActivityAt: null },
+        holder: { kind: "agent", waitKind: "agent_work" },
+      })
+    ).toBe("In progress — no agent has acted on it yet.");
+  });
 });

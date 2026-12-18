@@ -123,9 +123,39 @@ export const AI_WRITE_SUBJECTS: Readonly<
 };
 
 /**
- * The gate verbs (not read/create/update/delete) an AI holds by default —
- * "change anything" (founder Option A) minus every destructive, approving,
+ * The rest of the INSIDE class an AI holds (founder, 17 Dec 2026: "the AI does
+ * everything inside the pod"): the writes the optimistic pod's `@internal` row
+ * opens beyond create and update. A soft delete or an archive that keeps its row
+ * (Undo restores it), a new space, switching an automation on, a standing rule.
+ * The KEY never decides whether these apply: governance (the pod's mode) does.
+ * Optimistic applies them, Careful proposes them. A purge, a hard delete, an
+ * outward send and every admin or connect act stay out of the preset
+ * (AI_PRESET_EXCLUSIONS) and ask in every mode.
+ *
+ * Kept equal to the inside class by a tripwire, not derived: this package
+ * cannot import `@synap/governance-policy` (a build cycle).
+ * `ai-preset.tripwire.test.ts` checks that every `INTERNAL_CLASS_EVENT_KEYS` door
+ * is held, at the key grant and at the agent capability rung alike.
+ */
+export const AI_INSIDE_VERBS: readonly string[] = [
+  // `entities.delete` is the SOFT delete (`deletedAt`, restorable); the
+  // permanent delete is a pod admin's (`adminDelete`), never a key's.
+  "entity.*.delete",
+  "entity.*.restore",
+  "automation.activate",
+  "automation.archive",
+  "playbook.archive",
+  "rule.create",
+  "rule.update",
+  "workspace.archive",
+  "workspace.create",
+];
+
+/**
+ * The gate verbs (not read/create/update/delete) an AI holds by default:
+ * "change anything" (founder Option A), minus every destructive, approving,
  * access-widening or administrative verb, which AI_PRESET_EXCLUSIONS names.
+ * The inside class's own gate verbs are AI_INSIDE_VERBS.
  * Rejecting a proposal is in (an agent withdraws or discards its own work);
  * approving never is.
  */
@@ -211,23 +241,18 @@ export const AI_PRESET_EXCLUSIONS: Readonly<Record<string, string>> = {
     "A delete: disconnects the person's account at the provider. An AI asks through the gate; the key grant never widens to it.",
   "installation.request":
     "A commitment: install, update or removal steps run on the person's computer. An AI asks through the gate; the key grant never widens to it.",
-  "workspace.create": "Space administration.",
   "workspace.update": "Space administration.",
   "workspace.adopt": "Space administration.",
   "workspace.restore": "Space administration.",
-  "entity.restore":
-    "Undo of a delete: the person's Undo, not a verb an AI key asks for.",
   "workspace.declare_source": "Space administration.",
   "workspace.bind_need":
     "Space administration: chooses the provider every run of the space uses.",
   "workspace.configure_public_projection":
     "Space administration: publishes a space.",
+  // The RBAC roles of `routers/roles.ts` (who may do what): an admin act that
+  // asks in every mode (founder, 17 Dec 2026), floored at rung 2.
   "role.create": "Role definitions are the permission table itself.",
   "role.update": "Role definitions are the permission table itself.",
-  "rule.create": "Governance: a rule decides what agents may do unasked.",
-  "rule.update": "Governance: a rule decides what agents may do unasked.",
-  "automation.activate":
-    "Authority: an active automation runs later with the person's authority, unreviewed. Drafts are created disabled.",
   "automation.execute":
     "Authority: running a flow acts with the person's authority, beyond this agent's own limits.",
   "command.execute":
@@ -249,6 +274,7 @@ const AI_READ_PROPOSE_PERMISSIONS: readonly string[] =
       actions.map((a) => `${s}.${a}`)
     ),
     ...AI_GATE_VERBS,
+    ...AI_INSIDE_VERBS,
   ]);
 
 /** The preset id every surface and test names the AI default by. */
@@ -287,7 +313,7 @@ export const GRANT_PRESETS: readonly GrantRole[] = [
     id: AI_READ_PROPOSE_ROLE_ID,
     name: "AI — read & propose",
     description:
-      "Reads everything and creates or changes records, documents, sessions, links, views and kinds; runs playbooks and may reject a proposal. May store a credential it already holds, never read one. Never deletes, never approves, and has no keys, sharing or space settings. Its writes still follow your review rules.",
+      "Reads everything and creates or changes records, documents, sessions, links, views and kinds; runs playbooks and may reject a proposal. May store a credential it already holds, never read one. Archives, deletes with Undo and makes spaces like you would; never purges, never approves, and has no keys, sharing or space settings. Your pod's mode decides which of its writes ask you first.",
     grant: { permissions: AI_READ_PROPOSE_PERMISSIONS },
   },
   {

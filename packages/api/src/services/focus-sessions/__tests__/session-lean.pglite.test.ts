@@ -431,10 +431,11 @@ describe("deploys gate read (C8)", () => {
 });
 
 describe("detail argument", () => {
-  it("defaults to full, accepts the three values, refuses the rest", () => {
+  it("defaults to full, accepts the four values, refuses the rest", () => {
     expect(parseSessionReadDetail(undefined)).toBe("full");
     expect(parseSessionReadDetail("lean")).toBe("lean");
     expect(parseSessionReadDetail("deploys")).toBe("deploys");
-    expect(parseSessionReadDetail("brief")).toBeNull();
+    expect(parseSessionReadDetail("brief")).toBe("brief");
+    expect(parseSessionReadDetail("resume")).toBeNull();
   });
 });

@@ -8,7 +8,7 @@
 import { eq, and, or, isNull, inArray, desc, type SQL } from "drizzle-orm";
 import { documents, entities } from "../schema/index.js";
 import type * as schema from "../schema/index.js";
-import { BaseRepository } from "./base-repository.js";
+import { BaseRepository, type EchoReceipt } from "./base-repository.js";
 import type { EventRepository } from "./event-repository.js";
 import {
   assertNoLifecycleMove,
@@ -498,11 +498,16 @@ export class EntityRepository extends BaseRepository<
 
   /**
    * Create a new entity with profile-based validation
-   * Emits: entities.create.completed
+   * Emits: entity.create.completed
+   *
+   * `echo`: the id, time and columns of the fact its caller OWES in the same
+   * transaction (durable events E-gamma): this echo is then the fact's ONE
+   * `events` row, adopted by the owed delivery (see `emitCompleted`).
    */
   async create(
     data: CreateEntityInput,
-    userId: string
+    userId: string,
+    echo?: EchoReceipt
   ): Promise<WrittenEntity> {
     // Advisory: unknown property keys seen by the validator on this write.
     // Collected across BOTH validation passes (the role-adapter's facet pass
@@ -690,7 +695,7 @@ export class EntityRepository extends BaseRepository<
     //    every entity write, in this same statement (migration 0479).
 
     // 5. Emit completed event
-    await this.emitCompleted("create", entity, userId);
+    await this.emitCompleted("create", entity, userId, echo);
 
     // 6. Auto-register identity signals (email/phone/url/handle) — AWAITED.
     //    THE door: every producer that reaches EntityRepository.create (tRPC
@@ -714,11 +719,16 @@ export class EntityRepository extends BaseRepository<
     });
     if (signals.length > 0) {
       try {
-        await registerIdentitySignals(
-          this.db,
-          entity.id,
-          signals,
-          "entity-repository.create"
+        // Its own transaction (a savepoint inside a caller's): a failed
+        // signal write must never abort the caller's transaction, whose
+        // entity row and owed fact still commit.
+        await this.db.transaction((sp: any) =>
+          registerIdentitySignals(
+            sp,
+            entity.id,
+            signals,
+            "entity-repository.create"
+          )
         );
       } catch (error) {
         console.warn(
@@ -761,12 +771,13 @@ export class EntityRepository extends BaseRepository<
 
   /**
    * Update an existing entity with profile-based validation
-   * Emits: entities.update.completed
+   * Emits: entity.update.completed (`echo`: see `create`)
    */
   async update(
     id: string,
     data: UpdateEntityInput,
-    userId: string
+    userId: string,
+    echo?: EchoReceipt
   ): Promise<WrittenEntity> {
     // Same advisory contract as create() — see WrittenEntity.
     const unmodeled: UnmodeledProperty[] = [];
@@ -983,7 +994,7 @@ export class EntityRepository extends BaseRepository<
     // 5. Emit completed event (unless caller is wrapping the write in its
     //    own domain event — see `skipEvent` on UpdateEntityInput)
     if (!data.skipEvent) {
-      await this.emitCompleted("update", entity, userId);
+      await this.emitCompleted("update", entity, userId, echo);
     }
 
     return unmodeled.length ? { ...entity, unmodeled } : entity;

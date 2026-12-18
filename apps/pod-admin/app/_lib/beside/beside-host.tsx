@@ -29,7 +29,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { LG_UP } from "../../../lib/use-media-query";
+import { SM_UP } from "../../../lib/use-media-query";
 import { readBesideOn, writeBesideOn } from "./beside-model";
 import { createBesideActions, type BesideWindow } from "./beside-actions";
 
@@ -44,7 +44,7 @@ export interface BesideDoor {
   canSwitchOff: boolean;
   /**
    * Open `kind`/`id` beside the page. False when it does not open beside
-   * (switched off, a window under 1024 px, a kind that opens as a page): the
+   * (switched off, a window under 640 px, a kind that opens as a page): the
    * caller then opens the page.
    */
   open: (kind: string, id: string) => boolean;
@@ -86,7 +86,7 @@ const BROWSER: BesideWindow = {
   },
   wide: () => {
     try {
-      return window.matchMedia(LG_UP).matches;
+      return window.matchMedia(SM_UP).matches;
     } catch {
       return false;
     }

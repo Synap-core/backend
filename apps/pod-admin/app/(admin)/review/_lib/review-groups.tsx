@@ -300,6 +300,7 @@ function AskCards({
                   what={view.what}
                   holds={view.holds}
                   who={view.who}
+                  hero={view.hero}
                 />
                 <div>
                   {opens ? (

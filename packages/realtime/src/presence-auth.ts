@@ -15,9 +15,12 @@
  *     pod admin's signed-in session, which holds no token in its page, asks
  *     tRPC `realtime.presenceTicket` and connects with it. The socket hears
  *     its person's OWN `user:<id>` room (needs-you changes: `notification:new`,
- *     `focus_session:updated`, a pod-wide `proposal:reviewed`) and nothing
- *     else: a handshake naming a workspace or a view is refused BEFORE the
- *     ticket is claimed, and every `join-room` is refused. It is held to the
+ *     `focus_session:updated`, a pod-wide `proposal:reviewed`), and the room
+ *     of a CHANNEL it asks with `join-room` when the room gate admits it (its
+ *     readers only: pod admin relays the room its page shows into the room
+ *     cell's frame, frame contract 46). Nothing else: a handshake naming a
+ *     workspace or a view is refused BEFORE the ticket is claimed, and a
+ *     `join-room` of any other room is refused. It is held to the
  *     Kratos session the ticket recorded (the ticket sweep, `ticket-sockets.ts`),
  *     not re-proven by the presence sweep (the ticket is single use).
  * A room ticket (`synap_rt_…`) is refused here: it opens one `/yjs` room.
@@ -119,14 +122,13 @@ export async function admitPresenceHandshake(
 }
 
 /**
- * May this socket `join-room` `roomId`? A presence ticket's: never (it is
- * already in its own room, the only one the room gate would admit it to:
- * `room-authz.ts` holds that rule for every caller).
+ * May this socket `join-room` `roomId`? The room gate decides for every
+ * principal; for a presence ticket's it admits only a channel's room the
+ * person may read (`room-authz.ts` holds that rule for every caller).
  */
 export async function mayJoinPresenceRoom(
   roomId: string,
   principal: RealtimePrincipal
 ): Promise<boolean> {
-  if (principal.kind === "user" && principal.selfRoomOnly) return false;
   return canPrincipalJoinRoom(roomId, principal);
 }

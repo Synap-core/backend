@@ -439,7 +439,13 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
       summary:
         mark?.draft && owner
           ? draftSummary(starter, holdsRun(session.metadata))
-          : sessionSummary(session),
+          : sessionSummary({
+              ...session,
+              holder:
+                session.continuation.holder?.status === "ok"
+                  ? session.continuation.holder.holder
+                  : null,
+            }),
       status: mark
         ? {
             kind: mark.kind,
@@ -593,7 +599,9 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
       <ProposedChangesDoor changes={proposed} chip={false}>
         {/* What the agent handed back leads everything: what it did, what
           to look at, the question and what the answer moves. */}
-        {owner && <HandBackCard sessionId={id} />}
+        {owner && (
+          <HandBackCard sessionId={id} channelId={session.channelId ?? null} />
+        )}
         <Provenance
           starter={starter}
           parent={parent}
@@ -1091,7 +1099,7 @@ const DOOR =
  * name is a link to that page. OMITTED when the session has no room; a room
  * that could not be read says so, with a retry, and keeps its doors.
  */
-function RoomSection({
+export function RoomSection({
   room,
   name,
   onRetry,
