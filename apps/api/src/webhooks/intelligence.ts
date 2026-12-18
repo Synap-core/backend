@@ -8,7 +8,7 @@ import { timingSafeEqual } from "crypto";
 import { Hono } from "hono";
 import { createLogger } from "@synap-core/core";
 import { db, inboxItems, eq } from "@synap/database";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { z } from "zod";
 
 function safeCompare(a: string, b: string): boolean {
@@ -39,7 +39,9 @@ const AnalysisCallbackSchema = z.object({
  *
  * POST /webhooks/intelligence/callback
  *
- * Called by intelligence services to return analysis results.
+ * Called by intelligence services to return analysis results. The result is
+ * OWED as `inbox_item.analyzed` (keyed on the item and the request), so a
+ * retried callback records one fact; a 5xx asks the service to retry.
  */
 intelligenceWebhookRouter.post("/callback", async (c) => {
   // Auth: Bearer token check. The key is REQUIRED — never fail open.
@@ -67,21 +69,36 @@ intelligenceWebhookRouter.post("/callback", async (c) => {
       columns: { userId: true },
     });
 
-    const userId = inboxItem?.userId ?? "system";
+    // An item this pod does not hold: nothing to record, and nobody to
+    // record it for.
+    if (!inboxItem) {
+      return c.json({ error: "Unknown inbox item" }, 404);
+    }
 
-    await emitSideEffects({
-      subjectType: "inbox_item",
-      action: "analyzed",
-      subjectId: itemId,
-      userId,
-      data: { requestId, analysis },
-    }).catch((err) =>
-      logger.warn({ err }, "emitSideEffects failed (non-fatal)")
+    // OWED, keyed on the analysis request (durable events E-δ1): the
+    // service's retry of the same callback records ONE fact, and a fact
+    // that cannot be owed answers 5xx (below) so the service retries,
+    // instead of a 200 for a fact that was lost.
+    const owed = await db.transaction((tx) =>
+      oweEvent(tx, {
+        subjectType: "inbox_item",
+        action: "analyzed",
+        subjectId: itemId,
+        userId: inboxItem.userId,
+        data: { requestId, analysis },
+        source: "intelligence",
+        dedupeKey: `inbox_item.analyzed:${itemId}:${requestId}`,
+        delivery: "full",
+      })
     );
+    await dispatchOwed(owed);
 
     logger.info({ requestId, itemId }, "Intelligence callback processed");
 
-    return c.json({ success: true });
+    return c.json({
+      success: true,
+      ...(owed.duplicate ? { duplicate: true } : {}),
+    });
   } catch (error: any) {
     logger.error({ error }, "Intelligence callback handler error");
 

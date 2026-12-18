@@ -3,6 +3,7 @@
  */
 
 import { db, messages, eq, and, gte } from "@synap/database";
+import { dispatchOwed, oweEvent } from "@synap/events";
 
 import { routeSignal } from "../../../utils/delivery-router.js";
 import type { ProactiveMessageType } from "../../../services/DeliveryService.js";
@@ -197,29 +198,37 @@ export function registerProactiveRoutes(app: HubHono): void {
       });
 
       // Surface the nudge on the event spine so it appears in the Reactions
-      // Pulse as an AI reaction (subjectType "message" is already in the
-      // events enum — no schema change). Non-fatal: a logging miss must never
-      // fail the post.
+      // Pulse as an AI reaction (subjectType "message"). OWED (durable events
+      // E-δ1): `ai.nudge.posted` is catalogued `reach: "log"`, so its
+      // delivery appends its ONE `events` row, retried, and reaches no
+      // reactor. The message is already delivered: a failed owe is said
+      // loudly but never fails the post.
       if (result.delivered) {
         try {
-          const { logEvent } = await import("../../../lib/event-helpers.js");
-          await logEvent(
-            userId,
-            "ai.nudge.posted",
-            {
-              channelId: channel.id,
-              proactiveType: body.proactiveType,
-              summary: body.content.slice(0, 200),
-              ...(workspaceId ? { workspaceId } : {}),
-            },
-            {
-              subjectId: channel.id,
+          const owed = await db.transaction((tx) =>
+            oweEvent(tx, {
+              type: "ai.nudge.posted",
               subjectType: "message",
+              subjectId: channel.id,
+              action: "nudge_posted",
+              userId,
+              workspaceId,
+              data: {
+                channelId: channel.id,
+                proactiveType: body.proactiveType,
+                summary: body.content.slice(0, 200),
+                ...(workspaceId ? { workspaceId } : {}),
+              },
               source: "intelligence",
-            }
+              delivery: "log",
+            })
           );
-        } catch {
-          /* non-fatal */
+          await dispatchOwed(owed);
+        } catch (oweErr) {
+          logger.error(
+            { err: oweErr, userId, channelId: channel.id },
+            "proactive/post: the nudge's fact could not be owed"
+          );
         }
       }
 
