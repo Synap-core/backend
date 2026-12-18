@@ -194,7 +194,11 @@ export interface SessionBrief {
   gates: BriefList<BriefGate> | Unavailable;
   asks: {
     owedSlots:
-      | BriefList<{ label: string; why: string | null; owedSince: string | null }>
+      | BriefList<{
+          label: string;
+          why: string | null;
+          owedSince: string | null;
+        }>
       | Unavailable;
     pendingProposals: BriefList<{ id: string; title: string }> | Unavailable;
     openRoomQuestions:
@@ -432,10 +436,7 @@ export function projectSessionBrief(
               decision: packet.lastDecision.decision
                 ? {
                     proposalId: packet.lastDecision.decision.proposalId,
-                    title: clip(
-                      packet.lastDecision.decision.title,
-                      LINE_MAX
-                    )!,
+                    title: clip(packet.lastDecision.decision.title, LINE_MAX)!,
                     outcome: packet.lastDecision.decision.outcome,
                     decidedAt: packet.lastDecision.decision.decidedAt,
                     reviewer: packet.lastDecision.decision.reviewer,
@@ -574,7 +575,8 @@ function slotsOf(root: Record<string, unknown>): Slot[] {
 export function fitSessionBrief(input: SessionBrief): SessionBrief {
   const size = (v: unknown) => JSON.stringify(v).length;
   if (size(input) <= SESSION_BRIEF_MAX_CHARS) return input;
-  const brief = structuredClone(input) as SessionBrief & Record<string, unknown>;
+  const brief = structuredClone(input) as SessionBrief &
+    Record<string, unknown>;
   const omitted: Record<string, number> = {};
   const clipped = new Set<string>();
   const notice = (): BriefFitNotice => ({

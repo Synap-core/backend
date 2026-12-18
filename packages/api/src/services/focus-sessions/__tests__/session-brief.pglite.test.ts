@@ -315,7 +315,9 @@ describe("brief session read", () => {
       sha: "abc1234",
       status: verdict === "passed" ? "success" : "failure",
       verdict,
-      gates: [{ id: "be-file", status: verdict === "passed" ? "green" : "red" }],
+      gates: [
+        { id: "be-file", status: verdict === "passed" ? "green" : "red" },
+      ],
       url: null,
       at: "2026-12-18T10:00:00.000Z",
       runs: 1,
@@ -443,7 +445,6 @@ describe("brief session read", () => {
       },
     };
     const brief = projectSessionBrief(big, inflated);
-    // eslint-disable-next-line no-console
     console.log(`maximal brief: ${size(brief)} characters`);
     expect(size(brief)).toBeLessThanOrEqual(SESSION_BRIEF_MAX_CHARS);
     expect(brief.fit?.cap).toBe(SESSION_BRIEF_MAX_CHARS);
@@ -458,9 +459,7 @@ describe("brief session read", () => {
       "https://github.com/Synap-core/backend/pull/0"
     );
     // The next move and who the session is are never cut.
-    expect(brief.nextMove).toEqual(
-      projectSessionBrief(row, packet).nextMove
-    );
+    expect(brief.nextMove).toEqual(projectSessionBrief(row, packet).nextMove);
     expect(brief.session.id).toBe(MINE);
     if (brief.handoff.status !== "ok") throw new Error("handoff failed");
     expect(brief.handoff.note?.messageId).toBe("m-handoff");
