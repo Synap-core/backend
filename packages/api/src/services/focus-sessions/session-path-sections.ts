@@ -108,7 +108,6 @@ import {
 } from "./session-closed-as.js";
 import { projectTriage } from "./triage.js";
 import { stagesLeft } from "../runs/stages-left.js";
-import { readRunReplacedBy } from "../import/run-replaced.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
 
 const logger = createLogger({ module: "session-path-sections" });
@@ -835,7 +834,6 @@ export async function attachPathSections<R extends PathSourceRow>(
           ? { status: "ok", hold: holds.value.get(row.id) ?? null }
           : holds,
       stagesLeft: stagesLeft(row.stages, row.currentStage),
-      replacedBy: readRunReplacedBy(row.metadata),
     });
     return {
       ...row,
