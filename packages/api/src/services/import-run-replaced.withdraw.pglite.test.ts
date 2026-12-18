@@ -123,8 +123,10 @@ async function proposal(
   const id = randomUUID();
   await q(
     `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by, subject_user_id, session_id, comments, revision_history, created_at, updated_at)
-     values ($1, null, 'import', $1, $2, '{}'::jsonb, 'pending', $3, $3, $4, '[]'::jsonb, '[]'::jsonb, now(), now())`,
-    [id, proposalType, OWNER, sessionId]
+     values ($1, null, 'import', $2, $3, '{}'::jsonb, 'pending', $4, $5, $6, '[]'::jsonb, '[]'::jsonb, now(), now())`,
+    // One parameter per column: PGlite refuses a $n deduced as two types
+    // (uuid id, text target_id).
+    [id, id, proposalType, OWNER, OWNER, sessionId]
   );
   return id;
 }
