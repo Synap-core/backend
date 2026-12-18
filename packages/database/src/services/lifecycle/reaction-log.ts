@@ -18,7 +18,7 @@
  * meanwhile), so "why did nothing happen" has an answer.
  */
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, gte, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../../schema/index.js";
 import { events } from "../../schema/events.js";
@@ -99,37 +99,6 @@ export async function recordReactionOutcomes(
       workspaceId: e.workspaceId ?? null,
     }))
   );
-}
-
-/**
- * How many times one rule's write FAILED on one move or fact (`failed`, the
- * code the reactions job logs before pg-boss retries it), since `since`: the
- * tries already spent on it. Bounded in time (the move's or fact's own time:
- * no log row about it can be older) and keyed on the rule (`subject_id`,
- * `idx_events_subject`).
- */
-export async function countReactionFailures(
-  db: Pick<Db, "select">,
-  input: {
-    reactionId: string;
-    sourceTransitionId: string;
-    since: Date;
-  }
-): Promise<number> {
-  const [row] = await db
-    .select({ n: sql<number>`count(*)::int` })
-    .from(events)
-    .where(
-      and(
-        eq(events.subjectType, REACTION_LOG_SUBJECT_TYPE),
-        eq(events.subjectId, input.reactionId),
-        eq(events.type, reactionLogEventType("skipped")),
-        gte(events.timestamp, input.since),
-        sql`${events.data}->>'sourceTransitionId' = ${input.sourceTransitionId}`,
-        sql`${events.data}->>'code' = 'failed'`
-      )
-    );
-  return Number(row?.n ?? 0);
 }
 
 /** One logged outcome, as a reader sees it (newest first). */

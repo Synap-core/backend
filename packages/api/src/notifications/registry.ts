@@ -1899,7 +1899,10 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      * this the answer would sit on its card with nothing done and nobody
      * told (effect-contract plan, D6). Producer: `routeAnswerEffect`, once
      * per answer (`groupKey`: the session and the answer's time). `sourceId`
-     * is the session. Answering again re-routes it.
+     * is the session. It promises no retry: the card's answer door refuses
+     * a slot already answered (`requireOpenAsk`, `answer-slot.ts`), so the
+     * person cannot answer it again from the card; it says what happened and
+     * opens the session.
      */
     type: "session.answer_not_acted",
     category: "system",
@@ -1908,7 +1911,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     priority: "high",
     titleTemplate: 'Your answer to "{{expectedLabel}}" was not acted on',
     bodyTemplate:
-      "It is saved, but Synap could not act on it after {{tries}} tries. Answer again to retry, or ask your admin.",
+      "Your answer is saved, but Synap could not act on it after {{tries}} tries, so what waited on it has not moved. Open the session to see where it stands.",
     defaultChannels: ["in_app"],
     ttl: 0,
     dedupeWindowMs: NOTIFICATION_REPEAT_WINDOW_MS,

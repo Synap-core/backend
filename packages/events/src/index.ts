@@ -64,7 +64,7 @@ export {
 // JOB QUEUE & SIDE EFFECTS (moved from @synap/jobs to break circular dependency)
 // ============================================================================
 
-export { getBoss, startBoss, stopBoss, boss, JOB_RETRY_LIMIT } from "./boss.js";
+export { getBoss, startBoss, stopBoss, boss } from "./boss.js";
 export {
   PROCESS_ROLES,
   PROCESS_ROLE_ENV,

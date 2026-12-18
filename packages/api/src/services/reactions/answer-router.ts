@@ -35,17 +35,22 @@
  *     rule's log says it could not act (`refused`), as before;
  *   - anything else is a PASSING fault (a database blip, a lost connection):
  *     the effect throws ({@link AnswerNotActedYetError}), so the reactions job
- *     fails and pg-boss retries it ({@link JOB_RETRY_LIMIT} times, the
- *     reactions queue's limit). A retry re-checks that the answer still
+ *     fails and pg-boss retries it. A retry re-checks that the answer still
  *     stands and runs the kinds again: each kind is safe to run twice (its
  *     own compare-and-set: a run taken back only from `blocked` or `failed`,
  *     a template link only where there is none, pod-care's
- *     `appliedAnswerAt`), so a kind that already acted finds nothing to do;
- *   - on the LAST try (the rule's earlier `failed` log rows for this answer
- *     say how many were spent), the fault is final too: logged, the rule's
- *     log says `refused`, and the session's owner gets ONE notice
+ *     `appliedAnswerAt`), so a kind that already acted finds nothing to do,
+ *     and the retry logs the answer acted on (the log's last word is never
+ *     "it will be tried again" once it was);
+ *   - on the LAST try, the fault is final too: logged, the rule's log says
+ *     `refused`, and the session's owner gets ONE notice
  *     (`session.answer_not_acted`), so a stored answer is never silently
- *     left unacted on.
+ *     left unacted on. "The last try" is pg-boss's own count, off the job's
+ *     row (`ReactionEffectContext.attempt`: `retryCount >= retryLimit`),
+ *     never the rule's `failed` log rows: a try can end with no row (the log
+ *     append failed, a read before the apply threw, a crash or an expiry
+ *     redelivered the job), and a count that comes up short would throw on
+ *     the real last try, so pg-boss would stop with nothing said.
  * An ask that throws fails the job, which pg-boss retries; the run ask door
  * itself never throws, and the same question asked again on the same card
  * is deduped (`raiseRunAsk`).
@@ -53,10 +58,10 @@
  * Registered at boot by apps/api (`registerReactionEffect`).
  */
 import { createLogger } from "@synap-core/core";
-import { countReactionFailures, db, eq, focusSessions } from "@synap/database";
-import { JOB_RETRY_LIMIT } from "@synap/events";
+import { db, eq, focusSessions } from "@synap/database";
 import type { ExpectedOutput } from "@synap/playbooks";
 import {
+  isLastReactionTry,
   targetedReactionEffect,
   type EffectTarget,
   type TargetedEffect,
@@ -295,9 +300,6 @@ async function raiseAnswerNotActed(
   }
 }
 
-/** A minute of slack under the fact's time, for the log read's bound. */
-const LOG_READ_SLACK_MS = 60_000;
-
 /** THE ASK of a question kind, through its own ask door. */
 export async function askQuestion(
   key: string,
@@ -334,7 +336,7 @@ export const routeAnswerEffect: TargetedEffect<"route_answer"> = {
       },
     };
   },
-  async apply(write, { transition, reaction }) {
+  async apply(write, { transition, attempt }) {
     const { answered, kinds } = write.detail as {
       answered: AnsweredQuestion;
       kinds: string[];
@@ -349,20 +351,12 @@ export const routeAnswerEffect: TargetedEffect<"route_answer"> = {
     const out = await routeAnswer(answered, kinds);
     if (out.transient.length > 0) {
       const failedKeys = out.transient.map((f) => f.key);
-      // The tries already spent on this answer: the job logs `failed` for
-      // each one before pg-boss retries it.
-      const spent = await countReactionFailures(db, {
-        reactionId: reaction.id,
-        sourceTransitionId: transition.transitionId,
-        since: new Date(
-          new Date(transition.occurredAt).getTime() - LOG_READ_SLACK_MS
-        ),
-      });
-      if (spent < JOB_RETRY_LIMIT) {
+      // pg-boss's own count says whether another try comes (see the header).
+      if (!isLastReactionTry(attempt)) {
         throw new AnswerNotActedYetError(failedKeys, out.transient[0]!.err);
       }
       // The last try: final. Said, and the owner told (see the header).
-      const tries = spent + 1;
+      const tries = (attempt?.retryCount ?? 0) + 1;
       logger.error(
         {
           sessionId: answered.sessionId,
@@ -389,7 +383,11 @@ export const routeAnswerEffect: TargetedEffect<"route_answer"> = {
         detail: `could not act on the answer: ${out.refused.join(", ")}`,
       };
     }
-    return out.acted.length > 0
+    // A retry that finds nothing left to do: an earlier try acted, then a
+    // passing fault failed it. Logged as acted on, so the rule's log does not
+    // end on that try's "it will be tried again".
+    const retried = (attempt?.retryCount ?? 0) > 0;
+    return out.acted.length > 0 || retried
       ? { status: "applied", transitionIds: [] }
       : { status: "unchanged" };
   },

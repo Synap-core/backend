@@ -24,6 +24,8 @@ const h = vi.hoisted(() => ({
   calls: [] as Array<Record<string, unknown>>,
   /** The next result write fails with a passing fault (a lost connection). */
   faultOnRecord: false,
+  /** The next run-choice read fails with a passing fault. */
+  faultOnChoice: false,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -65,8 +67,8 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   settleParentAutomationRunFromChild: async () => undefined,
 }));
-// The ONE result writer, real, but able to hit a passing fault once: the
-// agent's task started, then the database blinked.
+// The ONE result writer and the run-choice read, real, but each able to hit
+// a passing fault once: the database blinked.
 vi.mock("../../playbooks/run-playbook.js", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("../../playbooks/run-playbook.js")>();
@@ -80,6 +82,15 @@ vi.mock("../../playbooks/run-playbook.js", async (importOriginal) => {
         throw new Error("Connection terminated unexpectedly");
       }
       return actual.recordExecutorResult(...args);
+    },
+    resolveRunChoice: async (
+      ...args: Parameters<typeof actual.resolveRunChoice>
+    ) => {
+      if (h.faultOnChoice) {
+        h.faultOnChoice = false;
+        throw new Error("Connection terminated unexpectedly");
+      }
+      return actual.resolveRunChoice(...args);
     },
   };
 });
@@ -238,6 +249,7 @@ describe("re-dispatch after 'Choose an agent'", () => {
   beforeEach(() => {
     h.calls.length = 0;
     h.faultOnRecord = false;
+    h.faultOnChoice = false;
   });
 
   it("re-dispatches the SAME run through the executor, with the chosen agent — once", async () => {
@@ -290,6 +302,32 @@ describe("re-dispatch after 'Choose an agent'", () => {
     expect(await chooseAgentQuestion.answer!(answered)).toBe(false);
     expect(h.calls).toHaveLength(1);
     expect((await run(runId)).status).toBe("queued");
+  });
+
+  it("SAFE TWICE: a passing fault in the dispatch's reads leaves the run failed; the answer router's retry takes it back and dispatches it once", async () => {
+    // Every read the dispatch needs comes BEFORE the take-back
+    // (`planRedispatch`): a fault there moves nothing, so the retry still
+    // finds the run `failed` and dispatches it. Read after the take-back, the
+    // run would sit `queued`, never dispatched, and the retry find nothing.
+    const { sessionId, runId } = await failedChooseRun();
+    const answered = {
+      sessionId,
+      expectedLabel: CHOOSE_AGENT_SLOT_LABEL,
+      kind: "playbook_param",
+      value: null,
+      answeredBy: OWNER,
+      answeredAt: "2026-12-18T09:00:00.000Z",
+    };
+    h.faultOnChoice = true;
+    await expect(chooseAgentQuestion.answer!(answered)).rejects.toThrow(
+      "Connection terminated unexpectedly"
+    );
+    expect(h.calls).toHaveLength(0);
+    expect((await run(runId)).status).toBe("failed");
+    // The retry: taken back and dispatched, once.
+    expect(await chooseAgentQuestion.answer!(answered)).toBe(true);
+    expect(h.calls).toHaveLength(1);
+    expect((await run(runId)).status).toBe("running");
   });
 
   it("BINDING an agent re-dispatches every session of its owner still owed 'Choose an agent' — the slot retired, the same run, once", async () => {

@@ -40,15 +40,6 @@ export function pgBossPoolSize(raw = process.env.PGBOSS_POOL_SIZE): number {
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_PGBOSS_POOL_SIZE;
 }
 
-/**
- * How many times pg-boss retries a failed job (after its first try) when
- * neither the send nor the queue's policy names a number: pg-boss 10.4.2
- * resolves a job's limit as COALESCE(job, queue, this constructor default)
- * (`src/plans.js` insert). Named so a handler that must act on its LAST try
- * (the answer router, `reactions/answer-router.ts`) reads the same number.
- */
-export const JOB_RETRY_LIMIT = 3;
-
 function createBoss(): PgBoss {
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
@@ -79,7 +70,7 @@ function createBoss(): PgBoss {
     // A finished job stays 7 days in `pgboss.job`, then 7 in the archive.
     deleteAfterSeconds: 7 * 24 * 60 * 60,
     // Retry failed jobs up to 3 times
-    retryLimit: JOB_RETRY_LIMIT,
+    retryLimit: 3,
     retryDelay: 5,
     retryBackoff: true,
   });

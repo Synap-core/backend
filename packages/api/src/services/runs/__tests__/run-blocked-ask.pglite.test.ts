@@ -18,6 +18,8 @@ const h = vi.hoisted(() => ({
   cancelled: [] as Array<Record<string, unknown>>,
   /** The next dispatch lands, then a passing fault hits (a lost connection). */
   faultAfterDispatch: false,
+  /** The next dispatch's reads (before the take-back) hit a passing fault. */
+  faultOnPlan: false,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -35,16 +37,27 @@ vi.mock("../run-ask.js", () => ({
     return true;
   },
 }));
-vi.mock("../../agent-dispatch/redispatch-on-choice.js", () => ({
-  redispatchRun: async (run: { id: string }, executor: string) => {
-    h.redispatched.push({ runId: run.id, executor });
-    if (h.faultAfterDispatch) {
-      h.faultAfterDispatch = false;
-      throw new Error("Connection terminated unexpectedly");
-    }
-    return "queued";
-  },
-}));
+vi.mock(
+  "../../agent-dispatch/redispatch-on-choice.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    planRedispatch: async (_run: { id: string }, executor: string) => {
+      if (h.faultOnPlan) {
+        h.faultOnPlan = false;
+        throw new Error("Connection terminated unexpectedly");
+      }
+      return { executor, ctx: null, error: "captured" };
+    },
+    dispatchPlanned: async (runId: string, plan: { executor: string }) => {
+      h.redispatched.push({ runId, executor: plan.executor });
+      if (h.faultAfterDispatch) {
+        h.faultAfterDispatch = false;
+        throw new Error("Connection terminated unexpectedly");
+      }
+      return "queued";
+    },
+  })
+);
 vi.mock("../../agent-dispatch/agents-for-handoff.js", () => ({
   readAgentsForHandoff: async () => ({
     agents: [
@@ -200,6 +213,7 @@ beforeEach(async () => {
   h.redispatched.length = 0;
   h.cancelled.length = 0;
   h.faultAfterDispatch = false;
+  h.faultOnPlan = false;
 });
 
 describe("a blocked run asks its person, with the reason", () => {
@@ -464,5 +478,28 @@ describe("the person's answer", () => {
       )
     ).rows[0]!.n;
     expect(moves).toBe(1);
+  });
+  it("SAFE TWICE: a passing fault in the dispatch's reads leaves the run blocked; the answer router's retry takes it back and dispatches it once", async () => {
+    // The reads come BEFORE the take-back (`planRedispatch`): a fault there
+    // moves nothing, so the retry still finds the run `blocked`.
+    const { sessionId, runId } = await blockedRun("synap_ai");
+    const answered = {
+      sessionId,
+      expectedLabel: RUN_BLOCKED_SLOT_LABEL,
+      kind: "decision",
+      value: { type: "confirm", confirmed: true },
+      answeredBy: "u1",
+      answeredAt: "2026-12-18T09:00:00.000Z",
+    };
+    h.faultOnPlan = true;
+    await expect(runBlockedQuestion.answer!(answered)).rejects.toThrow(
+      "Connection terminated unexpectedly"
+    );
+    expect((await runOf(runId)).status).toBe("blocked");
+    expect(h.redispatched).toEqual([]);
+    // The retry: taken back and dispatched, once.
+    expect(await runBlockedQuestion.answer!(answered)).toBe(true);
+    expect(h.redispatched).toEqual([{ runId, executor: "is-agent" }]);
+    expect((await runOf(runId)).status).toBe("queued");
   });
 });

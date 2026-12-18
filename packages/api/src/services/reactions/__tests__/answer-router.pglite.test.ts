@@ -144,7 +144,6 @@ vi.mock(
 );
 
 import { TRPCError } from "@trpc/server";
-import { JOB_RETRY_LIMIT } from "@synap/events";
 import { runHolder, setRunStatus } from "@synap/database";
 import { NotificationService } from "../../../notifications/NotificationService.js";
 import { handleReactions } from "@synap/jobs/workers/reactions.js";
@@ -189,6 +188,14 @@ const UNCHAINED_RULE = "builtin:stopped-run-needs-you";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
+
+/** pg-boss's retry limit for these jobs, as the worker reads it off the job. */
+const RETRY_LIMIT = 3;
+/** The job's try as pg-boss hands it out: `retryCount` retries so far. */
+const tryNo = (retryCount: number) => ({
+  retryCount,
+  retryLimit: RETRY_LIMIT,
+});
 
 beforeAll(async () => {
   await h.init();
@@ -430,7 +437,7 @@ describe("an answer reaches the one question kind its slot is", () => {
     });
     const eventId = await answer(sessionId, CHOOSE_AGENT_SLOT_LABEL);
     // The first try throws: pg-boss retries a failed job.
-    await expect(handleReactions({ eventId })).rejects.toBeInstanceOf(
+    await expect(handleReactions({ eventId }, tryNo(0))).rejects.toBeInstanceOf(
       AnswerNotActedYetError
     );
     expect(await logOf(ANSWER_ROUTER_REACTION_ID, eventId)).toEqual([
@@ -441,7 +448,7 @@ describe("an answer reaches the one question kind its slot is", () => {
       },
     ]);
     // pg-boss's retry: the same job again. It acts.
-    expect((await handleReactions({ eventId })).applied).toBe(1);
+    expect((await handleReactions({ eventId }, tryNo(1))).applied).toBe(1);
     expect(spies.get(chooseAgentQuestion)!).toHaveBeenCalledTimes(2);
     const codes = (await logOf(ANSWER_ROUTER_REACTION_ID, eventId))
       .map((l) => l.code)
@@ -463,27 +470,27 @@ describe("an answer reaches the one question kind its slot is", () => {
     });
     const eventId = await answer(sessionId, CHOOSE_AGENT_SLOT_LABEL);
     // The first try and pg-boss's retries but the last: each throws.
-    for (let i = 0; i < JOB_RETRY_LIMIT; i++) {
-      await expect(handleReactions({ eventId })).rejects.toBeInstanceOf(
-        AnswerNotActedYetError
-      );
+    for (let i = 0; i < RETRY_LIMIT; i++) {
+      await expect(
+        handleReactions({ eventId }, tryNo(i))
+      ).rejects.toBeInstanceOf(AnswerNotActedYetError);
     }
     expect(notices).not.toHaveBeenCalled();
     // The last try: final, said, and the owner told.
-    expect(await handleReactions({ eventId })).toMatchObject({
+    expect(
+      await handleReactions({ eventId }, tryNo(RETRY_LIMIT))
+    ).toMatchObject({
       applied: 0,
       skipped: 1,
     });
     const log = await logOf(ANSWER_ROUTER_REACTION_ID, eventId);
-    expect(log.filter((l) => l.code === "failed")).toHaveLength(
-      JOB_RETRY_LIMIT
-    );
+    expect(log.filter((l) => l.code === "failed")).toHaveLength(RETRY_LIMIT);
     expect(log.filter((l) => l.code === "refused")).toEqual([
       {
         type: "reaction.skipped",
         code: "refused",
         detail: expect.stringContaining(
-          `after ${JOB_RETRY_LIMIT + 1} tries: choose_agent`
+          `after ${RETRY_LIMIT + 1} tries: choose_agent`
         ),
       },
     ]);
@@ -496,8 +503,47 @@ describe("an answer reaches the one question kind its slot is", () => {
       groupKey: expect.stringContaining(sessionId),
       data: {
         expectedLabel: CHOOSE_AGENT_SLOT_LABEL,
-        tries: JOB_RETRY_LIMIT + 1,
+        tries: RETRY_LIMIT + 1,
       },
+    });
+  });
+
+  it("the LAST try is pg-boss's own count: tries that left no `failed` row still end refused, with one notice", async () => {
+    // A try can end with no log row (the append failed, a read before the
+    // apply threw, a crash or an expiry redelivered the job): only pg-boss's
+    // `retryCount` says which try this is.
+    const notices = vi
+      .spyOn(NotificationService, "create")
+      .mockResolvedValue("notice-1");
+    spies
+      .get(chooseAgentQuestion)!
+      .mockRejectedValue(new Error("Connection terminated unexpectedly"));
+    const sessionId = await sessionAsking({
+      kind: "playbook_param",
+      label: CHOOSE_AGENT_SLOT_LABEL,
+    });
+    const eventId = await answer(sessionId, CHOOSE_AGENT_SLOT_LABEL);
+    // The earlier tries were spent without a row: the log is empty.
+    expect(await logOf(ANSWER_ROUTER_REACTION_ID, eventId)).toEqual([]);
+    // The real last try gives up: refused, said once, the owner told once.
+    expect(
+      await handleReactions({ eventId }, tryNo(RETRY_LIMIT))
+    ).toMatchObject({ applied: 0, skipped: 1 });
+    expect(await logOf(ANSWER_ROUTER_REACTION_ID, eventId)).toEqual([
+      {
+        type: "reaction.skipped",
+        code: "refused",
+        detail: expect.stringContaining(
+          `after ${RETRY_LIMIT + 1} tries: choose_agent`
+        ),
+      },
+    ]);
+    expect(spies.get(chooseAgentQuestion)!).toHaveBeenCalledTimes(1);
+    expect(notices).toHaveBeenCalledTimes(1);
+    expect(notices.mock.calls[0]![0]).toMatchObject({
+      type: ANSWER_NOT_ACTED_NOTIFICATION_TYPE,
+      sourceId: sessionId,
+      data: { tries: RETRY_LIMIT + 1 },
     });
   });
 
@@ -543,12 +589,19 @@ describe("an answer reaches the one question kind its slot is", () => {
     const eventId = await answer(sessionId, RUN_BLOCKED_SLOT_LABEL, {
       value: { type: "confirm", confirmed: true },
     });
-    await expect(handleReactions({ eventId })).rejects.toBeInstanceOf(
+    await expect(handleReactions({ eventId }, tryNo(0))).rejects.toBeInstanceOf(
       AnswerNotActedYetError
     );
-    // The retry runs the kind again: it finds nothing blocked to take.
-    expect((await handleReactions({ eventId })).applied).toBe(0);
+    // The retry runs the kind again: it finds nothing blocked to take, and
+    // logs the answer acted on (the first try did), so the rule's log does
+    // not end on "it will be tried again".
+    expect((await handleReactions({ eventId }, tryNo(1))).applied).toBe(1);
     expect(results).toEqual([true, false]);
+    expect(
+      (await logOf(ANSWER_ROUTER_REACTION_ID, eventId))
+        .map((l) => l.code)
+        .sort()
+    ).toEqual(["applied", "failed"]);
     const [row] = (
       await q<{ status: string }>(
         `select status from playbook_runs where id = $1`,
