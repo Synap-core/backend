@@ -107,7 +107,7 @@ export const BRIEF_BUDGET_BYTES = 2048;
  *      128 B, a root anchor over 200 B, a space name over 120 B); then
  *      persona and last purpose, clipped by bytes.
  * After step 3 every field left is bounded, so the brief always fits: worst
- * case about 1.86 KB (sum in `FINAL_STEPS`; proved by the "floor" test).
+ * case about 1.89 KB (sum in `FINAL_STEPS`; proved by the "floor" test).
  */
 export const BRIEF_ALWAYS_SKILL_CAP = 4;
 export const BRIEF_RULE_KEY_CAP = 6;
@@ -569,8 +569,8 @@ function clipToFit(
  * Worst case in UTF-8 bytes, keys and punctuation included: workspaceId 53,
  * name 130, purpose "…" 16, persona "…" 16, root anchor 220, rule keys 316 +
  * rulesTotal 30, always refs 315, one kind 184 + keyKindsTotal 33, playbooks
- * 50, `trimmed` with every step name 345, `more` ~147, braces 1: about
- * 1 860 B of 2 048. The "floor" test builds that worst case.
+ * 50, `trimmed` with every step name 375, `more` ~147, braces 1: about
+ * 1 890 B of 2 048. The "floor" test builds that worst case.
  */
 const FINAL_STEPS: Array<
   [string, (b: BuiltSpaceBrief, excess: () => number) => boolean]
@@ -733,7 +733,7 @@ export function fitBrief(
   }
   if (size() > budget) {
     // Unreachable: after FINAL_STEPS every field is bounded and the worst
-    // case is about 1 860 B (the "floor" test). Kept as a loud guard should a
+    // case is about 1 890 B (the "floor" test). Kept as a loud guard should a
     // new unbounded field be added to the brief without a step for it.
     logger.error(
       { workspaceId: b.workspaceId, bytes: size(), budget },
