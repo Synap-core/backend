@@ -105,6 +105,10 @@ const RAW_READ_BASELINE: Record<string, number> = {
   "database/src/services/workspace-resolution-service.ts": 2,
   "database/src/utils/automation-owner-access.ts": 1,
   "database/src/utils/pod-membership.ts": 2,
+  // The pod role's record follows a person's seat in the pod-admin space
+  // (R3): the seat just written, keyed on that person's own id. An agent
+  // holds no seat, so it never gets a pod role from one.
+  "database/src/utils/pod-role.ts": 1,
   "database/src/utils/user-default-workspace.ts": 1,
   "scripts/src/generate-table-code.ts": 1,
 };
