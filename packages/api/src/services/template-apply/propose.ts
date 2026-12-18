@@ -34,6 +34,7 @@ import {
   type PackageContentsSummary,
 } from "../package-contents-summary.js";
 import { resolvePreflightComposeTarget } from "../preflight-compose-target.js";
+import { resolveDependencyProfiles } from "../dependency-profiles.js";
 import { checkOneSpacePerDomain } from "../workspace-creation-service.js";
 import type { SpaceUpdatePreview } from "../package-updates/space-update-preview-rows.js";
 
@@ -91,6 +92,7 @@ export async function admitTemplateApply(input: {
       userId,
       targetWorkspaceId: body.targetWorkspaceId,
     }),
+    dependencyProfiles: await resolveDependencyProfiles(body),
   });
   return preflight.ok
     ? { ok: true }

@@ -122,6 +122,7 @@ export function ReviewListRow({
           what={view.what}
           holds={view.holds}
           who={view.who}
+          hero={view.hero}
           lead={
             view.packageLabel ? (
               <span className="font-medium text-foreground/70">

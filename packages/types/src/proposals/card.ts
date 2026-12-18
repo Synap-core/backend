@@ -124,11 +124,12 @@ export function cardText(v: unknown): string | null {
 }
 const str = cardText;
 
-const PAGE_ONLY_REASONS: readonly PageOnlyReason[] = [
+const PAGE_ONLY_REASONS = [
   "identity_choice",
   "executable_skill",
   "acts_on_its_own",
-];
+  "stepped_review",
+] as const satisfies readonly PageOnlyReason[];
 const ACTOR_ROLES: readonly ProposalActorRole[] = [
   "agent",
   "app",

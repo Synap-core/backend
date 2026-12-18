@@ -10,8 +10,10 @@
  *  - a handshake naming a workspace or a view is refused, EVEN one the person
  *    may join, and the ticket is not spent (rules out "the room gate decides
  *    for a presence ticket as for a session");
- *  - every `join-room` of such a socket is refused without asking the gate;
- *    a session socket's `join-room` still goes to the gate (CONTROL);
+ *  - every `join-room` of such a socket goes to the room gate, which holds
+ *    the ticket's rule for every caller (`room-authz-self-room.test.ts`: its
+ *    own room, a channel room the door admits, nothing else); a session
+ *    socket's `join-room` goes to the same gate (CONTROL);
  *  - a room ticket stays refused on `/presence`, unspent;
  *  - a presence ticket opens once, and only under its own person's id.
  *
@@ -171,16 +173,28 @@ describe("a presence ticket opens its person's own /presence room only", () => {
     );
   });
 
-  it("refuses every join-room of its socket without asking the gate; a session socket's goes to the gate", async () => {
+  it("hands every join-room of its socket to the room gate (which holds the ticket's rule); a session socket's goes to the same gate", async () => {
     const r = await admitPresenceHandshake({
       userId: U,
       token: ticket("presence"),
     });
     if (!r.ok) throw new Error(r.error);
-    for (const room of [`workspace:${W}`, "channel:c1", `user:${U}`]) {
-      expect(await mayJoinPresenceRoom(room, r.principal), room).toBe(false);
+    // The gate's verdict is the answer, for the ticket's principal as is:
+    // the room gate (not mocked in room-authz-self-room.test.ts) refuses a
+    // workspace for it and sends a channel to the door.
+    mocks.canJoin.mockImplementation(
+      async (room: string) => room === "channel:c1"
+    );
+    for (const room of [`workspace:${W}`, "channel:c1", "channel:c2"]) {
+      expect(await mayJoinPresenceRoom(room, r.principal), room).toBe(
+        room === "channel:c1"
+      );
+      expect(mocks.canJoin).toHaveBeenLastCalledWith(room, r.principal);
     }
-    expect(mocks.canJoin).not.toHaveBeenCalled();
+    mocks.canJoin.mockImplementation(
+      async (room: string) => room === `workspace:${W}`
+    );
+    mocks.canJoin.mockClear();
     // CONTROL: a Kratos session's socket asks the gate, which admits it.
     const plain = await admitPresenceHandshake({ userId: U, token: "tok-u" });
     if (!plain.ok) throw new Error(plain.error);

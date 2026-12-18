@@ -410,6 +410,8 @@ export {
 export {
   createWorkspaceFromDefinition,
   preflightWorkspaceFromDefinition,
+  unresolvedProfileReferences,
+  type DependencyProfileDeclaration,
   type WorkspaceDefinitionInput,
   type CreateFromDefinitionOptions,
   type CreateFromDefinitionResult,

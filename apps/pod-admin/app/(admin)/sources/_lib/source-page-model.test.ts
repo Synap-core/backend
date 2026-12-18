@@ -12,6 +12,7 @@ import {
   ruleTemplates,
   rulesOffered,
   skipReasonLabel,
+  skippedItemLabel,
   sourceConnections,
   sourceState,
   toggleRule,
@@ -360,6 +361,35 @@ describe("feed rows", () => {
     expect(outcomeTone("created")).toBe("healthy");
     expect(outcomeTone("waiting")).toBe("stale");
     expect(outcomeTone("skipped")).toBe("unknown");
+  });
+
+  it("names a skipped item by its subject and sender, its id only when its sample kept neither", () => {
+    const item = {
+      provider: "google",
+      externalId: "18c2f0a9d1e4b7",
+      url: null,
+    };
+    expect(
+      skippedItemLabel({ ...item, title: "Q1 invoice", from: "Ana Lopez" })
+    ).toEqual({ title: "Q1 invoice", from: "Ana Lopez", id: null });
+    // A sender alone still names it: no id.
+    expect(skippedItemLabel({ ...item, from: "deals@shop.example" })).toEqual({
+      title: null,
+      from: "deals@shop.example",
+      id: null,
+    });
+    // A sample stored before samples carried names: the id is the fallback.
+    expect(skippedItemLabel(item)).toEqual({
+      title: null,
+      from: null,
+      id: "18c2f0a9d1e4b7",
+    });
+    // Blank names are no names.
+    expect(skippedItemLabel({ ...item, title: "  ", from: "" })).toEqual({
+      title: null,
+      from: null,
+      id: "18c2f0a9d1e4b7",
+    });
   });
 
   it("reads a trail only for what a sync run wrote", () => {

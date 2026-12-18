@@ -17,8 +17,9 @@
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { callPodQuery } from "./pod-trpc";
+import { callPodQueryAnonymous } from "./pod-trpc";
 import { compileTheme } from "./theme-file";
+import { themeMarkerOf } from "./theme-marker";
 
 /** The SSOT mirror, traced into the standalone image by next.config.ts. */
 const MIRROR = () =>
@@ -95,11 +96,7 @@ function compileStored(theme: PodTheme): string | null {
 }
 
 async function refreshFromPod(): Promise<void> {
-  const res = await callPodQuery<PodTheme>(
-    "consoleTheme.get",
-    undefined,
-    new Headers()
-  );
+  const res = await callPodQueryAnonymous<PodTheme>("consoleTheme.get");
   const now = Date.now();
   if (!res.ok) {
     // An older pod has no such procedure, or the pod is busy: keep what we had
@@ -154,8 +151,13 @@ export function checkThemeText(css: string): ReturnType<typeof compileTheme> {
   return compileTheme(css, MIRROR());
 }
 
-/** The example themes that ship with the console (`themes/*.theme.css`): id, name, text. */
-export function bundledThemes(): { id: string; name: string; css: string }[] {
+/** The example themes that ship with the console (`themes/*.theme.css`): id, name, version (from its marker), text. */
+export function bundledThemes(): {
+  id: string;
+  name: string;
+  version: number;
+  css: string;
+}[] {
   const dir = join(process.cwd(), "themes");
   let files: string[] = [];
   try {
@@ -167,10 +169,12 @@ export function bundledThemes(): { id: string; name: string; css: string }[] {
   }
   return files.map((file) => {
     const id = file.replace(/\.theme\.css$/, "");
+    const css = readFileSync(join(dir, file), "utf8");
     return {
       id,
       name: id.charAt(0).toUpperCase() + id.slice(1),
-      css: readFileSync(join(dir, file), "utf8"),
+      version: themeMarkerOf(css)?.version ?? 1,
+      css,
     };
   });
 }

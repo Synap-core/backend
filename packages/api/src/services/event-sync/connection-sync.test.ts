@@ -2646,7 +2646,7 @@ describe("intake rules act before the write (Sources S3)", () => {
     });
   });
 
-  it("the run keeps the skipped item as a sample under its rule: identity and when, never its content (Sources S4)", async () => {
+  it("the run keeps the skipped item as a sample under its rule: identity, when and what names it, never its content (Sources S4, task 20dfc718)", async () => {
     h.state["email.thread"] = {
       phase: "synced",
       cursor: "2026-09-10T00:00:00.000Z",
@@ -2671,16 +2671,19 @@ describe("intake rules act before the write (Sources S3)", () => {
     >;
     // Skipped by both runs: kept once, at the newer run's time.
     expect(samples["intake_rule:promotions"]).toHaveLength(1);
+    // Named for its owner by its first sender (the thread has no subject),
+    // read from the thread the run already held.
     expect(samples["intake_rule:promotions"]![0]).toEqual({
       externalId: "t-promo",
       at: expect.any(String),
+      from: "Deals",
     });
     expect(samples["intake_rule:social"]).toEqual([
       { externalId: "t-old", at: "2026-09-09T00:00:00.000Z" },
     ]);
-    // Nothing of the mail itself is kept: identity and when only.
+    // Nothing else of the mail is kept: not the address, not a recipient.
     expect(JSON.stringify(samples)).not.toContain("shop.example");
-    expect(JSON.stringify(samples)).not.toContain("Deals");
+    expect(JSON.stringify(samples)).not.toContain("perso.me");
   });
 
   it("another connection's rules are not this connection's", async () => {
