@@ -75,6 +75,7 @@ import {
   isNull,
   inArray,
   drizzleSql,
+  findWorkspaceIdentityConflict,
   getWorkspaceMembership,
   automations as automationsTable,
 } from "@synap/database";
@@ -246,8 +247,9 @@ export async function lookupCatalogEntry(
 }
 
 /** Resolve whether a catalog entry is already installed — HONEST per kind: a
- *  cheap natural-key check for capability/cell, `undefined` (never a fabricated
- *  guess) when the check would require scanning every workspace's provenance. */
+ *  cheap natural-key check for capability/cell/template, `undefined` (never a
+ *  fabricated guess) when the check would require scanning every workspace's
+ *  provenance. */
 export async function resolveInstalledFlag(
   kind: CatalogKind,
   slug: string
@@ -273,8 +275,16 @@ export async function resolveInstalledFlag(
       .limit(1);
     return !!row;
   }
-  // automation/template: no cheap natural-key check today (would require
-  // scanning every workspace's provenance) — honest `undefined`, never faked.
+  if (kind === "template") {
+    // A space pack is installed ONCE per pod, keyed by its slug (0308): the
+    // live space holding `package_slug` is the pod-wide identity, one indexed
+    // read. Pod-wide on purpose: a second install of the slug would only
+    // re-sync that space, so the AI must not offer it again (R2, plan
+    // 7bf4b122 point 5). Says only "installed", never which space.
+    return !!(await findWorkspaceIdentityConflict(db, { packageSlug: slug }));
+  }
+  // automation: no cheap natural-key check today (would require scanning
+  // every workspace's provenance) — honest `undefined`, never faked.
   return undefined;
 }
 

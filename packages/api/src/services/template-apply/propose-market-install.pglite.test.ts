@@ -200,7 +200,10 @@ import {
 import { registerWorkspaceExecutors } from "../../routers/proposals/executors/workspace.js";
 import { registerCapabilityExecutors } from "../../routers/proposals/executors/capability.js";
 import { stampLanded } from "../proposals/stamp-landed.js";
-import { runMarketInstall } from "../capabilities/marketplace-install.js";
+import {
+  resolveInstalledFlag,
+  runMarketInstall,
+} from "../capabilities/marketplace-install.js";
 
 const OWNER = randomUUID();
 podAdmins.add(OWNER);
@@ -406,6 +409,18 @@ describe("an agent's space-pack install files through the one template door", ()
       id: spaces[0],
       role: "created",
     });
+  });
+});
+
+// What market.search (and the console's catalog page) says of a pack, so the
+// AI never offers one already there (R2 point 5). Runs after the approval
+// above landed the Lead desk space.
+describe("market.search says whether a space pack is installed", () => {
+  it("true for the slug a live space holds, false for one none holds", async () => {
+    expect(await resolveInstalledFlag("template", PACK)).toBe(true);
+    // The deal-room twin holds no slug (a detached copy): not installed.
+    expect(await resolveInstalledFlag("template", TWIN_PACK)).toBe(false);
+    expect(await resolveInstalledFlag("template", "never-listed")).toBe(false);
   });
 });
 
