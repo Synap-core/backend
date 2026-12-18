@@ -276,6 +276,13 @@ describe("content is drawn, never injected", () => {
       "object",
       "connected-objects.tsx"
     );
+    // A session's hand-back picture and the first page it made are drawn by
+    // the preview too (no bridge, decision 79eb0b7b): a thumbnail of an
+    // output, the output's own page one door away (asserted below).
+    const sessionPreviewSites = [
+      join("app", "_lib", "object", "views", "hand-back-card.tsx"),
+      join("app", "_lib", "object", "views", "session-made.tsx"),
+    ];
     // A cell's own page (`/open/cell/<key>`) runs a page cell as a
     // document's body does: the same bridged frame.
     const cellPage = join("app", "open", "_views", "cell-view.tsx");
@@ -313,6 +320,7 @@ describe("content is drawn, never injected", () => {
         versionPreview,
         renderedSite,
         ...proposalSites,
+        ...sessionPreviewSites,
       ].sort()
     );
     // Second order, derived: files that run the page frame through a
@@ -393,6 +401,14 @@ describe("content is drawn, never injected", () => {
         join("app", "proposal", "[id]", "ToolRunArguments.tsx"),
       ].sort()
     );
+    // The session's preview sites draw through the PREVIEW (no bridge) only.
+    for (const site of sessionPreviewSites) {
+      const body = FILES.find((f) => f.path === site)?.body ?? "";
+      expect(body, site).toContain("<HtmlPagePreview");
+      expect(body, site).not.toMatch(
+        /\b(?:HtmlFrame|SandboxedFrame|HtmlPageSection|HtmlPageBody)\b/
+      );
+    }
     // The connected-objects site draws through the PREVIEW (no bridge) only:
     // never the bridged frame, section or body.
     const connectedBody =

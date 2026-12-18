@@ -2081,6 +2081,15 @@
                       "items": {
                         "type": "object"
                       }
+                    },
+                    "did": {
+                      "type": "string"
+                    },
+                    "show": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
                     }
                   },
                   "required": ["mode"],
@@ -2470,6 +2479,15 @@
                     },
                     "lookedAt": {
                       "description": "[{kind, id}], up to 8",
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "did": {
+                      "type": "string"
+                    },
+                    "show": {
                       "type": "array",
                       "items": {
                         "type": "object"
@@ -3122,6 +3140,15 @@
               },
               "lookedAt": {
                 "description": "[{kind, id}], up to 8",
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "did": {
+                "type": "string"
+              },
+              "show": {
                 "type": "array",
                 "items": {
                   "type": "object"
@@ -4375,6 +4402,15 @@
                             "items": {
                               "type": "object"
                             }
+                          },
+                          "did": {
+                            "type": "string"
+                          },
+                          "show": {
+                            "type": "array",
+                            "items": {
+                              "type": "object"
+                            }
                           }
                         },
                         "required": ["mode"],
@@ -4692,6 +4728,15 @@
                     },
                     "lookedAt": {
                       "description": "[{kind, id}], up to 8",
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "did": {
+                      "type": "string"
+                    },
+                    "show": {
                       "type": "array",
                       "items": {
                         "type": "object"
@@ -5039,6 +5084,15 @@
                           },
                           "lookedAt": {
                             "description": "[{kind, id}], up to 8",
+                            "type": "array",
+                            "items": {
+                              "type": "object"
+                            }
+                          },
+                          "did": {
+                            "type": "string"
+                          },
+                          "show": {
                             "type": "array",
                             "items": {
                               "type": "object"
@@ -5438,6 +5492,15 @@
                     },
                     "lookedAt": {
                       "description": "[{kind, id}], up to 8",
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "did": {
+                      "type": "string"
+                    },
+                    "show": {
                       "type": "array",
                       "items": {
                         "type": "object"
@@ -8640,6 +8703,15 @@
               },
               "lookedAt": {
                 "description": "[{kind, id}], up to 8",
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "did": {
+                "type": "string"
+              },
+              "show": {
                 "type": "array",
                 "items": {
                   "type": "object"

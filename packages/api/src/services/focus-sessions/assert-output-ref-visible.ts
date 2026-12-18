@@ -232,29 +232,47 @@ export async function findUnreachableOutputRefs(params: {
     }
     // Not every caller parsed the ask (the service is reached directly by the
     // proposal executor), so a malformed list is read defensively — and a
-    // malformed ENTRY is unreachable, never skipped.
-    const lookedAt: unknown[] = Array.isArray(slot?.ask?.lookedAt)
-      ? slot!.ask!.lookedAt!
-      : [];
-    for (const raw of lookedAt) {
-      const seen = raw as { kind?: unknown; id?: unknown } | null;
-      const visible =
-        !!seen &&
-        typeof seen.kind === "string" &&
-        (ASK_LOOKED_AT_KINDS as readonly string[]).includes(seen.kind) &&
-        typeof seen.id === "string" &&
-        (await isOutputRefVisible({
-          userId: params.userId,
-          kind: seen.kind as SessionArtifactKind,
-          refId: seen.id,
-        }));
-      if (!visible) {
-        bad.push(`${slot.label} (what I looked at)`);
-        break;
+    // malformed ENTRY is unreachable, never skipped. The hand-back's `show`
+    // (what the person is shown) is named on the owed read exactly like
+    // `lookedAt` (what the agent read), so it takes the same floor.
+    const cited: Array<[unknown, string]> = [
+      [slot?.ask?.lookedAt, "what I looked at"],
+      [slot?.ask?.show, "what to look at"],
+    ];
+    for (const [list, what] of cited) {
+      if (!(await everyCitedRefVisible(params.userId, list))) {
+        bad.push(`${slot.label} (${what})`);
       }
     }
   }
   return bad;
+}
+
+/**
+ * Every `{kind, id}` an ask cites (`lookedAt`, `show`) is one the writer may
+ * read. A malformed ENTRY is unreachable, never skipped; a list that is not
+ * an array cites nothing (read as before the hand-back: `[]`).
+ */
+async function everyCitedRefVisible(
+  userId: string,
+  list: unknown
+): Promise<boolean> {
+  if (!Array.isArray(list)) return true;
+  for (const raw of list) {
+    const seen = raw as { kind?: unknown; id?: unknown } | null;
+    const visible =
+      !!seen &&
+      typeof seen.kind === "string" &&
+      (ASK_LOOKED_AT_KINDS as readonly string[]).includes(seen.kind) &&
+      typeof seen.id === "string" &&
+      (await isOutputRefVisible({
+        userId,
+        kind: seen.kind as SessionArtifactKind,
+        refId: seen.id,
+      }));
+    if (!visible) return false;
+  }
+  return true;
 }
 
 /** The refusal sentence both doors say, so they cannot word it two ways. */
