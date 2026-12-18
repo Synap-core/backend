@@ -15,108 +15,9 @@ import {
   withoutStep,
   type AutomationSentenceSource,
 } from "./sentence-model";
+import { DAILY_DIGEST, PR_MOVES } from "./sentence.fixture";
 
 const ID = "22222222-2222-4222-8222-222222222222";
-
-export const DAILY_DIGEST: AutomationSentenceSource = {
-  triggerType: "cron",
-  triggerConfig: {
-    expression: "0 9 * * 1-5",
-    cron: "0 9 * * 1-5",
-    timezone: "Europe/Paris",
-  },
-  flowDefinition: {
-    nodes: [
-      { id: "trigger", type: "trigger", position: { x: 0, y: 0 }, data: {} },
-      {
-        id: "action-1",
-        type: "output",
-        position: { x: 0, y: 150 },
-        data: {
-          label: "notification",
-          outputType: "notification",
-          config: {
-            title: "Your morning digest",
-            message: "What moved since yesterday, and what needs you today.",
-          },
-        },
-      },
-      {
-        id: "action-2",
-        type: "output",
-        position: { x: 0, y: 300 },
-        data: {
-          label: "entity_create",
-          outputType: "entity_create",
-          config: { profileSlug: "report", title: "Morning digest" },
-        },
-      },
-    ],
-    edges: [
-      { id: "e1", source: "trigger", target: "action-1" },
-      { id: "e2", source: "action-1", target: "action-2" },
-    ],
-  },
-};
-
-export const PR_MOVES: AutomationSentenceSource = {
-  triggerType: "webhook",
-  triggerConfig: { webhookSource: { name: "GitHub changes" } },
-  flowDefinition: {
-    nodes: [
-      {
-        id: "t",
-        type: "trigger",
-        position: { x: 0, y: 0 },
-        data: { label: "GitHub calls in" },
-      },
-      {
-        id: "pr-action",
-        type: "switch",
-        position: { x: 0, y: 120 },
-        data: {
-          label: "What happened to it",
-          cases: [{ value: "opened:false" }, { value: "closed:true" }],
-        },
-      },
-      {
-        id: "pr-opened",
-        type: "output",
-        position: { x: -100, y: 240 },
-        data: {
-          label: "Record dev.pr_opened",
-          outputType: "observation",
-          config: { type: "dev.pr_opened" },
-        },
-      },
-      {
-        id: "pr-merged",
-        type: "output",
-        position: { x: 100, y: 240 },
-        data: {
-          label: "Record dev.pr_merged",
-          outputType: "observation",
-          config: { type: "dev.pr_merged" },
-        },
-      },
-    ],
-    edges: [
-      { id: "e0", source: "t", target: "pr-action" },
-      {
-        id: "e1",
-        source: "pr-action",
-        target: "pr-opened",
-        sourceHandle: "opened:false",
-      },
-      {
-        id: "e2",
-        source: "pr-action",
-        target: "pr-merged",
-        sourceHandle: "closed:true",
-      },
-    ],
-  },
-};
 
 describe("an automation the sentence shows whole", () => {
   const read = readAutomationSentence(DAILY_DIGEST);
@@ -139,8 +40,10 @@ describe("an automation the sentence shows whole", () => {
     expect(
       fields.every((f) => f.label.length > 0 && !f.label.includes("_"))
     ).toBe(true);
-    // A long value is a text area.
+    // A value under 60 characters with no line break is one line.
     expect(fields.find((f) => f.key === "message")?.multiline).toBe(false);
+    // A reference (the kind a record is made of) is not text to type over.
+    expect(read.then[1]!.fields.map((f) => f.key)).toEqual(["title"]);
     expect(read.partial).toBeNull();
     expect(read.canRemoveSteps).toBe(true);
   });

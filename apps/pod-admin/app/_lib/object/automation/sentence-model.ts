@@ -136,11 +136,21 @@ function scheduleOf(
 
 const BOOKKEEPING: ReadonlySet<string> = new Set(BOOKKEEPING_KEYS);
 
-/** The text fields of a step: its own string params, bookkeeping left out. */
+/**
+ * A param that NAMES something (a kind's slug, a record's or a channel's id, a
+ * type token) is a reference, not words: typing over it would point the step
+ * elsewhere. It is changed on the map, never as text here.
+ */
+function isReference(key: string): boolean {
+  return key === "type" || /(Id|Ids|Slug)$/.test(key);
+}
+
+/** The text fields of a step: its own string params, bookkeeping and references left out. */
 function fieldsOf(action: SentenceAction): ThenField[] {
   const fields: ThenField[] = [];
   for (const [key, value] of Object.entries(action.config ?? {})) {
-    if (BOOKKEEPING.has(key) || typeof value !== "string") continue;
+    if (BOOKKEEPING.has(key) || isReference(key) || typeof value !== "string")
+      continue;
     fields.push({
       key,
       label: resolveStepFieldLabel(key),

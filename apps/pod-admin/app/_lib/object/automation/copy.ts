@@ -30,7 +30,7 @@ export const en = {
   "edit.invalid": "Pick a time, and at least one day for a weekly schedule.",
   "edit.noFields":
     "This step has no text to change here. Its other settings are on the map.",
-  "saved.when": "Saved. It now runs {words}.",
+  "saved.when": "Saved: {words}.",
   "saved.step": "Saved. “{step}” changed.",
   "saved.removed": "Saved. “{step}” was removed.",
   "saved.proposed": "Sent for review. It keeps running as it was until then.",
@@ -88,7 +88,7 @@ export const fr: Catalog<typeof en> = {
     "Choisissez une heure, et au moins un jour pour un rythme hebdomadaire.",
   "edit.noFields":
     "Cette étape n’a pas de texte à modifier ici. Ses autres réglages sont sur la carte.",
-  "saved.when": "Enregistré. Elle s’exécute désormais {words}.",
+  "saved.when": "Enregistré : {words}.",
   "saved.step": "Enregistré. « {step} » a changé.",
   "saved.removed": "Enregistré. « {step} » a été retirée.",
   "saved.proposed":

@@ -1,0 +1,204 @@
+// @vitest-environment jsdom
+/**
+ * The sentence edited in place, on the host: a line the person may change is
+ * the door to change it; Save sends ONE update through the governed door and
+ * says what changed; an agent's "proposed" is said as sent for review; a
+ * partial automation says so with a door to its map. Each row rules out one
+ * way it breaks: a save that sends the wrong steps, a "proposed" read as
+ * saved, an edit offered where the person may not edit, a partial automation
+ * that hides it.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
+import { DAILY_DIGEST, PR_MOVES } from "./sentence.fixture";
+
+const ID = "22222222-2222-4222-8222-222222222222";
+
+const h = vi.hoisted(() => ({
+  update: vi.fn(),
+  toast: vi.fn(),
+  invalidated: 0,
+}));
+
+vi.mock("../../../../lib/trpc", () => ({
+  trpc: {
+    useUtils: () => ({
+      automations: { invalidate: async () => void (h.invalidated += 1) },
+      runs: { groups: { invalidate: async () => undefined } },
+    }),
+    automations: {
+      update: {
+        useMutation: () => ({ mutateAsync: h.update, isPending: false }),
+      },
+    },
+  },
+}));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/automations/rule-1",
+  useSearchParams: () => new URLSearchParams("focus=x"),
+}));
+vi.mock("@heroui/react", async (original) => ({
+  ...(await original<typeof import("@heroui/react")>()),
+  addToast: h.toast,
+}));
+
+import { SentenceSection } from "./sentence-section";
+
+let root: Root | null = null;
+let host: HTMLDivElement;
+
+beforeEach(() => {
+  setAmbientCatalogLocale("en");
+  (
+    globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+  ).IS_REACT_ACT_ENVIRONMENT = true;
+  h.update.mockReset();
+  h.toast.mockReset();
+  h.invalidated = 0;
+  host = document.createElement("div");
+  document.body.appendChild(host);
+});
+afterEach(() => {
+  act(() => root?.unmount());
+  root = null;
+  host.remove();
+});
+
+function draw(automation: typeof DAILY_DIGEST, editable: boolean) {
+  act(() => {
+    root = createRoot(host);
+    root.render(
+      <SentenceSection id={ID} automation={automation} editable={editable} />
+    );
+  });
+}
+
+const buttons = () => [...host.querySelectorAll("button")];
+const byLabel = (prefix: string) =>
+  buttons().find((b) => b.getAttribute("aria-label")?.startsWith(prefix));
+const byText = (text: string) =>
+  buttons().find((b) => b.textContent?.trim() === text);
+
+/** Types into a controlled input the way a person does (React reads the native setter). */
+function type(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value"
+  )!.set!;
+  act(() => {
+    setter.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+async function press(button: HTMLButtonElement | undefined) {
+  expect(button).toBeDefined();
+  await act(async () => {
+    button!.click();
+  });
+  // HeroUI's Button answers press on pointer events; a click covers jsdom.
+}
+
+describe("the sentence, edited in place", () => {
+  it("draws When and Then, each line the person may change a door to change it", () => {
+    draw(DAILY_DIGEST, true);
+    const text = host.textContent ?? "";
+    expect(text).toContain("When");
+    expect(text).toContain("Then");
+    expect(text).toContain("Create a report");
+    const doors = buttons().map((b) => b.getAttribute("aria-label"));
+    expect(doors.filter((l) => l?.startsWith("Change: "))).toHaveLength(3);
+  });
+
+  it("offers no change where the person may not edit (the receiver card)", () => {
+    draw(DAILY_DIGEST, false);
+    expect(buttons()).toHaveLength(0);
+    expect(host.textContent).toContain("Create a report");
+  });
+
+  it("Save sends ONE update with that step changed, then says what changed", async () => {
+    h.update.mockResolvedValue({ status: "updated" });
+    draw(DAILY_DIGEST, true);
+    await press(byLabel("Change: Create a report"));
+    // One edit is open: no other line is a door while it is.
+    expect(
+      buttons().filter((b) =>
+        b.getAttribute("aria-label")?.startsWith("Change: ")
+      )
+    ).toHaveLength(0);
+    const title = [...host.querySelectorAll("input")].find(
+      (i) => i.value === "Morning digest"
+    ) as HTMLInputElement;
+    expect(title).toBeDefined();
+    type(title, "Morning brief");
+    await press(byText("Save"));
+    expect(h.update).toHaveBeenCalledTimes(1);
+    const input = h.update.mock.calls[0]![0] as {
+      id: string;
+      flowDefinition: { nodes: { id: string; data: { config?: unknown } }[] };
+    };
+    expect(input.id).toBe(ID);
+    expect(Object.keys(input).sort()).toEqual(["flowDefinition", "id"]);
+    const node = input.flowDefinition.nodes.find((n) => n.id === "action-2")!;
+    expect(node.data.config).toEqual({
+      profileSlug: "report",
+      title: "Morning brief",
+    });
+    expect(h.toast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Saved. “Create a report” changed." })
+    );
+    expect(h.invalidated).toBe(1);
+    // The edit folded back to its line.
+    expect(byText("Save")).toBeUndefined();
+  });
+
+  it("an agent's change comes back proposed: said as sent for review, never as saved", async () => {
+    h.update.mockResolvedValue({ status: "proposed", proposalId: "p-1" });
+    draw(DAILY_DIGEST, true);
+    await press(byLabel("Change: Create a report"));
+    const title = [...host.querySelectorAll("input")].find(
+      (i) => i.value === "Morning digest"
+    ) as HTMLInputElement;
+    type(title, "Morning brief");
+    await press(byText("Save"));
+    expect(h.toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Sent for review. It keeps running as it was until then.",
+      })
+    );
+  });
+
+  it("a refused save keeps the edit open and says why", async () => {
+    h.update.mockRejectedValue(
+      Object.assign(new Error("no"), { data: { code: "FORBIDDEN" } })
+    );
+    draw(DAILY_DIGEST, true);
+    await press(byLabel("Change: Create a report"));
+    const title = [...host.querySelectorAll("input")].find(
+      (i) => i.value === "Morning digest"
+    ) as HTMLInputElement;
+    type(title, "Morning brief");
+    await press(byText("Save"));
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      "You can’t change this automation"
+    );
+    expect(byText("Save")).toBeDefined();
+    expect(h.toast).not.toHaveBeenCalled();
+  });
+
+  it("an automation with branches says so in ONE line, with a door to its map that keeps the rest of the address", () => {
+    draw(PR_MOVES, true);
+    const text = host.textContent ?? "";
+    expect(text).toContain("Has branches the sentence can’t show.");
+    const door = [...host.querySelectorAll("a")].find(
+      (a) => a.textContent === "Open the map"
+    );
+    expect(door?.getAttribute("href")).toBe(
+      "/automations/rule-1?focus=x&tab=map"
+    );
+    // A webhook When is shown, never offered to change.
+    expect(buttons()).toHaveLength(0);
+  });
+});
