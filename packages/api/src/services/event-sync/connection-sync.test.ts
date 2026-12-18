@@ -44,6 +44,8 @@ const h = vi.hoisted(() => ({
    * by tool id → kind → connection id. A tool id not listed reads `h.state`
    * (the runner's own state of `conn-1`, per kind).
    */
+  /** Each connection's stored intake rules, by kind → connection id (its record's `intake`). */
+  intake: {} as Record<string, Record<string, unknown>>,
   toolStates: {} as Record<
     string,
     Record<string, Record<string, Record<string, unknown>>>
@@ -133,7 +135,11 @@ vi.mock("./sync-state-store.js", async (importOriginal) => {
         ...(h.state[key.kind] ?? {}),
         leaseUntil: new Date(Date.now() + 60_000).toISOString(),
       };
-      return { state: { ...h.state[key.kind] } };
+      const intake = h.intake[key.kind]?.[key.connectionId];
+      return {
+        state: { ...h.state[key.kind] },
+        ...(intake !== undefined ? { intake } : {}),
+      };
     }),
     readToolKindStates: vi.fn(async (toolId: string) => {
       const byKind = h.toolStates[toolId] ?? ownStates();
@@ -460,6 +466,7 @@ beforeEach(() => {
   h.entityRows = [];
   h.toolRows = [];
   h.toolStates = {};
+  h.intake = {};
   h.connections = [{ id: "conn-1", userId: "u1" }];
   h.owned = new Set();
   h.lookup.mockResolvedValue(null);
@@ -2584,10 +2591,10 @@ describe("intake rules act before the write (Sources S3)", () => {
     h.sync.kinds = {
       event: { enabled: false },
       contact: { enabled: false },
-      "email.thread": {
-        intake: { "conn-1": { exclude: [PROMOTIONS] } },
-      },
+      "email.thread": {},
     };
+    // The person's rules: the connection's own record, never the tool row.
+    h.intake = { "email.thread": { "conn-1": { exclude: [PROMOTIONS] } } };
     scriptVerbs({ gmail_list_threads: () => run(PAGE) });
   });
 
@@ -2671,15 +2678,13 @@ describe("intake rules act before the write (Sources S3)", () => {
     expect(samples["intake_rule:social"]).toEqual([
       { externalId: "t-old", at: "2026-09-09T00:00:00.000Z" },
     ]);
-    // Nothing of the mail itself is written to the shared tool row.
+    // Nothing of the mail itself is kept: identity and when only.
     expect(JSON.stringify(samples)).not.toContain("shop.example");
     expect(JSON.stringify(samples)).not.toContain("Deals");
   });
 
   it("another connection's rules are not this connection's", async () => {
-    h.sync.kinds["email.thread"] = {
-      intake: { "conn-2": { exclude: [PROMOTIONS] } },
-    };
+    h.intake = { "email.thread": { "conn-2": { exclude: [PROMOTIONS] } } };
     await runConnectionSync({ provider: "google", reason: "connect" });
     expect(JSON.stringify(h.submit.mock.calls[0])).toContain("shop.example");
     expect(
