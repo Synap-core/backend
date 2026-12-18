@@ -8,16 +8,20 @@
  *   - the current stage with its goal and lessons,
  *   - the criteria with their current verdicts,
  *   - the decisions (the last proposal decided here, the decisions delivered),
- *   - its work units (PRs, branches),
- *   - the last devbox gate result per repo,
+ *   - its work units (label, kind, link, state),
  *   - what is asked of the person (owed slots, pending proposals, open room
  *     questions) and what they answered,
  *   - the next move,
  *   - the latest hand-off note in the room.
  *
  * ORDER: stable fields first (identity, goal, stage, criteria, decisions, work
- * units), volatile ones last (standing, gates, asks, next move, the room's note),
- * so the start of the reply stays the same between reads.
+ * units), volatile ones last (standing, asks, next move, the room's note), so
+ * the start of the reply stays the same between reads.
+ *
+ * NO DEV-FLOW FACTS (pod skill `rules/agnostic-backend`): the generic backend
+ * names no domain, so the brief carries no pull-request state and no check
+ * jobs. They stay on the lean and full reads until the Dev flow pack moves them
+ * into configuration; a fresh conversation that needs them reads `lean`.
  *
  * It is a PROJECTION of the packet the session-read doors already build (the
  * row the door loaded, plus `projectContinuationPacket` with
@@ -51,7 +55,6 @@ const LINE_MAX = 160;
 const LABEL_MAX = 120;
 const CRITERIA_MAX = 12;
 const LIST_MAX = 5;
-const GATES_PER_JOB_MAX = 8;
 
 const clip = (v: string | null | undefined, max: number): string | null => {
   if (typeof v !== "string") return null;
@@ -83,17 +86,6 @@ export interface BriefStage {
   /** 1-based place among the session's stages; null when not declared. */
   position: number | null;
   stageCount: number;
-}
-
-export interface BriefGate {
-  repo: string;
-  job: string;
-  sha: string;
-  verdict: "passed" | "failed" | null;
-  status: string;
-  gates: Array<{ id: string; status: string }>;
-  url: string | null;
-  at: string;
 }
 
 export interface BriefFitNotice {
@@ -170,16 +162,6 @@ export interface SessionBrief {
         kind: string;
         url: string | null;
         state: string;
-        /** The PR's recorded state; absent when none was recorded. */
-        pr?:
-          | {
-              state: string;
-              checks?: string;
-              checksRunning?: true;
-              queued?: true;
-              deployed?: true;
-            }
-          | Unavailable;
       }>
     | Unavailable;
   // ── volatile ──
@@ -190,8 +172,6 @@ export interface SessionBrief {
     currentStage: string | null;
     progress: number | null;
   };
-  /** The newest devbox job per repo, newest first. */
-  gates: BriefList<BriefGate> | Unavailable;
   asks: {
     owedSlots:
       | BriefList<{
@@ -269,35 +249,6 @@ function projectStage(
     position: st ? i + 1 : null,
     stageCount: stages.length,
   };
-}
-
-function projectGates(
-  section: ContinuationPacket["devboxJobs"]
-): BriefList<BriefGate> | Unavailable {
-  if (!section) {
-    return {
-      status: "unavailable",
-      reason: "The session's devbox jobs were not read.",
-    };
-  }
-  if (section.status === "unavailable") return section;
-  // Items are newest first, one per job: the first item of a repo is its last result.
-  const byRepo = new Map<string, BriefGate>();
-  for (const j of section.items) {
-    if (byRepo.has(j.repo)) continue;
-    byRepo.set(j.repo, {
-      repo: j.repo,
-      job: j.job,
-      sha: j.sha,
-      verdict: j.verdict,
-      status: j.status,
-      gates: j.gates.slice(0, GATES_PER_JOB_MAX),
-      url: j.url,
-      at: j.at,
-    });
-  }
-  const items = [...byRepo.values()];
-  return { status: "ok", total: items.length, items: items.slice(0, LIST_MAX) };
 }
 
 function projectHandoff(
@@ -458,22 +409,6 @@ export function projectSessionBrief(
       kind: u.kind,
       url: u.url,
       state: u.state,
-      ...(u.prState
-        ? {
-            pr:
-              u.prState.status === "unavailable"
-                ? u.prState
-                : {
-                    state: u.prState.state,
-                    ...(u.prState.checks ? { checks: u.prState.checks } : {}),
-                    ...(u.prState.checksRunning
-                      ? { checksRunning: true as const }
-                      : {}),
-                    ...(u.prState.queued ? { queued: true as const } : {}),
-                    ...(u.prState.deployed ? { deployed: true as const } : {}),
-                  },
-          }
-        : {}),
     })),
     standing: {
       status: s.status,
@@ -481,7 +416,6 @@ export function projectSessionBrief(
       currentStage: s.currentStage,
       progress: s.progress,
     },
-    gates: projectGates(packet.devboxJobs),
     asks: {
       owedSlots: listOf(packet.userMustDecide.owedSlots, (o) => ({
         label: clip(o.label, LABEL_MAX)!,

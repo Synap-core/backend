@@ -224,7 +224,6 @@ describe("brief session read", () => {
       "decisions",
       "workUnits",
       "standing",
-      "gates",
       "asks",
       "nextMove",
       "handoff",
@@ -259,7 +258,6 @@ describe("brief session read", () => {
       brief.decisions.last,
       brief.decisions.delivered,
       brief.workUnits,
-      brief.gates,
       brief.asks.owedSlots,
       brief.asks.pendingProposals,
       brief.asks.openRoomQuestions,
@@ -268,11 +266,6 @@ describe("brief session read", () => {
     ]) {
       expect(section).toEqual(UNAVAILABLE);
     }
-    // A packet from an older pod with no devbox jobs read: unavailable too.
-    const older = { ...packet, devboxJobs: undefined };
-    expect(projectSessionBrief(await rowOf(MINE), older).gates.status).toBe(
-      "unavailable"
-    );
   });
 
   it("quotes the newest hand-off note an agent left, never a person's look-alike", async () => {
@@ -307,39 +300,59 @@ describe("brief session read", () => {
     expect(none.handoff.searched).toBe(packet.room.items.length);
   });
 
-  it("keeps the last gate result per repo", async () => {
+  it("carries no dev-flow facts: no check jobs, no pull-request state (rules/agnostic-backend)", async () => {
     const packet = await packetOf(MINE);
-    const job = (j: string, repo: string, verdict: "passed" | "failed") => ({
-      job: j,
-      repo,
-      sha: "abc1234",
-      status: verdict === "passed" ? "success" : "failure",
-      verdict,
-      gates: [
-        { id: "be-file", status: verdict === "passed" ? "green" : "red" },
-      ],
-      url: null,
-      at: "2026-12-18T10:00:00.000Z",
-      runs: 1,
-    });
     const brief = projectSessionBrief(await rowOf(MINE), {
       ...packet,
-      // Newest first, as the packet lists them.
+      workUnits: {
+        status: "ok",
+        total: 1,
+        items: [
+          {
+            noun: "Pull request",
+            glyph: "⇄",
+            key: "pr-synap-backend-1",
+            label: "backend#1",
+            kind: "pull_request",
+            url: "https://github.com/Synap-core/backend/pull/1",
+            state: "open" as const,
+            prState: {
+              status: "unavailable" as const,
+              reason: "A PR fact the brief must not carry.",
+            },
+          },
+        ],
+      },
       devboxJobs: {
         status: "ok",
-        total: 3,
+        total: 1,
         items: [
-          job("lane-new", "synap-backend", "passed"),
-          job("lane-old", "synap-backend", "failed"),
-          job("app", "synap-app", "failed"),
+          {
+            job: "lane",
+            repo: "synap-backend",
+            sha: "abc1234",
+            status: "success",
+            verdict: "passed",
+            gates: [{ id: "be-file", status: "green" }],
+            url: null,
+            at: "2026-12-18T10:00:00.000Z",
+            runs: 1,
+          },
         ],
       },
     });
-    if (brief.gates.status !== "ok") throw new Error("gates failed");
-    expect(brief.gates.items.map((g) => [g.repo, g.job, g.verdict])).toEqual([
-      ["synap-backend", "lane-new", "passed"],
-      ["synap-app", "app", "failed"],
+    if (brief.workUnits.status !== "ok") throw new Error("workUnits failed");
+    expect(brief.workUnits.items).toEqual([
+      {
+        label: "backend#1",
+        kind: "pull_request",
+        url: "https://github.com/Synap-core/backend/pull/1",
+        state: "open",
+      },
     ]);
+    expect(brief).not.toHaveProperty("gates");
+    expect(JSON.stringify(brief)).not.toContain("be-file");
+    expect(JSON.stringify(brief)).not.toContain("must not carry");
   });
 
   it(`never passes ${SESSION_BRIEF_MAX_CHARS} characters, and says what it cut`, async () => {
