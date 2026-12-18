@@ -2,7 +2,7 @@
  * The one door for outside media (`holdExternalMedia`, design a16285af) on
  * PGlite (tables from the Drizzle schema), through the REAL SQL of the bytes
  * ledger (`findHeldFileBySha256`), the REAL guarded fetchers
- * (`fetchExternalImage` / `fetchGuardedBytes`, over injected responses) and
+ * (`fetchGuardedBytes` / `fetchExternalVideoToSink`, over injected responses) and
  * the REAL ask-time file floor a publishing verb uses (`checkPodFilesAtAsk` →
  * `readableFileEntity`).
  *
@@ -257,6 +257,9 @@ function deps(): HoldExternalMediaDeps {
   return {
     database: h.db as never,
     sleep: async () => undefined,
+    // The `files` bucket is shared by every row of this file (one owner):
+    // off here, its own rows below hand a limiter of their own.
+    rateLimit: () => undefined,
     now: () => clock,
     // The pinned socket: it receives the door's own deps, so a row can play
     // the real door's redirect check (`isAllowedHost` on every hop).
@@ -1031,6 +1034,115 @@ describe("holdExternalMedia on PGlite", () => {
       expect(adopted).toEqual([expect.objectContaining({ workspaceId: null })]);
       expect(uploaded[0]).toMatch(/^files\/pod\//);
       expect(held).toBe(0);
+    });
+  });
+
+  // A refused create used to leave the bytes it stored forever (no sweeper).
+  // Fails with the fix reverted (no `discardStored` call): the documents row
+  // stays and no object is deleted.
+  describe("a refused file create leaves nothing behind", () => {
+    const refuse = async () => {
+      const { TRPCError } = await import("@trpc/server");
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "test policy refuses",
+      });
+    };
+
+    it("refused: no documents row and no object left", async () => {
+      const url = "https://v3.fal.media/files/refused-create.png";
+      web[url] = serve(Buffer.from(png(70, 30)));
+      const before = await count("documents");
+      const report = await holdExternalMedia(capabilityCall([url]), {
+        ...deps(),
+        createFile: refuse,
+      });
+      expect(report.items[0]).toMatchObject({
+        status: "failed",
+        reason: "denied",
+      });
+      expect(report.items[0]!.documentId).toBeUndefined();
+      expect(await count("documents")).toBe(before);
+      expect(h.deleted).toEqual([expect.stringMatching(/^files\//)]);
+    });
+
+    it("a document an entity holds is kept (a create that landed, then failed)", async () => {
+      const url = "https://v3.fal.media/files/landed-then-failed.png";
+      web[url] = serve(Buffer.from(png(71, 30)));
+      const before = await count("documents");
+      const report = await holdExternalMedia(capabilityCall([url]), {
+        ...deps(),
+        createFile: async (stored) => {
+          await q(
+            `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data, document_id)
+             values ($1,$2,null,$3,'file','landed','{}'::jsonb,'{}'::jsonb,$4)`,
+            [randomUUID(), OWNER, FILE_PROFILE, stored.documentId]
+          );
+          return refuse();
+        },
+      });
+      const item = report.items[0]!;
+      expect(item).toMatchObject({ status: "failed", reason: "denied" });
+      expect(item.documentId).toBeTruthy();
+      expect(await count("documents")).toBe(before + 1);
+      expect(h.deleted).toEqual([]);
+    });
+
+    it("a REUSED file is left alone: the create is never asked, nothing removed", async () => {
+      const bytes = Buffer.from(png(72, 30));
+      const url = "https://v3.fal.media/files/reused-then-refused.png";
+      web[url] = serve(bytes);
+      const first = await holdExternalMedia(capabilityCall([url]), deps());
+      expect(first.items[0]!.status).toBe("held");
+      const before = await count("documents");
+      let asked = 0;
+      const again = await holdExternalMedia(capabilityCall([url]), {
+        ...deps(),
+        createFile: async () => {
+          asked++;
+          return refuse();
+        },
+      });
+      expect(again.items[0]).toMatchObject({
+        status: "reused",
+        documentId: first.items[0]!.documentId,
+      });
+      expect(asked).toBe(0);
+      expect(await count("documents")).toBe(before);
+      expect(h.deleted).toEqual([]);
+    });
+  });
+
+  // A capability run holds what it hands back after every delivered run (up
+  // to 32 items): it spends THE `files` bucket per item, like an agent's
+  // store. Fails with the fix reverted (only `agent-store` limited): the
+  // second item is fetched and held.
+  describe("a capability's holds are rate limited", () => {
+    it("past the bucket: a typed rate_limited item, never fetched", async () => {
+      const a = "https://v3.fal.media/files/rate-a.png";
+      const b = "https://v3.fal.media/files/rate-b.png";
+      web[a] = serve(Buffer.from(png(73, 30)));
+      web[b] = serve(Buffer.from(png(74, 30)));
+      const keys: string[] = [];
+      let left = 1;
+      const AGENT = randomUUID();
+      const report = await holdExternalMedia(
+        capabilityCall([a, b], {
+          actor: { userId: OWNER, workspaceId: WS, agentUserId: AGENT },
+        }),
+        {
+          ...deps(),
+          rateLimit: (key) => {
+            keys.push(key);
+            if (left-- <= 0) throw new Error("limit");
+          },
+        }
+      );
+      expect(report.items.map((i) => i.status)).toEqual(["held", "failed"]);
+      expect(report.items[1]).toMatchObject({ reason: "rate_limited" });
+      // THE bucket of the acting caller: the agent, once per item.
+      expect(keys).toEqual([AGENT, AGENT]);
+      expect(requests).toEqual([a]);
     });
   });
 });

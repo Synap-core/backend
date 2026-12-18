@@ -220,10 +220,11 @@ beforeAll(async () => {
       [A, WA, TASK]
     );
   }
-  // A pod-wide stat cell that declares nothing (reads any op of the table).
+  // A pod-wide stat cell that declares the ops this file reads.
   await q(
     `insert into widget_definitions (type_key, workspace_id, name, renderer_type, renderer_source, content_kind, is_active, reads)
-     values ('cell:pkg:stat', null, 'Stat', 'frame', 'export default () => null', 'cell', true, null)`
+     values ('cell:pkg:stat', null, 'Stat', 'frame', 'export default () => null', 'cell', true, $1::jsonb)`,
+    [JSON.stringify(["entities.count", "entities.list"].map((op) => ({ op })))]
   );
 });
 

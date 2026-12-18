@@ -318,6 +318,8 @@ export const SlotAskedPayload = z.looseObject({
   askFingerprint: z.string().nullable(),
   askedByAgentUserId: id.nullable(),
   decisionId: id.optional(),
+  /** New words on a question already open: not a new question (day cap). */
+  repose: z.literal(true).optional(),
 });
 
 /** `focus_session.question_withdrawn`: an agent took its question back. */
@@ -434,6 +436,21 @@ export const LinkEndedPayload = LinkPayload.extend({
 export const DocumentChangedPayload = z.looseObject({
   id: id.optional(),
   title: z.string().optional(),
+});
+
+/**
+ * `document.release.completed`: the version row a person marked as a release
+ * (or moved the document's release pointer back to). `newRelease` is false
+ * when the row was already a release and only the pointer moved.
+ */
+export const DocumentReleasedPayload = z.looseObject({
+  id: id,
+  title: z.string().optional(),
+  versionId: id,
+  releaseNumber: z.number().int().positive(),
+  label: z.string().nullable(),
+  releasedBy: z.string(),
+  newRelease: z.boolean(),
 });
 
 export const ViewPayload = z.looseObject({

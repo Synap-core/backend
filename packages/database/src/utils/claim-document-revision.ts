@@ -586,10 +586,17 @@ export async function createDocumentWithContent(
   // `materialize-asks.ts` reads it): a person's or the pod's body, and a raw
   // source kept `verbatim`, keep their bytes.
   if (input.type === "markdown" && !input.verbatim) {
+    const agent = input.provenance.agentUserId ?? input.draftedByAgentUserId;
     assertNoUnfiledAskDefinition(
       [input.content],
-      input.provenance.agentUserId ?? input.draftedByAgentUserId,
-      input.draftedByAgentUserId ? "approval" : "write"
+      agent,
+      input.draftedByAgentUserId ? "approval" : "write",
+      "document",
+      // The pod's own words (a template install, a system create) are kept
+      // inside any request, a key's included.
+      !agent && input.provenance.createdByKind === "system"
+        ? { writer: "person" }
+        : undefined
     );
   }
   const id = input.id ?? randomUUID();

@@ -24,6 +24,16 @@ const UPDATED = "channel_message.update.completed";
 const DELETED = "channel_message.delete.completed";
 
 describe("a wildcard trigger skips the opt-in-only types (F1)", () => {
+  it("the chat producer's stream and step types are opt-in-only (non-vacuous)", () => {
+    for (const t of ["chat:message", "chat:stream", "ai:step"]) {
+      expect(WEBHOOK_OPT_IN_ONLY_TYPES.has(t), t).toBe(true);
+    }
+    // Non-vacuity: an ordinary type is not.
+    expect(WEBHOOK_OPT_IN_ONLY_TYPES.has("entity.update.completed")).toBe(
+      false
+    );
+  });
+
   it("the opt-in set holds the question facts and the message facts (non-vacuous)", () => {
     for (const t of [
       ANSWERED,

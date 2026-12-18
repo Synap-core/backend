@@ -287,9 +287,21 @@
  *      reads or writes any of these needs 39; a pod on 38 refuses them, so
  *      it holds the bundle. From 39 the shape also holds the pod lens ops and
  *      the slug kinds.
- *  40  reserved for backend#2075 (a session's room carries its
- *      orchestration), open when 41 was taken; whichever lands second takes
- *      the next free number, as 35 did.
+ *  40  the Data map's bubbles (founder, 17 Dec 2026; POC 866da89d round 2,
+ *      document 9adbdc3e): the read `data.spaces` (every space the caller
+ *      reads, the empty ones too, with its kinds and their counts, and how
+ *      many links join the things of two spaces; lean through
+ *      `dataSpacesAnswer`, read by a frame with `parseDataSpaces`; on a
+ *      project, the project's spaces the caller reads, read once,
+ *      `CELL_BRIDGE_PROJECT_MERGED_OPS`); the param `space` on `data.kinds`
+ *      and `data.map` (`CELL_BRIDGE_SPACE_NARROW_OPS`), which narrows a
+ *      pod-wide frame's read to ONE space the caller reads (a space opened in
+ *      place on the pod-wide map), refused with a project lens or filter, the
+ *      pod-wide stamp or another host-named space; and a map selection may
+ *      name a `space` (`MAP_SELECTION_TYPES`). A bundle that reads any of
+ *      these needs 40; a pod on 39 refuses the op and drops the param, so it
+ *      holds the bundle. From 40 the shape also holds the narrowable ops and
+ *      the map selection's types.
  *  41  the host's command pack (wave "one input for all of Synap", lane
  *      W1c): the command bar's show message `synap:command-bar` gains
  *      `pages`, the host's own pages the viewer may open (pod admin: its

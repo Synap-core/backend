@@ -216,9 +216,10 @@ Frame contract 41. Every op a frame may declare in `reads` and ask with `window.
 - `pod.forecasts`: no params
 - `pod.health`: `section`
 - `kinds.map`: no params
-- `data.map`: `kind`, `limit`, `offset`
+- `data.map`: `kind`, `limit`, `offset`, `space`
 - `engine.map`: no params
-- `data.kinds`: no params
+- `data.kinds`: `space`
+- `data.spaces`: no params
 - `graph.skeleton`: `version`
 - `work.graph`: `trackId`
 - `find.things`: `query`, `catalogs`, `limit`

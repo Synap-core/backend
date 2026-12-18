@@ -390,7 +390,15 @@ export async function runFrameReadOp(
   p: Params,
   workspaceId: string | null,
   projectFilter?: string | null,
-  surface?: { placedWholeGraph?: boolean }
+  surface?: {
+    placedWholeGraph?: boolean;
+    /**
+     * `data.spaces` with no space (frame contract 40): the spaces a key
+     * granted some reads, judged by the door as the caller; absent = the
+     * person's whole floor.
+     */
+    inSpaces?: readonly string[];
+  }
 ): Promise<unknown> {
   if (projectFilter) {
     if (!workspaceId) {
@@ -1272,6 +1280,16 @@ export async function runFrameReadOp(
         )
       );
     }
+    // What the pod holds BY SPACE (frame contract 40, the Data map's
+    // bubbles): each space with its kinds, and the links between spaces, on
+    // the whole graph's floor (`readDataSpaces`).
+    case "data.spaces": {
+      const { readDataSpaces } = await import("./frame-maps.js");
+      return readDataSpaces(ctx, {
+        workspaceId,
+        ...(surface?.inSpaces ? { inSpaces: surface.inSpaces } : {}),
+      });
+    }
     // The WHOLE GRAPH (frame contract 20): every thing the viewer reads in
     // the lens as a columnar skeleton, in the same lens as `data.kinds`;
     // under a project filter, what the space holds of the project.
@@ -1471,6 +1489,25 @@ export async function readProjectDataKinds(
       inSpaces
     )
   );
+}
+
+/**
+ * The Data map's bubbles of a project (frame contract 40): what is FILED in
+ * the project, in the project's spaces the CALLER reads (`spaces`, judged by
+ * the door: the key's binding and grant, then the person's membership), read
+ * once; never wider than the caller's single-space read.
+ */
+export async function readProjectDataSpaces(
+  ctx: Context,
+  projectId: string,
+  spaces: readonly string[]
+) {
+  const { readDataSpaces } = await import("./frame-maps.js");
+  return readDataSpaces(ctx, {
+    workspaceId: null,
+    projectId,
+    inSpaces: spaces,
+  });
 }
 
 /**
