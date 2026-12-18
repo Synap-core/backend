@@ -34,6 +34,8 @@ const VACUOUS_KEYS =
   "propertyNames {type: string} holds for every JSON object key";
 const NULLABLE =
   "a nullable is written type: [t, 'null'] (same meaning as the anyOf zod emits)";
+const BRIEF_READ =
+  "the brief session read (design de186594 B1): detail 'brief', a capped projection of the packet for a fresh conversation; the detail description shortened to one line so the entry profile stays inside its token budget, after the manifest was frozen";
 const TEXT_EDITS =
   "textEdits added to the patch in ac87e604, after the manifest was frozen";
 
@@ -248,6 +250,8 @@ const ACCEPTED: Record<string, string> = {
   ),
   "synap_create_view.properties.initialContent.description":
     "no default kind bento (7 Dec 2026): the text named no content-update door; synap_place_on_board and synap_update_view_content both change a board",
+  "synap_get_session.properties.detail.enum": BRIEF_READ,
+  "synap_get_session.properties.detail.description": BRIEF_READ,
   "synap_create_view.properties.config.description":
     "the calendar's layout and the map view's config keys (wave View renderers 8 Dec 2026), after the manifest was frozen",
   ...Object.fromEntries(
