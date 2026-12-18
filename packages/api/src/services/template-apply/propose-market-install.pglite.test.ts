@@ -408,3 +408,42 @@ describe("an agent's space-pack install files through the one template door", ()
     });
   });
 });
+
+describe("a capability.install of a space pack names the space it landed", () => {
+  it("its approval returns the space as what landed, kind workspace", async () => {
+    // The row a source a person added still files (`runMarketInstall`).
+    const { rows } = await q<{ id: string }>(
+      `insert into proposals (target_type, target_id, proposal_type, status, data, agent_user_id)
+       values ('capability', $1, 'capability.install', 'pending', $2::jsonb, $3)
+       returning id`,
+      [
+        `market:template:${LEGACY_PACK}`,
+        JSON.stringify({
+          slug: LEGACY_PACK,
+          kind: "template",
+          version: `${LEGACY_PACK}-1`,
+          source: "synap",
+          listingSha256: null,
+          installReach: "pod",
+          params: {},
+        }),
+        AGENT,
+      ]
+    );
+    const id = rows[0]!.id;
+    const { result, row } = await approve("capability.install", id);
+    const spaces = await spacesHolding(LEGACY_PACK);
+    expect(spaces).toHaveLength(1);
+    expect(result).toMatchObject({
+      success: true,
+      primaryId: spaces[0],
+      primaryKind: "workspace",
+      primaryRole: "created",
+    });
+    expect(landedOf(row)).toContainEqual({
+      kind: "workspace",
+      id: spaces[0],
+      role: "created",
+    });
+  });
+});

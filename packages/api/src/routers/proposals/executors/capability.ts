@@ -673,7 +673,21 @@ export function registerCapabilityExecutors(): void {
         "approved",
         userId
       );
-      return { success: true };
+      // A space pack lands a SPACE: named as what the approval landed (the
+      // stamp `data.landed`), so the approval's tail can open it. Its target
+      // is the catalog entry, so the kind is said, and the role by whether
+      // the install minted the space or re-synced the one holding the slug.
+      const landedSpace = landedSpaceOfInstall(kind, installResult);
+      return landedSpace
+        ? {
+            success: true,
+            primaryId: landedSpace.workspaceId,
+            primaryKind: "workspace" as const,
+            primaryRole: landedSpace.created
+              ? ("created" as const)
+              : ("updated" as const),
+          }
+        : { success: true };
     },
   });
 
@@ -1102,4 +1116,26 @@ export function registerCapabilityExecutors(): void {
       return { success: true };
     },
   });
+}
+
+/**
+ * The space a `capability.install` of a space pack (kind `template`) landed,
+ * read off the install's own result (`applyMarketInstall` case "template":
+ * `{ kind, workspaceId, created }`). Null for any other kind, or a result
+ * that names no space.
+ */
+export function landedSpaceOfInstall(
+  kind: string,
+  installResult: unknown
+): { workspaceId: string; created: boolean } | null {
+  if (
+    kind !== "template" ||
+    !installResult ||
+    typeof installResult !== "object"
+  )
+    return null;
+  const r = installResult as { workspaceId?: unknown; created?: unknown };
+  return typeof r.workspaceId === "string" && r.workspaceId
+    ? { workspaceId: r.workspaceId, created: r.created === true }
+    : null;
 }
