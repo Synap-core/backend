@@ -71,7 +71,7 @@ export interface UpdateApiKeyInput {
  */
 export function keyEcho<T extends Record<string, unknown> & { id: string }>(
   row: T
-): Omit<T, "keyHash" | "keyLookupHash"> {
+): Omit<T, "keyHash" | "keyLookupHash"> & { id: T["id"] } {
   const {
     keyHash: _hash,
     keyLookupHash: _lookup,
@@ -80,7 +80,9 @@ export function keyEcho<T extends Record<string, unknown> & { id: string }>(
     keyHash?: unknown;
     keyLookupHash?: unknown;
   };
-  return rest;
+  // `id` named again: a generic rest (and `Omit<any, …>`) loses it as a
+  // required key, which the echo's `{ id: string }` needs.
+  return { ...rest, id: row.id };
 }
 
 export class ApiKeyRepository extends BaseRepository<

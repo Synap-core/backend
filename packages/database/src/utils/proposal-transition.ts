@@ -436,7 +436,7 @@ export function transitionProposal(
     : null;
 
   return ex
-    .with(...(reviewed ? [locked, owed, reviewed] : [locked, owed]))
+    .with(locked, owed, ...(reviewed ? [reviewed] : []))
     .update(proposals)
     .set({
       ...(args.set ?? {}),

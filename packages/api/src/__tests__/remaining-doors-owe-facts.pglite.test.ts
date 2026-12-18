@@ -198,7 +198,7 @@ async function seedProjectAndAutomation() {
     [projectId, USER, workspaceId]
   );
   await q(
-    `insert into automations (id, user_id, workspace_id, name) values ($1, $2, $3, 'Rule')`,
+    `insert into automations (id, created_by, workspace_id, name) values ($1, $2, $3, 'Rule')`,
     [automationId, USER, workspaceId]
   );
   return { workspaceId, projectId, automationId };
@@ -258,6 +258,12 @@ describe("a space's hard purge owes what it removed, with the purge", () => {
     expect(await owedTypes(`entity:${s.entityId}`)).toEqual([
       "entity.delete.completed",
     ]);
+    // The entity fact carries the catalog's filter key: its kind.
+    const [entityFact] = await q<{ slug: string | null }>(
+      `select payload->'data'->>'profileSlug' as slug from event_outbox where subject_key = $1`,
+      [`entity:${s.entityId}`]
+    );
+    expect(entityFact?.slug).toBe("note");
     expect(await owedTypes(`document:${s.documentId}`)).toEqual([
       "document.delete.completed",
     ]);
@@ -398,8 +404,12 @@ describe("NotificationService.create owes notification.created with the row", ()
       `select count(*)::int as n from notifications where workspace_id = $1`,
       [workspaceId]
     );
+    const owedBefore = await owedOfType("notification.created.completed");
     h.failOwe = "notification.created.completed";
-    await expect(notify(workspaceId)).rejects.toThrow(/owe failed/);
+    // The service never throws (a notification must not break its caller's
+    // flow): the failed owe reads as no notification, and nothing is owed.
+    await expect(notify(workspaceId)).resolves.toBeUndefined();
+    expect(await owedOfType("notification.created.completed")).toBe(owedBefore);
     expect(
       await count(
         `select count(*)::int as n from notifications where workspace_id = $1`,

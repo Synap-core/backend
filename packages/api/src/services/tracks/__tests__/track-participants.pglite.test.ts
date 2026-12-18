@@ -159,6 +159,7 @@ import {
   projectMembers,
   projects,
   lifecycleTransitionOutbox,
+  eventOutbox,
   proposals,
   sessionEvaluations,
   users,
@@ -321,6 +322,7 @@ beforeAll(async () => {
     projects,
     // A goal's status flip owes its transition here (status-flow W1).
     lifecycleTransitionOutbox,
+    eventOutbox,
     channels,
     channelMembers,
     notifications,

@@ -212,6 +212,7 @@ import {
   propertyDefs,
   type db as DatabaseHandle,
   lifecycleTransitionOutbox,
+  eventOutbox,
 } from "@synap/database";
 import type { Context } from "../../../context.js";
 import { updateEntities } from "../update-entities.js";
@@ -251,6 +252,7 @@ async function freshDb() {
   const client = new PGlite();
   for (const table of [
     lifecycleTransitionOutbox,
+    eventOutbox,
     entities,
     relations,
     entityFacets,

@@ -105,6 +105,7 @@ import {
   users,
   type db as DatabaseHandle,
   lifecycleTransitionOutbox,
+  eventOutbox,
 } from "@synap/database";
 import { isSwipeSafe } from "@synap-core/types/proposals/intent";
 import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
@@ -143,6 +144,7 @@ async function freshDb() {
   const client = new PGlite();
   for (const table of [
     lifecycleTransitionOutbox,
+    eventOutbox,
     entities,
     relations,
     entityFacets,

@@ -67,7 +67,8 @@ vi.mock("../notifications/NotificationService.js", () => ({
   },
 }));
 
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: vi.fn(),
 }));
 

@@ -135,6 +135,7 @@ import {
   documentVersions,
   proposals,
   lifecycleTransitionOutbox,
+  eventOutbox,
 } from "@synap/database/schema";
 
 const { applyProposalApproval } = await import("../apply-approval.js");
@@ -227,6 +228,7 @@ async function state() {
 beforeAll(async () => {
   for (const t of [
     lifecycleTransitionOutbox,
+    eventOutbox,
     documents,
     documentVersions,
     proposals,

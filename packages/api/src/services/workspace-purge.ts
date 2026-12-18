@@ -51,13 +51,14 @@ export async function purgeWorkspaceOwingFacts(args: {
     // object literals so the catalog tripwire reads every type owed here.
     const { workspaceId, userId } = args;
     const owed = await oweEvents(tx, [
-      ...purged.entityIds.map((id): OwedFact => ({
+      ...purged.entities.map((e): OwedFact => ({
         subjectType: "entity",
         action: "delete",
-        subjectId: id,
+        subjectId: e.id,
         userId,
         workspaceId,
-        data: {},
+        // The catalog's entity filter key: a kind-filtered rule matches it.
+        data: { profileSlug: e.profileSlug },
         delivery: "full",
       })),
       ...purged.documentIds.map((id): OwedFact => ({
