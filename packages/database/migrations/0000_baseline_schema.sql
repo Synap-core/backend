@@ -7434,7 +7434,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS "write_receipts_operation_uq"
 CREATE TABLE IF NOT EXISTS "connection_sync_state" (
   "tool_id"       uuid NOT NULL,
   "kind"          text NOT NULL,
-  "connection_id" uuid NOT NULL REFERENCES "secrets"("id") ON DELETE CASCADE,
+  "connection_id" uuid NOT NULL,
   "state"         jsonb,
   "intake"        jsonb,
   "updated_at"    timestamptz NOT NULL DEFAULT now(),
@@ -7443,3 +7443,17 @@ CREATE TABLE IF NOT EXISTS "connection_sync_state" (
 
 CREATE INDEX IF NOT EXISTS "connection_sync_state_connection_idx"
   ON "connection_sync_state" ("connection_id");
+
+-- The connection's foreign key, guarded by to_regclass: the migration tests run
+-- slices of the baseline on a partial schema with no secrets table.
+DO $$
+BEGIN
+  IF to_regclass('secrets') IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conname = 'connection_sync_state_connection_id_secrets_id_fk'
+  ) THEN
+    ALTER TABLE "connection_sync_state"
+      ADD CONSTRAINT "connection_sync_state_connection_id_secrets_id_fk"
+      FOREIGN KEY ("connection_id") REFERENCES "secrets"("id") ON DELETE CASCADE;
+  END IF;
+END $$;
