@@ -13851,6 +13851,11 @@ export interface ProposalReviewGraph {
 			 * not read, or empty now.
 			 */
 			before?: string;
+			/**
+			 * The pod read the field and it held nothing: the review says it was
+			 * empty, never only the new value as if nothing was read.
+			 */
+			beforeEmpty?: boolean;
 			beforeTruncated?: boolean;
 			key: string;
 			truncated: boolean;

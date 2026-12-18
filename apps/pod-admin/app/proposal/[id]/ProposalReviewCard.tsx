@@ -160,6 +160,7 @@ import {
 import { proposalSetupBlock } from "./proposal-setup-model";
 import {
   compositeItems,
+  updateDoorsOf,
   turnOnRecords,
   type GraphItemKey,
 } from "./composite-parts-model";
@@ -1290,6 +1291,17 @@ export function ProposalReviewBody({
   ]);
   // The items a person left out of a capture (`rejectItem`).
   const leftOut = leftOutRefs(p.data);
+  // An update card's door to the row it rewrites, on its frame.
+  const doors = updateDoorsOf(reviewGraph);
+  const updateDoor = (ref: string) => {
+    const door = doors.get(ref);
+    return door ? (
+      <UpdatedDoor
+        updated={{ kind: door.kind, id: door.id }}
+        kind={door.objectKind}
+      />
+    ) : undefined;
+  };
   // One record's updates are ONE card (the pod's `refs`): its Leave out
   // writes each.
   const updateRefs = new Map(
@@ -1644,6 +1656,7 @@ export function ProposalReviewBody({
                         proposalId={p.id}
                         view={view}
                         itemRefs={updateRefs.get(record.ref)}
+                        door={updateDoor(record.ref)}
                         frame={frame}
                         removable={removable.has(record.ref)}
                         leftOut={leftOut.has(record.ref)}
