@@ -2178,17 +2178,21 @@ export async function withPullRequestStatesFor(
       { err },
       "continuation packet: the pull request states could not be read"
     );
-    const unreadable: PacketPullRequestState = {
-      status: "unavailable",
-      reason:
-        "What the pod recorded about this pull request could not be read.",
-    };
     return sections.map((units, s) =>
       units.status === "ok"
         ? {
             ...units,
             items: units.items.map((item, i) =>
-              refsOf[s]!.has(i) ? { ...item, prState: unreadable } : item
+              refsOf[s]!.has(i)
+                ? {
+                    ...item,
+                    prState: {
+                      status: "unavailable" as const,
+                      reason:
+                        "What the pod recorded about this pull request could not be read.",
+                    },
+                  }
+                : item
             ),
           }
         : units
