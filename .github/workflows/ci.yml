@@ -377,7 +377,8 @@ jobs:
       # and regenerating needs a built workspace the Mac must not build
       # (rules/devbox-gates rung 0b). A red above leaves the file the
       # generator produced on disk: hand it back, so the fix is one download.
-      # CI never commits to a branch. The file is for the tree this run
+      # CI never commits; on a red PR run the Merge Bot applies it
+      # (apply-generated.yml). The file is for the tree this run
       # tested (a PR merged with main), which merges cleanly with main's.
       - name: Hand back the regenerated API types (on a red)
         id: gen-types-drift
@@ -437,7 +438,9 @@ jobs:
       # could regenerate them: 4 PRs, hours each. Like
       # the API types and the reference docs, hand the regenerated files back
       # as ONE artifact for the tree this run tested (a PR merged with main).
-      # CI never commits to a branch. Apply: scripts/ci/apply-ci-artifacts.sh.
+      # CI never commits; on a red PR run the Merge Bot applies the manifest
+      # (never the baseline) with scripts/ci/apply-ci-artifacts.sh
+      # (apply-generated.yml).
       - name: Regenerate the MCP generated files (PRs)
         id: mcp-regen
         if: always() && github.event_name == 'pull_request'
@@ -1095,7 +1098,8 @@ jobs:
 
       # Same hand-back as the API types above: a PR author with no built tree
       # gets the regenerated files from this run, not a second CI round. CI
-      # never commits to a branch.
+      # never commits; on a red PR run the Merge Bot applies them
+      # (apply-generated.yml).
       - name: Regenerate docs/reference (on a red)
         id: docs-drift
         if: ${{ failure() && env.RUN_WORK == 'true' && steps.docs-check.outcome == 'failure' }}
