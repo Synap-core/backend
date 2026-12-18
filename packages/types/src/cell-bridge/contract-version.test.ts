@@ -117,11 +117,16 @@ import {
  * page's fields and the most pages a show carries (`commandBarPage`).
  * 42 changes `engine.map`'s answer (each automation's `autonomy`, `produces`,
  * `creates`) and adds the `river` map selection (`mapSelectionTypes`).
+ * 43 changes `sessions.get`'s answer (`process`), not the tables: its
+ * shape is 42's.
  * 46 adds the live room's host message (`roomEvent`: its version, its type
- * and its kinds, `room-events.ts`); 44 and 45 are held for lanes E and R1.
+ * and its kinds, `room-events.ts`); 44 and 45 were held for lanes E and R1
+ * and never released.
  * 48 lets a frame ask the module door for the base kit, and the shared frame
  * host stamps the contract it answers on every init (`baseKit`:
  * the module's name, the first contract that serves it, `hostContract`).
+ * 47 was never released (held for lane E, which landed as 49).
+ * 49 adds the read `sessions.room` and the block action `stop-session`.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -167,6 +172,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   43: "16d972a1ff3b90976e28f53cbb0cfd3d730d6c33ede1ed0f5b49244dd659996d",
   46: "6f34833e0a5ce9866e427c5262b4fd8c67cb15db5ab8f67445b0c58f50f71cf7",
   48: "4595a3daf1e708ef1f0555ce1ebab3e9e991458aa0f5720a0914305cdeedce21",
+  49: "119a3d0beea24cb5afba2b5978588bec3805f92a45fc747d217d085d94118795",
 };
 
 describe("the frame contract's version", () => {
@@ -364,6 +370,12 @@ describe("the frame contract's version", () => {
       "find.things",
       "search.records",
     ]);
+  });
+
+  it("is at least 49 from a session's room cards on (sessions.room, Stop a child's run)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(49);
+    expect(CELL_BRIDGE_READ_OPS["sessions.room"]).toEqual(["channelId"]);
+    expect(BLOCK_ACTION_SLUGS).toContain("stop-session");
   });
 
   it("is at least 18 from the project filter on (each op classified: narrowed, unaffected or refused)", () => {

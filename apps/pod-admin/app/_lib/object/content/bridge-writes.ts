@@ -36,7 +36,12 @@
  *                     ONE approve door, where an AI's key is refused and the
  *                     review ladder re-checked;
  *                     `reject-proposal` → proposals.reject (`reason`), bound
- *                     to the same revision.
+ *                     to the same revision;
+ *                     `stop-session` → focusSessions.detachAgent with
+ *                     `removeAs: "stop"` (a child card of a session's room,
+ *                     frame contract 49): the agent the card showed comes
+ *                     off and its run ends now; an agent no longer on it
+ *                     (handed on meanwhile) is stale, never stopped unseen.
  *                     Only a frame its host lets act sends it
  *                     (`CellFrameHostOptions.acts`).
  *
@@ -475,8 +480,32 @@ async function actForFrame(
       }
       return blockActionAnswer("applied");
     }
+    case "stop-session": {
+      const { agentId } = picked.input;
+      // Bound by the card's read: the agent the person was shown, nobody else.
+      if (agentId !== payload.fingerprint)
+        return blockActionAnswer("stale", { error: CHILD_MOVED_ON });
+      let answer: { removed?: unknown };
+      try {
+        answer = await client.focusSessions.detachAgent.mutate({
+          id: payload.subjectId,
+          agentId,
+          removeAs: "stop",
+        });
+      } catch (err) {
+        return actRefusal(err);
+      }
+      // Nothing came off: the run was handed on, or already ended.
+      return answer?.removed === true
+        ? blockActionAnswer("applied")
+        : blockActionAnswer("stale", { error: CHILD_MOVED_ON });
+    }
   }
 }
+
+/** What the frame reads when the run it would stop is no longer the agent's. */
+export const CHILD_MOVED_ON =
+  "This work is no longer run by that agent. Look again before stopping it.";
 
 /**
  * What an icon door answered, as the frame reads it: `updated` applied,
