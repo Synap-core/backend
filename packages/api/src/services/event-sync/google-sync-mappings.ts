@@ -76,10 +76,18 @@ export const GOOGLE_CONTACT_MAPPING: SyncKindMappingInput = {
   changeToken: null,
 };
 
+/**
+ * A Gmail thread lands as a channel with its messages (founder rule, 17 Dec
+ * 2026: the base data first, what is extracted from it links back to it).
+ * The list read gives each thread's message metadata (what the intake rules
+ * and the correspondents read); the full-content read (`gmail_get_thread`,
+ * format=full, MIME to text, HTML to markdown) gives the bodies, only for the
+ * threads let in, only on a run that writes them.
+ */
 export const GOOGLE_THREAD_MAPPING: SyncKindMappingInput = {
   version: 1,
-  shape: "person",
-  form: "correspondents",
+  shape: "channel",
+  form: "thread",
   read: {
     verb: "gmail_list_threads",
     collection: "threads",
@@ -92,13 +100,22 @@ export const GOOGLE_THREAD_MAPPING: SyncKindMappingInput = {
       pageToken: "{pageToken}",
     },
     steadyParams: { query: "after:{sinceEpochSeconds}" },
+    // The verb's default body budget per thread (its max is 200000).
+    detail: {
+      verb: "gmail_get_thread",
+      params: { id: "{id}", maxChars: 50000 },
+      into: "detail",
+    },
   },
   record: {
     id: "id",
-    // Set by the verb's expand when the per-thread detail call failed.
-    skipWhen: [{ path: "error" }],
+    source: "gmail",
+    // `error`: the list verb's per-thread detail failed; `detail.error`: the
+    // full-content read of this one thread failed.
+    skipWhen: [{ path: "error" }, { path: "detail.error" }],
     messages: "messages",
     message: {
+      id: "id",
       time: "internalDate",
       fromSelf: { path: "labelIds", contains: "SENT" },
       from: "headers[name=From].value",
@@ -107,7 +124,9 @@ export const GOOGLE_THREAD_MAPPING: SyncKindMappingInput = {
         "headers[name=To].value",
         "headers[name=Cc].value",
       ],
+      subject: "headers[name=Subject].value",
     },
+    bodies: { list: "detail.messages", id: "id", text: "body" },
   },
   changeToken: null,
 };

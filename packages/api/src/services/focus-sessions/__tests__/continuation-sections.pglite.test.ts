@@ -633,8 +633,8 @@ describe("continuation packet — live", () => {
     );
     const endedAt = minutesAgo(3);
     await q(
-      `insert into session_runners (session_id, client_key, process_key, user_id, harness, conversation_id, state, state_since, state_reported_at, exit_code, verdict, first_seen_at, last_seen_at)
-       values ($1, $2, 'mac:9:1761600000000', $3, '', '', 'ended', $4, $4, '0', 'blocked', $5, $4)`,
+      `insert into session_runners (session_id, client_key, process_key, user_id, harness, conversation_id, state, state_since, state_reported_at, exit_code, verdict, verdict_reason, first_seen_at, last_seen_at)
+       values ($1, $2, 'mac:9:1761600000000', $3, '', '', 'ended', $4, $4, '0', 'blocked', 'a writable sandbox is needed', $5, $4)`,
       [
         sid,
         `key:${randomUUID()}`,
@@ -653,6 +653,8 @@ describe("continuation packet — live", () => {
       // The key of its words, resolved by the reader in its own language.
       labelKey: "run_blocked",
       verdict: "blocked",
+      // The run's own reason (0537): "Ended: blocked (<reason>)" in its words.
+      reason: "a writable sandbox is needed",
       exitCode: "0",
       at: endedAt.toISOString(),
     });

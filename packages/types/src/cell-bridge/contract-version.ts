@@ -287,5 +287,54 @@
  *      reads or writes any of these needs 39; a pod on 38 refuses them, so
  *      it holds the bundle. From 39 the shape also holds the pod lens ops and
  *      the slug kinds.
+ *  40  the Data map's bubbles (founder, 17 Dec 2026; POC 866da89d round 2,
+ *      document 9adbdc3e): the read `data.spaces` (every space the caller
+ *      reads, the empty ones too, with its kinds and their counts, and how
+ *      many links join the things of two spaces; lean through
+ *      `dataSpacesAnswer`, read by a frame with `parseDataSpaces`; on a
+ *      project, the project's spaces the caller reads, read once,
+ *      `CELL_BRIDGE_PROJECT_MERGED_OPS`); the param `space` on `data.kinds`
+ *      and `data.map` (`CELL_BRIDGE_SPACE_NARROW_OPS`), which narrows a
+ *      pod-wide frame's read to ONE space the caller reads (a space opened in
+ *      place on the pod-wide map), refused with a project lens or filter, the
+ *      pod-wide stamp or another host-named space; and a map selection may
+ *      name a `space` (`MAP_SELECTION_TYPES`). A bundle that reads any of
+ *      these needs 40; a pod on 39 refuses the op and drops the param, so it
+ *      holds the bundle. From 40 the shape also holds the narrowable ops and
+ *      the map selection's types.
+ *  41  the host's command pack (wave "one input for all of Synap", lane
+ *      W1c): the command bar's show message `synap:command-bar` gains
+ *      `pages`, the host's own pages the viewer may open (pod admin: its
+ *      navigation, and inside a space or a project that scope's pages), each
+ *      `{ id, title, path, subtitle?, keywords? }` with `path` on the host,
+ *      at most `COMMAND_BAR_PAGES_MAX` of them and each field within
+ *      `COMMAND_BAR_PAGE_LIMITS` (`parseCommandBarMessage` refuses anything
+ *      else whole). The cell finds them by their words and opens one through
+ *      the frame link door. A bundle built for 41 lists them; a pod on 40
+ *      never sends them (the cell would find no page), so it holds the
+ *      bundle. From 41 the shape also holds a page's fields and the most
+ *      pages a show carries.
+ *  42  the Engine's river (founder, 17 Dec 2026, direction C and its
+ *      categories "Set 2", document 9adbdc3e): each automation of
+ *      `engine.map` carries `autonomy` (how far it goes alone: `run`,
+ *      `tell`, `propose`, `alone`, `agent`), `produces` (`process`,
+ *      `written`, `message`, `outside`, `created`, `changed`, `nothing`) and
+ *      `creates` (the kinds it creates), each from its stored flow by ONE
+ *      rule (`classifyEngineFlow`, `engine-river.ts`); a map selection may
+ *      name a `river` pick (a box, a band or the person's ribbon,
+ *      `engineRiverPickId`, `MAP_SELECTION_TYPES`). A bundle that draws the
+ *      river needs 42: a pod on 41 sends no categories (the frame then
+ *      keeps its pill map). From 42 the shape holds the `river`
+ *      map selection type.
+ *  43  a playbook's run, drawable (finding bb3d3374): `sessions.get` answers
+ *      the lean session read AND `process`, the process its run follows
+ *      (`sessionGetAnswer`, `SessionProcessFrame`: its playbook and its
+ *      stages, the session's own first, else the run's frozen definition,
+ *      else its playbook's; `unavailable` when that read failed, never an
+ *      empty process). The lean
+ *      read names no step and no playbook, so a run cell built for 42 had
+ *      nothing to draw. A bundle that draws a run needs 43: a pod on 42 sends
+ *      no process, so it holds the bundle. The op tables are unchanged: the
+ *      recorded shape is 42's.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 39;
+export const CELL_BRIDGE_CONTRACT_VERSION = 43;

@@ -18,7 +18,9 @@ import {
   type RankedProfile,
 } from "./profile-ranking.js";
 import type { StatusOfInclude } from "@synap-core/types/units";
-import type { StartHere } from "./discover.js";
+import type { StartHere, StartHereUnavailable } from "./discover.js";
+import { podScopeText, type PodScopeText } from "@synap-core/types/pod-purpose";
+import { readPodPurpose } from "../pod-purpose/pod-purpose.js";
 import { readLooseEnds } from "./loose-ends.js";
 import { readOpenGoals } from "./open-goals.js";
 import {
@@ -534,6 +536,19 @@ export async function readWaitingOnPerson(
   };
 }
 
+/**
+ * What the pod is for, in the words every door uses (`podScopeText`). A
+ * failed read is said as such, never as "unset".
+ */
+async function readPodScope(): Promise<PodScopeText | StartHereUnavailable> {
+  try {
+    return podScopeText(await readPodPurpose());
+  } catch (err) {
+    logger.warn({ err }, "startHere: pod purpose unreadable");
+    return { status: "unavailable" };
+  }
+}
+
 export async function buildStartHere(p: {
   caller: HubProtocolCaller;
   userId: string;
@@ -552,6 +567,7 @@ export async function buildStartHere(p: {
   ranked?: Promise<Array<RankedProfile<LensProfile>>>;
 }): Promise<StartHere> {
   const [
+    pod,
     owedByPerson,
     openSessions,
     sessionsOwingGrade,
@@ -565,6 +581,7 @@ export async function buildStartHere(p: {
     statusRollup,
     statusOf,
   ] = await Promise.all([
+    readPodScope(),
     readOwedByPerson(p.userId),
     readOpenSessions(p.userId),
     readSessionsOwingGrade(p.userId),
@@ -604,7 +621,9 @@ export async function buildStartHere(p: {
   // Key order is the briefing order — pending review first, then the blockers
   // the agent is about to walk into, then its own open work.
   return {
-    // An explicit question comes first: the caller asked where these stand.
+    // What this pod is for leads (R4): it decides what belongs here at all.
+    pod,
+    // An explicit question comes next: the caller asked where these stand.
     ...(statusOf ? { statusOf } : {}),
     pendingReview,
     openFindings,

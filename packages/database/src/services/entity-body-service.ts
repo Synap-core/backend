@@ -230,7 +230,11 @@ export class EntityBodyService {
       [text],
       provenance.agentUserId,
       "write",
-      "body"
+      "body",
+      // The pod's own words are kept inside any request, a key's included.
+      !provenance.agentUserId && provenance.createdByKind === "system"
+        ? { writer: "person" }
+        : undefined
     );
     // Behavior-preserving: apply the EXISTING heuristic. The always-document
     // flip (materialize every body) is Wave 4, NOT here.

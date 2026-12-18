@@ -15,14 +15,67 @@
  *     `EntityBodyService.setBody` text mode), so a door that forgets, and an
  *     approval of a proposal filed before this guard, is refused, never stored.
  * A person's or the pod's write keeps its bytes.
+ *
+ * WHO is writing is derived HERE, once, so every door inherits it
+ * (`askWriterOf`): an agent (named, or acting in the request), a key that
+ * acts as NO agent and is not a person's app sign-in (an unattributed key: AI
+ * on the gate's ladder, with no agent session a question could be filed on,
+ * so its question is refused too), or a person (their app session, their
+ * app sign-in), whose bytes are kept. A door writing the POD's own words
+ * (a system author, a system-provenance create) says so with
+ * `writer: "person"`: the pod's words are kept inside any request.
  */
 
-import { scanAskDefinitions } from "@synap-core/markdown-core/embeds";
+import {
+  scanAskDefinitions,
+  type AskScanOptions,
+} from "@synap-core/markdown-core/embeds";
+import { isAppPublicId } from "@synap-core/types/membrane";
+import {
+  getActingAgentUserId,
+  getRequestGrant,
+} from "./request-write-context.js";
 
-/** True when one of `texts` holds a question definition (or a block that tried to be one). */
-export function holdsAskDefinition(texts: readonly string[]): boolean {
+/** Who writes, as the ask guard judges it. */
+export type AskWriter = "agent" | "unattributed" | "person";
+
+/**
+ * The writer of a request's words: the agent the door names, else the agent
+ * acting in the request. With none, a request authenticated by a KEY (a grant
+ * is in force) that is not a person's app sign-in (`app_` client) is
+ * `unattributed`: a bare personal token (MCP clients on it too), an inbound
+ * hook key, a service key, an AI-service delegation that names no agent.
+ * The pod's own words are not derived here: their door passes `writer`.
+ */
+export function askWriterOf(agentUserId: string | null | undefined): AskWriter {
+  if (agentUserId || getActingAgentUserId()) return "agent";
+  const grant = getRequestGrant();
+  return grant && !isAppPublicId(grant.clientId) ? "unattributed" : "person";
+}
+
+/**
+ * The refusal an UNATTRIBUTED key's question gets, naming where the block is
+ * (`Line 3`, or `Edit 2, line 3` for a write of several texts). True for
+ * every such key: starting a session does not make it an agent.
+ */
+export function unattributedAskMessage(
+  where: string,
+  problem?: string
+): string {
+  return `This write holds a question (\`:::synap-ask\`) at ${where.charAt(0).toLowerCase()}${where.slice(1)}, and the key it came with acts as no agent. A question is filed on an agent's session, so only an agent key can write one: nothing was written. Send it with an agent key, or remove the block (or write the question as plain text).${problem ? ` (${where}: ${problem})` : ""}`;
+}
+
+/**
+ * True when one of `texts` holds a question definition (or a block that tried
+ * to be one). `options.unchanged`: blocks a whole-text write carries back
+ * byte-identical (`unchangedAskBlocks`) are left alone.
+ */
+export function holdsAskDefinition(
+  texts: readonly string[],
+  options?: AskScanOptions
+): boolean {
   return texts.some((t) => {
-    const scan = scanAskDefinitions(t);
+    const scan = scanAskDefinitions(t, options);
     return scan.definitions.length > 0 || scan.problems.length > 0;
   });
 }
@@ -30,12 +83,14 @@ export function holdsAskDefinition(texts: readonly string[]): boolean {
 /**
  * Where the refusal is said: the document doors, an entity's BODY doors, a
  * FILE upload's properties, or an automation's STEP (a playbook or automation output, written with no
- * session of its own to file a question from).
+ * session of its own to file a question from), or a patch EDIT that makes a
+ * stored block visible (or changes it) outside the text it carries.
  */
-export type AskRefusalDoor = "document" | "body" | "file" | "step";
+export type AskRefusalDoor = "document" | "body" | "file" | "step" | "edit";
 
 /** The one working route, named in every refusal. */
 const ASK_DEFINITION_FIX: Record<AskRefusalDoor, string> = {
+  edit: "This edit makes a question block visible, or changes one, outside the text it carries (for example by removing the HTML comment around it): put that whole block in the edit itself (synap_update_document in your own session), so it is filed, or remove it.",
   document:
     'Write the document with synap_create_document (no `attachTo`) in your own session: that door files the question and stores its reference. Then attach it where it belongs with synap_attach_surface. Or ask with synap_ask_person and put its reference here (`:::synap-ask{sessionId="…" slot="…"}`).',
   body: 'If this entity has no body yet, write it as a document with synap_create_document({entityId}) in your own session; if it already has one, change that body with synap_update_document in your own session. Both doors file the question and store its reference. Or ask with synap_ask_person and put its reference here (`:::synap-ask{sessionId="…" slot="…"}`).',
@@ -96,22 +151,31 @@ export function unfiledAskDefinitionRefusal(
   texts: readonly string[],
   agentUserId: string | null | undefined,
   at: "write" | "approval" = "write",
-  door: AskRefusalDoor = "document"
+  door: AskRefusalDoor = "document",
+  options?: AskScanOptions & { writer?: AskWriter }
 ): string | null {
-  if (!agentUserId) return null;
-  let problem: string | null = null;
-  let found = false;
-  for (const text of texts) {
-    const scan = scanAskDefinitions(text);
-    if (scan.definitions.length > 0) found = true;
-    if (scan.problems.length > 0) {
-      found = true;
-      problem ??= `Line ${scan.problems[0]!.line}: ${scan.problems[0]!.message}`;
-    }
+  const writer = options?.writer ?? askWriterOf(agentUserId);
+  if (writer === "person") return null;
+  // The FIRST block held, named as `planAskDefinitions` names it: its line,
+  // in its text (`Edit 2, line 3` when the write carries several texts).
+  for (const [index, text] of texts.entries()) {
+    const scan = scanAskDefinitions(text, options);
+    const definition = scan.definitions[0];
+    const problem = scan.problems[0];
+    if (!definition && !problem) continue;
+    const isProblem =
+      !!problem && (!definition || problem.line < definition.line);
+    const line = isProblem ? problem!.line : definition!.line;
+    const where =
+      texts.length > 1 ? `Edit ${index + 1}, line ${line}` : `Line ${line}`;
+    const detail = isProblem ? problem!.message : undefined;
+    if (writer === "unattributed") return unattributedAskMessage(where, detail);
+    const message = unfiledAskDefinitionMessage(at, door);
+    // A step's refusal is read by a person on a run: plain words, no lines.
+    if (door === "step") return message;
+    return `${message} (${detail ? `${where}: ${detail}` : where})`;
   }
-  if (!found) return null;
-  const message = unfiledAskDefinitionMessage(at, door);
-  return problem ? `${message} (${problem})` : message;
+  return null;
 }
 
 /**
@@ -143,16 +207,23 @@ export function isUnfiledAskDefinitionError(
 }
 
 /**
- * The guard every door and shared writer calls: throws when an AGENT's words
- * (`agentUserId` present) hold a definition. A person's or the pod's write
- * (no agent) passes.
+ * The guard every door and shared writer calls: throws when an agent's words,
+ * or an unattributed key's (`askWriterOf`), hold a definition. A person's or
+ * the pod's write passes.
  */
 export function assertNoUnfiledAskDefinition(
   texts: readonly string[],
   agentUserId: string | null | undefined,
   at: "write" | "approval" = "write",
-  door: AskRefusalDoor = "document"
+  door: AskRefusalDoor = "document",
+  options?: AskScanOptions & { writer?: AskWriter }
 ): void {
-  const refusal = unfiledAskDefinitionRefusal(texts, agentUserId, at, door);
+  const refusal = unfiledAskDefinitionRefusal(
+    texts,
+    agentUserId,
+    at,
+    door,
+    options
+  );
   if (refusal) throw new UnfiledAskDefinitionError(refusal);
 }

@@ -50,6 +50,7 @@ import {
   isUniqueViolation,
   dispatchMessageEvent,
   oweMessageEvent,
+  owedMessageFactId,
   type MessageFactTx,
 } from "@synap/database";
 import { dispatchOwed, getBoss, oweEvent, type OwedEvent } from "@synap/events";
@@ -538,7 +539,7 @@ async function liveEntity(
  * draft opened it before the pod knew this chat was theirs): it is folded into
  * this one, so the person keeps ONE channel and its drafts follow.
  */
-async function bindChannelToEntity(
+export async function bindChannelToEntity(
   channelId: string,
   entityId: string,
   owner: { userId: string; provider: string; accountExternalId?: string | null }
@@ -1036,6 +1037,12 @@ export interface RecordInboundMessageArgs {
    * `channels.metadata.external.*`. Feeds the channel-level deep link.
    */
   externalCoordinates?: { guildId?: string; teamId?: string };
+  /**
+   * More small fields for the message's OWN fact (`message.received` /
+   * `.sent`, owed with the row): a connection sync's `sync` stamp (where the
+   * message came from). Never the body.
+   */
+  factData?: Record<string, unknown>;
 }
 
 export interface RecordInboundMessageResult {
@@ -1056,6 +1063,12 @@ export interface RecordInboundMessageResult {
    * them to this row.
    */
   messageRowId?: string;
+  /**
+   * The id of the message's own fact, set when `recorded` is true and the
+   * fact was owed through the outbox: what a chain of writes made from this
+   * message names (a synced mail's correspondents).
+   */
+  factId?: string | null;
 }
 
 /**
@@ -1403,6 +1416,7 @@ export async function recordInboundMessage(
       // happened, which is the whole point of a replayable-over-history log.
       timestamp: sentAt,
       data: {
+        ...args.factData,
         authorType,
         direction,
         externalSource: args.provider,
@@ -1551,6 +1565,7 @@ export async function recordInboundMessage(
     inboundHash,
     recorded: true,
     messageRowId: inserted.id,
+    factId: owedMessageFactId(owed),
   };
 }
 

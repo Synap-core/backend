@@ -27,6 +27,7 @@ import {
 } from "./slot-asked-event.js";
 import { isCommitmentSlot, type PodStakesFacts } from "./ask-stakes.js";
 import { isFoldedHidden, stripMoreLine } from "@synap-core/types/needs-you";
+import { CRITERION_SLOT_KIND } from "@synap-core/types/focus-sessions";
 
 /**
  * Every producer that writes a slot list which can hand a question to the
@@ -535,6 +536,87 @@ function foldOverCaps<T extends ExpectedOutput>(
   return out;
 }
 
+/** A label's words for "the same question" (L6b): the grade's "Check: " and a closing "?" set aside. */
+function questionWords(text: unknown): string {
+  return norm(text)
+    .replace(/^check:\s*/, "")
+    .replace(/\s+/g, " ")
+    .replace(/[\s?!.]+$/, "");
+}
+
+/** What a slot asks, in words: its label and a confirm's prompt. */
+function wordsOf(o: ExpectedOutput): string[] {
+  const ask = o.ask as Ask | undefined;
+  const prompt = ask?.mode === "confirm" ? ask.prompt : undefined;
+  return [questionWords(o.label), questionWords(prompt)].filter(Boolean);
+}
+
+/**
+ * Does `grade` repeat the open question `q` (L6b)? The same subject key, the
+ * question IS the output the grade checks (`outputKey`), or the same words
+ * (the grade's statement equals the question's label or prompt). Pure.
+ */
+function gradeRepeats(grade: ExpectedOutput, q: ExpectedOutput): boolean {
+  if (
+    typeof grade.subjectKey === "string" &&
+    typeof q.subjectKey === "string" &&
+    normalizeAskSubjectKey(grade.subjectKey) ===
+      normalizeAskSubjectKey(q.subjectKey)
+  )
+    return true;
+  if (typeof grade.outputKey === "string" && grade.outputKey === q.key)
+    return true;
+  const said = new Set(wordsOf(q));
+  return wordsOf(grade).some((w) => said.has(w));
+}
+
+/**
+ * ONE QUESTION, ONE CARD (plan 25a50ba4 L6b, finding 49e4efca): a criterion's
+ * grade newly handed to the person that REPEATS a question they already have
+ * open in this session ({@link gradeRepeats}) is filed FOLDED under that
+ * question, A5's fold: no card of its own while the question is asked, then
+ * its own card once it is answered (never auto-graded: A5, lead decision 14
+ * Dec). Several matches: the oldest open question. A question that is itself
+ * a grade, hidden, parked or keyless is never a head. Pure; runs for every
+ * door, so every producer of a grade gets it.
+ */
+export function foldGradeUnderQuestion<T extends ExpectedOutput>(
+  before: readonly ExpectedOutput[],
+  after: readonly T[],
+  at: string
+): T[] {
+  const posedNow = posedBy(before, after);
+  const out = [...after];
+  for (let i = 0; i < out.length; i++) {
+    const grade = out[i]!;
+    if (
+      grade.kind !== CRITERION_SLOT_KIND ||
+      grade.foldedInto ||
+      !posedNow(grade) ||
+      !visibleOpen(grade, out)
+    )
+      continue;
+    const head = out
+      .filter(
+        (o, j) =>
+          j !== i &&
+          o.kind !== CRITERION_SLOT_KIND &&
+          typeof o.key === "string" &&
+          o.key.length > 0 &&
+          visibleOpen(o, out) &&
+          gradeRepeats(grade, o)
+      )
+      .sort((a, b) => {
+        const sa = typeof a.owedSince === "string" ? a.owedSince : "";
+        const sb = typeof b.owedSince === "string" ? b.owedSince : "";
+        return sa < sb ? -1 : sa > sb ? 1 : 0;
+      })[0];
+    if (!head) continue;
+    out[i] = { ...grade, foldedInto: { key: head.key!, at } } as T;
+  }
+  return out;
+}
+
 /** The questions this write folded, each with the head it went under. Pure. */
 export function foldedBeforeFiling(
   before: readonly ExpectedOutput[],
@@ -637,10 +719,17 @@ export function fileAskList<T extends ExpectedOutput>(
   const stamped = opts.provenance
     ? (stampAskProvenance(before, clean, opts.provenance) as T[])
     : clean;
+  // One question, one card (L6b): a grade that repeats an open question
+  // waits behind it. Needs nothing read: every door runs it.
+  const folded = foldGradeUnderQuestion(
+    before,
+    stamped,
+    (opts.context?.now ?? new Date()).toISOString()
+  );
   // The checks before filing (A4), on what the writer read for this write.
   return opts.context
-    ? checkBeforeFiling(before, stamped, opts.context)
-    : stamped;
+    ? checkBeforeFiling(before, folded, opts.context)
+    : folded;
 }
 
 /** One question short of the envelope: its label and what it lacks. */

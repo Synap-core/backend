@@ -24,6 +24,11 @@ import {
   SYNAP_INSTRUCTIONS,
 } from "./index.js";
 import { formatGrounding } from "./http-handler.js";
+import {
+  POD_PURPOSE_SUBJECT_MAX,
+  POD_SCOPE_UNSET_LINE,
+  podScopeText,
+} from "@synap-core/types/pod-purpose";
 
 const bytes = (s: string) => Buffer.byteLength(s);
 
@@ -53,10 +58,11 @@ const projPart = `Projects (companies/initiatives): ${Array.from(
 describe("MCP instructions budget", () => {
   it("the static reflexes are the real reflexes.md, not the fallback (non-vacuity)", () => {
     // The fallback is one sentence; the real file carries the numbered reflexes
-    // and ends on the concepts-glossary pointer (W1: it replaced lenses).
+    // and ends on the guides pointer (R5 P3: `catalog` lists them).
     expect(SYNAP_INSTRUCTIONS).toMatch(/1\. \*\*Recall first/);
-    expect(SYNAP_INSTRUCTIONS).toContain("system/synap/concepts");
-    expect(bytes(SYNAP_INSTRUCTIONS)).toBeGreaterThan(600);
+    expect(SYNAP_INSTRUCTIONS).toContain("`catalog`");
+    expect(SYNAP_INSTRUCTIONS.startsWith(POD_SCOPE_UNSET_LINE)).toBe(true);
+    expect(bytes(SYNAP_INSTRUCTIONS)).toBeGreaterThan(400);
   });
 
   it(`reflexes alone fit in ${INSTRUCTIONS_BUDGET_BYTES} bytes with room left for grounding`, () => {
@@ -104,5 +110,88 @@ describe("MCP instructions budget", () => {
   it("an over-budget grounding is DROPPED, never truncated into the field", () => {
     const huge = "x".repeat(INSTRUCTIONS_BUDGET_BYTES);
     expect(composeInstructions(huge)).toBe(SYNAP_INSTRUCTIONS);
+  });
+
+  // R5 P3 (founder 17 Dec 2026): four lines. The cut is the point: the
+  // instructions are paid on every turn by every AI.
+  it("the reflexes are four lines: purpose, recall, proposed, the next move", () => {
+    const numbered = SYNAP_INSTRUCTIONS.split("\n").filter((l) =>
+      /^\d+\. /.test(l)
+    );
+    expect(numbered).toHaveLength(3);
+    expect(bytes(SYNAP_INSTRUCTIONS)).toBeLessThanOrEqual(900);
+  });
+});
+
+/** The longest purpose line a pod can have: the longest name, two bytes a character. */
+const longestLine = (kind: "team" | "personal") =>
+  podScopeText({ kind, subject: { name: "É".repeat(POD_PURPOSE_SUBJECT_MAX) } })
+    .line;
+
+describe("MCP instructions lead with what the pod is for (R4)", () => {
+  const live = (scopeLine?: string, grounding?: string): string => {
+    const server = createMCPServer(
+      undefined,
+      "u1",
+      grounding,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "full",
+      undefined,
+      undefined,
+      scopeLine
+    ) as unknown as { _instructions?: string };
+    if (typeof server._instructions !== "string") {
+      throw new Error("SDK Server no longer exposes _instructions");
+    }
+    return server._instructions;
+  };
+
+  it.each(["team", "personal"] as const)(
+    "%s: the purpose line is the first thing, and the CP's stems sentence follows it",
+    (kind) => {
+      const line = podScopeText({ kind, subject: { name: "Sillage" } }).line;
+      const text = live(line);
+      expect(text.startsWith(line)).toBe(true);
+      expect(text).not.toContain(POD_SCOPE_UNSET_LINE);
+      // synap-control-plane-api gen-pod-tools.ts rewrites exactly this.
+      expect(text).toMatch(
+        /^[^\n]*Tool names below are stems; your door may prefix them \([^)]*\)\./
+      );
+    }
+  );
+
+  it("an unset purpose reads today's words", () => {
+    expect(live(podScopeText(null).line)).toBe(SYNAP_INSTRUCTIONS);
+    expect(live(undefined)).toBe(SYNAP_INSTRUCTIONS);
+  });
+
+  it("the longest purpose line and its stems sentence sit in the first 512 characters", () => {
+    for (const kind of ["team", "personal"] as const) {
+      const firstLine = live(longestLine(kind)).split("\n")[0]!;
+      expect(firstLine).toContain("Tool names below are stems");
+      expect(firstLine.length).toBeLessThanOrEqual(512);
+    }
+  });
+
+  it("with the longest purpose line, a worst-case grounding is fitted, not dropped, and the whole fits", () => {
+    for (const kind of ["team", "personal"] as const) {
+      const line = longestLine(kind);
+      const fitted = formatGrounding(
+        projPart,
+        worstCasePod,
+        groundingBudgetBytes(undefined, line)
+      );
+      for (const profile of ["full", "entry"] as const) {
+        const text = composeInstructions(fitted, profile, line);
+        expect(bytes(text)).toBeLessThanOrEqual(INSTRUCTIONS_BUDGET_BYTES);
+        expect(text).toContain(worstCasePod[0]!.id);
+        expect(text.startsWith(line)).toBe(true);
+      }
+    }
   });
 });

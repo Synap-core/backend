@@ -11,7 +11,9 @@
  * outputs join (`listSessionOutputs`, floored on the session) and pulls the
  * text of each produced document / entity through the graph's per-kind read
  * floor (`hydrationScopeWhere`) — a far end the session owner cannot see is
- * dropped, never read. `buildJudgeMaterial` packs it under a byte budget.
+ * never read, and the judge is told it is there and why it is not shown; so
+ * is an outcome whose ref is a link or a kind the judge does not read.
+ * `buildJudgeMaterial` packs it under a byte budget.
  *
  * A produced item whose content could not be read says so in the material
  * ("[content could not be read: …]") — never an empty body the judge would
@@ -23,9 +25,12 @@
  * readable") or a failed read ("room unavailable") is written into the
  * material, never silently omitted.
  *
- * Budget: every produced item and the room get a FAIR share (water-filling —
- * a short section keeps all of its text, what it leaves is re-split among the
- * rest), so a long first document can no longer starve a later one. Inside the
+ * Budget: every produced item, the room and the posted evidence get a FAIR
+ * share (water-filling — a short section keeps all of its text, what it leaves
+ * is re-split among the rest), so a long first document can no longer starve a
+ * later one. The head's own facts (goal, outputs, report, prior verdicts) are
+ * cut only when they and the content do not fit, to at least a third of the
+ * budget, so they never push the produced work and the room out. Inside the
  * room, its messages share the room's part the same way, so one long message
  * in a quiet room reaches the judge whole; a crowded room drops its OLDEST
  * messages first. A clipped document or message keeps its head AND its tail
@@ -90,6 +95,17 @@ export const MATERIAL_MAX = 16_000;
 export const LEGACY_IS_MATERIAL_MAX = 8_000;
 const REPORT_MAX = 1200;
 const EARLIER_MAX = 1200;
+/**
+ * The head's own facts (goal, outputs, report, prior verdicts) are cut only
+ * when they and the content do not fit, and then keep at least this part of
+ * the budget between them.
+ */
+const HEAD_SHARE = 1 / 3;
+/** What one posted evidence key's `detail` keeps at most (the schema allows 2000). */
+export const EVIDENCE_DETAIL_MAX = 600;
+/** What the posted evidence keeps at most, all keys together. */
+export const EVIDENCE_MAX = 4_000;
+const EVIDENCE_HEADING = "POSTED EVIDENCE:";
 /** How many of the room's latest messages the judge reads. */
 export const ROOM_MESSAGES_N = 20;
 /**
@@ -140,7 +156,18 @@ export interface ProducedMaterial {
   /** The declared slot it satisfies, when one matched. */
   slotLabel?: string;
   text: string;
+  /**
+   * Why its content is NOT in the material (the owner cannot read it, or its
+   * ref is a link or a kind the judge does not read). Set ⇒ `text` is empty
+   * and the judge reads this one line instead of nothing.
+   */
+  notShown?: string;
 }
+
+/** The `notShown` of an output the session owner cannot read. */
+const NOT_READABLE = "the session owner cannot read it";
+/** A link a ref points at keeps this much of its URL in the material. */
+const REF_URL_MAX = 200;
 
 const TEXT_DOC_TYPES = new Set(["markdown", "text", "code"]);
 
@@ -191,21 +218,52 @@ export async function loadProducedMaterial(params: {
   // A declared output's own `ref` to a document or an entity (an outcome
   // pointed at work made outside the session, e.g. `synap doc create`): read
   // like produced material, through the same floor, unless already joined.
+  // A ref the judge does not read (a link, or another kind of object) on a
+  // slot nothing was produced for is named with why, never dropped without a
+  // word (finding d294ec18). A produced output is already listed under its
+  // own title.
   const joinedIds = new Set(outputs.map((o) => o.refId));
   const refSlots: Array<{
     kind: "document" | "entity";
     id: string;
     label: string;
   }> = [];
+  const unreadRefs: ProducedMaterial[] = [];
+  const undelivered = new Set<object>(joined.pendingExpected);
+  const seenUrls = new Set<string>();
   for (const slot of [
     ...joined.pendingExpected,
     ...outputs.flatMap((o) => (o.expected ? [o.expected] : [])),
   ]) {
     const ref = slot.ref;
-    if (!ref || !("kind" in ref) || slot.retiredAt) continue;
+    if (!ref || slot.retiredAt) continue;
+    if (!("kind" in ref)) {
+      if (!undelivered.has(slot) || seenUrls.has(ref.url)) continue;
+      seenUrls.add(ref.url);
+      unreadRefs.push({
+        kind: "link",
+        title: slot.label,
+        slotLabel: slot.label,
+        text: "",
+        notShown: `a link (${clip(ref.url, REF_URL_MAX, "head")}), which the judge cannot open`,
+      });
+      continue;
+    }
+    if (joinedIds.has(ref.id)) continue;
     const kind = ref.kind;
-    if (kind !== "document" && kind !== "entity") continue;
-    if (!isUuid(ref.id) || joinedIds.has(ref.id)) continue;
+    if (kind !== "document" && kind !== "entity") {
+      if (!undelivered.has(slot)) continue;
+      joinedIds.add(ref.id);
+      unreadRefs.push({
+        kind,
+        title: slot.label,
+        slotLabel: slot.label,
+        text: "",
+        notShown: `a ${kind}, whose content the judge does not read`,
+      });
+      continue;
+    }
+    if (!isUuid(ref.id)) continue;
     joinedIds.add(ref.id);
     refSlots.push({ kind, id: ref.id, label: slot.label });
   }
@@ -274,16 +332,36 @@ export async function loadProducedMaterial(params: {
     return [e.preview ?? "", props, body].filter(Boolean).join("\n");
   };
 
+  // Not visible to the owner: its content is never read, and the judge is
+  // told it exists under the title the session's own outputs list shows.
   const out: ProducedMaterial[] = [];
   for (const o of outputs) {
     const slotLabel = o.expected?.label;
     if (o.kind === "document" || o.kind === "capture") {
       const text = docText.get(o.refId);
-      if (text === undefined) continue; // not visible to the owner: dropped
-      out.push({ kind: o.kind, title: o.title, slotLabel, text });
+      out.push(
+        text === undefined
+          ? {
+              kind: o.kind,
+              title: o.title,
+              slotLabel,
+              text: "",
+              notShown: NOT_READABLE,
+            }
+          : { kind: o.kind, title: o.title, slotLabel, text }
+      );
     } else if (o.kind === "entity") {
       const e = entityById.get(o.refId);
-      if (!e) continue;
+      if (!e) {
+        out.push({
+          kind: "entity",
+          title: o.title,
+          slotLabel,
+          text: "",
+          notShown: NOT_READABLE,
+        });
+        continue;
+      }
       out.push({
         kind: "entity",
         title: e.title ?? o.title,
@@ -296,15 +374,30 @@ export async function loadProducedMaterial(params: {
     }
   }
   const docTitle = new Map(docRows.map((d) => [d.id, d.title]));
+  // A ref the owner cannot read is named by its SLOT's label (the session's
+  // own words), never by the far object's title.
+  const unreadable = (kind: string, label: string): ProducedMaterial => ({
+    kind,
+    title: label,
+    slotLabel: label,
+    text: "",
+    notShown: NOT_READABLE,
+  });
   for (const r of refSlots) {
     if (r.kind === "document") {
       const text = docText.get(r.id);
-      if (text === undefined) continue; // not visible to the owner: dropped
+      if (text === undefined) {
+        out.push(unreadable("document", r.label));
+        continue;
+      }
       const title = docTitle.get(r.id) ?? r.label;
       out.push({ kind: "document", title, slotLabel: r.label, text });
     } else {
       const e = entityById.get(r.id);
-      if (!e) continue;
+      if (!e) {
+        out.push(unreadable("entity", r.label));
+        continue;
+      }
       out.push({
         kind: "entity",
         title: e.title ?? r.label,
@@ -313,7 +406,7 @@ export async function loadProducedMaterial(params: {
       });
     }
   }
-  return out;
+  return [...out, ...unreadRefs];
 }
 
 /**
@@ -547,6 +640,68 @@ function packRoom(
 }
 
 /**
+ * Pure: the posted evidence as one line per key, `- <key>: passed|failed —
+ * <detail>`, in ≤ `budget` chars. Every kept key keeps its verdict whole; its
+ * detail is capped at {@link EVIDENCE_DETAIL_MAX} and the details share what
+ * the verdicts leave ({@link fairShares}), each cut marked. Keys that do not
+ * fit even bare are dropped from the end and counted on one closing line.
+ * `cut` = any detail cut or any key dropped.
+ */
+function packEvidence(
+  evidence: PostedEvidence,
+  budget: number
+): { text: string; cut: boolean } {
+  const all = Object.entries(evidence).map(([key, e]) => {
+    const detail = typeof e.detail === "string" ? e.detail : "";
+    return {
+      lead: `- ${key}: ${e.passed ? "passed" : "failed"}`,
+      detail,
+      // The least a shown detail costs: whole when shorter than a cut mark,
+      // else the mark alone. `" — "` comes on top.
+      least: detail
+        ? Math.min(detail.length, clipMark(detail.length).length)
+        : 0,
+    };
+  });
+  const dropped = (n: number) =>
+    n < all.length
+      ? `- …${all.length - n} more evidence key${all.length - n === 1 ? "" : "s"} omitted to fit`
+      : "";
+  // What `n` keys cost with every detail at its least, newlines included.
+  const floor = (n: number) => {
+    const tail = dropped(n);
+    const lines = n + (tail ? 1 : 0);
+    return (
+      all
+        .slice(0, n)
+        .reduce((s, l) => s + l.lead.length + (l.detail ? 3 + l.least : 0), 0) +
+      tail.length +
+      Math.max(0, lines - 1)
+    );
+  };
+  let n = all.length;
+  while (n > 0 && floor(n) > budget) n--;
+  const kept = all.slice(0, n);
+  const more = fairShares(
+    kept.map((l) =>
+      l.detail ? Math.min(l.detail.length, EVIDENCE_DETAIL_MAX) - l.least : 0
+    ),
+    budget - floor(n)
+  );
+  const shares = kept.map((l, i) => l.least + more[i]!);
+  const tail = dropped(n);
+  return {
+    text: [
+      ...kept.map((l, i) =>
+        l.detail ? `${l.lead} — ${clip(l.detail, shares[i]!)}` : l.lead
+      ),
+      ...(tail ? [tail] : []),
+    ].join("\n"),
+    cut: n < all.length || kept.some((l, i) => l.detail.length > shares[i]!),
+  };
+}
+
+/**
  * The room heading for the `kept` messages the room shows, `dropped` older
  * ones having been left out to fit. It counts what is SHOWN, so the judge
  * never reads "latest 20" over a room that shows 6.
@@ -558,10 +713,12 @@ const roomHeadingFor = (kept: number, dropped: number) =>
 
 /**
  * Pure: the judge's material, ≤ `max` chars ({@link MATERIAL_MAX} unless the
- * caller is retrying for an older IS). The fixed facts
- * (goal, declared outputs, posted evidence, report, prior verdicts) come
- * first; the produced CONTENT and the session room share every remaining
- * byte through {@link fairShares}. `judgedKeys` = the criteria being graded in
+ * caller is retrying for an older IS). The head's facts (goal, declared
+ * outputs, posted evidence, report) come first and the prior verdicts last;
+ * the produced CONTENT, the session room and the posted evidence (capped,
+ * {@link packEvidence}) share the bytes the facts leave through
+ * {@link fairShares}. The facts are cut only when they and the content do not
+ * fit ({@link HEAD_SHARE}). `judgedKeys` = the criteria being graded in
  * this call; their own earlier verdicts are withheld. `focus` = the criterion
  * this material is built for: it changes nothing unless something must be
  * cut, then it chooses what is kept ({@link focusedShares}, {@link excerpt}).
@@ -585,18 +742,22 @@ export function buildJudgeMaterial(
   const outputs = Array.isArray(session.expectedOutputs)
     ? (session.expectedOutputs as Array<{ label?: string; status?: string }>)
     : [];
-  const head = [
-    `GOAL: ${session.goal}`,
-    outputs.length
-      ? `OUTPUTS:\n${outputs.map((o) => `- ${o.label ?? "?"} [${o.status ?? "pending"}]`).join("\n")}`
-      : "",
-    evidence && Object.keys(evidence).length
-      ? `POSTED EVIDENCE: ${JSON.stringify(evidence)}`
-      : "",
-    session.verificationReport
-      ? `REPORT: ${clip(JSON.stringify(session.verificationReport), REPORT_MAX)}`
-      : "",
-  ].filter(Boolean);
+  const goalPart = `GOAL: ${session.goal}`;
+  const outputsPart = outputs.length
+    ? `OUTPUTS:\n${outputs.map((o) => `- ${o.label ?? "?"} [${o.status ?? "pending"}]`).join("\n")}`
+    : "";
+  const reportPart = session.verificationReport
+    ? `REPORT: ${clip(JSON.stringify(session.verificationReport), REPORT_MAX)}`
+    : "";
+  // Posted evidence is CONTENT, budgeted like the rest (finding d294ec18: an
+  // unbudgeted evidence head pushed the produced documents and the room out).
+  // Each key's verdict is kept; its detail is capped per key, the whole at
+  // EVIDENCE_MAX, and below that it takes its fair share.
+  const postedEvidence =
+    evidence && Object.keys(evidence).length > 0 ? evidence : undefined;
+  const evidenceText = postedEvidence
+    ? packEvidence(postedEvidence, Infinity).text
+    : "";
   // A judge must never read its own earlier verdict (a retry would cite it
   // as proof): the criteria being graded NOW are dropped. What stays are the
   // other criteria's recorded results — context about the session, framed as
@@ -618,7 +779,9 @@ export function buildJudgeMaterial(
   const producedHeading = "PRODUCED (the content of what this session made):";
   const headers = produced.map(
     (p) =>
-      `### ${p.kind}: ${p.title}${p.slotLabel ? ` (for "${p.slotLabel}")` : ""}`
+      `### ${p.kind}: ${p.title}${p.slotLabel ? ` (for "${p.slotLabel}")` : ""}${
+        p.notShown ? ` — content not shown: ${p.notShown}` : ""
+      }`
   );
   const roomHeading =
     room.status === "failed"
@@ -634,21 +797,52 @@ export function buildJudgeMaterial(
     room.status === "ok"
       ? room.messages.map((m) => `[${m.author}] ${m.text}`).join("\n")
       : "";
-  const texts = [...produced.map((p) => p.text), roomText];
-  const fixed = [...head, earlier].filter(Boolean).join("\n\n").length;
+  // Content: every produced item, then the room, then the posted evidence.
+  const texts = [...produced.map((p) => p.text), roomText, evidenceText];
+  const roomAt = produced.length;
+  const evidenceAt = produced.length + 1;
+  // What each content section asks of the budget: evidence never more than
+  // EVIDENCE_MAX, however much budget is left.
+  const wants = texts.map((t, i) =>
+    i === evidenceAt ? Math.min(t.length, EVIDENCE_MAX) : t.length
+  );
+  // The head's own facts. They are kept whole while they and the content fit;
+  // only then are they cut, to their fair share of HEAD_SHARE of the budget,
+  // so a long goal can no longer push the produced work and the room out.
+  const headParts = [goalPart, outputsPart, reportPart, earlier];
+  // Everything but the head's facts and the content's text: headings, item
+  // headers, line breaks, and the blank lines between the seven parts.
   const overhead =
-    (produced.length ? producedHeading.length + 2 : 0) +
+    (produced.length ? producedHeading.length : 0) +
     headers.reduce((n, h) => n + h.length + 1, 0) +
-    (roomHeading ? roomHeading.length + 3 : 0) +
-    texts.filter(Boolean).length +
-    8;
+    produced.filter((p) => p.text).length +
+    (roomHeading ? roomHeading.length + 1 : 0) +
+    (evidenceText ? EVIDENCE_HEADING.length + 1 : 0) +
+    2 * 6;
 
   // `reserve` = room kept for the clipped note. Returns the body and how many
-  // content sections the fair split had to cut.
+  // sections had to be cut (the head counts as one).
   const assemble = (reserve: number) => {
+    const headRoom = Math.max(
+      Math.floor(max * HEAD_SHARE),
+      max - overhead - reserve - wants.reduce((a, b) => a + b, 0)
+    );
+    const headWant = headParts.reduce((n, p) => n + p.length, 0);
+    const headShares =
+      headWant <= headRoom
+        ? headParts.map((p) => p.length)
+        : fairShares(
+            headParts.map((p) => p.length),
+            headRoom
+          );
+    const [goal, outputsLine, report, prior] = headParts.map((p, i) =>
+      clip(p, headShares[i]!)
+    );
+    const headCut = headWant > headRoom;
+    const fixed = headShares.reduce((a, b) => a + b, 0);
     const shares = focusedShares(
       produced,
-      texts.map((t) => t.length),
+      wants,
       max - fixed - overhead - reserve,
       focus
     );
@@ -669,32 +863,52 @@ export function buildJudgeMaterial(
     const packed =
       room.status === "ok"
         ? {
-            ...packRoom(room.messages, shares[produced.length]!),
+            ...packRoom(room.messages, shares[roomAt]!),
             total: room.messages.length,
           }
         : { text: "", cut: false, kept: 0, total: 0 };
     const roomPart = packed.text
       ? `${roomHeadingFor(packed.kept, packed.total - packed.kept)}\n${packed.text}`
       : roomHeading;
-    const roomCut = packed.cut;
+    const posted = postedEvidence
+      ? packEvidence(postedEvidence, shares[evidenceAt]!)
+      : { text: "", cut: false };
+    const evidencePart = posted.text
+      ? `${EVIDENCE_HEADING}\n${posted.text}`
+      : "";
     return {
-      body: [...head, producedPart, roomPart, earlier]
+      body: [
+        goal,
+        outputsLine,
+        evidencePart,
+        report,
+        producedPart,
+        roomPart,
+        prior,
+      ]
         .filter(Boolean)
         .join("\n\n"),
       cut:
         produced.filter((p, i) => p.text.length > shares[i]!).length +
-        (roomCut ? 1 : 0),
+        (packed.cut ? 1 : 0) +
+        (posted.cut ? 1 : 0),
+      headCut,
     };
   };
 
   const plain = assemble(0);
-  if (plain.cut === 0 && plain.body.length <= max) return plain.body;
+  if (plain.cut === 0 && !plain.headCut && plain.body.length <= max) {
+    return plain.body;
+  }
   // Something was cut: say so up top, so the judge never grades a truncated
-  // view as if it were whole. The fixed facts alone can overflow (a long goal
-  // or evidence), so the WHOLE body is cut last, and marked like any other.
-  const { body, cut } = assemble(CLIP_NOTE_RESERVE);
+  // view as if it were whole. A cut head (goal, outputs, report, prior
+  // verdicts) counts as one more section on both sides of the count. The last
+  // cut of the WHOLE body is a guard the budget above should never reach (the
+  // IS refuses a material over its cap); it is marked like any other.
+  const { body, cut, headCut } = assemble(CLIP_NOTE_RESERVE);
   const whole = body.length > max - CLIP_NOTE_RESERVE;
+  const extra = (headCut ? 1 : 0) + (whole ? 1 : 0);
   const sections = texts.filter(Boolean).length;
-  const note = clipNote(cut + (whole ? 1 : 0), sections + (whole ? 1 : 0));
+  const note = clipNote(cut + extra, sections + extra);
   return `${note}\n\n${clip(body, max - note.length - 2, "head")}`;
 }

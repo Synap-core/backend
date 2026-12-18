@@ -90,9 +90,17 @@ import { getConnectionSyncStatus } from "../services/event-sync/connection-sync.
 import {
   INTAKE_DRY_RUN_MAX,
   dryRunConnectionIntake,
+  feedVisibility,
+  readConnectionFeed,
+  readConnectionFeedTrail,
   readConnectionIntake,
   setConnectionIntakeRules,
 } from "../services/capabilities/connection-intake.js";
+import {
+  SOURCE_FEED_MAX_LIMIT,
+  SOURCE_FEED_OUTCOMES,
+} from "../services/event-sync/source-feed.js";
+import { AccessContext } from "../access/index.js";
 import { loadProviderSyncKinds } from "../connectors/sync-kinds.js";
 import type { SyncConnectorConnection } from "../connectors/SyncConnector.js";
 import { findUserDefaultWorkspaceId } from "../utils/user-default-workspace.js";
@@ -1501,6 +1509,77 @@ export const connectorsRouter = router({
       }
       const { ok: _ok, ...trial } = outcome;
       return trial;
+    }),
+
+  /**
+   * The feed of one of the caller's connections (Sources design S4): one row
+   * per incoming item, newest first — what it was, what it became (created,
+   * updated, merged, waiting for review, skipped by a rule) and where it
+   * landed — plus, per kind, the last run's skips per rule (counts without
+   * rows). `since` defaults to 7 days back and is clamped to 90; `cursor` is
+   * the previous page's `nextCursor`. Another user's or a deleted row is
+   * NOT_FOUND; a kind the connection does not bring, or a cursor this door
+   * did not write, is BAD_REQUEST.
+   */
+  sourceFeed: protectedProcedure
+    .input(
+      z.object({
+        connectionId: z.string().min(1),
+        kind: z.string().min(1).optional(),
+        outcome: z.enum(SOURCE_FEED_OUTCOMES).optional(),
+        since: z.string().datetime({ offset: true }).optional(),
+        cursor: z.string().min(1).max(200).optional(),
+        limit: z.number().int().min(1).max(SOURCE_FEED_MAX_LIMIT).optional(),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const outcome = await readConnectionFeed({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+        visible: feedVisibility(AccessContext.from(ctx)),
+        ...(input.kind !== undefined ? { kind: input.kind } : {}),
+        ...(input.outcome !== undefined ? { outcome: input.outcome } : {}),
+        ...(input.since !== undefined ? { since: new Date(input.since) } : {}),
+        ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
+        ...(input.limit !== undefined ? { limit: input.limit } : {}),
+      });
+      if (!outcome.ok) {
+        throw new TRPCError({
+          code: outcome.reason === "not_found" ? "NOT_FOUND" : "BAD_REQUEST",
+          message: outcome.error,
+        });
+      }
+      const { ok: _ok, ...page } = outcome;
+      return page;
+    }),
+
+  /**
+   * The trail of one `sourceFeed` row a sync run wrote (`via: "sync"`): the
+   * item's own record, then what was extracted from it and the links between
+   * them. `eventId` and `at` are the row's `id` and `at`. NOT_FOUND for
+   * another user's connection or a row that is not in its feed.
+   */
+  sourceFeedTrail: protectedProcedure
+    .input(
+      z.object({
+        connectionId: z.string().min(1),
+        eventId: z.string().uuid(),
+        at: z.string().datetime({ offset: true }),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const outcome = await readConnectionFeedTrail({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+        eventId: input.eventId,
+        at: new Date(input.at),
+        visible: feedVisibility(AccessContext.from(ctx)),
+      });
+      if (!outcome.ok) {
+        throw new TRPCError({ code: "NOT_FOUND", message: outcome.error });
+      }
+      const { ok: _ok, ...trail } = outcome;
+      return trail;
     }),
 
   /**

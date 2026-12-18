@@ -147,7 +147,9 @@ describe("entities.update refuses an agent's unfiled question in its inline body
     expect(atGate(err)).toBe(false);
     expect(thrown(err)).toMatchObject({
       code: "BAD_REQUEST",
-      message: unfiledAskDefinitionMessage("write", "body"),
+      message: expect.stringContaining(
+        unfiledAskDefinitionMessage("write", "body")
+      ),
     });
     // The fix names the door that changes an existing body.
     expect(thrown(err).message).toMatch(/synap_update_document/);
@@ -164,7 +166,7 @@ describe("entities.update refuses an agent's unfiled question in its inline body
         agentUserId: AGENT,
       })
       .catch((e: unknown) => e);
-    expect(thrown(err).message).toBe(
+    expect(thrown(err).message).toContain(
       unfiledAskDefinitionMessage("approval", "body")
     );
     expect(h.perm).not.toHaveBeenCalled();
