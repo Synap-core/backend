@@ -650,6 +650,7 @@ export {
 export {
   HOLD_RESUME_SAFETY_LAPSE_DAYS,
   HOLD_WAIT_ORIGIN,
+  HOLD_WAKE_WAIT_ORIGIN,
   backfillHoldWaits,
   currentHoldOf,
   holdStillWaits,

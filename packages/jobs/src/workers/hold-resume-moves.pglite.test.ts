@@ -239,8 +239,8 @@ describe("the awaited move's wake was lost: the hourly sweep resumes the holder"
       actorKind: "system",
       reason: `What it waited on (focus_session:${awaited}) moved to closed.`,
     });
-    // The api's follow-up (which wakes the holder when `wake` asks) ran once,
-    // with the hold and the pause it ends.
+    // The api's follow-up ran once, with the hold and the pause it ends (the
+    // holder `wake` asks for is woken by the hold's wake Wait, not by it).
     expect(followUpsOf(holder)).toHaveLength(1);
     expect(followUpsOf(holder)[0]).toMatchObject({
       from: "paused",

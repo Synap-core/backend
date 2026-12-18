@@ -1326,9 +1326,10 @@ export async function resumeHeldThing(
 /**
  * What the api's own doors do after the same move (a goal's judgement
  * notices, `refreshGoalJudgements`; a stale session's runs back to running,
- * as `reviveStaleSession`; the holder woken when the hold asked for it,
- * `wakeSessionHolder`). `@synap/api` depends on `@synap/jobs`, so it fills
- * this slot at boot (apps/api), the pattern of `registerSessionCloser`.
+ * as `reviveStaleSession`; a step's tools checked again). The holder a hold
+ * asked to wake is woken by the hold's wake Wait (`wake_session`), never by
+ * this slot. `@synap/api` depends on `@synap/jobs`, so it fills this slot at
+ * boot (apps/api), the pattern of `registerSessionCloser`.
  */
 export type HoldResumeFollowUp = (resumed: {
   subjectType: CurrentHold["subjectType"];
@@ -1336,16 +1337,18 @@ export type HoldResumeFollowUp = (resumed: {
   userId: string;
   from: string;
   to: string;
-  /** The hold that resumed, as recorded when the pause began (`wake` included). */
+  /*
+   * Below: what the resume knew of its hold, once the wake's words. The api
+   * reads none of it since the wake moved to the hold's wake Wait; it goes
+   * with this evaluator (plan "One wake door", step 10).
+   */
+  /** The hold that resumed, as recorded when the pause began. */
   hold?: CurrentHold["hold"];
-  /** The transition that recorded that hold: one resume of it, one wake. */
+  /** The transition that recorded that hold. */
   holdTransitionId?: string;
   /** Why it resumed, as the resume move records it (what moved). */
   reason?: string;
-  /**
-   * For a hold on a dev fact: the fact that ended it (a merge, a close, a
-   * red run with where it broke), so the wake can say what happened.
-   */
+  /** For a hold on a dev fact: the fact that ended it. */
   ended?: HoldEnded;
 }) => Promise<void>;
 

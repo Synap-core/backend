@@ -1,9 +1,10 @@
 /**
  * wakeSessionHolder — THE door that wakes whatever agent holds a session, for
  * a reason the pod knows. Generic: it knows sessions, agents and rooms, never
- * what the session works on. Its first caller is a hold that ASKED to wake on
- * its resume (`hold.wake`, `hold-resume-follow-up.ts`); any door that must
- * hand a session back to its agent calls it the same way.
+ * what the session works on. Its callers: a `wake_session` Wait
+ * (`wake-session-wait.ts`; a hold that ASKED to wake on its resume,
+ * `hold.wake`, binds one), and the doors that need its answer at once (a
+ * failed request handed back, `hand-back-failure.ts`).
  *
  * WHO holds the session: the rule the owner's free message already uses
  * (`session-answer.ts`): the first agent on the roster the pod can reach
