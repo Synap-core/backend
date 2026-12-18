@@ -139,10 +139,20 @@ vi.mock("../../links/links-service.js", () => ({
   createLinks: async () => [],
 }));
 
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   // The goal's facts are OWED and delivered (durable-events E2, FULL).
   oweAndDispatch: async () => null,
   emitSideEffects: async () => {},
+  // A notification's fact is owed in its transaction, then delivered
+  // (E-β2): stubbed here, as the goal's are.
+  oweEvent: async () => ({
+    id: crypto.randomUUID(),
+    at: new Date(),
+    type: "notification.created.completed",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 0,
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
