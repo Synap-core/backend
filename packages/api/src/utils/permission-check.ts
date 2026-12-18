@@ -50,6 +50,7 @@ import {
   getNamedSessionId,
   callingKeyAttribution,
   computeProposalDedupHash,
+  podGovernanceModeOf,
   type InsertPendingProposalResult,
   type ResolveOrCreateAgentProposalSessionInput,
 } from "@synap/database";
@@ -65,6 +66,7 @@ import {
   resolveOriginTrust,
   resolvePendingProposalCap,
   isOwnSessionBookkeeping,
+  type OrchestratorProof,
   type RuleSubject,
 } from "@synap/database/agent-governance";
 import {
@@ -91,6 +93,7 @@ import {
 import { randomUUID } from "crypto";
 import { resolveProposalTargetId } from "./proposal-target-id.js";
 import { createLogger } from "@synap-core/core";
+import { shadowD4Verdict, verdictOf } from "./d4-shadow-verdict.js";
 import {
   readDeferredWrites,
   replayableDeferredPair,
@@ -128,6 +131,7 @@ import { broadcastNotification } from "@synap/jobs";
 import { queueReceiptReactions } from "@synap/jobs/workers/reactions.js";
 import type { WorkspaceSettings } from "@synap/database/schema";
 import { NotificationService } from "../notifications/NotificationService.js";
+import { observationValidatedOnThisPod } from "../services/pod-purpose/pod-purpose.js";
 import { notifyProposalCreatedOrdered } from "../notifications/notify-proposal-created-ordered.js";
 import { settleSupersededProposals } from "../services/proposals/settle-superseded.js";
 import {
@@ -182,9 +186,9 @@ import {
   GATE_WRITE_DOORS,
   requiredPermissionFor,
   isBlockedFilesystemPath,
-  getWorkspaceGovernanceMode,
   DEFAULT_AUTO_APPROVE,
   DESTRUCTIVE_ACTIONS,
+  POD_CLASS_PATTERNS,
   classifySettingSensitivity,
   writesHtmlPage,
   type AgentPolicyInput,
@@ -778,7 +782,15 @@ type EntityPreviousData = {
  */
 export async function getEffectiveGovernance(
   workspaceId: string,
-  opts: { agentUserId?: string | null } = {}
+  opts: {
+    agentUserId?: string | null;
+    /**
+     * The person reading: when `agentUserId` is their current orchestrator,
+     * their "my orchestrator may hand work without asking" row for this
+     * space counts for its hand-off, as at the gate (`orchestratorProof`).
+     */
+    userId?: string | null;
+  } = {}
 ): Promise<{
   workspaceId: string;
   effective: {
@@ -803,9 +815,20 @@ export async function getEffectiveGovernance(
       agentUserId: string | null;
       excludes: readonly string[];
     };
-    governanceMode: "default" | "agent-owned";
+    /**
+     * The POD's mode, read from its class rows (`readPodGovernanceMode`):
+     * `optimistic` (every write that stays inside applies with Undo; outward
+     * sends, purges, hard deletes, members and keys ask), `careful` (only
+     * reversible writes apply), or `custom` (the switches under Advanced say
+     * otherwise).
+     */
+    podMode: "optimistic" | "careful" | "custom";
     proposalApprovalPolicy: "owner_and_admins" | "any_editor" | "admins_only";
-    /** Always true: rung 2.5 proposes every destructive action, in every mode. */
+    /**
+     * Whether rung 2.5 proposes EVERY destructive action: true unless the
+     * pod's `@internal` row is on, which applies a soft delete or an archive
+     * (a purge, a merge and a hard delete still ask).
+     */
     destructiveAlwaysPropose: boolean;
     destructiveActions: readonly string[];
     navigationPermissions: {
@@ -826,11 +849,18 @@ export async function getEffectiveGovernance(
   const probeOf = (glob: string) => `${glob.slice(0, -2)}.__any_action__`;
   const globProbes = new Map<string, string>();
 
+  const orchestratorOf =
+    opts.userId && opts.agentUserId
+      ? await (
+          await import("../services/agent-dispatch/orchestrator.js")
+        ).orchestratorProof(opts.userId, opts.agentUserId)
+      : null;
   const [effective, agentOverrides] = await Promise.all([
     resolveEffectiveAgentVerdicts({
       db,
       workspaceId,
       agentUserId: opts.agentUserId ?? null,
+      orchestratorOf,
       eventKeys: (rules) => {
         const ruleTargets = rules
           .filter((r) => r.targetKind === "action" && !r.targetSubjectId)
@@ -863,12 +893,22 @@ export async function getEffectiveGovernance(
     // `governance-rule-reads` module (the Rules editor's predicate and lens).
     listAgentGovernanceOverrides(workspaceId),
   ]);
+  // The pod's mode from the rows the lens already read (its class rows are
+  // `any` / pod / action, so every lens holds them): the same derivation as
+  // `readPodGovernanceMode`, with no second read.
+  const podMode = podGovernanceModeOf((pattern) =>
+    effective.rules.some(
+      (r) =>
+        r.principalKind === "any" &&
+        r.scopeKind === "pod" &&
+        r.targetKind === "action" &&
+        r.targetPattern === pattern &&
+        !r.targetSubjectId &&
+        r.verdict === "auto"
+    )
+  );
 
   const settings = effective.settings;
-  const governanceMode =
-    getWorkspaceGovernanceMode(settings) === "agent-owned"
-      ? "agent-owned"
-      : "default";
   const proposalApprovalPolicy =
     settings?.aiGovernance?.proposalApprovalPolicy ?? "owner_and_admins";
 
@@ -880,9 +920,15 @@ export async function getEffectiveGovernance(
       r.targetKind === "action" &&
       !r.targetSubjectId
   );
+  // A pod class row is a switch position, never a rule: an off switch
+  // (`propose`) is not an "always asks" pattern.
   const proposeRulePatterns = new Set(
     everyAgentRows
-      .filter((r) => r.verdict === "propose")
+      .filter(
+        (r) =>
+          r.verdict === "propose" &&
+          !(POD_CLASS_PATTERNS as readonly string[]).includes(r.targetPattern)
+      )
       .map((r) => r.targetPattern)
   );
 
@@ -908,12 +954,11 @@ export async function getEffectiveGovernance(
           "a write the door forces to review (scope, criteria, a possible duplicate, a lifecycle move)",
         ],
       },
-      governanceMode,
+      podMode: podMode.mode,
       proposalApprovalPolicy,
-      // Rung 2.5 proposes every destructive action in every mode; its only
-      // opt-out (`allowDestructiveAutoApprove`) is set by no caller
-      // (`allow-destructive-never-set.tripwire.test.ts`).
-      destructiveAlwaysPropose: true,
+      // Rung 2.5 proposes every destructive action unless the pod's
+      // `@internal` row yields it for a soft delete or an archive.
+      destructiveAlwaysPropose: !podMode.switches["@internal"],
       destructiveActions: DESTRUCTIVE_ACTIONS,
       navigationPermissions: settings?.aiGovernance?.navigationPermissions ?? {
         autoApprove: false,
@@ -1236,6 +1281,13 @@ export interface PermissionCheckBaseOpts {
    */
   ruleSubject?: RuleSubject;
   /**
+   * The hand-off gate (`gateAgentHandOff`) PROVED the acting agent is the
+   * person's current orchestrator: only then may their "my orchestrator may
+   * hand work without asking" row for the space match (rung 2.8). Set ONLY
+   * by that gate, for `focus_session/assign_agent`.
+   */
+  orchestratorOf?: OrchestratorProof | null;
+  /**
    * The duplicate door (`findDuplicateCandidates`) found a possible twin of
    * this create (same kind, same name or strong identity, as a record or a
    * pending proposal). An AI write is then proposed with the
@@ -1391,6 +1443,10 @@ export async function checkPermissionOrPropose(
     );
     return { denied: true, reason: "Permission check error" };
   }
+  // D4 shadow (finding 960ff25a): inside an AI-service turn with no agent on
+  // this write, log what the gate would decide with the turn's `act.sub` as
+  // the agent. Measures only: not awaited, never changes `result`.
+  shadowD4Verdict(opts, verdictOf(result), previewPermissionDecision);
   // D6: a write (executed OR proposed) attributed to a STALE session is the
   // agent coming back — revive the session and its stale run. Here because
   // this is the one door every governed write passes; never on a denial,
@@ -1618,7 +1674,6 @@ function anonymousPolicyInput(facts: AnonymousPolicyFacts): AgentPolicyInput {
     capabilityGovernance: undefined, // rung 2.7
     capabilityExecMode: undefined, // rung 2.7
     ceilingVerdict: undefined, // rung 2.56 — DEFERRED (see table above)
-    allowDestructiveAutoApprove: undefined, // never: no "Crazy" mode here
     // B3: the own-organise class needs an ATTRIBUTED agent and its key's own
     // records — an unattributed write is never "its own".
     ownWorkOrganise: undefined,
@@ -2313,10 +2368,13 @@ async function evaluatePermission(
         string,
         unknown
       > | null;
-      const subjectUoValidated =
+      // A team pod files every observation about a member for review
+      // (R4: `observationValidatedOnThisPod`, services/pod-purpose).
+      const subjectUoValidated = await observationValidatedOnThisPod(
         typeof dataProperties?.uo_validated === "boolean"
           ? dataProperties.uo_validated
-          : undefined;
+          : undefined
+      );
 
       // #4 instruction-provenance ACTIVATION: resolve the acting channel for
       // this agent turn. An explicit `opts.channelId` (a future per-turn routing
@@ -2363,6 +2421,7 @@ async function evaluatePermission(
         heldAsDraft: opts.heldAsDraft,
         heldBeforeAnyEffect: opts.heldBeforeAnyEffect,
         ...(opts.ruleSubject ? { ruleSubject: opts.ruleSubject } : {}),
+        ...(opts.orchestratorOf ? { orchestratorOf: opts.orchestratorOf } : {}),
         podAdminSchemaChange,
         agentHtmlPage,
         // #4 instruction-provenance (rung 2.55): the acting channel + the human
@@ -2888,10 +2947,13 @@ async function evaluatePermission(
         string,
         unknown
       > | null;
-      const subjectUoValidated =
+      // A team pod files every observation about a member for review
+      // (R4: `observationValidatedOnThisPod`, services/pod-purpose).
+      const subjectUoValidated = await observationValidatedOnThisPod(
         typeof dataProperties?.uo_validated === "boolean"
           ? dataProperties.uo_validated
-          : undefined;
+          : undefined
+      );
 
       // rung 2.8 — the ONE user-editable governance store.
       // `includeAgentPrincipal: false`: there is no agent user here to attribute
@@ -3694,10 +3756,29 @@ export function buildProposalSummary(
         ? data.agentName
         : "another agent";
     const noun = resolveObjectNoun("session").toLowerCase();
-    if (action === "remove_agent" || typeof data.removeAgentId === "string") {
+    // A REASSIGN (plan 50e1ee8e W2): one hand-off carrying both halves.
+    const reassign =
+      action === "assign_agent" &&
+      typeof data.removeAgentId === "string" &&
+      typeof data.addAgentId === "string";
+    if (
+      !reassign &&
+      (action === "remove_agent" || typeof data.removeAgentId === "string")
+    ) {
       return name
         ? `Take ${agent} off ${noun} "${name}"`
         : `Take ${agent} off a ${noun}`;
+    }
+    if (reassign) {
+      const replaced =
+        typeof data.removedAgentName === "string" &&
+        data.removedAgentName.trim()
+          ? data.removedAgentName
+          : "another agent";
+      const asRole = handedRoleClause(data);
+      return name
+        ? `Hand ${noun} "${name}" to ${agent}${asRole} in place of ${replaced}`
+        : `Hand a ${noun} to ${agent}${asRole} in place of ${replaced}`;
     }
     // The role it wears for this work travels with the hand (`handedRole`).
     const as = handedRoleClause(data);

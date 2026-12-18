@@ -1893,6 +1893,42 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
   },
   {
     /**
+     * An ANSWER was stored but could not be fully acted on: the answer
+     * router (`services/reactions/answer-router.ts`) hit a passing fault on
+     * the reactions job's last try (pg-boss's own count), so it gave up. One
+     * kind may have acted and another not: the words say "fully". Without
+     * this the answer would sit on its card with nothing done and nobody
+     * told (effect-contract plan, D6). Producer: `routeAnswerEffect`, once
+     * per answer (`groupKey`: the session and the answer's time). `sourceId`
+     * is the session. It promises no retry: the card's answer door refuses
+     * a slot already answered (`requireOpenAsk`, `answer-slot.ts`), so the
+     * person cannot answer it again from the card; it says what happened and
+     * opens the session.
+     */
+    type: "session.answer_not_acted",
+    category: "system",
+    label: "Answer not fully acted on",
+    icon: "alert-triangle",
+    priority: "high",
+    titleTemplate: 'Your answer to "{{expectedLabel}}" was not fully acted on',
+    bodyTemplate:
+      "Your answer is saved, but Synap could not fully act on it after {{tries}} tries, so some of what waited on it may not have moved. Open the session to see where it stands.",
+    defaultChannels: ["in_app"],
+    ttl: 0,
+    dedupeWindowMs: NOTIFICATION_REPEAT_WINDOW_MS,
+    // The pod writes it on nobody's behalf (as `session.unblocked`).
+    needsYou: "from_system",
+    actions: [
+      {
+        id: "view",
+        label: "Open Session",
+        variant: "primary",
+        handler: { type: "navigate-object", kind: "session" },
+      },
+    ],
+  },
+  {
+    /**
      * A GOAL this session waited on (`blocked_by`) was DROPPED: it did not
      * deliver, so the session waits until its owner re-plans. A goal that
      * closed is `session.unblocked` instead, once nothing else holds the

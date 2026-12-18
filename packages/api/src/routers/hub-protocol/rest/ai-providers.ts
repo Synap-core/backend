@@ -483,6 +483,7 @@ export function registerAiProvidersRoutes(app: HubHono): void {
         rateLimit: existing.rateLimit ?? undefined,
         extraBody: existing.extraBody ?? undefined,
         systemPromptPrefix: existing.systemPromptPrefix ?? undefined,
+        transcriptionModel: existing.transcriptionModel ?? undefined,
         metadata: existing.metadata,
         encryptedApiKey: existing.encryptedApiKey,
         keepExistingKey: true,

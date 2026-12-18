@@ -93,6 +93,7 @@ const LEAN_FIELDS = [
   "reviewLater",
   "blocksOpenPr",
   "by",
+  "goal",
 ] as const satisfies ReadonlyArray<keyof Signal>;
 
 export function leanSignal(s: Signal): Signal {

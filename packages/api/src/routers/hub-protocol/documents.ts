@@ -37,6 +37,7 @@ import {
   drizzleSql,
   type CreateDocumentInput,
   holdsAskDefinition,
+  assertNoUnfiledAskDefinition,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { auditLog } from "../../utils/audit-log.js";
@@ -63,6 +64,7 @@ import {
 import {
   applyDocumentPatch,
   loadPatchDocument,
+  type DiagnosticsOutcome,
 } from "../../services/document-patch/apply-document-patch.js";
 import { DocumentPatchOpsSchema } from "../../services/document-patch/patch-ops.js";
 import { materializeAskDefinitions } from "../../services/document-patch/materialize-asks.js";
@@ -73,14 +75,66 @@ import {
 } from "../../services/document-scope/document-scope.js";
 import {
   DOCUMENT_READ_FORMATS,
+  type DocumentReadFormat,
   currentDiagnostics,
   projectAgentDocument,
+  projectAgentDocumentAt,
   readsAsMarkdown,
   readsAsPage,
   unparsedDiagnostics,
 } from "../../services/document-patch/read-document.js";
+import { DOCUMENT_AT_MAX_LENGTH } from "../../services/document-patch/document-at.js";
+import { readDocumentAt } from "../../services/document-patch/read-document-at.js";
 
 const logger = createLogger({ module: "hub-documents" });
+
+/**
+ * The agent read AT a state (`at`): the same projection as the plain read,
+ * on the same read floor (`readDocumentAt` → `loadReadableDocument`, the
+ * floor `documents.get` applies). A past state is served as it was stored:
+ * its diagnostics are not checked (they describe what renders NOW), and a
+ * binary past state names no file door (that door signs the current bytes).
+ */
+async function readAgentDocumentAt(
+  userId: string,
+  input: { documentId: string; format: DocumentReadFormat; at: string }
+) {
+  const read = await readDocumentAt(userId, input.documentId, input.at);
+  const { document: doc, content: raw } = read;
+  const omitted = read.omitted
+    ? {
+        fileUrlPath: read.at.isLatest
+          ? await readableFileEntityIdForDocument(userId, doc).then(
+              (entityId) => (entityId ? `/api/hub/files/${entityId}/url` : null)
+            )
+          : null,
+      }
+    : undefined;
+  const diagnostics: DiagnosticsOutcome = !read.at.isLatest
+    ? {
+        items: null,
+        error: "Not checked: a past version is read as it was stored.",
+      }
+    : readsAsMarkdown(doc, raw) || readsAsPage(doc, raw)
+      ? await currentDiagnostics({
+          documentId: doc.id,
+          workspaceId: doc.workspaceId ?? null,
+          type: doc.type,
+          metadata: doc.metadata,
+          revision: doc.contentRevision,
+          content: raw,
+          readerUserId: userId,
+        })
+      : unparsedDiagnostics(doc, raw);
+  return projectAgentDocumentAt(
+    doc,
+    raw,
+    input.format,
+    diagnostics,
+    omitted,
+    read.at
+  );
+}
 
 export const documentsRouter = router({
   /**
@@ -345,6 +399,20 @@ export const documentsRouter = router({
         // Best-effort — a lookup hiccup must never block a real write.
         logger.warn({ err, userId }, "document dedup lookup failed — writing");
       }
+      // The markdown a question can live in (no url, markdown type): ONE place.
+      // A question there is filed for an agent (below, once governance's dry
+      // run passes); anyone else who cannot file one (an unattributed key) is
+      // refused HERE, before anything is recorded or proposed; a person's
+      // write keeps its bytes (`ask-definition-guard.ts`).
+      const askText =
+        !input.url &&
+        normalizeDocumentType(input.type, "markdown") === "markdown" &&
+        input.content
+          ? input.content
+          : null;
+      if (askText !== null && !actingAgent) {
+        assertNoUnfiledAskDefinition([askText], null, "write", "document");
+      }
       const requestedEvent = await auditLog({
         subjectType: "document",
         action: "create",
@@ -414,15 +482,9 @@ export const documentsRouter = router({
       // (`materialize-asks.ts`). Filed only once a dry run of governance (and
       // the agent's proposal cap) does not refuse the write; a replay that
       // already landed returned above and files nothing.
-      if (
-        actingAgent &&
-        !input.url &&
-        normalizeDocumentType(input.type, "markdown") === "markdown" &&
-        input.content &&
-        holdsAskDefinition([input.content])
-      ) {
+      if (askText !== null && actingAgent && holdsAskDefinition([askText])) {
         await assertQuestionMayBeFiled(gateOpts, actingAgent);
-        const materialized = await materializeAskDefinitions([input.content], {
+        const materialized = await materializeAskDefinitions([askText], {
           userId,
           agentUserId: actingAgent,
           sessionId: ambientSessionOf(ctx),
@@ -662,9 +724,25 @@ export const documentsRouter = router({
         documentId: z.string().uuid(),
         userId: z.string(),
         format: z.enum(DOCUMENT_READ_FORMATS).default("raw"),
+        /**
+         * Which state to read (`document-at.ts`): `latest` (default), `released`,
+         * a release number, a version id or a release label. Only `latest`
+         * carries `revision`; the answer's `at` says which ref resolved.
+         * Absent, the answer is exactly the one this door always gave.
+         */
+        at: z.string().trim().max(DOCUMENT_AT_MAX_LENGTH).optional(),
       })
     )
     .query(async ({ input, ctx }) => {
+      if (input.at !== undefined) {
+        return {
+          document: await readAgentDocumentAt(ctx.userId!, {
+            documentId: input.documentId,
+            format: input.format,
+            at: input.at,
+          }),
+        };
+      }
       const callerContext = await createHubProtocolCallerContext(
         ctx.userId!,
         ctx.scopes || []

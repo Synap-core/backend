@@ -56,6 +56,7 @@ import {
   users,
   workUnitActorOf,
   writeSessionPatch,
+  type RosterReplaced,
 } from "@synap/database";
 import {
   claimRun,
@@ -63,6 +64,10 @@ import {
   runnerMachineSql,
   runSupersededBody,
 } from "../../../services/focus-sessions/run-fence.js";
+import {
+  GithubPassError,
+  mintGithubPass,
+} from "../../../services/github/github-pass.js";
 import {
   computerWakeView,
   type ComputerWakeView,
@@ -130,6 +135,14 @@ import {
 import { listNeedsYouOwed } from "../../../services/signals/needs-you-owed.js";
 import { sessionStarterNames } from "../../../services/focus-sessions/draft-asks.js";
 import { withoutServerOwnedSessionMetadata } from "../../../services/focus-sessions/session-metadata.js";
+import {
+  agentWholesaleRoster,
+  REMOVE_AS,
+  REMOVE_AS_WITHOUT_REMOVAL_SENTENCE,
+  reassignReplaces,
+  tellRoomOfRosterReplace,
+  WHOLESALE_DROP_SENTENCE,
+} from "../../../services/focus-sessions/child-run-acts.js";
 import {
   resolveHandRole,
   ROLE_WITHOUT_HAND_SENTENCE,
@@ -255,7 +268,7 @@ import {
   sessionHandOffRefusal,
   type AgentHandOffDecision,
 } from "../../../services/focus-sessions/agent-hand-off.js";
-import { actingAgentUserId, createHubProtocolCallerContext } from "../utils.js";
+import { createHubProtocolCallerContext, hubActingAgent } from "../utils.js";
 import { revertSession } from "../../../services/focus-sessions/revert-session.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
 import { canUserSeeChannel } from "../../../utils/channel-visibility.js";
@@ -272,6 +285,7 @@ import {
   readSessionDeploys,
   SESSION_READ_DETAIL_ERROR,
 } from "../../../services/focus-sessions/session-lean.js";
+import { readSessionBrief } from "../../../services/focus-sessions/session-brief.js";
 
 /**
  * The computer an agent runs on (its host, or itself for a `machine` agent),
@@ -631,6 +645,16 @@ const CreateBodySchema = z
      * `deduped: true` (near-goal sessions ride `dedupCandidates`).
      */
     forceCreate: z.boolean().optional(),
+    /**
+     * The agent this start is governed as, for a key that is not itself an
+     * agent: the first-party IS naming the persona it runs (PATCH's rule,
+     * `hubActingAgent`). Only an agent of the key's person, and on a
+     * pod-signed IS turn only the agent the pod signed for it (403
+     * otherwise); an agent key's own identity always wins. With it, `agentIds` on the
+     * create is that agent's hand-off, decided by `gateAgentHandOff`, never
+     * the person's ungoverned add.
+     */
+    agentUserId: z.string().uuid().optional(),
   })
   .refine((b) => !!b.workspaceId || !!b.projectId || !!b.trackId, {
     message: "Provide a workspaceId, a projectId or a trackId",
@@ -728,6 +752,11 @@ const UpdateBodySchema = z.object({
   // agent removing ITSELF, apply at once; an agent removing ANOTHER agent
   // asks its own door (`focus_session/remove_agent`, `gateAgentRemoval`).
   removeAgentId: z.string().min(1).optional(),
+  // With `removeAgentId`: what the removal IS (plan 50e1ee8e W2, child acts):
+  // `stop` (the agent's run ends now) or `take_over` (the person takes the
+  // session over); its run is fenced with that cause and the room says who.
+  // Without it, a removal sent with an `addAgentId` is a reassign.
+  removeAs: z.enum(REMOVE_AS).optional(),
   // What the session must yield: UPSERTED by key onto the stored lists,
   // then written through `expectedOutputs` / `criteria` below (one merge).
   outcomes: outcomeDeclarationsSchema.optional(),
@@ -899,6 +928,13 @@ const RelayAnswerBodySchema = RelaySessionAnswerInputSchema;
 /** The long-poll's query: the poll cursor, plus a bounded wait (V1 G4). */
 /** `POST /focus-sessions/:id/run-claim` (0510): the run's process, as its X-Synap-Process. */
 const RunClaimBodySchema = z.object({ process: z.string().min(1).max(300) });
+
+/** `POST /focus-sessions/:id/github-pass` (design 2763e190 G2b): the run that asks. */
+const GithubPassBodySchema = z.object({
+  process: z.string().min(1).max(300),
+  epoch: z.number().int().min(1),
+  repositories: z.array(z.string().min(3).max(201)).min(1).max(20).optional(),
+});
 
 const SessionAnswersWaitQuerySchema = z.object({
   since: z
@@ -1764,6 +1800,50 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
   });
 
   registerOpenApi(app, {
+    method: "post",
+    path: "/focus-sessions/:id/github-pass",
+    tags: ["FocusSessions"],
+    summary: "Get a GitHub token for the live claimed run",
+    description:
+      "Design 2763e190 G2b: a worker run asks for a GitHub App token narrowed " +
+      "to the repositories its person allowed agents to push to " +
+      "(`repositories` narrows them further; default: all of them), with " +
+      "write access to push a branch and open its change for review (the " +
+      "answer's `permissions`), valid at most one hour. Answered " +
+      "only for the LIVE CLAIMED run: the process and `epoch` of its " +
+      "run-claim. 409 `RUN_SUPERSEDED` for a stale epoch or a replaced run " +
+      "(stop, do not push); 409 `RUN_NOT_CLAIMED` / `RUN_NOT_LIVE`; 403 " +
+      "`GITHUB_PUSH_NOT_GRANTED` when the person has not allowed agents to " +
+      "push, `GITHUB_REPOS_NOT_GRANTED` when none of the asked repositories " +
+      "is allowed, `SESSION_NOT_YOURS`; 412 `GITHUB_POD_NOT_ENROLLED`. The " +
+      "token is never stored or logged by the pod: keep it in memory and " +
+      "never print it.",
+    request: {
+      params: z.object({ id: z.string().uuid() }),
+      body: GithubPassBodySchema,
+    },
+    responses: {
+      200: {
+        description: "The pass",
+        schema: z.object({
+          token: z.string(),
+          expiresAt: z.string(),
+          repositories: z.array(z.string()),
+          permissions: z.record(z.string(), z.string()),
+        }),
+      },
+      400: { description: "Bad request", schema: ErrorSchema },
+      403: { description: "Refused", schema: ErrorSchema },
+      409: { description: "Not the live claimed run", schema: ErrorSchema },
+      412: { description: "The pod is not enrolled", schema: ErrorSchema },
+      429: { description: "Too many passes", schema: ErrorSchema },
+      500: { description: "Internal error", schema: ErrorSchema },
+      502: { description: "The Control Plane failed", schema: ErrorSchema },
+      503: { description: "No Control Plane", schema: ErrorSchema },
+    },
+  });
+
+  registerOpenApi(app, {
     method: "get",
     path: "/focus-sessions/:id/answers",
     tags: ["FocusSessions"],
@@ -2284,8 +2364,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         });
       }
 
-      // `?detail=` (C8), the same three values as MCP `synap_get_session`:
-      // `full` (default) · `lean` (a wake's read) · `deploys` (by `commitSha`).
+      // `?detail=` (C8), the same values as MCP `synap_get_session`:
+      // `full` (default) · `lean` (a wake's read) · `deploys` (by `commitSha`)
+      // · `brief` (what a fresh conversation starts from, capped).
       const detail = parseSessionReadDetail(c.req.query("detail"));
       if (detail === null) {
         return c.json(
@@ -2300,6 +2381,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
             commitSha: c.req.query("commitSha") || undefined,
           })
         );
+      }
+      if (detail === "brief") {
+        return c.json(await readSessionBrief(row, { userId: acting.userId }));
       }
       if (detail === "lean") {
         const lean = await readLeanSession(row, { userId: acting.userId });
@@ -2433,7 +2517,21 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // Capture agent so focus_session.create auto-approves; otherwise keep the
       // caller's own agent identity (normal governance).
       const ctxAgentUserId = c.get("agentUserId") as string | undefined;
-      const agentUserId = await resolveCaptureActorUserId(c, ctxAgentUserId);
+      // The acting agent, PATCH's resolution (`hubActingAgent`): the IS (an
+      // `is_internal` key) names its persona in the body; any other key's own
+      // agent wins; a body agent that is not the key's person's, or not the
+      // agent the pod signed this IS turn for, is refused (FORBIDDEN → 403
+      // through the catch below). The session-first flags below stay keyed
+      // on the KEY's agent (`ctxAgentUserId`).
+      const resolvedAgentUserId = await hubActingAgent(
+        c,
+        userId,
+        body.agentUserId
+      );
+      const agentUserId =
+        body.agentUserId !== undefined
+          ? resolvedAgentUserId
+          : await resolveCaptureActorUserId(c, resolvedAgentUserId);
       const result = await createFocusSession({
         userId,
         workspaceId,
@@ -2527,6 +2625,16 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         ...(result.offers ? { offers: result.offers } : {}),
         ...(result.adopted ? { adopted: true } : {}),
         ...(result.targets ? { targets: result.targets } : {}),
+        // The agents this start handed the session to, one decision each, as
+        // PATCH says them: `proposed` (NOT on the roster until a person
+        // approves; its proposalId and reviewUrl), `denied` (its reason),
+        // `granted`. Dropping them hid a held or refused hand-off.
+        ...(result.handOffs ? { handOffs: result.handOffs } : {}),
+        // What the start did not keep as sent: said back, never silent.
+        ...(result.warnings ? { warnings: result.warnings } : {}),
+        // Bind on facts (an agent's start): the one line saying which
+        // playbook the pod bound and why, or why none.
+        ...(result.binding ? { binding: result.binding } : {}),
         // Born into a stage that moves the subject: what the move did.
         ...(result.subjectMove ? { subjectMove: result.subjectMove } : {}),
       });
@@ -2771,19 +2879,17 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         : undefined;
 
       // Step 3: governance membrane. The write is governed as the KEY's agent —
-      // `actingAgentUserId`, the ONE resolution the hub tRPC routers use (with
-      // the same `is_internal` carve-out as `getCaller`: the IS names the
-      // persona it runs in the body). A body `agentUserId` is honoured only for
+      // `hubActingAgent` (`actingAgentUserId`, the ONE resolution the hub tRPC
+      // routers use, with the same `is_internal` carve-out as `getCaller`: the
+      // IS names the persona it runs in the body, and a pod-signed IS turn
+      // only the agent the pod signed for it). A body `agentUserId` is honoured only for
       // a key that is not itself an agent, and only for an agent of the key's
       // person; anyone else's agent is refused (FORBIDDEN → 403). With no body
       // agent, the capture path (X-Capture: 1) attributes the write to the
       // seeded Capture agent so focus_session.update auto-approves.
-      const keyAgentUserId =
-        c.get("keyType") === "is_internal"
-          ? undefined
-          : (c.get("agentUserId") as string | undefined);
-      const resolvedAgentUserId = await actingAgentUserId(
-        { agentUserId: keyAgentUserId, userId },
+      const resolvedAgentUserId = await hubActingAgent(
+        c,
+        userId,
         patch.agentUserId
       );
       const agentUserId =
@@ -2805,7 +2911,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // the reply names the card they have. Before the membrane, so a
       // proposal never carries the twin either. A pod-run agent's turn calls
       // with the AI service's internal key, which names no acting agent here
-      // (`keyAgentUserId` above): it is an agent's write all the same — the
+      // (`hubActingAgent` above): it is an agent's write all the same — the
       // live twin (session cf60123c) was filed exactly that way (`update_run`).
       let deduped: DedupedQuestion[] = [];
       if (
@@ -2867,6 +2973,41 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         if (!r.ok) return c.json({ error: r.message, code: r.code }, 400);
         handRole = r.role;
       }
+      if (patch.removeAs !== undefined && patch.removeAgentId === undefined) {
+        return c.json({ error: REMOVE_AS_WITHOUT_REMOVAL_SENTENCE }, 400);
+      }
+      // An AGENT's wholesale roster never takes ANOTHER agent off ungated
+      // (the #1761 rule): one plain swap becomes the reassign below (ONE
+      // hand-off proposal carrying the removal, never auto-granted); any
+      // other list that leaves an agent out is refused, nothing written.
+      if (agentUserId && patch.agentIds !== undefined) {
+        const wholesale = agentWholesaleRoster(
+          agentUserId,
+          Array.isArray(existing.agentIds) ? existing.agentIds : [],
+          patch.agentIds
+        );
+        if (wholesale.kind === "refuse") {
+          return c.json({ error: WHOLESALE_DROP_SENTENCE }, 400);
+        }
+        if (wholesale.kind === "swap") {
+          if (
+            patch.addAgentId !== undefined ||
+            patch.removeAgentId !== undefined
+          ) {
+            return c.json({ error: WHOLESALE_DROP_SENTENCE }, 400);
+          }
+          delete patch.agentIds;
+          patch.addAgentId = wholesale.addAgentId;
+          patch.removeAgentId = wholesale.removeAgentId;
+        }
+      }
+      // An agent's REASSIGN (hands the session to one agent, takes ANOTHER
+      // off in the same act): ONE hand-off proposal carrying both halves,
+      // never auto-granted (`replacesAgentId`).
+      const replaces =
+        agentUserId && patch.addAgentId !== undefined
+          ? reassignReplaces(agentUserId, patch.addAgentId, patch)
+          : undefined;
       if (!agentUserId && patch.addAgentId !== undefined) {
         // A PERSON's own add: no governance, but THE route's refusal for the
         // session (`sessionHandOffRefusal`, the MCP and tRPC doors' rule).
@@ -2898,6 +3039,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
             ...(handRole && agentId === patch.addAgentId?.trim()
               ? { handedRole: handRole }
               : {}),
+            ...(replaces && agentId === patch.addAgentId?.trim()
+              ? { replacesAgentId: replaces }
+              : {}),
           });
           if (decision.status === "denied") {
             return c.json({ error: decision.reason }, 403);
@@ -2921,6 +3065,11 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           ) {
             delete patch.addAgentId;
             delete patch.role;
+            // The removal rides the hand-off's proposal: never a second one.
+            if (replaces) {
+              delete patch.removeAgentId;
+              delete patch.removeAs;
+            }
           }
           if (!patchAsksForMore(patch, roster)) {
             const first = proposed[0]!;
@@ -2947,7 +3096,17 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // refusing the session), at once; an agent removing ANOTHER agent asks
       // its own door. Nothing else asked ⇒ its outcome answers.
       let removal: AgentHandOffDecision | undefined;
-      if (patch.removeAgentId !== undefined) {
+      // A PERSON's REASSIGN (an add and a removal of another agent in one
+      // patch) is not applied here: both halves land together, in the
+      // transaction that writes the rest of the patch (`reassignSessionAgent`
+      // below), so a refused or conflicting rest leaves the roster as it was
+      // and the room silent. The MCP door's rule.
+      const personReassign =
+        !agentUserId &&
+        patch.addAgentId !== undefined &&
+        patch.removeAgentId !== undefined &&
+        patch.removeAgentId.trim() !== patch.addAgentId.trim();
+      if (patch.removeAgentId !== undefined && !personReassign) {
         // The one removal path (`removeSessionAgent`), the MCP door's own.
         const removed = await removeSessionAgent({
           userId,
@@ -2955,8 +3114,15 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           session: existing,
           agentId: patch.removeAgentId,
           reasoning: patch.reasoning,
+          ...(patch.removeAs ? { removeAs: patch.removeAs } : {}),
+          // An agent this same act puts on the session (still in the patch:
+          // a person's, or a granted hand-off): the removal is a reassign.
+          ...(patch.addAgentId !== undefined
+            ? { handedToAgentId: patch.addAgentId }
+            : {}),
         });
         delete patch.removeAgentId;
+        delete patch.removeAs;
         removal = removed.removal;
         const roster = removed.agentIds;
         if (removal?.status === "denied") {
@@ -3290,20 +3456,64 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         : null;
 
       let updated: typeof focusSessions.$inferSelect | undefined;
-      try {
-        [updated] = await writeSessionPatch(db, {
+      // A wholesale roster replace that took an agent off: said in the room
+      // after the write, as every door that takes an agent off says it.
+      const rosterChange: { replaced?: RosterReplaced } = {};
+      // A person's reassign, in the same transaction as the row write; said
+      // in the room only after it committed.
+      const reassigned: {
+        agentIds?: string[];
+        afterCommit?: () => Promise<void>;
+      } = {};
+      const writeRow = (database: Parameters<typeof writeSessionPatch>[0]) =>
+        writeSessionPatch(database, {
           sessionId: id,
           set,
           actor: workUnitActorOf(userId, agentUserId),
           hold: patch.hold,
           occurredAt: patch.occurredAt ? new Date(patch.occurredAt) : null,
           expectedStatus: patch.expectedStatus ?? null,
+          onRosterReplaced: (change) => {
+            rosterChange.replaced = change;
+          },
         });
+      try {
+        [updated] = !personReassign
+          ? await writeRow(db)
+          : await db.transaction(async (tx) => {
+              const rows = await writeRow(tx);
+              // AFTER the row update, as the append below: a wholesale
+              // replace sent with it never discards the reassign.
+              const { reassignSessionAgent } =
+                await import("../../../services/focus-sessions/attach-session-agent.js");
+              const r = await reassignSessionAgent({
+                sessionId: id,
+                agentId: patch.addAgentId!,
+                removeAgentId: patch.removeAgentId!,
+                userId,
+                role: handRole?.slug ?? null,
+                actor: { userId, agentUserId: null },
+                ...(patch.removeAs ? { removeAs: patch.removeAs } : {}),
+                tx,
+              });
+              reassigned.afterCommit = r.afterCommit;
+              if (r.detached.status === "detached") {
+                reassigned.agentIds = r.detached.agentIds;
+              }
+              return rows;
+            });
       } catch (err) {
         // Moved between the read above and the write: the same conflict.
         const stale = lifecycleConflictOf(err);
         if (stale) return c.json(stale, 409);
         throw err;
+      }
+      if (rosterChange.replaced) {
+        await tellRoomOfRosterReplace(id, rosterChange.replaced);
+      }
+      await reassigned.afterCommit?.();
+      if (updated && reassigned.agentIds) {
+        updated = { ...updated, agentIds: reassigned.agentIds };
       }
 
       if (updated && ownCriteriaReceiptId) {
@@ -3359,7 +3569,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       // where neither silently discards the other. Folding the append into `set`
       // instead would be a second append implementation with no lock — the exact
       // read-modify-write race the door exists to own.
-      if (updated && patch.addAgentId !== undefined) {
+      if (updated && patch.addAgentId !== undefined && !personReassign) {
         const { attachSessionAgent } =
           await import("../../../services/focus-sessions/attach-session-agent.js");
         const attached = await attachSessionAgent({
@@ -5413,6 +5623,108 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       }
     } catch (err) {
       logger.error({ err, id }, "focus-sessions.run-claim failed");
+      return c.json(
+        { error: err instanceof Error ? err.message : "Unknown error" },
+        httpStatusForTrpcError(err) as never
+      );
+    }
+  });
+
+  /**
+   * POST /focus-sessions/:id/github-pass  `{process, epoch, repositories?}`
+   *
+   * THE GitHub pass (design 2763e190 G2b, `services/github/github-pass.ts`):
+   * a token narrowed to the person's allowed repositories, for the live
+   * claimed run only. `Cache-Control: no-store`; the token is never logged.
+   */
+  app.post("/focus-sessions/:id/github-pass", async (c) => {
+    c.header("Cache-Control", "no-store");
+    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+    }
+    const id = c.req.param("id");
+    if (!isUuid(id)) {
+      return c.json({ error: `Focus session ${id} is not a session id.` }, 400);
+    }
+    const apiKeyId = getRequestApiKeyId();
+    const agentUserId = (c.get("agentUserId") as string | undefined) ?? null;
+    if (!apiKeyId || !agentUserId) {
+      return c.json(
+        {
+          code: "SESSION_NOT_YOURS",
+          error: "A GitHub pass is for an agent's run, asked with its key.",
+        },
+        403
+      );
+    }
+    const body = GithubPassBodySchema.safeParse(
+      await c.req.json().catch(() => null)
+    );
+    const proc = body.success ? parseProcessIdentity(body.data.process) : null;
+    if (!body.success || !proc) {
+      return c.json(
+        {
+          error:
+            'Send {process: "<host>:<pid>:<launchedAtMs>", epoch: <the run-claim epoch>, repositories?: ["owner/name", ...]}.',
+        },
+        400
+      );
+    }
+    try {
+      const acting = await resolveActingContext(c, {});
+      if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      const [place] = await db
+        .select({
+          workspaceId: focusSessions.workspaceId,
+          projectId: focusSessions.projectId,
+          metadata: focusSessions.metadata,
+        })
+        .from(focusSessions)
+        .where(
+          and(eq(focusSessions.id, id), eq(focusSessions.userId, acting.userId))
+        )
+        .limit(1);
+      if (place) {
+        // The pass leads to writes on the session's work: the key's grant
+        // must allow a session update where it counts (the claim's check).
+        const write = {
+          subjectType: "focus_session",
+          action: "update",
+          projectId: place.projectId,
+          data: { id },
+        } as const;
+        const denial = await grantWriteDenial({
+          ...write,
+          workspaceId: await sessionGrantWorkspaceId(place, write),
+        });
+        if (denial) return c.json({ error: denial }, 403);
+      }
+      const pass = await mintGithubPass({
+        sessionId: id,
+        ownerId: acting.userId,
+        agentUserId,
+        apiKeyId,
+        processKey: proc.key,
+        epoch: body.data.epoch,
+        repositories: body.data.repositories,
+        workspaceId: place?.workspaceId ?? null,
+      });
+      return c.json(pass);
+    } catch (err) {
+      if (err instanceof GithubPassError) {
+        if (err.code === "RUN_SUPERSEDED" && err.fence) {
+          return c.json(runSupersededBody(err.fence), 409);
+        }
+        return c.json(
+          {
+            code: err.code,
+            error: err.message,
+            ...(err.cpCode ? { cpCode: err.cpCode } : {}),
+          },
+          err.status
+        );
+      }
+      logger.error({ id }, "focus-sessions.github-pass failed");
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
         httpStatusForTrpcError(err) as never

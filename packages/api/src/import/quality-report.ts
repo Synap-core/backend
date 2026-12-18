@@ -10,6 +10,7 @@
 
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import type { ImportHomesSummary } from "../services/import/structuring.js";
+import { importBodyHash } from "./import-stable-identity.js";
 
 export type QualitySeverity = "info" | "warn" | "blocker";
 
@@ -54,6 +55,8 @@ export type ImportQualityReport = {
      * when the caller measured it (`measureImportIntegrity`).
      */
     lostBodies?: number;
+    /** Files whose text is proposed as an update of a name-matched record. */
+    proposedUpdates?: number;
     foldedFiles?: number;
     pathTwins?: number;
     /** Records drawn out of notes (not a file's own note). */
@@ -117,34 +120,91 @@ export type ImportIntegrity = {
   lostBodies: string[];
   /** Files folded into another row of the run. */
   foldedFiles: string[];
+  /**
+   * Files linked by name to an older record with other text, whose text is
+   * proposed as an update of that record (`planNameMatchedTextUpdates`):
+   * not lost, the reviewer decides.
+   */
+  proposedUpdates?: string[];
   /** Paths written in two Unicode forms (NFC / NFD) for one file name. */
   pathTwins: string[];
 };
 
 /**
+ * Whether the pod record a file's row was linked to by NAME already holds the
+ * file's text (finding 2a73c037: a moved or re-copied vault was refused for
+ * "lost bodies" whose pod copy had the same path and the same hash).
+ *  - The record carries the hash an import stored (`contentHash`, the file's
+ *    whole text): `same` when it equals the file's, else `different`.
+ *  - It carries none (made before stable keys, or by hand): its body decides,
+ *    compared as the pod stores a body (`importBodyHash`). `unknown` until the
+ *    caller has read that body (`pod.body` undefined); a record with no body
+ *    at all does not hold the text.
+ * Pure.
+ */
+export function podHoldsFileText(
+  file: { contentHash?: string; body: string; title: string },
+  pod: {
+    title: string | null;
+    properties: Record<string, unknown>;
+    /** Its body document's text; null when it has none; undefined: not read. */
+    body?: string | null;
+  }
+): "same" | "different" | "unknown" {
+  const stored = pod.properties.contentHash;
+  if (typeof stored === "string" && stored.length > 0) {
+    return file.contentHash !== undefined && stored === file.contentHash
+      ? "same"
+      : "different";
+  }
+  if (pod.body === undefined) return "unknown";
+  const inline = pod.properties.content;
+  const podBody =
+    pod.body ?? (typeof inline === "string" ? inline : null) ?? "";
+  if (!podBody.trim()) return "different";
+  return importBodyHash(podBody, pod.title) ===
+    importBodyHash(file.body, file.title)
+    ? "same"
+    : "different";
+}
+
+/**
  * Measure what a run loses or blurs. `refOfItem(i)` is item i's own row; a
  * row folded into another (`foldedInto`) or linked by name to an older pod
- * record (`linkedByName`) does not write that file's text. `knownPaths` are
- * the paths the source root stored before (as stored). Pure.
+ * record (`linkedByName`) does not write that file's text, unless that record
+ * already holds it (`linkedSameText`, `podHoldsFileText`): nothing is lost
+ * then, nor when the file's text is proposed as an update of that record
+ * (`proposedUpdates`, listed apart: the reviewer decides). `knownPaths` are the paths the source root stored before (as stored).
+ * Pure.
  */
 export function measureImportIntegrity(args: {
   items: ReadonlyArray<{ body?: string; sourceFile?: string; title: string }>;
   refOfItem: (i: number) => string | undefined;
   foldedInto?: ReadonlyMap<string, string>;
   linkedByName?: ReadonlySet<string>;
+  /** Rows linked by name to a pod record that holds the same text. */
+  linkedSameText?: ReadonlySet<string>;
+  /** Rows linked by name whose file's text is proposed as an update. */
+  proposedUpdates?: ReadonlySet<string>;
   /** The run's paths as the caller sent them (before NFC). */
   rawPaths: ReadonlyArray<string>;
   knownPaths?: Iterable<string>;
 }): ImportIntegrity {
   const foldedFiles: string[] = [];
   const lostBodies: string[] = [];
+  const proposedUpdates: string[] = [];
   args.items.forEach((item, i) => {
     if (!item.sourceFile || !item.body?.trim()) return;
     const ref = args.refOfItem(i);
     if (!ref) return;
     const folded = args.foldedInto?.has(ref) ?? false;
     if (folded) foldedFiles.push(item.sourceFile);
-    if (folded || args.linkedByName?.has(ref)) lostBodies.push(item.sourceFile);
+    const linkedByName = args.linkedByName?.has(ref) ?? false;
+    const proposed = linkedByName && (args.proposedUpdates?.has(ref) ?? false);
+    if (proposed && !folded) proposedUpdates.push(item.sourceFile);
+    const linkedAway =
+      linkedByName && !proposed && !(args.linkedSameText?.has(ref) ?? false);
+    if (folded || linkedAway) lostBodies.push(item.sourceFile);
   });
   // Two spellings of one path inside the run (two files would be one), or
   // among the root's stored keys (an earlier run made the same file twice).
@@ -162,7 +222,7 @@ export function measureImportIntegrity(args: {
   const pathTwins = [
     ...new Set([...twinsOf(args.rawPaths), ...twinsOf(args.knownPaths ?? [])]),
   ].sort();
-  return { lostBodies, foldedFiles, pathTwins };
+  return { lostBodies, foldedFiles, pathTwins, proposedUpdates };
 }
 
 /** Bookkeeping fields: a record holding only these has nothing of its own. */
@@ -175,6 +235,7 @@ const isBookkeepingKey = (k: string): boolean =>
     "source",
     "status",
     "importSourceDocumentId",
+    "importSource",
   ].includes(k) ||
   /status$/i.test(k) ||
   /confidence$/i.test(k);
@@ -428,6 +489,15 @@ export function buildImportQualityReport(
       metric: integrity.lostBodies.length,
     });
   }
+  const proposedUpdates = integrity?.proposedUpdates ?? [];
+  if (proposedUpdates.length > 0) {
+    findings.push({
+      id: "proposed-updates",
+      severity: "info",
+      message: `${proposedUpdates.length} file(s) matched by name to an older record with other text: the file's text is proposed as an update of that record, for you to tick in review: ${listed(proposedUpdates)}.`,
+      metric: proposedUpdates.length,
+    });
+  }
   if (integrity && integrity.foldedFiles.length > 0) {
     findings.push({
       id: "folded-files",
@@ -530,6 +600,7 @@ export function buildImportQualityReport(
       ...(integrity
         ? {
             lostBodies: integrity.lostBodies.length,
+            proposedUpdates: proposedUpdates.length,
             foldedFiles: integrity.foldedFiles.length,
             pathTwins: integrity.pathTwins.length,
           }

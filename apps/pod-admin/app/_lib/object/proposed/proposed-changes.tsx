@@ -47,7 +47,7 @@
  * for the one shown (`useProposalReview`).
  */
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button, Spinner } from "@heroui/react";
 import { ChevronLeft, ChevronRight, PenLine, RotateCw } from "lucide-react";
@@ -58,8 +58,8 @@ import {
 import { proposalHeading } from "@synap-core/types/proposals/readings";
 import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 import { trpc } from "../../../../lib/trpc";
-import { formatRelative } from "../../../../lib/format";
-import { useT } from "../../../../lib/i18n/locale-provider";
+import { formatRelative } from "@synap-core/types/value-format";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { useReceiverIdentity } from "../../receiver-shell";
 import {
   ProposalReviewBody,
@@ -128,14 +128,22 @@ export function useProposedChanges(
   {
     onLanded,
     historyLine = false,
+    enabled = true,
   }: {
     onLanded?: () => void;
     /** The page draws the object's history line: a decided request is its entry. */
     historyLine?: boolean;
+    /**
+     * Off while the page does not know the object's id yet, or draws no
+     * change on it (a view that is not a board): nothing is read, nothing
+     * is drawn above it.
+     */
+    enabled?: boolean;
   } = {}
 ): ProposedChanges {
   const list = trpc.proposals.list.useQuery(pendingChangesInput(targetId), {
     staleTime: 30_000,
+    enabled: enabled && targetId.length > 0,
   });
   const utils = trpc.useUtils();
   // `/proposal/<id>` sends a request about this object here with `?change=`.
@@ -322,11 +330,22 @@ type DecidedAs = "line" | "details" | "history";
 function ProposedChangePanel({
   changes,
   shown,
+  takeFocus = false,
 }: {
   changes: ProposedChanges;
   shown: PendingChange;
+  /**
+   * The request waits again because it was undone HERE: the decided line
+   * and its Undo unmounted under the keyboard's focus, so the panel takes it
+   * (dogfood, 17 Dec 2026: it fell to the page). Never on arrival.
+   */
+  takeFocus?: boolean;
 }) {
   const t = useT(PROPOSED_CHANGES_CATALOGS);
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (takeFocus) panel.current?.focus();
+  }, [takeFocus]);
   // The shown one is always in the picker, even when the list has not
   // caught up with it yet (a named request read as still waiting).
   const listed = changes.read.status === "ok" ? changes.read.items : [];
@@ -343,9 +362,11 @@ function ProposedChangePanel({
   const next = items[index + 1];
   return (
     <section
+      ref={panel}
       data-proposed-change={shown.id}
       aria-label={t("panel.label")}
-      className="flex flex-col gap-4"
+      {...(takeFocus ? { tabIndex: -1, "data-took-focus": "" } : {})}
+      className="flex flex-col gap-4 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary/60"
     >
       <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-foreground/70">
         {items.length > 1 && (
@@ -438,7 +459,11 @@ function PickerLine({ change }: { change: PendingChange }) {
   const who =
     proposalRequesterParts(change as ProposalRequesterFacts).actor?.name ??
     null;
-  const when = formatRelative(change.createdAt);
+  // In the reader's language, as the change line under it says its age.
+  const locale = useConsoleLocale();
+  const when = change.createdAt
+    ? formatRelative(change.createdAt, Date.now(), { locale })
+    : "—";
   return (
     <>
       {who
@@ -483,8 +508,15 @@ function NamedRequest({
   const status = typeof data?.status === "string" ? data.status : null;
   const waits = status !== null && isProposalUndecided(status);
   if (read.isLoading || (waits && read.isFetching)) return <RequestLoading />;
+  // Decided here, then waiting again: it was undone on this page.
   if (waits && data)
-    return <ProposedChangePanel changes={changes} shown={data} />;
+    return (
+      <ProposedChangePanel
+        changes={changes}
+        shown={data}
+        takeFocus={changes.justDecidedId === proposalId}
+      />
+    );
   // Decided earlier, on a page whose history line holds it: the object alone.
   if (decidedAs === "history") return <>{children}</>;
   return (

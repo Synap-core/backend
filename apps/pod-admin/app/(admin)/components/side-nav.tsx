@@ -270,7 +270,7 @@ export function SideNav() {
     <nav
       aria-label={t("nav.label")}
       className={[
-        "hidden shrink-0 flex-col overflow-y-auto border-r border-foreground/[0.05] px-2 py-3 md:flex",
+        "pa-chrome hidden shrink-0 flex-col overflow-y-auto border-r border-foreground/[0.05] px-2 py-3 md:flex",
         "w-14 lg:w-56 lg:nav-collapsed:w-14",
       ].join(" ")}
     >

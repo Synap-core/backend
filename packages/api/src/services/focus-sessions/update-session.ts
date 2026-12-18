@@ -16,12 +16,14 @@
 
 import type { ClaimHeldByCriterion } from "./satisfy-expected-output.js";
 import type { PlaybookRunner } from "@synap/playbooks";
+import type { WorkProtocol } from "@synap-core/types/agents";
 import type { EnterStageResult } from "../playbooks/stage-runner.js";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import { dispatchOwed, type OwedEvent } from "@synap/events";
+import { oweOwnAskWithdrawn } from "./own-ask-withdrawn.js";
 import {
   db,
   focusSessions,
@@ -170,7 +172,10 @@ import {
   type BlockGuidance,
   type BlockedSlotRef,
 } from "./block-guidelines.js";
-import { notifySessionNeedsYou } from "./notify-needs-you.js";
+import {
+  notifySessionNeedsYou,
+  settleSessionNeedsYou,
+} from "./notify-needs-you.js";
 import {
   gateAgentHandOff,
   handedOffAgentIds,
@@ -178,7 +183,13 @@ import {
   sessionHandOffRefusal,
   type AgentHandOffDecision,
 } from "./agent-hand-off.js";
+import {
+  reassignReplaces,
+  REMOVE_AS_WITHOUT_REMOVAL_SENTENCE,
+  type RemoveAs,
+} from "./child-run-acts.js";
 import { archivedAnswerHistory } from "./answer-history.js";
+import { escalationStop } from "./ask-escalation-stop.js";
 import {
   assertHandRole,
   ROLE_WITHOUT_HAND_SENTENCE,
@@ -186,6 +197,7 @@ import {
 } from "./hand-role.js";
 import {
   oweSlotsAsked,
+  newQuestionIds,
   posedBy,
   newlyAskedSlots,
   slotsMissingUnblocks,
@@ -331,6 +343,14 @@ export interface UpdateFocusSessionParams {
    * rest of the patch, as its own act.
    */
   removeAgentId?: string;
+  /**
+   * With `removeAgentId`: what the removal IS (plan 50e1ee8e W2, child
+   * acts). `stop`: the agent's run ends now; `take_over`: the person takes
+   * the session over. Its run is fenced with that cause and who did it, and
+   * the room hears it ("Stopped by …", "Taken over by …"). Absent: a plain
+   * removal; with an `addAgentId` in the same patch it is a reassign.
+   */
+  removeAs?: RemoveAs;
   expectedOutputs?: ExpectedOutput[];
   /**
    * A question's life the DOOR vetted (`vetAskResolvesWhen`): the
@@ -505,6 +525,16 @@ export type UpdateFocusSessionResult =
       subSessionsFiled?: string[];
       /** The criteria change, filed on its own beside this proposal. */
       criteriaChange?: CriteriaChangeOutcome;
+      /**
+       * When this proposal IS an agent's hand-off: the work type the agent
+       * will be handed (`AgentHandOffDecision.work`).
+       */
+      work?: WorkProtocol;
+      /**
+       * Parts of the patch the pod did not keep, while the rest was proposed:
+       * today the questions the escalation stop took out (P11).
+       */
+      warnings?: string[];
     }
   | {
       status: "updated";
@@ -2906,6 +2936,59 @@ async function updateSplittingCriteria(
   return { ...rest, criteriaChange };
 }
 
+/**
+ * The items of an agent's patch that each newly POSE a question, with the
+ * slot as that item alone would leave it (`posedBy`, the provenance stamp's
+ * own rule, through the real merge). Pure.
+ */
+function posingItems(
+  stored: OutputItem[],
+  params: Pick<UpdateFocusSessionParams, "expectedOutputs" | "addOutput">
+): Array<{ item: object; slot: ExpectedOutput }> {
+  const posedFrom = (
+    item: object,
+    patch: Parameters<typeof applyOutputMutations>[1]
+  ) => {
+    const after = applyOutputMutations(stored, patch, {
+      keepUnlisted: true,
+    }).outputs;
+    const slot = after.find(posedBy(stored, after));
+    return slot ? [{ item, slot }] : [];
+  };
+  return [
+    ...(params.expectedOutputs ?? []).flatMap((item) =>
+      posedFrom(item, { expectedOutputs: [item] })
+    ),
+    ...(params.addOutput
+      ? posedFrom(params.addOutput, { addOutput: params.addOutput })
+      : []),
+  ];
+}
+
+/** The patch without the stopped items and their ask lives. Pure. */
+function withoutStoppedItems(
+  params: UpdateFocusSessionParams,
+  items: ReadonlySet<object>,
+  labels: ReadonlySet<string | undefined>
+): UpdateFocusSessionParams {
+  const {
+    expectedOutputs: listed,
+    addOutput: added,
+    askLife: lives,
+    ...rest
+  } = params;
+  const kept = listed?.filter((o) => !items.has(o));
+  const keptLives = lives?.filter(
+    (l) => !labels.has(normalizeExpectedLabel(l.label))
+  );
+  return {
+    ...rest,
+    ...(kept?.length ? { expectedOutputs: kept } : {}),
+    ...(added && !items.has(added) ? { addOutput: added } : {}),
+    ...(keptLives?.length ? { askLife: keptLives } : {}),
+  };
+}
+
 export async function updateFocusSession(
   params: UpdateFocusSessionParams
 ): Promise<UpdateFocusSessionResult> {
@@ -3155,6 +3238,57 @@ export async function updateFocusSession(
       if (reasked.length > 0) {
         return { status: "denied", reason: declinedReaskError(reasked) };
       }
+    }
+  }
+
+  // THE ESCALATION STOP (P11): an agent whose questions in this session
+  // were declined or lapsed `ASK_ESCALATION_STOP_AFTER` times poses no new
+  // one here, unless it is a commitment (`isCommitmentSlot`). ONLY THE
+  // QUESTION is refused (review of #2027, item 3): each item that newly poses
+  // a stopped question is taken out of the patch, the rest of it lands, and
+  // the reply names what was not asked. A patch that was only those questions
+  // is refused whole, nothing changed.
+  let stoppedQuestions: string | null = null;
+  if (
+    params.agentUserId &&
+    (params.expectedOutputs !== undefined || params.addOutput)
+  ) {
+    const stored: OutputItem[] = Array.isArray(existing.expectedOutputs)
+      ? (existing.expectedOutputs as OutputItem[])
+      : [];
+    const posing = posingItems(stored, params);
+    const stop = await escalationStop({
+      sessionId,
+      agentUserId: params.agentUserId,
+      outputs: stored,
+      posing: posing.map((p) => p.slot),
+    });
+    if (stop) {
+      const out = posing.filter((p) => stop.stopped.includes(p.slot));
+      params = withoutStoppedItems(
+        params,
+        new Set(out.map((p) => p.item)),
+        new Set(out.map((p) => normalizeExpectedLabel(p.slot.label)))
+      );
+      // What is left, beside what only guards the write (`patchAsksForMore`).
+      if (
+        !patchAsksForMore(
+          {
+            ...params,
+            expectedStatus: undefined,
+            expectedStage: undefined,
+            askLife: undefined,
+          },
+          criteriaChange
+        )
+      ) {
+        return {
+          status: "denied",
+          reason: `${stop.reason} Nothing was changed: your outputs and the session stay as they are.`,
+        };
+      }
+      const names = out.map((p) => `"${p.slot.label}"`).join(", ");
+      stoppedQuestions = `${stop.reason} Not asked: ${names}. Only that was left out: the rest of this update went on as its status says.`;
     }
   }
 
@@ -3443,9 +3577,19 @@ export async function updateFocusSession(
     });
     if (refused) return { status: "denied", reason: refused.line };
   }
+  if (params.removeAs !== undefined && params.removeAgentId === undefined) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: REMOVE_AS_WITHOUT_REMOVAL_SENTENCE,
+    });
+  }
   if (params.addAgentId !== undefined) {
     const [handedTo] = handedOffAgentIds(agentUserId, [params.addAgentId]);
     if (handedTo && agentUserId) {
+      // A REASSIGN by an agent (it hands the session to one agent and takes
+      // ANOTHER off in the same act): ONE proposal carrying both halves,
+      // never auto-granted (`replacesAgentId`).
+      const replaces = reassignReplaces(agentUserId, handedTo, params);
       handOff = await gateAgentHandOff({
         userId,
         agentUserId,
@@ -3455,12 +3599,21 @@ export async function updateFocusSession(
         title: existing.title,
         agentId: handedTo,
         ...(handRole ? { handedRole: handRole } : {}),
+        ...(replaces ? { replacesAgentId: replaces } : {}),
       });
       if (handOff.status === "denied") {
         return { status: "denied", reason: handOff.reason };
       }
       if (handOff.status === "proposed") {
-        params = { ...params, addAgentId: undefined, role: undefined };
+        params = {
+          ...params,
+          addAgentId: undefined,
+          role: undefined,
+          // The removal rides the hand-off's proposal: never a second one.
+          ...(replaces
+            ? { removeAgentId: undefined, removeAs: undefined }
+            : {}),
+        };
         if (!patchAsksForMore(params, criteriaChange)) {
           return {
             status: "proposed",
@@ -3469,6 +3622,8 @@ export async function updateFocusSession(
             summary: handOff.summary,
             reviewPath: handOff.reviewPath,
             reviewUrl: handOff.reviewUrl,
+            ...(handOff.work ? { work: handOff.work } : {}),
+            ...(stoppedQuestions ? { warnings: [stoppedQuestions] } : {}),
           };
         }
       }
@@ -3483,14 +3638,29 @@ export async function updateFocusSession(
   // One path with the Hub PATCH door (`removeSessionAgent`). When nothing
   // else was asked for, its outcome IS the answer.
   let removal: AgentHandOffDecision | undefined;
-  if (params.removeAgentId !== undefined) {
+  // A PERSON's REASSIGN (an add and a removal of another agent in one patch)
+  // is not applied here: both halves land together, in the transaction that
+  // writes the rest of the patch (`reassignSessionAgent` below), so a refused
+  // or conflicting rest leaves the roster as it was and the room silent.
+  const personReassign =
+    !agentUserId &&
+    params.addAgentId !== undefined &&
+    params.removeAgentId !== undefined &&
+    params.removeAgentId.trim() !== params.addAgentId.trim();
+  if (params.removeAgentId !== undefined && !personReassign) {
     const removed = await removeSessionAgent({
       userId,
       agentUserId,
       session: existing,
       agentId: params.removeAgentId,
+      ...(params.removeAs ? { removeAs: params.removeAs } : {}),
+      // An agent this same act puts on the session (still in the patch: a
+      // person's, or a granted hand-off): the removal is a reassign.
+      ...(params.addAgentId !== undefined
+        ? { handedToAgentId: params.addAgentId }
+        : {}),
     });
-    params = { ...params, removeAgentId: undefined };
+    params = { ...params, removeAgentId: undefined, removeAs: undefined };
     removal = removed.removal;
     const roster = removed.agentIds;
     if (removal?.status === "denied") {
@@ -3505,12 +3675,14 @@ export async function updateFocusSession(
           summary: removal.summary,
           reviewPath: removal.reviewPath,
           reviewUrl: removal.reviewUrl,
+          ...(stoppedQuestions ? { warnings: [stoppedQuestions] } : {}),
         };
       }
       return {
         status: "updated",
         session: { ...existing, agentIds: roster },
         ...(removal ? { removal } : {}),
+        ...(stoppedQuestions ? { warnings: [stoppedQuestions] } : {}),
       };
     }
   }
@@ -3560,6 +3732,7 @@ export async function updateFocusSession(
           summary: filing.summary,
           reviewPath: filing.reviewPath,
           reviewUrl: filing.reviewUrl,
+          ...(stoppedQuestions ? { warnings: [stoppedQuestions] } : {}),
         };
       }
     }
@@ -3855,6 +4028,7 @@ export async function updateFocusSession(
       summary: perm.summary,
       reviewPath: perm.reviewPath,
       reviewUrl: perm.reviewUrl,
+      ...(stoppedQuestions ? { warnings: [stoppedQuestions] } : {}),
     };
   }
 
@@ -3897,7 +4071,7 @@ export async function updateFocusSession(
   // and its own idempotency. Deliberately NOT folded into `set` below: assigning
   // `agentIds` here would be a second wholesale writer of the column, which is
   // exactly the shape that left it unappendable in the first place.
-  if (params.addAgentId !== undefined) {
+  if (params.addAgentId !== undefined && !personReassign) {
     const { attachSessionAgent } = await import("./attach-session-agent.js");
     await attachSessionAgent({
       sessionId,
@@ -3906,6 +4080,8 @@ export async function updateFocusSession(
       role: handRole?.slug ?? null,
     });
   }
+  // A person's reassign: said in the room only once its transaction committed.
+  const reassignDone: { afterCommit?: () => Promise<void> } = {};
 
   // addOutput / completeOutput / a full expectedOutputs replace mutate the
   // JSONB deliverables array. Do the read-modify-write inside a transaction
@@ -3929,6 +4105,9 @@ export async function updateFocusSession(
   let outputsAfter: OutputItem[] = [];
   // The `slot_asked` facts this patch (and its grade slots) owed.
   let askedOwed: OwedEvent[] = [];
+  // The agent's own question withdrawn (`retireOutput`): its fact, owed with
+  // the slot write, its room question closed in the same transaction.
+  let ownAskWithdrawnOwed: OwedEvent | undefined;
 
   // UNDO RECORD for an AUTO-APPROVED write: its receipt was minted by the gate
   // above, so the before-state is only knowable here. Stamped only when every
@@ -3941,6 +4120,21 @@ export async function updateFocusSession(
 
   const written = await db
     .transaction(async (tx) => {
+      if (personReassign) {
+        const { reassignSessionAgent } =
+          await import("./attach-session-agent.js");
+        const reassigned = await reassignSessionAgent({
+          sessionId,
+          agentId: params.addAgentId!,
+          removeAgentId: params.removeAgentId!,
+          userId,
+          role: handRole?.slug ?? null,
+          actor: { userId, agentUserId: null },
+          ...(params.removeAs ? { removeAs: params.removeAs } : {}),
+          tx,
+        });
+        reassignDone.afterCommit = reassigned.afterCommit;
+      }
       if (params.workspaceId !== undefined) {
         const { applySessionWorkspaceMove } =
           await import("./move-session-workspace.js");
@@ -4006,6 +4200,26 @@ export async function updateFocusSession(
           changedMeanwhile && typeof params.retireOutput === "string"
             ? retireChangedMeanwhile(params.retireOutput)
             : applied.retireOutput;
+        // Its own question withdrawn: the room question on that slot closes
+        // and the withdrawal is recorded, with the slot or not at all.
+        if (
+          ownAskRetired &&
+          agentUserId &&
+          !changedMeanwhile &&
+          applied.retireOutput?.result === "retired"
+        ) {
+          ownAskWithdrawnOwed = (
+            await oweOwnAskWithdrawn(tx, {
+              sessionId,
+              userId,
+              workspaceId: existing.workspaceId ?? null,
+              channelId: existing.channelId ?? null,
+              agentUserId,
+              label: ownAskRetired,
+              now: new Date(),
+            })
+          ).event;
+        }
         dedupedQuestions = applied.deduped ?? [];
         blockedByThisPatch = newlyBlockedSlots(current, applied.outputs);
         outputsBefore = current;
@@ -4051,6 +4265,7 @@ export async function updateFocusSession(
       throw err;
     });
   if (!Array.isArray(written)) return written;
+  await reassignDone.afterCommit?.();
   const [updated] = written;
   await stampSessionUpdate({
     proposalId: receiptId && undoable ? receiptId : undefined,
@@ -4133,6 +4348,14 @@ export async function updateFocusSession(
         await dropPendingRelayStamps(existing.channelId, label);
       }
     }
+  }
+
+  // Its record, owed with the withdrawal: delivered now (never throws; the
+  // sweeper retries what fails). The session's pointer rows leave the bell
+  // once nothing waits on the person any more (its room question closed).
+  if (ownAskWithdrawnOwed) {
+    await dispatchOwed(ownAskWithdrawnOwed);
+    await settleSessionNeedsYou(sessionId);
   }
 
   // The agent took back its own question (applied, not proposed): the room
@@ -4389,7 +4612,7 @@ export async function updateFocusSession(
   const onFileSkipped = new Set(
     onFile.filter((f) => f.skipped).map((f) => normalizeExpectedLabel(f.label))
   );
-  const warnings = mutatesOutputs
+  const warnings: string[] = mutatesOutputs
     ? [
         ...droppedAskWarnings(declaredOutputs, outputsAfter),
         ...restatedAskHints(declaredOutputs),
@@ -4410,6 +4633,9 @@ export async function updateFocusSession(
         ...dedupedQuestions.map(dedupedQuestionWarning),
       ]
     : [];
+  // The questions the escalation stop took out of this patch (P11): said
+  // first, whatever else the patch did.
+  if (stoppedQuestions) warnings.unshift(stoppedQuestions);
 
   // The asks AS POSED, owed with their writes above: delivered now (never
   // throws; the sweeper retries what fails).
@@ -4424,7 +4650,10 @@ export async function updateFocusSession(
       ? await readAskCost({
           agentUserId,
           outputs: outputsAfter,
-          owedAskIds: askedOwed.map((o) => o.id),
+          owedAskIds: newQuestionIds(askedOwed),
+          // Read once per asking write (F6): the count the fold read before
+          // the lock, plus this write's own asks.
+          askedTodayBefore: askContext?.askedTodayByAgent,
         })
       : null;
   const costLine = askCost ? askCostWarning(askCost) : null;

@@ -16,8 +16,9 @@
  * draws at once; the counts say "…" until both reads are drained, and a pill
  * waits for its health rather than guessing. Each row is identity + one line +
  * one act (`rule-rows.ts` decides which), drawn by the shared
- * `ResponsiveTable`; the row opens `/automations/[id]`. Authoring is not on
- * this page.
+ * `ResponsiveTable`; the row opens `/automations/[id]`. An automation of a
+ * space also has a ⋯ menu with "Move to a space…" (`_lib/move-to-space.tsx`,
+ * the one move door). Authoring is not on this page.
  *
  * Receivers: `?filter=` (active · failing · never-ran · paused · drafts) and
  * `?focus=<automationId>` — Home's "rule never ran" links send both.
@@ -87,6 +88,11 @@ import {
   ruleOriginLabel,
   type ReactionRuleWire,
 } from "./_lib/reaction-rule-rows";
+import {
+  AutomationRowMenu,
+  MoveToSpaceSheet,
+  type MovingAutomation,
+} from "./_lib/move-to-space";
 
 const CATALOGS = { en, fr };
 
@@ -249,6 +255,7 @@ function RulesInner() {
   const callout = filter === "never-ran" ? null : neverRanCallout(all);
 
   const [pending, setPending] = useState<PendingAct | null>(null);
+  const [moving, setMoving] = useState<MovingAutomation | null>(null);
   const [actError, setActError] = useState<string | null>(null);
   const refresh = async () => {
     await Promise.all([
@@ -320,6 +327,16 @@ function RulesInner() {
         ? reactionRuleAction(pod)
         : null
       : ruleRowAction(rule, health);
+    // A space's own automation moves; a pod rule or a pod-wide one does not.
+    const homeId = pod ? null : rule.workspaceId;
+    const menu = homeId ? (
+      <AutomationRowMenu
+        name={rule.name}
+        onMove={() =>
+          setMoving({ id: rule.id, name: rule.name, workspaceId: homeId })
+        }
+      />
+    ) : null;
     return {
       when: pod
         ? pod.when
@@ -328,24 +345,32 @@ function RulesInner() {
             rule.triggerConfig as Record<string, unknown> | null
           ).text,
       runs: pod ? reactionActivityPhrase(pod) : null,
-      origin: ruleOriginLabel(pod ? reactionRuleOrigin(pod) : "yours"),
+      origin:
+        ruleOriginLabel(pod ? reactionRuleOrigin(pod) : "yours") +
+        (pod?.alwaysOnWhy ? " · always on" : ""),
       space: spaceName(rule.workspaceId),
       lastRun: formatRelative(rule.lastRunAt, { empty: "never" }),
       pill: healthReady ? rulePill(rule, health) : undefined,
-      action: act ? (
-        <RuleActButton
-          act={act}
-          onPress={() => {
-            setActError(null);
-            setPending({
-              kind: act,
-              id: rule.id,
-              name: rule.name,
-              ...(pod ? { pod: true as const } : {}),
-            });
-          }}
-        />
-      ) : undefined,
+      action:
+        act || menu ? (
+          <div className="flex items-center justify-end gap-1">
+            {act && (
+              <RuleActButton
+                act={act}
+                onPress={() => {
+                  setActError(null);
+                  setPending({
+                    kind: act,
+                    id: rule.id,
+                    name: rule.name,
+                    ...(pod ? { pod: true as const } : {}),
+                  });
+                }}
+              />
+            )}
+            {menu}
+          </div>
+        ) : undefined,
     };
   }
 
@@ -518,7 +543,7 @@ function RulesInner() {
                 },
               ]}
               action={{
-                width: "6.5rem",
+                width: "9rem",
                 cell: (rule) => view(rule).action,
               }}
               phone={(rule) => {
@@ -623,6 +648,12 @@ function RulesInner() {
           <p className="text-[12.5px] text-status-down">{actError}</p>
         )}
       </ConfirmModal>
+      <MoveToSpaceSheet
+        moving={moving}
+        spaces={spaces.data ?? []}
+        onClose={() => setMoving(null)}
+        onMoved={refresh}
+      />
     </PageShell>
   );
 }

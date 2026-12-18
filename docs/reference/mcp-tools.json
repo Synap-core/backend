@@ -8,7 +8,7 @@
     "group": "Which listing group the tool belongs to: 'entry' tools are listed to every key; other groups are listed to an entry-profile key once unlocked with synap_load_skill('tools:<group>'). A group narrows listing only and is not a permission.",
     "scopes": "Tool definitions declare no required API key scopes. Scope checks (mcp.read / mcp.write) run inside the handlers when a tool is called."
   },
-  "toolCount": 137,
+  "toolCount": 139,
   "entryTools": [
     "synap_ask",
     "synap_orient",
@@ -32,6 +32,7 @@
       "synap_get_document",
       "synap_get_file",
       "synap_get_thread_context",
+      "synap_get_operation",
       "synap_template_health",
       "synap_diagnose",
       "synap_get_entity",
@@ -162,7 +163,8 @@
       "synap_create_verb",
       "synap_list_automations",
       "synap_trigger_automation",
-      "synap_create_automation"
+      "synap_create_automation",
+      "synap_update_automation"
     ]
   },
   "tools": [
@@ -471,7 +473,7 @@
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "Get a document by ID: its markdown `content`, the `revision` to pass back as `baseRevision` when you edit it (synap_update_document), its top-level `sections` (id, owner ai|human, title — you may only rewrite `ai` ones), and `diagnostics` (embeds that will not render, each with a `fix`; null + diagnosticsError when they could not be checked). `format: \"readable\"` replaces every embed with its markdown fallback. Documents are long-form content (meeting notes, research, writeups, reports); get documentId from entity.documentId or search results.",
+      "description": "Get a document by ID: its markdown `content`, the `revision` to pass back as `baseRevision` when you edit it (synap_update_document), its top-level `sections` (id, owner ai|human, title — you may only rewrite `ai` ones), and `diagnostics` (embeds that will not render, each with a `fix`; null + diagnosticsError when they could not be checked). Documents are long-form content (meeting notes, research, writeups, reports); get documentId from entity.documentId or search results.",
       "parameters": [
         {
           "name": "documentId",
@@ -497,6 +499,12 @@
           "type": "number",
           "required": false,
           "description": "Chars to skip (the previous `slice.nextOffset`)"
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "required": false,
+          "description": "latest (default), released, a release number, a version id or a release label. Only latest has a `revision`."
         }
       ],
       "inputSchema": {
@@ -515,6 +523,10 @@
           "offset": {
             "description": "Chars to skip (the previous `slice.nextOffset`)",
             "type": "number"
+          },
+          "at": {
+            "description": "latest (default), released, a release number, a version id or a release label. Only latest has a `revision`.",
+            "type": "string"
           }
         },
         "required": ["documentId"]
@@ -796,6 +808,35 @@
           }
         },
         "required": ["proposalId"]
+      }
+    },
+    {
+      "name": "synap_get_operation",
+      "title": "Get operation",
+      "group": "read",
+      "annotations": {
+        "title": "Get operation",
+        "readOnlyHint": true,
+        "openWorldHint": false
+      },
+      "description": "Read a write that answered `pending` (it was still running when its request's time ran out) by its `operationId`: `running`, `lost` (its request died first), or the write's own reply once it is done or failed. Sending the same call again also returns that reply, and never runs the write twice.",
+      "parameters": [
+        {
+          "name": "operationId",
+          "type": "string",
+          "required": true,
+          "description": "The `operationId` of a `pending` answer, verbatim."
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "description": "The `operationId` of a `pending` answer, verbatim."
+          }
+        },
+        "required": ["operationId"]
       }
     },
     {
@@ -1841,7 +1882,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Create a Document: text to read or write (spec, memo, brief, research, notes, a status read-out, a report's source); a dashboard to monitor is a bento (synap_create_view), not a document of embeds. THREE modes: (1) markdown — `content`, with live embeds (:::synap-view, :::synap-entity, :::synap-cell). (2) a link — `url` (no `content`) for a file or page you have a LINK to but no bytes (a Google Doc, a PDF URL). (3) an HTML artifact — `type: \"html\"`, `content` a whole page to present or share outside the pod (a report: markdown first, its HTML generated from it). Pod admin RUNS it at `/open/<id>` in an isolated frame (scripts run; no network, so inline every script, style, font and image: no CDN; pod data only through the read-only bridge `window.synap.query(op, params)`, on the ops it declares in `reads`; at most 2 MB: a bigger page is refused). The receipt's `warnings` name what will not run. A page is not taken with `url` (send it as `content`) or `entityId` (an entity body is read as markdown): attach it with `attachTo`. Pass `entityId` to make it an existing entity's BODY: an entity has ONE body, so when it already has one the call is REFUSED before anything is written (`replaceBody: true` replaces it on purpose). A RELATED document is its own entity, linked with synap_link_entities. Also creating the entity? Prefer synap_create_entity with `content` (one call; not when the body holds a `:::synap-ask`). Real file bytes: `synap_store_file` (≤10MB inline; bigger: `synap_request_upload`, then `synap_store_file({uploadToken})`). Attachment only happens when the document auto-approved; a proposal-gated one has no row to link yet, and the response says so. Rules for the content: name every record with a marker `[[entity:<id>|<name>]]`, never a raw id. A record the reader must see: a `:::synap-entity` card. A number you measured: a snapshot `:::synap-cell` (`data` + `capturedAt`). An open choice for the person: a `:::synap-ask` block, never a prose question. A decision taken: a `decision` entity (synap_capture it), named with a marker, never only prose. Only synap_create_document (no `attachTo`) and synap_update_document file an ask; other doors refuse it. Syntax, and before a report: synap_load_skill(\"system/synap/document-embeds\").",
+      "description": "Create a Document: text to read or write (spec, memo, brief, research, notes, a status read-out, a report's source); a dashboard to monitor is a bento (synap_create_view), not a document of embeds. THREE modes: (1) markdown — `content`, with live embeds (:::synap-view, :::synap-entity, :::synap-cell). (2) a link — `url` (no `content`) for a file or page you have a LINK to but no bytes (a Google Doc, a PDF URL). (3) an HTML artifact — `type: \"html\"`, `content` a whole page to present or share outside the pod (a report: markdown first, its HTML generated from it). Pod admin RUNS it at `/open/<id>` in an isolated frame (scripts run; no network, so inline every script, style, font and image: no CDN; pod data only through the read-only bridge `window.synap.query(op, params)`, on the ops it declares in `reads`; at most 2 MB: a bigger page is refused). The receipt's `warnings` name what will not run. A page is not taken with `url` (send it as `content`) or `entityId` (an entity body is read as markdown): attach it with `attachTo`. Pass `entityId` to make it an existing entity's BODY: an entity has ONE body, so when it already has one the call is REFUSED before anything is written (`replaceBody: true` replaces it on purpose). A RELATED document is its own entity, linked with synap_link_entities. Also creating the entity? Prefer synap_create_entity with `content` (one call; not when the body holds a `:::synap-ask`). Real file bytes: `synap_store_file` (≤10MB inline; bigger: `synap_request_upload`, then `synap_store_file({uploadToken})`). Attachment only happens when the document auto-approved; a proposal-gated one has no row to link yet, and the response says so. Rules: One document per subject: before creating, look for it (synap_find), and if it exists edit it with synap_update_document; never a sibling \"v2\". Content: name every record with a marker `[[entity:<id>|<name>]]`, never a raw id. A record the reader must see: a `:::synap-entity` card. A number you measured: a snapshot `:::synap-cell` (`data` + `capturedAt`). An open choice for the person: a `:::synap-ask` block, never a prose question. A decision taken: a `decision` entity (synap_capture it), named with a marker, never only prose. Only synap_create_document (no `attachTo`) and synap_update_document file an ask; other doors refuse it. Syntax, and before a report: synap_load_skill(\"system/synap/document-embeds\").",
       "parameters": [
         {
           "name": "attachTo",
@@ -2014,7 +2055,7 @@
         "destructiveHint": true,
         "openWorldHint": false
       },
-      "description": "Edit a document with ops — a section, a passage, an addition — instead of rewriting it. Read it first with synap_get_document and pass its `revision` as `baseRevision`. Ops, applied in order: `upsert_section {id, title, body}` writes ONE `::::synap-section` block by id (replaces your own `ai` section, or appends a new one); `replace_text {old, new}` — `old` must match EXACTLY once, copy it from the document and include enough context (0 or 2+ matches is refused with the count); `append {body}`; `replace_all {content}` (whole body — needs baseRevision, always goes to review); `set_title {title}` renames the document (its one title — a human name, never an id), governed like the other ops; `insert_embed {directive, ref, props?, fallback?, sectionId?|after?}` adds an embed (synap-cell {cellKey} + props, synap-entity {id}, synap-view {viewId}) written for you — never hand-write directive text — at the end, at the end of section `sectionId`, or after the line holding `after`; `set_scope {scope}` sets the living document's scope (same shape as synap_create_document's, null clears it); `set_refresher {automationId}` binds the automation whose runs refresh its AI sections (null unbinds); `replace_block {blockId, html}` (html page) replaces the one element whose `data-block-id` (or slide id) is blockId; the rest stays. Refused: changing a section whose owner is `human` (by any op), and removing an embed unless `allow_removing_embeds: true`. Usually returns 'proposed' (the person reviews a per-section before/after); a governance rule may apply it directly. The response carries `preview` and `diagnostics` (embeds that will not render, each with a `fix` — advisory, never a refusal). A 'changed after you read it' error means re-read and redraft. Rules for the content: name every record with a marker `[[entity:<id>|<name>]]`, never a raw id. A record the reader must see: a `:::synap-entity` card. A number you measured: a snapshot `:::synap-cell` (`data` + `capturedAt`). An open choice for the person: a `:::synap-ask` block, never a prose question. A decision taken: a `decision` entity (synap_capture it), named with a marker, never only prose. Only synap_create_document (no `attachTo`) and synap_update_document file an ask; other doors refuse it. Syntax, and before a report: synap_load_skill(\"system/synap/document-embeds\").",
+      "description": "Edit a document with ops — a section, a passage, an addition — instead of rewriting it. Read it first with synap_get_document and pass its `revision` as `baseRevision`. Ops, applied in order: `upsert_section {id, title, body}` writes ONE `::::synap-section` block by id (replaces your own `ai` section, or appends a new one); `replace_text {old, new}` — `old` must match EXACTLY once, copy it from the document and include enough context (0 or 2+ matches is refused with the count); `append {body}`; `replace_all {content}` (whole body — needs baseRevision, always goes to review); `set_title {title}` renames the document (its one title — a human name, never an id), governed like the other ops; `insert_embed {directive, ref, props?, fallback?, sectionId?|after?}` adds an embed (synap-cell {cellKey} + props, synap-entity {id}, synap-view {viewId}) written for you — never hand-write directive text — at the end, at the end of section `sectionId`, or after the line holding `after`; `set_scope {scope}` sets the living document's scope (same shape as synap_create_document's, null clears it); `set_refresher {automationId}` binds the automation whose runs refresh its AI sections (null unbinds); `replace_block {blockId, html}` (html page) replaces the one element whose `data-block-id` (or slide id) is blockId; the rest stays. Refused: changing a section whose owner is `human` (by any op), and removing an embed unless `allow_removing_embeds: true`. Usually returns 'proposed' (the person reviews a per-section before/after); a governance rule may apply it directly. The response carries `preview` and `diagnostics` (embeds that will not render, each with a `fix` — advisory, never a refusal). A 'changed after you read it' error means re-read and redraft. Rules: One document per subject: before creating, look for it (synap_find), and if it exists edit it with synap_update_document; never a sibling \"v2\". Content: name every record with a marker `[[entity:<id>|<name>]]`, never a raw id. A record the reader must see: a `:::synap-entity` card. A number you measured: a snapshot `:::synap-cell` (`data` + `capturedAt`). An open choice for the person: a `:::synap-ask` block, never a prose question. A decision taken: a `decision` entity (synap_capture it), named with a marker, never only prose. Only synap_create_document (no `attachTo`) and synap_update_document file an ask; other doors refuse it. Syntax, and before a report: synap_load_skill(\"system/synap/document-embeds\").",
       "parameters": [
         {
           "name": "documentId",
@@ -3732,7 +3773,9 @@
                       "description": "[{kind, id}], up to 8",
                       "type": "array",
                       "items": { "type": "object" }
-                    }
+                    },
+                    "did": { "type": "string" },
+                    "show": { "type": "array", "items": { "type": "object" } }
                   },
                   "required": ["mode"],
                   "description": "HOW the person answers (shapes: synap_load_skill(\"system/synap/asks\")). mode: confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}."
@@ -3993,7 +4036,13 @@
           "name": "removeAgentId",
           "type": "string",
           "required": false,
-          "description": "Take ONE agent off the session roster (optional); the others stay. Yourself: applies at once (you will not work this session). Another agent: a proposal unless a rule allows it, like handing work on. Idempotent."
+          "description": "One agent off. Yourself: at once. Another: proposed unless a rule allows; with addAgentId (reassign) always proposed. removeAs: stop ends its run, take_over makes it yours."
+        },
+        {
+          "name": "removeAs",
+          "type": "enum",
+          "required": false,
+          "enum": ["stop", "take_over"]
         },
         {
           "name": "followPlaybookId",
@@ -4023,7 +4072,7 @@
           "name": "addBlockedBySessionIds",
           "type": "array<string>",
           "required": false,
-          "description": "Sessions (yours) it now waits on; a cycle is refused."
+          "description": "Sessions (yours) it now waits on; a cycle is refused; <id>:pr:<owner/name>#<n> = until that PR merges."
         },
         {
           "name": "removeBlockedBySessionIds",
@@ -4305,7 +4354,9 @@
                       "description": "[{kind, id}], up to 8",
                       "type": "array",
                       "items": { "type": "object" }
-                    }
+                    },
+                    "did": { "type": "string" },
+                    "show": { "type": "array", "items": { "type": "object" } }
                   },
                   "required": ["mode"],
                   "description": "HOW the person answers (shapes: synap_load_skill(\"system/synap/asks\")). mode: confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}."
@@ -4381,9 +4432,10 @@
             "type": "string"
           },
           "removeAgentId": {
-            "description": "Take ONE agent off the session roster (optional); the others stay. Yourself: applies at once (you will not work this session). Another agent: a proposal unless a rule allows it, like handing work on. Idempotent.",
+            "description": "One agent off. Yourself: at once. Another: proposed unless a rule allows; with addAgentId (reassign) always proposed. removeAs: stop ends its run, take_over makes it yours.",
             "type": "string"
           },
+          "removeAs": { "type": "string", "enum": ["stop", "take_over"] },
           "followPlaybookId": {
             "description": "FOLLOW a playbook with this live session (optional) — the session appears in that playbook's runs and stays in the work list. Its acceptance criteria and deliverables MERGE in (nothing you already have is overwritten or deleted); its title, goal and origin are left alone. Pass null to RELEASE the playbook — the merged criteria and deliverables STAY, and a release is refused while a stage gate is waiting. Find a playbook with synap_list_playbooks / synap_match_playbooks. The reply carries `follow` with what happened.",
             "type": ["string", "null"]
@@ -4403,7 +4455,7 @@
             "items": { "type": "string", "format": "uuid" }
           },
           "addBlockedBySessionIds": {
-            "description": "Sessions (yours) it now waits on; a cycle is refused.",
+            "description": "Sessions (yours) it now waits on; a cycle is refused; <id>:pr:<owner/name>#<n> = until that PR merges.",
             "type": "array",
             "items": { "type": "string" }
           },
@@ -4845,7 +4897,7 @@
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "Re-find a focus session — read-only. `outcomes` is what it must yield and needs: `outcomes.outcomes[]` (key, label, verify, met + metBy, state, evidence) and `outcomes.inputs[]` (what the person must give, each pointing at the outcome it blocks); `status:'unavailable'` means the read failed, not empty. To CONTINUE a session, read `continuation` first: it is the continuation packet (userMustDecide = owed slots + pending proposals, aiCanDo = open agent deliverables, blockers, outputs, goal = the goal it serves with end state, criteria marks and KPI, siblings = the goal's (else project's) other sessions running in parallel / done before / next, workUnits = the PRs and branches it recorded (prState = open/merged/closed + checks + deployed, from the dev events the pod recorded; absent = none recorded), precedents = your earlier successful runs of this playbook and its scorecard, run manifest, rerun, lastCompletion, nextMove). A section with status 'unavailable' failed to load — it is NOT empty. Pass sessionId for a specific session. Omit sessionId only when you have exactly one open session (ambient). If multiple sessions are open, returns multiSession:true + openSessions[] — pass sessionId explicitly (ambient attach is disabled to prevent mis-attribution). Always yours: sessions are scoped to the calling user. `detail`: 'full' (default) is everything above, ~10k tokens; 'lean' (use it on a wake, ~2-3k tokens) is the outcomes (key, label, kind, met, state) and the inputs they wait on, `continuation.nextMove`, what is asked of the person (`userMustDecide`, `openRoomQuestions`), `workUnits`, `room` (the last 3 messages and the `unread` posts other sessions addressed to this one) and `gates` with only THIS session's deploys; 'deploys' reads the deploys a person approved on ANY of your sessions (`deploys[]`, newest first), optionally only those whose commit starts with `commitSha` — the answer to \"is commit X approved to ship?\" that lean leaves out.",
+      "description": "Re-find a focus session — read-only. `outcomes` is what it must yield and needs: `outcomes.outcomes[]` (key, label, verify, met + metBy, state, evidence) and `outcomes.inputs[]` (what the person must give, each pointing at the outcome it blocks); `status:'unavailable'` means the read failed, not empty. To CONTINUE a session, read `continuation` first: it is the continuation packet (userMustDecide = owed slots + pending proposals, aiCanDo = open agent deliverables, blockers, outputs, goal = the goal it serves with end state, criteria marks and KPI, siblings = the goal's (else project's) other sessions running in parallel / done before / next, workUnits = the PRs and branches it recorded (prState = open/merged/closed + checks + deployed, from the dev events the pod recorded; absent = none recorded), precedents = your earlier successful runs of this playbook and its scorecard, run manifest, rerun, lastCompletion, nextMove). A section with status 'unavailable' failed to load — it is NOT empty. Pass sessionId for a specific session. Omit sessionId only when you have exactly one open session (ambient). If multiple sessions are open, returns multiSession:true + openSessions[] — pass sessionId explicitly (ambient attach is disabled to prevent mis-attribution). Always yours: sessions are scoped to the calling user. `detail`: 'full' (default) is everything above, ~10k tokens; 'lean' (use it on a wake, ~2-3k tokens) is the outcomes (key, label, kind, met, state) and the inputs they wait on, `continuation.nextMove`, what is asked of the person (`userMustDecide`, `openRoomQuestions`), `workUnits`, `room` (the last 3 messages and the `unread` posts other sessions addressed to this one) and `gates` with only THIS session's deploys; 'deploys' reads the deploys a person approved on ANY of your sessions (`deploys[]`, newest first), optionally only those whose commit starts with `commitSha` — the answer to \"is commit X approved to ship?\" that lean leaves out; 'brief' = ≤6k chars to resume from in a fresh conversation.",
       "parameters": [
         {
           "name": "sessionId",
@@ -4857,8 +4909,8 @@
           "name": "detail",
           "type": "enum",
           "required": false,
-          "description": "How much to read. full (default) = the whole session. lean = outcomes, next move, asks, work units, room (last 3 + unread), own gates: a fraction of the size, for a wake. deploys = the deploys approved on any of your sessions, filtered by `commitSha`.",
-          "enum": ["full", "lean", "deploys"]
+          "description": "How much to read: full (default), lean (a wake), deploys (by `commitSha`) or brief (a fresh conversation). The description says what each returns.",
+          "enum": ["full", "lean", "deploys", "brief"]
         },
         {
           "name": "commitSha",
@@ -4875,9 +4927,9 @@
             "type": "string"
           },
           "detail": {
-            "description": "How much to read. full (default) = the whole session. lean = outcomes, next move, asks, work units, room (last 3 + unread), own gates: a fraction of the size, for a wake. deploys = the deploys approved on any of your sessions, filtered by `commitSha`.",
+            "description": "How much to read: full (default), lean (a wake), deploys (by `commitSha`) or brief (a fresh conversation). The description says what each returns.",
             "type": "string",
-            "enum": ["full", "lean", "deploys"]
+            "enum": ["full", "lean", "deploys", "brief"]
           },
           "commitSha": {
             "description": "With detail:'deploys': only the deploys whose commit starts with this sha.",
@@ -5004,7 +5056,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "The person answered your question HERE, in this chat, instead of in Synap: relay their answer to the question you asked (a room question you posted, or a slot you handed them). Name the EXACT question — `messageId` (the id synap_post_message returned) and/or `slotLabel`; never guess the newest. `quote` = their words VERBATIM, never your paraphrase or summary; `value` = the pick you read in them, for a confirm/choose ask. A routine question is answered and marked relayed by you. A commitment (a plan/deploy gate, a human-only status move, an approval card, a grade, handing over a secret/connection/file, or an ask you marked stakes 'commitment' — mark deploy, spend, publish, delete) is NOT answered: it returns status 'awaiting_tap' and waits for the person's own tap — do not act on it yet. When your question is overtaken (you no longer need it), disposition 'withdrawn' + `note` closes it and hands its slot back to you.",
+      "description": "The person answered a pod question HERE, in this chat, instead of in Synap: relay their answer to it, yours or another agent's (a room question, or a slot handed to them). Name the EXACT question: `messageId` (its id, or `Q-<id8>`) and/or `slotLabel`; never guess the newest. `quote` = their words VERBATIM, never your paraphrase or summary; `value` = the pick you read in them, for a confirm/choose ask. A routine question is answered and marked relayed by you. A commitment (a plan/deploy gate, a human-only status move, an approval card, a grade, handing over a secret/connection/file, or an ask marked stakes 'commitment': deploy, spend, publish, delete) is NOT answered: it returns status 'awaiting_tap' and waits for the person's own tap; do not act on it yet. When YOUR question is overtaken, disposition 'withdrawn' + `note` closes it and hands its slot back to you.",
       "parameters": [
         {
           "name": "sessionId",
@@ -5023,7 +5075,7 @@
           "name": "messageId",
           "type": "string",
           "required": false,
-          "description": "Your room question's message id (from synap_post_message)."
+          "description": "The room question's id (from synap_post_message), or `Q-<id8>`."
         },
         {
           "name": "slotLabel",
@@ -5075,7 +5127,7 @@
             "description": "'answered' = the person answered in this chat (needs quote). 'withdrawn' = you no longer need the answer (needs note)."
           },
           "messageId": {
-            "description": "Your room question's message id (from synap_post_message).",
+            "description": "The room question's id (from synap_post_message), or `Q-<id8>`.",
             "type": "string"
           },
           "slotLabel": {
@@ -5121,7 +5173,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Put ONE thing in front of the PERSON: a question only they can answer, a choice, a form, something to do or to hand over. It lands in their Needs you, where they answer it. (synap_ask asks the POD, not the person.) Works with or without a session: it files on the session this conversation works in (or `sessionId`), else on your one standing \"Asks from <you>\" session — you never need a goal or criteria. It is the same owed ask `synap_update_session` writes with owner 'human' + `ask`, so inside a session either door is fine. Send `question` (one line) and `ask` (confirm / choose with ONE recommended / form / act / provide). Add `why`, `unblocks`, `consequence` (what the answer DOES) and `reversible` when you know them. PRIORITY is the pod's, not yours: it derives P0-P3 to RANK what the person sees (P0 = due within the hour by `answerBy`; P1 = waiting on them; P2 = an agent still working, or `urgency` 'whenever'; P3 = stale or from the system). `urgency` is a hint that can only LOWER it. An ask due within the hour also breaks through the person's Focus, once a day per agent (your next due-soon ask that day is a normal push, counted against the person's daily push budget); any other ask is a normal push. An answerBy already in the past is refused. `dedupeKey`: asking again with the same key UPDATES your open ask instead of adding a second card. Then read their answer with `synap_get_session` on the returned sessionId; if they answer you in this chat instead, `synap_relay_answer` with their words.",
+      "description": "Put ONE thing in front of the PERSON: a question only they can answer, a choice, a form, something to do or to hand over. It lands in their Needs you. (synap_ask asks the POD, not the person.) Works with or without a session: it files on the session this conversation works in (or `sessionId`), else on your one standing \"Asks from <you>\" session. It is the same owed ask `synap_update_session` writes with owner 'human' + `ask`: one door, so inside a session use either. Send `question` (one line) and `ask` (confirm / choose with ONE recommended / form / act / provide). Add `why`, `unblocks`, `consequence` (what the answer DOES) and `reversible` when you know them. PRIORITY is the pod's: it derives P0-P3 to RANK what the person sees. `urgency` is a hint that can only LOWER it. An ask due within the hour also breaks through the person's Focus, once a day per agent; any other ask is a normal push. An answerBy already in the past is refused. `dedupeKey`: asking again with the same key UPDATES your open ask instead of adding a second card. If an event answers it (a PR merged, a proposal decided), name it in `resolvesWhen`: it closes by itself (a routine one is parked: no card). Each reply says its `askCost`; past a soft cap a routine one is folded; 3 of yours declined or lapsed in a session stop your asking there, a commitment excepted (`system/synap/asks`). Then read their answer with `synap_get_session` on the returned sessionId; if they answer you in this chat instead, `synap_relay_answer` with their words.",
       "parameters": [
         {
           "name": "question",
@@ -5284,7 +5336,9 @@
                 "description": "[{kind, id}], up to 8",
                 "type": "array",
                 "items": { "type": "object" }
-              }
+              },
+              "did": { "type": "string" },
+              "show": { "type": "array", "items": { "type": "object" } }
             },
             "required": ["mode"],
             "description": "HOW the person answers (shapes: synap_load_skill(\"system/synap/asks\")). mode: confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}."
@@ -7416,6 +7470,11 @@
                             "description": "[{kind, id}], up to 8",
                             "type": "array",
                             "items": { "type": "object" }
+                          },
+                          "did": { "type": "string" },
+                          "show": {
+                            "type": "array",
+                            "items": { "type": "object" }
                           }
                         },
                         "required": ["mode"],
@@ -7652,7 +7711,9 @@
                       "description": "[{kind, id}], up to 8",
                       "type": "array",
                       "items": { "type": "object" }
-                    }
+                    },
+                    "did": { "type": "string" },
+                    "show": { "type": "array", "items": { "type": "object" } }
                   },
                   "required": ["mode"],
                   "description": "HOW the person answers (shapes: synap_load_skill(\"system/synap/asks\")). mode: confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}."
@@ -8080,6 +8141,11 @@
                             "description": "[{kind, id}], up to 8",
                             "type": "array",
                             "items": { "type": "object" }
+                          },
+                          "did": { "type": "string" },
+                          "show": {
+                            "type": "array",
+                            "items": { "type": "object" }
                           }
                         },
                         "required": ["mode"],
@@ -8370,7 +8436,9 @@
                       "description": "[{kind, id}], up to 8",
                       "type": "array",
                       "items": { "type": "object" }
-                    }
+                    },
+                    "did": { "type": "string" },
+                    "show": { "type": "array", "items": { "type": "object" } }
                   },
                   "required": ["mode"],
                   "description": "HOW the person answers (shapes: synap_load_skill(\"system/synap/asks\")). mode: confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}."
@@ -8838,6 +8906,11 @@
                 "existingEntityId": {
                   "description": "UUID of an entity that already exists: this LINKS it, its fields untouched (the properties you send are dropped).",
                   "type": "string"
+                },
+                "distinctFrom": {
+                  "description": "Ids this is NOT a twin of (see `warnings`).",
+                  "type": "array",
+                  "items": { "type": "string" }
                 },
                 "updateExisting": {
                   "description": "REFUSED here: this lane only creates or links. To patch, send `text` or call synap_update_entity.",
@@ -12000,7 +12073,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Move entities into another Space (workspace; e.g. a mis-routed lead), or playbooks (`playbookIds`: each takes its automations; refused when something left behind uses it). You must be able to write both spaces. Returns { moved, proposed, errors } per item — a proposed move is success.",
+      "description": "Move entities, playbooks (`playbookIds`, with their automations) or automations (`automationIds`) into another Space (workspace); refused, naming what would break. You must write both spaces. Returns { moved, proposed, errors, warnings } per item; proposed is success.",
       "parameters": [
         {
           "name": "entityIds",
@@ -12009,6 +12082,7 @@
           "description": "Entity UUIDs to move (1-500)."
         },
         { "name": "playbookIds", "type": "array<string>", "required": false },
+        { "name": "automationIds", "type": "array<string>", "required": false },
         {
           "name": "workspaceId",
           "type": "string",
@@ -12037,6 +12111,7 @@
             "items": { "type": "string" }
           },
           "playbookIds": { "type": "array", "items": { "type": "string" } },
+          "automationIds": { "type": "array", "items": { "type": "string" } },
           "workspaceId": {
             "type": "string",
             "description": "Destination workspace UUID."
@@ -12383,7 +12458,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Change which Spaces see a kind (profile) and where its NEW records live. scope \"shared\" (+ allowedWorkspaceIds) makes the kind resolve in those spaces; \"workspace\" pins it to its home and revokes grants. entityScope \"pod\" makes NEW records pod-wide (existing records keep their space). Use it when another space needs a kind — never define a twin kind. Always a proposal for an agent; the kind's owner (or a pod admin for a system kind) approves. To add one space to an already-shared kind, use synap_grant_profile_access.",
+      "description": "Change which Spaces see a kind (profile) and where its NEW records live. scope \"shared\" (+ allowedWorkspaceIds) makes the kind resolve in those spaces; \"workspace\" pins it to its home and revokes grants. entityScope \"pod\" makes NEW records pod-wide (existing records keep their space). Use it when another space needs a kind — never define a twin kind. Always a proposal for an agent; its owner approves. To add one space to an already-shared kind, use synap_grant_profile_access.",
       "parameters": [
         {
           "name": "profileId",
@@ -12410,6 +12485,12 @@
           "required": false,
           "description": "Whether NEW records of this kind are pod-wide or stay in one space.",
           "enum": ["pod", "workspace"]
+        },
+        {
+          "name": "aiPosture",
+          "type": "object",
+          "required": false,
+          "description": "{nearTwin: {refuseAt, adviseAt, …} | null}: AI twins."
         },
         {
           "name": "workspaceId",
@@ -12448,6 +12529,12 @@
             "description": "Whether NEW records of this kind are pod-wide or stay in one space.",
             "type": "string",
             "enum": ["pod", "workspace"]
+          },
+          "aiPosture": {
+            "description": "{nearTwin: {refuseAt, adviseAt, …} | null}: AI twins.",
+            "type": "object",
+            "properties": { "nearTwin": {} },
+            "required": ["nearTwin"]
           },
           "workspaceId": {
             "description": "Acting workspace UUID; omit to use the kind's home workspace.",
@@ -13363,7 +13450,9 @@
                 "description": "[{kind, id}], up to 8",
                 "type": "array",
                 "items": { "type": "object" }
-              }
+              },
+              "did": { "type": "string" },
+              "show": { "type": "array", "items": { "type": "object" } }
             },
             "required": ["mode"],
             "description": "HOW the person answers (shapes: synap_load_skill(\"system/synap/asks\")). mode: confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}."
@@ -14863,6 +14952,142 @@
           }
         },
         "required": ["name", "triggerType", "flowDefinition", "metadata"]
+      }
+    },
+    {
+      "name": "synap_update_automation",
+      "title": "Edit rule flow (advanced)",
+      "group": "capabilities",
+      "annotations": {
+        "title": "Edit rule flow (advanced)",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "Edit an existing automation: its steps (flowDefinition), trigger, name, description, status or metadata. Send only what changes; an omitted field is kept. Governed like synap_create_automation: an agent's edit returns status='proposed' for review, after its new steps pass the same validator (every capability step's verb must exist). Read the automation first (synap_list_automations detail:'full') and send its WHOLE flowDefinition back with your change: a step you leave out is removed. Keep each step's id so its run history and its place on the map stay. A status change is reviewed like any edit; send status 'active' on its own (with it, the request goes to review before steps are checked). A refused change returns status='invalid' naming what to fix; an unknown id returns 'not_found'.",
+      "parameters": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "UUID of the automation to edit."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": false,
+          "description": "New display name."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "required": false,
+          "description": "New description."
+        },
+        {
+          "name": "triggerType",
+          "type": "enum",
+          "required": false,
+          "description": "New WHEN type; send triggerConfig with it.",
+          "enum": ["event", "cron", "webhook", "manual"]
+        },
+        {
+          "name": "triggerConfig",
+          "type": "object",
+          "required": false,
+          "description": "The WHOLE new trigger settings (same grammar as synap_create_automation's): replaces the stored ones."
+        },
+        {
+          "name": "flowDefinition",
+          "type": "object",
+          "required": false,
+          "description": "The WHOLE new steps { nodes, edges, precondition? }: replaces the stored ones."
+        },
+        {
+          "name": "status",
+          "type": "enum",
+          "required": false,
+          "description": "'paused' or 'active': whether it runs (reviewed).",
+          "enum": ["draft", "active", "paused", "error"]
+        },
+        {
+          "name": "metadata",
+          "type": "object",
+          "required": false,
+          "description": "Keys to merge into its metadata (an AI-authored automation keeps a valid dataContract)."
+        },
+        {
+          "name": "workspaceId",
+          "type": "string",
+          "required": false,
+          "description": "Optional workspace lens; the automation's own space governs the edit."
+        },
+        {
+          "name": "reasoning",
+          "type": "string",
+          "required": false,
+          "description": "Why, shown to the reviewer."
+        },
+        {
+          "name": "sessionId",
+          "type": "string",
+          "required": false,
+          "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error."
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "UUID of the automation to edit."
+          },
+          "name": { "description": "New display name.", "type": "string" },
+          "description": {
+            "description": "New description.",
+            "type": "string"
+          },
+          "triggerType": {
+            "description": "New WHEN type; send triggerConfig with it.",
+            "type": "string",
+            "enum": ["event", "cron", "webhook", "manual"]
+          },
+          "triggerConfig": {
+            "description": "The WHOLE new trigger settings (same grammar as synap_create_automation's): replaces the stored ones.",
+            "type": "object"
+          },
+          "flowDefinition": {
+            "description": "The WHOLE new steps { nodes, edges, precondition? }: replaces the stored ones.",
+            "type": "object",
+            "properties": {
+              "nodes": { "type": "array", "items": { "type": "object" } },
+              "edges": { "type": "array", "items": { "type": "object" } }
+            },
+            "required": ["nodes", "edges"]
+          },
+          "status": {
+            "description": "'paused' or 'active': whether it runs (reviewed).",
+            "type": "string",
+            "enum": ["draft", "active", "paused", "error"]
+          },
+          "metadata": {
+            "description": "Keys to merge into its metadata (an AI-authored automation keeps a valid dataContract).",
+            "type": "object"
+          },
+          "workspaceId": {
+            "description": "Optional workspace lens; the automation's own space governs the edit.",
+            "type": "string"
+          },
+          "reasoning": {
+            "description": "Why, shown to the reviewer.",
+            "type": "string"
+          },
+          "sessionId": {
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "type": "string"
+          }
+        },
+        "required": ["id"]
       }
     },
     {

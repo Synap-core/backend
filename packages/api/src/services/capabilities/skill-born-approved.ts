@@ -11,6 +11,13 @@
  *      carrying no code and no provider spec, `skillRequestExecutes`)
  *      installed by a trusted human (no `agentUserId`).
  *
+ *   4. No person reviewed it, an agent wrote it, it is prose only (as rule
+ *      2), and the pod is OPTIMISTIC (its `@internal` row on; founder,
+ *      17 Dec 2026: "we take as a principle that the AI will do the right
+ *      things"). The caller reads the row (`podInternalDefaultOn`); this rule
+ *      stays pure. Code with any reach outside, a provider spec or a box
+ *      script still waits for a person, in every mode.
+ *
  *   3. No person reviewed it, an agent wrote it, and it is CODE THAT REACHES
  *      NOTHING outside the pod (founder, 2026-10-28): a `code` skill run in
  *      the pod's sandbox (not a box script, which runs on the person's
@@ -55,6 +62,12 @@ export interface SkillBornApprovedInput {
    * insert. Required, so no door can forget the tools it declares.
    */
   requiredTools: readonly string[];
+  /**
+   * The pod's `@internal` row is on (the optimistic pod,
+   * `readPodInternalDefault`): rule 4. Read by the door only for an agent's
+   * skill; absent = off.
+   */
+  podInternalDefaultOn?: boolean;
 }
 
 /**
@@ -88,6 +101,13 @@ export function skillBornApproved(input: SkillBornApprovedInput): boolean {
   if (input.personApprovedProposal) return true;
   if (!input.agentUserId) {
     return input.kind === "instruction" && !skillRequestExecutes(input);
+  }
+  if (
+    input.podInternalDefaultOn === true &&
+    input.kind === "instruction" &&
+    !skillRequestExecutes(input)
+  ) {
+    return true;
   }
   return codeReachesNothingOutsidePod(input);
 }

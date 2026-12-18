@@ -310,7 +310,9 @@ async function authenticateIsDelegation(
     );
     return authErrorResponse(c, "key_revoked", {
       message:
-        "Synap AI has no access: choose what it may read on Intelligence, Your AI, in pod admin.",
+        // Approvals v2 wave 1: a refusal names no settings page; the person
+        // is shown "Your Synap AI has no access yet" in pod admin already.
+        "Synap AI has no access yet, so an app cannot chat through it: the person chooses what Synap AI may read (there is nothing for an agent to ask for).",
     });
   };
   const ceiling = delegation.agentUserId

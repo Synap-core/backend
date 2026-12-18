@@ -31,6 +31,7 @@ import {
   suiteDirs,
 } from "./ci/affected.mjs";
 import {
+  MAIN_SHARDS,
   SELECTION_MAX_SHARDS,
   loadShardPlan,
   ownerDir,
@@ -563,8 +564,9 @@ describe("ci-changes: the PR tier on the real graph", () => {
       "scripts/ci/affected.mjs",
       "scripts/ci/import-graph.mjs",
       "scripts/strip-comments.mjs",
-      // the shard plan the shard jobs read
+      // the shard plans the shard jobs read
       "scripts/ci/shard-plan.json",
+      "scripts/ci/shard-plan-8.json",
       // the shard jobs: database service, env, migrate step, install layout
       ".github/workflows/ci.yml",
       ".github/actions/monorepo-setup/action.yml",
@@ -607,6 +609,7 @@ describe("ci-changes: the PR tier on the real graph", () => {
       ".github/actions/monorepo-setup/action.yml",
       // what the shard jobs read to place packages
       "scripts/ci/shard-plan.json",
+      "scripts/ci/shard-plan-8.json",
     ]) {
       expect(
         COMMITTED_PLAN.some((re: RegExp) => re.test(f)),
@@ -880,7 +883,8 @@ describe("ci-changes: the PR tier on the real graph", () => {
     }
     expect(shardMatrix(small)).toEqual([1]);
     // A full PR: every test file in up to 8 cost-sized shards. A push to
-    // main keeps the committed 4-shard plan, whatever it changed.
+    // main runs the full mode on its own committed plan (MAIN_SHARDS: 8),
+    // whatever it changed; never a cost-sized selection.
     const full = pr([MIGRATION]);
     expect(full.selection?.tests.length).toBe(
       full.selection!.runs.flatMap((r: { files: string[] }) => r.files).length
@@ -896,7 +900,52 @@ describe("ci-changes: the PR tier on the real graph", () => {
       tier,
     });
     expect([pushed.scope, pushed.selection]).toEqual(["full", null]);
-    expect(shardMatrix(pushed)).toEqual([1, 2, 3, 4]);
+    expect(MAIN_SHARDS).toBe(8);
+    expect(shardMatrix(pushed)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    // Only a push: the fail-safe and a COMMITTED_PLAN change keep 4.
+    expect(shardMatrix({ ...pushed, mainPlan: false })).toEqual([1, 2, 3, 4]);
+  });
+
+  // THE QUEUE VERDICT (founder, 2026-12-18; scripts/ci/queue-verdict.mjs):
+  // a push to main whose sha has an all-green queue run skips only the Full
+  // suite's shards; every other check runs, and no answer runs it in full.
+  it("a push takes the Full suite from the queue only with a queue run id", () => {
+    const push = (queueVerdict: object | null, event = "push") =>
+      decide({
+        event,
+        files: ["package.json"],
+        siblingTests: none,
+        tier,
+        queueVerdict,
+      });
+    const taken = push({ runId: 900, url: "u" });
+    expect([taken.suites, taken.scope, taken.queueVerdict]).toEqual([
+      false,
+      "none",
+      900,
+    ]);
+    expect([taken.gate, taken.image, taken.e2e, taken.hold]).toEqual([
+      true,
+      true,
+      true,
+      "",
+    ]);
+    expect(taken.reason).toContain("merge queue's (run 900");
+    expect(summary(taken, ["package.json"])).toContain(
+      "taken from merge-queue run 900"
+    );
+    for (const v of [null, { why: "no green merge-queue run" }]) {
+      const d = push(v);
+      expect([d.suites, d.scope, d.queueVerdict], JSON.stringify(v)).toEqual([
+        true,
+        "full",
+        undefined,
+      ]);
+    }
+    expect(push({ why: "x" }).reason).toContain("Full suite: x");
+    // Never for a queue entry or a pull request, whatever is passed.
+    for (const event of ["merge_group", "pull_request"])
+      expect(push({ runId: 900 }, event).queueVerdict, event).toBeUndefined();
   });
 });
 

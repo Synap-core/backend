@@ -8,6 +8,7 @@
  * We destructure to get a single job since we process one at a time.
  */
 
+import type PgBoss from "pg-boss";
 import { getBoss } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import { collectionService } from "@synap/search";
@@ -109,6 +110,10 @@ import {
   FRAME_READ_LOG_RETENTION_QUEUE,
   handleFrameReadLogRetention,
 } from "./frame-read-log-retention.js";
+import {
+  WRITE_RECEIPTS_RETENTION_QUEUE,
+  handleWriteReceiptsRetention,
+} from "./write-receipts-retention.js";
 import {
   PUSH_DEVICE_SWEEP_QUEUE,
   PUSH_RECEIPTS_QUEUE,
@@ -433,6 +438,8 @@ const ALL_QUEUES = [
   API_USAGE_RETENTION_QUEUE,
   // Frame read log: 30-day retention of frame_read_log (0456).
   FRAME_READ_LOG_RETENTION_QUEUE,
+  // Write receipts: 24-hour retention of write_receipts (0531).
+  WRITE_RECEIPTS_RETENTION_QUEUE,
   // Phone push hygiene: Expo receipts per send + the daily unused-phone sweep.
   PUSH_RECEIPTS_QUEUE,
   // An owed ask back from the person's Later (one job per Later, handler slot, IoC).
@@ -938,7 +945,7 @@ export async function registerAllWorkers(): Promise<void> {
   logger.info("Registered worker: playbook-run-reaper");
 
   // Chat turn reaper (cron: every ~15min — fails chat_turns stuck in "running"
-  // after a mid-stream crash; threshold via CHAT_TURN_STUCK_HOURS, default 2h)
+  // after a mid-stream crash; default 30 min, CHAT_TURN_STUCK_HOURS overrides)
   await boss.work(CHAT_TURN_REAPER_QUEUE, async () => handleChatTurnReaper());
   logger.info("Registered worker: chat-turn-reaper");
 
@@ -978,8 +985,18 @@ export async function registerAllWorkers(): Promise<void> {
 
   // Reactions: every move some rule listens to queues one job; the job applies
   // the matching rules through their targets' doors. Its reactor: as above.
-  await boss.work(REACTIONS_QUEUE, async ([job]: any[]) =>
-    handleReactions((job?.data ?? {}) as ReactionsJobData)
+  // With its metadata: an effect that must act on its LAST try (the answer
+  // router) reads which try this is off pg-boss's own job row.
+  await boss.work(
+    REACTIONS_QUEUE,
+    { includeMetadata: true },
+    async ([job]: PgBoss.JobWithMetadata<ReactionsJobData>[]) =>
+      handleReactions(
+        (job?.data ?? {}) as ReactionsJobData,
+        job
+          ? { retryCount: job.retryCount, retryLimit: job.retryLimit }
+          : undefined
+      )
   );
   logger.info("Registered worker: reactions");
 
@@ -1012,6 +1029,12 @@ export async function registerAllWorkers(): Promise<void> {
     await handleFrameReadLogRetention();
   });
   logger.info("Registered worker: frame-read-log-retention");
+
+  // Write receipts retention (cron: hourly at :43)
+  await boss.work(WRITE_RECEIPTS_RETENTION_QUEUE, async () => {
+    await handleWriteReceiptsRetention();
+  });
+  logger.info("Registered worker: write-receipts-retention");
 
   // Phone push hygiene (receipts: ~15 min after each send; sweep: daily)
   await boss.work(PUSH_RECEIPTS_QUEUE, async ([job]: any[]) =>

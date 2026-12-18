@@ -13,6 +13,8 @@
  * this call's own included. Built once, in the adapter, from what the insert
  * door recorded (`recordFiledProposal`) — never per handler.
  *
+ *  - When every proposal in it changes ONE object whose page draws changes,
+ *    the link is that page (`/open/<page>/<id>?change=<oldest>`), not the list.
  *  - Omitted when the set holds one proposal: its `reviewUrl` already is the
  *    one link.
  *  - At most {@link WRITE_REVIEW_SET_CAP} ids, this call's first, then the
@@ -28,8 +30,12 @@
 import type { FiledProposal, WriteSessionFiling } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { reviewSetUrl } from "../../utils/pod-admin-origin.js";
-import { pendingReviewSet } from "../../services/proposals/pending-review-set.js";
+import { proposalOpenPath } from "@synap-core/types/proposals";
+import { podAdminUrl, reviewSetUrl } from "../../utils/pod-admin-origin.js";
+import {
+  pendingReviewSet,
+  type PendingReviewSet,
+} from "../../services/proposals/pending-review-set.js";
 import { parseJsonObject } from "./ui-tools.js";
 
 const logger = createLogger({ module: "mcp/review-set" });
@@ -41,6 +47,27 @@ export interface WriteReviewSet {
   reviewSetUrl: string;
   /** Only when more are pending than the link holds. */
   reviewSetPartial?: { included: number; pending: number };
+}
+
+/**
+ * When the WHOLE pending set (never a capped part of it) is changes to ONE
+ * object that the open-target rule draws on its page, that page's address:
+ * `/open/<page>/<id>?change=<oldest>`; the page pages through the object's
+ * waiting changes oldest first. Otherwise null and the list link stands.
+ * The rule is `proposalOpenPath`'s; nothing of it is re-implemented here.
+ */
+function objectReviewUrl(set: PendingReviewSet): string | null {
+  if (set.pending > set.facts.length) return null;
+  const oldest = [...set.facts].sort(
+    (a, b) =>
+      a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id)
+  );
+  const paths = oldest.map((f) => proposalOpenPath(f));
+  const [first] = paths;
+  if (!first) return null;
+  const object = (p: string | null) => p?.split("?")[0] ?? null;
+  if (!paths.every((p) => object(p) === object(first))) return null;
+  return podAdminUrl(first);
 }
 
 /**
@@ -71,7 +98,7 @@ export async function writeReviewSet(input: {
       limit: WRITE_REVIEW_SET_CAP,
     });
     if (set.ids.length < 2) return null;
-    const url = reviewSetUrl(set.ids);
+    const url = objectReviewUrl(set) ?? reviewSetUrl(set.ids);
     if (!url) return null;
     return {
       reviewSetUrl: url,

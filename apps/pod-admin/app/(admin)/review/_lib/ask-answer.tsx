@@ -255,6 +255,8 @@ export function AskAnswer({
   const rt = useT(REQUEST_CATALOGS);
   /** The Refuse sheet is open in place of the controls. */
   const [refusing, setRefusing] = useState(false);
+  // The sheet closed without refusing: its trigger takes the focus back.
+  const [backFromSheet, setBackFromSheet] = useState(false);
 
   const utils = trpc.useUtils();
 
@@ -413,6 +415,7 @@ export function AskAnswer({
       tone={notNowOnAnswerRow ? "quiet" : "refuse"}
       className="shrink-0"
       isDisabled={busy || staleness === "changed"}
+      autoFocus={backFromSheet}
       onPress={() => setRefusing(true)}
     />
   );
@@ -541,7 +544,10 @@ export function AskAnswer({
                 }
                 send(built.call);
               }}
-              onCancel={() => setRefusing(false)}
+              onCancel={() => {
+                setBackFromSheet(true);
+                setRefusing(false);
+              }}
             />
           ) : relayWaiting ? (
             <RelayWaiting
@@ -1409,9 +1415,7 @@ function FormControl({
         setErrors(onAnswer({ type: "form", draft }) ?? {});
       }}
     >
-      <div className={SECTION_LABEL}>
-        {control.title ?? rt("ask.yourAnswer")}
-      </div>
+      <div className={SECTION_LABEL}>{rt("ask.yourAnswer")}</div>
       {control.note && (
         <p className="text-[12.5px] text-foreground/75">{control.note}</p>
       )}

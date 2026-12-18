@@ -236,6 +236,21 @@ describe("matchesEventPattern", () => {
       matchesEventPattern("entity.create.completed", "message.received")
     ).toBe(false);
   });
+
+  it("mirrors the matcher's opt-in rule (F1): * no longer binds a new message, its own family still does", () => {
+    const created = "channel_message.created.completed";
+    expect(matchesEventPattern(created, "*")).toBe(false);
+    // Every channel_message fact is opt-in, so its family names opt-in types.
+    expect(matchesEventPattern(created, "channel_message.*")).toBe(true);
+    expect(
+      matchesEventPattern("external_message.received.completed", "*")
+    ).toBe(false);
+    // Named exactly, or by its own family, it still binds.
+    expect(matchesEventPattern(created, created)).toBe(true);
+    expect(matchesEventPattern(created, "channel_message.created.*")).toBe(
+      true
+    );
+  });
 });
 
 describe("classifyChannelAutomationBinding", () => {

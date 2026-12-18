@@ -114,6 +114,38 @@ function field(key: string, value: RecordValue | null): RecordField[] {
   ];
 }
 
+/**
+ * The door of each update card, by its ref: the row it rewrites (its object
+ * kind and id) and, for a record, its own kind, for "Open note".
+ */
+export function updateDoorsOf(
+  graph: ProposalReviewGraph | undefined
+): Map<string, { kind: string; id: string; objectKind: string | null }> {
+  return new Map(
+    (graph?.updates ?? []).map((u) => [
+      u.ref,
+      { kind: u.kind, id: u.targetId, objectKind: u.profileSlug ?? null },
+    ])
+  );
+}
+
+/** A list of words (a record's tags) as tags, never as a JSON array. */
+function listValue(value: unknown): RecordValue | null {
+  return Array.isArray(value) && value.every((v) => typeof v === "string")
+    ? tags(value as string[])
+    : null;
+}
+
+/** A JSON excerpt the pod stored for a value that is not text, read back. */
+function parsed(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    // Text, not a JSON excerpt: it is drawn as text.
+    return value;
+  }
+}
+
 function tags(items: readonly string[] | null | undefined): RecordValue | null {
   const clean = (items ?? []).map((i) => i.trim()).filter(Boolean);
   return clean.length ? { kind: "tags", items: clean } : null;
@@ -479,16 +511,39 @@ const DRAWERS = {
     }),
   updates: ({ graph, opByRef }) =>
     (graph.updates ?? []).map((u) => {
-      // The new values whole, from the stored op's patch.
-      const patch = (opByRef.get(u.ref)?.patch ?? {}) as Op;
+      // The ops this card draws (one record's updates are one card): each
+      // field's new value whole, from the op that sets it.
+      const patches = (u.refs ?? [u.ref]).map(
+        (ref) => (opByRef.get(ref)?.patch ?? {}) as Op
+      );
+      const wholeOf = (key: string): unknown => {
+        for (const patch of [...patches].reverse()) {
+          // A record's properties are drawn one by one (the pod's own split).
+          const props = patch.properties;
+          if (
+            u.op === "update_entity" &&
+            props &&
+            typeof props === "object" &&
+            !Array.isArray(props) &&
+            key in props
+          ) {
+            return (props as Op)[key];
+          }
+          if (key in patch) return patch[key];
+        }
+        return undefined;
+      };
       const fields = u.fields.flatMap((f) => {
-        const whole = patch[f.key];
-        // What it holds now (the pod reads it while pending): a short
-        // instruction read whole becomes its changes; else before → after.
+        const whole = wholeOf(f.key);
+        // A text the record holds as its body, inline or as its document.
+        const prose =
+          f.key === "body" || (u.op === "update_entity" && f.key === "content");
+        // What it holds now (the pod reads it while pending): a text read
+        // whole becomes its changes; else before → after.
         const rewrite =
           f.before === undefined || f.beforeTruncated
             ? null
-            : f.key === "body"
+            : prose
               ? proseChanges(f.before, whole)
               : f.key === "code"
                 ? codeChanges(f.before, whole)
@@ -499,12 +554,18 @@ const DRAWERS = {
             ? f.key === "body" || f.key === "code"
               ? codeValue(whole)
               : text(whole)
-            : text(f.truncated ? `${f.value}…` : f.value));
+            : (listValue(whole) ??
+              text(f.truncated ? `${f.value}…` : f.value)));
         if (!value) return [];
+        // Read and empty: said empty (`null`), never left unsaid.
         const before =
-          rewrite || f.before === undefined
+          rewrite || (f.before === undefined && !f.beforeEmpty)
             ? undefined
-            : text(f.beforeTruncated ? `${f.before}…` : f.before);
+            : f.before === undefined
+              ? null
+              : (listValue(parsed(f.before)) ??
+                text(f.beforeTruncated ? `${f.before}…` : f.before) ??
+                null);
         const base = field(f.key, value)[0]!;
         return [
           {
@@ -515,25 +576,21 @@ const DRAWERS = {
           },
         ];
       });
+      // A record is said in its own words: its kind and its name.
+      const kind = u.profileSlug ?? u.kind;
       return record(
         "updates",
         u.ref,
-        u.kind,
+        kind,
         buildObjectActionTitle({
           action: "update",
-          objectKind: u.kind,
+          objectKind: kind,
           objectName: u.targetName,
         }),
-        [
-          ...field("target", {
-            kind: "ref",
-            objectKind: u.kind,
-            id: u.targetId,
-            name: u.targetName ?? resolveObjectNoun(u.kind),
-          }),
-          ...field("canReach", reach(u.reach)),
-          ...fields,
-        ],
+        // The row it rewrites is named by the heading and opened by the
+        // card's door (`updateDoorsOf`), never a "Target" row marked as
+        // added (S3 walk, proposal d9eade6c).
+        [...field("canReach", reach(u.reach)), ...fields],
         "update"
       );
     }),

@@ -12,11 +12,20 @@
  *  - a row with no strong signal is never `separate`.
  */
 import { describe, it, expect } from "vitest";
-import type { CompositeProposalOperation } from "@synap-core/types/proposals";
+import type {
+  CompositeProposalOperation,
+  CompositeUpdateEntityOp,
+} from "@synap-core/types/proposals";
 import {
+  NAME_MATCH_TEXT_UNTICKED,
   planImportIdentities,
+  planNameMatchedTextUpdates,
   type PodIdentityCandidate,
 } from "./import-identities.js";
+import {
+  BODY_PENDING,
+  type ImportedEntityNow,
+} from "./import-stable-identity.js";
 
 const li = (slug: string) => `https://www.linkedin.com/in/${slug}`;
 const person = (
@@ -449,5 +458,242 @@ describe("planImportIdentities", () => {
     // Same file: linked, not "a different file" (rule 4) and not separate.
     expect(plan.separate).toEqual([]);
     expect(plan.matchedByName.map((d) => d.target)).toEqual([POD_NOTE]);
+  });
+});
+
+describe("a pod record is paired by name with at most one file (finding 16497771)", () => {
+  // Live verification, 18 Dec 2026: two `Hashguard.md` files (a project's
+  // folder note and another folder's note) both matched one older pod note
+  // by name; its one update mixed the two files and the folder note's body
+  // was lost.
+  const OLD_NOTE = "88888888-8888-4888-8888-888888888888";
+  const hashguard = (
+    ref: string,
+    tags: string[],
+    content: string
+  ): CompositeProposalOperation => ({
+    op: "create_entity",
+    profileSlug: "note",
+    ref,
+    title: "Hashguard",
+    properties: { tags, content },
+  });
+  const OTHER = hashguard("t1", ["other"], "The other folder's note.");
+  const FOLDER_NOTE = hashguard(
+    "t2",
+    ["project"],
+    "The project's folder note."
+  );
+  const SOURCES = new Map([
+    ["t1", "Other/Hashguard.md"],
+    ["t2", "Projects/Hashguard/Hashguard.md"],
+  ]);
+  const plan = (podProperties: Record<string, unknown>) =>
+    planImportIdentities({
+      operations: [OTHER, FOLDER_NOTE],
+      podCandidates: new Map([
+        [
+          "note|hashguard",
+          [
+            {
+              id: OLD_NOTE,
+              type: "note",
+              title: "Hashguard",
+              properties: podProperties,
+            },
+          ],
+        ],
+      ]),
+      signalHits: new Map(),
+      sourceByRef: SOURCES,
+    });
+  const creates = (p: ReturnType<typeof plan>) =>
+    p.operations.filter((o) => o.op === "create_entity") as Array<
+      Extract<CompositeProposalOperation, { op: "create_entity" }>
+    >;
+  const updatesOf = (p: ReturnType<typeof plan>) =>
+    p.operations.filter(
+      (o) => o.op === "update_entity" && o.entityId === OLD_NOTE
+    ) as CompositeUpdateEntityOp[];
+
+  it("the file whose folder fits the record's is its one match; the other is a new record", () => {
+    const p = plan({ folder: "5. Projects/Hashguard" });
+    expect(p.matchedByName.map((d) => [d.ref, d.target])).toEqual([
+      ["t2", OLD_NOTE],
+    ]);
+    expect(p.identityResolutionByRef).toEqual({ t1: { verb: "separate" } });
+    const [other, folderNote] = creates(p);
+    expect(other).toMatchObject({ ref: "t1" });
+    expect(other!.existingEntityId).toBeUndefined();
+    expect(other!.properties?.content).toBe("The other folder's note.");
+    expect(folderNote).toMatchObject({ ref: "t2", existingEntityId: OLD_NOTE });
+    // Whatever updates the record is built from the one paired file only.
+    expect(updatesOf(p).map((u) => u.ref)).toEqual(["t2-fill"]);
+    expect(updatesOf(p)[0]!.patch).toEqual({
+      properties: { tags: ["project"] },
+    });
+  });
+
+  it("with no folder to tell them apart, neither file is paired: both are new records", () => {
+    const p = plan({});
+    expect(p.matchedByName).toEqual([]);
+    expect(p.identityResolutionByRef).toEqual({
+      t1: { verb: "separate" },
+      t2: { verb: "separate" },
+    });
+    expect(creates(p).map((o) => o.properties?.content)).toEqual([
+      "The other folder's note.",
+      "The project's folder note.",
+    ]);
+    expect(updatesOf(p)).toEqual([]);
+  });
+
+  it("two files that fit equally well: neither is paired", () => {
+    const p = planImportIdentities({
+      operations: [OTHER, FOLDER_NOTE],
+      podCandidates: new Map([
+        [
+          "note|hashguard",
+          [
+            {
+              id: OLD_NOTE,
+              type: "note",
+              title: "Hashguard",
+              properties: { folder: "Hashguard" },
+            },
+          ],
+        ],
+      ]),
+      signalHits: new Map(),
+      sourceByRef: new Map([
+        ["t1", "a/Hashguard/Hashguard.md"],
+        ["t2", "b/Hashguard/Hashguard.md"],
+      ]),
+    });
+    expect(p.matchedByName).toEqual([]);
+    expect(Object.keys(p.identityResolutionByRef).sort()).toEqual(["t1", "t2"]);
+  });
+
+  it("one file matching the record still links by name, folder or not", () => {
+    const p = planImportIdentities({
+      operations: [OTHER],
+      podCandidates: new Map([
+        [
+          "note|hashguard",
+          [{ id: OLD_NOTE, type: "note", title: "Hashguard", properties: {} }],
+        ],
+      ]),
+      signalHits: new Map(),
+      sourceByRef: new Map([["t1", "Other/Hashguard.md"]]),
+    });
+    expect(p.matchedByName.map((d) => d.target)).toEqual([OLD_NOTE]);
+  });
+});
+
+describe("planNameMatchedTextUpdates (finding 58fee15d)", () => {
+  const OLD = "22222222-2222-4222-8222-222222222222";
+  const record: PodIdentityCandidate = {
+    id: OLD,
+    type: "note",
+    title: "Hashguard",
+    properties: {},
+  };
+  const file = {
+    ref: "src0",
+    path: "5. Projects/Started projects/Hashguard/Hashguard.md",
+    title: "Hashguard",
+    body: "Hashguard, the newer text of the file.",
+  };
+  const plan = (now: Partial<ImportedEntityNow> | undefined) =>
+    planNameMatchedTextUpdates({
+      files: [file],
+      linkedTo: new Map([["src0", record]]),
+      current: now
+        ? new Map([[OLD, { title: "Hashguard", properties: {}, ...now }]])
+        : new Map(),
+    });
+
+  it("other text in a body document: a new version of it, filed UNTICKED", () => {
+    const p = plan({
+      body: { documentId: "d1", revision: 4, content: "The Nov text." },
+    });
+    expect(p.operations).toEqual([
+      {
+        op: "update_entity",
+        ref: "src0~text",
+        entityId: OLD,
+        patch: { body: { content: file.body, baseRevision: 4 } },
+      },
+    ]);
+    expect(p.dispositions).toEqual({
+      "src0~text": { status: "reject", reasonCode: "not_confirmed" },
+    });
+    expect([...p.proposed]).toEqual(["src0"]);
+    expect(p.same.size).toBe(0);
+    // Listed as the re-import lists a changed file: the record's text and
+    // the file's.
+    expect(p.rows).toEqual([
+      expect.objectContaining({
+        path: file.path,
+        entityId: OLD,
+        updateRef: "src0~text",
+        applied: true,
+        tickedByDefault: false,
+        reason: NAME_MATCH_TEXT_UNTICKED,
+        fields: [
+          {
+            field: "body",
+            before: "The Nov text.",
+            after: file.body,
+            status: "update",
+          },
+        ],
+      }),
+    ]);
+  });
+
+  it("other text inline: the record's `content`, filed unticked", () => {
+    const p = plan({ properties: { content: "Short Nov text" } });
+    expect(p.operations[0]?.patch).toEqual({
+      properties: { content: file.body },
+    });
+    expect(p.dispositions["src0~text"]?.status).toBe("reject");
+  });
+
+  it("a record with no text: the update starts TICKED", () => {
+    const empty = plan({});
+    expect(empty.operations).toHaveLength(1);
+    expect(empty.dispositions).toEqual({});
+    expect(empty.rows[0]?.tickedByDefault).toBe(true);
+    const blankDoc = plan({
+      body: { documentId: "d1", revision: 2, content: "  \n" },
+    });
+    expect(blankDoc.operations[0]?.patch.body?.baseRevision).toBe(2);
+    expect(blankDoc.dispositions).toEqual({});
+  });
+
+  it("the same text: nothing proposed, counted as held", () => {
+    const p = plan({
+      body: {
+        documentId: "d1",
+        revision: 4,
+        content: `# Hashguard\n\n${file.body}`,
+      },
+    });
+    expect(p.operations).toEqual([]);
+    expect([...p.same]).toEqual(["src0"]);
+  });
+
+  it("a body document that could not be read, or a record not read: nothing proposed", () => {
+    const unread = plan({ bodyUnread: true });
+    expect(unread.operations).toEqual([]);
+    expect(unread.proposed.size).toBe(0);
+    expect(unread.rows[0]).toMatchObject({
+      applied: false,
+      reason: BODY_PENDING,
+    });
+    const notRead = plan(undefined);
+    expect(notRead.operations).toEqual([]);
+    expect(notRead.proposed.size).toBe(0);
   });
 });

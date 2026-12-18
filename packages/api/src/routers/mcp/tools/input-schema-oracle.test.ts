@@ -34,6 +34,8 @@ const VACUOUS_KEYS =
   "propertyNames {type: string} holds for every JSON object key";
 const NULLABLE =
   "a nullable is written type: [t, 'null'] (same meaning as the anyOf zod emits)";
+const BRIEF_READ =
+  "the brief session read (design de186594 B1): detail 'brief', a capped projection of the packet for a fresh conversation; the detail description shortened to one line so the entry profile stays inside its token budget, after the manifest was frozen";
 const TEXT_EDITS =
   "textEdits added to the patch in ac87e604, after the manifest was frozen";
 
@@ -89,6 +91,9 @@ const ALIAS_PARENT_FORMAT =
 const ALIAS_INTENT_MAX =
   "start_session bounds suspendedIntent at 400 chars; main's run_playbook handler refused one over 400 too";
 
+const HAND_BACK =
+  "an ask carries the hand-back (decision 79eb0b7b, D1): `did`, what the agent did, and `show`, 1-3 refs to look at, the first the picture; after the manifest was frozen";
+
 const RESOLVES_WHEN =
   "a question's resolvesWhen (A7 PR2): the event that closes it on its own, after the manifest was frozen";
 
@@ -104,6 +109,18 @@ const BAR_KIND =
 const HAND_ROLE =
   "the role travels with the hand-off (orchestration, founder 15 Dec 2026, backend#1987): a hand-off names the role the agent wears, after the manifest was frozen";
 
+const CHILD_ACTS =
+  "why an agent comes off a session (`removeAs`: stop ends its run, take_over makes the work the person's; migration 0538, orchestration wave L7), after the manifest was frozen";
+
+const DOCUMENT_AT =
+  "a document is read at a state (`at`: latest, released, a release number, a version id or a label; versions plan b24e4f1a, Track 2 slice 2), after the manifest was frozen";
+
+const RELAY_ANY_OWNER =
+  "synap_relay_answer relays a pod question from any owner agent, named by its id or `Q-<id8>` (plan b4e8769a A8, backend#2027), after the manifest was frozen";
+
+const RELEASE_ON_PR =
+  "a session blocker can be released by a PR's merge (`<id>:pr:<owner/name>#<n>`; wave One wake door, D6a), after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
   ...Object.fromEntries(
     [
@@ -113,10 +130,12 @@ const ACCEPTED: Record<string, string> = {
       "synap_needs_you.properties.limit.description",
     ].map((p) => [p, NEEDS_YOU_PAGING])
   ),
+  "synap_get_document.properties.at": DOCUMENT_AT,
   "synap_create_cell.properties.contentKind.enum": BAR_KIND,
   "synap_create_cell.properties.contentKind.description": BAR_KIND,
   "synap_start_session.properties.role": HAND_ROLE,
   "synap_update_session.properties.role": HAND_ROLE,
+  "synap_relay_answer.properties.messageId.description": RELAY_ANY_OWNER,
   "synap_get_document.properties.limit.description": DOCUMENT_DOORS_HONEST,
   "synap_get_document.properties.offset.description": DOCUMENT_DOORS_HONEST,
   "synap_create_document.properties.reads.description": DOCUMENT_DOORS_HONEST,
@@ -163,6 +182,9 @@ const ACCEPTED: Record<string, string> = {
   "synap_update_session.properties.params.description": E3_PARAMS,
   "synap_update_session.properties.addAgentId.description": WORK_FIT,
   "synap_update_session.properties.removeAgentId": WORK_FIT,
+  "synap_update_session.properties.removeAs": CHILD_ACTS,
+  "synap_update_session.properties.addBlockedBySessionIds.description":
+    RELEASE_ON_PR,
   "synap_set_start_page.properties.documentId": HOME_ANY_SURFACE,
   "synap_set_start_page.properties.projectId": HOME_ANY_SURFACE,
   "synap_set_start_page.properties.workspaceId.description": HOME_ANY_SURFACE,
@@ -220,8 +242,14 @@ const ACCEPTED: Record<string, string> = {
     "a rule's strength (Know-how, founder 11 Dec 2026): guidance or must, words only",
   "synap_update_rule.properties.strength":
     "a rule's strength (Know-how, founder 11 Dec 2026): guidance or must, omit to keep it",
+  "synap_capture.properties.entities.items.properties.distinctFrom":
+    "an agent's near-twin is linked, not filed (decision a74280cf, backend#1993): an item names the records it is NOT a twin of, after the manifest was frozen",
+  "synap_change_kind_scope.properties.aiPosture":
+    "a kind's near-twin posture rides the kind-settings door (decision a74280cf, backend#1993): aiPosture.nearTwin, after the manifest was frozen",
   "synap_set_start_page.properties.viewId":
     "one Home door (lane H3, founder 8 Dec 2026): a space's Home may be a view, finding 963f50e9",
+  "synap_move_entities.properties.automationIds":
+    "one move door for automations (plan B1, report d492b66a): synap_move_entities takes automation ids, after the manifest was frozen",
   ...Object.fromEntries(
     [
       "properties.playbooks.description",
@@ -233,6 +261,8 @@ const ACCEPTED: Record<string, string> = {
   ),
   "synap_create_view.properties.initialContent.description":
     "no default kind bento (7 Dec 2026): the text named no content-update door; synap_place_on_board and synap_update_view_content both change a board",
+  "synap_get_session.properties.detail.enum": BRIEF_READ,
+  "synap_get_session.properties.detail.description": BRIEF_READ,
   "synap_create_view.properties.config.description":
     "the calendar's layout and the map view's config keys (wave View renderers 8 Dec 2026), after the manifest was frozen",
   ...Object.fromEntries(
@@ -281,6 +311,8 @@ const ACCEPTED: Record<string, string> = {
     ].flatMap((ask) => [
       [`${ask}.properties.presentation`, ASK_PRESENTATION],
       [`${ask}.properties.urgency.enum`, ASK_URGENCY_NOW],
+      [`${ask}.properties.did`, HAND_BACK],
+      [`${ask}.properties.show`, HAND_BACK],
     ])
   ),
   "synap_ask_person.properties.urgency.enum": ASK_URGENCY_NOW,

@@ -28,6 +28,7 @@ import {
   automations,
   playbooks,
   links,
+  liveLinkWhere,
   eq,
   and,
   or,
@@ -304,7 +305,8 @@ export function registerPodConfigRoutes(app: HubHono): void {
                   eq(links.linkType, "feeds"),
                   eq(links.fromType, "workspace"),
                   eq(links.toType, "workspace"),
-                  or(inArray(links.fromId, wsIds), inArray(links.toId, wsIds))
+                  or(inArray(links.fromId, wsIds), inArray(links.toId, wsIds)),
+                  liveLinkWhere()
                 )
               )
           : Promise.resolve([]),

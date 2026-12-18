@@ -13,6 +13,12 @@
  *   - an agent's move is filed on the destination as the agent, and the door
  *     writes nothing while the gate holds it;
  *   - a name the destination already has is a conflict, nothing moves;
+ *   - an automation moves with what it listens to: its webhook source is
+ *     rebound to the destination's source of that name, or the move is
+ *     refused naming it; a trigger scoped to a project or channel of another
+ *     space is refused naming each; the owner's approval carries over only
+ *     when the owner moves it, otherwise the reply says it lapsed; a pod-wide
+ *     automation is not moved into one space (B1, report d492b66a);
  *   - a share makes a playbook runnable and a skill visible in that space,
  *     and readable by a member of only that space, who still cannot edit it;
  *     revoking it takes that back.
@@ -43,7 +49,7 @@ vi.mock("../../utils/permission-check.js", () => ({
   checkPermissionOrPropose: (...a: unknown[]) => h.checkPermission(...a),
 }));
 
-import { and, db, eq } from "@synap/database";
+import { and, automationDefinitionHash, db, eq } from "@synap/database";
 import { playbooks, skills } from "@synap/database/schema";
 import type { Context } from "../../context.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
@@ -546,5 +552,229 @@ describe("shareWithSpace — usable there, home unchanged", () => {
       revoke: true,
     });
     expect(await inB(READER)).toEqual([]);
+  });
+});
+
+/** An automation with the trigger, author and approval a test needs. */
+async function rule(
+  name: string,
+  workspaceId: string | null,
+  opts: {
+    owner?: string;
+    triggerType?: string;
+    triggerConfig?: Record<string, unknown>;
+    agent?: string;
+    approvedBy?: string;
+  } = {}
+): Promise<string> {
+  const id = randomUUID();
+  const owner = opts.owner ?? PERSON;
+  const triggerType = opts.triggerType ?? "cron";
+  const triggerConfig = opts.triggerConfig ?? {};
+  const flow = { nodes: [], edges: [] };
+  const hash = opts.approvedBy
+    ? automationDefinitionHash({
+        flowDefinition: flow,
+        triggerType,
+        triggerConfig,
+        workspaceId,
+      })
+    : null;
+  await q(
+    `insert into automations (id, workspace_id, created_by, agent_user_id, name, trigger_type, trigger_config, status, flow_definition, approved_by_user_id, approved_definition_hash) values ($1,$2,$3,$4,$5,$6,$7::jsonb,'active',$8::jsonb,$9,$10)`,
+    [
+      id,
+      workspaceId,
+      owner,
+      opts.agent ?? null,
+      name,
+      triggerType,
+      JSON.stringify(triggerConfig),
+      JSON.stringify(flow),
+      opts.approvedBy ?? null,
+      hash,
+    ]
+  );
+  return id;
+}
+
+async function source(name: string, workspaceId: string): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into webhook_subscriptions (id, user_id, workspace_id, name, direction, event_types, secret) values ($1,$2,$3,$4,'inbound','{}','s')`,
+    [id, PERSON, workspaceId, name]
+  );
+  return id;
+}
+
+const automationRow = async (id: string) =>
+  (
+    await q<{
+      workspace_id: string | null;
+      trigger_config: Record<string, unknown>;
+      version: number;
+      approved_definition_hash: string | null;
+    }>(
+      `select workspace_id, trigger_config, version, approved_definition_hash from automations where id = $1`,
+      [id]
+    )
+  ).rows[0]!;
+
+const moveAutomation = (id: string, workspaceId: string, userId = PERSON) =>
+  moveToSpace({
+    userId,
+    objectType: "automation",
+    objectId: id,
+    workspaceId,
+  });
+
+describe("moveToSpace — an automation keeps what it listens to", () => {
+  it("a webhook automation listens to the destination's source of the same name", async () => {
+    const inA = await source("Stripe", A);
+    const inB = await source("stripe", B);
+    const id = await rule("Paiement reçu", A, {
+      triggerType: "webhook",
+      triggerConfig: {
+        webhookSource: { name: "Stripe" },
+        webhookSubscriptionId: inA,
+      },
+    });
+    const before = await automationRow(id);
+
+    await expect(moveAutomation(id, B)).resolves.toMatchObject({
+      status: "moved",
+      warnings: [],
+    });
+
+    const after = await automationRow(id);
+    expect(after.workspace_id).toBe(B);
+    expect(after.trigger_config).toEqual({
+      webhookSource: { name: "Stripe" },
+      webhookSubscriptionId: inB,
+    });
+    expect(after.version).toBe(before.version + 1);
+  });
+
+  it("a webhook automation bound to a source the destination lacks is refused, naming it; nothing moves", async () => {
+    const inA = await source("Typeform", A);
+    const id = await rule("Nouveau dossier", A, {
+      triggerType: "webhook",
+      triggerConfig: { webhookSubscriptionId: inA },
+    });
+
+    const err = await moveAutomation(id, B).catch(
+      (e: unknown) => e as { code: string; message: string }
+    );
+    expect(err).toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect((err as { message: string }).message).toMatch(
+      /automation "Nouveau dossier" \(it listens to the webhook source "Typeform"/
+    );
+    expect(h.checkPermission).not.toHaveBeenCalled();
+    expect((await automationRow(id)).workspace_id).toBe(A);
+  });
+
+  it("a playbook does not carry an automation whose webhook source the destination lacks", async () => {
+    const pb = await playbook("Dossier de reprise", A);
+    const id = await rule("Relance", A, {
+      triggerType: "webhook",
+      triggerConfig: { webhookSource: { name: "Calendly" } },
+    });
+    await q(
+      `insert into playbook_automations (playbook_id, automation_id, role) values ($1,$2,'activator')`,
+      [pb, id]
+    );
+    await expect(
+      moveToSpace({
+        userId: PERSON,
+        objectType: "playbook",
+        objectId: pb,
+        workspaceId: B,
+      })
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: expect.stringMatching(/webhook source "Calendly"/),
+    });
+    expect(await homeOf("playbooks", pb)).toBe(A);
+    expect((await automationRow(id)).workspace_id).toBe(A);
+  });
+
+  it("a trigger scoped to a project or a channel kept in another space is refused, naming each; a pod-wide project goes anywhere", async () => {
+    const project = randomUUID();
+    const podWide = randomUUID();
+    const channel = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Cession Martin'), ($4,$2,null,'Partout')`,
+      [project, PERSON, A, podWide]
+    );
+    await q(
+      `insert into channels (id, user_id, workspace_id, title) values ($1,$2,$3,'Salle du deal')`,
+      [channel, PERSON, A]
+    );
+    const scoped = await rule("Suivi du deal", A, {
+      triggerType: "event",
+      triggerConfig: { projectId: project, channelId: channel },
+    });
+    const err = await moveAutomation(scoped, B).catch(
+      (e: unknown) => e as { code: string; message: string }
+    );
+    expect(err).toMatchObject({ code: "PRECONDITION_FAILED" });
+    const message = (err as { message: string }).message;
+    expect(message).toMatch(/project "Cession Martin"/);
+    expect(message).toMatch(/channel "Salle du deal"/);
+    expect((await automationRow(scoped)).workspace_id).toBe(A);
+
+    const anywhere = await rule("Suivi global", A, {
+      triggerType: "event",
+      triggerConfig: { projectId: podWide },
+    });
+    await expect(moveAutomation(anywhere, B)).resolves.toMatchObject({
+      status: "moved",
+    });
+  });
+
+  it("the owner moving an agent's approved automation carries the approval to the new space", async () => {
+    const id = await rule("Digest du lundi", A, {
+      agent: AGENT,
+      approvedBy: PERSON,
+    });
+    await expect(moveAutomation(id, B)).resolves.toMatchObject({
+      status: "moved",
+      warnings: [],
+    });
+    expect((await automationRow(id)).approved_definition_hash).toBe(
+      automationDefinitionHash({
+        flowDefinition: { nodes: [], edges: [] },
+        triggerType: "cron",
+        triggerConfig: {},
+        workspaceId: B,
+      })
+    );
+  });
+
+  it("someone else moving it lets the owner's approval lapse, and the reply says so", async () => {
+    const id = await rule("Digest du lundi", A, {
+      owner: READER,
+      agent: AGENT,
+      approvedBy: READER,
+    });
+    const before = (await automationRow(id)).approved_definition_hash;
+    const out = await moveAutomation(id, B);
+    expect(out).toMatchObject({ status: "moved" });
+    expect((out as { warnings: string[] }).warnings).toEqual([
+      expect.stringMatching(
+        /"Digest du lundi" runs under its agent's rules until its owner saves it again/
+      ),
+    ]);
+    expect((await automationRow(id)).approved_definition_hash).toBe(before);
+  });
+
+  it("a pod-wide automation is not moved into one space", async () => {
+    const id = await rule("Partout", null);
+    await expect(moveAutomation(id, B)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringMatching(/pod-wide/),
+    });
+    expect(h.checkPermission).not.toHaveBeenCalled();
+    expect((await automationRow(id)).workspace_id).toBeNull();
   });
 });

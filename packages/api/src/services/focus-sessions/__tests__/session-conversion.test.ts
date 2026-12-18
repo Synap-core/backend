@@ -112,7 +112,11 @@ vi.mock("@synap/database", async (importOriginal) => {
           pending.push(() => {
             store.linkDeleted = true;
           });
-          return Promise.resolve();
+          // THE link door reads the removed rows back (`.returning()`); none
+          // here, so it owes no fact (its own suite: links-service).
+          return Object.assign(Promise.resolve(), {
+            returning: () => Promise.resolve([]),
+          });
         },
       }),
       __commit: () => pending.forEach((apply) => apply()),

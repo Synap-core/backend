@@ -72,6 +72,10 @@ export const ASK_INPUT = z
     reversible: z.boolean().optional(),
     dedupeKey: z.string().optional(),
     lookedAt: z.array(OBJ).optional().describe("[{kind, id}], up to 8"),
+    // The hand-back (decision 79eb0b7b): taught in system/synap/asks, not
+    // here (the token ratchet: a tool definition never grows).
+    did: z.string().optional(),
+    show: z.array(OBJ).optional(),
   })
   .describe(ASK_WIRE_DESCRIPTION);
 

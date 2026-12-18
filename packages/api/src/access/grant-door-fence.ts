@@ -49,6 +49,7 @@ import {
   type WorkReleasePart,
 } from "@synap-core/types/work-release";
 import { holderOfGrant, parsePlace } from "@synap-core/types/grants";
+import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { UNCLASSIFIED_WRITE_ROUTES } from "./grant-door-write-baseline.js";
 
 /** How a fenced read door is bounded by a grant. */
@@ -251,6 +252,16 @@ export const PROPOSAL_GET = READS("proposal", "entity");
  * `synap skill get` while it could load the same skill over MCP).
  */
 export const LOAD_SKILL = READS();
+
+/**
+ * Read one guarded write's operation: MCP `synap_get_operation` and Hub
+ * `GET /operations/:id` (`services/write-receipts/write-requests.ts`). It
+ * returns only the answer of a write the SAME caller made (the read is
+ * floored on the write's principal), which that write's own gate already
+ * admitted; no row of anyone else's. Any key that holds a live permission
+ * may read its own operations, as LOAD_SKILL.
+ */
+export const OPERATION_GET = READS();
 
 /**
  * THE AI TURN'S SKILLS READ (`GET /agent-skills/executable` and
@@ -643,6 +654,9 @@ export const GRANT_SAFE_REST_READS: readonly RegExp[] = [
   // grant entered for this request and the names of the spaces it already
   // names — an app reads it to say what it can see.
   /^\/auth\/grant\/?$/,
+  // What the pod is for (R4, `podScopeText`): the pod's own setting, no row
+  // a grant bounds. Every AI must know it before it reads anything else.
+  /^\/pod\/purpose\/?$/,
   // `userId` is the caller's own id or `me` (rest/entities.ts).
   new RegExp(`^/users/(?:me|${ID})/entities/?$`),
   // The list door. Every branch reads through `entities.getEntities` (the
@@ -1448,6 +1462,8 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   [/^\/timeline\/?$/, NARROWED("session", TIMELINE_SUBJECTS)],
   // One proposal: the same door as MCP `synap_get_proposal` (PROPOSAL_GET).
   [route("/proposals/:id"), PROPOSAL_GET],
+  // One guarded write's operation: the same door as MCP `synap_get_operation`.
+  [route("/operations/:id"), OPERATION_GET],
   // The capability catalog of one space (`synap connect <tool>`, `synap
   // capability`; finding 3122ba42): `buildCapabilityCatalog` reads the
   // capability containers (subject `tool`, as `/installed`), their
@@ -1794,7 +1810,7 @@ export const GRANT_SAFE_TRPC_QUERIES: ReadonlySet<string> = new Set([
 ]);
 
 export const GRANT_DOOR_UNSUPPORTED =
-  "This door does not support scoped keys yet: its reads are not bounded by a grant. Use a door that does (for example the ask, orient or find tools), or ask the person for a key with unrestricted full access ('*' with no space, project or object limit), which they create on the Keys page of pod admin.";
+  "This door does not support scoped keys yet: its reads are not bounded by a grant, so no permission opens it to this key (there is nothing to ask for). Use a door that does, for example the ask, orient or find tools.";
 
 /**
  * What a READ door asks of a grant that does not hold it, in the grant
@@ -1888,6 +1904,11 @@ export function mcpToolMissingPermissions(
  * fenced, so it is refused here too).
  */
 export const GRANT_OWNER_WIDE_REST_DOORS: readonly RegExp[] = [
+  // `/automations/dry-run` and `/automations/:id/dry-run`: an automation's
+  // read steps run AS its owner and their output comes back, and an unsaved
+  // definition names what they read; no grant narrows them. The tRPC door
+  // asserts the same owner authority (`assertKeyMayActAsFlowOwner`).
+  /^\/automations\/(?:[^/]+\/)?dry-run\/?$/,
   /^\/webhooks\/[^/]+\/.+$/,
   /^\/calendar\/feed(?:\/rotate)?\/?$/,
   /^\/agents\/sync\/?$/,
@@ -1951,7 +1972,7 @@ export const GRANT_OWNER_WIDE_REST_WRITES: readonly RegExp[] = [
 ];
 
 export const GRANT_OWNER_WIDE_UNSUPPORTED =
-  "This door acts on everything you own (it cannot be limited to a space, project or kind), so it needs a key with unrestricted full access ('*' with no space, project or object limit).";
+  "This door acts on everything you own (it cannot be limited to a space, project or kind), so no permission opens it to a scoped key (there is nothing to ask for). Ask the person to do it themselves, or do it through a door that is limited to a space.";
 
 /**
  * DESTRUCTIVE writes (finding c26c9a96, 15 Dec 2026): an irreversible teardown
@@ -2284,8 +2305,20 @@ export function restDoorRefusal(
   const missing = readDoorMissing(door, grant);
   if (!missing || missing.length === 0)
     return { error: GRANT_DOOR_UNSUPPORTED };
+  const needs = missing.map((p) => `'${p}'`).join(" and ");
+  // A door that asks for an action other than `read` (a run, a create, an
+  // install…) says THAT action: "does not let it read this … Nothing was read"
+  // sent an agent refused a tool run looking for a read permission it held.
+  const action = door?.bound === "narrowed" ? door.action : "read";
+  if (action !== "read") {
+    const verb = resolveActionLabel(action, "imperative").toLowerCase();
+    return {
+      error: `This key's grant does not let it ${verb} this: it needs ${needs}. Nothing was attempted: this is a refusal, not a failed attempt. The person can widen this access in pod admin.`,
+      missing,
+    };
+  }
   return {
-    error: `This key's grant does not let it read this: it needs ${missing.map((p) => `'${p}'`).join(" and ")}. Nothing was read: this is a refusal, not an empty answer. The person can widen this access in pod admin.`,
+    error: `This key's grant does not let it read this: it needs ${needs}. Nothing was read: this is a refusal, not an empty answer. The person can widen this access in pod admin.`,
     missing,
   };
 }
@@ -2481,7 +2514,7 @@ export const TRPC_KEY_MUTATION_DOORS: Readonly<Record<string, TrpcWriteDoor>> =
   };
 
 export const GRANT_WRITE_DOOR_UNSUPPORTED =
-  "This door does not support scoped keys yet: its writes are not bounded by a grant. Use a door that does, or ask the person for a key with unrestricted full access ('*' with no space, project or object limit), which they create on the Keys page of pod admin.";
+  "This door does not support scoped keys yet: its writes are not bounded by a grant, so no permission opens it to this key (there is nothing to ask for). Use a door that does.";
 
 /**
  * tRPC (the Bearer door): may a key holding `grant` call this procedure?

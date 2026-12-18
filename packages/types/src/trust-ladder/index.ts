@@ -197,6 +197,9 @@ export const GOVERNANCE_REASON_RULE_REACH = {
   CRITERIA_CHANGE: "floor",
   POSSIBLE_DUPLICATE: "floor",
   DESTRUCTIVE_HARD_FLOOR: "floor",
+  // Rung 2.52: an act type the pod cannot take back (send outside, pay,
+  // publish, delete for good); no rule reaches it.
+  IRREVERSIBLE_ACT: "floor",
   UNTRUSTED_ORIGIN: "floor",
   DAILY_WRITE_CEILING: "floor",
   USER_OBSERVATION_INFERENCE: "floor",

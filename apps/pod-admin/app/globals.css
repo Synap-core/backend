@@ -30,42 +30,36 @@ body {
 }
 
 /* ----------------------------------------------------------------------
- * Glass icon — visionOS material (verbatim port from Eve).
- *   1. Brand color base via inline `style.background`.
- *   2. 1px white inner ring at 18% — implies glass thickness.
- *   3. Top-edge linear-gradient highlight — system specular stand-in.
- *
- * NO drop shadow. NO ::before glossy reflection. NO bottom-shade gradient.
+ * Glass: the backdrop of a translucent surface, turned on by a theme file
+ * (--pa-glass-blur / --pa-glass-saturate). It sets NO fill and NO shadow: the
+ * surface keeps its own translucent fill and ring, so with no theme the blur is
+ * 0 and the look is unchanged. A surface adopts it by carrying the class.
  * ------------------------------------------------------------------- */
-.glass-icon {
-  position: relative;
-  isolation: isolate;
-  border-radius: 8px;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
-  transition:
-    transform 200ms ease-out,
-    box-shadow 200ms ease-out;
-  overflow: hidden;
+.pa-glass {
+  -webkit-backdrop-filter: blur(var(--pa-glass-blur, 0px))
+    saturate(var(--pa-glass-saturate, 100%));
+  backdrop-filter: blur(var(--pa-glass-blur, 0px))
+    saturate(var(--pa-glass-saturate, 100%));
 }
-.glass-icon::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.22) 0%,
-    transparent 50%
-  );
-  pointer-events: none;
-  z-index: 1;
+/* The top bar and the side nav: a translucent fill a theme file sets
+ * (--pa-chrome-fill) over the page's field, blurred like glass. With no theme
+ * the fill is transparent and the blur 0, so nothing changes. */
+.pa-chrome {
+  background-color: var(--pa-chrome-fill, transparent);
+  -webkit-backdrop-filter: blur(var(--pa-glass-blur, 0px))
+    saturate(var(--pa-glass-saturate, 100%));
+  backdrop-filter: blur(var(--pa-glass-blur, 0px))
+    saturate(var(--pa-glass-saturate, 100%));
 }
-.glass-icon > * {
-  position: relative;
-  z-index: 2;
-}
-.glass-icon:hover {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.3);
+@media (prefers-reduced-transparency: reduce) {
+  .pa-glass,
+  .pa-chrome {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .pa-chrome {
+    background-color: var(--synap-background);
+  }
 }
 
 /* ----------------------------------------------------------------------

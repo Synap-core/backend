@@ -65,6 +65,7 @@ import {
   readLeanSession,
   readSessionDeploys,
 } from "../../../services/focus-sessions/session-lean.js";
+import { readSessionBrief } from "../../../services/focus-sessions/session-brief.js";
 import {
   describeRelayRefusal,
   relaySessionAnswer,
@@ -85,6 +86,7 @@ import type {
 } from "../../../services/focus-sessions/update-session.js";
 import type { AskLifeNote } from "../../../services/focus-sessions/ask-resolves-when.js";
 import { attachSessionKind } from "../../../services/focus-sessions/session-kind.js";
+import { SESSION_WORK_LOOP } from "../session-work-loop.js";
 import {
   ok,
   untrusted,
@@ -732,6 +734,9 @@ export const sessionHandlers = {
         sessionId: result.session.id,
         title: result.session.title,
         candidates: result.candidates,
+        // Continuing it is the same loop (R5 P3: the instructions no longer
+        // carry it).
+        workLoop: SESSION_WORK_LOOP,
       });
     }
     // This start already handed back the ranked playbooks — record the offer so
@@ -803,6 +808,9 @@ export const sessionHandlers = {
               howToRead:
                 "Related captures and notes are looked up in the background and posted in the session room; read them with synap_get_session (field `recall`).",
             },
+            // How to work in it, at the moment it starts (R5 P3: moved out of
+            // the always-on instructions, `session-work-loop.ts`).
+            workLoop: SESSION_WORK_LOOP,
           }
         : {}),
     });
@@ -1114,7 +1122,8 @@ export const sessionHandlers = {
       return ok({ error: `Focus session ${wantedId} not found` });
     }
     // `detail` (C8): `full` (default, as ever) · `lean` (what a wake needs, no
-    // other session's deploys) · `deploys` (the owner's deploys, by commit).
+    // other session's deploys) · `deploys` (the owner's deploys, by commit) ·
+    // `brief` (what a fresh conversation starts from, capped).
     // MCP schemas are ADVISORY, so an off-enum value is answered in words.
     const detail = args.detail ?? "full";
     // How the session is worked (code | work-folder): what its playbook
@@ -1124,6 +1133,14 @@ export const sessionHandlers = {
       import("../../../services/agent-dispatch/work-fit.js").then((m) =>
         m.readSessionWork(session.id)
       );
+    if (detail === "brief") {
+      // The same projection as Hub `GET /focus-sessions/:id?detail=brief`,
+      // capped by construction (`SESSION_BRIEF_MAX_CHARS`).
+      return ok({
+        ...(await readSessionBrief(session, { userId })),
+        ...(ambient?.sessionId ? { inferred: true, via: ambient.source } : {}),
+      });
+    }
     if (detail === "deploys") {
       return ok(
         await readSessionDeploys(session, {
@@ -1969,6 +1986,8 @@ export const sessionHandlers = {
       ...(args.removeAgentId !== undefined
         ? { removeAgentId: args.removeAgentId }
         : {}),
+      // What the removal is (a child act: stop, take over), checked by the service.
+      ...(args.removeAs !== undefined ? { removeAs: args.removeAs } : {}),
       // THREE meanings on the wire: `undefined` leaves the anchor, `null` is
       // the CLEAR, a string re-points it. The visibility floor is NOT re-applied here — it lives in
       // `updateFocusSession`, which is the one door every caller of this
@@ -2066,8 +2085,20 @@ export const sessionHandlers = {
           ...(result.criteriaChange
             ? { criteriaChange: result.criteriaChange }
             : {}),
-          ...(outcomeWarnings.length + askLifeWarnings.length > 0
-            ? { warnings: [...outcomeWarnings, ...askLifeWarnings] }
+          // A hand-off proposal: the work type the agent will be handed, so
+          // a code hand-off that reads work-folder adds its PR outcome.
+          ...(result.work ? { work: result.work } : {}),
+          ...((result.warnings?.length ?? 0) +
+            outcomeWarnings.length +
+            askLifeWarnings.length >
+          0
+            ? {
+                warnings: [
+                  ...(result.warnings ?? []),
+                  ...outcomeWarnings,
+                  ...askLifeWarnings,
+                ],
+              }
             : {}),
           session: null,
         });

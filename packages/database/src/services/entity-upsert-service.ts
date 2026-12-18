@@ -456,16 +456,23 @@ export class EntityUpsertService {
    * That row is then the connection's link, so the stamp is dropped and the
    * unstamped row stays as it is — an older import's idempotency key, not a
    * second entity — and only the url is patched.
+   *
+   * The first update runs in its own (sub)transaction: inside a caller's
+   * transaction (a connection sync owes each write's event in one) a failed
+   * statement would otherwise abort the whole transaction, and this recovery
+   * could never run.
    */
   private async patchLink(
     linkId: string,
     patch: { url?: string; nangoConnectionId?: string }
   ): Promise<void> {
     try {
-      await this.db
-        .update(entityExternalLinks)
-        .set(patch)
-        .where(eq(entityExternalLinks.id, linkId));
+      await this.db.transaction(async (sp) => {
+        await sp
+          .update(entityExternalLinks)
+          .set(patch)
+          .where(eq(entityExternalLinks.id, linkId));
+      });
     } catch (err) {
       if (!patch.nangoConnectionId || !isUniqueViolation(err)) throw err;
       logger.warn(

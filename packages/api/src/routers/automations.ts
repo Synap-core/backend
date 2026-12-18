@@ -5,6 +5,7 @@
  * Automations are created as drafts (typically by AI), then activated by the user.
  */
 
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { withoutServerOwnedAutomationMetadata } from "../services/automations/server-metadata.js";
 import { router, protectedProcedure } from "../trpc.js";
@@ -108,6 +109,7 @@ import {
   ownerAndActor,
   insertAutomation,
   automationDefinitionHash,
+  automationApprovalHolds,
   setAutomationStatus,
   withCronTimezone,
   syncPlaybookRunStarters,
@@ -861,7 +863,8 @@ async function assertKeyMayActAsFlowOwner(ctx: {
 async function proposeAgentActivation(
   userId: Parameters<typeof checkPermissionOrPropose>[0]["userId"],
   automation: { id: string; workspaceId: string | null },
-  update?: Record<string, unknown>
+  update?: Record<string, unknown>,
+  reasoning?: string
 ): Promise<{ status: "proposed"; proposalId: string; message: string } | null> {
   const agentUserId = getActingAgentUserId();
   if (!agentUserId) return null;
@@ -871,6 +874,7 @@ async function proposeAgentActivation(
     workspaceId: automation.workspaceId ?? null,
     subjectType: "automation",
     action: "activate",
+    ...(reasoning ? { reasoning } : {}),
     data: { automationId: automation.id, ...(update ? { update } : {}) },
   });
   if ("denied" in perm && perm.denied) {
@@ -924,7 +928,9 @@ async function gateAgentAutomationChange(
   },
   automation: { id: string; workspaceId: string | null },
   action: "update" | "delete" | "archive",
-  update?: Record<string, unknown>
+  update?: Record<string, unknown>,
+  /** WHY, in the agent's words: shown to the person reviewing the change. */
+  reasoning?: string
 ): Promise<{ status: "proposed"; proposalId: string; message: string } | null> {
   const agentUserId = await actingAgentUserId(ctx);
   if (!agentUserId) return null;
@@ -934,6 +940,7 @@ async function gateAgentAutomationChange(
     workspaceId: automation.workspaceId ?? null,
     subjectType: "automation",
     action,
+    ...(reasoning ? { reasoning } : {}),
     data: { automationId: automation.id, ...(update ? { update } : {}) },
   });
   if ("denied" in perm && perm.denied) {
@@ -976,29 +983,6 @@ async function personWritingId(
   // flow (`runApprovingNoDefinition`, security re-review 2b).
   if (actingAgent || !ctx.userId || approvesNoDefinition()) return null;
   return (await personIsApproving(ctx, ctx.userId)) ? ctx.userId : null;
-}
-
-/** The stored approval is the OWNER's and still matches the stored flow. */
-function approvalHolds(row: {
-  createdBy: string;
-  approvedByUserId: string | null;
-  approvedDefinitionHash: string | null;
-  flowDefinition: unknown;
-  triggerType: string;
-  triggerConfig: unknown;
-  workspaceId: string | null;
-}): boolean {
-  return (
-    row.approvedByUserId === row.createdBy &&
-    row.approvedDefinitionHash !== null &&
-    row.approvedDefinitionHash ===
-      automationDefinitionHash({
-        flowDefinition: row.flowDefinition,
-        triggerType: row.triggerType,
-        triggerConfig: row.triggerConfig,
-        workspaceId: row.workspaceId,
-      })
-  );
 }
 
 /** Why a status move wrote nothing: the row moved meanwhile, or it is archived. */
@@ -2517,6 +2501,154 @@ export const automationsRouter = router({
       return row;
     }),
 
+  /**
+   * DRY RUN — what this automation WOULD do, step by step, on its latest real
+   * matching events (default 5), writing nothing and calling nothing outside
+   * the pod (decision 1a016724 R2, plan f051d7d0). Per event, per step: the
+   * write it would make (before/after for an edit), the call outside it would
+   * make ("would call X", never made), whether it would need approval, and
+   * its act type (`unknown` until acts are classified).
+   *
+   * One path, `services/rules/dry-run.ts` `runAutomationDryRun`: events are
+   * the rule dry run's own replay, each is decided by THE dispatcher and
+   * walked by THE executor in its dry mode.
+   *
+   * Names a stored automation (`id`) or an unsaved one (`definition`, checked
+   * by the create door's own validator, `prepareAutomationForMaterialization`,
+   * which writes nothing). The read steps run as the automation's owner, so
+   * only the person it runs for (or their agent) may preview a stored one.
+   * A query, not a mutation: nothing is written.
+   */
+  dryRun: protectedProcedure
+    .input(
+      z
+        .object({
+          id: z.string().uuid().optional(),
+          definition: z
+            .object({
+              workspaceId: z.string().uuid().nullable().optional(),
+              name: z.string().min(1).max(200).default("Draft automation"),
+              triggerType: z.enum(["event", "cron", "webhook", "manual"]),
+              triggerConfig: z
+                .record(z.string(), z.unknown())
+                .default({})
+                .describe(TRIGGER_CONFIG_DESCRIPTION),
+              flowDefinition: z.object({
+                nodes: z.array(z.record(z.string(), z.unknown())),
+                edges: z.array(z.record(z.string(), z.unknown())),
+              }),
+              metadata: z.record(z.string(), z.unknown()).optional(),
+              state: z.record(z.string(), z.unknown()).optional(),
+            })
+            .optional(),
+          /** How many of the latest matching events to walk. */
+          eventCount: z.number().int().min(1).max(20).default(5),
+          /** How far back to look for them. */
+          windowDays: z.number().int().min(1).max(90).default(30),
+          /** Narrows the caller's own events; never widens them. */
+          workspaceId: z.string().uuid().nullable().optional(),
+        })
+        .refine((i) => Boolean(i.id) !== Boolean(i.definition), {
+          message:
+            "Name a stored automation (id) or an unsaved one (definition), one of the two.",
+        })
+    )
+    .query(async ({ input, ctx }) => {
+      const database = await getDb();
+      const agentUserId = await actingAgentUserId(ctx);
+      const owner = await ownerAndActor(database, ctx.userId!, agentUserId);
+      // OWNER authority, as `trigger`: the dry run's read steps read as the
+      // owner and hand their output back, so a grant-narrowed person key may
+      // not use it to read past its grant (an agent key keeps its path).
+      await assertKeyMayActAsFlowOwner({ ...ctx, agentUserId });
+
+      let row: typeof automations.$inferSelect;
+      if (input.id) {
+        const found = await scopedDb(AccessContext.from(ctx)).findFirst<
+          typeof automations.$inferSelect
+        >(automations, { where: eq(automations.id, input.id) });
+        if (!found) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Automation not found",
+          });
+        }
+        if (found.createdBy !== owner.ownerId) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message:
+              "Only the person this automation runs for can preview what it would do: its steps read as them.",
+          });
+        }
+        row = found;
+      } else {
+        const def = input.definition!;
+        const materialization: AutomationMaterializationInput = {
+          workspaceId: def.workspaceId ?? null,
+          name: def.name,
+          triggerType: def.triggerType,
+          triggerConfig: def.triggerConfig,
+          // A copy: the validator normalises names to ids in place.
+          flowDefinition: structuredClone(def.flowDefinition),
+          metadata: withoutServerOwnedAutomationMetadata(def.metadata),
+          state: def.state,
+          source: "user",
+        };
+        // The create door's own checks (trigger, filters, caps, flow
+        // contract, catalog references), which write nothing. It may adopt
+        // a playbook's home space: the space check below reads the result.
+        await prepareAutomationForMaterialization(
+          database,
+          materialization,
+          owner.ownerId
+        );
+        await assertWorkspaceWrite(database, ctx.userId, {
+          workspaceId: materialization.workspaceId,
+          ownerId: owner.ownerId,
+        });
+        const now = new Date();
+        row = {
+          id: randomUUID(),
+          workspaceId: materialization.workspaceId ?? null,
+          createdBy: owner.ownerId,
+          agentUserId: owner.agentUserId,
+          name: materialization.name,
+          description: null,
+          triggerType: materialization.triggerType,
+          triggerConfig:
+            materialization.triggerConfig as unknown as typeof automations.$inferSelect.triggerConfig,
+          flowDefinition:
+            materialization.flowDefinition as unknown as typeof automations.$inferSelect.flowDefinition,
+          status: "draft",
+          errorMessage: null,
+          version: 1,
+          approvedByUserId: null,
+          approvedDefinitionHash: null,
+          lastRunAt: null,
+          nextRunAt: null,
+          runCount: 0,
+          successCount: 0,
+          failureCount: 0,
+          state: (materialization.state ??
+            {}) as unknown as typeof automations.$inferSelect.state,
+          metadata: (materialization.metadata ??
+            {}) as unknown as typeof automations.$inferSelect.metadata,
+          createdAt: now,
+          updatedAt: now,
+        };
+      }
+
+      const { runAutomationDryRun } =
+        await import("../services/rules/dry-run.js");
+      return runAutomationDryRun({
+        userId: owner.ownerId,
+        automation: row,
+        eventCount: input.eventCount,
+        windowDays: input.windowDays,
+        ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+      });
+    }),
+
   // ── Create automation ───────────────────────────────────────────────────────
 
   create: protectedProcedure
@@ -2735,6 +2867,8 @@ export const automationsRouter = router({
         status: z.enum(["draft", "active", "paused", "error"]).optional(),
         metadata: z.record(z.string(), z.unknown()).optional(),
         state: z.record(z.string(), z.unknown()).optional(),
+        /** WHY — shown to the reviewer when an agent's edit is proposed. */
+        reasoning: z.string().max(2000).optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -2742,6 +2876,10 @@ export const automationsRouter = router({
       await assertKeyMayActAsFlowOwner(ctx);
       // Server-owned keys never come from the caller — nor reach a proposal.
       input.metadata = withoutServerOwnedAutomationMetadata(input.metadata);
+      // The reason rides beside the change, never inside it: a replayed
+      // proposal's update carries only the definition. A shallow copy, so the
+      // flow normalized below is the same object in both.
+      const { reasoning, ...change } = input;
 
       // Load by id ALONE, then gate on the row's real workspace — never the
       // request-supplied workspaceId (that gates nothing).
@@ -2779,11 +2917,12 @@ export const automationsRouter = router({
 
       // An agent moving an automation to `active` proposes the whole update.
       if (input.status === "active" && existing.status !== "active") {
-        const { workspaceId: _ws, ...update } = input;
+        const { workspaceId: _ws, ...update } = change;
         const proposed = await proposeAgentActivation(
           ctx.userId,
           existing,
-          update
+          update,
+          reasoning
         );
         if (proposed) return proposed;
       }
@@ -2959,12 +3098,13 @@ export const automationsRouter = router({
         (ctx as { governedByParentWrite?: string }).governedByParentWrite !==
         "rule.update"
       ) {
-        const { workspaceId: _ws, ...requested } = input;
+        const { workspaceId: _ws, ...requested } = change;
         const proposed = await gateAgentAutomationChange(
           ctx,
           existing,
           "update",
-          requested
+          requested,
+          reasoning
         );
         if (proposed) return proposed;
       }
@@ -3056,7 +3196,7 @@ export const automationsRouter = router({
         (input.flowDefinition !== undefined ||
           ((input.triggerType !== undefined ||
             input.triggerConfig !== undefined) &&
-            approvalHolds(existing)))
+            automationApprovalHolds(existing)))
       ) {
         updates.approvedByUserId = writer;
         updates.approvedDefinitionHash =
@@ -3367,6 +3507,42 @@ export const automationsRouter = router({
       return { status: "paused" };
     }),
 
+  // ── Move ────────────────────────────────────────────────────────────────────
+
+  /**
+   * Move an automation into another space: the one move door
+   * (`moveObjectDoor` → `moveToSpace`), shared with Hub REST
+   * `POST /automations/:id/move` and MCP `synap_move_entities automationIds`.
+   * Refused, naming each, when its webhook source or trigger scope is not in
+   * that space; an agent proposes; `warnings` says what lapsed.
+   */
+  move: protectedProcedure
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        workspaceId: z.string().uuid(),
+        reasoning: z.string().max(2000).optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      // Dynamic: the doors module imports routers that import this one.
+      const { moveObjectDoor } =
+        await import("../services/workspace-ops-doors.js");
+      return moveObjectDoor(
+        {
+          userId: ctx.userId,
+          scopes: [],
+          agentUserId: (await actingAgentUserId(ctx)) ?? null,
+        },
+        {
+          objectType: "automation",
+          objectId: input.id,
+          workspaceId: input.workspaceId,
+          ...(input.reasoning ? { reasoning: input.reasoning } : {}),
+        }
+      );
+    }),
+
   // ── Runs: list ──────────────────────────────────────────────────────────────
 
   listRuns: protectedProcedure
@@ -3550,6 +3726,15 @@ export const automationsRouter = router({
 
   // ── AI: Generate flow ───────────────────────────────────────────────────────
 
+  /**
+   * @deprecated for a person's or an agent's words: the text→automation door
+   * is `skills.parseRule` (Hub `POST /rules/parse`), which answers a sentence
+   * that reads back, names what it could not resolve, and is compiled against
+   * the runtime before anything is saved (plan f051d7d0, "one text-to-flow
+   * path"). Its only caller is the retired Studio app. What it returns is now
+   * held to the SAME node contract the create and update doors enforce, so it
+   * can never hand back steps those doors would refuse.
+   */
   generateFlow: protectedProcedure
     .input(
       z.object({
@@ -3582,11 +3767,25 @@ export const automationsRouter = router({
         });
       }
 
-      return response.json() as Promise<{
+      const generated = (await response.json()) as {
         flowDefinition: { nodes: unknown[]; edges: unknown[] };
         name: string;
         explanation: string;
-      }>;
+      };
+      // The executor's own node contract, as `automations.create` / `.update`
+      // run it: a generated flow that would be refused there is refused here,
+      // not handed to an editor as if it could run.
+      const flow: unknown = generated?.flowDefinition;
+      const flowError = !flow
+        ? "no steps were generated"
+        : (flowValidationErrorMessage(flow) ?? unfilteredAiFanoutError(flow));
+      if (flowError) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `The generated steps cannot run: ${flowError}`,
+        });
+      }
+      return generated;
     }),
 
   // ── Manual trigger ──────────────────────────────────────────────────────────

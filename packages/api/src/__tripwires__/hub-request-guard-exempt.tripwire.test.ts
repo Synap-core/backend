@@ -191,7 +191,7 @@ describe("tripwire: the Hub request guard never times out a long route", () => {
     expect(calls[0]).toBeLessThan(del);
   });
 
-  it("Hub REST mounts the guard after auth, before session and idempotency", () => {
+  it("Hub REST mounts the guard after auth, before session; the write wrapper before the slices", () => {
     const src = code(
       readFileSync(join(SRC, "routers/hub-protocol-rest.ts"), "utf8")
     );
@@ -203,7 +203,11 @@ describe("tripwire: the Hub request guard never times out a long route", () => {
     const guard = at('app.use("/*", hubRequestGuardMiddleware)');
     expect(guard).toBeGreaterThan(at('app.use("/*", hubAuthMiddleware)'));
     expect(guard).toBeLessThan(at('app.use("*", sessionMiddleware)'));
-    expect(guard).toBeLessThan(at("idempotencyMiddleware({"));
+    // The write wrapper (`guardHubWrites`) wraps the handlers of the routes
+    // registered after it, so it is installed before the first slice.
+    expect(at("guardHubWrites(app)")).toBeLessThan(
+      at("registerAuthRoutes(app)")
+    );
     expect(guard).toBeLessThan(at("registerAuthRoutes(app)"));
   });
 

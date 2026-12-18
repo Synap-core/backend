@@ -47,6 +47,34 @@ describe("decidedLineOf: who decided, and whether Undo is offered", () => {
     });
   });
 
+  it("approved with items left out, it says how many were kept; a refusal never does", () => {
+    const kept = { kept: 2, of: 3 };
+    expect(
+      decidedLineOf({
+        status: "approved",
+        who: decidedBy("Grace Hopper"),
+        viewerUserId: ME,
+        deciderUserId: ME,
+        revertable: false,
+        kept,
+      })
+    ).toEqual({
+      mark: "approved",
+      words: "Approved by you",
+      undo: false,
+      rule: null,
+      kept: "Kept 2 of 3",
+    });
+    expect(
+      decidedLineOf({
+        status: "rejected",
+        who: decidedBy("Grace Hopper"),
+        revertable: false,
+        kept,
+      })?.kept
+    ).toBeUndefined();
+  });
+
   it("someone else's is named; a standing rule's says so", () => {
     expect(
       decidedLineOf({

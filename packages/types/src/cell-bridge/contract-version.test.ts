@@ -12,6 +12,9 @@ import {
   CELL_BRIDGE_ERROR_CODES,
   CELL_BRIDGE_LIST_PARAMS,
   COMMAND_BAR_CONTEXT_FIELDS,
+  COMMAND_BAR_MESSAGE_FIELDS,
+  COMMAND_BAR_PAGE_FIELDS,
+  COMMAND_BAR_PAGES_MAX,
   FRAME_COMMAND_BAR_MESSAGE_TYPES,
   CELL_FRAME_INPUTS,
   CELL_FRAME_PAGE_INIT_FIELDS,
@@ -21,12 +24,16 @@ import {
   CELL_FRAME_PROPOSED_CONTENT_FORMATS,
   CELL_FRAME_PROPOSED_OPS,
   CELL_BRIDGE_LIVE_OPS,
+  CELL_BRIDGE_POD_LENS_OPS,
+  CELL_BRIDGE_SPACE_NARROW_OPS,
+  MAP_SELECTION_TYPES,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_WRITE_OPS,
   FRAME_CONTEXT_RESULT_TYPE,
   FRAME_OPEN_KINDS,
+  FRAME_OPEN_SLUG_KINDS,
   FRAME_CONTEXT_TYPE,
   FRAME_KIT_LAYER_EMBEDDING,
   FRAME_MODULE_MESSAGE_TYPES,
@@ -34,6 +41,9 @@ import {
   FRAME_ROOM_PROTOCOL_VERSION,
   FRAME_TURN_MESSAGE_TYPES,
   FRAME_TURN_PROTOCOL_VERSION,
+  FRAME_ROOM_EVENT_KINDS,
+  FRAME_ROOM_EVENT_PROTOCOL_VERSION,
+  FRAME_ROOM_EVENT_TYPE,
   SURFACE_CONTEXT_FIELDS,
 } from "./index.js";
 import {
@@ -81,7 +91,7 @@ import {
  * `chat.members`, the live op
  * `chat.send` and its turn messages (`turn`), and the two size limits
  * (`maxViewBytes`, `maxPackBytes`).
- * 35 is backend#2016's (words handed to ⌘K): it records its own shape.
+ * 35 was never released (backend#2016 landed as 38).
  * 36 adds `proposals.get`, the block actions `approve-proposal` and
  * `reject-proposal`, and from 36 also the bridge's error codes
  * (`CELL_BRIDGE_ERROR_CODES`).
@@ -90,6 +100,22 @@ import {
  * and from 37 also the page cell's init fields (`pageInit`), the read-mark
  * messages (`chat`) and the kinds the composer's menus name
  * (`mentionableKinds`).
+ * 38 adds the command bar's show message fields (`commandBarMessage`:
+ * `open`, `context` and the handed words `query`).
+ * 39 adds the palette brain's reads (`search.records` `viewTypes` and its
+ * list param, `query.understand`, `intelligence.commands`), its writes
+ * (`start_session`, `create_rule`, `run_command`) and the open kinds
+ * `channel` and `project`; from 39 also the reads a command bar's host may
+ * stamp pod-wide (`podLensOps`) and the kinds a frame opens by slug
+ * (`openSlugKinds`).
+ * 40 adds `data.spaces` and the `space` param of `data.kinds` and
+ * `data.map`; from 40 also the ops a frame narrows to one space
+ * (`spaceNarrowOps`) and the map selection's types (`mapSelectionTypes`).
+ * 41 adds the show message's `pages` (`commandBarMessage`) and from 41 also a
+ * page's fields and the most pages a show carries (`commandBarPage`).
+ * 42 changes `engine.map`'s answer (each automation's `autonomy`, `produces`,
+ * `creates`) and adds the `river` map selection (`mapSelectionTypes`). * 46 adds the live room's host message (`roomEvent`: its version, its type
+ * and its kinds, `room-events.ts`); 44 and 45 are held for lanes E and R1.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -127,6 +153,13 @@ const RECORDED_SHAPES: Record<number, string> = {
   34: "fb860971cad9b05a4d2b0ab0df77d6642a1d7158da6e2aa973e29075c7ca0123",
   36: "0934c1b004b9bdc0f7022aecfa57c19bd30b06eb48f670febeab27b9dc42f550",
   37: "cf400c7129077f1515881bb7f2b29282e54c0a295bbb6e0f91107cfd53276b7b",
+  38: "d555884fd82f93ef9af8ce8fadf9a5f3ca79a2d68df5f3346daee18653115c29",
+  39: "a01d00bf86f69fcf5040a658f7b5007311b8893635f74b8fdc49a4915f2506d4",
+  40: "5b5e7db68635696fabe7589a99023f1787761f6a781968a4d705430995c1a303",
+  41: "eb94deef8671906c8a84b91d68b0c2267c585877183736a5d3591eeb26a9213f",
+  42: "16d972a1ff3b90976e28f53cbb0cfd3d730d6c33ede1ed0f5b49244dd659996d",
+  43: "16d972a1ff3b90976e28f53cbb0cfd3d730d6c33ede1ed0f5b49244dd659996d",
+  46: "6f34833e0a5ce9866e427c5262b4fd8c67cb15db5ab8f67445b0c58f50f71cf7",
 };
 
 describe("the frame contract's version", () => {
@@ -165,6 +198,17 @@ describe("the frame contract's version", () => {
           pageInit: CELL_FRAME_PAGE_INIT_FIELDS,
           chat: [FRAME_CHAT_PROTOCOL_VERSION, ...FRAME_CHAT_MESSAGE_TYPES],
           mentionableKinds: CHAT_MENTIONABLE_KINDS,
+          commandBarMessage: COMMAND_BAR_MESSAGE_FIELDS,
+          podLensOps: [...CELL_BRIDGE_POD_LENS_OPS].sort(),
+          openSlugKinds: FRAME_OPEN_SLUG_KINDS,
+          spaceNarrowOps: [...CELL_BRIDGE_SPACE_NARROW_OPS].sort(),
+          mapSelectionTypes: MAP_SELECTION_TYPES,
+          commandBarPage: [...COMMAND_BAR_PAGE_FIELDS, COMMAND_BAR_PAGES_MAX],
+          roomEvent: [
+            FRAME_ROOM_EVENT_PROTOCOL_VERSION,
+            FRAME_ROOM_EVENT_TYPE,
+            ...FRAME_ROOM_EVENT_KINDS,
+          ],
         })
       )
       .digest("hex");
@@ -270,6 +314,43 @@ describe("the frame contract's version", () => {
     expect(FRAME_CHAT_MESSAGE_TYPES).toEqual([
       "synap:chat:read",
       "synap:chat:read:done",
+    ]);
+  });
+
+  it("is at least 40 from the Data map's bubbles (data.spaces, a read narrowed to one space, a space selected)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(40);
+    expect(CELL_BRIDGE_READ_OPS["data.spaces"]).toEqual([]);
+    expect(CELL_BRIDGE_READ_OPS["data.kinds"]).toContain("space");
+    expect(CELL_BRIDGE_READ_OPS["data.map"]).toContain("space");
+    expect([...CELL_BRIDGE_SPACE_NARROW_OPS].sort()).toEqual([
+      "data.kinds",
+      "data.map",
+    ]);
+    expect(MAP_SELECTION_TYPES).toContain("space");
+  });
+
+  it("is at least 39 from the palette brain on (view types, understanding, AI commands, three writes, pod-wide searches)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(39);
+    expect(CELL_BRIDGE_READ_OPS["search.records"]).toContain("viewTypes");
+    expect(CELL_BRIDGE_LIST_PARAMS.has("viewTypes")).toBe(true);
+    expect(CELL_BRIDGE_READ_OPS["query.understand"]).toEqual(["query"]);
+    expect(CELL_BRIDGE_READ_OPS["intelligence.commands"]).toEqual(["limit"]);
+    expect(CELL_BRIDGE_WRITE_OPS.start_session).toEqual({ goal: "text!" });
+    expect(CELL_BRIDGE_WRITE_OPS.create_rule).toEqual({
+      text: "text!",
+      scope: "string",
+    });
+    expect(CELL_BRIDGE_WRITE_OPS.run_command).toEqual({
+      commandId: "uuid!",
+      argumentValues: "object",
+    });
+    expect(FRAME_OPEN_KINDS).toEqual(
+      expect.arrayContaining(["channel", "project"])
+    );
+    expect(FRAME_OPEN_SLUG_KINDS).toEqual(["kind"]);
+    expect([...CELL_BRIDGE_POD_LENS_OPS].sort()).toEqual([
+      "find.things",
+      "search.records",
     ]);
   });
 

@@ -568,7 +568,7 @@ async function supersedeStaleConnections(
  * (the same join the sync door runs). With `wanted`, only that provider is
  * considered. `null` = the row has no sync tool for any (or that) provider.
  */
-async function resolveRowSyncProvider(
+export async function resolveRowSyncProvider(
   capabilityId: string,
   connectionId: string,
   wanted?: string
@@ -839,8 +839,8 @@ export async function disconnectOwnedConnection(input: {
 
 /**
  * What a gone connection leaves behind besides its registry rows: its
- * governance rules (no longer able to govern anything) and its run state on the
- * provider tools. Cleared BEFORE the rows are soft-deleted, so a failure leaves
+ * governance rules (no longer able to govern anything) and its sync run state
+ * (`connection_sync_state`; the person's intake rules stay). Cleared BEFORE the rows are soft-deleted, so a failure leaves
  * the rows live and a retry finds them again.
  */
 async function retireConnectionRows(rowIds: string[]): Promise<void> {

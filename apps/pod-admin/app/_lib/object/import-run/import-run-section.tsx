@@ -68,6 +68,7 @@ import {
   itemHref,
   pathToShow,
   reconcileParts,
+  reimportShown,
   runGroups,
   runIsEmpty,
   type ItemStatus,
@@ -241,7 +242,7 @@ function ImportRunBody({
           />
         )
       )}
-      {view.reimport && (
+      {reimportShown(view.reimport) && (
         <Reimport reimport={view.reimport} cap={view.overviewRows} />
       )}
       {view.folders && (

@@ -10,6 +10,7 @@
  * a read of time is always bounded, so the `events` hypertable plans and scans
  * only the chunks of the window.
  */
+import { DURATIONS } from "../time/durations.js";
 
 const recordOf = (v: unknown): Record<string, unknown> =>
   v && typeof v === "object" && !Array.isArray(v)
@@ -50,12 +51,15 @@ function listOf(value: unknown, what: string): unknown[] {
  */
 export const TIME_READ_CAPS = Object.freeze({
   happened: Object.freeze({
-    wideDays: 31,
-    narrowedDays: 93,
-    namedDays: 366,
+    wideDays: DURATIONS.readCapMonth.days,
+    narrowedDays: DURATIONS.readCapQuarter.days,
+    namedDays: DURATIONS.readCapYear.days,
     namedMax: 50,
   }),
-  dated: Object.freeze({ wideDays: 93, narrowedDays: 366 }),
+  dated: Object.freeze({
+    wideDays: DURATIONS.readCapQuarter.days,
+    narrowedDays: DURATIONS.readCapYear.days,
+  }),
   priorSettledRunDays: 7,
 });
 

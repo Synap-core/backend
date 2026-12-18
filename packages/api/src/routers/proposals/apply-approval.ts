@@ -155,7 +155,12 @@ import { entitiesRouter as regularEntitiesRouter } from "../entities.js";
 import { relationsRouter } from "../relations.js";
 import { emitChatEvent } from "../../utils/chat-realtime-broadcast.js";
 import { SERVER_CONVERSATION_EVENTS } from "../../realtime/socket-events.js";
-import { emitSideEffects, getBoss } from "@synap/events";
+import {
+  dispatchOwed,
+  emitSideEffects,
+  getBoss,
+  oweEvent,
+} from "@synap/events";
 import { messages } from "@synap/database/schema";
 import { getDefaultActiveService } from "../../utils/intelligence-routing.js";
 import {
@@ -854,6 +859,30 @@ export async function completeProposalApproval(
         expectedLabel: readProposalExpectedLabel(args.proposal.data),
         expectedKey: readProposalExpectedKey(args.proposal.data),
       });
+      // A FILE an agent attached to another thing while working here is also
+      // what this session MADE (decision 79eb0b7b, L3): the attach door
+      // records its document when it applies at once (`agent-upload.ts`), so
+      // the approved attach records it too. Above, the session got the thing
+      // the file was attached TO; without this its own "Made" never shows the
+      // file. Same non-fatal contract; the insert is keyed, so a re-run heals.
+      const attachedFile = stagedSourceBlobFrom(
+        proposalPatchOf(args.proposal.data)
+      );
+      if (attachedFile) {
+        await recordSessionArtifact({
+          sessionId: args.proposal.sessionId,
+          workspaceId: args.ctx.workspaceId ?? null,
+          userId: args.userId,
+          kind: "document",
+          refId: attachedFile.documentId,
+          title: attachedFile.filename ?? approvedOutputTitle(args.proposal),
+          agentUserId: args.ctx.agentUserId ?? null,
+          // The slot the attach was filed against names the FILE (the
+          // immediate attach records it with the same claim).
+          expectedLabel: readProposalExpectedLabel(args.proposal.data),
+          expectedKey: readProposalExpectedKey(args.proposal.data),
+        });
+      }
     } catch (err) {
       logger.warn(
         { err, proposalId: args.proposal.id },
@@ -974,6 +1003,15 @@ export async function assertApprovalLanded(
  * The stored title of the session output an approval records: the slot claim,
  * else the name the proposal gives its target, else "Untitled output".
  */
+/**
+ * The stored patch of a proposal: request-shaped (`data.data`) first, flat for
+ * proposals filed before that shape (the entity executors read it the same way).
+ */
+function proposalPatchOf(data: unknown): unknown {
+  if (!data || typeof data !== "object") return undefined;
+  return (data as { data?: unknown }).data ?? data;
+}
+
 function approvedOutputTitle(proposal: Proposal): string {
   const label = readProposalExpectedLabel(proposal.data);
   if (label) return label;
@@ -1806,8 +1844,9 @@ async function applyProposalApprovalInner(
     // the accepting human as author erases the agent from the rail and makes
     // the checkpoint a lie about who wrote the words. The row records the
     // AUTHOR only; the accepting human lives on the proposal (`reviewedBy`).
-    const claimed = await db.transaction((tx) =>
-      claimDocumentRevision(
+    // The new text and its fact commit together (durable events W-d1).
+    const { claimed, owed } = await db.transaction(async (tx) => {
+      const revision = await claimDocumentRevision(
         tx,
         proposal.targetId,
         baseRevision,
@@ -1824,8 +1863,20 @@ async function applyProposalApprovalInner(
               : "Edit accepted",
           },
         }
-      )
-    );
+      );
+      return {
+        claimed: revision,
+        owed: await oweEvent(tx, {
+          subjectType: "document",
+          action: "update",
+          subjectId: revision.documentId,
+          userId,
+          workspaceId: revision.workspaceId,
+          data: { id: revision.documentId, title: document.title },
+          delivery: "full",
+        }),
+      };
+    });
 
     // Open editors hold the pre-approval text and would autosave it over this
     // edit; tell them (D-open: they block their autosave and offer reload).
@@ -1842,15 +1893,8 @@ async function applyProposalApprovalInner(
       );
     }
     // Re-index the new text (search reads the stored body) — the same
-    // side effect a person's save emits.
-    void emitSideEffects({
-      subjectType: "document",
-      action: "update",
-      subjectId: claimed.documentId,
-      userId,
-      workspaceId: claimed.workspaceId,
-      data: { id: claimed.documentId, title: document.title },
-    });
+    // side effect a person's save emits: the owed fact's delivery.
+    await dispatchOwed(owed);
 
     await transitionProposal(db, {
       to: ProposalStatus.APPROVED,

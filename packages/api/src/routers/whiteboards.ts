@@ -8,7 +8,13 @@
 import { z } from "zod";
 import { router, protectedProcedure } from "../trpc.js";
 import { db, eq, desc, and, readDocumentVersionContent } from "@synap/database";
-import { views, documents, documentVersions } from "@synap/database/schema";
+import {
+  views,
+  documents,
+  documentVersions,
+  documentVersionPreReleaseColumns,
+  documentVersionIsDraft,
+} from "@synap/database/schema";
 import { TRPCError } from "@trpc/server";
 
 /**
@@ -119,6 +125,8 @@ export const whiteboardsRouter = router({
           where: eq(documentVersions.documentId, view.documentId),
           orderBy: desc(documentVersions.createdAt),
           limit: input.limit,
+          // Release fields (0533) stay out until versions slice 2.
+          columns: documentVersionPreReleaseColumns,
         }),
         db.query.documents.findFirst({
           where: eq(documents.id, view.documentId),
@@ -214,6 +222,8 @@ export const whiteboardsRouter = router({
     .query(async ({ input, ctx }) => {
       const version = await db.query.documentVersions.findFirst({
         where: eq(documentVersions.id, input.versionId),
+        // Release fields (0533) stay out until versions slice 2.
+        columns: documentVersionPreReleaseColumns,
       });
 
       if (!version) {
@@ -294,9 +304,27 @@ export const whiteboardsRouter = router({
         });
       }
 
-      await db
+      // A release is kept for good (0533): refused here, as a person's
+      // error, never a raw check_violation from the trigger. The delete
+      // names drafts only, so a version promoted between the read above and
+      // this write is kept and refused the same way.
+      const releaseRefusal = () =>
+        new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "This version is a release: a release is kept for good and cannot be deleted.",
+        });
+      if (version.kind === "release") throw releaseRefusal();
+      const deleted = await db
         .delete(documentVersions)
-        .where(eq(documentVersions.id, input.versionId));
+        .where(
+          and(
+            eq(documentVersions.id, input.versionId),
+            documentVersionIsDraft()
+          )
+        )
+        .returning({ id: documentVersions.id });
+      if (deleted.length === 0) throw releaseRefusal();
 
       if (version.storageKey) {
         const { storage } = await import("@synap/storage");

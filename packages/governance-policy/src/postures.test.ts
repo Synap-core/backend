@@ -9,6 +9,7 @@ import { describe, it, expect } from "vitest";
 import {
   GATE_DOOR_REACH,
   OWN_ORGANISE_EVENT_KEYS,
+  INTERNAL_CLASS_EVENT_KEYS,
   POD_CLASS_REACHABLE_EVENT_KEYS,
   POD_CLASS_REACHES,
   REVERSIBLE_EVENT_KEYS,
@@ -155,14 +156,18 @@ describe("a posture covers every door a pod class row can open", () => {
       "property_def.update",
       "project.file_entities",
       "entity.delete",
+      // `@internal` opens rules and skills by name (optimistic pod).
+      "rule.create",
+      "skill.update",
     ])
       expect(POD_CLASS_REACHABLE_EVENT_KEYS, k).toContain(k);
-    // An outward, scope or governance door is never a pod class row's to open.
+    // An outward or scope door, a tool and a hard delete are never a pod
+    // class row's to open.
     for (const k of [
       "channel.create_external",
       "share.create",
-      "rule.create",
       "tool.create",
+      "capability.create",
       "relation.delete",
     ])
       expect(POD_CLASS_REACHABLE_EVENT_KEYS, k).not.toContain(k);
@@ -178,7 +183,11 @@ describe("a posture covers every door a pod class row can open", () => {
         )
       )
       .map((door) => door.replace("/", "."));
-    const missing = [...reachable, ...OWN_ORGANISE_EVENT_KEYS].filter((k) => {
+    const missing = [
+      ...reachable,
+      ...INTERNAL_CLASS_EVENT_KEYS,
+      ...OWN_ORGANISE_EVENT_KEYS,
+    ].filter((k) => {
       const c = classifyFloorEntry(k);
       return (
         (c === "create" || c === "write") && !askFirst.proposeFor.includes(k)

@@ -69,7 +69,7 @@ export type UnitBlockerReport = BlockerKey &
 
 export type UnitBlockerRemovalReport = BlockerKey &
   (
-    | { status: "removed" | "absent" }
+    | { status: "removed" | "absent"; warning?: string }
     | { status: "proposed"; proposalId: string }
     | { status: "failed"; reason: UnitBlockerReason; message?: string }
   );
@@ -111,6 +111,8 @@ interface UnitBlockerInput {
   sessionId?: string | null;
   /** Set by an approval replay: the write is already the person's decision. */
   approvedProposalId?: string | null;
+  /** A removal: why each edge stops holding, kept on the released row (L5). */
+  reason?: string;
   door: string;
 }
 
@@ -167,6 +169,7 @@ async function perId<R>(
         agentUserId: input.agentUserId ?? null,
         approvedProposalId: input.approvedProposalId ?? null,
         sessionId: input.sessionId ?? null,
+        ...(input.reason ? { reason: input.reason } : {}),
         door: input.door,
       });
       out.push({ ...key, ...(applied(r) ?? notApplied(r)) });
@@ -253,7 +256,7 @@ export async function removeUnitBlockers(
 ): Promise<UnitBlockerRemovalReport[]> {
   return perId(input, governedRemoveDependencyLink, (r) =>
     r.status === "removed" || r.status === "absent"
-      ? { status: r.status }
+      ? { status: r.status, ...(r.warning ? { warning: r.warning } : {}) }
       : null
   );
 }

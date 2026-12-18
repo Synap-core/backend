@@ -657,9 +657,14 @@ export const SENSITIVE_ACTIONS = {
   "governanceRules.setReversibleDefault": "governance",
   "governanceRules.setOwnOrganiseDefault": "governance",
   "governanceRules.setPodFloorDefault": "governance",
+  // The pod's mode (Optimistic / Careful): every switch it is made of at once.
+  "governanceRules.setPodMode": "governance",
   "governanceRules.setPodSetting": "governance",
   // How a tool action runs for every AI (on its own / asks first / never).
   "governanceRules.setActionMode": "governance",
+  // Whether the person's orchestrator hands sessions to their agents in a
+  // space without asking (one class rule per space).
+  "governanceRules.setOrchestratorHandOff": "governance",
   "govConfig.set": "governance",
   // A host the pod's AIs may read JSON from (`http.get_json`'s allow-list).
   "govConfig.allowHost": "governance",
@@ -753,8 +758,13 @@ export const SENSITIVE_ACTION_TOKENS = {
     action: "update",
     objectKind: "rule",
   },
+  "governanceRules.setPodMode": { action: "update", objectKind: "rule" },
   "governanceRules.setPodSetting": { action: "update", objectKind: "rule" },
   "governanceRules.setActionMode": { action: "update", objectKind: "rule" },
+  "governanceRules.setOrchestratorHandOff": {
+    action: "update",
+    objectKind: "rule",
+  },
   "govConfig.set": { action: "update", objectKind: "rule" },
   "govConfig.allowHost": { action: "add", objectKind: "website" },
 } as const satisfies Record<

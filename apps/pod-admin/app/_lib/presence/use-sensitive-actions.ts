@@ -387,6 +387,17 @@ export function useSetPodFloorDefault(
   );
 }
 
+/** The pod's mode (Optimistic / Careful): every switch it is made of at once. */
+export function useSetPodMode(
+  defaults?: ActionHandlers<typeof trpc.governanceRules.setPodMode.useMutation>
+) {
+  return useSensitiveAction(
+    "governanceRules.setPodMode",
+    trpc.governanceRules.setPodMode.useMutation(),
+    defaults
+  );
+}
+
 /** One of the pod's governance number settings. */
 export function useSetPodSetting(
   defaults?: ActionHandlers<

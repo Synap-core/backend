@@ -8,8 +8,9 @@
  * sender), how an event's links and place are read. A tool never re-declares
  * those rules; it declares only where its fields are.
  *
- * Writers return null for a record that maps to nothing; the runner counts it
- * as skipped (as it does a graph with no entity).
+ * Writers return a `ShapeSkip` for a record that maps to nothing, naming why
+ * (the mapping's rule or the cause); the runner counts it as skipped under
+ * that reason (as it does a graph with no entity).
  */
 
 import {
@@ -21,11 +22,15 @@ import {
   type ContactMapping,
   type CorrespondentsMapping,
   type EventMapping,
+  type MappingCondition,
   type SyncKindMapping,
+  type ThreadMapping,
 } from "./sync-mapping.js";
 import {
+  channelMessageKey,
   emptySyncGraph,
   isAutomatedAddress,
+  markExtracted,
   mergeSyncGraph,
   parseAddressList,
   participantsGraph,
@@ -33,8 +38,42 @@ import {
   RELATION_ATTENDED_BY,
   RELATION_RELATES_TO,
   type Participant,
+  type SyncChannelMessage,
+  type SyncChannelRecord,
   type SyncGraph,
 } from "./sync-graph.js";
+import { SKIP_REASONS } from "./sync-skips.js";
+
+/** A record a writer does not write, and why. */
+export interface ShapeSkip {
+  /** A `SKIP_REASONS` value, or `skip_when:<condition>` (the author's rule). */
+  skip: string;
+}
+
+/** The key an author's `skipWhen` condition is counted under. */
+export function skipWhenReason(c: MappingCondition): string {
+  const test =
+    c.contains !== undefined
+      ? ` contains ${c.contains}`
+      : c.equals !== undefined
+        ? `=${c.equals}`
+        : "";
+  return `skip_when:${c.path}${test}`;
+}
+
+/** The first author's rule that skips this record, or null. */
+function skippedByRule(
+  item: unknown,
+  skipWhen: readonly MappingCondition[]
+): ShapeSkip | null {
+  const rule = skipWhen.find((c) => conditionHolds(item, c));
+  return rule ? { skip: skipWhenReason(rule) } : null;
+}
+
+/** Narrow a writer's answer: a skip, or what it wrote. */
+export function isShapeSkip(x: unknown): x is ShapeSkip {
+  return typeof (x as ShapeSkip | null)?.skip === "string";
+}
 
 // ── event / record ──────────────────────────────────────────────────────────────
 
@@ -54,12 +93,13 @@ export function writeEventShape(
   mapping: EventMapping,
   item: unknown,
   provider: string
-): EventShapeResult | null {
+): EventShapeResult | ShapeSkip {
   const r = mapping.record;
   const externalId = readText(item, r.id);
   const startDate = readText(item, r.start);
-  if (!externalId || !startDate) return null;
-  if (r.skipWhen.some((c) => conditionHolds(item, c))) return null;
+  if (!externalId || !startDate) return { skip: SKIP_REASONS.incomplete };
+  const ruled = skippedByRule(item, r.skipWhen);
+  if (ruled) return ruled;
 
   const endDate = readText(item, r.end);
   const isAllDay = r.allDay
@@ -132,6 +172,9 @@ export function writeEventShape(
     )
   );
 
+  // The event is the item's own record; its people and companies are
+  // extracted from it.
+  markExtracted(graph, { source: provider, externalId }, ref);
   return { externalId, ref, graph, isAllDay };
 }
 
@@ -153,15 +196,16 @@ export function writeContactShape(
   mapping: ContactMapping,
   item: unknown,
   provider: string
-): ContactShapeResult | null {
+): ContactShapeResult | ShapeSkip {
   const r = mapping.record;
   const externalId = readText(item, r.id);
-  if (!externalId) return null;
-  if (r.skipWhen.some((c) => conditionHolds(item, c))) return null;
+  if (!externalId) return { skip: SKIP_REASONS.incomplete };
+  const ruled = skippedByRule(item, r.skipWhen);
+  if (ruled) return ruled;
 
   const email = readText(item, r.email)?.toLowerCase();
   const phone = readText(item, r.phone);
-  if (!email && !phone) return null;
+  if (!email && !phone) return { skip: SKIP_REASONS.noIdentity };
 
   const name = readText(item, r.name);
   const jobTitle = readText(item, r.jobTitle);
@@ -195,10 +239,82 @@ export function writeContactShape(
     ],
     relations: [],
   });
+  // The contact's person is the item's own record; its company is extracted.
+  markExtracted(
+    graph,
+    { source: provider, externalId },
+    email ? personRef(email) : `contact:${externalId}`
+  );
   return { externalId, graph };
 }
 
 // ── person / correspondents ─────────────────────────────────────────────────────
+
+/** What the correspondent rules read from ONE thread's messages. */
+interface ThreadPeople {
+  /** The thread has a message the owner wrote. */
+  ownerWrote: boolean;
+  /** The owner's own addresses (the `from` of the messages they wrote). */
+  own: Set<string>;
+  /**
+   * Every other address of the thread (never the owner's, never an automated
+   * sender), with the index of the LAST message it appears in.
+   */
+  people: Map<string, { participant: Participant; lastIndex: number }>;
+  /** Latest message time in the thread (ms). */
+  lastMessageMs: number | null;
+}
+
+/** A message time: epoch milliseconds (Gmail `internalDate`) or a date string. */
+function messageTimeMs(raw: unknown): number | null {
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const n = Number(raw);
+  if (Number.isFinite(n)) return n;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * The correspondent rules every thread shape shares: the owner's addresses
+ * (the `from` of the messages `fromSelf`) are never a participant, automated
+ * senders are dropped, a name seen later fills an address seen bare.
+ */
+function readThreadPeople(
+  messages: readonly unknown[],
+  m: CorrespondentsMapping["record"]["message"]
+): ThreadPeople {
+  const sent = messages.filter((msg) => conditionHolds(msg, m.fromSelf));
+  const own = new Set<string>();
+  for (const msg of sent) {
+    for (const p of parseAddressList(readRawString(msg, m.from))) {
+      own.add(p.email);
+    }
+  }
+  const people = new Map<
+    string,
+    { participant: Participant; lastIndex: number }
+  >();
+  let lastMessageMs: number | null = null;
+  messages.forEach((msg, index) => {
+    if (m.time) {
+      const ms = messageTimeMs(readPath(msg, m.time));
+      if (ms !== null && (lastMessageMs === null || ms > lastMessageMs)) {
+        lastMessageMs = ms;
+      }
+    }
+    for (const path of m.addresses) {
+      for (const p of parseAddressList(readRawString(msg, path))) {
+        if (own.has(p.email) || isAutomatedAddress(p.email)) continue;
+        const prior = people.get(p.email);
+        const participant =
+          prior && (prior.participant.name || !p.name) ? prior.participant : p;
+        people.set(p.email, { participant, lastIndex: index });
+      }
+    }
+  });
+  return { ownerWrote: sent.length > 0, own, people, lastMessageMs };
+}
 
 export interface CorrespondentsShapeResult {
   externalId: string;
@@ -211,71 +327,168 @@ export interface CorrespondentsShapeResult {
  * The people of a message thread. RELEVANCE, cheap signals before any LLM:
  * only threads the owner took part in (a message `fromSelf`); the owner's own
  * addresses (the `from` of those messages) are never a participant; automated
- * senders are dropped. The thread itself is not materialized here (W3b: the
- * `channel` shape).
+ * senders are dropped. The thread itself is not materialized here: a tool
+ * that has the thread's messages declares `channel/thread`, which lands it.
  */
 export function writeCorrespondentsShape(
   mapping: CorrespondentsMapping,
-  item: unknown
-): CorrespondentsShapeResult | null {
+  item: unknown,
+  provider: string
+): CorrespondentsShapeResult | ShapeSkip {
+  const r = mapping.record;
+  const externalId = readText(item, r.id);
+  if (!externalId) return { skip: SKIP_REASONS.incomplete };
+  const ruled = skippedByRule(item, r.skipWhen);
+  if (ruled) return ruled;
+  const thread = readThreadPeople(readList(item, r.messages), r.message);
+  if (!thread.ownerWrote) return { skip: SKIP_REASONS.notAParticipant };
+
+  const graph = emptySyncGraph();
+  mergeSyncGraph(
+    graph,
+    participantsGraph([...thread.people.values()].map((x) => x.participant))
+  );
+  // No record of the thread in the pod: its people are extracted from an
+  // item the pod does not hold.
+  markExtracted(graph, { source: provider, externalId });
+  return { externalId, graph, lastMessageMs: thread.lastMessageMs };
+}
+
+// ── channel / thread ────────────────────────────────────────────────────────────
+
+export interface ThreadShapeResult {
+  externalId: string;
+  /** The thread's own record: a channel with its messages. */
+  record: SyncChannelRecord;
+  /** `records` = [record]; its correspondents, each extracted from a message. */
+  graph: SyncGraph;
+  /** Latest message time in the thread (ms), for the run's cursor. */
+  lastMessageMs: number | null;
+}
+
+/**
+ * A conversation lands FIRST as its own record (founder rule, 17 Dec 2026): a
+ * channel keyed by the thread, holding every message (direction from
+ * `fromSelf`, sender, time, and the body the full-content read returned,
+ * joined by message id; `null` when the run read no body). Every thread is a
+ * record; the person's intake rules are what leave one out.
+ *
+ * Its people are extracted by the correspondent rules (only from a thread the
+ * owner wrote in), each from the LAST message it appears in: that message's
+ * write heads the chain the person's write joins.
+ *
+ * `counterparts` = who the conversation is with: the other people of a thread
+ * the owner wrote in, else the senders (a thread the owner only received).
+ */
+export function writeThreadShape(
+  mapping: ThreadMapping,
+  item: unknown,
+  _provider: string
+): ThreadShapeResult | ShapeSkip {
   const r = mapping.record;
   const m = r.message;
   const externalId = readText(item, r.id);
-  if (!externalId) return null;
-  if (r.skipWhen.some((c) => conditionHolds(item, c))) return null;
+  if (!externalId) return { skip: SKIP_REASONS.incomplete };
+  const ruled = skippedByRule(item, r.skipWhen);
+  if (ruled) return ruled;
+
   const messages = readList(item, r.messages);
-
-  const sent = messages.filter((msg) => conditionHolds(msg, m.fromSelf));
-  if (sent.length === 0) return null;
-
-  const own = new Set<string>();
-  for (const msg of sent) {
-    for (const p of parseAddressList(readRawString(msg, m.from))) {
-      own.add(p.email);
-    }
+  const bodies = new Map<string, string>();
+  for (const b of readList(item, r.bodies.list)) {
+    const id = readText(b, r.bodies.id);
+    const text = readPath(b, r.bodies.text);
+    if (id && typeof text === "string") bodies.set(id, text);
   }
 
-  const byEmail = new Map<string, Participant>();
-  let lastMessageMs: number | null = null;
+  const thread = readThreadPeople(messages, m);
+  const recordMessages: SyncChannelMessage[] = [];
+  const messageIds: (string | null)[] = [];
+  let title: string | undefined;
   for (const msg of messages) {
-    if (m.time) {
-      const ms = Number(readPath(msg, m.time));
-      if (
-        Number.isFinite(ms) &&
-        (lastMessageMs === null || ms > lastMessageMs)
-      ) {
-        lastMessageMs = ms;
-      }
-    }
-    for (const path of m.addresses) {
-      for (const p of parseAddressList(readRawString(msg, path))) {
-        if (own.has(p.email) || isAutomatedAddress(p.email)) continue;
-        const prior = byEmail.get(p.email);
-        if (!prior || (!prior.name && p.name)) byEmail.set(p.email, p);
-      }
-    }
+    const id = readText(msg, m.id) ?? null;
+    messageIds.push(id);
+    title ??= readText(msg, m.subject);
+    if (!id) continue;
+    const ms = m.time ? messageTimeMs(readPath(msg, m.time)) : null;
+    const sender = parseAddressList(readRawString(msg, m.from))[0] ?? null;
+    recordMessages.push({
+      externalId: id,
+      text: bodies.get(id) ?? null,
+      sentAt: ms === null ? null : new Date(ms).toISOString(),
+      direction: conditionHolds(msg, m.fromSelf) ? "outbound" : "inbound",
+      sender,
+    });
   }
+  if (recordMessages.length === 0) return { skip: SKIP_REASONS.incomplete };
+
+  const counterparts = thread.ownerWrote
+    ? [...thread.people.values()].map((x) => x.participant)
+    : dedupeByEmail(
+        recordMessages
+          .filter((x) => x.direction === "inbound" && x.sender)
+          .map((x) => x.sender!)
+          .filter((p) => !isAutomatedAddress(p.email))
+      );
+
+  const record: SyncChannelRecord = {
+    source: r.source,
+    externalId,
+    title:
+      title ||
+      (counterparts.length === 1
+        ? counterparts[0]!.name || counterparts[0]!.email
+        : "(no subject)"),
+    messages: recordMessages,
+    counterparts,
+  };
 
   const graph = emptySyncGraph();
-  mergeSyncGraph(graph, participantsGraph([...byEmail.values()]));
-  return { externalId, graph, lastMessageMs };
+  graph.records = [record];
+  if (thread.ownerWrote) {
+    for (const { participant, lastIndex } of thread.people.values()) {
+      // The last message it appears in that has an id (an id-less message is
+      // not written, so it heads no chain).
+      let from = lastIndex;
+      while (from >= 0 && !messageIds[from]) from -= 1;
+      const person = participantsGraph([participant]);
+      markExtracted(
+        person,
+        from >= 0
+          ? channelMessageKey(record, messageIds[from]!)
+          : { source: r.source, externalId }
+      );
+      mergeSyncGraph(graph, person);
+    }
+  }
+  return { externalId, record, graph, lastMessageMs: thread.lastMessageMs };
+}
+
+function dedupeByEmail(list: Participant[]): Participant[] {
+  const byEmail = new Map<string, Participant>();
+  for (const p of list) {
+    const prior = byEmail.get(p.email);
+    if (!prior || (!prior.name && p.name)) byEmail.set(p.email, p);
+  }
+  return [...byEmail.values()];
 }
 
 // ── Dispatch ────────────────────────────────────────────────────────────────────
 
-/** One record through its mapping's writer. Null = maps to nothing. */
+/** One record through its mapping's writer: what it wrote, or why it did not. */
 export function writeShape(
   mapping: SyncKindMapping,
   item: unknown,
   provider: string
-): { graph: SyncGraph } | null {
+): { graph: SyncGraph } | ShapeSkip {
   switch (mapping.form) {
     case "record":
       return writeEventShape(mapping, item, provider);
     case "contact":
       return writeContactShape(mapping, item, provider);
     case "correspondents":
-      return writeCorrespondentsShape(mapping, item);
+      return writeCorrespondentsShape(mapping, item, provider);
+    case "thread":
+      return writeThreadShape(mapping, item, provider);
   }
 }
 
@@ -296,6 +509,12 @@ export function shapeProfiles(mapping: SyncKindMapping): {
         openableProfileSlugs: mapping.record.url ? ["person"] : [],
       };
     case "correspondents":
+    case "thread":
       return { profileSlugs: ["person", "company"], openableProfileSlugs: [] };
   }
+}
+
+/** Whether a mapping's items land as their own channel records (`SyncGraph.records`). */
+export function writesChannelRecords(mapping: SyncKindMapping): boolean {
+  return mapping.form === "thread";
 }

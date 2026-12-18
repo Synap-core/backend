@@ -18,11 +18,10 @@
  * beside the rows that did answer (ui-composition §2).
  */
 
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Button } from "@heroui/react";
 import {
   ArrowUpRight,
-  Clock,
   MessageSquare,
   PenLine,
   RotateCw,
@@ -39,11 +38,13 @@ import { HISTORY_LINE_CATALOGS } from "../history/copy";
 import { ActBody } from "../history/history-line";
 import { TIME_CATALOGS, type en } from "./copy";
 import {
+  SOURCE_KEYS,
   TIME_FILTERS,
   TIME_SHOWN,
   capDays,
   filteredRows,
   timeDays,
+  type FeedFilter,
   type SourceKey,
   type TimeActor,
   type TimeFilter,
@@ -64,6 +65,7 @@ export function TimePanelView({
   onFilter,
   online,
   now,
+  versions,
 }: {
   model: TimeModel;
   filter: TimeFilter;
@@ -72,12 +74,18 @@ export function TimePanelView({
   online: boolean;
   /** The clock the day groups read; a test passes its own. */
   now?: Date;
+  /**
+   * The document's Versions section (`versions-section.tsx`): beside the
+   * feed under "All" (`capped`: a few releases), alone under "Versions".
+   */
+  versions?: (capped: boolean) => ReactNode;
 }) {
   const t = useT(TIME_CATALOGS);
   const [all, setAll] = useState(false);
   const listId = useId();
 
-  const everyFailed = model.failed.length === 4 && model.loading.length === 0;
+  const everyFailed =
+    model.failed.length === SOURCE_KEYS.length && model.loading.length === 0;
   const stillLoading = model.rows.length === 0 && model.loading.length > 0;
 
   if (stillLoading && model.failed.length === 0)
@@ -121,12 +129,46 @@ export function TimePanelView({
       </div>
     );
 
-  const shown = filteredRows(model.rows, filter);
+  // "Versions" is the Versions section alone; the feed's rows are the rest.
+  const feedFilter: FeedFilter | null = filter === "versions" ? null : filter;
+  const shown = feedFilter ? filteredRows(model.rows, feedFilter) : [];
   const days = timeDays(shown, viewerTimeZone(), now);
   const total = shown.length;
   const capped = !all && total > TIME_SHOWN;
   const drawn = capped ? capDays(days, TIME_SHOWN) : days;
   const nothingAtAll = model.settled && model.rows.length === 0;
+  // Under "All", the Versions section follows what waits on you (the
+  // present first), then the rest of the feed.
+  const waitingDays = drawn.filter((d) => d.day.kind === "waiting");
+  const pastDays = drawn.filter((d) => d.day.kind !== "waiting");
+
+  const renderDays = (groups: typeof drawn) =>
+    groups.map((day) => (
+      <section
+        key={day.key}
+        data-time-day={day.key}
+        aria-label={dayLabel(day.day, t)}
+      >
+        <h3 className="pb-1 pt-2 text-[12px] text-foreground/60">
+          {dayLabel(day.day, t)}
+        </h3>
+        <ol className="flex flex-col">
+          {day.rows.map((row, i) => (
+            <Item
+              key={row.key}
+              when={
+                row.kind === "waiting" ? t("when.now") : formatRelative(row.at)
+              }
+              mark={markOf(row)}
+              rail={i < day.rows.length - 1 ? "done" : null}
+              node={row.kind === "waiting" ? "now" : "past"}
+            >
+              <TimeEntry row={row} t={t} />
+            </Item>
+          ))}
+        </ol>
+      </section>
+    ));
 
   return (
     <div data-time-panel="ok" className="flex flex-col gap-4">
@@ -171,7 +213,8 @@ export function TimePanelView({
           options={FILTER_VALUES.map((f) => ({
             id: f,
             label: t(`filter.${f}` as keyof typeof en),
-            count: model.counts[f],
+            // Versions are counted by their own section, not this feed.
+            count: f === "versions" ? null : model.counts[f],
           }))}
           value={filter === "all" ? null : filter}
           allLabel={t("filter.all")}
@@ -183,63 +226,58 @@ export function TimePanelView({
         />
       </div>
 
-      {nothingAtAll ? (
-        <div data-time-part="empty" className="flex flex-col gap-1 text-[13px]">
-          <h3 className="font-medium text-foreground">{t("empty.title")}</h3>
-          <p className="text-foreground/70">{t("empty.body")}</p>
-        </div>
-      ) : total === 0 && model.settled ? (
-        <p
-          data-time-part="empty-filter"
-          className="text-[13px] text-foreground/70"
-        >
-          {t(
-            `empty.${filter === "all" ? "changes" : filter}` as keyof typeof en
-          )}
-        </p>
+      {filter === "versions" ? (
+        versions?.(false)
       ) : (
-        <div id={listId} className="flex flex-col">
-          {drawn.map((day) => (
-            <section
-              key={day.key}
-              data-time-day={day.key}
-              aria-label={dayLabel(day.day, t)}
+        <>
+          {renderDays(waitingDays)}
+          {filter === "all" && versions?.(true)}
+          {nothingAtAll ? (
+            versions && filter === "all" ? (
+              <p
+                data-time-part="empty-feed"
+                className="text-[13px] text-foreground/70"
+              >
+                {t("empty.feed")}
+              </p>
+            ) : (
+              <div
+                data-time-part="empty"
+                className="flex flex-col gap-1 text-[13px]"
+              >
+                <h3 className="font-medium text-foreground">
+                  {t("empty.title")}
+                </h3>
+                <p className="text-foreground/70">{t("empty.body")}</p>
+              </div>
+            )
+          ) : total === 0 && model.settled ? (
+            <p
+              data-time-part="empty-filter"
+              className="text-[13px] text-foreground/70"
             >
-              <h3 className="pb-1 pt-2 text-[12px] text-foreground/60">
-                {dayLabel(day.day, t)}
-              </h3>
-              <ol className="flex flex-col">
-                {day.rows.map((row, i) => (
-                  <Item
-                    key={row.key}
-                    when={
-                      row.kind === "waiting"
-                        ? t("when.now")
-                        : formatRelative(row.at)
-                    }
-                    mark={markOf(row)}
-                    rail={i < day.rows.length - 1 ? "done" : null}
-                    node={row.kind === "waiting" ? "now" : "past"}
-                  >
-                    <TimeEntry row={row} t={t} />
-                  </Item>
-                ))}
-              </ol>
-            </section>
-          ))}
-          {total > TIME_SHOWN && (
-            <button
-              type="button"
-              aria-controls={listId}
-              aria-expanded={all}
-              data-time-part="show-all"
-              onClick={() => setAll((a) => !a)}
-              className="self-start rounded-sm py-2 text-[12.5px] text-primary underline decoration-primary/40 underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-            >
-              {all ? t("show.fewer") : t("show.all", { n: total })}
-            </button>
+              {t(
+                `empty.${filter === "all" ? "changes" : filter}` as keyof typeof en
+              )}
+            </p>
+          ) : (
+            <div id={listId} className="flex flex-col">
+              {renderDays(pastDays)}
+              {total > TIME_SHOWN && (
+                <button
+                  type="button"
+                  aria-controls={listId}
+                  aria-expanded={all}
+                  data-time-part="show-all"
+                  onClick={() => setAll((a) => !a)}
+                  className="self-start rounded-sm py-2 text-[12.5px] text-primary underline decoration-primary/40 underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                >
+                  {all ? t("show.fewer") : t("show.all", { n: total })}
+                </button>
+              )}
+            </div>
           )}
-        </div>
+        </>
       )}
     </div>
   );
@@ -262,8 +300,6 @@ function markOf(row: TimeRow): Mark {
       return "now";
     case "act":
       return row.act.off ? "wait" : "done";
-    case "version":
-      return "done";
     case "comment":
       return "unread";
   }
@@ -311,25 +347,6 @@ function TimeEntry({ row, t }: { row: TimeRow; t: T }) {
             >
               {t("waiting.review")}
             </Button>
-          </div>
-        </div>
-      );
-    case "version":
-      return (
-        <div data-time-row="version" className="flex flex-col gap-1">
-          <div className="flex items-start gap-1.5 text-[13px] text-foreground/90">
-            <Clock
-              aria-hidden
-              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-foreground/60"
-            />
-            <span>
-              {row.actor.kind === "pod"
-                ? t("version.pod")
-                : t("version.line", { who: actorName(row.actor, t) })}
-            </span>
-          </div>
-          <div className="text-[12px] text-foreground/65">
-            {row.message ?? t("version.number", { n: row.version })}
           </div>
         </div>
       );

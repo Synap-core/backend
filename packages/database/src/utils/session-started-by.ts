@@ -245,6 +245,23 @@ export function safeTimestamptzSql(text: SQL): SQL<Date | string | null> {
   >`(CASE WHEN ${text} ~ ${ISO_INSTANT_PATTERN}::text THEN CASE WHEN substr(${text}, 9, 2)::int <= extract(day from make_date(substr(${text}, 1, 4)::int, substr(${text}, 6, 2)::int, 1) + interval '1 month' - interval '1 day')::int THEN (${text})::timestamptz END END)`;
 }
 
+/** A stored calendar day (`2026-12-20`): every field in its range. */
+const ISO_DAY_PATTERN =
+  "^[1-9][0-9]{3}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$";
+
+/**
+ * SQL timestamptz: `text` read as a calendar day (`2026-12-20`), at its UTC
+ * start, or NULL when it is not one. As {@link safeTimestamptzSql}: never
+ * throws on a bad value (31 April is NULL). Where the day starts for a person
+ * is their zone's business (`@synap-core/types/time`); a SQL net that must
+ * not miss any zone widens by the zones' spread itself.
+ */
+export function safeCalendarDaySql(text: SQL): SQL<Date | string | null> {
+  return drizzleSql<
+    Date | string | null
+  >`(CASE WHEN ${text} ~ ${ISO_DAY_PATTERN}::text THEN CASE WHEN substr(${text}, 9, 2)::int <= extract(day from make_date(substr(${text}, 1, 4)::int, substr(${text}, 6, 2)::int, 1) + interval '1 month' - interval '1 day')::int THEN ((${text}) || 'T00:00:00Z')::timestamptz END END)`;
+}
+
 /**
  * SQL timestamptz: when `agentUserId` was last put on the session in scope's
  * roster. Its mark ({@link SESSION_HANDED_AT_KEY}, written where an agent

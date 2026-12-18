@@ -14,6 +14,7 @@ import {
   drizzleSql,
   profileSlugScopeCondition,
   entityIdentitySignals,
+  withSpaceGrants,
 } from "@synap/database";
 import {
   workspaceLensWhere,
@@ -55,6 +56,16 @@ import { entityWriteVisibleWhere } from "../../routers/entities/helpers.js";
 import type { ImportAnalysisPlan } from "@synap/intelligence-client";
 import { buildImportTitle } from "../../import/import-title.js";
 import { reachableImportWorkspaces } from "./item-homes.js";
+import { relationTypesForStructurer } from "../../utils/relation-types.js";
+import {
+  kindsHomedElsewhere,
+  kindsUsableInSpace,
+} from "../../import/import-kinds-in-space.js";
+import type { StructureRelationType } from "../../import/import-deep.js";
+import {
+  buildKindShapes,
+  type KindShape,
+} from "../../import/extracted-records.js";
 
 const logger = createLogger({ module: "import-orchestrator/structuring" });
 
@@ -181,6 +192,12 @@ export function buildImportGraphProposalData(input: {
   sourceId: string;
   /** An AI-read run's input key (`importInputKey`): wins over the graph's. */
   inputKey?: string | null;
+  /**
+   * The source root the run read (`sourceRootId`), so a later run of the
+   * same root finds this proposal while it waits and replaces it
+   * (`findPendingImportsOfSourceRoot`, finding d7f3d867).
+   */
+  sourceRootId?: string | null;
   /** Scope folded into the idempotency key (parity with the capture lane). */
   workspaceId?: string | null;
   projectId?: string | null;
@@ -227,6 +244,7 @@ export function buildImportGraphProposalData(input: {
     // (`projectId`), never into the project of the session that ran it.
     ...PROJECT_PLACEMENT_EXPLICIT_ONLY,
     ...(idempotencyKey ? { idempotencyKey } : {}),
+    ...(input.sourceRootId ? { sourceRootId: input.sourceRootId } : {}),
     ...(input.sourceDocumentIds?.length
       ? { sourceDocumentIds: input.sourceDocumentIds }
       : {}),
@@ -359,6 +377,16 @@ export type ProfileHints = {
    * this is `getEffectiveProperties` through the same door the materializer uses.
    */
   validateEntity: EntitySchemaValidator;
+  /**
+   * The relation types offered to the structuring model
+   * (`relationTypesForStructurer`); absent when the read failed.
+   */
+  availableRelationTypes?: StructureRelationType[];
+  /**
+   * The pod's kinds as they declare themselves (`buildKindShapes`): what the
+   * deep import checks a drawn-out record against after the AI step.
+   */
+  kindShapes?: ReadonlyMap<string, KindShape>;
   /**
    * Every accessible profile with its kind/role nature, the kinds a role may
    * sit on, and its effective property slugs — what the deterministic CSV
@@ -546,9 +574,25 @@ export async function resolveProfileHints(
   const { workspaceId, userId } = ctx;
   const db2 = await getDb();
   const profileService = new ProfileResolutionService(db2);
-  const accessible = await profileService.getAccessibleProfiles(
+  const visible = await profileService.getAccessibleProfiles(
     userId,
     workspaceId
+  );
+  // Only the kinds usable in the import's space, plus the pod-wide ones: the
+  // person may SEE another space's kinds, but a record of this import lands
+  // here (finding 6dfcf36d). Grants are read only for kinds homed elsewhere.
+  const elsewhere = kindsHomedElsewhere(visible, workspaceId ?? null);
+  const grants = elsewhere.length
+    ? await withSpaceGrants(
+        db2,
+        "profile",
+        elsewhere.map((p) => ({ id: p.id }))
+      )
+    : [];
+  const accessible = kindsUsableInSpace(
+    visible,
+    workspaceId ?? null,
+    new Map(grants.map((g) => [g.id, g.sharedWith]))
   );
   // The REAL property schema per profile — without this the structuring model
   // is told the slugs but not the properties, and returns titles with
@@ -564,11 +608,20 @@ export async function resolveProfileHints(
   // by an item's own `workspaceId`. Filtered by the calling key's grant, with
   // no cap: the old `limit(8)` dropped spaces silently and offered spaces
   // outside the grant, whose pick then refused the whole import.
-  const wsRows = await reachableImportWorkspaces(db2, userId);
+  // The relation types a write in this space accepts, offered to the model so
+  // a link names what it is (finding 122ebfc3 round: 87% of an import's links
+  // were the generic `references`; the import sent no relation types, so the
+  // model saw only the IS defaults). A failed read omits it (logged).
+  const [wsRows, availableRelationTypes] = await Promise.all([
+    reachableImportWorkspaces(db2, userId),
+    relationTypesForStructurer(db2, workspaceId ?? null, "import"),
+  ]);
   return {
     availableProfiles,
     validSlugs: new Set(availableProfiles.map((p) => p.slug)),
+    kindShapes: buildKindShapes(withProps),
     availableWorkspaces: wsRows,
+    ...(availableRelationTypes ? { availableRelationTypes } : {}),
     validateEntity: makeEntitySchemaValidator(
       profileService,
       new PropertyValidationService(profileService),

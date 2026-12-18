@@ -82,6 +82,11 @@ beforeAll(async () => {
   for (const t of [users, apiKeys, links]) {
     await h.client!.exec(ddlFor(t as PgTable));
   }
+  // The column's default (`state = 'active'`): the fixture's DDL emits
+  // none, and every reader of these links reads live rows only (L7a).
+  await h.client!.exec(
+    `alter table links alter column state set default 'active'`
+  );
   const agent = (id: string, owner: string, agentType: string | null) =>
     q(
       `insert into users (id, email, user_type, agent_type, created_by_user_id) values ($1, $2, 'agent', $3, $4)`,

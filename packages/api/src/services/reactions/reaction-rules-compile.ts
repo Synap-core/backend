@@ -35,6 +35,7 @@ import { createLogger } from "@synap-core/core";
 import { db, drizzleSql, eq, podSettings } from "@synap/database";
 import {
   listReactions,
+  reactionAlwaysOnWhy,
   registerReactionSource,
   type ReactionDeclaration,
 } from "@synap/jobs/utils/reactions.js";
@@ -398,6 +399,13 @@ export async function convergeReactionRulesSafely(): Promise<void> {
  * no row yet is converged first (the row is the only place a pause lives).
  * Floored by the rule door's own visibility: a rule the caller cannot see
  * is `not_found`.
+ *
+ * A rule that carries core plumbing (`alwaysOn`: the answer router, the
+ * blocked-run ask) refuses a pause, with its reason: paused, a door would
+ * silently do nothing. The reactor reads it on whatever its row says
+ * (`listReactions`), so a draft written past this door changes nothing
+ * either; the compile pass may still retire a DUPLICATE row of it, since
+ * another row of the same rule stays live.
  */
 export async function setReactionRuleOn(input: {
   userId: string;
@@ -410,6 +418,13 @@ export async function setReactionRuleOn(input: {
   | { status: "not_found" }
   | { status: "denied"; reason: string }
 > {
+  const alwaysOnWhy = input.on ? null : reactionAlwaysOnWhy(input.reactionId);
+  if (alwaysOnWhy) {
+    return {
+      status: "denied",
+      reason: `This rule is always on and cannot be paused. ${alwaysOnWhy}`,
+    };
+  }
   const find = async () =>
     (await readReactionRuleRows()).filter(
       (r) => r.meta.reaction!.id === input.reactionId

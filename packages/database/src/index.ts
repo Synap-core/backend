@@ -410,6 +410,8 @@ export {
 export {
   createWorkspaceFromDefinition,
   preflightWorkspaceFromDefinition,
+  unresolvedProfileReferences,
+  type DependencyProfileDeclaration,
   type WorkspaceDefinitionInput,
   type CreateFromDefinitionOptions,
   type CreateFromDefinitionResult,
@@ -589,6 +591,7 @@ export {
   sessionStageIs,
   setSessionStatus,
   writeSessionPatch,
+  type RosterReplaced,
   type SetSessionStatusInput,
   type SetSessionStatusResult,
 } from "./services/lifecycle/session-status.js";
@@ -814,6 +817,15 @@ export {
   type SyncRowKind,
   type RowSpaces,
 } from "./utils/sync-row-spaces.js";
+export {
+  receivedReleaseColumns,
+  releaseFieldsForSync,
+  markReceivedRelease,
+  releaseNumberTakenHere,
+  type SyncReleaseFields,
+  type ReceivedReleaseColumns,
+  type MarkReceivedReleaseOutcome,
+} from "./utils/sync-document-release.js";
 
 export {
   advanceOutboundSyncCursorAfterPushSuccess,

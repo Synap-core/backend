@@ -27,6 +27,7 @@ import {
   rewriteAskDefinitions,
   scanAskDefinitions,
   type AskDefinition,
+  type AskScanOptions,
 } from "@synap-core/markdown-core/embeds";
 import { holdsAskDefinition } from "@synap/database";
 import {
@@ -113,14 +114,17 @@ function firstLine(markdown: string): string {
  * Read every question definition in `texts` and validate it, or say why not.
  * `ok: true` with no plans means nothing here is a definition.
  */
-export function planAskDefinitions(texts: readonly string[]): AskPlan {
+export function planAskDefinitions(
+  texts: readonly string[],
+  options?: AskScanOptions
+): AskPlan {
   const plans: PlannedAsk[] = [];
   const problems: string[] = [];
   const where = (text: number, line: number) =>
     texts.length > 1 ? `Edit ${text + 1}, line ${line}` : `Line ${line}`;
   let found = 0;
   texts.forEach((markdown, textIndex) => {
-    const scan = scanAskDefinitions(markdown);
+    const scan = scanAskDefinitions(markdown, options);
     for (const p of scan.problems) {
       problems.push(`${where(textIndex, p.line)}: ${p.message}`);
     }
@@ -236,10 +240,16 @@ function withOpMarkdown(
 }
 
 /** True when one of a patch's ops carries a question definition. */
-export function opsHoldAskDefinition(ops: readonly DocumentPatchOp[]): boolean {
-  return holdsAskDefinition(
-    ops.map(opMarkdown).filter((m): m is string => m !== null)
-  );
+export function opsHoldAskDefinition(
+  ops: readonly DocumentPatchOp[],
+  options?: AskScanOptions
+): boolean {
+  return holdsAskDefinition(opsMarkdown(ops), options);
+}
+
+/** The markdown a patch's ops carry (the texts every ask guard reads). */
+export function opsMarkdown(ops: readonly DocumentPatchOp[]): string[] {
+  return ops.map(opMarkdown).filter((m): m is string => m !== null);
 }
 
 // ─── Filing the questions ───────────────────────────────────────────────────
@@ -307,13 +317,14 @@ function isPersonsAsk(
  */
 export async function materializeAskDefinitions(
   texts: readonly string[],
-  author: AskAuthor
+  author: AskAuthor,
+  options?: AskScanOptions
 ): Promise<MaterializedAsks> {
   const unchanged: MaterializedAsks = { texts: [...texts], changed: false };
   // An ask belongs to an agent's session: a person's or the pod's write is left as written.
   if (!author.agentUserId) return unchanged;
 
-  const plan = planAskDefinitions(texts);
+  const plan = planAskDefinitions(texts, options);
   if (!plan.ok) throw refusal(plan.message);
   if (plan.plans.length === 0) return unchanged;
 
@@ -458,7 +469,8 @@ export async function materializeAskDefinitions(
  */
 export async function materializeAskDefinitionsInOps(
   ops: DocumentPatchOp[],
-  author: AskAuthor
+  author: AskAuthor,
+  options?: AskScanOptions
 ): Promise<{ ops: DocumentPatchOp[]; changed: boolean }> {
   const carriers = ops
     .map((op, index) => ({ index, markdown: opMarkdown(op) }))
@@ -467,7 +479,8 @@ export async function materializeAskDefinitionsInOps(
     );
   const result = await materializeAskDefinitions(
     carriers.map((c) => c.markdown),
-    author
+    author,
+    options
   );
   if (!result.changed) return { ops, changed: false };
   const next = [...ops];

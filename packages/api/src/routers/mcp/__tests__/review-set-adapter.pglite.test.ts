@@ -61,6 +61,15 @@ const h = vi.hoisted(() => {
     /** The agent and session the stand-in files under. */
     agentUserId: "",
     sessionId: "",
+    /** When set, the stand-in files an UPDATE of this object instead. */
+    updateOf: null as null | { type: string; id: string },
+    /** When set, the stand-in files this exact change (a board's). */
+    filing: null as null | {
+      proposalType: string;
+      targetType: string;
+      targetId: string;
+      data: Record<string, unknown>;
+    },
   };
   return state;
 });
@@ -97,10 +106,12 @@ vi.mock("../handlers/entity.js", async () => {
         }
         const { proposal } = await insertPendingProposal({
           workspaceId: null,
-          targetType: "entity",
-          targetId: randomUUID(),
-          proposalType: "entity.create",
-          data: { title: `Note ${randomUUID()}` },
+          targetType: h.filing?.targetType ?? h.updateOf?.type ?? "entity",
+          targetId: h.filing?.targetId ?? h.updateOf?.id ?? randomUUID(),
+          proposalType:
+            h.filing?.proposalType ??
+            (h.updateOf ? `${h.updateOf.type}.update` : "entity.create"),
+          data: h.filing?.data ?? { title: `Note ${randomUUID()}` },
           createdBy: h.agentUserId,
           agentUserId: h.agentUserId,
           subjectUserId: ctx.userId,
@@ -214,6 +225,36 @@ async function seedPending(
   return ids;
 }
 
+/**
+ * Older pending changes by AGENT in SESSION: one per target, oldest first.
+ * Filed as `<kind>.patch`, never the write's own `<kind>.update`: the insert
+ * door SUPERSEDES an earlier pending change of the same agent, session, target
+ * and type, so a seed of the write's type would be retired by the write.
+ */
+async function seedUpdates(
+  targets: Array<{ type: string; id: string }>
+): Promise<string[]> {
+  const ids: string[] = [];
+  for (const [i, t] of targets.entries()) {
+    const id = randomUUID();
+    ids.push(id);
+    await q(
+      `insert into proposals (id, status, proposal_type, target_type, target_id, data,
+         created_by, agent_user_id, subject_user_id, session_id, created_at)
+       values ($1, 'pending', $2, $3, $4, '{}'::jsonb, $5, $5, $6, $7,
+         now() - make_interval(mins => $8::int))`,
+      [id, `${t.type}.patch`, t.type, t.id, AGENT, OWNER, SESSION, 60 - i]
+    );
+  }
+  return ids;
+}
+
+/** One write whose proposal is an UPDATE of the document `id`. */
+async function writeFilingUpdate(id: string): Promise<Reply> {
+  h.updateOf = { type: "document", id };
+  return write();
+}
+
 const env = { ...process.env };
 
 beforeAll(async () => {
@@ -228,6 +269,8 @@ beforeAll(async () => {
 beforeEach(async () => {
   await h.client!.exec(`delete from proposals; delete from notifications;`);
   h.mode = "files";
+  h.updateOf = null;
+  h.filing = null;
   process.env.PUBLIC_URL = "https://pod.acme.synap.live";
   delete process.env.POD_ADMIN_URL;
 });
@@ -311,5 +354,134 @@ describe("a proposed write hands ONE link for the agent's pending set", () => {
     ]);
     const second = await write();
     expect(second).not.toHaveProperty("reviewSetUrl");
+  });
+});
+
+describe("a set of changes to ONE object links to that object", () => {
+  const DOC = randomUUID();
+
+  it("only updates of one document: its page, the oldest change named", async () => {
+    const [oldest] = await seedUpdates([
+      { type: "document", id: DOC },
+      { type: "document", id: DOC },
+    ]);
+    const reply = await writeFilingUpdate(DOC);
+    const u = new URL(reply.reviewSetUrl!);
+    expect(u.origin).toBe("https://pod-admin.acme.synap.live");
+    expect(u.pathname).toBe(`/open/document/${DOC}`);
+    expect(u.searchParams.get("change")).toBe(oldest);
+  });
+
+  it("negative control: updates of two objects keep the list link", async () => {
+    await seedUpdates([
+      { type: "document", id: DOC },
+      { type: "document", id: randomUUID() },
+    ]);
+    const reply = await writeFilingUpdate(DOC);
+    expect(idsOf(reply.reviewSetUrl)).toHaveLength(3);
+  });
+
+  it("negative control: an update beside a create keeps the list link", async () => {
+    await seedUpdates([{ type: "document", id: DOC }]);
+    const reply = await write();
+    expect(idsOf(reply.reviewSetUrl)).toHaveLength(2);
+  });
+
+  // The read carries only the keys the open-target rule reads of `data`
+  // (read-performance: never the whole JSONB). Each case proves one key
+  // still reaches the rule: drop it from the projection and the case fails.
+  async function seedWithData(type: string, data: unknown): Promise<void> {
+    await q(
+      `insert into proposals (id, status, proposal_type, target_type, target_id, data,
+         created_by, agent_user_id, subject_user_id, session_id, created_at)
+       values ($1, 'pending', $2, 'document', $3, $4::jsonb, $5, $5, $6, $7,
+         now() - make_interval(mins => 90))`,
+      [randomUUID(), type, DOC, JSON.stringify(data), AGENT, OWNER, SESSION]
+    );
+  }
+
+  it("a stored `changeType` removal keeps the list link (key reaches the rule)", async () => {
+    await seedWithData("document", { changeType: "delete" });
+    const reply = await writeFilingUpdate(DOC);
+    expect(idsOf(reply.reviewSetUrl)).toHaveLength(2);
+  });
+
+  it("an update pack nested under `data.data` keeps the list link", async () => {
+    await seedWithData("document.patch", {
+      data: { schema: 1, batchId: "b1", items: [{ big: "x".repeat(1000) }] },
+    });
+    const reply = await writeFilingUpdate(DOC);
+    expect(idsOf(reply.reviewSetUrl)).toHaveLength(2);
+  });
+
+  it("a graph (`operations` array) keeps the list link", async () => {
+    await seedWithData("document.patch", { operations: [{ op: "x" }] });
+    const reply = await writeFilingUpdate(DOC);
+    expect(idsOf(reply.reviewSetUrl)).toHaveLength(2);
+  });
+});
+
+describe("a set of changes to ONE whiteboard links to its board", () => {
+  const BOARD_DOC = randomUUID();
+  const envelope = (viewId: string) => ({
+    targetType: "whiteboard",
+    changeType: "update_shapes",
+    data: {
+      viewId,
+      documentId: BOARD_DOC,
+      update: [{ shapeId: "shape:a", x: 10 }],
+    },
+  });
+
+  /**
+   * An older pending `update_shapes` of the board `viewId`. Filed as the bare
+   * `update_shapes`, never the write's `whiteboard.update_shapes`: the insert
+   * door supersedes an earlier pending change of the same type and target.
+   */
+  async function seedBoardChange(viewId: string, mins: number) {
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, status, proposal_type, target_type, target_id, data,
+         created_by, agent_user_id, subject_user_id, session_id, created_at)
+       values ($1, 'pending', 'update_shapes', 'whiteboard', $2, $3::jsonb, $4, $4, $5, $6,
+         now() - make_interval(mins => $7::int))`,
+      [
+        id,
+        BOARD_DOC,
+        JSON.stringify(envelope(viewId)),
+        AGENT,
+        OWNER,
+        SESSION,
+        mins,
+      ]
+    );
+    return id;
+  }
+
+  function writeFilingBoardChange(viewId: string): Promise<Reply> {
+    h.filing = {
+      proposalType: "whiteboard.update_shapes",
+      targetType: "whiteboard",
+      targetId: BOARD_DOC,
+      data: envelope(viewId),
+    };
+    return write();
+  }
+
+  it("two changes on one board: its view, the oldest change named", async () => {
+    const view = randomUUID();
+    const oldest = await seedBoardChange(view, 90);
+    await seedBoardChange(view, 60);
+    const reply = await writeFilingBoardChange(view);
+    const u = new URL(reply.reviewSetUrl!);
+    expect(u.origin).toBe("https://pod-admin.acme.synap.live");
+    expect(u.pathname).toBe(`/open/view/${view}`);
+    expect(u.searchParams.get("change")).toBe(oldest);
+  });
+
+  it("negative control: changes on two boards keep the list link", async () => {
+    await seedBoardChange(randomUUID(), 90);
+    const reply = await writeFilingBoardChange(randomUUID());
+    expect(idsOf(reply.reviewSetUrl)).toHaveLength(2);
   });
 });

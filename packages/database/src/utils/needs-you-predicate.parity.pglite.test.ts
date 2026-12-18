@@ -21,9 +21,12 @@
  *   - a PLANNED step (forming, P2) read as owing: every class on it is NULL,
  *     before the machine and commitment arms (a gate, a decision ask no
  *     agent filed, a person deliverable, a stopped session);
- *   - the clocks' time bound (`since`, the count's form) moving a class: a
- *     session with no start whose only clock is old must still read
- *     stopped (bounded, it would read NULL, live); every row runs bounded;
+ *   - the clocks' time bound (the Stopped cutoff: the page clocks' `since`,
+ *     and the per-row reads' default) moving a class: an old clock beside a
+ *     recent start must still read live, an old clock beside an old start
+ *     stopped; every row runs bounded, per row and through the page clocks.
+ *     `started_at` is NOT NULL, as in the schema (0114): a session with no
+ *     start is the rule's case only (`rule.test.ts`), never a stored row;
  *   - an ask on ended work that blocks an open PR read as Review later
  *     (lead, 8 Dec 2026: an open PR is live work, it stays in the headline).
  *
@@ -63,6 +66,8 @@ import {
 const NOW = new Date("2026-10-27T12:00:00.000Z");
 const DAY = 24 * 3_600_000;
 const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
+/** A per-row read from here reads every row: the exact clock. */
+const EPOCH = new Date(0);
 
 let client: PGlite;
 const dialect = new PgDialect();
@@ -413,11 +418,6 @@ const ROWS: ReadonlyArray<{
     slot: ASK,
   },
   {
-    rulesOut: "no clock at all read as stopped (fails toward keeping)",
-    session: { startedAt: null },
-    slot: ASK,
-  },
-  {
     rulesOut: "8-day-old evidence read as live",
     session: { startedAt: ago(20 * DAY), agentPostAt: ago(8 * DAY) },
     slot: ASK,
@@ -427,21 +427,21 @@ const ROWS: ReadonlyArray<{
     session: { startedAt: ago(20 * DAY), agentEventAt: ago(8 * DAY) },
     slot: ASK,
   },
-  // ── no start, only an OLD clock: the time bound must not drop it ────────
+  // ── an OLD clock: the time bound must not move the class ───────────────
   {
-    rulesOut: "no start and only an 8-day-old agent event read as live",
-    session: { startedAt: null, agentEventAt: ago(8 * DAY) },
+    rulesOut: "an 8-day-old agent event before a recent start read as stopped",
+    session: { startedAt: ago(2 * DAY), agentEventAt: ago(8 * DAY) },
     slot: ASK,
   },
   {
-    rulesOut: "no start and only an 8-day-old agent post read as live",
-    session: { startedAt: null, agentPostAt: ago(8 * DAY) },
+    rulesOut: "an 8-day-old agent post before a recent start read as stopped",
+    session: { startedAt: ago(2 * DAY), agentPostAt: ago(8 * DAY) },
     slot: ASK,
   },
   {
-    rulesOut: "no start, an old event and a fresh post read as stopped",
+    rulesOut: "an old event and a fresh post read as stopped",
     session: {
-      startedAt: null,
+      startedAt: ago(20 * DAY),
       agentEventAt: ago(9 * DAY),
       agentPostAt: ago(DAY),
     },
@@ -722,7 +722,7 @@ const ROWS: ReadonlyArray<{
 beforeAll(async () => {
   client = new PGlite();
   await client.exec(`
-    create table focus_sessions (id uuid primary key, status text, expected_outputs jsonb, channel_id uuid, started_at timestamptz, updated_at timestamptz);
+    create table focus_sessions (id uuid primary key, status text, expected_outputs jsonb, channel_id uuid, started_at timestamptz not null, updated_at timestamptz);
     create table messages (id uuid primary key, channel_id uuid, author_type text, timestamp timestamptz, metadata jsonb);
     create table chat_turns (id uuid primary key, channel_id uuid, status text, updated_at timestamptz);
     create table proposals (id uuid primary key, session_id uuid, agent_user_id text, created_at timestamptz, status text, proposal_type text, target_type text);
@@ -817,11 +817,12 @@ describe("needsYouSlotClassSql === classifyOwedAsk", () => {
       ids.map((id) => drizzleSql`${id}::uuid`),
       drizzleSql`, `
     );
+    // Per row from the epoch: every row, the exact clock.
     const read = async (clocks?: ReturnType<typeof sessionAgentEventClocks>) =>
       run(drizzleSql`
         select fs.id::text as id,
-               (${sessionLastAgentActivitySql("fs", clocks)})::text as activity,
-               (${sessionLastAgentWorkSql("fs", clocks)})::text as work
+               (${sessionLastAgentActivitySql("fs", clocks ?? { since: EPOCH })})::text as activity,
+               (${sessionLastAgentWorkSql("fs", clocks ?? { since: EPOCH })})::text as work
         from focus_sessions fs
         ${clocks ? drizzleSql`left join ${clocks.table} on ${clocks.on}` : drizzleSql``}
         where fs.id in (${list})
@@ -945,15 +946,15 @@ describe("openSessionStoppedSql === needsYouSessionClass 'stopped' (open session
   const OPEN = ROWS.map((r) => r.session).filter(
     (s) => !["closed", "cancelled", "failed"].includes(s.status ?? "active")
   );
-  // The edges of the bounded arm: the cutoff itself (`>=` against `<`), no
-  // start (the clock read unbounded), no readable clock at all.
+  // The edges of the bounded arm: the cutoff itself (`>=` against `<`), an
+  // old clock beside a recent start, an old proposal (read whole).
   const EDGES: SessionFixture[] = [
     { startedAt: ago(30 * DAY), agentPostAt: ago(7 * DAY) },
     { startedAt: ago(30 * DAY), agentEventAt: ago(7 * DAY + 1) },
     { startedAt: ago(7 * DAY) },
-    { startedAt: null, agentEventAt: ago(10 * DAY) },
-    { startedAt: null, agentProposalAt: ago(2 * DAY) },
-    { startedAt: null },
+    { startedAt: ago(DAY), agentEventAt: ago(10 * DAY) },
+    { startedAt: ago(30 * DAY), agentProposalAt: ago(10 * DAY) },
+    { startedAt: ago(30 * DAY) },
     { startedAt: ago(30 * DAY), agentQuestionAt: ago(DAY) },
     { startedAt: ago(30 * DAY), coordinationPostAt: ago(DAY) },
     { startedAt: ago(30 * DAY), humanPostAt: ago(DAY) },

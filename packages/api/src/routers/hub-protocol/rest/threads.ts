@@ -1342,18 +1342,20 @@ export function registerThreadsRoutes(app: HubHono): void {
       // An AGENT's question about a slot is refused BEFORE the insert when the
       // slot cannot take it — undeclared or a room of no session: the same
       // check and wording as the MCP post door (`postChannelMessage`). What
-      // the answer unblocks is advised by the filing, never refused.
+      // the answer unblocks is advised by the filing, never refused. EVERY
+      // agent question, slotless too, meets the escalation stop (P11).
       if (
         c.get("agentUserId") &&
         body.intent === undefined &&
-        body.kind === "question" &&
-        body.slotLabel?.trim()
+        body.kind === "question"
       ) {
         const refusal = roomQuestionSlotRefusal(
           await checkRoomQuestionSlot({
             channelId: threadId,
             slotLabel: body.slotLabel,
             userId,
+            agentUserId: c.get("agentUserId") as string | undefined,
+            ...(body.ask ? { ask: body.ask as SlotAsk } : {}),
           }),
           body.slotLabel
         );

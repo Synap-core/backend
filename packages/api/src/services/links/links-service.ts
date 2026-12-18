@@ -293,11 +293,8 @@ export type LinkInsert = LinkInput & { createdBy?: string | null };
  * an edge already active is skipped. Owes `link.create.completed` per row
  * actually inserted.
  *
- * A RELEASED pair is linked again as a new row only once
- * `idx_links_unique_edge` is partial on `state = 'active'` (the contract step
- * of 0495, held until 0495 ships in a release tag). Until then the full index
- * skips that insert, and nothing is owed. No caller releases a link before
- * then: L5 (the first) depends on it.
+ * A RELEASED pair is linked again as a new row: `idx_links_unique_edge` is
+ * partial on `state = 'active'` (0535, the contract step of 0495).
  */
 export async function insertLinks(
   tx: LinkExecutor,
