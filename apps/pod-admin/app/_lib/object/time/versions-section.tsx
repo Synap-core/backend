@@ -47,13 +47,8 @@ type T = TFunction<typeof en>;
 /** Releases shown before "Show all N releases" (beside the feed). */
 export const RELEASES_SHOWN = 3;
 
-function actorName(
-  actor: TimeActor,
-  t: T,
-  /** After "by": "you", never "You", inside a sentence. */
-  place: "subject" | "object" = "subject"
-): string {
-  if (actor.you) return t(place === "object" ? "actor.youObject" : "actor.you");
+function actorName(actor: TimeActor, t: T): string {
+  if (actor.you) return t("actor.you");
   if (actor.name) return actor.name;
   if (actor.kind === "agent") return t("actor.agent");
   if (actor.kind === "pod") return t("actor.pod");
@@ -369,7 +364,7 @@ function ReleaseRow({
         )}
       </div>
       <span className="text-[12px] text-foreground/65">
-        {t("versions.release.by", { who: actorName(r.by, t, "object") })}
+        {t("versions.release.by", { who: actorName(r.by, t) })}
       </span>
       <div>
         <Dropdown placement="bottom-start">
@@ -379,8 +374,6 @@ function ReleaseRow({
               variant="light"
               radius="full"
               data-release-compare={r.number}
-              // Every release row has one: each says which it compares.
-              aria-label={t("versions.compare.aria", { name })}
               startContent={<GitCompare aria-hidden className="h-3.5 w-3.5" />}
             >
               {t("versions.compare")}
@@ -464,7 +457,7 @@ function RunLine({
   const { t, locale } = props;
   const [open, setOpen] = useState(false);
   const listId = useId();
-  const who = actorName(run.actor, t, "object");
+  const who = actorName(run.actor, t);
   return (
     <div data-version-row="run" className="flex flex-col gap-1">
       <span className="text-[13px] text-foreground/90">
