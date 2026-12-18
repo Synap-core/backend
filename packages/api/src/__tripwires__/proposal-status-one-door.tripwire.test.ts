@@ -297,7 +297,8 @@ describe("proposals.status has one writer: transitionProposal", () => {
     expect(door.length).toBeGreaterThan(100);
     const lock = door.indexOf("FOR UPDATE");
     const owe = door.indexOf("INSERT INTO ${lifecycleTransitionOutbox}");
-    const write = door.indexOf(".with(locked, owed)");
+    // The review fact's CTE (E-β2) rides the same WITH when the move owes one.
+    const write = door.indexOf(".with(locked, owed");
     expect(lock, "the door no longer locks the rows it moves").toBeGreaterThan(
       -1
     );
@@ -307,5 +308,8 @@ describe("proposals.status has one writer: transitionProposal", () => {
       owe
     );
     expect(door.slice(write)).toMatch(/\.update\(proposals\)/);
+    expect(door.slice(write)).toMatch(
+      /^\.with\(locked, owed(?:\)|, \.\.\.\(reviewed \? \[reviewed\] : \[\]\)\))/
+    );
   });
 });
