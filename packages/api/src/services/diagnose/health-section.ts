@@ -22,7 +22,9 @@
  * `pod_health.read_section` (pod health W2, lane G): a playbook run on the
  * pod's own AI names a verb, never `synap_diagnose`. It answers a key the
  * grant fences with a typed `withheld` (which sections, and why), never a
- * crash and never an empty "ok".
+ * crash and never an empty "ok". A fenced key reads the sections once it holds
+ * the named permission `health.read` (Approvals v2 wave 1); without it the
+ * `withheld` names that permission and carries the access request it filed.
  */
 
 import { TRPCError } from "@trpc/server";
@@ -33,7 +35,14 @@ import {
 } from "@synap/database";
 import { isPodAdmin } from "../../utils/workspace-role.js";
 import { isFencedGrant } from "../../access/grant-door-fence.js";
-import { FENCED_CLASS_MODES } from "./fenced-modes.js";
+import { HEALTH_READ_PERMISSION } from "../access-requests/decider.js";
+import { noteAccessRefusal } from "../access-requests/refusals.js";
+import {
+  filedRequestSentence,
+  refusalRequestOf,
+  type RefusalRequest,
+} from "../access-requests/refusal-envelope.js";
+import { FENCED_CLASS_MODES, holdsHealthRead } from "./fenced-modes.js";
 import {
   judgeSection,
   metricsOf,
@@ -176,22 +185,39 @@ export type HealthSectionRead =
       section: HealthSectionKey;
       reason: string;
       allowed: HealthSectionKey[];
+      /** The named permission that opens it: the one to ask the person for. */
+      permission: typeof HEALTH_READ_PERMISSION;
+      /** The access request this refusal filed for the key; null = none in time. */
+      request: RefusalRequest | null;
     };
 
 /**
- * The sections a key the grant fences may read: derived from the ONE fenced
- * table (`FENCED_CLASS_MODES`), none today. A section flipped to allowed there
- * must first have its metric reads bounded by the grant.
+ * The sections a key the grant fences may read: every one when it holds the
+ * named permission `health.read` ({@link holdsHealthRead}), else those the ONE
+ * fenced table allows (`FENCED_CLASS_MODES`), none today.
  */
-export function fencedHealthSections(): HealthSectionKey[] {
+export function fencedHealthSections(
+  grant?: KeyGrant | null
+): HealthSectionKey[] {
+  if (grant && holdsHealthRead(grant)) return [...HEALTH_SECTIONS];
   return HEALTH_SECTIONS.filter((s) => FENCED_CLASS_MODES[s].allowed);
 }
 
-/** PURE: why a fenced key is not given a section, in the person's words. */
-export function healthSectionWithheldReason(section: HealthSectionKey): string {
+/**
+ * PURE: why a fenced key is not given a section, in the person's words, and
+ * what opens it: the permission to ask for, with the request already filed
+ * when there is one. Never "full access", never a settings page.
+ */
+export function healthSectionWithheldReason(
+  section: HealthSectionKey,
+  request: RefusalRequest | null = null
+): string {
   const mode = FENCED_CLASS_MODES[section];
   const reads = mode.allowed ? "pod-wide health numbers" : mode.reads;
-  return `${HEALTH_SECTION_NAMES[section]} reads ${reads}. This key or AI has an access limit narrower than full access, so the section is withheld (this is not "all good"). The pod owner or an admin reads it with full access: set the AI's access to full access on Intelligence, Your AI, in pod admin, or use a key with full access.`;
+  const ask = request
+    ? filedRequestSentence(request)
+    : `Ask the person for '${HEALTH_READ_PERMISSION}': one approval widens this same key.`;
+  return `${HEALTH_SECTION_NAMES[section]} reads ${reads}. This key does not hold '${HEALTH_READ_PERMISSION}', so the section is withheld (this is not "all good"). ${ask}`;
 }
 
 /**
@@ -206,11 +232,18 @@ export async function readHealthSection(
   deps: HealthSectionDeps & {
     /** Default: the request's grant (`getRequestGrant`); null = none. */
     grant?: KeyGrant | null;
+    /**
+     * Record the refusal and file the key's access request for the
+     * permission (Access P3). Default: `noteAccessRefusal` for the calling
+     * key, awaited (no timer). Resolves to the request's id; null = none
+     * filed, or the filing failed (logged there).
+     */
+    fileRequest?: (permission: string) => Promise<string | null>;
   } = {}
 ): Promise<HealthSectionRead> {
   const grant = deps.grant === undefined ? getRequestGrant() : deps.grant;
   if (isFencedGrant(grant)) {
-    const allowed = fencedHealthSections();
+    const allowed = fencedHealthSections(grant);
     if (!allowed.includes(section)) {
       // A member learns nothing from "withheld", but is told the real rule.
       if (!(await (deps.isPodAdmin ?? isPodAdmin)(userId)))
@@ -218,11 +251,28 @@ export async function readHealthSection(
           code: "FORBIDDEN",
           message: HEALTH_FORBIDDEN_MESSAGE,
         });
+      // The refusal names the permission and carries the request it filed
+      // (Approvals v2 wave 1): the agent hands the person one link.
+      const fileRequest =
+        deps.fileRequest ??
+        ((permission: string) =>
+          noteAccessRefusal({
+            keyId: undefined,
+            permissions: [permission],
+            door: "pod_health.read_section",
+            app: !!grant?.clientId,
+          }));
+      const requestId = await fileRequest(HEALTH_READ_PERMISSION).catch(
+        () => null
+      );
+      const request = requestId ? refusalRequestOf(requestId) : null;
       return {
         status: "withheld",
         section,
-        reason: healthSectionWithheldReason(section),
+        reason: healthSectionWithheldReason(section, request),
         allowed,
+        permission: HEALTH_READ_PERMISSION,
+        request,
       };
     }
   }

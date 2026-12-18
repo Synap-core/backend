@@ -659,6 +659,23 @@ async function seedPlaybookSession(agentIds: string[] = [AGENT]) {
   return id;
 }
 
+/**
+ * A code session: no playbook, and it declares the pull request it makes.
+ * With no code deliverable a session with no playbook is general work
+ * (founder, 17 Dec 2026), as `seedSession` leaves it.
+ */
+async function seedCodeSession(
+  agentIds: string[] = [AGENT],
+  deliverable: Record<string, unknown> = { kind: "pull_request", label: "PR" }
+) {
+  const id = await seedSession(agentIds);
+  await h.client!.query(
+    `update focus_sessions set expected_outputs = $2::jsonb where id = $1`,
+    [id, JSON.stringify([deliverable])]
+  );
+  return id;
+}
+
 const setMacTakes = (takes: string[] | null) =>
   h.client!.query(`update users set agent_metadata = $2::jsonb where id = $1`, [
     MAC,
@@ -701,7 +718,7 @@ describe("work fit: the template's accepts ∩ the computer's takes", () => {
   });
 
   it("the computer's takes: code work to a work-folder-only computer is refused before governance, by name", async () => {
-    const sessionId = await seedSession();
+    const sessionId = await seedCodeSession();
     const res = await updateFocusSession({
       sessionId,
       userId: USER,
@@ -714,6 +731,58 @@ describe("work fit: the template's accepts ∩ the computer's takes", () => {
     );
     expect(handOffCalls()).toHaveLength(0);
     expect(await roster(sessionId)).toEqual([AGENT]);
+  });
+
+  it("general work (no playbook, no code deliverable) fits a work-folder-only computer: governance decides (founder, 17 Dec 2026)", async () => {
+    const sessionId = await seedSession();
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      addAgentId: MAC_WORKER,
+    });
+    // The reply says the work type handed: a code hand-off that reads
+    // work-folder has not declared its pull request yet.
+    expect(res).toMatchObject({ status: "proposed", work: "work-folder" });
+    expect(handOffCalls()).toHaveLength(1);
+  });
+
+  it("a design deliverable is code work (the worker runs it in the code protocol): refused on a work-folder-only computer, by name", async () => {
+    const sessionId = await seedCodeSession([AGENT], {
+      kind: "design",
+      label: "Design",
+    });
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      addAgentId: MAC_WORKER,
+    });
+    expect(res).toMatchObject({ status: "denied" });
+    expect((res as { reason: string }).reason).toMatch(
+      /^Claude Code on Mac does not take code work: it takes playbook runs over pod data only\./
+    );
+    expect(handOffCalls()).toHaveLength(0);
+  });
+
+  it("CONTROL — a design or PR session is offered to an agent that takes code work, and the reply says code", async () => {
+    for (const deliverable of [
+      { kind: "design", label: "Design" },
+      // A template slot names its kind as `type` (slotKindOf).
+      { type: "pull_request", label: "PR" },
+    ]) {
+      const sessionId = await seedCodeSession([AGENT], deliverable);
+      const res = await updateFocusSession({
+        sessionId,
+        userId: USER,
+        agentUserId: AGENT,
+        addAgentId: WORKER,
+      });
+      expect(res, JSON.stringify(deliverable)).toMatchObject({
+        status: "proposed",
+        work: "code",
+      });
+    }
   });
 
   it("CONTROL — a playbook run over pod data fits the same computer: governance decides", async () => {
@@ -729,7 +798,7 @@ describe("work fit: the template's accepts ∩ the computer's takes", () => {
   });
 
   it("the template's accepts: a work-folder-only template is refused code work, with no computer at all", async () => {
-    const sessionId = await seedSession();
+    const sessionId = await seedCodeSession();
     const res = await updateFocusSession({
       sessionId,
       userId: USER,
@@ -793,14 +862,18 @@ describe("work fit: the template's accepts ∩ the computer's takes", () => {
       if (res.status !== "created") throw new Error(`got ${res.status}`);
       expect(res.binding).toBe("Bound on the facts.");
       expect(res.handOffs).toEqual([
-        expect.objectContaining({ status: "proposed", agentId: FOLDER_AGENT }),
+        expect.objectContaining({
+          status: "proposed",
+          agentId: FOLDER_AGENT,
+          work: "work-folder",
+        }),
       ]);
     } finally {
       h.bindTo = null;
     }
   });
 
-  it("CONTROL — start: unbound, the same session is code work, refused for that agent", async () => {
+  it("start: unbound with no code deliverable is general work, so it fits that agent too", async () => {
     const res = await createFocusSession({
       userId: USER,
       goal: `Not bound ${randomUUID()}`,
@@ -812,12 +885,29 @@ describe("work fit: the template's accepts ∩ the computer's takes", () => {
     });
     if (res.status !== "created") throw new Error(`got ${res.status}`);
     expect(res.handOffs).toEqual([
+      expect.objectContaining({ status: "proposed", agentId: FOLDER_AGENT }),
+    ]);
+  });
+
+  it("CONTROL — start: unbound and declaring its pull request, the session is code work, refused for that agent", async () => {
+    const res = await createFocusSession({
+      userId: USER,
+      goal: `Not bound, a PR ${randomUUID()}`,
+      agentUserId: AGENT,
+      agentIds: [AGENT, FOLDER_AGENT],
+      expectedOutputs: [{ kind: "pull_request", label: "PR" }],
+      matchTemplate: false,
+      forceCreate: true,
+      bindOnFacts: true,
+    });
+    if (res.status !== "created") throw new Error(`got ${res.status}`);
+    expect(res.handOffs).toEqual([
       expect.objectContaining({ status: "denied", agentId: FOLDER_AGENT }),
     ]);
   });
 
   it("a PERSON's own add of an agent that does not take the work is refused in the same words, nothing written", async () => {
-    const sessionId = await seedSession([]);
+    const sessionId = await seedCodeSession([]);
     const res = await updateFocusSession({
       sessionId,
       userId: USER,

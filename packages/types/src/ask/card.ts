@@ -1491,7 +1491,15 @@ export function askCardView(
 ): AskCardView {
   const ask = (effectiveSlotAsk(slot) as Ask | null) ?? null;
   const label = stripAskVerbPrefix(slot.label) || slot.label.trim();
-  const prompt = ask?.mode === "confirm" ? ask.prompt?.trim() || "" : "";
+  // The heading is the QUESTION the ask carries when it has one (a confirm's
+  // prompt, a form's title), the label otherwise (plan 25a50ba4 L2: the row
+  // says what is asked, never only the slot's key).
+  const prompt =
+    ask?.mode === "confirm"
+      ? ask.prompt?.trim() || ""
+      : ask?.mode === "form"
+        ? ask.form.title?.trim() || ""
+        : "";
   const heading = (prompt && stripAskVerbPrefix(prompt)) || label;
 
   const why = slot.why?.trim() || "";

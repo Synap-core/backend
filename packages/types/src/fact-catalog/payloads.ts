@@ -318,6 +318,8 @@ export const SlotAskedPayload = z.looseObject({
   askFingerprint: z.string().nullable(),
   askedByAgentUserId: id.nullable(),
   decisionId: id.optional(),
+  /** New words on a question already open: not a new question (day cap). */
+  repose: z.literal(true).optional(),
 });
 
 /** `focus_session.question_withdrawn`: an agent took its question back. */
@@ -628,6 +630,22 @@ export const WaitChangedPayload = z.looseObject({
   origin: z.string(),
   /** The move or run that made it. */
   cause: z.unknown().optional(),
+});
+
+/**
+ * A run's GitHub pass (`github.pass_minted`, `subjectType: "focus_session"`;
+ * `services/github/github-pass.ts`, design 2763e190 G2b): which run got a
+ * token, for which repositories and permissions, until when. Never the token.
+ */
+export const GithubPassMintedPayload = z.looseObject({
+  agentUserId: id.nullable(),
+  /** The run's process (`<host>:<pid>:<launchedAtMs>`). */
+  process: z.string(),
+  epoch: z.number().int(),
+  /** `owner/name`, as the Control Plane scoped the token. */
+  repositories: z.array(z.string()),
+  permissions: z.record(z.string(), z.string()),
+  expiresAt: z.string(),
 });
 
 /**

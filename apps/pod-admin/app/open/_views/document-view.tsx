@@ -51,6 +51,13 @@
  * page; no request frame around it, no Read · Source switch (the source
  * would be the document as it is, not as the change leaves it).
  *
+ * A PAST VERSION (versions plan b24e4f1a, Track 2 slice 4): `?at=<ref>`
+ * reads that version and `?compare=<ref>` compares two
+ * (`_lib/object/time/version-reading.tsx`), in the body's place, READ-ONLY:
+ * the editor is not mounted, no Source switch, no change drawn over it, and
+ * one bar says which version it is with Back to working copy. The header
+ * carries the release mark ("Released: 2"), a door to that release.
+ *
  * NOT CREATED YET (founder, 15 Dec 2026: a pending create opens on the object
  * page): a waiting create of a document opens here, on the id its filer
  * reserved (`proposalOpenTarget`), before any row exists. With no document
@@ -89,6 +96,10 @@ import {
 } from "../../_lib/object/content/rendered-object";
 import { DocumentLook } from "../../_lib/look-picker/look-picker";
 import { TimeDoor } from "../../_lib/object/time/time-panel";
+import { ReleaseBadge } from "../../_lib/object/time/release-badge";
+import { useVersionAddress } from "../../_lib/object/time/use-version-address";
+import { isPastAddress } from "../../_lib/object/time/version-address";
+import { VersionReading } from "../../_lib/object/time/version-reading";
 import { ShareMenu } from "../../_lib/object/share/share-menu";
 import { EDITABLE_DOCUMENT_TYPES } from "../../_lib/object/content/use-object-renderer";
 import type { ObjectCrumb } from "../../_lib/object/object-header";
@@ -149,6 +160,9 @@ export function DocumentView({
   });
   // How the body shows: Read by default, Source from the bar's switch.
   const [mode, setMode] = useState<DocumentMode>("read");
+  // A past version named by the address (`?at=`, `?compare=`): read-only.
+  const version = useVersionAddress();
+  const past = isPastAddress(version.address);
 
   if (query.isLoading) return <OpenLoading label="Loading document…" />;
   // No row under this id: a create of it may be waiting (its filer reserved
@@ -212,11 +226,11 @@ export function DocumentView({
   // scrolls inside, never a box at the prose frame: Synap's editor (the
   // browser's document page, its measure and table of contents), and a
   // stored HTML page, run FULL SIZE by default (founder, 4 Dec 2026).
-  const editorPage = editable && editorDraws;
+  const editorPage = editable && editorDraws && !past;
   // A change shown on a text document is drawn in the reader's place, the
   // document with its marks at the prose measure (the editor is not mounted
   // while it waits on you), so the page reads as a document, not a fill.
-  const changeShown = proposed.open;
+  const changeShown = proposed.open && !past;
   const page = (editorPage && !changeShown) || content.kind === "page";
   const title = doc.title?.trim() || "Untitled document";
   // Read · Source on the title row, only where there is a source to show
@@ -224,7 +238,8 @@ export function DocumentView({
   // under Synap's editor: its edits go through the live room and this page
   // reads the document once, so its Source would show the text as it was
   // when the page opened, as if it were current.
-  const source = editorPage || changeShown ? null : documentSource(content);
+  const source =
+    editorPage || changeShown || past ? null : documentSource(content);
   // The full-window reader when the body draws here; the card otherwise.
   const reader = readerLayout("document", { drawn, page });
   const showing: DocumentMode = source ? mode : "read";
@@ -284,6 +299,7 @@ export function DocumentView({
               />
             )}
             {!reader && <ShareMenu documentId={id} />}
+            <ReleaseBadge documentId={id} />
             <TimeDoor documentId={id} />
           </>
         ),
@@ -310,34 +326,45 @@ export function DocumentView({
         ],
       }}
     >
-      <ProposedChangesDoor changes={proposed}>
-        {/* Source stays a switch away without tearing Read down: the read
-            body stays mounted (hidden), so a running page or the editor
-            keeps its state and its own scroll when the reader comes back. */}
-        <div hidden={showing === "source"} data-document-read="">
-          {media ? (
-            <MediaView
-              media={media}
-              alt={mediaAlt(doc.title, null)}
-              size="full"
-            />
-          ) : editable ? (
-            <RenderedObject
-              subject={editorSubject}
-              workspaceId={workspaceId}
-              title={title}
-              roomDocumentId={id}
-              fill={editorPage}
-              fallback={() => readBody}
-            />
-          ) : (
-            readBody
+      {past ? (
+        <VersionReading
+          documentId={id}
+          address={version.address}
+          go={version.go}
+          canRelease={query.data?.canEdit === true}
+          title={title}
+          viewerId={null}
+        />
+      ) : (
+        <ProposedChangesDoor changes={proposed}>
+          {/* Source stays a switch away without tearing Read down: the read
+              body stays mounted (hidden), so a running page or the editor
+              keeps its state and its own scroll when the reader comes back. */}
+          <div hidden={showing === "source"} data-document-read="">
+            {media ? (
+              <MediaView
+                media={media}
+                alt={mediaAlt(doc.title, null)}
+                size="full"
+              />
+            ) : editable ? (
+              <RenderedObject
+                subject={editorSubject}
+                workspaceId={workspaceId}
+                title={title}
+                roomDocumentId={id}
+                fill={editorPage}
+                fallback={() => readBody}
+              />
+            ) : (
+              readBody
+            )}
+          </div>
+          {showing === "source" && source && (
+            <DocumentSourceBody prepared={source} />
           )}
-        </div>
-        {showing === "source" && source && (
-          <DocumentSourceBody prepared={source} />
-        )}
-      </ProposedChangesDoor>
+        </ProposedChangesDoor>
+      )}
     </OpenObject>
   );
 }

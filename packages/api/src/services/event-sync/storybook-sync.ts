@@ -73,7 +73,6 @@ import {
   type SyncKindContext,
   type SyncWriteTx,
 } from "./sync-kind-registry.js";
-import { readKindState } from "./sync-state-store.js";
 import { readableEntityOfKind } from "./storybook-refs.js";
 
 const logger = createLogger({ module: "storybook-sync" });
@@ -318,8 +317,8 @@ export function goneFromRows(
 }
 
 async function fetchStorybookPage(ctx: SyncKindContext, req: SyncFetchRequest) {
-  const state = readKindState(ctx.toolMetadata, ctx.kind, ctx.connectionId);
-  const input = readStorybookInput(state.input);
+  // The source `storybook.sync` stored on this connection's run state.
+  const input = readStorybookInput(ctx.connectionSync?.state.input);
   if (!input) {
     throw fail(
       "No Storybook to read: run storybook.sync with a bundleFileId or a url.",

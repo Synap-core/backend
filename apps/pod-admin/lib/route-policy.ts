@@ -197,7 +197,8 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // and `skills.listReactionRules` (caller's userId), `playbooks.processes`
   // are floored; space names from `workspaces.list`. Its writes are the
   // member's own acts, re-checked on the loaded row
-  // (`automations.pause` / `activate` / `trigger`: `assertWorkspaceWrite`);
+  // (`automations.pause` / `activate` / `trigger`: `assertWorkspaceWrite`;
+  // `automations.move`: `moveToSpace` checks the home and the destination);
   // the pod's own rules (`skills.setReactionRule`) are not switchable by a
   // member here. A row opens `/open/automation/<id>`, which re-checks. No
   // reach.

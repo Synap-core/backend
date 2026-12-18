@@ -128,6 +128,8 @@ vi.mock("@synap/events", async (importOriginal) => ({
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { documents, documentVersions } from "@synap/database/schema";
 import { documentsRouter as hubDocumentsRouter } from "./documents.js";
+import { runWithGrant } from "@synap/database";
+import { auditLog } from "../../utils/audit-log.js";
 
 const USER = randomUUID();
 
@@ -317,5 +319,81 @@ describe("hub documents.createDocument — an agent's question definition", () =
         url: "https://example.test/x",
       });
     expect(h.askSlots).toEqual([]);
+  });
+
+  // Document 7684aee5 (15 Dec 2026): eleven asks with their JSON BARE (no
+  // ```json fence, the ask's fields at the top), written by an agent through
+  // this door, were neither filed nor refused: stored as cards nobody can answer.
+  const BARE = [
+    ":::synap-ask",
+    '{"mode":"choose","prompt":"A1: where?","options":[{"label":"Nowhere","value":"none","recommended":true}]}',
+    ":::",
+  ].join("\n");
+
+  it("an agent's ask with its JSON written bare is refused with the fix: no row, no slot", async () => {
+    await expect(create(agent(), `Plan.\n\n${BARE}\n`)).rejects.toThrow(
+      /not in a ```json block/
+    );
+    expect(await documentCount()).toBe(0);
+    expect(h.askSlots).toEqual([]);
+  });
+
+  it("an agent's prose-only ask (no props block, no reference) is refused too", async () => {
+    await expect(
+      create(agent(), "Plan.\n\n:::synap-ask\nWhich database?\n:::\n")
+    ).rejects.toThrow(/names no question/);
+    expect(await documentCount()).toBe(0);
+  });
+
+  it("a person's write of the same bare ask is stored as written", async () => {
+    const res = await create({}, `Plan.\n\n${BARE}\n`);
+    expect(await stored(res.documentId!)).toContain(BARE);
+    expect(h.askSlots).toEqual([]);
+  });
+});
+
+// WHO writes is derived by the one guard (`askWriterOf`): a key that acts as
+// NO agent and is not a person's app sign-in has no agent session to file a
+// question on, so its question is refused, before anything is recorded or
+// proposed. It took the person's branch before, and was stored raw.
+describe("hub documents.createDocument — who writes the question", () => {
+  // Full access (no fence in the way): only WHO the key is differs.
+  const FULL = [{ permissions: ["*"] }];
+  const KEY = { scopes: FULL, clientId: null } as never;
+  const APP = { scopes: FULL, clientId: "app_test" } as never;
+
+  it("an unattributed key: refused with the line and a true fix, no audit, no row, no slot", async () => {
+    vi.mocked(auditLog).mockClear();
+    const err = await runWithGrant(KEY, () => create({})).catch((e) => e);
+    expect(String(err?.message)).toMatch(/line 3\b.*acts as no agent/);
+    expect(String(err?.message)).toMatch(/only an agent key/);
+    expect(String(err?.message)).not.toMatch(/synap_start_session/);
+    expect(vi.mocked(auditLog)).not.toHaveBeenCalled();
+    expect(await documentCount()).toBe(0);
+    expect(h.askSlots).toEqual([]);
+  });
+
+  it("an unattributed key's bare-JSON ask is refused too, naming the fence", async () => {
+    const bare = [":::synap-ask", '{"mode":"confirm","prompt":"Go?"}', ":::"];
+    const err = await runWithGrant(KEY, () =>
+      create({}, `Plan.\n\n${bare.join("\n")}\n`)
+    ).catch((e) => e);
+    expect(String(err?.message)).toMatch(
+      /acts as no agent.*not in a ```json block/
+    );
+    expect(await documentCount()).toBe(0);
+  });
+
+  it("a person's own app sign-in keeps its bytes", async () => {
+    const res = await runWithGrant(APP, () => create({}));
+    expect(await stored(res.documentId!)).toContain("```json");
+    expect(h.askSlots).toEqual([]);
+  });
+
+  it("an unattributed key's write with no question is not refused by it", async () => {
+    const res = await runWithGrant(KEY, () =>
+      create({}, "Plan, no question.\n")
+    );
+    expect(res.status).toBe("created");
   });
 });

@@ -229,7 +229,7 @@ export async function stampSessionRunner(p: {
   // It names another model or provider than the row's (0389): written at once.
   const switched = drizzleSql`((excluded.model IS NOT NULL AND excluded.model IS DISTINCT FROM ${sessionRunners.model}) OR (excluded.provider IS NOT NULL AND excluded.provider IS DISTINCT FROM ${sessionRunners.provider}))`;
   // It says how the run ended, and the row does not hold that yet (0497).
-  const endSaid = drizzleSql`((excluded.exit_code IS NOT NULL AND excluded.exit_code IS DISTINCT FROM ${sessionRunners.exitCode}) OR (excluded.verdict IS NOT NULL AND excluded.verdict IS DISTINCT FROM ${sessionRunners.verdict}))`;
+  const endSaid = drizzleSql`((excluded.exit_code IS NOT NULL AND excluded.exit_code IS DISTINCT FROM ${sessionRunners.exitCode}) OR (excluded.verdict IS NOT NULL AND (excluded.verdict IS DISTINCT FROM ${sessionRunners.verdict} OR excluded.verdict_reason IS DISTINCT FROM ${sessionRunners.verdictReason})))`;
   // The runner said `ended`, and this wait was opened after it said so: it
   // is back. Without a state of its own the row reads unknown, never `ended`.
   const opened = p.waitOpenedAt ?? null;
@@ -267,7 +267,18 @@ export async function stampSessionRunner(p: {
         model: ran?.model ?? null,
         provider: ran?.provider ?? null,
         exitCode: run?.exitCode ?? null,
-        verdict: run?.verdict ?? null,
+        // How it ended, with why (0537, never a reason without a verdict).
+        // A row of a run already replaced (fenced) takes neither: the end
+        // the session reads is its replacement's, not the run's late word.
+        ...(run?.verdict && ofThisRun
+          ? {
+              verdict: drizzleSql`CASE WHEN (SELECT max(sr.fenced_at) ${ofThisRun}) IS NULL THEN ${run.verdict}::text END`,
+              verdictReason: drizzleSql`CASE WHEN (SELECT max(sr.fenced_at) ${ofThisRun}) IS NULL THEN ${run.reason ?? null}::text END`,
+            }
+          : {
+              verdict: run?.verdict ?? null,
+              verdictReason: run?.verdict ? (run.reason ?? null) : null,
+            }),
         launchedBy: run?.launchedBy ?? null,
         ...(ofThisRun
           ? {
@@ -304,7 +315,12 @@ export async function stampSessionRunner(p: {
           fencedByAgentId: drizzleSql`CASE WHEN ${sessionRunners.fencedAt} IS NULL THEN excluded.fenced_by_agent_id ELSE ${sessionRunners.fencedByAgentId} END`,
           // A runner that came back is no longer ended: its old end is history.
           exitCode: drizzleSql`CASE WHEN ${revived} THEN NULL ELSE coalesce(excluded.exit_code, ${sessionRunners.exitCode}) END`,
-          verdict: drizzleSql`CASE WHEN ${revived} THEN NULL ELSE coalesce(excluded.verdict, ${sessionRunners.verdict}) END`,
+          // A replaced (fenced) row keeps the end it has: a late word of
+          // the run it stopped never lands on it.
+          verdict: drizzleSql`CASE WHEN ${revived} THEN NULL WHEN ${sessionRunners.fencedAt} IS NOT NULL THEN ${sessionRunners.verdict} ELSE coalesce(excluded.verdict, ${sessionRunners.verdict}) END`,
+          // The reason belongs to the verdict it came with: a new verdict
+          // brings its own (or none), and it is cleared with it.
+          verdictReason: drizzleSql`CASE WHEN ${revived} THEN NULL WHEN ${sessionRunners.fencedAt} IS NOT NULL THEN ${sessionRunners.verdictReason} WHEN excluded.verdict IS NOT NULL THEN excluded.verdict_reason ELSE ${sessionRunners.verdictReason} END`,
           state: drizzleSql`CASE WHEN ${fresher} THEN excluded.state WHEN ${revived} THEN NULL ELSE ${sessionRunners.state} END`,
           stateSince: drizzleSql`CASE WHEN ${fresher} AND excluded.state IS DISTINCT FROM ${sessionRunners.state} THEN excluded.state_since WHEN ${revived} THEN now() ELSE ${sessionRunners.stateSince} END`,
           stateReportedAt: drizzleSql`CASE WHEN ${fresher} THEN excluded.state_reported_at WHEN ${revived} THEN now() ELSE ${sessionRunners.stateReportedAt} END`,
@@ -533,7 +549,15 @@ export async function reportRunnerState(
         stateSince: drizzleSql`CASE WHEN ${sessionRunners.state} IS DISTINCT FROM ${report.state}::text THEN ${report.reportedAt.toISOString()}::timestamptz ELSE ${sessionRunners.stateSince} END`,
         stateReportedAt: report.reportedAt,
         ...(ended && run?.exitCode ? { exitCode: run.exitCode } : {}),
-        ...(ended && run?.verdict ? { verdict: run.verdict } : {}),
+        // A replaced run (fenced: stopped, taken over) keeps the end its
+        // replacement wrote: its own late verdict and reason never land on
+        // the row the session may still read as its newest.
+        ...(ended && run?.verdict
+          ? {
+              verdict: drizzleSql`CASE WHEN ${sessionRunners.fencedAt} IS NULL THEN ${run.verdict}::text ELSE ${sessionRunners.verdict} END`,
+              verdictReason: drizzleSql`CASE WHEN ${sessionRunners.fencedAt} IS NULL THEN ${run.reason ?? null}::text ELSE ${sessionRunners.verdictReason} END`,
+            }
+          : {}),
         // Which program launched it, when this call says (0497).
         ...(run?.launchedBy ? { launchedBy: run.launchedBy } : {}),
       })
@@ -555,7 +579,7 @@ export async function reportRunnerState(
           // is still news.
           ended ? undefined : runnerLiveSql(),
           ended && endSaid
-            ? drizzleSql`(${sessionRunners.state} IS DISTINCT FROM ${report.state}::text OR ${sessionRunners.exitCode} IS DISTINCT FROM ${run?.exitCode ?? null}::text OR ${sessionRunners.verdict} IS DISTINCT FROM ${run?.verdict ?? null}::text)`
+            ? drizzleSql`(${sessionRunners.state} IS DISTINCT FROM ${report.state}::text OR ${sessionRunners.exitCode} IS DISTINCT FROM ${run?.exitCode ?? null}::text OR ${sessionRunners.verdict} IS DISTINCT FROM ${run?.verdict ?? null}::text${run?.verdict ? drizzleSql` OR ${sessionRunners.verdictReason} IS DISTINCT FROM ${run.reason ?? null}::text` : drizzleSql``})`
             : drizzleSql`${sessionRunners.state} IS DISTINCT FROM ${report.state}`,
           or(
             isNull(sessionRunners.stateReportedAt),
@@ -726,6 +750,12 @@ export interface SessionRunner {
   exitCode?: string | null;
   verdict?: string | null;
   /**
+   * Why, with the verdict (0537, `X-Synap-Run-Reason`): the run's one-line
+   * reason, at most 300 characters. `null` = it said none, or no verdict;
+   * absent on a row not built by the loader.
+   */
+  verdictReason?: string | null;
+  /**
    * Which run of the session this is (0510, the run fence): 1, 2, ... in
    * claim order; `null` = not a worker's run. Absent on a row not built by
    * the loader.
@@ -803,6 +833,7 @@ export async function loadSessionRunnersFor(
       lastSeenAt: sessionRunners.lastSeenAt,
       exitCode: sessionRunners.exitCode,
       verdict: sessionRunners.verdict,
+      verdictReason: sessionRunners.verdictReason,
       runEpoch: sessionRunners.runEpoch,
       fencedAt: sessionRunners.fencedAt,
       fencedBy: sessionRunners.fencedBy,
@@ -881,6 +912,7 @@ export async function loadSessionRunnersFor(
       live,
       exitCode: r.exitCode ?? null,
       verdict: r.verdict ?? null,
+      verdictReason: r.verdictReason ?? null,
       epoch: r.runEpoch == null ? null : Number(r.runEpoch),
       ...(r.fencedAt
         ? {

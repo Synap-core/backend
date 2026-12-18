@@ -658,6 +658,7 @@ export async function resolveAmbientSession(
   return resolveWorkSession({
     userId,
     clientKey: requestClientKey(agentUserId),
+    agentUserId: agentUserId ?? null,
   });
 }
 
@@ -680,9 +681,10 @@ export interface SessionAttributionReport {
   /**
    * `derived` only: `client` = the session bound to THIS client (one it
    * started, or the one auto-opened for it); `unclaimed` = the single open work
-   * session no client has claimed.
+   * session no client has claimed; `run` = the session of the run a worker
+   * launched that this call comes from (decision D4 a64f5801).
    */
-  via?: "client" | "unclaimed";
+  via?: "run" | "client" | "unclaimed";
   /**
    * Several sessions could answer, so NONE was guessed — the write is grouped
    * under this client's own (auto-opened) session instead. Either several
@@ -789,6 +791,7 @@ export async function resolveSessionHandle(
     userId,
     explicitSessionId: explicit,
     clientKey,
+    agentUserId: agentUserId ?? null,
   });
   if (r.source === "explicit" && r.sessionId) {
     const attached =
@@ -808,7 +811,10 @@ export async function resolveSessionHandle(
       },
     };
   }
-  if ((r.source === "client" || r.source === "unclaimed") && r.sessionId) {
+  if (
+    (r.source === "run" || r.source === "client" || r.source === "unclaimed") &&
+    r.sessionId
+  ) {
     return {
       session: {
         sessionId: r.sessionId,

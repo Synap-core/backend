@@ -16,6 +16,7 @@ import { AccessContext } from "../../access/index.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
+import { emitChatMessageChanged } from "../../utils/chat-message-changed.js";
 
 import { queryChannelMessages } from "../../utils/query-channel-messages.js";
 
@@ -612,6 +613,12 @@ export const messagingProcedures = {
         return { updated: row, owed: fact };
       });
       await dispatchOwed(owed);
+      emitChatMessageChanged({
+        channelId: msg.channelId,
+        messageId: input.messageId,
+        change: "edited",
+        userId: ctx.userId,
+      });
 
       return { message: updated };
     }),
@@ -663,6 +670,15 @@ export const messagingProcedures = {
         ];
       });
       await dispatchOwed(owed);
+      // Only a delete that deleted something: a repeat is no change.
+      if (owed.length > 0) {
+        emitChatMessageChanged({
+          channelId: msg.channelId,
+          messageId: input.messageId,
+          change: "deleted",
+          userId: ctx.userId,
+        });
+      }
 
       return { success: true as const };
     }),
@@ -786,6 +802,12 @@ export const messagingProcedures = {
         .set({ metadata: merged as any })
         .where(eq(messages.id, input.messageId))
         .returning();
+      emitChatMessageChanged({
+        channelId: msg.channelId,
+        messageId: input.messageId,
+        change: "pin",
+        userId: ctx.userId,
+      });
 
       return { success: true as const, message: updated };
     }),
@@ -809,10 +831,27 @@ export const messagingProcedures = {
           eq(messageReactions.emoji, input.emoji)
         ),
       });
+      // The room hears the change (its readers only: the broadcast door
+      // fans out only when this person reads the message's channel).
+      const changed = async () => {
+        const row = await db.query.messages.findFirst({
+          where: eq(messages.id, input.messageId),
+          columns: { channelId: true },
+        });
+        if (row) {
+          emitChatMessageChanged({
+            channelId: row.channelId,
+            messageId: input.messageId,
+            change: "reaction",
+            userId: ctx.userId,
+          });
+        }
+      };
       if (existing) {
         await db
           .delete(messageReactions)
           .where(eq(messageReactions.id, existing.id));
+        await changed();
         return { action: "removed" as const };
       }
       await db.insert(messageReactions).values({
@@ -820,6 +859,7 @@ export const messagingProcedures = {
         userId: ctx.userId,
         emoji: input.emoji,
       });
+      await changed();
       return { action: "added" as const };
     }),
 

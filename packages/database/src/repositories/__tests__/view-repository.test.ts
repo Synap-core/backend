@@ -148,6 +148,67 @@ describe("ViewRepository", () => {
     });
   });
 
+  describe("the echo is the fact's ONE row (live 17 Dec 2026: two rows, no agent)", () => {
+    const at = new Date("2026-12-17T17:55:20.598Z");
+    const receipt = {
+      id: "00000000-0000-4000-8000-0000000000f1",
+      at,
+      workspaceId: "808939d1-86b3-4c52-a153-ae06ece2c54e",
+      sessionId: "433f512b-5180-4afb-beac-49a443e0b756",
+      agentUserId: "c340f738-0000-4000-8000-000000000001",
+      correlationId: "00000000-0000-4000-8000-0000000000c1",
+      appId: "app-1",
+    };
+    const appended = () =>
+      (mockEventRepo.append as ReturnType<typeof vi.fn>).mock.calls.map(
+        (c) => c[0] as Record<string, unknown>
+      );
+
+    it.each([
+      [
+        "create",
+        () =>
+          viewRepo.create(
+            {
+              name: "W",
+              type: "whiteboard",
+              workspaceId: receipt.workspaceId,
+            } as never,
+            "user-1",
+            receipt
+          ),
+      ],
+      [
+        "update",
+        () => viewRepo.update("view-1", { name: "R" }, "user-1", receipt),
+      ],
+      ["delete", () => viewRepo.delete("view-1", "user-1", receipt)],
+    ])(
+      "%s: under the owed id and time, with the space, session, agent and app",
+      async (_name, run) => {
+        await run();
+        expect(appended()).toEqual([
+          expect.objectContaining({
+            id: receipt.id,
+            timestamp: at,
+            workspaceId: receipt.workspaceId,
+            sessionId: receipt.sessionId,
+            agentUserId: receipt.agentUserId,
+            correlationId: receipt.correlationId,
+            appId: receipt.appId,
+          }),
+        ]);
+      }
+    );
+
+    it("CONTROL: with no receipt the echo derives its own id and names no session", async () => {
+      await viewRepo.update("view-1", { name: "R" }, "user-1");
+      const [row] = appended();
+      expect(row!.id).not.toBe(receipt.id);
+      expect(row!.sessionId).toBeUndefined();
+    });
+  });
+
   describe("delete", () => {
     it("should delete view and emit completed event", async () => {
       await viewRepo.delete("view-1", "user-1");

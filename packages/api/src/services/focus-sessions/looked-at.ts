@@ -10,6 +10,10 @@
  * the thing, and a rename shows up. A ref the reader cannot see (moved,
  * deleted, never theirs) is DROPPED, indistinguishable from one that does not
  * exist.
+ *
+ * The hand-back's `show` (decision 79eb0b7b: what the person is shown) is
+ * resolved by the SAME rule in the same reads: its refs are floored on write
+ * like `lookedAt`, and a name is a name whoever cites it.
  */
 
 import { inArray } from "@synap/database";
@@ -65,32 +69,60 @@ async function visibleNames(
   return new Map(found.flat());
 }
 
+/** True when an ask cites any ref this module names (`lookedAt`, `show`). */
+function askCitesRefs(
+  ask:
+    | { lookedAt?: readonly unknown[]; show?: readonly unknown[] }
+    | null
+    | undefined
+): boolean {
+  return Boolean(ask?.lookedAt?.length || ask?.show?.length);
+}
+
+/** One cited list, named: visible refs gain their `title`, the rest are dropped. */
+function nameRefs(
+  refs: readonly SlotAskLookedAt[],
+  names: Map<string, string | null>
+): SlotAskLookedAt[] {
+  const resolved: SlotAskLookedAt[] = [];
+  for (const ref of refs) {
+    const key = `${ref.kind}:${ref.id}`;
+    if (!names.has(key)) continue;
+    const title = names.get(key);
+    resolved.push({
+      kind: ref.kind,
+      id: ref.id,
+      ...(title ? { title } : {}),
+    });
+  }
+  return resolved;
+}
+
 /**
- * Resolve every `ask.lookedAt` on these items for `userId`: visible refs gain
- * their `title` (absent when the object has none), invisible ones are dropped.
- * Items with no provenance are returned untouched, and no query runs when
- * none has any.
+ * Resolve every `ask.lookedAt` and `ask.show` on these items for `userId`:
+ * visible refs gain their `title` (absent when the object has none),
+ * invisible ones are dropped. Items with no cited ref are returned untouched,
+ * and no query runs when none has any.
  */
 export async function resolveLookedAtForReader<
   T extends { ask?: SlotAskRead | null },
 >(userId: string, items: T[]): Promise<T[]> {
-  const all = items.flatMap((i) => i.ask?.lookedAt ?? []);
+  const all = items.flatMap((i) => [
+    ...(i.ask?.lookedAt ?? []),
+    ...(i.ask?.show ?? []),
+  ]);
   if (all.length === 0) return items;
   const names = await visibleNames(userId, all);
   return items.map((item) => {
-    const lookedAt = item.ask?.lookedAt;
-    if (!item.ask || !lookedAt) return item;
-    const resolved: SlotAskLookedAt[] = [];
-    for (const ref of lookedAt) {
-      const key = `${ref.kind}:${ref.id}`;
-      if (!names.has(key)) continue;
-      const title = names.get(key);
-      resolved.push({
-        kind: ref.kind,
-        id: ref.id,
-        ...(title ? { title } : {}),
-      });
-    }
-    return { ...item, ask: { ...item.ask, lookedAt: resolved } };
+    const ask = item.ask;
+    if (!ask || !askCitesRefs(ask)) return item;
+    return {
+      ...item,
+      ask: {
+        ...ask,
+        ...(ask.lookedAt ? { lookedAt: nameRefs(ask.lookedAt, names) } : {}),
+        ...(ask.show ? { show: nameRefs(ask.show, names) } : {}),
+      },
+    };
   });
 }

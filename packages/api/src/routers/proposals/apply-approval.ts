@@ -859,6 +859,30 @@ export async function completeProposalApproval(
         expectedLabel: readProposalExpectedLabel(args.proposal.data),
         expectedKey: readProposalExpectedKey(args.proposal.data),
       });
+      // A FILE an agent attached to another thing while working here is also
+      // what this session MADE (decision 79eb0b7b, L3): the attach door
+      // records its document when it applies at once (`agent-upload.ts`), so
+      // the approved attach records it too. Above, the session got the thing
+      // the file was attached TO; without this its own "Made" never shows the
+      // file. Same non-fatal contract; the insert is keyed, so a re-run heals.
+      const attachedFile = stagedSourceBlobFrom(
+        proposalPatchOf(args.proposal.data)
+      );
+      if (attachedFile) {
+        await recordSessionArtifact({
+          sessionId: args.proposal.sessionId,
+          workspaceId: args.ctx.workspaceId ?? null,
+          userId: args.userId,
+          kind: "document",
+          refId: attachedFile.documentId,
+          title: attachedFile.filename ?? approvedOutputTitle(args.proposal),
+          agentUserId: args.ctx.agentUserId ?? null,
+          // The slot the attach was filed against names the FILE (the
+          // immediate attach records it with the same claim).
+          expectedLabel: readProposalExpectedLabel(args.proposal.data),
+          expectedKey: readProposalExpectedKey(args.proposal.data),
+        });
+      }
     } catch (err) {
       logger.warn(
         { err, proposalId: args.proposal.id },
@@ -979,6 +1003,15 @@ export async function assertApprovalLanded(
  * The stored title of the session output an approval records: the slot claim,
  * else the name the proposal gives its target, else "Untitled output".
  */
+/**
+ * The stored patch of a proposal: request-shaped (`data.data`) first, flat for
+ * proposals filed before that shape (the entity executors read it the same way).
+ */
+function proposalPatchOf(data: unknown): unknown {
+  if (!data || typeof data !== "object") return undefined;
+  return (data as { data?: unknown }).data ?? data;
+}
+
 function approvedOutputTitle(proposal: Proposal): string {
   const label = readProposalExpectedLabel(proposal.data);
   if (label) return label;
