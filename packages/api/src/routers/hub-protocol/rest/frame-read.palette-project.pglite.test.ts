@@ -184,9 +184,10 @@ const DOC_B = randomUUID(); // a document of WB
 const ROOM_B = randomUUID(); // B's room, A cannot read it
 
 const OPEN = { kind: "cell", typeKey: "cell:pkg:open" };
+const BAR = { kind: "cell", typeKey: "cell:synap-renderers:bar" };
 
 /** 30 newer records of WD whose titles match as well as WA's (find's 25-row cap). */
-const FILLERS = Array.from({ length: 30 }, () => randomUUID());
+const FILLERS: string[] = Array.from({ length: 30 }, () => randomUUID());
 /** A document of no space. */
 const DOC_NONE = randomUUID();
 
