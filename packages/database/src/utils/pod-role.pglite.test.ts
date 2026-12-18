@@ -13,6 +13,10 @@
  *   - `handOverPodOwnership`: both people move, even when the old owner had
  *     no row.
  *
+ *   - W2, THE reader (`podRoleOf`, `podAdmins`): answers from the live
+ *     space whatever `pod_members` says, logs `pod_role_drift` with both
+ *     values, and a failed shadow read never changes the answer.
+ *
  * NOT COVERED: `create-admin-user.ts` (it needs Kratos; it calls the same
  * `mirrorPodRoleFromSpace`); migration 0546 (`migrations-0546.pglite.test.ts`).
  */
@@ -30,7 +34,31 @@ import { drizzle } from "drizzle-orm/pglite";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../schema/index.js";
 
-const h = vi.hoisted(() => ({ db: null as unknown }));
+const h = vi.hoisted(() => ({
+  db: null as unknown,
+  warns: [] as Array<Record<string, unknown>>,
+}));
+// The shadow reader's drift lines (W2), captured.
+vi.mock("@synap-core/core", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const quiet = () => undefined;
+  return {
+    ...actual,
+    createLogger: () => ({
+      info: quiet,
+      debug: quiet,
+      error: quiet,
+      trace: quiet,
+      fatal: quiet,
+      child() {
+        return this;
+      },
+      warn: (obj: Record<string, unknown>) => {
+        h.warns.push(obj);
+      },
+    }),
+  };
+});
 // `seedAdminUser` writes through the package's own client.
 vi.mock("../client-pg.js", () => ({
   get db() {
@@ -38,7 +66,13 @@ vi.mock("../client-pg.js", () => ({
   },
 }));
 
-const { mirrorPodRoleFromSpace, setPodRole } = await import("./pod-role.js");
+const {
+  mirrorPodRoleFromSpace,
+  setPodRole,
+  podRoleOf,
+  podAdmins,
+  podRoleDrift,
+} = await import("./pod-role.js");
 const { WorkspaceMemberRepository } =
   await import("../repositories/workspace-member-repository.js");
 const { seedAdminUser } = await import("../services/user-provisioning.js");
@@ -108,6 +142,7 @@ afterAll(async () => {
   await client.close();
 });
 beforeEach(async () => {
+  h.warns = [];
   await client.exec(`
     delete from workspace_members; delete from pod_members;
     delete from pod_settings; delete from workspaces; delete from users;
@@ -263,5 +298,91 @@ describe("handOverPodOwnership", () => {
       { user_id: "client", pod_role: "owner", removed_at: null },
       { user_id: "owner", pod_role: "admin", removed_at: null },
     ]);
+  });
+});
+
+describe("THE reader, in shadow (W2)", () => {
+  const drifts = () =>
+    h.warns
+      .filter((w) => w.event === "pod_role_drift")
+      .map(({ userId, space, record }) => ({ userId, space, record }));
+
+  it("answers from the space, and logs where pod_members disagrees", async () => {
+    await seedSpaces();
+    await client.exec(`
+      insert into workspace_members (workspace_id, user_id, role, joined_at) values
+        ('${POD_ADMIN}', 'adm', 'admin', now() - interval '2 days'),
+        ('${POD_ADMIN}', 'own', 'owner', now()),
+        ('${POD_ADMIN}', 'agreed', 'admin', now() - interval '1 day');
+      insert into pod_members (user_id, pod_role) values
+        ('own', 'owner'), ('agreed', 'admin'), ('stale', 'admin');
+    `);
+    // The space is the answer, even where the record says nothing.
+    await expect(podRoleOf("adm", conn as never)).resolves.toBe("admin");
+    await expect(podRoleOf("stale", conn as never)).resolves.toBeNull();
+    await expect(podRoleOf("agreed", conn as never)).resolves.toBe("admin");
+    expect(drifts()).toEqual([
+      { userId: "adm", space: "admin", record: null },
+      { userId: "stale", space: null, record: "admin" },
+    ]);
+
+    h.warns = [];
+    // Owner first, then admins by join time.
+    await expect(podAdmins(conn as never)).resolves.toEqual({
+      spaceId: POD_ADMIN,
+      admins: [
+        { userId: "own", role: "owner" },
+        { userId: "adm", role: "admin" },
+        { userId: "agreed", role: "admin" },
+      ],
+    });
+    expect(drifts()).toEqual(
+      expect.arrayContaining([
+        { userId: "adm", space: "admin", record: null },
+        { userId: "stale", space: null, record: "admin" },
+      ])
+    );
+    expect(drifts()).toHaveLength(2);
+    await expect(podRoleDrift(conn as never)).resolves.toEqual(
+      expect.arrayContaining([
+        { userId: "adm", space: "admin", record: null },
+        { userId: "stale", space: null, record: "admin" },
+      ])
+    );
+  });
+
+  it("an archived Pod Admin space grants nothing", async () => {
+    await seedSpaces();
+    await client.exec(`
+      update workspaces set archived_at = now() where id = '${POD_ADMIN}';
+      insert into workspace_members (workspace_id, user_id, role) values
+        ('${POD_ADMIN}', 'own', 'owner');
+    `);
+    await expect(podRoleOf("own", conn as never)).resolves.toBeNull();
+    await expect(podAdmins(conn as never)).resolves.toEqual({
+      spaceId: null,
+      admins: [],
+    });
+  });
+
+  it("a failed shadow read never changes the answer", async () => {
+    await seedSpaces();
+    await client.exec(`
+      insert into workspace_members (workspace_id, user_id, role) values
+        ('${POD_ADMIN}', 'own', 'owner');
+    `);
+    // A connection that reads the space but not pod_members (a unit test's
+    // fake db): the answer stands, nothing is logged as drift.
+    const spaceOnly = {
+      query: {
+        workspaces: db.query.workspaces,
+        workspaceMembers: db.query.workspaceMembers,
+      },
+    };
+    await expect(podRoleOf("own", spaceOnly as never)).resolves.toBe("owner");
+    await expect(podAdmins(spaceOnly as never)).resolves.toMatchObject({
+      admins: [{ userId: "own", role: "owner" }],
+    });
+    expect(drifts()).toEqual([]);
   });
 });

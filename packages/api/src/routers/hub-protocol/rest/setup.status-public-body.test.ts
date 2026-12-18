@@ -49,7 +49,11 @@ vi.mock("@synap/database", async (importOriginal) => {
             return h.podAdminWs;
           },
         },
-        workspaceMembers: { findFirst: async () => h.owner },
+        // The pod role's one reader (`podAdmins`) lists the seats.
+        workspaceMembers: {
+          findMany: async () =>
+            h.owner ? [{ ...h.owner, role: "owner" }] : [],
+        },
         users: { findFirst: async () => h.userRow },
       },
     },
