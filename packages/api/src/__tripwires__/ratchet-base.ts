@@ -308,13 +308,13 @@ export function readBase(
     const steps = opts.deepenSteps ?? DEEPEN_STEPS;
     let deepened = 0;
     for (const n of steps) {
-      const args = ["fetch", "-q", "--no-tags", `--deepen=${n}`, remote];
-      // Name HEAD's commit too, so its own boundary deepens with main's.
-      if (!tryGit(git, [...args, refspec, head], 300_000)) {
-        if (!tryGit(git, [...args, refspec], 300_000)) {
-          return { error: `cannot deepen the clone by ${n} commits` };
-        }
-      }
+      const deepen = ["fetch", "-q", "--no-tags", `--deepen=${n}`, remote];
+      // Main and HEAD each deepen on their own: a boundary only moves when
+      // its own commit is named, and one refused fetch must not stop the other.
+      const mainOk = tryGit(git, [...deepen, refspec], 300_000);
+      tryGit(git, [...deepen, head], 300_000);
+      if (!mainOk)
+        return { error: `cannot deepen ${tracking} by ${n} commits` };
       deepened += n;
       found = mergeBase();
       if (typeof found === "string") break;
