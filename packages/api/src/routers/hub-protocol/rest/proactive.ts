@@ -211,7 +211,6 @@ export function registerProactiveRoutes(app: HubHono): void {
       // post.
       try {
         await oweUnwrittenNudge(result, {
-          channelId: channel.id,
           userId,
           workspaceId,
           proactiveType: body.proactiveType,

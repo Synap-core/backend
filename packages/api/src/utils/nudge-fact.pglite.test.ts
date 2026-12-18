@@ -103,6 +103,7 @@ vi.mock("../notifications/NotificationService.js", () => ({
 import { dispatchDueOwedEvents } from "@synap/events";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { routeSignal } from "./delivery-router.js";
+import { emitChatEvent } from "./chat-realtime-broadcast.js";
 import { oweUnwrittenNudge } from "./nudge-fact.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -154,7 +155,7 @@ const messagesOf = (userId: string) =>
 /** The owed nudge facts of a user. */
 const owedOf = (userId: string) =>
   q<{ id: string; subject_id: string }>(
-    `select id, substr(subject_key, length('message:') + 1) as subject_id
+    `select id, substr(subject_key, position(':' in subject_key) + 1) as subject_id
        from event_outbox where type = $1 and user_id = $2`,
     [TYPE, userId]
   );
@@ -268,7 +269,15 @@ describe("a nudge that wrote no message owes ONE fact alone, after the send", ()
     expect(owed).toHaveLength(1);
     expect(owed[0]!.subject_id).toBe("5d0a0a0a-0000-4000-8000-000000000001");
     await dispatchDueOwedEvents();
-    expect(await loggedOf(u.userId)).toHaveLength(1);
+    const logged = await loggedOf(u.userId);
+    expect(logged).toHaveLength(1);
+    // About the notification itself, with no channel: no message exists.
+    expect(logged[0]!.subject_type).toBe("notification");
+    const [row] = await q<{ data: Record<string, unknown> }>(
+      `select data from events where type = $1 and user_id = $2`,
+      [TYPE, u.userId]
+    );
+    expect(row!.data.channelId).toBeUndefined();
   });
 
   it("nothing delivered: nothing owed", async () => {
@@ -279,4 +288,24 @@ describe("a nudge that wrote no message owes ONE fact alone, after the send", ()
     expect(await oweUnwrittenNudge(route, i)).toBe(false);
     expect(await owedOf(u.userId)).toHaveLength(0);
   });
+});
+
+describe("a step that throws AFTER the commit never un-posts the nudge", () => {
+  for (const surface of ["feed", "chat"] as const) {
+    it(`${surface}: the realtime push throws: still posted, one fact, no second`, async () => {
+      const u = await setup([surface]);
+      const i = input(u);
+      vi.mocked(emitChatEvent).mockImplementationOnce(() => {
+        throw new Error("socket down (test)");
+      });
+      const route = await routeSignal(i);
+      expect(route.delivered, "the committed message is posted").toBe(true);
+      expect(route.results[0]!.factOwed).toBe(true);
+      expect(await messagesOf(u.userId)).toHaveLength(1);
+      expect(await owedOf(u.userId)).toHaveLength(1);
+      // The caller owes no second one.
+      expect(await oweUnwrittenNudge(route, i)).toBe(false);
+      expect(await owedOf(u.userId)).toHaveLength(1);
+    });
+  }
 });

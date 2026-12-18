@@ -443,6 +443,10 @@ async function deliverToProactiveFeed(options: FeedDeliveryOptions): Promise<{
     oweNudge = false,
   } = deliveryOptions;
 
+  // Set once the message (and its fact) COMMITTED: whatever throws after it
+  // (the realtime push, the notification) never un-posts it.
+  let committed: { messageId: string; factOwed: boolean } | null = null;
+
   try {
     // ── 1. Validate content ────────────────────────────────────────────────
     if (!content.body || content.body.trim().length === 0) {
@@ -517,6 +521,7 @@ async function deliverToProactiveFeed(options: FeedDeliveryOptions): Promise<{
           })
         : null;
     });
+    committed = { messageId, factOwed: owedNudge !== null };
     if (owedNudge) await dispatchOwed(owedNudge);
 
     // ── 6. Emit real-time event ────────────────────────────────────────────
@@ -600,6 +605,17 @@ async function deliverToProactiveFeed(options: FeedDeliveryOptions): Promise<{
       ...(owedNudge ? { factOwed: true } : {}),
     };
   } catch (err) {
+    if (committed) {
+      logger.warn(
+        { err, userId, workspaceId, messageId: committed.messageId },
+        "Proactive message posted; a step after its commit failed"
+      );
+      return {
+        success: true,
+        messageId: committed.messageId,
+        ...(committed.factOwed ? { factOwed: true } : {}),
+      };
+    }
     logger.error(
       { err, userId, workspaceId, proactiveType },
       "Failed to deliver proactive message"

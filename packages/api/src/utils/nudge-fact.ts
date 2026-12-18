@@ -25,6 +25,8 @@ import {
 export interface NudgeFactInput {
   /** The message written; for a standalone nudge, the delivery's own id. */
   messageId: string;
+  /** What the subject is: the message (default), else what was delivered. */
+  subjectType?: "message" | "notification" | "external";
   channelId?: string;
   userId: string;
   workspaceId?: string | null;
@@ -39,13 +41,15 @@ export function oweNudgePosted(
 ): Promise<OwedEvent> {
   return oweEvent(tx, {
     type: "ai.nudge.posted",
-    subjectType: "message",
+    subjectType: i.subjectType ?? "message",
     subjectId: i.messageId,
     action: "nudge_posted",
     userId: i.userId,
     workspaceId: i.workspaceId ?? null,
     data: {
-      messageId: i.messageId,
+      ...((i.subjectType ?? "message") === "message"
+        ? { messageId: i.messageId }
+        : {}),
       ...(i.channelId ? { channelId: i.channelId } : {}),
       proactiveType: i.proactiveType,
       summary: i.content.slice(0, 200),
@@ -77,6 +81,7 @@ export async function oweUnwrittenNudge(
   route: {
     delivered: boolean;
     results: ReadonlyArray<{
+      surface?: string;
       success: boolean;
       messageId?: string;
       factOwed?: boolean;
@@ -86,8 +91,12 @@ export async function oweUnwrittenNudge(
 ): Promise<boolean> {
   if (!route.delivered || route.results.some((r) => r.factOwed)) return false;
   const sent = route.results.find((r) => r.success);
+  // The real subject: the notification, or the outside send. No channel:
+  // no message was written anywhere.
   await oweStandaloneNudge({
     ...i,
+    channelId: undefined,
+    subjectType: sent?.surface === "external" ? "external" : "notification",
     messageId: sent?.messageId ?? randomUUID(),
   });
   return true;

@@ -210,6 +210,9 @@ async function deliverToFeed(
 async function deliverToChat(
   input: RouteSignalInput & { proactiveType: ProactiveMessageType }
 ): Promise<SurfaceResult> {
+  // Set once the message (and its fact) COMMITTED: a failing realtime push
+  // after it never un-posts it.
+  let committed: { messageId: string; factOwed: boolean } | null = null;
   try {
     const { userId, content, proactiveType, metadata } = input;
     const orchestratorId = await getAgentIdBySlug("orchestrator");
@@ -251,6 +254,7 @@ async function deliverToChat(
           })
         : null;
     });
+    committed = { messageId, factOwed: owedNudge !== null };
     if (owedNudge) await dispatchOwed(owedNudge);
 
     emitChatEvent({
@@ -282,6 +286,14 @@ async function deliverToChat(
       ...(owedNudge ? { factOwed: true } : {}),
     };
   } catch (err) {
+    if (committed) {
+      return {
+        surface: "chat",
+        success: true,
+        messageId: committed.messageId,
+        ...(committed.factOwed ? { factOwed: true } : {}),
+      };
+    }
     return {
       surface: "chat",
       success: false,
