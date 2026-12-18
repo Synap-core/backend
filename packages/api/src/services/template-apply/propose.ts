@@ -276,8 +276,9 @@ export function expandCatalogReference(
  * An agent (`agentUserId`) always proposes: `workspace/create` is floored for
  * agents (governance rung 2.09) and `workspace/update` is an ADMIN action.
  * An update stays a proposal even when the agent's key grant leaves out
- * `workspace.update` (`proposeBeyondGrant`); a create beyond the grant is
- * denied. A key holding `package.install` (PACKAGE_INSTALL_PERMISSION) is
+ * `workspace.update` (`proposeBeyondGrant`); so does a create beyond the
+ * grant (founder, 17 Dec 2026: "An agent without workspace.create still
+ * proposes"). A key holding `package.install` (PACKAGE_INSTALL_PERMISSION) is
  * permitted the install at rung 0, then governed like any write.
  */
 export async function proposeTemplateApply(input: {
@@ -333,9 +334,11 @@ export async function proposeTemplateApply(input: {
     // An agent's key whose grant leaves out `workspace.update` (the AI
     // preset: "Space administration") ASKS for a template update instead of
     // being refused (founder, 2026-11-02): a pending proposal the person
-    // approves; the key itself still cannot apply it. A fresh install
-    // (`workspace.create`) stays refused.
-    proposeBeyondGrant: isUpdate,
+    // approves; the key itself still cannot apply it. So does a fresh
+    // install beyond `workspace.create` (founder, 17 Dec 2026, R2 Q1: "An
+    // agent without workspace.create still proposes"). The gate opens this
+    // for an agent only: a person's limited key is still refused.
+    proposeBeyondGrant: isUpdate || !!agentUserId,
     // `package.install` permits this act at rung 0 (see above).
     grantNamedPermission: packageInstallPermission(
       body.targetWorkspaceId ?? existingSpace?.id ?? null

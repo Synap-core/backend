@@ -17,8 +17,11 @@
  *    "executed directly";
  *  - the same write with no agent on the request stays DENIED — rules out the
  *    exception reaching a person's limited key;
- *  - a fresh install (`workspace.create`) by the same key stays DENIED —
- *    rules out the exception reaching beyond template updates;
+ *  - a fresh install (`workspace.create`) by the same key is ONE pending
+ *    `workspace/create` proposal, never applied (founder, 17 Dec 2026, R2
+ *    Q1: "an agent without workspace.create still proposes") — rules out the
+ *    old refusal, and the key applying it; with no agent on the request it
+ *    stays DENIED — rules out the exception reaching a person's limited key;
  *  - the agent credential cannot approve it (`refuseAgentProposalApprover`);
  *    the person's approval runs the template update and marks it approved;
  *  - an APP's key holding the named permission `package.install` (pinned to
@@ -330,13 +333,37 @@ describe("a template update beyond the key's grant is filed for the person's app
     });
   });
 
-  it("a fresh install (workspace.create) by the same key is still refused", async () => {
+  // Founder, 17 Dec 2026 (R2 "Space pack install", Q1): "An agent without
+  // workspace.create still proposes." Space-pack installs keep approval: the
+  // key's grant leaving out `workspace.create` makes the install a request
+  // the person approves, never a refusal, and never an apply by the key.
+  it("a fresh install (workspace.create) by the same key is ONE pending workspace/create proposal", async () => {
     const filed = await asKey(AGENT, () =>
       proposeTemplateApply({
         userId: OWNER,
         agentUserId: AGENT,
         body: body("not-installed-yet"),
       })
+    );
+    expect(filed.kind).toBe("proposed");
+    const row = await proposalRow((filed as { proposalId: string }).proposalId);
+    expect(row).toMatchObject({
+      status: "pending",
+      agent_user_id: AGENT,
+      target_type: "workspace",
+      proposal_type: "create",
+    });
+    // Filed only: no space holds the slug.
+    const { rows } = await q<{ id: string }>(
+      `select id from workspaces where package_slug = $1`,
+      ["not-installed-yet"]
+    );
+    expect(rows).toEqual([]);
+  });
+
+  it("with no agent on the request, the same key's fresh install is still refused", async () => {
+    const filed = await asKey(undefined, () =>
+      proposeTemplateApply({ userId: OWNER, body: body("not-installed-yet") })
     );
     expect(filed).toEqual({
       kind: "denied",
