@@ -47129,6 +47129,68 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				degradedReason: (string & {}) | ("is_auth_error" | "is_empty_result" | "is_invalid_response");
 				extraction: {
 					degraded: boolean;
+					degradedReason: "import_attachment_kept";
+					extractor: string;
+					kind: string;
+					warnings: string[];
+				};
+				followUp: string | StructuredFollowUp | null;
+				formSpec: null;
+				intake: {
+					degradedSourceKept?: boolean;
+					errors?: string[];
+					originalRetainedUntilStructured?: true;
+					requestedSessionIgnored: boolean;
+					sessionSource: "failed" | "minted" | "provided";
+					sourceDocumentIds: string[];
+					sourcesKept?: boolean;
+					status: "failed" | "partial" | "recorded";
+				};
+				mentions: DegradedCaptureMention[];
+				proposals: {
+					confidence: number;
+					description: string | undefined;
+					profileSlug: string;
+					properties: {
+						content: string;
+					};
+					tempId: string;
+					title: string;
+				}[];
+				reader?: {
+					author: string | null;
+					imageUrl: string | null;
+					sourceUrl: string;
+					status: "enriched";
+					text: string;
+					title: string;
+				} | {
+					sourceUrl: string;
+					status: "unavailable";
+				} | {
+					billing: UrlReaderOffer["billing"];
+					billingHint?: string;
+					installSlug: string;
+					name: string;
+					sourceUrl: string;
+					status: "install";
+				} | undefined;
+				relations: Array<{
+					relationType: string;
+					sourceTempId: string;
+					targetTempId: string;
+				}>;
+				sessionId: string | null;
+				targetProjectId: string | null;
+				targetWorkspaceId: string | null;
+			} | {
+				dedupCandidates: Record<string, DegradedDedupCandidate[]>;
+				dedupSkipped?: true | undefined;
+				degraded: true;
+				degradedDetail: DegradedCaptureDetail;
+				degradedReason: (string & {}) | ("is_auth_error" | "is_empty_result" | "is_invalid_response");
+				extraction: {
+					degraded: boolean;
 					degradedReason: "image_format_not_read";
 					extractor: string;
 					kind: string;
@@ -48043,6 +48105,68 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				sessionId: string | null;
 			}) | {
+				dedupCandidates: Record<string, DegradedDedupCandidate[]>;
+				dedupSkipped?: true | undefined;
+				degraded: true;
+				degradedDetail: DegradedCaptureDetail;
+				degradedReason: (string & {}) | ("is_auth_error" | "is_empty_result" | "is_invalid_response");
+				extraction: {
+					degraded: boolean;
+					degradedReason: "import_attachment_kept";
+					extractor: string;
+					kind: string;
+					warnings: string[];
+				};
+				followUp: string | StructuredFollowUp | null;
+				formSpec: null;
+				intake: {
+					degradedSourceKept?: boolean;
+					errors?: string[];
+					originalRetainedUntilStructured?: true;
+					requestedSessionIgnored: boolean;
+					sessionSource: "failed" | "minted" | "provided";
+					sourceDocumentIds: string[];
+					sourcesKept?: boolean;
+					status: "failed" | "partial" | "recorded";
+				};
+				mentions: DegradedCaptureMention[];
+				proposals: {
+					confidence: number;
+					description: string | undefined;
+					profileSlug: string;
+					properties: {
+						content: string;
+					};
+					tempId: string;
+					title: string;
+				}[];
+				reader?: {
+					author: string | null;
+					imageUrl: string | null;
+					sourceUrl: string;
+					status: "enriched";
+					text: string;
+					title: string;
+				} | {
+					sourceUrl: string;
+					status: "unavailable";
+				} | {
+					billing: UrlReaderOffer["billing"];
+					billingHint?: string;
+					installSlug: string;
+					name: string;
+					sourceUrl: string;
+					status: "install";
+				} | undefined;
+				relations: Array<{
+					relationType: string;
+					sourceTempId: string;
+					targetTempId: string;
+				}>;
+				sessionId: string | null;
+				targetProjectId: string | null;
+				targetWorkspaceId: string | null;
+			} | {
 				dedupCandidates: Record<string, DegradedDedupCandidate[]>;
 				dedupSkipped?: true | undefined;
 				degraded: true;
