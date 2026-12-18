@@ -103,6 +103,7 @@ import {
   type CellFrameErrorReason,
 } from "./messages.js";
 import type { CellFrameInitContext } from "./module-frame.js";
+import { CELL_BRIDGE_CONTRACT_VERSION } from "./contract-version.js";
 import { parseFrameHotkey, type FrameHotkey } from "./frame-hotkeys.js";
 import { CELL_FRAME_PROPOSED_WRITE_REFUSED } from "./proposed-input.js";
 import {
@@ -327,7 +328,12 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
         post({
           type: "synap:init",
           config: {},
-          context: { ...options.init(), sdkVersion: "2" },
+          context: {
+            ...options.init(),
+            sdkVersion: "2",
+            // The contract this host answers (from 47): never the host's own word.
+            hostContract: CELL_BRIDGE_CONTRACT_VERSION,
+          },
         });
         return;
       case "synap:mounted":

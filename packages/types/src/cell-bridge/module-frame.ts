@@ -162,6 +162,15 @@ export interface CellFrameInitContext {
    * header by them, so the person sees one header. Absent: pad nothing.
    */
   hostInset?: CellFrameHostInset;
+  /**
+   * Frame contract 47: the frame contract this host answers
+   * (`CELL_BRIDGE_CONTRACT_VERSION`), stamped on every init by the shared
+   * frame host (`createCellFrameHost`). A frame reads it before it asks for
+   * what a newer contract added (the base kit through the module door,
+   * `FRAME_BASE_KIT_MIN_CONTRACT`), so an older host is told at once, never
+   * after a timeout. Absent: a host before 47.
+   */
+  hostContract?: number;
 }
 
 const BASE64 =

@@ -344,7 +344,12 @@
  *      it on demand and draws the view or the cell live. A bundle built for
  *      47 asks for it; a pod on an older contract drops the ask (the embed
  *      shows its failed state after the module timeout), so it holds the
- *      bundle. From 47 the shape also holds the base kit's module name.
+ *      bundle. The shared frame host (`createCellFrameHost`) stamps
+ *      `hostContract` (this version) on every `synap:init`, so a frame
+ *      reads whether its host serves the kit before it asks (absent = a
+ *      host before 47: the embed says the pod must be updated, at once).
+ *      From 47 the shape also holds the base kit's module name, its first
+ *      contract and the init field.
  *      (44 to 46 are other lanes of the wave.)
  */
 export const CELL_BRIDGE_CONTRACT_VERSION = 47;

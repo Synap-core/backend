@@ -47,6 +47,13 @@ export const FRAME_MODULE_MESSAGE_TYPES = [
  */
 export const FRAME_MODULE_BASE_KIT = "kit" as const;
 
+/**
+ * The first frame contract whose host serves the base kit: a frame whose
+ * init `hostContract` is below it (or absent) never asks, and says the pod
+ * must be updated to draw the embed here.
+ */
+export const FRAME_BASE_KIT_MIN_CONTRACT = 47;
+
 /** Whether a frame may ask for a module of this name: a kit layer (`kit:<layer>`) or the base kit. */
 export function isFrameModuleName(name: string): boolean {
   return name === FRAME_MODULE_BASE_KIT || RENDERER_BUNDLE_KIT_LAYER.test(name);

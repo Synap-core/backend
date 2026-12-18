@@ -6,6 +6,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import {
+  CELL_BRIDGE_CONTRACT_VERSION,
   CELL_BRIDGE_MAX_ANSWER_CHARS,
   CELL_BRIDGE_MAX_IN_FLIGHT,
   CELL_BRIDGE_WRITE_NEEDS_TYPE,
@@ -152,7 +153,7 @@ describe("the module frame host", () => {
     ]);
   });
 
-  it("answers ready with init once, stamped sdk 2, to that frame only", async () => {
+  it("answers ready with init once, stamped sdk 2 and the contract it answers, to that frame only", async () => {
     const { posted, send } = setup();
     await send({ type: "synap:ready" });
     await send({ type: "synap:ready" });
@@ -166,6 +167,8 @@ describe("the module frame host", () => {
             viewId: VIEW,
             theme: "dark",
             sdkVersion: "2",
+            // Frame contract 47: a frame reads it before asking for the base kit.
+            hostContract: CELL_BRIDGE_CONTRACT_VERSION,
           },
         },
         target: "port",
