@@ -222,6 +222,27 @@ describe("handleFrameOpen — a page asks to open an object, the console decides
     );
     expect(done?.action).toBe("here");
     expect(calls).toEqual(["here /kinds/deal"]);
+    // The process kind has the console's own list page: Processes (the
+    // Engine river's "started by a person" line, 18 Dec 2026).
+    const processes = env();
+    expect(
+      handleFrameOpen(
+        {
+          source: FRAME,
+          data: {
+            type: "synap:surface:open",
+            surface: {
+              kind: "object",
+              objectKind: "kind",
+              objectId: "playbook",
+            },
+          },
+        },
+        FRAME,
+        processes.e
+      )?.action
+    ).toBe("here");
+    expect(processes.calls).toEqual(["here /processes"]);
     // A slug that is not one opens nothing.
     const bad = env();
     expect(

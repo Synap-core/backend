@@ -21,13 +21,31 @@ import { navHref } from "../../../../lib/console-nav";
 import { objectPage } from "./markdown-model";
 
 /**
+ * The kinds that are not records of a kind page but have the console's own
+ * list page: a frame naming one opens that page. `playbook`: the Engine
+ * river's line "70 more processes were started by a person" opens Processes
+ * (founder, 18 Dec 2026: "Automations only + one line").
+ */
+const KIND_CONSOLE_PAGES: Readonly<Record<string, "processes">> = {
+  playbook: "processes",
+};
+
+/**
  * The console page a frame's open names: a kind's own page by its slug
  * (`FRAME_OPEN_SLUG_KINDS`, frame contract 39: `/kinds/<slug>`, the address
- * the Kinds pages use), else the object's page (`objectPage`). The slug was
- * checked by `parseFrameOpen`.
+ * the Kinds pages use, or the console's own list page for a kind that has
+ * one, `KIND_CONSOLE_PAGES`), else the object's page (`objectPage`). The
+ * slug was checked by `parseFrameOpen`.
  */
 export function frameOpenPage(kind: string, id: string): string | null {
-  if (kind === "kind") return `${navHref("kinds")}/${encodeURIComponent(id)}`;
+  if (kind === "kind") {
+    const page = Object.hasOwn(KIND_CONSOLE_PAGES, id)
+      ? KIND_CONSOLE_PAGES[id]
+      : undefined;
+    return page
+      ? navHref(page)
+      : `${navHref("kinds")}/${encodeURIComponent(id)}`;
+  }
   return objectPage(kind, id);
 }
 
