@@ -1,0 +1,475 @@
+/**
+ * `GET /discover` as the ONE schema door a pod app reads (pod session
+ * 171ed5f8, founder decisions D1-D3):
+ *  - D1: each property's `role` (the date roles, `status` = the lifecycle,
+ *    `amount`, `reference`, `title`, `identifier`), from its one store;
+ *  - D2: each kind's `links` (its declared `profile_relations`, both
+ *    directions: relation type, other kind, backing property, cardinality);
+ *  - D3: a key bounded by a grant (a pod app pinned to spaces) is answered
+ *    only what its grant reads in the space it names: kinds, links, relation
+ *    vocabulary and counts.
+ *
+ * Driven through the REAL hub auth door (W1 fence + identity remap +
+ * `runWithGrant`), the REAL route, the REAL tRPC procedures, the REAL floors
+ * (the grant hook in `ownerPrivateVisibleWhere`) and the REAL profile
+ * resolution, compiled and run as SQL on PGlite. Stubbed: the key lookup
+ * (`apiKeyService`) and the guest check. Each key's grant is a real `grants`
+ * row.
+ *
+ * Rows rule out:
+ *  - D1: a semantic role not reaching the wire; a date role or the lifecycle
+ *    not read as a role; a plain field carrying one;
+ *  - D2: a link missing a direction; a link through another space's overlay
+ *    relation def; the backing property or cardinality dropped;
+ *  - D3: see the threat table in its describe block.
+ *
+ * Cannot see: production Postgres (no FKs/enums/defaults here).
+ */
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { Hono } from "hono";
+import { randomUUID } from "node:crypto";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  getApiKeyStatus: vi.fn(),
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const schema = await import("@synap/database/schema");
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  const db = drizzle(client, { schema });
+  return { ...actual, db, getDb: async () => db };
+});
+vi.mock("../../../access/guest-containment.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isGuestPrincipal: vi.fn(async () => false),
+}));
+vi.mock("../../../services/api-keys.js", () => ({
+  apiKeyService: {
+    getApiKeyStatus: (...a: unknown[]) => h.getApiKeyStatus(...a),
+    recordKeyUse: vi.fn(),
+    checkRateLimit: () => true,
+  },
+}));
+vi.mock("../../../services/external-user-mapping.js", () => ({
+  isSubTokenFeatureEnabled: () => false,
+  resolveExternalUserMapping: vi.fn(),
+}));
+
+import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import * as schema from "@synap/database/schema";
+// Registers the grant read provider the database floors call (as the API does
+// at load) — otherwise a scoped grant reads deny-all, not narrowed.
+import "../../../access/grant-read.js";
+import { hubAuthMiddleware } from "../_middleware/auth.js";
+import { registerEntitiesRoutes } from "./entities.js";
+import { registerDiscoverRoutes } from "./discover.js";
+import type { HubHono, HubVariables } from "./_shared.js";
+
+const BASIC =
+  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
+function ddlFor(table: PgTable): string {
+  const cfg = getTableConfig(table);
+  const cols = cfg.columns.map((c) => {
+    const t = c.getSQLType();
+    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
+    const pk = c.primary
+      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
+      : "";
+    const def =
+      c.name === "created_at" || c.name === "updated_at"
+        ? " default now()"
+        : c.name === "is_active"
+          ? " default true"
+          : c.name === "metadata"
+            ? " default '{}'::jsonb"
+            : "";
+    return `"${c.name}" ${type}${pk}${def}`;
+  });
+  return `create table "${cfg.name}" (${cols.join(", ")});`;
+}
+
+const OWNER = randomUUID(); // the person whose pod it is
+const STRANGER = randomUUID();
+const WS = randomUUID(); // the space the app is granted
+const WS2 = randomUUID(); // OWNER's other space
+const THEIRS = randomUUID(); // STRANGER's space
+
+// Kinds.
+const NOTE = randomUUID(); // workspace kind: lifecycle + due date
+const QUOTE = randomUUID(); // workspace kind: amount + reference
+const PERSON = randomUUID(); // pod-wide kind
+const CONTRACT = randomUUID(); // a kind no app key reads
+const LEAD = randomUUID(); // a role
+// Property defs.
+const D_STATUS = randomUUID();
+const D_DUE = randomUUID();
+const D_BODY = randomUUID();
+const D_TOTAL = randomUUID();
+const D_REF = randomUUID();
+const D_CLIENT = randomUUID(); // quote.client → person, backs billed_to
+// Relation defs (test data: the product code names none).
+const R_BILLED = randomUUID(); // base: quote → person (backed by quote.client)
+const R_ABOUT = randomUUID(); // base: quote → note
+const R_COVERS = randomUUID(); // base: quote → contract
+const R_WS2 = randomUUID(); // WS2's overlay def: note → quote
+
+const KEYS = {
+  /** The person's own key, unbounded. */
+  full: {
+    id: randomUUID(),
+    keyType: "hub_inbound",
+    scopes: [{ permissions: ["*"], workspaceIds: null as string[] | null }],
+  },
+  /** A pod app pinned to WS: notes, quotes and relations there. */
+  space: {
+    id: randomUUID(),
+    keyType: "app_person",
+    scopes: [
+      {
+        permissions: ["entity.note.read", "entity.quote.read", "relation.read"],
+        workspaceIds: [WS] as string[] | null,
+      },
+    ],
+  },
+  /** The same app reading people pod-wide, and roles in WS. */
+  app: {
+    id: randomUUID(),
+    keyType: "app_person",
+    scopes: [
+      {
+        permissions: [
+          "entity.note.read",
+          "entity.quote.read",
+          "relation.read",
+          "facet.read",
+        ],
+        workspaceIds: [WS] as string[] | null,
+      },
+      { permissions: ["entity.person.read"], workspaceIds: null },
+    ],
+  },
+  /** Notes in WS, no relation read. */
+  noRel: {
+    id: randomUUID(),
+    keyType: "app_person",
+    scopes: [
+      { permissions: ["entity.note.read"], workspaceIds: [WS] as string[] },
+    ],
+  },
+  /** Notes in WS, quotes only in WS2: a kind readable in one space only. */
+  split: {
+    id: randomUUID(),
+    keyType: "app_person",
+    scopes: [
+      {
+        permissions: ["entity.note.read", "relation.read"],
+        workspaceIds: [WS] as string[],
+      },
+      {
+        permissions: ["entity.quote.read", "relation.read"],
+        workspaceIds: [WS2] as string[],
+      },
+    ],
+  },
+  /** Sessions only: no kind at all. */
+  sessions: {
+    id: randomUUID(),
+    keyType: "app_person",
+    scopes: [{ permissions: ["session.read"], workspaceIds: [WS] as string[] }],
+  },
+};
+type KeyName = keyof typeof KEYS;
+
+const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+
+beforeAll(async () => {
+  const tables = (Object.values(schema) as unknown[]).filter(
+    (v): v is PgTable =>
+      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
+  );
+  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
+  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+
+  for (const [id, email] of [
+    [OWNER, "owner@example.test"],
+    [STRANGER, "stranger@example.test"],
+  ] as const) {
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      id,
+      email,
+    ]);
+  }
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values ($1,$2,'owner')`,
+    [randomUUID(), OWNER]
+  );
+  for (const [ws, name, owner] of [
+    [WS, "Studio", OWNER],
+    [WS2, "Other", OWNER],
+    [THEIRS, "Theirs", STRANGER],
+  ] as const) {
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,$2,$3,'{}'::jsonb)`,
+      [ws, name, owner]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), ws, owner]
+    );
+  }
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints)
+     values ($1,'note','Note','kind','system','workspace',true,'{}'::jsonb),
+            ($2,'quote','Quote','kind','system','workspace',true,'{}'::jsonb),
+            ($3,'person','Person','kind','system','pod',true,'{}'::jsonb),
+            ($4,'contract','Contract','kind','system','workspace',true,'{}'::jsonb),
+            ($5,'lead','Lead','role','system','workspace',true,'{}'::jsonb)`,
+    [NOTE, QUOTE, PERSON, CONTRACT, LEAD]
+  );
+  await q(
+    `insert into property_defs (id, slug, value_type, constraints, ui_hints)
+     values ($1,'status','string',$7::jsonb,'{}'::jsonb),
+            ($2,'due','date','{}'::jsonb,'{}'::jsonb),
+            ($3,'body','string','{}'::jsonb,'{}'::jsonb),
+            ($4,'total','number','{}'::jsonb,'{}'::jsonb),
+            ($5,'ref','string','{}'::jsonb,'{}'::jsonb),
+            ($6,'client','entity_id','{}'::jsonb,'{}'::jsonb)`,
+    [
+      D_STATUS,
+      D_DUE,
+      D_BODY,
+      D_TOTAL,
+      D_REF,
+      D_CLIENT,
+      JSON.stringify({ enum: ["draft", "done"] }),
+    ]
+  );
+  await q(
+    `insert into profile_properties (profile_id, property_def_id, required, display_order, is_lifecycle, temporal_role, semantic_role)
+     values ($1,$3,false,0,true,null,null),
+            ($1,$4,false,1,false,'due',null),
+            ($1,$5,false,2,false,null,null),
+            ($2,$6,false,0,false,null,'amount'),
+            ($2,$7,false,1,false,null,'reference'),
+            ($2,$8,false,2,false,null,null)`,
+    [NOTE, QUOTE, D_STATUS, D_DUE, D_BODY, D_TOTAL, D_REF, D_CLIENT]
+  );
+  for (const [id, slug, ws] of [
+    [R_BILLED, "billed_to", null],
+    [R_ABOUT, "about", null],
+    [R_COVERS, "covers", null],
+    [R_WS2, "ws2_only", WS2],
+  ] as const) {
+    await q(
+      `insert into relation_defs (id, slug, display_name, workspace_id, user_id, ui_hints, is_directional)
+       values ($1,$2,$2,$3,$4,'{}'::jsonb,true)`,
+      [id, slug, ws, OWNER]
+    );
+  }
+  for (const [source, target, def, prop, meta] of [
+    [QUOTE, PERSON, R_BILLED, D_CLIENT, { cardinality: "many-to-one" }],
+    [QUOTE, NOTE, R_ABOUT, null, {}],
+    [QUOTE, CONTRACT, R_COVERS, null, {}],
+    [NOTE, QUOTE, R_WS2, null, {}],
+  ] as const) {
+    await q(
+      `insert into profile_relations (source_profile_id, target_profile_id, relation_def_id, display_order, property_def_id, metadata)
+       values ($1,$2,$3,0,$4,$5::jsonb)`,
+      [source, target, def, prop, JSON.stringify(meta)]
+    );
+  }
+
+  const entity = async (
+    owner: string,
+    ws: string | null,
+    profile: string,
+    type: string,
+    title: string
+  ) =>
+    q(
+      `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data)
+       values ($1,$2,$3,$4,$5,$6,'{}'::jsonb,'{}'::jsonb)`,
+      [randomUUID(), owner, ws, profile, type, title]
+    );
+  await entity(OWNER, WS, NOTE, "note", "Alpha");
+  await entity(OWNER, WS, NOTE, "note", "Beta");
+  await entity(OWNER, WS2, NOTE, "note", "Gamma");
+  await entity(OWNER, WS2, NOTE, "note", "Delta");
+  await entity(OWNER, WS2, NOTE, "note", "Epsilon");
+  await entity(OWNER, WS, QUOTE, "quote", "Q-1");
+  await entity(OWNER, WS2, QUOTE, "quote", "Q-2");
+  await entity(OWNER, WS2, QUOTE, "quote", "Q-3");
+  await entity(OWNER, WS, CONTRACT, "contract", "Secret contract");
+  await entity(OWNER, null, PERSON, "person", "Ada");
+  await entity(STRANGER, THEIRS, NOTE, "note", "Stranger's note");
+
+  for (const k of Object.values(KEYS)) {
+    await q(
+      `insert into api_keys (id, user_id, linked_user_id, is_active) values ($1,$2,null,true)`,
+      [k.id, OWNER]
+    );
+    for (const scope of k.scopes) {
+      await q(
+        `insert into grants (id, api_key_id, principal_user_id, on_behalf_of, permissions, workspace_ids, created_by, client_id)
+         values ($1,$2,$3,$3,$4::text[],$5::uuid[],$3,$6)`,
+        [
+          randomUUID(),
+          k.id,
+          OWNER,
+          `{${scope.permissions.join(",")}}`,
+          scope.workspaceIds ? `{${scope.workspaceIds.join(",")}}` : null,
+          k.keyType === "app_person" ? "schema-app" : null,
+        ]
+      );
+    }
+  }
+}, 120_000);
+
+beforeEach(() => {
+  h.getApiKeyStatus.mockImplementation(async (bearer: string) => {
+    const key = KEYS[bearer.replace(/^synap_/, "") as KeyName];
+    return {
+      status: "valid",
+      record: {
+        id: key.id,
+        userId: OWNER,
+        linkedUserId: null,
+        parentKeyId: null,
+        scope: ["hub-protocol.read"],
+        keyType: key.keyType,
+        workspaceId: null,
+        expiresAt: null,
+      },
+    };
+  });
+});
+
+function app() {
+  const hub: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
+  hub.use("/*", hubAuthMiddleware as never);
+  registerEntitiesRoutes(hub);
+  registerDiscoverRoutes(hub);
+  const root = new Hono();
+  root.route("/api/hub", hub);
+  return root;
+}
+
+const get = (path: string, key: KeyName = "full") =>
+  app().request(`/api/hub${path}`, {
+    headers: { authorization: `Bearer synap_${key}` },
+  });
+
+async function ok<T>(res: Response): Promise<T> {
+  const body = await res.text();
+  expect(res.status, body).toBe(200);
+  return JSON.parse(body) as T;
+}
+
+type Prop = {
+  slug: string;
+  role?: string;
+  temporalRole?: string;
+  isLifecycle?: boolean;
+};
+type Link = {
+  relationType: string;
+  direction: "outgoing" | "incoming";
+  kind: string;
+  property?: string;
+  cardinality?: string;
+};
+type FullProfile = {
+  slug: string;
+  properties: Prop[];
+  links?: Link[];
+};
+type Full = {
+  profiles: FullProfile[];
+  relationTypes?: Array<{ slug: string }>;
+  relationTypesWithheld?: string;
+  linksError?: string;
+};
+type Summary = {
+  profiles: Array<{ slug: string; entityCount?: number }>;
+  relationTypes?: Array<{ slug: string }>;
+  relationTypesWithheld?: string;
+  usageError?: string;
+};
+
+const full = async (query: string, key: KeyName = "full") =>
+  ok<Full>(await get(`/discover?userId=${OWNER}&${query}`, key));
+const bySlug = <T extends { slug: string }>(rows: T[]) =>
+  new Map(rows.map((r) => [r.slug, r]));
+const linkKeys = (links: Link[] | undefined) =>
+  (links ?? []).map((l) => `${l.direction}:${l.relationType}:${l.kind}`).sort();
+
+describe("D1 — each property says its role", () => {
+  it("the semantic roles, a date role and the lifecycle arrive as `role`; a plain field has none", async () => {
+    const body = await full(`workspaceId=${WS}&profileSlugs=note,quote`);
+    const profiles = bySlug(body.profiles);
+    const note = bySlug(profiles.get("note")!.properties);
+    const quote = bySlug(profiles.get("quote")!.properties);
+    expect(quote.get("total")).toMatchObject({ role: "amount" });
+    expect(quote.get("ref")).toMatchObject({ role: "reference" });
+    expect(quote.get("client")).not.toHaveProperty("role");
+    expect(note.get("due")).toMatchObject({ role: "due", temporalRole: "due" });
+    expect(note.get("status")).toMatchObject({
+      role: "status",
+      isLifecycle: true,
+    });
+    expect(note.get("body")).not.toHaveProperty("role");
+  });
+});
+
+describe("D2 — each kind's links, both directions", () => {
+  it("the person's key: outgoing and incoming, with the backing property and cardinality", async () => {
+    const body = await full(`workspaceId=${WS}&profileSlugs=quote,note`);
+    const profiles = bySlug(body.profiles);
+    const quote = profiles.get("quote")!;
+    expect(linkKeys(quote.links)).toEqual([
+      "outgoing:about:note",
+      "outgoing:billed_to:person",
+      "outgoing:covers:contract",
+    ]);
+    expect(
+      quote.links!.find((l) => l.relationType === "billed_to")
+    ).toMatchObject({ property: "client", cardinality: "many-to-one" });
+    // The same link read from the other end. WS2's overlay def is not WS's
+    // vocabulary: its link stays out at this lens.
+    expect(linkKeys(profiles.get("note")!.links)).toEqual([
+      "incoming:about:quote",
+    ]);
+    expect(body.linksError).toBeUndefined();
+  });
+
+  it("at WS2's lens its overlay def resolves, and its link appears", async () => {
+    const body = await full(`workspaceId=${WS2}&profileSlugs=note`);
+    expect(linkKeys(body.profiles[0]!.links)).toEqual([
+      "incoming:about:quote",
+      "outgoing:ws2_only:quote",
+    ]);
+  });
+
+  it("a kind with no declared link gets [] (none), never absent", async () => {
+    const body = await full(`workspaceId=${WS}&profileSlugs=lead`);
+    expect(body.profiles[0]).toMatchObject({ slug: "lead", links: [] });
+  });
+
+  it("the summary tier stays light: no links", async () => {
+    const body = await ok<{ profiles: Array<Record<string, unknown>> }>(
+      await get(`/discover?userId=${OWNER}&workspaceId=${WS}&summary=true`)
+    );
+    expect(body.profiles.length).toBeGreaterThan(0);
+    for (const p of body.profiles) expect(p).not.toHaveProperty("links");
+  });
+});

@@ -2237,12 +2237,35 @@ export interface HubDiscoverProfile {
   createCommand?: string;
   profileKind?: "kind" | "role";
   applicableKinds?: string[] | null;
+  /**
+   * Which kinds this kind may link to, by which relation type, both
+   * directions (its declared `profile_relations`). Full tier only. Absent =
+   * withheld (a grant that does not read relations), unreadable
+   * (`HubDiscoverResult.linksError`) or a pod older than it; `[]` = none.
+   */
+  links?: HubDiscoverKindLink[];
+}
+
+/** One declared link of a kind (`GET /discover`, `profiles[].links`). */
+export interface HubDiscoverKindLink {
+  /** The relation type's slug. */
+  relationType: string;
+  /** `outgoing` = this kind is the source; `incoming` = the target. */
+  direction: "outgoing" | "incoming";
+  /** The kind at the other end (its slug). */
+  kind: string;
+  /** The source kind's property whose value creates the link, if any. */
+  property?: string;
+  /** The declared cardinality (e.g. `many-to-one`), if any. */
+  cardinality?: string;
 }
 
 export interface HubDiscoverResult {
   profiles: HubDiscoverProfile[];
   commands: Record<string, string>;
   hint: string;
+  /** Present instead of every profile's `links` when their read failed. */
+  linksError?: string;
 }
 
 /** Progressive-disclosure controls for GET /discover. */

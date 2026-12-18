@@ -79,6 +79,7 @@ export type {
   HubDiscoverProfile,
   HubDiscoverProperty,
   HubPropertyRole,
+  HubDiscoverKindLink,
   HubDiscoverOptions,
   HubOrientScope,
   HubOrientDetail,

@@ -59,6 +59,10 @@ import {
   resolveProfileIcon,
 } from "../../../utils/profile-presentation.js";
 import { rankProfilesByUsage } from "../../../services/discover/profile-ranking.js";
+import {
+  loadKindLinks,
+  type DiscoverKindLink,
+} from "../../../services/discover/kind-links.js";
 import { PROFILE_ORIGINS } from "@synap/database/schema";
 
 const DiscoverPropertySchema = z.object({
@@ -452,6 +456,34 @@ export const DiscoverProfileSummarySchema = z.object({
   applicableKinds: ApplicableKindsSchema,
 });
 
+/**
+ * One declared link of a kind (`profile_relations`, founder decision D2): which
+ * kind it may link to, by which relation type, in which direction.
+ */
+const DiscoverKindLinkSchema = z.object({
+  relationType: z
+    .string()
+    .describe(
+      "The relation type's slug (one of `relationTypes[].slug`): what `create relation --type` takes."
+    ),
+  direction: z
+    .enum(["outgoing", "incoming"])
+    .describe(
+      "`outgoing` = this kind is the link's source; `incoming` = its target."
+    ),
+  kind: z.string().describe("The kind at the other end (its slug)."),
+  property: z
+    .string()
+    .optional()
+    .describe(
+      "The source kind's property whose value creates this link, when one backs it."
+    ),
+  cardinality: z
+    .string()
+    .optional()
+    .describe("The declared cardinality (e.g. `many-to-one`), when declared."),
+});
+
 /** Full tier — includes property schemas + create command. */
 const DiscoverProfileSchema = z.object({
   id: z
@@ -477,6 +509,12 @@ const DiscoverProfileSchema = z.object({
   profileKind: ProfileKindSchema.optional(),
   applicableKinds: ApplicableKindsSchema,
   properties: z.array(DiscoverPropertySchema),
+  links: z
+    .array(DiscoverKindLinkSchema)
+    .optional()
+    .describe(
+      "Which kinds this kind may link to, by which relation type, both directions (its declared `profile_relations`, founder decision D2). Only links whose relation type resolves at this lens and whose other kind the caller sees (for a key bounded by a grant: reads). Absent = withheld or unreadable (see `linksError` / `relationTypesWithheld`); [] = none declared."
+    ),
   schemaUnavailable: z
     .object({
       reason: z.literal("slug-resolves-to-another-row"),
@@ -539,6 +577,8 @@ const DiscoverResponseSchema = z
   .object({
     ...DiscoverRelationTypeFields,
     profiles: z.array(DiscoverProfileSchema),
+    /** Present INSTEAD of every profile's `links` when their read failed. */
+    linksError: z.string().optional(),
     commands: z.record(z.string(), z.string()),
     hint: z.string(),
   })
@@ -792,6 +832,21 @@ export function registerDiscoverRoutes(app: HubHono): void {
         );
       }
 
+      // Each kind's declared links (founder decision D2), in ONE batched
+      // read. A failed read is `linksError`, never an empty list per kind.
+      let linksByProfileId: Map<string, DiscoverKindLink[]> | undefined;
+      let linksError: string | undefined;
+      try {
+        linksByProfileId = await loadKindLinks({
+          userId: c.get("userId") as string,
+          workspaceId: workspaceId ?? null,
+          profileIds: selectedProfiles.map((p) => p.id),
+        });
+      } catch (err) {
+        logger.error({ err }, "discover: kind links read failed");
+        linksError = "Links could not be read.";
+      }
+
       const discoveredProfiles = selectedProfiles.map((p) => {
         const rowSchema = schemaByProfileId.get(p.id);
         const defs =
@@ -832,6 +887,9 @@ export function registerDiscoverRoutes(app: HubHono): void {
           profileKind: p.profileKind ?? "kind",
           applicableKinds: p.applicableKinds ?? null,
           properties,
+          ...(linksByProfileId
+            ? { links: linksByProfileId.get(p.id) ?? [] }
+            : {}),
           ...(rowSchema?.status === "unavailable"
             ? {
                 schemaUnavailable: {
@@ -863,6 +921,7 @@ export function registerDiscoverRoutes(app: HubHono): void {
 
       return c.json({
         profiles: discoveredProfiles,
+        ...(linksError ? { linksError } : {}),
         ...relationTypes,
         commands: {
           discover: "synap discover --json",
