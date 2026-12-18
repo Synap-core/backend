@@ -95,7 +95,9 @@ export type BlockActionResult = (typeof BLOCK_ACTION_RESULTS)[number];
  *     approval is the human step, an AI's key is refused there, and the
  *     viewer's review ladder is re-checked there.
  *   reject-proposal → `proposals.reject`, on a proposal: an optional
- *     `reason` (the person's words). Its door refuses a decided request
+ *     `reason` (the person's words) and, from frame contract 50, an optional
+ *     `reasonCode` (the "why" chip, `PROPOSAL_REJECTION_REASONS`; the door
+ *     refuses one it does not know). Its door refuses a decided request
  *     (stale) and re-checks the same ladder.
  *   stop-session → `focusSessions.detachAgent` with `removeAs: "stop"`, on
  *     a session (a child card of a session's room, frame contract 49): the
@@ -105,6 +107,51 @@ export type BlockActionResult = (typeof BLOCK_ACTION_RESULTS)[number];
  *     #2040). The fingerprint is that agent: a run handed to another agent
  *     meanwhile is refused (stale), never stopped unseen. Asks to be
  *     confirmed: it ends work in flight.
+ *
+ *   attest-ask → `focusSessions.attestOutput`, on a session (frame contract
+ *     45): an `act` ask's "I did this", the person's own word that they did
+ *     the step (`slot`, bound by the read). Sent with `askFingerprint` like
+ *     `answer-ask`: a question changed meanwhile is refused (stale). Offered
+ *     by {@link blockActions} beside `answer-ask` only for an open `act` ask.
+ *
+ * THE ROOM'S ACTIONS (frame contract 50, lane R1 of the room wave): what the
+ * app's one `RoomView` does, each to the ONE door the browser's room calls,
+ * as the person (the door re-checks who may: the channel visibility rule,
+ * the author for an edit or a delete, the governed gate for a run). They are
+ * not derived from a block's read: the room sends them from its own message
+ * menu ({@link roomActPayload}) with the constant fingerprint
+ * {@link ROOM_ACT_FINGERPRINT} (a door that compares a state does it
+ * itself: a decided route choice is refused stale).
+ *   react-to-message → `chat.toggleReaction`, on a message: `emoji` (the
+ *     person's reaction, added or taken back).
+ *   pin-message / unpin-message → `chat.setMessagePinned` `pinned: true` /
+ *     `false`, on a message.
+ *   edit-message → `chat.updateMessage`, on a message: `content` (the new
+ *     words, at most `CELL_BRIDGE_MAX_WRITE_TEXT`, the frame's own send cap);
+ *     only the author's own message.
+ *   delete-message → `chat.deleteMessage`, on a message; only the author's
+ *     own. Asks to be confirmed: it removes the message.
+ *   start-thread → `chat.createChannel` as a branch of the room, on a
+ *     channel (the room): `messageId` (the message the thread starts from),
+ *     an optional `title`; in the host's space. Answered with the new
+ *     channel's `id` (`data.id`) so the frame opens it.
+ *   answer-route-choice → `chat.answerRouteChoice`, on a channel: the
+ *     choice message (`choiceMessageId`) and the agent picked
+ *     (`agentUserId`); a choice already answered is stale.
+ *   settle-relayed-answer → `focusSessions.answerOutput` with
+ *     `confirmRelayed` or `rejectRelayed` (`verdict`: `confirm` | `reject`),
+ *     on a session: the person confirms or rejects the answer an agent
+ *     relayed for them on that slot (`slot`).
+ *   trigger-automation → `automations.trigger`, on an automation (a
+ *     message's `run://` button), in the host's space: governed like every
+ *     run (an untrusted caller's run proposes); answered with the run's `id`.
+ *   add-room-member / remove-room-member → `chat.addRoomMember` /
+ *     `chat.removeRoomMember`, on a channel: `userId` (a person or an agent;
+ *     the door decides who may add whom: the room's owner, a member of its
+ *     space).
+ *   bind-room → `chat.updateChannel` with `contextObjectType: "entity"`, on
+ *     a channel: `entityId`, the record the room is about (membership access,
+ *     the door's own).
  */
 export const BLOCK_ACTIONS = {
   "answer-ask": {
@@ -141,7 +188,7 @@ export const BLOCK_ACTIONS = {
   "reject-proposal": {
     door: "proposals.reject",
     subjectKind: "proposal",
-    input: { reason: "text" },
+    input: { reason: "text", reasonCode: "string" },
     confirm: false,
     destructive: false,
   },
@@ -151,6 +198,98 @@ export const BLOCK_ACTIONS = {
     input: { agentId: "string!" },
     confirm: true,
     destructive: true,
+  },
+  // Frame contract 50: an act ask's "I did this", and the room's actions.
+  "attest-ask": {
+    door: "focusSessions.attestOutput",
+    subjectKind: "session",
+    input: { slot: "string!" },
+    confirm: false,
+    destructive: false,
+  },
+  "react-to-message": {
+    door: "chat.toggleReaction",
+    subjectKind: "message",
+    input: { emoji: "string!" },
+    confirm: false,
+    destructive: false,
+  },
+  "pin-message": {
+    door: "chat.setMessagePinned",
+    subjectKind: "message",
+    input: {},
+    confirm: false,
+    destructive: false,
+  },
+  "unpin-message": {
+    door: "chat.setMessagePinned",
+    subjectKind: "message",
+    input: {},
+    confirm: false,
+    destructive: false,
+  },
+  "edit-message": {
+    door: "chat.updateMessage",
+    subjectKind: "message",
+    input: { content: "text!" },
+    confirm: false,
+    destructive: false,
+  },
+  "delete-message": {
+    door: "chat.deleteMessage",
+    subjectKind: "message",
+    input: {},
+    confirm: true,
+    destructive: true,
+  },
+  "start-thread": {
+    door: "chat.createChannel",
+    subjectKind: "channel",
+    input: { messageId: "uuid!", title: "string" },
+    confirm: false,
+    destructive: false,
+  },
+  "answer-route-choice": {
+    door: "chat.answerRouteChoice",
+    subjectKind: "channel",
+    input: { choiceMessageId: "uuid!", agentUserId: "uuid!" },
+    confirm: false,
+    destructive: false,
+  },
+  "settle-relayed-answer": {
+    door: "focusSessions.answerOutput",
+    subjectKind: "session",
+    input: { slot: "string!", verdict: "string!" },
+    confirm: false,
+    destructive: false,
+  },
+  "trigger-automation": {
+    door: "automations.trigger",
+    subjectKind: "automation",
+    input: {},
+    confirm: false,
+    destructive: false,
+  },
+  "add-room-member": {
+    door: "chat.addRoomMember",
+    subjectKind: "channel",
+    input: { userId: "string!" },
+    confirm: false,
+    destructive: false,
+  },
+  "remove-room-member": {
+    door: "chat.removeRoomMember",
+    subjectKind: "channel",
+    input: { userId: "string!" },
+    confirm: true,
+    destructive: true,
+  },
+  "bind-room": {
+    door: "chat.updateChannel",
+    subjectKind: "channel",
+    input: { entityId: "uuid!" },
+    confirm: false,
+    destructive: false,
   },
 } as const satisfies Readonly<
   Record<
@@ -240,7 +379,13 @@ export function blockActions(
   const r = block.read;
   if (r.state !== "open") return [];
   const spec = BLOCK_ACTIONS["answer-ask"];
-  return [
+  // The ask the door compares, read off the card's own slot
+  // (`askCardSlotOf`, what the card draws) through `effectiveSlotAsk`: a
+  // decision slot stored without one answers its derived confirm.
+  const ask = effectiveSlotAsk(askCardSlotOf(r.source));
+  const fingerprint = askFingerprint(ask);
+  const canAct = r.canAnswer && viewer.readOnly !== true;
+  const actions: BlockAction[] = [
     {
       action: "answer-ask",
       subject: { kind: spec.subjectKind, id: r.session.id },
@@ -249,13 +394,27 @@ export function blockActions(
       bound: { slot: r.key },
       confirm: spec.confirm,
       destructive: spec.destructive,
-      canAct: r.canAnswer && viewer.readOnly !== true,
-      // The ask the door compares, read off the card's own slot
-      // (`askCardSlotOf`, what the card draws) through `effectiveSlotAsk`:
-      // a decision slot stored without one answers its derived confirm.
-      fingerprint: askFingerprint(effectiveSlotAsk(askCardSlotOf(r.source))),
+      canAct,
+      fingerprint,
     },
   ];
+  // An `act` ask ("go do this, then say so") is also answered "I did this"
+  // (frame contract 50): the attest door, bound to the same slot and ask.
+  if ((ask as { mode?: unknown } | null)?.mode === "act") {
+    const attest = BLOCK_ACTIONS["attest-ask"];
+    actions.push({
+      action: "attest-ask",
+      subject: { kind: attest.subjectKind, id: r.session.id },
+      door: attest.door,
+      input: attest.input,
+      bound: { slot: r.key },
+      confirm: attest.confirm,
+      destructive: attest.destructive,
+      canAct,
+      fingerprint,
+    });
+  }
+  return actions;
 }
 
 /**
@@ -334,6 +493,50 @@ export function blockActPayload(
     input: { ...input, ...action.bound },
     fingerprint: action.fingerprint,
   };
+}
+
+/**
+ * The fingerprint a room action carries (frame contract 50): the room's
+ * actions are not bound to a block's read, and the host compares none.
+ */
+export const ROOM_ACT_FINGERPRINT = "room" as const;
+
+/** The room's actions (frame contract 50), in table order. */
+export const ROOM_ACTION_SLUGS = [
+  "react-to-message",
+  "pin-message",
+  "unpin-message",
+  "edit-message",
+  "delete-message",
+  "start-thread",
+  "answer-route-choice",
+  "settle-relayed-answer",
+  "trigger-automation",
+  "add-room-member",
+  "remove-room-member",
+  "bind-room",
+] as const satisfies readonly BlockActionSlug[];
+export type RoomActionSlug = (typeof ROOM_ACTION_SLUGS)[number];
+
+/** The verdicts a relayed answer is settled with (`settle-relayed-answer`). */
+export const RELAYED_ANSWER_VERDICTS = ["confirm", "reject"] as const;
+
+/**
+ * The `act` payload of one room action: the object it acts on, the person's
+ * input (checked by the host against the action's rule) and the room's
+ * constant fingerprint.
+ */
+export function roomActPayload(
+  action: RoomActionSlug,
+  subjectId: string,
+  input: Record<string, CellBridgeJsonValue> = {}
+): {
+  action: RoomActionSlug;
+  subjectId: string;
+  input: Record<string, CellBridgeJsonValue>;
+  fingerprint: string;
+} {
+  return { action, subjectId, input, fingerprint: ROOM_ACT_FINGERPRINT };
 }
 
 /** What a host answers an `act` naming an action outside the table. */
@@ -429,11 +632,19 @@ export function blockActionAnswer(
     proposalId?: string;
     /** The code the door typed a refusal with (frame contract 36). */
     code?: CellBridgeErrorCode;
+    /**
+     * The object an applied action made (frame contract 50: a thread's
+     * channel, an automation's run), as `data.id`.
+     */
+    id?: string;
   } = {}
 ): CellBridgeMutateResult {
   switch (result) {
     case "applied":
-      return { status: "approved", data: { result } };
+      return {
+        status: "approved",
+        data: detail.id ? { result, id: detail.id } : { result },
+      };
     case "proposed":
       return {
         status: "proposed",

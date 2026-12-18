@@ -127,6 +127,11 @@ import {
  * the module's name, the first contract that serves it, `hostContract`).
  * 47 was never released (held for lane E, which landed as 49).
  * 49 adds the read `sessions.room` and the block action `stop-session`.
+ * 50 adds the room's doors: the reads `chat.reactions` (and its list param
+ * `messageIds`), `chat.branches`, `chat.proposals`, `chat.slashables`,
+ * `users.me`, `files.image`, `chat.channel`'s `includeBranches`, the room's
+ * block actions and `attest-ask`, the write `attach_file` and the open
+ * kinds `run` and `agent`.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -173,6 +178,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   46: "6f34833e0a5ce9866e427c5262b4fd8c67cb15db5ab8f67445b0c58f50f71cf7",
   48: "4595a3daf1e708ef1f0555ce1ebab3e9e991458aa0f5720a0914305cdeedce21",
   49: "119a3d0beea24cb5afba2b5978588bec3805f92a45fc747d217d085d94118795",
+  50: "2429a9fd0889b33c9d74d7919e31ee5dcb17020cb19be6161b01e44c629c756f",
 };
 
 describe("the frame contract's version", () => {
@@ -311,7 +317,8 @@ describe("the frame contract's version", () => {
   it("is at least 37 from a channel's page on (page cell init, the room's place, @ and #, search, read mark)", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(37);
     expect(CELL_FRAME_PAGE_INIT_FIELDS).toEqual(["placement", "hostInset"]);
-    expect(CELL_BRIDGE_READ_OPS["chat.channel"]).toEqual([
+    // 37's params of `chat.channel`; 50 adds `includeBranches` after them.
+    expect(CELL_BRIDGE_READ_OPS["chat.channel"].slice(0, 3)).toEqual([
       "channelId",
       "includeContext",
       "includePlace",
@@ -376,6 +383,49 @@ describe("the frame contract's version", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(49);
     expect(CELL_BRIDGE_READ_OPS["sessions.room"]).toEqual(["channelId"]);
     expect(BLOCK_ACTION_SLUGS).toContain("stop-session");
+  });
+
+  it("is at least 50 from the room's doors on (reactions, threads, requests, the / menu, who I am, images, the room's actions, attachments)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(50);
+    expect(CELL_BRIDGE_READ_OPS["chat.channel"]).toContain("includeBranches");
+    expect(CELL_BRIDGE_READ_OPS["chat.reactions"]).toEqual(["messageIds"]);
+    expect(CELL_BRIDGE_LIST_PARAMS.has("messageIds")).toBe(true);
+    expect(CELL_BRIDGE_READ_OPS["chat.branches"]).toEqual(["channelId"]);
+    expect(CELL_BRIDGE_READ_OPS["chat.pins"]).toEqual(["channelId"]);
+    expect(CELL_BRIDGE_READ_OPS["chat.proposals"]).toEqual([
+      "channelId",
+      "status",
+      "limit",
+    ]);
+    expect(CELL_BRIDGE_READ_OPS["chat.slashables"]).toEqual(["limit"]);
+    expect(CELL_BRIDGE_READ_OPS["users.me"]).toEqual([]);
+    expect(CELL_BRIDGE_READ_OPS["files.image"]).toEqual(["id"]);
+    expect(CELL_BRIDGE_READ_OPS["sessions.outputs"]).toEqual(["id"]);
+    expect(CELL_BRIDGE_READ_OPS["chat.memberCandidates"]).toEqual([
+      "channelId",
+    ]);
+    for (const a of [
+      "react-to-message",
+      "pin-message",
+      "unpin-message",
+      "edit-message",
+      "delete-message",
+      "start-thread",
+      "answer-route-choice",
+      "settle-relayed-answer",
+      "trigger-automation",
+      "add-room-member",
+      "remove-room-member",
+      "bind-room",
+    ])
+      expect(BLOCK_ACTION_SLUGS).toContain(a);
+    expect(BLOCK_ACTION_SLUGS).toContain("attest-ask");
+    expect(FRAME_OPEN_KINDS).toEqual(expect.arrayContaining(["run", "agent"]));
+    expect(CELL_BRIDGE_WRITE_OPS.attach_file).toEqual({
+      fileName: "string!",
+      mimeType: "string!",
+      data: "base64!",
+    });
   });
 
   it("is at least 18 from the project filter on (each op classified: narrowed, unaffected or refused)", () => {

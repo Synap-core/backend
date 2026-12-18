@@ -1,0 +1,196 @@
+/**
+ * The room's doors that are more than one procedure call (frame contract
+ * 45, `frame-room-reads.ts`). The doors underneath are stood in: this pins
+ * what the reader does around them.
+ *
+ * Rows, each ruling out a wrong outcome:
+ *  - `chat.proposals` on a channel the viewer cannot read: NOT_FOUND and the
+ *    list never asked (rules out "requests of a hidden room leak through
+ *    `threadId`"); on one they read: the list narrowed to it, no space
+ *    filter, the limit held;
+ *  - `chat.slashables`: a failing source is NAMED, the others still answer
+ *    (rules out "one failure blanks the menu" and "failure reads empty");
+ *  - `files.image`: the file door's refusal keeps its kind (403 FORBIDDEN,
+ *    404 NOT_FOUND); an SVG or a file past the cap is refused BEFORE its
+ *    bytes are read; bytes past the cap are refused even when the stored
+ *    size lied; a drawable image answers its base64.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => ({
+  visible: true,
+  listCalls: [] as unknown[],
+  failing: new Set<string>(),
+  readable: null as unknown,
+  downloads: 0,
+  bytes: Buffer.from([1, 2, 3]),
+}));
+
+vi.mock("@synap/database", () => ({ db: {} }));
+vi.mock("../../utils/channel-visibility.js", () => ({
+  canUserSeeChannel: async () => h.visible,
+}));
+vi.mock("../../routers/proposals.js", () => ({
+  proposalsRouter: {
+    createCaller: () => ({
+      list: async (input: unknown) => {
+        h.listCalls.push(input);
+        return { items: [], pagination: { hasMore: false } };
+      },
+    }),
+  },
+}));
+const source = (name: string, answer: unknown) => async () => {
+  if (h.failing.has(name)) throw new Error(`${name} down`);
+  return answer;
+};
+vi.mock("../../routers/intelligence.js", () => ({
+  intelligenceRouter: {
+    createCaller: () => ({
+      listCommands: source("commands", {
+        commands: [{ id: "c1", title: "C" }],
+      }),
+    }),
+  },
+}));
+vi.mock("../../routers/playbooks.js", () => ({
+  playbooksRouter: {
+    createCaller: () => ({
+      listAllPage: source("playbooks", {
+        playbooks: [{ id: "p1", name: "P" }],
+        nextCursor: null,
+      }),
+    }),
+  },
+}));
+vi.mock("../../routers/skills.js", () => ({
+  skillsRouter: {
+    createCaller: () => ({
+      list: source("skills", { skills: [{ id: "s1", name: "S" }] }),
+    }),
+  },
+}));
+vi.mock("../../routers/tools.js", () => ({
+  toolsRouter: {
+    createCaller: () => ({ list: source("tools", [{ id: "t1", name: "T" }]) }),
+  },
+}));
+vi.mock("../../routers/file-upload.js", () => ({
+  readableFileEntity: async () => h.readable,
+}));
+vi.mock("@synap/storage", () => ({
+  storage: {
+    downloadBuffer: async () => {
+      h.downloads += 1;
+      return h.bytes;
+    },
+  },
+}));
+
+import { FILE_IMAGE_FRAME_MAX_BYTES } from "@synap-core/types/cell-bridge";
+import {
+  readChatProposals,
+  readChatSlashables,
+  readFrameImage,
+} from "./frame-room-reads.js";
+import type { Context } from "../../types/context.js";
+
+const CHANNEL = "11111111-1111-4111-8111-111111111111";
+const FILE = "22222222-2222-4222-8222-222222222222";
+const viewer = { userId: "u1", workspaceId: null } as unknown as Context;
+const file = (over: Record<string, unknown> = {}) => ({
+  ok: true,
+  entity: {
+    id: FILE,
+    storageKey: "k",
+    mimeType: "image/png",
+    size: 3,
+    deletedAt: null,
+    ...over,
+  },
+});
+
+beforeEach(() => {
+  h.visible = true;
+  h.listCalls = [];
+  h.failing = new Set();
+  h.readable = file();
+  h.downloads = 0;
+  h.bytes = Buffer.from([1, 2, 3]);
+});
+
+describe("a room's requests (chat.proposals)", () => {
+  it("a channel the viewer cannot read is NOT_FOUND, the list never asked", async () => {
+    h.visible = false;
+    await expect(
+      readChatProposals(viewer, { channelId: CHANNEL, status: "pending" })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(h.listCalls).toEqual([]);
+  });
+
+  it("narrows the list to the channel, no space filter, the limit held", async () => {
+    await readChatProposals(viewer, {
+      channelId: CHANNEL,
+      status: "all",
+      limit: 5000,
+    });
+    expect(h.listCalls).toEqual([
+      { threadId: CHANNEL, status: "all", limit: 200, offset: 0 },
+    ]);
+  });
+});
+
+describe("the / menu (chat.slashables)", () => {
+  it("names a failing source; the others still answer", async () => {
+    h.failing.add("tools");
+    const a = await readChatSlashables(viewer, null);
+    expect(a.unavailable).toEqual(["tools"]);
+    expect(a.tools).toEqual([]);
+    expect(a.commands.map((c) => c.id)).toEqual(["c1"]);
+    expect(a.playbooks.map((p) => p.id)).toEqual(["p1"]);
+    expect(a.skills.map((s) => s.id)).toEqual(["s1"]);
+  });
+});
+
+describe("one stored image (files.image)", () => {
+  it("keeps the file door's refusal kind", async () => {
+    h.readable = { ok: false, status: 403, error: "not yours" };
+    await expect(readFrameImage(viewer, FILE)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    h.readable = { ok: false, status: 404, error: "gone" };
+    await expect(readFrameImage(viewer, FILE)).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    expect(h.downloads).toBe(0);
+  });
+
+  it("refuses an SVG or a stored size past the cap before reading its bytes", async () => {
+    h.readable = file({ mimeType: "image/svg+xml" });
+    await expect(readFrameImage(viewer, FILE)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    h.readable = file({ size: FILE_IMAGE_FRAME_MAX_BYTES + 1 });
+    await expect(readFrameImage(viewer, FILE)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    expect(h.downloads).toBe(0);
+  });
+
+  it("refuses bytes past the cap even when the stored size lied", async () => {
+    h.readable = file({ size: 10 });
+    h.bytes = Buffer.alloc(FILE_IMAGE_FRAME_MAX_BYTES + 1);
+    await expect(readFrameImage(viewer, FILE)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+  });
+
+  it("answers a drawable image's bytes as base64", async () => {
+    await expect(readFrameImage(viewer, FILE)).resolves.toEqual({
+      id: FILE,
+      mimeType: "image/png",
+      size: 3,
+      base64: Buffer.from([1, 2, 3]).toString("base64"),
+    });
+  });
+});

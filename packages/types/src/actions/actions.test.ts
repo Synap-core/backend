@@ -121,6 +121,20 @@ describe("the action table", () => {
       "approve-proposal",
       "reject-proposal",
       "stop-session",
+      // Frame contract 50: an act ask's "I did this", the room's actions.
+      "attest-ask",
+      "react-to-message",
+      "pin-message",
+      "unpin-message",
+      "edit-message",
+      "delete-message",
+      "start-thread",
+      "answer-route-choice",
+      "settle-relayed-answer",
+      "trigger-automation",
+      "add-room-member",
+      "remove-room-member",
+      "bind-room",
     ]);
     expect(BLOCK_ACTIONS["answer-ask"].door).toBe("focusSessions.answerOutput");
     expect(BLOCK_ACTION_RESULTS).toEqual([
@@ -176,6 +190,26 @@ describe("blockActions: what a block offers, from its read alone", () => {
     const [action] = blockActions({ kind: "ask", read: readOf(s) });
     expect(action!.fingerprint).toBe(askFingerprint({ mode: "confirm" }));
     expect(action!.fingerprint).not.toBe(askFingerprint(null));
+  });
+
+  it('an open act ask also offers attest-ask ("I did this"), bound to the same slot and ask; a confirm ask does not', () => {
+    const ACT = { mode: "act", steps: ["Open the bank page", "Pay"] } as const;
+    const s = session();
+    (s.expectedOutputs[1] as Record<string, unknown>).ask = ACT;
+    const actions = blockActions({ kind: "ask", read: readOf(s) });
+    expect(actions.map((a) => a.action)).toEqual(["answer-ask", "attest-ask"]);
+    expect(actions[1]).toMatchObject({
+      door: "focusSessions.attestOutput",
+      subject: { kind: "session", id: SESSION },
+      bound: { slot: "budget-2" },
+      canAct: true,
+      fingerprint: askFingerprint(ACT),
+    });
+    expect(
+      blockActions({ kind: "ask", read: readOf(session()) }).map(
+        (a) => a.action
+      )
+    ).toEqual(["answer-ask"]);
   });
 
   it("nothing to do in any other state: loading, failed, hidden, answered, elsewhere", () => {

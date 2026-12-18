@@ -343,7 +343,14 @@ export const CELL_BRIDGE_READ_OPS = {
   // project's spaces, `CELL_BRIDGE_PROJECT_MERGED_OPS`); `chat.search` is
   // `chat.searchMessages` in that one channel (`query` required, `limit` at
   // most `CHAT_SEARCH_FRAME_MAX_LIMIT`).
-  "chat.channel": ["channelId", "includeContext", "includePlace"],
+  // Frame contract 50 (`room-doors.ts`): `includeBranches` answers the
+  // channel's `branchTree` too, as the app's own room reads it.
+  "chat.channel": [
+    "channelId",
+    "includeContext",
+    "includePlace",
+    "includeBranches",
+  ],
   "chat.messages": ["channelId", "cursor", "limit"],
   "chat.members": ["channelId"],
   "chat.mentionables": ["channelId", "query", "kinds", "limit"],
@@ -356,6 +363,36 @@ export const CELL_BRIDGE_READ_OPS = {
   // belongs to. On the viewer's floor (the channel visibility rule, then the
   // session's), one object by its id: no lens.
   "sessions.room": ["channelId"],
+  // THE ROOM'S DOORS (frame contract 50, `room-doors.ts`, lane R1 of the
+  // room wave, founder 18 Dec 2026): what the app's one `RoomView` reads
+  // beyond contracts 34 and 37, each the procedure its own room reads, as
+  // the viewer, one object (a channel, the viewer, a file) by its id: no
+  // lens. `chat.reactions` is `chat.getChannelReactions` (`messageIds`, a
+  // list param: the reactions on those messages, only of channels the viewer
+  // reads); `chat.branches` is `chat.getBranchTree` (`channelId`: the threads
+  // started off that room); `chat.pins` is `chat.listPinnedMessages`
+  // (`channelId`: the room's pinned messages, oldest first); `chat.proposals` is `proposals.list` narrowed to
+  // the requests filed from that ONE channel (`status`: `pending`,
+  // `validated` or `all`; `limit` at most `CHAT_PROPOSALS_FRAME_MAX_LIMIT`);
+  // `chat.slashables` is the composer's `/` menu in one read
+  // (`chatSlashablesAnswer`: the commands, playbooks, skills and tools the
+  // viewer may launch, in the host's space); `users.me` is who the viewer
+  // is (`usersMeAnswer`: never their email); `files.image` is ONE stored
+  // image's bytes (`id`: a file the viewer reads; `fileImageAnswer`), so a
+  // frame draws it as a blob and its policy never widens.
+  "chat.reactions": ["messageIds"],
+  "chat.branches": ["channelId"],
+  "chat.pins": ["channelId"],
+  "chat.proposals": ["channelId", "status", "limit"],
+  "chat.slashables": ["limit"],
+  "users.me": [],
+  "files.image": ["id"],
+  // What a session's room made (`focusSessions.outputs`: its deliverables
+  // and their outcomes, on the viewer's floor of the session) and who may
+  // join a room (`chat.listRoomMemberCandidates`: the room's space members
+  // and agents not in it yet), both one object by its id.
+  "sessions.outputs": ["id"],
+  "chat.memberCandidates": ["channelId"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 /** The most messages one `chat.messages` page carries. */
@@ -405,6 +442,18 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     "proposals.get",
     // Frame contract 49: what a session's room shows of its work.
     "sessions.room",
+    // Frame contract 50: the room's doors (`room-doors.ts`). Who the viewer
+    // is, what was said and reacted, the requests of a conversation, what
+    // the viewer may launch and the files they read are the person's.
+    "chat.reactions",
+    "chat.branches",
+    "chat.pins",
+    "chat.proposals",
+    "chat.slashables",
+    "users.me",
+    "files.image",
+    "sessions.outputs",
+    "chat.memberCandidates",
   ]);
 
 /** True only for a read a Synap bundle alone may make. */
@@ -698,6 +747,19 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // A session's room cards (frame contract 49): the session of the ONE
   // channel it names, never the frame's lens.
   "sessions.room": "unaffected",
+  // The room's doors (frame contract 50): scoped by the ONE channel,
+  // message, file or viewer they name, never the frame's lens.
+  // `chat.slashables` reads in the host's space; a project filter does not
+  // narrow what the person may launch.
+  "chat.reactions": "unaffected",
+  "chat.branches": "unaffected",
+  "chat.pins": "unaffected",
+  "chat.proposals": "unaffected",
+  "chat.slashables": "unaffected",
+  "users.me": "unaffected",
+  "files.image": "unaffected",
+  "sessions.outputs": "unaffected",
+  "chat.memberCandidates": "unaffected",
 };
 
 /**
@@ -2683,6 +2745,9 @@ export const CELL_BRIDGE_LIST_PARAMS: ReadonlySet<string> = new Set([
   // `chat.mentionables` (frame contract 37): a narrowing list, the kinds
   // the composer's menu names (`CHAT_MENTIONABLE_KINDS`), one answer.
   "kinds",
+  // `chat.reactions` (frame contract 50): the messages whose reactions are
+  // read, one answer keyed by message (`chat.getChannelReactions`' own).
+  "messageIds",
 ]);
 
 /** The most keys one batch read answers; the rest are refused, never cut. */

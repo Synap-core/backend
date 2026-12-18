@@ -42,8 +42,32 @@
  *                     frame contract 49): the agent the card showed comes
  *                     off and its run ends now; an agent no longer on it
  *                     (handed on meanwhile) is stale, never stopped unseen.
+ *                     `attest-ask` → focusSessions.attestOutput (an act
+ *                     ask's "I did this", as it was shown).
+ *                     The room's actions (frame contract 50), each the
+ *                     door the browser's room calls, as the person:
+ *                     `react-to-message` → chat.toggleReaction,
+ *                     `pin-message` / `unpin-message` →
+ *                     chat.setMessagePinned, `edit-message` →
+ *                     chat.updateMessage, `delete-message` →
+ *                     chat.deleteMessage, `start-thread` →
+ *                     chat.createChannel (a branch of the room, in the
+ *                     page's space; answered with its `id`),
+ *                     `answer-route-choice` → chat.answerRouteChoice,
+ *                     `settle-relayed-answer` → focusSessions.answerOutput
+ *                     (`confirmRelayed` / `rejectRelayed`),
+ *                     `trigger-automation` → automations.trigger (in the
+ *                     page's space; answered with its run's `id`),
+ *                     `add-room-member` / `remove-room-member` →
+ *                     chat.addRoomMember / chat.removeRoomMember,
+ *                     `bind-room` → chat.updateChannel (the record the
+ *                     room is about).
  *                     Only a frame its host lets act sends it
  *                     (`CellFrameHostOptions.acts`).
+ *   attach_file     → the pod's upload door (`POST /api/files/upload`, the
+ *                     person's session, in the page's space; frame contract
+ *                     45), answered `{ entityId, fileName, mimeType, size }`.
+ *                     A person-gesture op: only a frame its host lets act.
  *
  * Every call carries the host's stamp, never the frame's: `viewContext`
  * (the frame's type and view, from which the pod re-resolves its trust),
@@ -93,6 +117,11 @@ import {
 } from "@synap-core/types/cell-bridge";
 import { proposalRevisionOf } from "@synap-core/types/proposals/card";
 import { approveProposalFromFrame } from "../../presence/frame-approval";
+import {
+  uploadSessionFile,
+  type SentFile,
+} from "../../command-bar/attach-model";
+import { podUrl } from "../../../../lib/pod-address";
 import type { ProvePresence } from "../../presence/presence-model";
 import { readableError } from "../../../../lib/format";
 import type { BridgeClient } from "./html-bridge-reads";
@@ -390,7 +419,8 @@ function approvalActAnswer(answer: unknown): CellBridgeMutateResult {
 async function actForFrame(
   client: BridgeClient,
   payload: Extract<CellFrameWriteRequest, { op: "act" }>["payload"],
-  doors: FrameWriteDoors
+  doors: FrameWriteDoors,
+  lens: CellFrameWriteRequest["lens"]
 ): Promise<CellBridgeMutateResult> {
   const picked = pickBlockActionInput(payload.action, payload.input);
   if (!picked.ok) return blockActionAnswer("denied", { error: picked.error });
@@ -463,7 +493,7 @@ async function actForFrame(
       return approvalActAnswer(answer);
     }
     case "reject-proposal": {
-      const { reason } = picked.input;
+      const { reason, reasonCode } = picked.input;
       // Bound like Approve: a request revised since the card drew it is
       // refused (stale), never rejected unseen.
       const expectedRevision = proposalRevisionOf(payload.fingerprint);
@@ -474,6 +504,17 @@ async function actForFrame(
           proposalId: payload.subjectId,
           expectedRevision,
           ...(reason !== undefined ? { reason } : {}),
+          // The "why" chip (frame contract 50); the door parses its enum and
+          // refuses one it does not know.
+          ...(reasonCode !== undefined
+            ? {
+                reasonCode: reasonCode as NonNullable<
+                  Parameters<
+                    BridgeClient["proposals"]["reject"]["mutate"]
+                  >[0]["reasonCode"]
+                >,
+              }
+            : {}),
         });
       } catch (err) {
         return actRefusal(err);
@@ -500,8 +541,188 @@ async function actForFrame(
         ? blockActionAnswer("applied")
         : blockActionAnswer("stale", { error: CHILD_MOVED_ON });
     }
+    case "attest-ask": {
+      // An act ask's "I did this" (frame contract 50): the person's word,
+      // as the ask was shown (the door refuses a changed question).
+      try {
+        await client.focusSessions.attestOutput.mutate({
+          sessionId: payload.subjectId,
+          expectedLabel: picked.input.slot,
+          askFingerprint: payload.fingerprint,
+        });
+      } catch (err) {
+        return actRefusal(err);
+      }
+      return blockActionAnswer("applied");
+    }
+    // ── The room's actions (frame contract 50): each the ONE door the
+    // browser's room calls, as the person; the door re-checks who may.
+    case "react-to-message": {
+      try {
+        await client.chat.toggleReaction.mutate({
+          messageId: payload.subjectId,
+          emoji: picked.input.emoji,
+        });
+      } catch (err) {
+        return actRefusal(err);
+      }
+      return blockActionAnswer("applied");
+    }
+    case "pin-message":
+    case "unpin-message": {
+      try {
+        await client.chat.setMessagePinned.mutate({
+          messageId: payload.subjectId,
+          pinned: picked.action === "pin-message",
+        });
+      } catch (err) {
+        return actRefusal(err);
+      }
+      return blockActionAnswer("applied");
+    }
+    case "edit-message": {
+      try {
+        await client.chat.updateMessage.mutate({
+          messageId: payload.subjectId,
+          content: picked.input.content,
+        });
+      } catch (err) {
+        return actRefusal(err);
+      }
+      return blockActionAnswer("applied");
+    }
+    case "delete-message": {
+      try {
+        await client.chat.deleteMessage.mutate({
+          messageId: payload.subjectId,
+        });
+      } catch (err) {
+        return actRefusal(err);
+      }
+      return blockActionAnswer("applied");
+    }
+    case "start-thread": {
+      // A thread is a branch of the room, made in the page's space (the
+      // door refuses a parent the person cannot read, or of another space).
+      const { messageId, title } = picked.input;
+      let answer: { channelId?: unknown };
+      try {
+        answer = await client.chat.createChannel.mutate(
+          {
+            parentChannelId: payload.subjectId,
+            branchedFromMessageId: messageId,
+            branchPurpose: "Thread",
+            title: title ?? "Thread",
+            inheritContext: true,
+          },
+          lens.workspaceId
+            ? { context: { workspaceId: lens.workspaceId } }
+            : undefined
+        );
+      } catch (err) {
+        return actRefusal(err);
+      }
+      return typeof answer?.channelId === "string"
+        ? blockActionAnswer("applied", { id: answer.channelId })
+        : blockActionAnswer("failed", { error: UNREAD_WRITE_ANSWER });
+    }
+    case "answer-route-choice": {
+      const { choiceMessageId, agentUserId } = picked.input;
+      let answer: { status?: unknown; reason?: unknown };
+      try {
+        answer = await client.chat.answerRouteChoice.mutate({
+          channelId: payload.subjectId,
+          choiceMessageId,
+          agentUserId,
+        });
+      } catch (err) {
+        return actRefusal(err);
+      }
+      if (answer?.status === "started") return blockActionAnswer("applied");
+      // Answered meanwhile, or the agent is no longer one to pick: the card
+      // is out of date, never "failed".
+      return blockActionAnswer("stale", { error: ROUTE_CHOICE_MOVED_ON });
+    }
+    case "settle-relayed-answer": {
+      const { slot, verdict } = picked.input;
+      if (verdict !== "confirm" && verdict !== "reject")
+        return blockActionAnswer("denied", {
+          error: `"settle-relayed-answer" verdict is confirm or reject.`,
+        });
+      try {
+        await client.focusSessions.answerOutput.mutate({
+          sessionId: payload.subjectId,
+          expectedLabel: slot,
+          ...(verdict === "confirm"
+            ? { confirmRelayed: true }
+            : { rejectRelayed: true }),
+        });
+      } catch (err) {
+        return actRefusal(err);
+      }
+      return blockActionAnswer("applied");
+    }
+    case "trigger-automation": {
+      // In the page's space (the door refuses another one); governed like
+      // every run: a run that waits for review is proposed.
+      let answer: { status?: unknown; runId?: unknown; proposalId?: unknown };
+      try {
+        answer = await client.automations.trigger.mutate({
+          id: payload.subjectId,
+          ...(lens.workspaceId ? { workspaceId: lens.workspaceId } : {}),
+        });
+      } catch (err) {
+        return actRefusal(err);
+      }
+      if (answer?.status === "triggered")
+        return blockActionAnswer(
+          "applied",
+          typeof answer.runId === "string" ? { id: answer.runId } : {}
+        );
+      if (answer?.status === "proposed")
+        return blockActionAnswer(
+          "proposed",
+          typeof answer.proposalId === "string"
+            ? { proposalId: answer.proposalId }
+            : {}
+        );
+      return blockActionAnswer("failed", { error: UNREAD_WRITE_ANSWER });
+    }
+    // Who is in the room, and what it is about (frame contract 50): the
+    // doors the room's own manage panel calls; each decides who may.
+    case "add-room-member":
+    case "remove-room-member": {
+      const input = {
+        channelId: payload.subjectId,
+        userId: picked.input.userId,
+      };
+      try {
+        if (picked.action === "add-room-member")
+          await client.chat.addRoomMember.mutate(input);
+        else await client.chat.removeRoomMember.mutate(input);
+      } catch (err) {
+        return actRefusal(err);
+      }
+      return blockActionAnswer("applied");
+    }
+    case "bind-room": {
+      try {
+        await client.chat.updateChannel.mutate({
+          channelId: payload.subjectId,
+          contextObjectType: "entity",
+          contextObjectId: picked.input.entityId,
+        });
+      } catch (err) {
+        return actRefusal(err);
+      }
+      return blockActionAnswer("applied");
+    }
   }
 }
+
+/** What the frame reads when the route choice it answers was settled meanwhile. */
+export const ROUTE_CHOICE_MOVED_ON =
+  "This choice was already answered, or that agent can no longer take it.";
 
 /** What the frame reads when the run it would stop is no longer the agent's. */
 export const CHILD_MOVED_ON =
@@ -548,6 +769,78 @@ export interface FrameWriteDoors {
    * an approval goes without a proof and the pod decides.
    */
   prove?: ProvePresence;
+  /**
+   * The upload door an attachment goes through (frame contract 50,
+   * `attach_file`). Absent: the pod's own (`POST /api/files/upload`, the
+   * person's session, `uploadSessionFile`). Tests stand one in.
+   */
+  uploadFile?: (p: {
+    file: Blob;
+    fileName: string;
+    workspaceId: string;
+  }) => Promise<SentFile>;
+}
+
+/** What a frame reads when it attaches a file on a page that is in no space. */
+export const ATTACH_NEEDS_SPACE =
+  "A file is attached in a space: open the room from its space.";
+/** What a frame reads when the upload door refused the file. */
+export const ATTACH_REFUSED = "The file could not be attached.";
+
+/** A checked base64 payload's bytes (`base64!` was checked by the host). */
+function bytesOfBase64(data: string) {
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+/**
+ * A room's attachment (`attach_file`, frame contract 50) → the pod's upload
+ * door, in the page's space, as the person. Answered with what the room's
+ * send carries (`RoomUploadedFile`: `entityId`, `fileName`, `mimeType`,
+ * `size`); a refusal is denied with the door's status in its words.
+ */
+async function attachForFrame(
+  payload: Extract<CellFrameWriteRequest, { op: "attach_file" }>["payload"],
+  lens: CellFrameWriteRequest["lens"],
+  doors: FrameWriteDoors
+): Promise<CellBridgeMutateResult> {
+  const workspaceId = lens.workspaceId;
+  if (!workspaceId) return { status: "denied", error: ATTACH_NEEDS_SPACE };
+  const bytes = bytesOfBase64(payload.data);
+  const file = new Blob([bytes], { type: payload.mimeType });
+  const sent = await (
+    doors.uploadFile ??
+    ((p) =>
+      uploadSessionFile({
+        podUrl: podUrl(),
+        file: p.file,
+        fileName: p.fileName,
+        workspaceId: p.workspaceId,
+        channelId: null,
+      }))
+  )({ file, fileName: payload.fileName, workspaceId });
+  if (!sent.ok) {
+    return {
+      status: "denied",
+      error:
+        sent.status === 413
+          ? "The file is too large to attach."
+          : sent.status === 415 || sent.status === 400
+            ? "This kind of file cannot be attached."
+            : ATTACH_REFUSED,
+    };
+  }
+  return {
+    status: "approved",
+    data: {
+      entityId: sent.fileId,
+      fileName: payload.fileName,
+      mimeType: payload.mimeType,
+      size: bytes.length,
+    },
+  };
 }
 
 /** One checked, stamped write → the pod's governed door → its answer. */
@@ -709,7 +1002,9 @@ export async function writeForFrame(
         );
       }
       case "act":
-        return await actForFrame(client, request.payload, doors);
+        return await actForFrame(client, request.payload, doors, request.lens);
+      case "attach_file":
+        return await attachForFrame(request.payload, request.lens, doors);
       default: {
         // Every op of the one write table has a case: a new op fails the build here.
         const unanswered: never = request;
