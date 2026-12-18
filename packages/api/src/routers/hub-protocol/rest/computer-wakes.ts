@@ -253,6 +253,8 @@ const unavailable = (c: HubContext) =>
  * Who may call either route, then the lease: a computer's own key of its own
  * person, refused before a row is read otherwise. The lease stamp and the
  * device report come first; a CLI below the minimum is refused AFTER them.
+ * Each handler refuses a stale device session itself, before this (the
+ * credential-doors tripwire reads that call in the handler).
  */
 async function admitWaker(c: HubContext): Promise<
   | Response
@@ -263,8 +265,6 @@ async function admitWaker(c: HubContext): Promise<
       said: string;
     }
 > {
-  const stale = refuseStaleDeviceSession(c);
-  if (stale) return stale;
   if (!hasScope(c.get("scopes") as string[], "hub-protocol.read")) {
     return c.json(
       {
@@ -490,6 +490,8 @@ export function registerComputerWakesRoutes(app: HubHono): void {
     },
   });
   app.get("/computers/me/wakes", async (c) => {
+    const stale = refuseStaleDeviceSession(c);
+    if (stale) return stale;
     const caller = await admitWaker(c);
     if (caller instanceof Response) return caller;
     const read = await readWakeList(c, caller.machine, caller.owner);
@@ -524,6 +526,8 @@ export function registerComputerWakesRoutes(app: HubHono): void {
     },
   });
   app.get("/computers/me/wakes/wait", async (c) => {
+    const stale = refuseStaleDeviceSession(c);
+    if (stale) return stale;
     const caller = await admitWaker(c);
     if (caller instanceof Response) return caller;
     const q = ComputerWakesWaitQuerySchema.safeParse({
