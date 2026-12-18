@@ -5604,6 +5604,50 @@
           }
         }
       },
+      "DryRunAutomationRequest": {
+        "type": "object",
+        "properties": {
+          "userId": { "type": "string" },
+          "workspaceId": {
+            "type": ["string", "null"],
+            "description": "Narrows the events read; never widens them."
+          },
+          "eventCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "description": "How many of the latest matching events to walk (default 5)."
+          },
+          "windowDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 90,
+            "description": "How far back to look for them (default 30)."
+          },
+          "definition": {
+            "type": "object",
+            "properties": {
+              "workspaceId": { "type": ["string", "null"] },
+              "name": { "type": "string" },
+              "triggerType": {
+                "$ref": "#/components/schemas/AutomationTriggerType"
+              },
+              "triggerConfig": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "Trigger settings (eventPattern, filters, expression, ...). audience: whose events a POD-WIDE automation answers to: 'me' (default; your own events and your agents') or 'everyone' (any member's, in a space you can see). A space automation ignores it."
+              },
+              "flowDefinition": {
+                "$ref": "#/components/schemas/FlowDefinition"
+              },
+              "metadata": { "type": "object", "additionalProperties": {} },
+              "state": { "type": "object", "additionalProperties": {} }
+            },
+            "required": ["triggerType", "flowDefinition"],
+            "description": "An unsaved automation (POST /automations/dry-run only)."
+          }
+        }
+      },
       "UpdateAutomationRequest": {
         "type": "object",
         "properties": {
@@ -38021,6 +38065,124 @@
         "responses": {
           "200": {
             "description": "Trigger result (run id, status, optional output)",
+            "content": {
+              "application/json": {
+                "schema": { "type": "object", "additionalProperties": {} }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Automation not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/automations/dry-run": {
+      "post": {
+        "tags": ["Automations"],
+        "summary": "Dry-run an unsaved automation",
+        "description": "Previews what the automation in `definition` would do, step by step, on its latest real matching events (default 5): the write each step would make (before and after for an edit), the call outside the pod it would make (never made), and whether it would need approval. Writes nothing.",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DryRunAutomationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Dry-run result: the previewed runs (one per event) and caveats",
+            "content": {
+              "application/json": {
+                "schema": { "type": "object", "additionalProperties": {} }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/automations/{automationId}/dry-run": {
+      "post": {
+        "tags": ["Automations"],
+        "summary": "Dry-run an automation",
+        "description": "Previews what this automation would do, step by step, on its latest real matching events (default 5). Writes nothing and calls nothing outside the pod. Only the person it runs for (or their agent) may preview it.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string" },
+            "required": true,
+            "name": "automationId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DryRunAutomationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Dry-run result: the previewed runs (one per event) and caveats",
             "content": {
               "application/json": {
                 "schema": { "type": "object", "additionalProperties": {} }

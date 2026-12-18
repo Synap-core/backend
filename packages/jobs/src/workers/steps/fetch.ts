@@ -11,23 +11,40 @@ import {
 import { validateExternalUrl, safePublicFetch } from "@synap/shared-utils";
 import type { StepContext } from "../automation-executor-types.js";
 
-export async function executeFetchStep(
-  data: {
-    method: string;
-    url: string;
-    headers: Record<string, string>;
-    body: string;
-  },
+type FetchNodeData = {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  body: string;
+};
+
+type FetchStepOpts = {
+  workspaceId: string;
+  /** The causal-chain producer (see the webhook node's guard in output.ts). */
+  producerAgentUserId?: string | null;
+  /** The run's governed agent (`RunChainContext.actorAgentUserId`). */
+  governedAgentUserId?: string | null;
+};
+
+/** What a fetch step would send, before any secret is resolved. */
+export interface PlannedFetch {
+  resolvedUrl: string;
+  resolvedHeaders: Record<string, string>;
+  resolvedBody: string | undefined;
+}
+
+/**
+ * The PLAN half of {@link executeFetchStep}: both governance guards, the
+ * template resolution and the SSRF check. Throws exactly what the live step
+ * throws before it sends; resolves NO vault secret and sends nothing. Shared
+ * with the automation DRY RUN, which says "would call <url>" from it.
+ */
+export async function planFetchStep(
+  data: FetchNodeData,
   context: StepContext,
   ownerId: string,
-  opts: {
-    workspaceId: string;
-    /** The causal-chain producer (see the webhook node's guard in output.ts). */
-    producerAgentUserId?: string | null;
-    /** The run's governed agent (`RunChainContext.actorAgentUserId`). */
-    governedAgentUserId?: string | null;
-  }
-): Promise<Record<string, unknown>> {
+  opts: FetchStepOpts
+): Promise<PlannedFetch> {
   // CONFUSED-DEPUTY GUARD, the same one the `webhook` node runs: a fetch sends
   // the owner's vault secrets and run data to a URL the run may have chosen.
   // When an agent produced the trigger of a human-owned automation, it fails
@@ -90,6 +107,21 @@ export async function executeFetchStep(
   if (!fetchUrlCheck.valid) {
     throw new Error(`fetch node blocked: ${fetchUrlCheck.reason}`);
   }
+  return { resolvedUrl, resolvedHeaders, resolvedBody };
+}
+
+export async function executeFetchStep(
+  data: FetchNodeData,
+  context: StepContext,
+  ownerId: string,
+  opts: FetchStepOpts
+): Promise<Record<string, unknown>> {
+  const { resolvedUrl, resolvedHeaders, resolvedBody } = await planFetchStep(
+    data,
+    context,
+    ownerId,
+    opts
+  );
 
   // Vault references (`Authorization: vault://secret-id`) are resolved only
   // where the author wrote them, and only toward the origin the author wrote:

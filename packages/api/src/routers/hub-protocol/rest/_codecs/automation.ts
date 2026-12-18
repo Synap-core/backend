@@ -125,6 +125,47 @@ export const TriggerAutomationRequestSchema = z
   })
   .openapi("TriggerAutomationRequest");
 
+/**
+ * POST /automations/dry-run and /automations/{automationId}/dry-run body:
+ * preview what an automation would do on its latest matching events, writing
+ * nothing. `definition` (unsaved) on the first route only.
+ */
+export const DryRunAutomationRequestSchema = z
+  .object({
+    userId: z.string().optional(),
+    workspaceId: uuidQueryParam
+      .nullable()
+      .optional()
+      .describe("Narrows the events read; never widens them."),
+    eventCount: z
+      .number()
+      .int()
+      .min(1)
+      .max(20)
+      .optional()
+      .describe("How many of the latest matching events to walk (default 5)."),
+    windowDays: z
+      .number()
+      .int()
+      .min(1)
+      .max(90)
+      .optional()
+      .describe("How far back to look for them (default 30)."),
+    definition: z
+      .object({
+        workspaceId: uuidQueryParam.nullable().optional(),
+        name: z.string().optional(),
+        triggerType: AutomationTriggerTypeSchema,
+        triggerConfig: TriggerConfigRequestSchema.optional(),
+        flowDefinition: FlowDefinitionSchema,
+        metadata: z.record(z.string(), z.unknown()).optional(),
+        state: z.record(z.string(), z.unknown()).optional(),
+      })
+      .optional()
+      .describe("An unsaved automation (POST /automations/dry-run only)."),
+  })
+  .openapi("DryRunAutomationRequest");
+
 /** POST /automations/{automationId}/activate|pause request body. */
 export const AutomationLifecycleRequestSchema = z
   .object({
