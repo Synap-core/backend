@@ -39,7 +39,6 @@ import {
   events,
   EventRepository,
   focusSessions,
-  gte,
   ilike,
   inArray,
   isNotNull,
@@ -51,6 +50,7 @@ import {
   projectTracks,
   relations,
   releaseStatusSignal,
+  repoState,
   sql,
   trackParticipants,
   users,
@@ -58,6 +58,7 @@ import {
   type StatusSignalEpisode,
 } from "@synap/database";
 import type { ProjectTrack } from "@synap/database/schema";
+import { readEvents } from "@synap/database/read-events";
 import type { SQL } from "drizzle-orm";
 import { emitSideEffects } from "@synap/events";
 import { pushStatusSignal } from "./status-realtime.js";
@@ -506,21 +507,32 @@ async function devCandidates(
   now: Date,
   result: { unrouted: number }
 ): Promise<SignalCandidate[]> {
-  const repoOf = drizzleSql`lower(${events.data}->>'repo')`;
-  const rows = await db
-    .selectDistinctOn([repoOf], {
-      id: events.id,
-      data: events.data,
-      userId: events.userId,
-    })
-    .from(events)
-    .where(
-      and(
-        eq(events.type, DEV_LOOP_EVENT_TYPES.repoSnapshot),
-        gte(events.timestamp, new Date(now.getTime() - SNAPSHOT_LOOKBACK_MS))
-      )
-    )
-    .orderBy(repoOf, desc(events.timestamp));
+  // The newest snapshot of each repo, off its projection (`repo_state`,
+  // 0548) joined to the event inside the window: the newest per key, then
+  // the newest key per repo, is the newest per repo.
+  const rows = await readEvents(
+    {
+      types: [DEV_LOOP_EVENT_TYPES.repoSnapshot],
+      since: new Date(now.getTime() - SNAPSHOT_LOOKBACK_MS),
+    },
+    (ev) =>
+      db
+        .selectDistinctOn([repoState.repo], {
+          id: ev.c.id,
+          data: ev.c.data,
+          userId: ev.c.userId,
+        })
+        .from(repoState)
+        .innerJoin(
+          ev.from,
+          and(
+            eq(ev.c.id, repoState.eventId),
+            eq(ev.c.timestamp, repoState.eventAt)
+          )
+        )
+        .where(ev.where)
+        .orderBy(repoState.repo, desc(ev.c.timestamp))
+  );
   if (rows.length === 0) return [];
   // The owners a snapshot's poster may READ (owner or roster), as its
   // sessions and culprit facts are read: another person's `main red: …`

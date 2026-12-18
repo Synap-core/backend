@@ -7332,6 +7332,30 @@ CREATE INDEX IF NOT EXISTS "event_outbox_subject_idx"
   ON "event_outbox" ("subject_key", "seq")
   WHERE "emitted_at" IS NULL AND "parked_at" IS NULL;
 
+-- 0548: the events log's projections (design 4bf699b6, L1): the newest
+-- snapshot per repo and the newest activity per session, POINTERS to their
+-- event, written by triggers on `events` (0548 creates the functions and the
+-- triggers, and backfills). Mirrors 0548_event_projections.sql's tables.
+CREATE TABLE IF NOT EXISTS "repo_state" (
+  "repo"          text        NOT NULL,
+  "user_id"       text        NOT NULL,
+  "workspace_key" text        NOT NULL DEFAULT '',
+  "session_key"   text        NOT NULL DEFAULT '',
+  "event_id"      uuid        NOT NULL,
+  "event_at"      timestamptz NOT NULL,
+  PRIMARY KEY ("repo", "user_id", "workspace_key", "session_key")
+);
+
+CREATE TABLE IF NOT EXISTS "session_activity" (
+  "session_id"    uuid        NOT NULL,
+  "user_id"       text        NOT NULL,
+  "workspace_key" text        NOT NULL DEFAULT '',
+  "subject_key"   text        NOT NULL DEFAULT '',
+  "event_id"      uuid        NOT NULL,
+  "event_at"      timestamptz NOT NULL,
+  PRIMARY KEY ("session_id", "user_id", "workspace_key", "subject_key")
+);
+
 CREATE INDEX IF NOT EXISTS "event_outbox_emitted_idx"
   ON "event_outbox" ("emitted_at") WHERE "emitted_at" IS NOT NULL;
 

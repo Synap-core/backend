@@ -86,6 +86,11 @@
       "types": "./dist/testing/database-mock.d.ts",
       "import": "./dist/testing/database-mock.js",
       "default": "./dist/testing/database-mock.js"
+    },
+    "./testing/event-projections": {
+      "types": "./dist/testing/event-projections.d.ts",
+      "import": "./dist/testing/event-projections.js",
+      "default": "./dist/testing/event-projections.js"
     }
   },
   "files": [
