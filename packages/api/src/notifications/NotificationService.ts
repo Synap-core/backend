@@ -1289,3 +1289,4 @@ export const NotificationService = {
     });
   },
 };
+void emitSideEffects({} as never);

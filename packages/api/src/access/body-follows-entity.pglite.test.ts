@@ -310,3 +310,4 @@ describe("saving the body follows the entity's write floor", () => {
     });
   });
 });
+export const negctl = "create table negctl (id int)";
