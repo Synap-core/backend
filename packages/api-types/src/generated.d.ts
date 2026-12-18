@@ -2225,6 +2225,32 @@ export type DevTimelineEvent = DevTimelineEventBase & ({
 		/** The post holds more than its line. */
 		truncated: boolean;
 	};
+} | {
+	/**
+	 * A link of this session was let go (`released`) or found never true
+	 * (`voided`). The row is kept (a link is never deleted to express a
+	 * change): who, when and why come from it.
+	 */
+	kind: "link_released";
+	/** {@link linkReleasedLine}. */
+	line: string;
+	link: {
+		/** `out`: this session's own link; `in`: another's link to it. */
+		direction: "in" | "out";
+		id: string;
+		/** The other end; `title` null when the reader may not see it. */
+		other: {
+			id: string;
+			kind: string;
+			title: string | null;
+		};
+		reason: string | null;
+		/** The link that replaces it. */
+		replacedBy: string | null;
+		state: "released" | "voided";
+		/** The link type (`blocked_by`, `serves`, …). */
+		type: string;
+	};
 });
 declare const TIMELINE_WITHHELD_SOURCES: readonly [
 	"dev_facts",
@@ -17734,6 +17760,12 @@ export interface CurrentHold extends Required<HoldSubjectRef> {
 	/** The person the paused thing's move was attributed to. */
 	userId: string;
 	workspaceId: string | null;
+	/**
+	 * When a dated hold resumes, as an instant (ISO): the start of its day in
+	 * the owner's zone (THE TRIGGER rule, `holdResumesAt`), a time at its
+	 * instant. Null when nothing resumes it on a date.
+	 */
+	resumesAt: string | null;
 	/** `until.date` has come: the resume sweep resumes it. */
 	resumeDue: boolean;
 	/** `reviewBy` has passed: a signal for the watcher, never a move. */
@@ -37797,6 +37829,8 @@ export interface WorkGraphHold {
 	sessionId: string;
 	status: string;
 	hold: CurrentHold["hold"];
+	/** When it resumes on its date, as an instant in the owner's zone; null = no date. */
+	resumesAt: string | null;
 	/** `until.date` has come: the hourly sweep resumes it. */
 	resumeDue: boolean;
 	/** `reviewBy` has passed. */
@@ -37859,6 +37893,14 @@ export interface WorkGraphDecision {
 	askSessionId: string | null;
 	/** The session the decision came from, when stamped. */
 	sourceSessionId: string | null;
+	/** When it should be answered, as written (`answerBy`). Absent = none. */
+	answerBy?: string;
+	/**
+	 * When `answerBy` falls due, as an instant: the END of a whole day in the
+	 * decision owner's zone (THE DEADLINE rule, `dueAtIn`, the timeout sweep's
+	 * own), a time at its instant. Absent with no valid `answerBy`.
+	 */
+	dueAt?: string;
 }
 /**
  * A thing a node is ABOUT (its subject) or waits on that is not a decision:
@@ -37998,6 +38040,11 @@ export type WorkGraphNode = Awaited<ReturnType<typeof projectSessionRows>>[numbe
 	 * closed step as done, as `deriveStepReadiness` does).
 	 */
 	closedAs?: SessionClosedAs;
+	/**
+	 * When `dueBy` falls due, as an instant: the END of that day in the
+	 * owner's zone (`stepDueAt`, THE DEADLINE rule). ABSENT with no `dueBy`.
+	 */
+	dueAt?: string;
 	dueBy?: string;
 	/**
 	 * Who has it now (`readSessionHolder`'s derivation, `attachSessionHolder`):
@@ -38057,6 +38104,7 @@ declare const WORK_GRAPH_APP_NODE_FIELDS: readonly [
 	"skipped",
 	"plannedFor",
 	"dueBy",
+	"dueAt",
 	"closedAs"
 ];
 export type WorkGraphAppNode = Pick<WorkGraphNode, (typeof WORK_GRAPH_APP_NODE_FIELDS)[number]>;

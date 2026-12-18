@@ -553,6 +553,10 @@
           "limit": {
             "description": "Max relations returned, newest first (default 50, max 100).",
             "type": "number"
+          },
+          "includeReleased": {
+            "description": "Also links let go (`released`: state, reason, who).",
+            "type": "boolean"
           }
         },
         "required": ["entityId"]
@@ -2644,6 +2648,11 @@
             "items": {
               "type": "string"
             }
+          },
+          "removeBlockedByReason": {
+            "description": "Why the removed ones stop holding (kept).",
+            "type": "string",
+            "maxLength": 500
           },
           "alsoServesTrackIds": {
             "description": "Goals this session ALSO serves, beside `trackId` (a `serves` link each). Reported per id on `servesLinks`.",
