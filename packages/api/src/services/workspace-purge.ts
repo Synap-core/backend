@@ -34,28 +34,6 @@ export interface PurgedWorkspace {
   owed: OwedEvent[];
 }
 
-/** The facts a purge owes: one per removed entity and document, then the space's. */
-export function workspacePurgeFacts(args: {
-  workspaceId: string;
-  userId: string;
-  purged: Pick<PurgeWorkspaceResult, "entityIds" | "documentIds">;
-}): OwedFact[] {
-  const removed = (subjectType: string, subjectId: string): OwedFact => ({
-    subjectType,
-    action: "delete",
-    subjectId,
-    userId: args.userId,
-    workspaceId: args.workspaceId,
-    data: {},
-    delivery: "full",
-  });
-  return [
-    ...args.purged.entityIds.map((id) => removed("entity", id)),
-    ...args.purged.documentIds.map((id) => removed("document", id)),
-    removed("workspace", args.workspaceId),
-  ];
-}
-
 export async function purgeWorkspaceOwingFacts(args: {
   workspaceId: string;
   userId: string;
@@ -69,7 +47,38 @@ export async function purgeWorkspaceOwingFacts(args: {
     const repo = new WorkspaceRepository(tx, echoes.repo);
     const purged = await repo.purgeWorkspaceData(args.workspaceId);
     await repo.delete(args.workspaceId, args.userId);
-    const owed = await oweEvents(tx, workspacePurgeFacts({ ...args, purged }));
+    // Each removed row is its own subject: one batched insert. The facts are
+    // object literals so the catalog tripwire reads every type owed here.
+    const { workspaceId, userId } = args;
+    const owed = await oweEvents(tx, [
+      ...purged.entityIds.map((id): OwedFact => ({
+        subjectType: "entity",
+        action: "delete",
+        subjectId: id,
+        userId,
+        workspaceId,
+        data: {},
+        delivery: "full",
+      })),
+      ...purged.documentIds.map((id): OwedFact => ({
+        subjectType: "document",
+        action: "delete",
+        subjectId: id,
+        userId,
+        workspaceId,
+        data: {},
+        delivery: "full",
+      })),
+      {
+        subjectType: "workspace",
+        action: "delete",
+        subjectId: workspaceId,
+        userId,
+        workspaceId,
+        data: {},
+        delivery: "full",
+      },
+    ]);
     return { purged, owed };
   });
   await echoes.flush();
