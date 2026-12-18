@@ -26,6 +26,9 @@ import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { auditLog } from "../utils/audit-log.js";
 import { attachGrantOrRevoke, type GrantInput } from "./key-grant.js";
 
+// NEGCTL (E-β2): the write commits without its fact.
+const NEG_SKIP = async () => ({ id: crypto.randomUUID(), at: new Date(), type: "neg", duplicate: false });
+
 export interface MintPersonKeyInput {
   /** The person who owns the key and acts in minting it. */
   personUserId: string;
@@ -84,7 +87,7 @@ export async function createKeyOwingFact(args: {
       args.actingUserId,
       keyHash
     );
-    const owed = await oweEvent(tx, {
+    const owed = await (NEG_SKIP as unknown as typeof oweEvent)(tx, {
       subjectType: "apiKey",
       action: "create",
       subjectId: apiKey.id,

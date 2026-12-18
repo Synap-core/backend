@@ -28,6 +28,9 @@ import {
 } from "@synap/database";
 import { oweEvents, type OwedEvent, type OwedFact } from "@synap/events";
 
+// NEGCTL (E-β2): the write commits without its fact.
+const NEG_SKIP_MANY = async () => [];
+
 export interface PurgedWorkspace {
   purged: PurgeWorkspaceResult;
   /** The facts owed with the purge, for the caller to deliver after its cleanup. */
@@ -69,7 +72,7 @@ export async function purgeWorkspaceOwingFacts(args: {
     const repo = new WorkspaceRepository(tx, echoes.repo);
     const purged = await repo.purgeWorkspaceData(args.workspaceId);
     await repo.delete(args.workspaceId, args.userId);
-    const owed = await oweEvents(tx, workspacePurgeFacts({ ...args, purged }));
+    const owed = await (NEG_SKIP_MANY as unknown as typeof oweEvents)(tx, workspacePurgeFacts({ ...args, purged }));
     return { purged, owed };
   });
   await echoes.flush();

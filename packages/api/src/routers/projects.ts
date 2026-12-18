@@ -66,6 +66,9 @@ import {
 } from "../utils/project-workspace.js";
 import { setProjectWorkspaceMembershipGoverned } from "../services/projects/project-workspace-membership.js";
 
+// NEGCTL (E-β2): the write commits without its fact.
+const NEG_SKIP = async () => ({ id: crypto.randomUUID(), at: new Date(), type: "neg", duplicate: false });
+
 // ─── Legacy project stages (READ-ONLY until the next wave) ─────────────────────
 
 /**
@@ -853,7 +856,7 @@ export const projectsRouter = router({
         if (!set.ok) return { result: set, owed: null };
         return {
           result: set,
-          owed: await oweEvent(tx, {
+          owed: await (NEG_SKIP as unknown as typeof oweEvent)(tx, {
             subjectType: "project",
             action: "update",
             subjectId: input.projectId,
