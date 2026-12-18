@@ -25,7 +25,10 @@ const h = vi.hoisted(() => ({
   libraryThrow: false,
   owedThrow: false,
   owedProposed: [] as unknown[],
-  purpose: null as null | { kind: "personal" | "team"; subject?: { name: string } },
+  purpose: null as null | {
+    kind: "personal" | "team";
+    subject?: { name: string };
+  },
   purposeThrow: false,
 }));
 

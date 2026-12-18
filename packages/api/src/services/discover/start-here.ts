@@ -19,10 +19,7 @@ import {
 } from "./profile-ranking.js";
 import type { StatusOfInclude } from "@synap-core/types/units";
 import type { StartHere, StartHereUnavailable } from "./discover.js";
-import {
-  podScopeText,
-  type PodScopeText,
-} from "@synap-core/types/pod-purpose";
+import { podScopeText, type PodScopeText } from "@synap-core/types/pod-purpose";
 import { readPodPurpose } from "../pod-purpose/pod-purpose.js";
 import { readLooseEnds } from "./loose-ends.js";
 import { readOpenGoals } from "./open-goals.js";
