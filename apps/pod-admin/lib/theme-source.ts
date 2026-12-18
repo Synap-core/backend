@@ -17,7 +17,7 @@
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { callPodQuery } from "./pod-trpc";
+import { callPodQueryAnonymous } from "./pod-trpc";
 import { compileTheme } from "./theme-file";
 
 /** The SSOT mirror, traced into the standalone image by next.config.ts. */
@@ -95,11 +95,7 @@ function compileStored(theme: PodTheme): string | null {
 }
 
 async function refreshFromPod(): Promise<void> {
-  const res = await callPodQuery<PodTheme>(
-    "consoleTheme.get",
-    undefined,
-    new Headers()
-  );
+  const res = await callPodQueryAnonymous<PodTheme>("consoleTheme.get");
   const now = Date.now();
   if (!res.ok) {
     // An older pod has no such procedure, or the pod is busy: keep what we had
