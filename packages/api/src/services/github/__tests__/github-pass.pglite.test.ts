@@ -34,6 +34,9 @@ vi.setConfig({ testTimeout: 120_000 });
 
 const holder = vi.hoisted(() => ({
   db: undefined as unknown,
+  pg: undefined as
+    | undefined
+    | { query: (sql: string, params?: unknown[]) => Promise<unknown> },
   enrolled: true,
   cp: "https://cp.test" as string | null,
   purposes: [] as string[],
@@ -73,6 +76,26 @@ vi.mock("@synap/database", async (importOriginal) => {
 vi.mock("@synap-core/core/control-plane-url", () => ({
   controlPlaneBaseUrl: () => holder.cp,
 }));
+
+// The fact is owed for real (`oweEvent`, into `event_outbox`); its delivery
+// appends the ONE `events` row here, in PGlite (the real one appends through
+// the pool's repository).
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    dispatchOwed: async (owed: { id: string }) => {
+      await holder.pg!.query(
+        `insert into events (id, timestamp, type, subject_id, subject_type, user_id, workspace_id, session_id, source, data, metadata)
+         select id, created_at, type, payload->>'subjectId', payload->>'subjectType', user_id, workspace_id::text,
+                (payload->>'sessionId')::uuid, payload->>'source', payload->'data', '{}'::jsonb
+           from event_outbox where id = $1`,
+        [owed.id]
+      );
+      return 1;
+    },
+  };
+});
 
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
@@ -202,6 +225,7 @@ beforeAll(async () => {
        on "channel_members" ("channel_id", "member_id");`
   );
   holder.db = drizzle(client, { schema });
+  holder.pg = client;
   await q(
     `insert into users (id, email, name, user_type, agent_type, host_user_id) values
       ($1, 'o@x.test', 'Owner', 'human', null, null),
@@ -287,6 +311,11 @@ describe("the live claimed run gets its pass", () => {
       repositories: ["Synap-core/backend"],
     });
     expect(JSON.stringify(ev)).not.toContain(TOKEN);
+    const owed = await q(
+      `select payload from event_outbox where type = 'github.pass_minted'`
+    );
+    expect(owed.length).toBeGreaterThan(0);
+    expect(JSON.stringify(owed)).not.toContain(TOKEN);
   });
 
   it("no repositories asked = every granted one", async () => {

@@ -31,8 +31,6 @@
  * still push in that hour.
  */
 
-import { randomUUID } from "node:crypto";
-
 import { createLogger } from "@synap-core/core";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
 import type { AgentGithubPushGrant } from "@synap-core/types/preferences/model";
@@ -48,6 +46,7 @@ import {
   readPodEnrollment,
 } from "@synap/database";
 import { userPreferences } from "@synap/database/schema";
+import { dispatchOwed, oweEvent } from "@synap/events";
 
 import { GITHUB_PASS_PERMISSIONS } from "../../connectors/github-app-permissions.js";
 import { isSecureControlPlane } from "../renderers/control-plane-transport.js";
@@ -410,38 +409,41 @@ export async function mintGithubPass(
         : { ...GITHUB_PASS_PERMISSIONS },
   };
 
-  // The trail, without the token. Best effort, like every audit append: the
-  // Control Plane keeps its own line of the mint.
-  await database
-    .insert(events)
-    .values({
-      id: randomUUID(),
-      timestamp: new Date(),
-      type: GITHUB_PASS_MINTED_EVENT_TYPE,
-      subjectId: p.sessionId,
-      subjectType: "focus_session",
-      userId: p.ownerId,
-      source: "system",
-      workspaceId: p.workspaceId ?? null,
-      sessionId: p.sessionId,
-      data: {
-        agentUserId: p.agentUserId,
-        process: p.processKey,
-        epoch: p.epoch,
-        repositories: pass.repositories,
-        permissions: pass.permissions,
-        expiresAt: pass.expiresAt,
-      },
-      metadata: {},
-    })
-    .catch((err: unknown) =>
-      logger.warn(
-        {
-          sessionId: p.sessionId,
-          err: err instanceof Error ? err.message : "unknown",
+  // The trail, without the token: the pass writes nothing else to the pod, so
+  // its fact is owed in a transaction of its own and delivered at once (the
+  // next ask counts it). Best effort, like every audit append: the Control
+  // Plane keeps its own line of the mint.
+  try {
+    const owed = await database.transaction((tx) =>
+      oweEvent(tx, {
+        type: GITHUB_PASS_MINTED_EVENT_TYPE,
+        subjectType: "focus_session",
+        subjectId: p.sessionId,
+        action: "pass_minted",
+        userId: p.ownerId,
+        workspaceId: p.workspaceId ?? null,
+        sessionId: p.sessionId,
+        source: "system",
+        data: {
+          agentUserId: p.agentUserId,
+          process: p.processKey,
+          epoch: p.epoch,
+          repositories: pass.repositories,
+          permissions: pass.permissions,
+          expiresAt: pass.expiresAt,
         },
-        "github pass: event not recorded"
-      )
+        delivery: "log",
+      })
     );
+    await dispatchOwed(owed);
+  } catch (err) {
+    logger.warn(
+      {
+        sessionId: p.sessionId,
+        err: err instanceof Error ? err.message : "unknown",
+      },
+      "github pass: event not recorded"
+    );
+  }
   return pass;
 }
