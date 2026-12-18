@@ -9,19 +9,26 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // ─── Mocks ──────────────────────────────────────────────────────────────────
 
-vi.mock("@synap/database", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@synap/database")>()),
-  db: {
+vi.mock("@synap/database", async (importOriginal) => {
+  const mockDb: Record<string, any> = {
     insert: vi.fn(),
     query: {
       channels: {
         findFirst: vi.fn(),
       },
     },
-  },
-  eq: vi.fn((a, b) => ({ type: "eq", a, b })),
-  and: vi.fn((...args) => ({ type: "and", args })),
-}));
+  };
+  // The feed message is written in a transaction (its nudge fact joins it).
+  mockDb.transaction = vi.fn(async (fn: (tx: unknown) => unknown) =>
+    fn(mockDb)
+  );
+  return {
+    ...(await importOriginal<typeof import("@synap/database")>()),
+    db: mockDb,
+    eq: vi.fn((a, b) => ({ type: "eq", a, b })),
+    and: vi.fn((...args) => ({ type: "and", args })),
+  };
+});
 
 vi.mock("@synap/database/schema", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/database/schema")>()),
@@ -68,7 +75,7 @@ vi.mock("../notifications/NotificationService.js", () => ({
 }));
 
 vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
+  ...(await importOriginal<typeof import("@synap/events")>()),
   emitSideEffects: vi.fn(),
 }));
 
