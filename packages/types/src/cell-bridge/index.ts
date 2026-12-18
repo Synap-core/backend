@@ -330,7 +330,6 @@ export {
   engineRiverKeyOf,
   engineRiverMembers,
   engineRiverModel,
-  engineRiverPickHoldsPerson,
   engineRiverPickId,
   engineRiverWhenOf,
   parseEngineRiverPick,
