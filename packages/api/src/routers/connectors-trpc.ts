@@ -43,6 +43,7 @@ import {
 } from "@synap/database";
 import {
   capabilities,
+  links,
   secrets,
   tools,
   workspaces,
@@ -106,7 +107,14 @@ import type { SyncConnectorConnection } from "../connectors/SyncConnector.js";
 import { findUserDefaultWorkspaceId } from "../utils/user-default-workspace.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { ASK_INVALID_PREFIX } from "@synap-core/types/ask";
-import { resolveServiceName } from "@synap-core/types/service-marks";
+import {
+  resolveServiceName,
+  sourceDisplayName,
+} from "@synap-core/types/service-marks";
+import {
+  collapseSharedConnections,
+  connectionRowState,
+} from "../services/event-sync/source-connection-rows.js";
 import {
   describeProvideRefusal,
   loadOwedProvideAsk,
@@ -491,6 +499,13 @@ export const connectorsRouter = router({
           id: i.uniqueKey,
           provider: i.provider,
           displayName: i.displayName,
+          // The ONE name a surface shows: the service, never the broker
+          // (Sources wave 9783abbc, defect 6).
+          sourceName: sourceDisplayName({
+            provider: i.uniqueKey,
+            capabilityName: i.displayName,
+            fallback: i.provider,
+          }),
           ...deriveProviderConnection(providerConn, i.uniqueKey),
           syncKinds: syncKindsByProvider.get(i.uniqueKey),
         })),
@@ -1612,16 +1627,26 @@ export const connectorsRouter = router({
    * identity the sync door and connection governance rules key on.
    * `capabilityName` names the row (the tool it connects); `providerId` is the
    * broker key, null for a connection no broker holds (token, vault key).
+   * `sourceName` is the ONE name a surface shows (`sourceDisplayName`: the
+   * service the person knows, never the broker; Sources wave 9783abbc,
+   * defect 6). `orphan` = its capability row is gone (a connection whose
+   * tool was removed): offer Remove, never delete it here (founder default 8).
+   * `status` is `error` only when an ENABLED kind failed, and then `failure`
+   * says why as ONE remedy (defect 8); `ownedByCaller` = the caller owns it
+   * (its Source page is theirs to open). One broker connection registered
+   * under several capabilities is ONE row (`registryConnectionIds`, `spaces`).
    * `accountEmail` is not stored on the pod — returned `null`.
    *
    * What each connection may reach: `scopes` = the OAuth scopes its provider
    * granted (`null` = not reported, or not read yet: `scopesReadAt` null),
    * `scopesSource` (`granted`), `scopesReadAt`. Never the requested scopes.
    */
-  allConnections: podAdminProcedure.query(async () => {
+  allConnections: podAdminProcedure.query(async ({ ctx }) => {
     const registry = await db
       .select({
         id: secrets.id,
+        userId: secrets.userId,
+        name: secrets.name,
         capabilityId: secrets.capabilityId,
         accountHint: secrets.accountHint,
         workspaceId: secrets.workspaceId,
@@ -1660,9 +1685,43 @@ export const connectorsRouter = router({
           ).map((c) => [c.id, c.name] as const)
     );
     const providerByCapability = new Map<string, string | null>();
-    for (const capabilityId of capabilityIds) {
+    // A removed capability has no tools left to name a provider: only the
+    // capabilities still here are resolved (an orphan is named from its own
+    // credential, below).
+    for (const capabilityId of capabilityIds.filter((id) =>
+      capabilityNames.has(id)
+    )) {
       const keys = await resolveCapabilityNangoProviderKeys(capabilityId);
       providerByCapability.set(capabilityId, keys[0] ?? null);
+    }
+    // The service each capability's tools declare (`metadata.service`), and
+    // their names: what names the source as the person knows it. One read.
+    const toolsByCapability = new Map<
+      string,
+      Array<{ name: string; service: string | null }>
+    >();
+    if (capabilityIds.length > 0) {
+      const memberTools = await db
+        .select({
+          capabilityId: links.toId,
+          name: tools.name,
+          service: drizzleSql<string | null>`${tools.metadata} ->> 'service'`,
+        })
+        .from(links)
+        .innerJoin(tools, eq(drizzleSql`${tools.id}::text`, links.fromId))
+        .where(
+          and(
+            eq(links.fromType, "tool"),
+            eq(links.toType, "capability"),
+            eq(links.linkType, "member_of"),
+            inArray(links.toId, capabilityIds)
+          )
+        );
+      for (const t of memberTools) {
+        const list = toolsByCapability.get(t.capabilityId) ?? [];
+        list.push({ name: t.name, service: t.service });
+        toolsByCapability.set(t.capabilityId, list);
+      }
     }
 
     const workspaceIds = [
@@ -1679,31 +1738,57 @@ export const connectorsRouter = router({
       if (ws) workspaceNames.set(workspaceId, ws.name);
     }
 
-    return registry.map((r) => {
+    const rows = registry.map((r) => {
       const runs = statuses.filter((s) => s.connectionId === r.id);
       const lastRunAt = runs
         .map((s) => s.lastRunAt)
         .filter((t): t is string => !!t)
         .sort()
         .pop();
-      const status =
-        r.connectionState === "needs_reauth"
-          ? "needs_reauth"
-          : runs.some((s) => s.phase === "failed")
-            ? "error"
-            : "active";
+      const { status, failure } = connectionRowState(
+        r.connectionState ?? null,
+        runs
+      );
+      const capabilityName = r.capabilityId
+        ? (capabilityNames.get(r.capabilityId) ?? null)
+        : null;
+      const providerId =
+        runs[0]?.provider ??
+        (r.capabilityId ? providerByCapability.get(r.capabilityId) : null) ??
+        null;
+      const tool =
+        (r.capabilityId
+          ? (toolsByCapability.get(r.capabilityId) ?? [])
+          : []
+        ).find((t) => t.service) ??
+        (r.capabilityId
+          ? toolsByCapability.get(r.capabilityId)?.[0]
+          : undefined);
+      const orphan = !!r.capabilityId && !capabilityNames.has(r.capabilityId);
       return {
         connectionId: r.accountHint!,
         registryConnectionId: r.id,
+        ownerId: r.userId,
+        ownedByCaller: r.userId === ctx.userId,
         capabilityId: r.capabilityId,
         /** The tool's name; null only when its capability row is gone. */
-        capabilityName: r.capabilityId
-          ? (capabilityNames.get(r.capabilityId) ?? null)
-          : null,
-        providerId:
-          runs[0]?.provider ??
-          (r.capabilityId ? providerByCapability.get(r.capabilityId) : null) ??
-          null,
+        capabilityName,
+        sourceName: sourceDisplayName({
+          service: tool?.service ?? null,
+          provider: providerId ?? tool?.name ?? null,
+          capabilityName,
+          // A removed capability left only the credential: its own name may
+          // still name the service ("google"), else say what is known.
+          fallback: orphan
+            ? sourceDisplayName({
+                service: r.name,
+                fallback: "A connection whose tool was removed",
+              })
+            : null,
+        }),
+        orphan,
+        failure,
+        providerId,
         workspaceId: r.workspaceId ?? null,
         workspaceName: r.workspaceId
           ? (workspaceNames.get(r.workspaceId) ?? null)
@@ -1720,5 +1805,6 @@ export const connectorsRouter = router({
         createdAt: r.createdAt,
       };
     });
+    return collapseSharedConnections(rows);
   }),
 });

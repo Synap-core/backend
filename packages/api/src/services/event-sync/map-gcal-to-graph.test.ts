@@ -7,6 +7,8 @@ import {
   startBucketWindow,
   type GCalItem,
 } from "./map-gcal-to-graph.js";
+import { emptySyncGraph, mergeSyncGraph } from "./sync-graph.js";
+import { eventRefreshPatch } from "./event-refresh.js";
 
 // Literal `events.list` item shape (fields per the Calendar v3 Events resource).
 const timed: GCalItem = {
@@ -201,5 +203,114 @@ describe("mapGcalToGraph — degenerate", () => {
     })!;
     const person = g.graph.entities.find((e) => e.profileSlug === "person")!;
     expect(person.title).toBe("founder");
+  });
+});
+
+describe("a recurring event lands as ONE record (Sources wave 9783abbc, defect 9)", () => {
+  const WEEK = 7 * 86_400_000;
+  const now = Date.now();
+  // 11 occurrences of one weekly series, 5 past and 6 upcoming, read one per
+  // item (`singleEvents: true`), each with its own attendee.
+  const occurrences: GCalItem[] = Array.from({ length: 11 }, (_, i) => {
+    const start = new Date(now + (i - 5) * WEEK + 3_600_000);
+    return {
+      id: `wash_${i}`,
+      recurringEventId: "wash",
+      summary: "Laver ses cheveux",
+      start: { dateTime: start.toISOString() },
+      end: { dateTime: new Date(start.getTime() + 1_800_000).toISOString() },
+      htmlLink: `https://www.google.com/calendar/event?eid=${i}`,
+      attendees: [{ email: `guest${i % 2}@acme-corp.io` }],
+    };
+  });
+
+  function fold(items: GCalItem[]) {
+    const graph = emptySyncGraph();
+    for (const item of items)
+      mergeSyncGraph(graph, mapGcalToGraph(item)!.graph);
+    return graph;
+  }
+
+  it("11 occurrences sharing a series give one event, dated by the next upcoming one", () => {
+    const graph = fold(occurrences);
+    const events = graph.entities.filter((e) => e.profileSlug === "event");
+    expect(events).toHaveLength(1);
+    const next = (occurrences[5]!.start as { dateTime: string }).dateTime;
+    expect(events[0]).toMatchObject({
+      ref: "event:wash",
+      identity: { source: "google", externalId: "wash" },
+      properties: {
+        recurring: true,
+        seriesId: "wash",
+        googleEventId: "wash",
+        startDate: next,
+        nextOccurrence: next,
+      },
+    });
+    // Everyone who attends any occurrence read.
+    expect(
+      (events[0]!.properties.attendees as Array<{ email: string }>)
+        .map((a) => a.email)
+        .sort()
+    ).toEqual(["guest0@acme-corp.io", "guest1@acme-corp.io"]);
+  });
+
+  it("the order occurrences arrive in never changes the date", () => {
+    const reversed = fold([...occurrences].reverse());
+    const event = reversed.entities.find((e) => e.profileSlug === "event")!;
+    expect(event.properties.startDate).toBe(
+      (occurrences[5]!.start as { dateTime: string }).dateTime
+    );
+  });
+
+  it("a series with no upcoming occurrence shows its latest one", () => {
+    const past = fold(occurrences.slice(0, 5));
+    const event = past.entities.find((e) => e.profileSlug === "event")!;
+    expect(event.properties.startDate).toBe(
+      (occurrences[4]!.start as { dateTime: string }).dateTime
+    );
+  });
+
+  it("an event with no series is unchanged: its own id, no series fields", () => {
+    const one = mapGcalToGraph(timed)!;
+    const event = one.graph.entities.find((e) => e.profileSlug === "event")!;
+    expect(event.ref).toBe("event:gcal_abc123");
+    expect(event.properties).not.toHaveProperty("recurring");
+    expect(event.properties).not.toHaveProperty("seriesId");
+  });
+});
+
+describe("eventRefreshPatch: a refresh writes only what changed (defect 4)", () => {
+  it("an event read again unchanged writes nothing; a moved one writes its new time", () => {
+    const stored = { startDate: "2026-07-16T15:30:00Z", location: "Paris" };
+    expect(eventRefreshPatch(stored, { ...stored })).toEqual({});
+    expect(
+      eventRefreshPatch(stored, {
+        ...stored,
+        startDate: "2026-07-17T15:30:00Z",
+      })
+    ).toEqual({ startDate: "2026-07-17T15:30:00Z" });
+  });
+
+  it("a series keeps its stored next occurrence over a later one read on another page", () => {
+    const now = Date.parse("2026-12-18T12:00:00Z");
+    const stored = {
+      recurring: true,
+      startDate: "2026-12-20T09:00:00Z",
+      nextOccurrence: "2026-12-20T09:00:00Z",
+    };
+    const later = {
+      recurring: true,
+      startDate: "2026-12-27T09:00:00Z",
+      nextOccurrence: "2026-12-27T09:00:00Z",
+    };
+    expect(eventRefreshPatch(stored, later, now)).toEqual({});
+    // Once the stored one has passed, the next upcoming one replaces it.
+    expect(
+      eventRefreshPatch(stored, later, Date.parse("2026-12-21T00:00:00Z"))
+    ).toEqual({
+      startDate: "2026-12-27T09:00:00Z",
+      nextOccurrence: "2026-12-27T09:00:00Z",
+    });
   });
 });

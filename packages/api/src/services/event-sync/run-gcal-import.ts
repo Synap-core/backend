@@ -29,20 +29,10 @@ import {
   GOOGLE_PROVIDER,
 } from "./map-gcal-to-graph.js";
 import type { SyncGraphEntity } from "./sync-graph.js";
+import { eventRefreshPatch } from "./event-refresh.js";
 import type { SyncKindContext, SyncWriteTx } from "./sync-kind-registry.js";
 import { registerDeclaredSyncKind } from "./declared-sync-kind.js";
 import { GOOGLE_EVENT_MAPPING } from "./google-sync-mappings.js";
-
-/** Event properties a later sync may legitimately change. */
-const VOLATILE_EVENT_PROPERTIES = [
-  "startDate",
-  "endDate",
-  "isAllDay",
-  "location",
-  "calendarLink",
-  "description",
-  "attendees",
-] as const;
 
 // ── Layer-2 dedup ───────────────────────────────────────────────────────────────
 
@@ -58,9 +48,15 @@ async function findExistingEvent(
   googleEventId: string | null,
   title: string,
   startDate: string,
-  isAllDay: boolean
+  isAllDay: boolean,
+  /**
+   * A series is found by its own id only: its date is one occurrence's, and
+   * the title + hour bucket would adopt a single occurrence an older sync
+   * imported as the series (founder default 4: those stay as they are).
+   */
+  recurring = false
 ): Promise<string | null> {
-  const window = startBucketWindow(startDate, isAllDay);
+  const window = recurring ? null : startBucketWindow(startDate, isAllDay);
   if (!window && !googleEventId) return null;
   const inBucket = window
     ? drizzleSql`(${entities.properties}->>'startDate' IS NOT NULL
@@ -114,7 +110,8 @@ registerDeclaredSyncKind({
       typeof googleEventId === "string" ? googleEventId : null,
       entity.title,
       startDate,
-      entity.properties.isAllDay === true
+      entity.properties.isAllDay === true,
+      entity.properties.recurring === true
     );
   },
   async refreshExisting(
@@ -124,11 +121,15 @@ registerDeclaredSyncKind({
     tx: SyncWriteTx
   ) {
     if (entity.profileSlug !== "event") return false;
-    const patch: Record<string, unknown> = {};
-    for (const key of VOLATILE_EVENT_PROPERTIES) {
-      if (entity.properties[key] !== undefined)
-        patch[key] = entity.properties[key];
-    }
+    const [row] = await tx
+      .select({ properties: entities.properties })
+      .from(entities)
+      .where(eq(entities.id, entityId))
+      .limit(1);
+    const patch = eventRefreshPatch(
+      (row?.properties ?? {}) as Record<string, unknown>,
+      entity.properties
+    );
     if (Object.keys(patch).length === 0) return false;
     // In the runner's transaction: the refresh's fact is owed with it.
     await tx

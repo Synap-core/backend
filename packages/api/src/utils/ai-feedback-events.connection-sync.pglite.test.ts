@@ -164,6 +164,7 @@ async function fileSyncImport(): Promise<string> {
       provider: "google",
       kinds: ["contact"],
       keepSyncing: true,
+      kindByRef: {},
     },
   });
   return proposalId;

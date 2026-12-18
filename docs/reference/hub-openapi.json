@@ -6995,6 +6995,30 @@
               "type": "object",
               "properties": {
                 "provider": { "type": "string" },
+                "sourceName": { "type": "string" },
+                "landsScope": {
+                  "type": "string",
+                  "enum": ["pod", "workspace", "channel"]
+                },
+                "lastImport": {
+                  "type": "object",
+                  "properties": {
+                    "proposalId": { "type": "string" },
+                    "decision": {
+                      "type": "string",
+                      "enum": ["approved", "declined"]
+                    }
+                  },
+                  "required": ["proposalId", "decision"]
+                },
+                "firstImportTruncated": {
+                  "type": "object",
+                  "properties": {
+                    "itemLimit": { "type": "number" },
+                    "windowDays": { "type": "number" }
+                  },
+                  "required": ["itemLimit", "windowDays"]
+                },
                 "connectionId": { "type": "string" },
                 "workspaceId": { "type": ["string", "null"] },
                 "kind": { "type": "string" },
@@ -7040,7 +7064,8 @@
                     "skippedByRule": {
                       "type": "object",
                       "additionalProperties": { "type": "number" }
-                    }
+                    },
+                    "unchanged": { "type": "number" }
                   },
                   "required": ["fetched", "created", "merged", "skipped"]
                 },
@@ -7078,9 +7103,24 @@
                         "kind_missing",
                         "not_connected",
                         "do_not_contact",
+                        "rate_limited",
+                        "provider_setup",
                         "unknown"
                       ]
                     },
+                    "remedy": {
+                      "type": "string",
+                      "enum": [
+                        "reconnect",
+                        "provider_setup",
+                        "permission",
+                        "rate_limit",
+                        "temporary",
+                        "our_bug"
+                      ]
+                    },
+                    "retryAt": { "type": "string" },
+                    "setupUrl": { "type": "string" },
                     "enableProposalId": { "type": "string" },
                     "resolved": { "type": "boolean", "enum": [true] },
                     "next": {
@@ -7108,6 +7148,7 @@
               },
               "required": [
                 "provider",
+                "sourceName",
                 "workspaceId",
                 "kind",
                 "enabled",

@@ -43,6 +43,8 @@ export interface GCalAttendee {
 
 export interface GCalItem {
   id?: string;
+  /** An occurrence of a recurring event: the series it belongs to. */
+  recurringEventId?: string;
   summary?: string;
   /** "confirmed" | "tentative" | "cancelled". */
   status?: string;

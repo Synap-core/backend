@@ -7,6 +7,9 @@ import {
   resolveServiceMark,
   resolveServiceName,
   resolveServiceWebUrl,
+  namesConnectionBroker,
+  serviceOwnsUrl,
+  sourceDisplayName,
   type ServiceMarkDef,
 } from "./index.js";
 
@@ -188,5 +191,77 @@ describe("resolveAgentName: an agent named at its source, never by slug", () => 
 
   it("nothing to name it by is undefined, never an id", () => {
     expect(resolveAgentName({ name: null, agentType: null })).toBeUndefined();
+  });
+});
+
+describe("sourceDisplayName: a source is named by the service a person knows", () => {
+  it("never names the broker when the provider or credential names a service", () => {
+    const name = sourceDisplayName({
+      provider: "google",
+      capabilityName: "Nango — Google Workspace",
+    });
+    expect(name).toBe("Google");
+    expect(namesConnectionBroker(name)).toBe(false);
+    expect(
+      sourceDisplayName({ credentialRef: "nango://google-calendar" })
+    ).toBe("Google Calendar");
+  });
+
+  it("the tool's declared service wins over its provider token", () => {
+    expect(
+      sourceDisplayName({
+        provider: "unipile_linkedin",
+        service: "linkedin",
+        capabilityName: "Unipile — Messaging & LinkedIn",
+      })
+    ).toBe("LinkedIn");
+  });
+
+  it("strips a leading broker from a capability name when no service is known", () => {
+    expect(
+      sourceDisplayName({
+        provider: "unipile_linkedin",
+        capabilityName: "Unipile — Messaging & LinkedIn",
+      })
+    ).toBe("Messaging & LinkedIn");
+    expect(sourceDisplayName({ capabilityName: "Nango: Acme CRM" })).toBe(
+      "Acme CRM"
+    );
+  });
+
+  it("names the new source services", () => {
+    expect(sourceDisplayName({ provider: "fireflies" })).toBe("Fireflies.ai");
+    expect(sourceDisplayName({ provider: "canva" })).toBe("Canva");
+    expect(sourceDisplayName({ provider: "mailgun" })).toBe("Mailgun");
+    expect(sourceDisplayName({ provider: "cal_com" })).toBe("Cal.com");
+  });
+
+  it("is never empty: the caller's fallback, then the provider, then 'Connection'", () => {
+    expect(
+      sourceDisplayName({ fallback: "A connection whose tool was removed" })
+    ).toBe("A connection whose tool was removed");
+    expect(sourceDisplayName({ provider: "acme_widgets" })).toBe(
+      "Acme widgets"
+    );
+    expect(sourceDisplayName({ provider: "nango" })).toBe("Connection");
+    expect(sourceDisplayName({})).toBe("Connection");
+  });
+});
+
+describe("serviceOwnsUrl: a provider's fix link is followed only on its own domain", () => {
+  it("keeps Google's console link for google, drops a foreign one", () => {
+    expect(
+      serviceOwnsUrl(
+        "google",
+        "https://console.developers.google.com/apis/api/people.googleapis.com/overview?project=1"
+      )
+    ).toBe(true);
+    expect(serviceOwnsUrl("google", "https://evil.example/google.com")).toBe(
+      false
+    );
+    expect(serviceOwnsUrl("google", "http://console.cloud.google.com")).toBe(
+      false
+    );
+    expect(serviceOwnsUrl("email", "https://mail.example")).toBe(false);
   });
 });

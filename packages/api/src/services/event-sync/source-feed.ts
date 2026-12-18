@@ -63,6 +63,14 @@ import type { KindSyncState } from "./sync-state-store.js";
 import type { SkipSample } from "./skip-samples.js";
 import type { SyncSkipCounts } from "./sync-skips.js";
 import { DAY_MS } from "@synap-core/types/time";
+import { remedyOf, type SourceRemedy } from "@synap-core/types/failures";
+import { rowsOf } from "../../utils/execute-rows.js";
+import {
+  effectivePhase,
+  readProposalStatuses,
+  readableRunState,
+  type ImportDecision,
+} from "./sync-phase.js";
 
 /** How far back a feed reads when `since` is not given. */
 export const SOURCE_FEED_DEFAULT_DAYS = 7;
@@ -116,6 +124,12 @@ export interface FeedConnection {
   states: ReadonlyMap<string, KindSyncState>;
   /** The kinds the provider brings. */
   kinds: string[];
+  /**
+   * A profile slug → the ONE kind that writes it, for a first import filed
+   * before each item's kind was recorded (`connectionSync.kindByRef`): a slug
+   * two kinds write (a person met on an event and in contacts) names no kind.
+   */
+  kindOfProfile?: Readonly<Record<string, string>>;
 }
 
 /** The caller's visibility predicates, ANDed onto each read (access layer). */
@@ -182,9 +196,19 @@ export interface SourceFeedRow {
 
 export interface SourceFeedKindSummary {
   kind: string;
+  /** Read from the decision it points at, when it points at one (`effectivePhase`). */
   phase: string | null;
   lastRunAt: string | null;
+  /** The raw error: the detail behind `failure.remedy`, never the headline. */
   error: string | null;
+  /** What the person does about the error: ONE remedy (`SOURCE_REMEDIES`); null without one. */
+  failure: {
+    remedy: SourceRemedy;
+    retryAt?: string;
+    setupUrl?: string;
+  } | null;
+  /** The decision on the import this kind last waited on, once decided. */
+  lastImport?: { proposalId: string; decision: ImportDecision };
   /** The import waiting for review, if any. */
   proposalId: string | null;
   /** The last run's skips, per reason (counts without rows). */
@@ -373,6 +397,8 @@ interface ImportProposalRow {
   us: string;
   kinds: string[] | null;
   items: number | null;
+  /** The proposal recorded each item's kind (`connectionSync.kindByRef`). */
+  byRef: boolean;
 }
 
 /** The connection's import proposals with `status`, newest first. */
@@ -387,10 +413,17 @@ async function importProposals(
       id: proposals.id,
       us: usOf(proposals.createdAt),
       kinds: drizzleSql<string[] | null>`${connectionSync} -> 'kinds'`,
-      // The records the review would create: its entity operations.
+      // The records the review would create: its entity operations; under a
+      // kind, only that kind's items when the proposal recorded each item's
+      // kind (defect 1), else all of them (an older proposal cannot say).
       items: drizzleSql<
         number | null
-      >`(SELECT count(*)::int FROM jsonb_array_elements(COALESCE("proposals"."data" -> 'operations', '[]'::jsonb)) AS op WHERE op ->> 'op' = 'create_entity')`,
+      >`(SELECT count(*)::int FROM jsonb_array_elements(COALESCE("proposals"."data" -> 'operations', '[]'::jsonb)) AS op WHERE op ->> 'op' = 'create_entity'${
+        a.kind
+          ? drizzleSql` AND (jsonb_typeof(${connectionSync} -> 'kindByRef') <> 'object' OR ${connectionSync} -> 'kindByRef' ->> (op ->> 'ref') = ${a.kind})`
+          : drizzleSql``
+      })`,
+      byRef: drizzleSql<boolean>`COALESCE(jsonb_typeof(${connectionSync} -> 'kindByRef') = 'object', false)`,
     })
     .from(proposals)
     .where(
@@ -422,10 +455,15 @@ function soleKind(kinds: string[] | null, filter: string | undefined) {
 
 /** The import proposals still waiting for the person: one row each. */
 async function waitingStream(a: StreamArgs): Promise<Candidate[]> {
-  const rows = await importProposals(a, [ProposalStatus.PENDING], {
-    cursor: true,
-    take: a.take,
-  });
+  const rows = (
+    await importProposals(a, [ProposalStatus.PENDING], {
+      cursor: true,
+      take: a.take,
+    })
+  )
+    // Under a kind, a proposal that recorded its items' kinds and holds none
+    // of this kind is not this kind's to review.
+    .filter((p) => !(a.kind && p.byRef && (p.items ?? 0) === 0));
   return rows.map((p) => ({
     us: BigInt(p.us),
     id: p.id,
@@ -441,8 +479,45 @@ async function waitingStream(a: StreamArgs): Promise<Candidate[]> {
   }));
 }
 
-/** The records the approved first import created (their events name the proposal). */
-async function firstImportStream(a: StreamArgs): Promise<Candidate[]> {
+/** One item of an approved import, as its proposal records it. */
+interface ImportItemRow {
+  id: string;
+  us: string;
+  proposalId: string;
+  kind: string | null;
+  profileSlug: string | null;
+  entityId: string;
+  linked: boolean;
+  provider: string | null;
+  externalId: string | null;
+}
+
+/**
+ * Every item of the connection's approved imports (its first import, and any
+ * import a run held for review), read from the proposals themselves: what the
+ * person approved, each item once, as created or merged (defects 1 and 3).
+ *
+ * Per proposal (at most {@link FIRST_IMPORTS_MAX}, newest first), its create
+ * operations are expanded IN SQL, reading only the keys a row needs:
+ *   - `ref`, `profileSlug` and the first external link (the item's provider
+ *     and id) of the operation;
+ *   - what the approval made of it, `materialized.byOp[ref]`: the record
+ *     (`entityId`) and whether it was one already in the pod (`linked`) —
+ *     a matched item lands on the existing record, so it is a `merged` row
+ *     (its approval wrote no create event, so the event log cannot show it);
+ *   - its kind, `connectionSync.kindByRef[ref]` (what the sync door recorded
+ *     for that item, filtered on in SQL). A proposal filed before kinds were
+ *     recorded: its one kind, else the one kind that writes the item's profile
+ *     (`kindOfProfile`), else none: such a row is left out of a kind's feed.
+ * A row's time is the decision (`reviewedAt`, else the row's last update) and
+ * its id is derived from (proposal, ref), so the keyset cursor holds.
+ * An item the approval did not land (no `entityId`) is not a row.
+ */
+async function approvedImportStream(
+  a: StreamArgs,
+  outcomes: { created: boolean; merged: boolean }
+): Promise<Candidate[]> {
+  if (!outcomes.created && !outcomes.merged) return [];
   const approved = await importProposals(
     a,
     [ProposalStatus.APPROVED, ProposalStatus.AUTO_APPROVED],
@@ -452,54 +527,73 @@ async function firstImportStream(a: StreamArgs): Promise<Candidate[]> {
     }
   );
   if (approved.length === 0) return [];
-  const kindOf = new Map(
-    approved.map((p) => [p.id, soleKind(p.kinds, a.kind)])
+  const sync = drizzleSql`${proposals.data} -> 'connectionSync'`;
+  const kindOf = drizzleSql`CASE
+      WHEN jsonb_typeof(${sync} -> 'kindByRef') = 'object'
+        THEN ${sync} -> 'kindByRef' ->> (op ->> 'ref')
+      WHEN jsonb_typeof(${sync} -> 'kinds') = 'array' AND jsonb_array_length(${sync} -> 'kinds') = 1
+        THEN ${sync} -> 'kinds' ->> 0
+      ELSE ${JSON.stringify(a.conn.kindOfProfile ?? {})}::jsonb ->> (op ->> 'profileSlug')
+    END`;
+  const byOp = drizzleSql`${proposals.data} #> ARRAY['materialized', 'byOp', op ->> 'ref']`;
+  const outcomeFilter =
+    outcomes.created && outcomes.merged
+      ? drizzleSql``
+      : outcomes.merged
+        ? drizzleSql` AND x."linked"`
+        : drizzleSql` AND NOT x."linked"`;
+  const cursor = a.cursor
+    ? drizzleSql` AND (x."at", x."id") < (timestamptz 'epoch' + ${a.cursor.us.toString()}::bigint * interval '1 microsecond', ${a.cursor.id}::uuid)`
+    : drizzleSql``;
+  const rows = rowsOf<ImportItemRow>(
+    await db.execute(drizzleSql`
+      SELECT x."id"::text AS "id",
+             (floor(extract(epoch from x."at") * 1000000))::bigint::text AS "us",
+             x."proposalId", x."kind", x."profileSlug", x."entityId",
+             x."linked", x."provider", x."externalId"
+        FROM (
+          SELECT md5(${proposals.id}::text || ':' || (op ->> 'ref'))::uuid AS "id",
+                 COALESCE(${proposals.reviewedAt}, ${proposals.updatedAt}) AS "at",
+                 ${proposals.id}::text AS "proposalId",
+                 ${kindOf} AS "kind",
+                 op ->> 'profileSlug' AS "profileSlug",
+                 ${byOp} ->> 'entityId' AS "entityId",
+                 COALESCE(${byOp} ->> 'linked', 'false') = 'true' AS "linked",
+                 op -> 'externalLinks' -> 0 ->> 'provider' AS "provider",
+                 op -> 'externalLinks' -> 0 ->> 'externalId' AS "externalId"
+            FROM ${proposals}
+            CROSS JOIN LATERAL jsonb_array_elements(
+              CASE WHEN jsonb_typeof(${proposals.data} -> 'operations') = 'array'
+                   THEN ${proposals.data} -> 'operations' ELSE '[]'::jsonb END
+            ) AS op
+           WHERE ${inArray(
+             proposals.id,
+             approved.map((p) => p.id)
+           )}
+             AND op ->> 'op' = 'create_entity'
+             AND op ->> 'ref' IS NOT NULL
+        ) x
+       WHERE x."entityId" IS NOT NULL
+         AND x."at" >= ${a.since.toISOString()}::timestamptz${
+           a.kind ? drizzleSql` AND x."kind" = ${a.kind}` : drizzleSql``
+         }${outcomeFilter}${cursor}
+       ORDER BY x."at" DESC, x."id" DESC
+       LIMIT ${a.take}`)
   );
-  const rows = (await db
-    .select({
-      id: events.id,
-      us: usOf(events.timestamp),
-      subjectId: events.subjectId,
-      proposalId: events.proposalId,
-      profileSlug: drizzleSql<string | null>`${events.data} ->> 'profileSlug'`,
-    })
-    .from(events)
-    .where(
-      and(
-        gte(events.timestamp, a.since),
-        eq(events.userId, a.conn.userId),
-        eq(events.type, "entity.create.completed"),
-        eq(events.subjectType, "entity"),
-        inArray(
-          events.proposalId,
-          approved.map((p) => p.id)
-        ),
-        beforeCursor(events.timestamp, events.id, a.cursor),
-        a.visible.events
-      )
-    )
-    .orderBy(drizzleSql`${events.timestamp} desc, ${events.id} desc`)
-    .limit(a.take)) as Array<{
-    id: string;
-    us: string;
-    subjectId: string;
-    proposalId: string | null;
-    profileSlug: string | null;
-  }>;
   return rows.map((r) => ({
     us: BigInt(r.us),
     id: r.id,
     row: {
-      kind: r.proposalId ? (kindOf.get(r.proposalId) ?? null) : null,
-      outcome: "created" as const,
-      item: { provider: null, externalId: null },
+      kind: r.kind ?? null,
+      outcome: r.linked ? ("merged" as const) : ("created" as const),
+      item: { provider: r.provider ?? null, externalId: r.externalId ?? null },
       via: "first_import" as const,
-      ...(r.proposalId ? { proposalId: r.proposalId } : {}),
+      proposalId: r.proposalId,
     },
     landing: {
       type: "entity" as const,
-      id: r.subjectId,
-      profileSlug: r.profileSlug,
+      id: r.entityId,
+      profileSlug: r.profileSlug ?? null,
     },
   }));
 }
@@ -780,14 +874,26 @@ export async function readSourceFeed(
     .filter(want)
     .flatMap((o) => TYPES_BY_OUTCOME[o]);
 
+  // The decisions the kinds' `review_ready` phases point at (defect 2).
+  const waitingOn = kinds.flatMap((kind) => {
+    const state = conn.states.get(kind);
+    return state?.phase === "review_ready" && state.proposalId
+      ? [state.proposalId]
+      : [];
+  });
+
   // Independent reads run together; one failure fails the page.
-  const streams = await Promise.all([
+  const [statusOf, ...streams] = await Promise.all([
+    readProposalStatuses(waitingOn),
     syncWriteStream(args, syncTypes),
-    want("created") ? firstImportStream(args) : none<Candidate>(),
+    approvedImportStream(args, {
+      created: want("created"),
+      merged: want("merged"),
+    }),
     want("waiting") ? waitingStream(args) : none<Candidate>(),
     Promise.resolve(want("skipped") ? skippedStream(args, kinds) : []),
   ]);
-  const merged = streams.flat().sort(newerFirst);
+  const merged = (streams as Candidate[][]).flat().sort(newerFirst);
   const page = merged.slice(0, limit);
   const last = page[page.length - 1];
   const read = await readLandings(
@@ -808,17 +914,47 @@ export async function readSourceFeed(
     })),
     nextCursor: merged.length > limit && last ? encodeFeedCursor(last) : null,
     since: since.toISOString(),
-    kinds: kinds.map((kind) => {
-      const state: KindSyncState = conn.states.get(kind) ?? {};
+    kinds: kinds.map((kind): SourceFeedKindSummary => {
+      const state: KindSyncState = readableRunState(
+        conn.states.get(kind) ?? {}
+      );
+      const decided = effectivePhase(
+        state.phase,
+        state.proposalId,
+        state.proposalId ? statusOf.get(state.proposalId) : undefined
+      );
       return {
         kind,
-        phase: state.phase ?? null,
+        phase: decided.phase,
         lastRunAt: state.lastRunAt ?? null,
         error: state.error ?? null,
+        failure: state.error ? feedFailure(state) : null,
+        ...(decided.lastImport ? { lastImport: decided.lastImport } : {}),
         proposalId: state.proposalId ?? null,
         skippedBy: state.counts?.skippedBy ?? {},
       };
     }),
+  };
+}
+
+/**
+ * A kind's error as the person acts on it: its ONE remedy (stored by the run
+ * that failed; derived the same way for older state, an unclassified one
+ * being ours), and the facts that remedy's action needs.
+ */
+function feedFailure(
+  state: KindSyncState
+): NonNullable<SourceFeedKindSummary["failure"]> {
+  const f = state.failure;
+  const remedy =
+    f?.remedy ??
+    (f
+      ? remedyOf(f.errorClass, { hasDoor: !!f.next || !!f.enableProposalId })
+      : "our_bug");
+  return {
+    remedy,
+    ...(f?.retryAt ? { retryAt: f.retryAt } : {}),
+    ...(f?.setupUrl ? { setupUrl: f.setupUrl } : {}),
   };
 }
 
