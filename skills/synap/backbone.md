@@ -1,0 +1,133 @@
+## Build a feature on the backbone
+
+Load: `system/synap/backbone`. For an agent changing the pod's own code (a door, a worker, a reaction). Start from the intent (`system/synap/from-intent`: Source → Reaction or Wait → Automation or Playbook → Tools → Data → View), then take ONE door per need. Each need has exactly one; a second way is a bug, and a tripwire holds most of them.
+
+| Need                           | The one door                                                         | Never                                                                        |
+| ------------------------------ | -------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Record that something happened | `oweEvent(tx, fact)` in the write's transaction, then `dispatchOwed` | a new `emitSideEffects(`, `logEvent(` or `eventRepository.append(` (ratchet) |
+| Wait for something             | `createWait` + an effect registered with `registerWaitEffect`        | a poller, a cron that re-checks, a hold written by hand                      |
+| React to a fact or a move      | a built-in rule (`BUILT_IN_REACTIONS`), WHEN a move or a fact        | a listener that writes on its own                                            |
+| Ask the person                 | `fileAsk` (one slot) or `fileAskList` (a slot list)                  | a notification that asks, a slot written by hand                             |
+| Relate two things              | the links door: `insertLinks`, `releaseLinks`                        | deleting a link to say something changed                                     |
+
+### Record a fact: owe it
+
+The fact and the write commit together, or neither does. Its type MUST be in the fact catalog: the door refuses an uncatalogued type, and the tripwire `emitted-types-catalogued` fails the build first.
+
+```ts
+// packages/events/src/event-types.ts: the entry ships with the first owe.
+INVOICE_SENT: {
+  type: "invoice.sent.completed",
+  label: "Invoice sent",
+  domain: "Billing",
+  description: "An invoice left the pod for its client.",
+  subject: { type: "invoice", id: "the invoice entity" },
+  payload: P.InvoiceSentPayload, // a zod schema in @synap-core/types/fact-catalog
+  source: "pod",
+  class: "fact",
+  reach: "fan-out", // "log" = one events row, no reactor
+  waitable: true,
+},
+
+// The door: owe in the write's transaction, deliver after commit.
+const owed = await db.transaction(async (tx) => {
+  await tx.update(invoices).set({ sentAt }).where(eq(invoices.id, id));
+  return oweEvent(tx, {
+    subjectType: "invoice", subjectId: id, action: "sent",
+    userId, workspaceId, data: { amount }, delivery: "full",
+  });
+});
+await dispatchOwed(owed); // the sweeper delivers what this misses
+```
+
+Name `subjectType` and `action` as literals or UPPER_CASE constants, so the tripwire can read them. The catalog binds the delivery: a `reach: "log"` type is owed `"log"`, a projection signal `"signal"`, a fan-out fact `"full"`.
+
+### Wait for something: a Wait and its effect
+
+One `until` grammar for every wait: `{ moves: "<subjectType>:<id>", to?: "<status>" }`, a dev fact (`pr:<owner/name>#<n>`, `main:<owner/name>`), an answer (`answer:<session>/<slot>`), or a date (`{ date: "<ISO>" }`, read as `date:<ISO>`).
+
+```ts
+const made = await createWait(tx, {
+  userId,
+  workspaceId,
+  subjectType: "focus_session",
+  subjectId: sessionId,
+  until: { moves: `entity:${contractId}`, to: "signed" },
+  then: { kind: "wake_session" },
+  lapsesAt,
+  onLapse: { kind: "notify" },
+  origin: "contract-signature",
+});
+// made.status: "created" | "exists" (the same Wait already waits) | "invalid"
+
+registerWaitEffect("wake_session", {
+  async apply(tx, { wait }) {
+    const moved = await wakeSession(tx, wait.subjectId);
+    // A target gone, moved first or refused is an ANSWER: the Wait ends.
+    if (!moved) return { status: "lost", outcomeCode: "moved_first" };
+    return { status: "applied" };
+  },
+});
+```
+
+Return `lost` for every permanent refusal. Throw ONLY for a transient fault (a lost connection, a timeout): a throw leaves the Wait waiting and it is tried again, so a handler that throws on a refusal is a Wait that never ends.
+
+### React to a fact or a move: a built-in rule
+
+```ts
+{
+  id: "builtin:invoice-sent-tells-owner",
+  title: "A sent invoice tells its owner",
+  when: { on: "fact", type: ["invoice.sent.completed"] }, // or a move:
+  // when: { subjectType: "entity", to: ["signed"], profileSlug: ["contract"] },
+  via: { link: "subject" },
+  do: { effect: "notify", notification: "invoice.sent" }, // its notice: registerReactionNotice
+  order: 40,
+  source: "built_in",
+  enabled: true,
+}
+```
+
+`do` is one `ReactionDo` (packages/jobs/src/utils/reactions.ts). A fact rule hears only a catalogued `fact` that reaches the fan-out, owed `"full"`, acts on the fact's subject (`via: { link: "subject" }`) and takes an explicit-target effect (`notify`, `resume`, `close_ask`, `run_flow`, `start_playbook`, `create_next_occurrence`): a fact has no `from` or `to`. A rule's move fires further rules only when it says `chains: true`, and never deeper than the chain cap (`MAX_REACTION_DEPTH`, the same cap as automations): a person's loop stops there. A STRUCTURAL follow-up (a stage's work moving its thing, a roll-up closing its parent) is heard with `hearsUnchained: true`, for acts only; never raise the cap to reach it. A move into done or lost is proposed unless `terminal: "apply"` says why it is safe.
+
+### Ask the person: the one question door
+
+```ts
+const r = await fileAsk({
+  sessionId,
+  userId,
+  expectedLabel: "Stripe live key",
+  blockedReason: "credential",
+  why: "Only you hold the live account keys",
+  unblocks: "The EU launch deploy",
+  ask: {
+    mode: "confirm",
+    prompt: "Use the EU account?",
+    yes: { recommended: true },
+  },
+  resolvesWhen: { moves: "pr:acme/billing#42" }, // closes by itself on this fact
+});
+```
+
+The door runs the checks before filing: a twin in the session, the same subject elsewhere, a decided decision or a property already set answer it without asking; a `resolvesWhen` already met is `not_asked`; one that waits on a machine fact is filed parked (no card). Friction: past 3 open questions per session or 8 per agent per day, a routine question is folded under your oldest open one. Read `r.status`, never assume the person was asked.
+
+### Relate two things: the links door
+
+```ts
+const write = await releaseLinks(
+  tx,
+  { edge },
+  {
+    actor: { userId, agentUserId },
+    reason: "The supplier was replaced",
+    replacedBy: newLinkId, // as: "voided" when the link was never true
+  }
+);
+// after commit: await write.afterCommit(); or wrap it all in commitLinkWrite
+```
+
+A link that held is RELEASED with a reason, never deleted: the row keeps who, when and why. `deleteLinks` takes only a reason from `LINK_DELETE_REASONS` (a mistake, an undo, a purge).
+
+### Before you build
+
+Reuse open work before starting new work: an open session, Wait, rule or question that already covers the need is extended, not twinned (`synap_list_sessions`, `synap_ask`).

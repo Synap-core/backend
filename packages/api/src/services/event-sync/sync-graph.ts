@@ -91,6 +91,56 @@ export interface SyncGraphRelation {
 export interface SyncGraph {
   entities: SyncGraphEntity[];
   relations: SyncGraphRelation[];
+  /**
+   * Items whose own record is a CHANNEL with its messages, not an entity (a
+   * mail thread: decision D1 of plan 8b0929c2). Landed before the entities, so
+   * what is extracted from a message can name its chain. Absent = none.
+   */
+  records?: SyncChannelRecord[];
+}
+
+/** One message of a channel record. */
+export interface SyncChannelMessage {
+  /** The provider's message id: the message's dedup key in its channel. */
+  externalId: string;
+  /**
+   * Its body as the full-content read returned it ("" for a message with no
+   * text part). `null` = its body was not read: it is not written (a later
+   * run that reads it lands it).
+   */
+  text: string | null;
+  /** When it was sent (ISO), when the provider says. */
+  sentAt: string | null;
+  /** `outbound` = the connection's owner wrote it. */
+  direction: "inbound" | "outbound";
+  /** Who wrote it, as its header names them. */
+  sender: Participant | null;
+}
+
+/**
+ * An item that lands as an EXTERNAL channel (keyed by `source` + `externalId`,
+ * the channel's provider tag and the provider's thread id) holding its
+ * messages, oldest first.
+ */
+export interface SyncChannelRecord {
+  source: string;
+  externalId: string;
+  title: string;
+  messages: SyncChannelMessage[];
+  /**
+   * The people on the other side (never the owner, never an automated
+   * sender). Exactly one: the channel is bound to that person once they land.
+   * More: a group conversation, bound to no one.
+   */
+  counterparts: Participant[];
+}
+
+/** The item key a channel record's message is extracted from. */
+export function channelMessageKey(
+  record: Pick<SyncChannelRecord, "source">,
+  messageExternalId: string
+): SyncItemKey {
+  return { source: record.source, externalId: messageExternalId };
 }
 
 // Relation-def slugs (default-relation-defs.ts). Never invented here.
@@ -146,7 +196,21 @@ export function mergeSyncGraph(into: SyncGraph, next: SyncGraph): SyncGraph {
     seen.add(k);
     into.relations.push(r);
   }
+  // A channel record is one item: the first read of it is kept.
+  if (next.records?.length) {
+    const records = (into.records ??= []);
+    const held = new Set(records.map(recordKey));
+    for (const r of next.records) {
+      if (held.has(recordKey(r))) continue;
+      held.add(recordKey(r));
+      records.push(r);
+    }
+  }
   return into;
+}
+
+function recordKey(r: SyncChannelRecord): string {
+  return `${r.source}:${r.externalId}`;
 }
 
 /**
@@ -208,7 +272,11 @@ export function foldEventTwins(graph: SyncGraph): SyncGraph {
     seen.add(k);
     relations.push(moved);
   }
-  return { entities, relations };
+  return {
+    entities,
+    relations,
+    ...(graph.records ? { records: graph.records } : {}),
+  };
 }
 
 /**

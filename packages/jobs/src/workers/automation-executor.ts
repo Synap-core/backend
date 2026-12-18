@@ -154,6 +154,17 @@ import {
   type AiCapReason,
 } from "./ai-dispatch-budget.js";
 import { resettleAutomationRunFromChildren } from "../utils/automation-parent-settle.js";
+import {
+  capPreviewValue,
+  describeReadStep,
+  emptyDryRunReport,
+  isPreviewedNodeType,
+  previewEffectStep,
+  previewOfError,
+  type DryRunReport,
+  type DryRunStepPreview,
+  type PreviewEnv,
+} from "./automation-dry-run.js";
 
 import type {
   ExecutionPayload,
@@ -309,7 +320,24 @@ async function executeAutomationFlow(params: {
    *  agent-produced trigger governs a human-owned automation's THEN-actions.
    *  Inherited by `sub_automation` children — the chain is unbroken. */
   producerAgentUserId?: string | null;
+  /**
+   * DRY MODE (`previewAutomationRun`): walk this automation on a trigger
+   * without writing or calling out. The automation and the run are given,
+   * never read or written; the steps that would write or call are previewed
+   * (`automation-dry-run.ts`) and recorded on `report`, the read and pure
+   * steps run for real. Absent: the live run, unchanged.
+   */
+  dryRun?: {
+    automation: typeof automations.$inferSelect;
+    run: {
+      triggerPayload: Record<string, unknown>;
+      subjectEntityId: string | null;
+      triggeredBy: string | null;
+    };
+    report: DryRunReport;
+  };
 }): Promise<Record<string, unknown>> {
+  const dry = params.dryRun;
   const {
     runId,
     automationId,
@@ -321,10 +349,12 @@ async function executeAutomationFlow(params: {
   } = params;
   const alreadyCompleted = new Set(completedNodeIds ?? []);
 
-  // Load automation definition
-  const automation = await db.query.automations.findFirst({
-    where: eq(automations.id, automationId),
-  });
+  // Load automation definition (given, in a dry run)
+  const automation = dry
+    ? dry.automation
+    : await db.query.automations.findFirst({
+        where: eq(automations.id, automationId),
+      });
 
   if (!automation) {
     logger.error({ automationId }, "Automation not found for execution");
@@ -339,10 +369,21 @@ async function executeAutomationFlow(params: {
     return {};
   }
 
-  // Load run for trigger payload
-  const run = await db.query.automationRuns.findFirst({
-    where: eq(automationRuns.id, runId),
-  });
+  // Load run for trigger payload (a dry run has no row: its fields are given)
+  const run = dry
+    ? ({
+        id: runId,
+        automationId,
+        workspaceId,
+        triggerPayload: dry.run.triggerPayload,
+        subjectEntityId: dry.run.subjectEntityId,
+        triggeredBy: dry.run.triggeredBy,
+        definitionSnapshot: null,
+        pathTaken: null,
+      } as unknown as typeof automationRuns.$inferSelect)
+    : await db.query.automationRuns.findFirst({
+        where: eq(automationRuns.id, runId),
+      });
 
   if (!run) {
     logger.error({ runId }, "Automation run not found");
@@ -430,6 +471,11 @@ async function executeAutomationFlow(params: {
     // propagates out and the pg-boss handler's defensive finalizer marks the run
     // failed, never a silent "run".
     if (!shouldRunFlow(flow.precondition, preconditionContext)) {
+      if (dry) {
+        dry.report.outcome = "skipped";
+        dry.report.reason = AUTOMATION_SKIP_REASONS.conditionNotMet;
+        return {};
+      }
       logger.info(
         { runId, automationId, precondition: flow.precondition },
         "Automation precondition evaluated false — finalizing run as skipped"
@@ -472,7 +518,7 @@ async function executeAutomationFlow(params: {
   // (and only AFTER the precondition gate passed — see ordering note above).
   // Guarded on the existing value so a delay-resumption re-entry (same runId)
   // never re-stamps.
-  if (isFirstExecution) {
+  if (isFirstExecution && !dry) {
     await db
       .update(automationRuns)
       .set({
@@ -554,7 +600,8 @@ async function executeAutomationFlow(params: {
   // later node that needs the session, visibly, rather than retrying.
   let openingRunSession: Promise<string | undefined> | null = null;
   const ensureRunSession = (): Promise<string | undefined> => {
-    if (runSessionId || isPlaybookDelegate || isIngestOnly) {
+    // A dry run opens no session: nothing is filed, nobody works in it.
+    if (dry || runSessionId || isPlaybookDelegate || isIngestOnly) {
       return Promise.resolve(runSessionId);
     }
     openingRunSession ??= (async () => {
@@ -631,6 +678,7 @@ async function executeAutomationFlow(params: {
   };
 
   if (!flow.nodes.length) {
+    if (dry) return {};
     logger.warn({ automationId }, "Automation has no nodes — marking complete");
     const recorded = await db
       .update(automationRuns)
@@ -715,10 +763,12 @@ async function executeAutomationFlow(params: {
     // re-executes (F1). Union them into `alreadyCompleted` (skips finished nodes
     // below) and rebuild the prior-output context (what later steps read). A
     // fresh run has no completed rows yet → this is a no-op.
-    const ledgerRows = await db
-      .select()
-      .from(automationStepRuns)
-      .where(eq(automationStepRuns.runId, runId));
+    const ledgerRows = dry
+      ? []
+      : await db
+          .select()
+          .from(automationStepRuns)
+          .where(eq(automationStepRuns.runId, runId));
 
     const seeded = seedResumeState(completedNodeIds, ledgerRows);
     for (const nodeId of seeded.completed) alreadyCompleted.add(nodeId);
@@ -795,6 +845,7 @@ async function executeAutomationFlow(params: {
      * Non-throwing: this is a record of the run, never a reason to fail one.
      */
     const persistPathTaken = async (): Promise<void> => {
+      if (dry) return;
       try {
         const executedNodeIds = new Set<string>([
           ...alreadyCompleted,
@@ -836,7 +887,8 @@ async function executeAutomationFlow(params: {
       collector: UnresolvedReferenceCollector,
       nodeId: string
     ): Promise<void> => {
-      if (collector.size === 0) return;
+      // A dry run records them on the step's preview instead (`recordDry`).
+      if (dry || collector.size === 0) return;
       const refs = collector.list();
       logger.warn(
         { runId, nodeId, unresolvedRefs: refs },
@@ -889,6 +941,35 @@ async function executeAutomationFlow(params: {
       };
     };
 
+    /** What a dry run's previews read about this run. Null in a live run. */
+    const previewEnv: PreviewEnv | null = dry
+      ? {
+          runId,
+          workspaceId,
+          ownerId,
+          runContext,
+          producerAgentUserId,
+          report: dry.report,
+        }
+      : null;
+    /** Record one step of a dry run, at `at` (its place in the walk). */
+    const recordDry = (
+      preview: DryRunStepPreview,
+      at?: number,
+      diagnostics?: UnresolvedReferenceCollector
+    ): void => {
+      if (!dry) return;
+      if (diagnostics && diagnostics.size > 0) {
+        preview.unresolvedRefs = diagnostics.list();
+      }
+      if (at === undefined) dry.report.steps.push(preview);
+      else dry.report.steps.splice(at, 0, preview);
+    };
+    const nodeLabel = (n: { data?: unknown }): string | null => {
+      const l = (n.data as { label?: unknown } | undefined)?.label;
+      return typeof l === "string" && l.trim() ? l : null;
+    };
+
     for (const node of sortedNodes) {
       // Skip trigger node (already fired)
       if (node.type === "trigger") continue;
@@ -900,6 +981,22 @@ async function executeAutomationFlow(params: {
       // decision ONCE: a node an earlier pass already wrote a `skipped` row for
       // is being re-derived from that row here, not newly decided.
       if (skippedNodes.has(node.id)) {
+        if (dry) {
+          // A loop's body nodes were already recorded per item.
+          if (!dry.report.steps.some((st) => st.nodeId === node.id)) {
+            recordDry({
+              nodeId: node.id,
+              nodeType: node.type,
+              label: nodeLabel(node),
+              status: "skipped",
+              summary:
+                "Not reached: it is on a branch this run would not take.",
+              approval: "none",
+              actType: "unknown",
+            });
+          }
+          continue;
+        }
         if (!seeded.skipped.has(node.id)) {
           await db.insert(automationStepRuns).values({
             runId,
@@ -913,40 +1010,42 @@ async function executeAutomationFlow(params: {
       // The run's session, opened before the first node that needs one.
       if (nodeNeedsRunSession(node)) await ensureRunSession();
 
-      // Create step run record
-      const [stepRun] = await db
-        .insert(automationStepRuns)
-        .values({
-          runId,
-          nodeId: node.id,
-          // `command_id` is a `uuid` column (FK-by-convention to
-          // intelligence_commands). A flow node's `data.commandId` is
-          // AUTHOR-SUPPLIED and is routinely a command SLUG, not a uuid —
-          // the shipped `relay-new-contact-enrichment` template writes
-          // `"intelligence_execute"`, which appears nowhere in this codebase.
-          // Handing that straight to postgres fails the INSERT with
-          // `invalid input syntax for type uuid`, and because this row is
-          // written BEFORE the step executes, the whole run dies at step 1 —
-          // every automation that actually reaches a `command` node.
-          // (The `as string | undefined` cast that used to sit here told tsc
-          // the value was fine; only postgres disagreed.)
-          //
-          // Nothing reads this column to dispatch: the command step resolves
-          // its own `node.data.commandId` (steps/command-skill-capability.ts,
-          // where it is only a taskId label). So a non-uuid is recorded as
-          // NULL — the column is nullable and its FK is unenforced — and the
-          // slug stays on the node where the executor actually reads it.
-          // Same guard, same reason as ProfileResolutionService's isUuid check.
-          commandId:
-            node.type === "command"
-              ? normalizeCommandId(
-                  (node.data as Record<string, unknown>).commandId
-                )
-              : undefined,
-          status: "running",
-          startedAt: new Date(),
-        })
-        .returning({ id: automationStepRuns.id });
+      // Create step run record (a dry run writes none)
+      const [stepRun] = dry
+        ? [{ id: `dry-run:${node.id}` }]
+        : await db
+            .insert(automationStepRuns)
+            .values({
+              runId,
+              nodeId: node.id,
+              // `command_id` is a `uuid` column (FK-by-convention to
+              // intelligence_commands). A flow node's `data.commandId` is
+              // AUTHOR-SUPPLIED and is routinely a command SLUG, not a uuid —
+              // the shipped `relay-new-contact-enrichment` template writes
+              // `"intelligence_execute"`, which appears nowhere in this codebase.
+              // Handing that straight to postgres fails the INSERT with
+              // `invalid input syntax for type uuid`, and because this row is
+              // written BEFORE the step executes, the whole run dies at step 1 —
+              // every automation that actually reaches a `command` node.
+              // (The `as string | undefined` cast that used to sit here told tsc
+              // the value was fine; only postgres disagreed.)
+              //
+              // Nothing reads this column to dispatch: the command step resolves
+              // its own `node.data.commandId` (steps/command-skill-capability.ts,
+              // where it is only a taskId label). So a non-uuid is recorded as
+              // NULL — the column is nullable and its FK is unenforced — and the
+              // slug stays on the node where the executor actually reads it.
+              // Same guard, same reason as ProfileResolutionService's isUuid check.
+              commandId:
+                node.type === "command"
+                  ? normalizeCommandId(
+                      (node.data as Record<string, unknown>).commandId
+                    )
+                  : undefined,
+              status: "running",
+              startedAt: new Date(),
+            })
+            .returning({ id: automationStepRuns.id });
 
       // Open this step's unresolved-reference scope. Every `{{...}}` the node
       // resolves from here until the next node opens its own — including inside
@@ -997,6 +1096,10 @@ async function executeAutomationFlow(params: {
       let lastError: unknown = undefined;
       let succeeded = false;
       let output: unknown = {};
+      /** A dry run: the preview of a step that would write or call. */
+      let dryPreview: DryRunStepPreview | undefined;
+      /** A dry run: where this step's record goes (before its loop items). */
+      const dryAt = dry ? dry.report.steps.length : undefined;
 
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
         if (attempt > 0) {
@@ -1031,6 +1134,22 @@ async function executeAutomationFlow(params: {
                   )} but is not inside a loop body, so there is no item to bind. Connect it downstream of a loop node (with no switch/delay/nested-loop node in between), or stop referencing {{loop.*}}.`
               );
             }
+          }
+
+          // DRY MODE: a step that would write or call is previewed through
+          // its own plan half instead of run; every other step runs below,
+          // for real (it only reads or computes).
+          if (previewEnv && isPreviewedNodeType(node.type)) {
+            const previewed = await previewEffectStep(
+              node,
+              context,
+              previewEnv
+            );
+            output = previewed.output;
+            dryPreview = previewed.preview;
+            succeeded = true;
+            lastError = undefined;
+            break; // Exit retry loop
           }
 
           switch (node.type) {
@@ -1334,7 +1453,8 @@ async function executeAutomationFlow(params: {
                   // AI dispatch budget, counted across iterations. A refusal
                   // stops THIS item and every later one (see `aiCapped`).
                   const childIsAi = isAiDispatchNode(childNode);
-                  if (childIsAi) {
+                  // A dry run dispatches nothing: it reserves no budget.
+                  if (childIsAi && !dry) {
                     const r = await aiBudget.reserve();
                     if (!r.ok) {
                       aiCapped = { reason: r.reason, atItem: i };
@@ -1343,6 +1463,29 @@ async function executeAutomationFlow(params: {
                   }
                   try {
                     let childOutput: unknown = {};
+
+                    // DRY MODE: a body step that would write or call is
+                    // previewed, as in the main pass; the rest run below.
+                    if (previewEnv && isPreviewedNodeType(childNode.type)) {
+                      const previewed = await previewEffectStep(
+                        childNode,
+                        context,
+                        previewEnv
+                      );
+                      recordDry(previewed.preview);
+                      iterationResults.push({
+                        iteration: i,
+                        nodeId: childNode.id,
+                        output: previewed.output,
+                      });
+                      context.steps[`${childNode.id}_iter${i}`] = {
+                        output: previewed.output,
+                      };
+                      context.steps[childNode.id] = {
+                        output: previewed.output,
+                      };
+                      continue;
+                    }
 
                     switch (childNode.type) {
                       case "command":
@@ -1547,6 +1690,18 @@ async function executeAutomationFlow(params: {
                       nodeId: childNode.id,
                       output: childOutput,
                     });
+                    if (dry)
+                      recordDry({
+                        nodeId: childNode.id,
+                        nodeType: childNode.type,
+                        label: nodeLabel(childNode),
+                        status: "ran",
+                        summary: describeReadStep(childNode, childOutput),
+                        output: capPreviewValue(childOutput),
+                        approval: "none",
+                        actType: "unknown",
+                        iteration: i,
+                      });
 
                     // Store under BOTH the per-iteration key AND the plain id, so
                     // a later node in the SAME iteration can reference it as
@@ -1568,6 +1723,19 @@ async function executeAutomationFlow(params: {
                       iteration: i,
                       nodeId: childNode.id,
                       error: err instanceof Error ? err.message : "unknown",
+                    });
+                    recordDry({
+                      ...(previewOfError(err) ?? {
+                        nodeId: childNode.id,
+                        nodeType: childNode.type,
+                        label: nodeLabel(childNode),
+                        summary: "Would fail here for this item.",
+                        approval: "none" as const,
+                        actType: "unknown" as const,
+                      }),
+                      status: "failed",
+                      error: err instanceof Error ? err.message : "unknown",
+                      iteration: i,
                     });
                     // The body is a dependent chain — abort the rest of THIS
                     // item's steps and move to the next item.
@@ -2108,7 +2276,24 @@ async function executeAutomationFlow(params: {
       // "succeeded" while its references silently emptied out.
       await persistStepDiagnostics(stepRun.id, stepDiagnostics, node.id);
 
-      if (succeeded) {
+      if (succeeded && dry) {
+        context.steps[node.id] = { output };
+        stepsCompleted++;
+        recordDry(
+          dryPreview ?? {
+            nodeId: node.id,
+            nodeType: node.type,
+            label: nodeLabel(node),
+            status: "ran",
+            summary: describeReadStep(node, output),
+            output: capPreviewValue(output),
+            approval: "none",
+            actType: "unknown",
+          },
+          dryAt,
+          stepDiagnostics
+        );
+      } else if (succeeded) {
         // Record step output
         context.steps[node.id] = { output };
         stepsCompleted++;
@@ -2136,6 +2321,30 @@ async function executeAutomationFlow(params: {
         const blockedByPolicy =
           isPolicyBlocked(lastError) || isWorkflowGuardBlocked(lastError);
         if (blockedByPolicy) stepsBlockedByPolicy++;
+
+        if (dry) {
+          recordDry(
+            {
+              ...(previewOfError(lastError) ?? {
+                nodeId: node.id,
+                nodeType: node.type,
+                label: nodeLabel(node),
+                summary: "The run would fail here.",
+                approval: blockedByPolicy
+                  ? ("blocked" as const)
+                  : ("none" as const),
+                actType: "unknown" as const,
+              }),
+              status: "failed",
+              error: errorMessage,
+            },
+            dryAt,
+            stepDiagnostics
+          );
+          if (!continueOnError) break;
+          context.steps[node.id] = { output: { error: errorMessage } };
+          continue;
+        }
 
         logger.error(
           { err: lastError, nodeId: node.id, runId, blockedByPolicy },
@@ -2212,6 +2421,12 @@ async function executeAutomationFlow(params: {
     const skipReason =
       settledStatus === "completed" ? runSkipReasonOf(outputSummary) : null;
     const finalStatus = skipReason ? ("skipped" as const) : settledStatus;
+    if (dry) {
+      dry.report.outcome = finalStatus;
+      const reason = skipReason ?? firstFailureMessage;
+      if (reason) dry.report.reason = reason;
+      return outputSummary ?? {};
+    }
     const recorded = await db
       .update(automationRuns)
       .set(
@@ -2288,6 +2503,76 @@ async function executeAutomationFlow(params: {
 
     return outputSummary ?? {};
   } // end executeSortedNodes
+}
+
+/**
+ * DRY RUN of ONE run: what `automation` WOULD do on this trigger, through the
+ * SAME walk as a live run (`executeAutomationFlow` in dry mode), writing
+ * nothing and calling nothing outside the pod. See `automation-dry-run.ts`.
+ *
+ * `automation` is a stored row or an unsaved definition shaped as one (the
+ * caller fills the columns a new automation would carry). `triggerPayload` and
+ * `subjectEntityId` are what the trigger matcher would hand the run;
+ * `producerAgentUserId` is the agent whose event fired it, when one did.
+ *
+ * Never throws for a step: a step that would fail is reported as such. A flow
+ * that cannot be walked at all (a cycle) is reported `failed` with its reason.
+ */
+export async function previewAutomationRun(input: {
+  automation: typeof automations.$inferSelect;
+  workspaceId: string;
+  triggerPayload: Record<string, unknown>;
+  subjectEntityId: string | null;
+  triggeredBy: string | null;
+  producerAgentUserId?: string | null;
+}): Promise<DryRunReport> {
+  const report = emptyDryRunReport();
+  const runId = randomUUID();
+  // The live handler's first refusal (`handleAutomationExecute`): an owner who
+  // left the space runs nothing. Checked on the space THIS run happens in
+  // (the event's, for a pod-wide automation) as well as the automation's.
+  if (
+    !(await automationOwnerHasSpaceAccess(db, {
+      ownerId: input.automation.createdBy,
+      workspaceId: input.automation.workspaceId,
+    })) ||
+    !(await automationOwnerHasSpaceAccess(db, {
+      ownerId: input.automation.createdBy,
+      workspaceId: input.workspaceId,
+    }))
+  ) {
+    report.outcome = "blocked_by_policy";
+    report.reason = AUTOMATION_OWNER_LEFT_SPACE;
+    return report;
+  }
+  try {
+    await executeAutomationFlow({
+      automationId: input.automation.id,
+      runId,
+      workspaceId: input.workspaceId,
+      ownerId: input.automation.createdBy,
+      payload: input.triggerPayload,
+      automationContext: runChainContextOf({
+        runId,
+        automationId: input.automation.id,
+        workspaceId: input.workspaceId,
+      } as ExecutionPayload),
+      producerAgentUserId: input.producerAgentUserId ?? null,
+      dryRun: {
+        automation: input.automation,
+        run: {
+          triggerPayload: input.triggerPayload,
+          subjectEntityId: input.subjectEntityId,
+          triggeredBy: input.triggeredBy,
+        },
+        report,
+      },
+    });
+  } catch (err) {
+    report.outcome = "failed";
+    report.reason = describeLedgerError(err);
+  }
+  return report;
 }
 
 /**

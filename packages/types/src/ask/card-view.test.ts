@@ -154,6 +154,27 @@ describe("askCardView — heading and context", () => {
     expect(askCardView({ label: "Answer:" }).heading).toBe("Answer:");
   });
 
+  it("a form's title is the heading, the label only its fallback", () => {
+    const form = (title?: string) =>
+      ask({
+        mode: "form",
+        form: {
+          ...(title !== undefined ? { title } : {}),
+          fields: [{ key: "city", label: "City", type: "text" }],
+        },
+      });
+    expect(
+      askCardView({ label: "Shipping address", ask: form("Where to ship?") })
+        .heading
+    ).toBe("Where to ship?");
+    expect(
+      askCardView({ label: "Shipping address", ask: form("  ") }).heading
+    ).toBe("Shipping address");
+    expect(
+      askCardView({ label: "Shipping address", ask: form() }).heading
+    ).toBe("Shipping address");
+  });
+
   it("keeps a why that ADDS, in full", () => {
     const v = askCardView({
       label: "Stripe key",

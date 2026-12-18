@@ -8,8 +8,12 @@
  *  - an agent acting for an owner, under a full-access grant, gets the section
  *    EQUAL to what `diagnoseRouter({type})` (the synap_diagnose door) returns;
  *  - a narrowed access limit (a `*` pinned to a space, or a narrower
- *    permission) gets `{status:'withheld', section, reason, allowed:[]}`, and
- *    no metric is read;
+ *    permission) gets `{status:'withheld', section, reason, allowed:[],
+ *    permission:'health.read', request}`, and no metric is read; the reason
+ *    names the permission, never "full access" or a settings page;
+ *  - a narrow key that holds the named permission `health.read` reads it
+ *    (Approvals v2 wave 1), the pod-admin floor still in force;
+ *  - the withheld carries the access request the refusal filed;
  *  - a plain member is refused, with or without a narrowed key;
  *  - a failed snapshot read rejects: never an empty "ok";
  *  - a section outside the two, or an extra key, is refused by the params.
@@ -90,7 +94,10 @@ import {
   BUILTIN_VERBS,
   BUILTIN_VERB_PARAM_SCHEMAS,
 } from "../../capabilities/builtin-verbs.js";
-import { HEALTH_FORBIDDEN_MESSAGE } from "../health-section.js";
+import {
+  HEALTH_FORBIDDEN_MESSAGE,
+  readHealthSection,
+} from "../health-section.js";
 import { diagnoseRouter } from "../index.js";
 
 const VERB = "pod_health.read_section";
@@ -256,10 +263,60 @@ describe("pod_health.read_section", () => {
           /^Work reads pod-wide health numbers, which no grant bounds yet\. .*withheld \(this is not "all good"\)/
         ),
         allowed: [],
+        // Approvals v2 wave 1: what to ask for, named (no key in this run,
+        // so nothing was filed).
+        permission: "health.read",
+        request: null,
       });
+      // Never a dead end: it names the permission, never "full access" or a
+      // settings page.
+      const reason = (out as { reason: string }).reason;
+      expect(reason).toContain("'health.read'");
+      expect(reason).not.toMatch(/full access|Your AI|Settings|Keys page/i);
       expect([a.reads, b.reads, r.reads]).toEqual([[], [], []]);
     }
   );
+
+  it("a narrow key that holds the named permission health.read reads the section, EQUAL to synap_diagnose under it", async () => {
+    const HEALTH = grantOfScope({
+      permissions: ["entity.read", "health.read"],
+    });
+    const viaVerb = (await runVerb(
+      { section: "work" },
+      { userId: OWNER, agentUserId: AGENT },
+      HEALTH
+    )) as { status: string; report: unknown };
+    expect(viaVerb.status).toBe("ok");
+    expect(viaVerb.report).toEqual(
+      await runWithGrant(HEALTH, () =>
+        diagnoseRouter({ userId: OWNER, type: "work" })
+      )
+    );
+    expect(viaVerb.report).toMatchObject({ type: "work" });
+    // The floor holds: a member's key with health.read is still refused.
+    await expect(
+      runVerb({ section: "work" }, { userId: MEMBER }, HEALTH)
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("the withheld carries the request the refusal filed, and says where the person allows it", async () => {
+    const out = await readHealthSection(OWNER, "reactions", {
+      grant: NARROW,
+      fileRequest: async (permission) => {
+        expect(permission).toBe("health.read");
+        return "req-health-1";
+      },
+    });
+    expect(out).toMatchObject({
+      status: "withheld",
+      permission: "health.read",
+      request: { kind: "access_request", id: "req-health-1", status: "open" },
+    });
+    expect((out as { reason: string }).reason).toContain(
+      "Filed a request: req-health-1. The person allows it with one approval"
+    );
+    expect([a.reads, b.reads, r.reads]).toEqual([[], [], []]);
+  });
 
   it("a plain member is refused, with full access or a narrowed key, and no metric is read", async () => {
     for (const grant of [FULL, PINNED, null]) {

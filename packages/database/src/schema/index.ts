@@ -134,6 +134,10 @@ export * from "./profile-relations.js";
 // NEW: Secrets Vault (encrypted password/key storage)
 export * from "./secrets-vault.js";
 
+// Connection sync state (0547): one person's sync run state and intake rules
+// per connection x kind, off the shared provider tool row (finding b2c546a4).
+export * from "./connection-sync-state.js";
+
 // NEW: Session-Scoped Memory System
 // Sessions group messages into bounded interaction periods.
 // CompactedStates are offline-produced structured memory snapshots.

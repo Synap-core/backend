@@ -123,6 +123,12 @@
 
 import { GOVERNANCE_POLICY_SENTENCES } from "@synap-core/types/proposals";
 import {
+  ACT_TYPE_BY_DOOR,
+  isIrreversibleActType,
+  isIrreversibleWrite,
+  type ActType,
+} from "@synap-core/types/act-types";
+import {
   GRANT_ACTIONS,
   patternMatches,
   QUALIFIED_GRANT_SUBJECTS,
@@ -294,7 +300,8 @@ export const NAMED_RULE_ONLY_EVENT_KEYS = [
   // automation it is (`guardAgentOutwardEffect`, @synap/jobs): a webhook or a
   // `fetch` POST, and a channel post into an EXTERNAL channel. Only these
   // guards resolve these keys; the confused-deputy guard on the same keys
-  // force-proposes above this rung, so it is unchanged.
+  // force-proposes above this rung, so it is unchanged. Since act types they
+  // are `send_outside`: rung 2.52 floors them before any rule, named or not.
   "webhook.send",
   "channel_message.send",
 ] as const;
@@ -952,7 +959,7 @@ export const AGENT_STRUCTURE_DOOR_CLASS = {
   "cell/update": "widenable", // config patch of an existing placement
   "playbook/run": "widenable", // runs an existing playbook
   // Outside D1/D2 — open questions in plans/reports/door-g.md.
-  "workspace/configure_public_projection": "widenable",
+  "workspace/configure_public_projection": "other-floor", // 2.52 irreversible (publish)
   "workspace/declare_source": "widenable",
   // Filling a space's need (0426): which provider every run of the space uses.
   "workspace/bind_need": "widenable",
@@ -2330,6 +2337,35 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
       verdict: "propose",
       reason: PROPOSE_REASON.DESTRUCTIVE_HARD_FLOOR,
       reasonCode: "DESTRUCTIVE_HARD_FLOOR",
+    };
+  }
+
+  // 2.52 IRREVERSIBLE ACT FLOOR (act types, founder plan f051d7d0, 17 Dec
+  // 2026). A write whose act type the pod cannot take back (send outside, pay,
+  // publish, delete for good: `@synap-core/types/act-types`) always proposes.
+  // Keyed on the event key alone, so it is a non-widenable floor
+  // (`nonWidenableFloorFor` derives it), and ABOVE every path that can
+  // execute: by-kind (2.6), the rules store (2.8: a named rule, a class row, a
+  // posture), the lifecycle default (2.85), ownership (3), the default
+  // auto-approve list (8) and the held draft (9). No pod switch
+  // (`floorsYield`) yields it: "never silent". An unclassified key (a read, a
+  // legacy alias) has no act type and passes; every governed door is
+  // classified (`act-types.tripwire.test.ts`).
+  // THE ONE PATH IT DOES NOT JUDGE YET: a `capability.run` that carries its
+  // capability's own governance (the capability gate, rung 2.7). Every
+  // outside message (`gateMessagingSend`) and connected-service verb goes
+  // there, and a person's "auto" approval row naming the verb still runs it.
+  // Its act type is its VERB's (a Gmail send, a compute spend), which only the
+  // gate can read; classifying verbs there is the next lane (it stops live
+  // approval rows, so it waits on the founder's answer).
+  if (
+    isIrreversibleWrite(eventKey) &&
+    !(eventKey === "capability.run" && input.capabilityGovernance != null)
+  ) {
+    return {
+      verdict: "propose",
+      reason: PROPOSE_REASON.IRREVERSIBLE_ACT,
+      reasonCode: "IRREVERSIBLE_ACT",
     };
   }
 
@@ -4090,6 +4126,49 @@ export type GateEventKey<K extends GateWriteDoor = GateWriteDoor> =
   K extends `${infer S}/${infer A}` ? `${S}.${A}` | `${S}s.${A}` : never;
 
 // The one content check + switch for a shell command the pod runs (audit F8).
+// ═══════════════════════════════════════════════════════════════════════════
+// ACT TYPES — every governed door has ONE of six (`@synap-core/types/act-types`)
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * The automation outward keys of {@link NAMED_RULE_ONLY_EVENT_KEYS} as doors
+ * (`webhook/send`, `channel_message/send`; the other two are governed doors
+ * already). Judged by `guardAgentOutwardEffect` (@synap/jobs), never filed.
+ */
+type NamedRuleOnlyDoor =
+  (typeof NAMED_RULE_ONLY_EVENT_KEYS)[number] extends infer K
+    ? K extends `${infer S}.${infer A}`
+      ? `${S}/${A}`
+      : never
+    : never;
+
+/** Every door an act type classifies: governed doors and outward keys. */
+export type ActTypedDoor = GovernedWriteDoor | NamedRuleOnlyDoor;
+
+/**
+ * Each governed door's act type. The table's ONE home is
+ * `@synap-core/types/act-types` (pod admin and apps read it without the
+ * engine); this `satisfies` pins it to the engine's door set, so a door
+ * nobody classified does not compile. A STALE row there (a door that no longer
+ * exists) is the tripwire's to catch (`act-types.tripwire.test.ts`).
+ */
+export const GOVERNED_DOOR_ACT_TYPE = ACT_TYPE_BY_DOOR satisfies Record<
+  ActTypedDoor,
+  ActType
+>;
+
+/** The event keys of every governed door, DERIVED: the tripwire's set. */
+export const ACT_TYPED_EVENT_KEYS: readonly string[] = [
+  ...Object.keys(GOVERNED_WRITE_DOORS).map((door) => door.replace("/", ".")),
+  ...NAMED_RULE_ONLY_EVENT_KEYS,
+].filter((key, i, all) => all.indexOf(key) === i);
+
+/** The governed event keys whose act type the pod cannot take back (rung 2.52). */
+export const IRREVERSIBLE_ACT_EVENT_KEYS: readonly string[] = (
+  Object.keys(GOVERNED_DOOR_ACT_TYPE) as ActTypedDoor[]
+)
+  .filter((door) => isIrreversibleActType(GOVERNED_DOOR_ACT_TYPE[door]))
+  .map((door) => door.replace("/", "."));
+
 export * from "./command-policy.js";
 
 // THE ranking of approval rows for a tool run (finding ac28928c): one spelling

@@ -131,6 +131,7 @@ import { broadcastNotification } from "@synap/jobs";
 import { queueReceiptReactions } from "@synap/jobs/workers/reactions.js";
 import type { WorkspaceSettings } from "@synap/database/schema";
 import { NotificationService } from "../notifications/NotificationService.js";
+import { observationValidatedOnThisPod } from "../services/pod-purpose/pod-purpose.js";
 import { notifyProposalCreatedOrdered } from "../notifications/notify-proposal-created-ordered.js";
 import { settleSupersededProposals } from "../services/proposals/settle-superseded.js";
 import {
@@ -2367,10 +2368,13 @@ async function evaluatePermission(
         string,
         unknown
       > | null;
-      const subjectUoValidated =
+      // A team pod files every observation about a member for review
+      // (R4: `observationValidatedOnThisPod`, services/pod-purpose).
+      const subjectUoValidated = await observationValidatedOnThisPod(
         typeof dataProperties?.uo_validated === "boolean"
           ? dataProperties.uo_validated
-          : undefined;
+          : undefined
+      );
 
       // #4 instruction-provenance ACTIVATION: resolve the acting channel for
       // this agent turn. An explicit `opts.channelId` (a future per-turn routing
@@ -2943,10 +2947,13 @@ async function evaluatePermission(
         string,
         unknown
       > | null;
-      const subjectUoValidated =
+      // A team pod files every observation about a member for review
+      // (R4: `observationValidatedOnThisPod`, services/pod-purpose).
+      const subjectUoValidated = await observationValidatedOnThisPod(
         typeof dataProperties?.uo_validated === "boolean"
           ? dataProperties.uo_validated
-          : undefined;
+          : undefined
+      );
 
       // rung 2.8 — the ONE user-editable governance store.
       // `includeAgentPrincipal: false`: there is no agent user here to attribute

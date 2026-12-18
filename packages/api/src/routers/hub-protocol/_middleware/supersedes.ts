@@ -101,6 +101,15 @@ async function withSupersedesReply(
 ): Promise<void> {
   if (!(c.res.headers.get("content-type") ?? "").includes("application/json"))
     return;
+  // An answer of the write wrapper (`guarded-write.ts`), not of this call's
+  // run: a write still running (202 pending, its filing not made yet) or the
+  // replay of an earlier call. Its filing is said where it is read.
+  if (
+    c.res.headers.get("X-Idempotent-Replay") === "true" ||
+    (c.res.status === 202 &&
+      (c.res.headers.get("Location") ?? "").startsWith("/api/hub/operations/"))
+  )
+    return;
   let answer: unknown;
   try {
     answer = await c.res.clone().json();

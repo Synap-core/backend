@@ -24,7 +24,9 @@
  *            sized from their measured cost. Root config and the test runner
  *            run the full suite (affected.mjs ROOT_FULL). API e2e only when
  *            the API surface changed (affected.mjs API_SURFACE).
- *   main     every push runs everything; nobody waits on it.
+ *   main     every push runs everything, in the full mode on the committed
+ *            MAIN_SHARDS plan (8 shards, scripts/ci/shard-plan-8.json;
+ *            test-ratchet-shards.mjs); nobody waits on it but a release.
  *   release  a pod updates only to a main commit whose post-merge run was
  *            all green (scripts/ci/release-gate-wait.mjs).
  * A required check whose suite this tier does not run still RUNS and passes
@@ -187,6 +189,8 @@ import {
   suiteDirs,
 } from "./ci/affected.mjs";
 import {
+  COMMITTED_SHARDS,
+  MAIN_SHARDS,
   loadShardPlan,
   ownerDir,
   planSelection,
@@ -560,8 +564,14 @@ export function decide({
       reuse: true,
       reason: `merge queue: tree ${reuse.testedTree.slice(0, 9)} is the tree #${queue.pr}'s run ${reuse.runId} tested (commit ${String(reuse.testedCommit).slice(0, 9)}, ${reuse.testedScope === "full" ? "the full suite" : "no suite: docs only"}), where all ${QUEUE_REUSE_CHECKS.length} required checks passed; nothing re-runs`,
     };
+  // A push (main, develop, release/**) runs the full mode on MAIN_SHARDS
+  // shards (shardMatrix `mainPlan`); nothing else here changes with it.
   if (event !== "pull_request" && event !== "merge_group")
-    return { ...all, reason: `${event}: every check runs (tier 2: main)` };
+    return {
+      ...all,
+      mainPlan: event === "push",
+      reason: `${event}: every check runs (tier 2: main)`,
+    };
   if (!files)
     return {
       ...all,
@@ -656,9 +666,7 @@ export function decide({
   }
 
   if (headRef?.startsWith("negctl/")) {
-    const tests = new Set(files.filter((f) => TEST_FILE.test(f)));
-    for (const f of files)
-      if (!TEST_FILE.test(f)) for (const t of siblingTests(f)) tests.add(t);
+    const tests = targetedTests(files, siblingTests);
     // A negctl branch never merges. Its skipped Release gate, suites and
     // Reference docs would read as PASSED required checks (a job skipped by its
     // `if:` reports success), so a negctl PR to main could merge on green
@@ -667,9 +675,9 @@ export function decide({
     return {
       ...nothing,
       negctl: true,
-      negctlTests: [...tests].sort(),
+      negctlTests: tests,
       hold: "negctl",
-      reason: `negctl branch: only its ${tests.size} test file(s) run; every required check reports red (a negctl branch never merges)`,
+      reason: `negctl branch: only its ${tests.length} test file(s) run; every required check reports red (a negctl branch never merges)`,
     };
   }
 
@@ -720,6 +728,21 @@ export function decide({
   };
 }
 
+/**
+ * The test files a change runs on their own ("Targeted tests"): each changed
+ * test file, and the test files beside each changed source file
+ * (`siblingTests(path)`). ONE selection: a negctl branch (decide() above) and
+ * a draft PR labelled `run-tests` (.github/workflows/draft-tests.yml,
+ * scripts/ci/draft-tests.mjs) both read it, so the two lists cannot drift.
+ * Pure; sorted, no duplicates.
+ */
+export function targetedTests(files, siblingTests) {
+  const tests = new Set(files.filter((f) => TEST_FILE.test(f)));
+  for (const f of files)
+    if (!TEST_FILE.test(f)) for (const t of siblingTests(f)) tests.add(t);
+  return [...tests].sort();
+}
+
 /** One line for a tier: what the Full suite and API e2e run, and why. */
 export function tierText(t) {
   const suite =
@@ -754,7 +777,7 @@ export function summary(d, files) {
         : d.reuse
           ? "reused"
           : d.scope === "full"
-            ? `runs: everything${d.selection ? ` (${d.selection.tests.length} test files in ${d.selection.shards} cost-sized shard(s))` : " (4 shards)"}`
+            ? `runs: everything${d.selection ? ` (${d.selection.tests.length} test files in ${d.selection.shards} cost-sized shard(s))` : ` (${shardMatrix(d).length} shards)`}`
             : d.scope === "selected"
               ? `runs: ${d.selection?.tests.length ?? "?"} selected test file(s) (every tripwire included) in ${d.selection?.shards ?? "?"} shard(s)`
               : "not affected",
@@ -905,8 +928,9 @@ export function sidesOf(base, head, cwd = undefined) {
     mb ? [showAt(mb, path, cwd), showAt(head, path, cwd)] : [null, null];
 }
 
-// `src/x/foo.ts` → `src/x/foo.test.ts`, `src/x/foo.*.test.ts` that exist.
-function siblingTests(path) {
+// `src/x/foo.ts` → `src/x/foo.test.ts`, `src/x/foo.*.test.ts` that exist
+// (paths relative to the working directory: the repository root).
+export function siblingTests(path) {
   const dir = dirname(path);
   const stem = basename(path).replace(/\.(ts|tsx|mts|mjs|js)$/, "");
   if (!existsSync(dir)) return [];
@@ -1065,8 +1089,8 @@ function baselineAt(sha) {
 // So does a PR's FULL tier (lead decision, 29 Oct): every test file, planned
 // by cost in up to 8 shards, judged with the full mode's floors (`full`).
 // A merge-queue entry (`{ queue: true }`) plans the FULL tier the same way
-// in up to QUEUE_MAX_SHARDS (queueFull). Main pushes never reach this
-// function: they keep the 4-shard plan.
+// in up to QUEUE_MAX_SHARDS (queueFull). Pushes never reach this function:
+// they run the full mode on the committed MAIN_SHARDS plan (shardMatrix).
 // This checkout's graph, read once ({ root, g, everyTest }); throws when it
 // cannot be read.
 let graphMemo = null;
@@ -1177,11 +1201,16 @@ export function withPlan(t, ctx) {
 
 /**
  * The shard matrix of a decision: a selection's own count (a PR's selected or
- * full tier, a queue entry's full tier), else the committed plan's 4 (main,
- * a COMMITTED_PLAN change, no graph: fail-safe).
+ * full tier, a queue entry's full tier); a push's MAIN_SHARDS (its own
+ * committed plan, scripts/ci/shard-plan-8.json); else the committed plan's
+ * COMMITTED_SHARDS, 4 (a COMMITTED_PLAN change, no graph: fail-safe).
  */
 export function shardMatrix(d) {
-  const n = d.selection ? d.selection.shards : 4;
+  const n = d.selection
+    ? d.selection.shards
+    : d.mainPlan
+      ? MAIN_SHARDS
+      : COMMITTED_SHARDS;
   return Array.from({ length: n }, (_, i) => i + 1);
 }
 

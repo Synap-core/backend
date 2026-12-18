@@ -22,7 +22,10 @@
  *   - who: the owner and a pod admin read and decide; another member learns
  *     nothing; a key or an agent caller is refused;
  *   - "Refused lately" lists what is still missing, with the open request;
- *     needs-you reads the open requests for their deciders.
+ *     needs-you reads the open requests for their deciders: the person the
+ *     key works for when they hold it, else the admins (founder, 17 Dec
+ *     2026), and only an admin allows what only an admin holds;
+ *   - the write gate's refusal carries the request it filed.
  */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
@@ -471,6 +474,64 @@ describe("the refusal record", () => {
       expect((await refusals(w.macKey)).map((r) => r.door)).toEqual(["write"])
     );
   });
+
+  it("the write gate's refusal CARRIES the request it filed, on the FIRST refusal: awaited, no timer (Approvals v2 wave 1)", async () => {
+    const w = await world();
+    const refuse = () =>
+      runWithCallingKey(w.macKey, () =>
+        runWithGrant(narrow(["entity.read"]), () =>
+          grantWriteDenial({ subjectType: "workspace", action: "create" })
+        )
+      );
+    // The first refusal, with no waiting before it: the request it filed is
+    // already in its words.
+    const first = await refuse();
+    const [open] = await openRequests(w.macKey);
+    expect(open).toBeDefined();
+    expect(first).toMatch(
+      /^This key's grant does not allow "workspace\.create"\./
+    );
+    expect(first).toContain(
+      `Filed a request: ${open!.id}. The person allows it with one approval`
+    );
+    expect(first).not.toMatch(/full access|Settings|Keys page/i);
+    // Refusals made while the first filing is still in flight carry the
+    // SAME request, never none (a timer or an unwaited window answered null).
+    resetRefusalWindow();
+    const w2 = await world();
+    const refuse2 = () =>
+      runWithCallingKey(w2.macKey, () =>
+        runWithGrant(narrow(["entity.read"]), () =>
+          grantWriteDenial({ subjectType: "workspace", action: "create" })
+        )
+      );
+    const together = await Promise.all([refuse2(), refuse2(), refuse2()]);
+    const [open2] = await openRequests(w2.macKey);
+    for (const text of together)
+      expect(text).toContain(`Filed a request: ${open2!.id}.`);
+  });
+
+  it("a filing that fails never fails the refusal: it names the permission with no link, and the failure is logged", async () => {
+    const w = await world();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await h.client!.exec(`ALTER TABLE access_refusals RENAME TO ar_away`);
+    try {
+      const text = await runWithCallingKey(w.macKey, () =>
+        runWithGrant(narrow(["entity.read"]), () =>
+          grantWriteDenial({ subjectType: "workspace", action: "create" })
+        )
+      );
+      expect(text).toBe(`This key's grant does not allow "workspace.create".`);
+      expect(
+        warn.mock.calls.some((c) =>
+          String(c[0]).includes("could not file its request")
+        )
+      ).toBe(true);
+    } finally {
+      await h.client!.exec(`ALTER TABLE ar_away RENAME TO access_refusals`);
+      warn.mockRestore();
+    }
+  });
 });
 
 describe("synap_request_access and the refused MCP read", () => {
@@ -873,7 +934,9 @@ describe("access.requests", () => {
         limit: 100,
       });
     expect((await read(OWNER)).map((r) => r.id)).toContain(id);
-    expect((await read(ADMIN)).map((r) => r.id)).toContain(id);
+    // Who decides (founder, 17 Dec 2026): the person the key works for holds
+    // `agent.read`, so the request is theirs alone, not every admin's.
+    expect((await read(ADMIN)).map((r) => r.id)).not.toContain(id);
     expect((await read(OTHER)).map((r) => r.id)).not.toContain(id);
     const row = (await read(OWNER)).find((r) => r.id === id)!;
     expect(row).toMatchObject({ keyName: "Mac worker", holderName: "Mac" });
@@ -884,6 +947,58 @@ describe("access.requests", () => {
       target: { kind: "access-request", id },
       access: { subject: "api_key", name: "Mac worker", from: "Mac" },
     });
+  });
+});
+
+describe("who decides a request: the person if they hold it, else the admin (founder, 17 Dec 2026)", () => {
+  const read = (viewerId: string) =>
+    listOpenAccessRequestRows({
+      viewerId,
+      isAdmin: async () => h.admins.has(viewerId),
+      limit: 100,
+    });
+
+  it("a member's key asking for what only an admin holds (health.read) goes to the admins, and the member cannot allow it", async () => {
+    // The computer's own key (no computer above it to hold it back; an agent
+    // it hosts is also bounded by the computer's limit, pinned elsewhere).
+    const w = await world();
+    await noteAccessRefusal({
+      keyId: w.macKey,
+      permissions: ["health.read"],
+      door: "pod_health.read_section",
+      now: Date.now(),
+    });
+    const [open] = await openRequests(w.macKey);
+    expect(open!.permissions).toEqual(["health.read"]);
+    expect((await read(ADMIN)).map((r) => r.id)).toContain(open!.id);
+    expect((await read(OWNER)).map((r) => r.id)).not.toContain(open!.id);
+    await expect(
+      as(OWNER).requests.allow({ id: open!.id })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await livePerms(w.macKey)).not.toContain("health.read");
+    // The admin allows it: the same key gets it.
+    await as(ADMIN).requests.allow({ id: open!.id });
+    expect(await livePerms(w.macKey)).toContain("health.read");
+  });
+
+  it("an admin's own agent asking for health.read is the admin's to decide (they hold it)", async () => {
+    const agent = `agent-${randomUUID()}`;
+    await addUser(agent, {
+      userType: "agent",
+      agentType: "claude-code",
+      createdBy: ADMIN,
+    });
+    const key = await addKey(agent, "admin's agent", ADMIN);
+    await grant(key, agent, ["entity.read"]);
+    await noteAccessRefusal({
+      keyId: key,
+      permissions: ["health.read"],
+      door: "pod_health.read_section",
+      now: Date.now(),
+    });
+    const [open] = await openRequests(key);
+    expect((await read(ADMIN)).map((r) => r.id)).toContain(open!.id);
+    expect((await read(OWNER)).map((r) => r.id)).not.toContain(open!.id);
   });
 });
 

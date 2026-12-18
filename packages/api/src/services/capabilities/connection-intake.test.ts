@@ -7,7 +7,9 @@
  *  - only the connection's owner reads or changes its rules (checked in code:
  *    the db stub returns the row asked for, owned by whoever the fixture says);
  *  - rules are validated before they are stored, and stored through the ONE
- *    store door (`setKindIntake`, whose SQL has its own pglite suite);
+ *    store door (`setKindIntake`, whose SQL has its own pglite suite), and
+ *    read from the connection's own record (`readConnectionSync`), never the
+ *    shared tool row;
  *  - a kind the connection does not map takes no rule;
  *  - the dry run reads one page as the owner through the connection and
  *    writes NOTHING (no store call; the db stub has no write method at all).
@@ -26,6 +28,8 @@ const h = vi.hoisted(() => ({
     deletedAt: Date | null;
   },
   metadata: {} as Record<string, unknown>,
+  /** The connection's own records per kind (`connection_sync_state`). */
+  records: new Map<string, { state: object; intake?: unknown }>(),
   setKindIntake: vi.fn(),
   executeCapability: vi.fn(),
 }));
@@ -60,6 +64,7 @@ vi.mock("./capability-nango-sync.js", () => ({
 vi.mock("../event-sync/sync-state-store.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   setKindIntake: h.setKindIntake,
+  readConnectionSync: vi.fn(async () => h.records),
 }));
 
 vi.mock("./execute-capability.js", () => ({
@@ -135,11 +140,14 @@ beforeEach(() => {
           suggestedRules: {
             promotions: { label: PROMOTIONS.label, when: PROMOTIONS.when },
           },
-          intake: { "conn-1": { exclude: [PROMOTIONS] } },
         },
       },
     },
   };
+  // The person's rules live on the connection's own record, never the tool row.
+  h.records = new Map([
+    ["email.thread", { state: {}, intake: { exclude: [PROMOTIONS] } }],
+  ]);
   h.setKindIntake.mockResolvedValue(true);
   h.executeCapability.mockResolvedValue({
     kind: "run",

@@ -25,6 +25,7 @@ import {
   automationsListAnswer,
   capabilityGetAnswer,
   playbookGetAnswer,
+  sessionGetAnswer,
   capabilitiesListAnswer,
   dataKindsAnswer,
   dataMapAnswer,
@@ -78,11 +79,14 @@ import {
 } from "@synap-core/types/cell-bridge";
 import { LENS_PAGE_READ_CAPS } from "@synap-core/types/lens";
 import { isUuid } from "@synap-core/types/property-render";
+import { createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
 import type { Context } from "../../types/context.js";
 import { resolveProfileLifecycle } from "../lifecycle/board-lens.js";
 
 type Params = Record<string, CellBridgeParamValue>;
+
+const logger = createLogger({ module: "frame-read-ops" });
 
 const str = (v: CellBridgeParamValue | undefined): string | undefined =>
   typeof v === "string" ? v : undefined;
@@ -317,6 +321,42 @@ export async function runFrameBatch(
   return { items };
 }
 
+/**
+ * The process a session's run follows (`sessions.get`, frame contract 43):
+ * its playbook and its stages, as a person reads them. The session's OWN
+ * stages first (`focus_sessions.stages`: seeded from the playbook at
+ * instantiate, authorable after, the column the pod shows a session's phases
+ * from, as the MCP lean header does); a session that declares none (every row
+ * older than 0270, never backfilled) falls back to the pod's ONE reader of a
+ * run's process (`loadSessionProcess`: the run's frozen `definitionSnapshot`
+ * first, the live playbook second). Either way a run is drawn with the steps
+ * it started with, never with a later edit of its playbook. Read only for a
+ * session the caller has already been shown (its floor is the caller's): one
+ * named-column read of the session row, then the process only when needed.
+ * `stages: []` when it follows none.
+ */
+async function readSessionProcess(
+  sessionId: string
+): Promise<{ playbookId: string | null; stages: unknown }> {
+  const { getDb, focusSessions, eq } = await import("@synap/database");
+  const database = await getDb();
+  const [row] = await database
+    .select({
+      playbookId: focusSessions.playbookId,
+      stages: focusSessions.stages,
+    })
+    .from(focusSessions)
+    .where(eq(focusSessions.id, sessionId))
+    .limit(1);
+  const playbookId = row?.playbookId ?? null;
+  const own: unknown = row?.stages;
+  if (Array.isArray(own) && own.length > 0) return { playbookId, stages: own };
+  const { loadSessionProcess } =
+    await import("@synap/jobs/utils/session-process.js");
+  const process = await loadSessionProcess({ sessionId, playbookId });
+  return { playbookId, stages: process?.stages ?? [] };
+}
+
 /** The most step rows read per recent run (`readRecentAutomationRuns`). */
 const AUTOMATION_FRAME_STEPS_PER_RUN = 400;
 
@@ -390,7 +430,15 @@ export async function runFrameReadOp(
   p: Params,
   workspaceId: string | null,
   projectFilter?: string | null,
-  surface?: { placedWholeGraph?: boolean }
+  surface?: {
+    placedWholeGraph?: boolean;
+    /**
+     * `data.spaces` with no space (frame contract 40): the spaces a key
+     * granted some reads, judged by the door as the caller; absent = the
+     * person's whole floor.
+     */
+    inSpaces?: readonly string[];
+  }
 ): Promise<unknown> {
   if (projectFilter) {
     if (!workspaceId) {
@@ -649,12 +697,25 @@ export async function runFrameReadOp(
     }
     // One object by its id: the procedure its own page reads, unlensed (the
     // pod floors it to the viewer).
+    // The lean read, and the process its run follows (frame contract 43,
+    // `sessionGetAnswer`): the floor first (`getLean` finds nothing the
+    // viewer may not see), only then the process, by the id that floor
+    // proved. A failed process read is `unavailable`, never an empty one.
     case "sessions.get": {
       const { focusSessionsRouter } =
         await import("../../routers/focus-sessions.js");
-      return focusSessionsRouter
-        .createCaller(ctx)
-        .getLean({ id: required(op, "an id", str(p.id)) });
+      const id = required(op, "an id", str(p.id));
+      const lean = await focusSessionsRouter.createCaller(ctx).getLean({ id });
+      return sessionGetAnswer(
+        lean,
+        await readSessionProcess(id).catch((err: unknown) => {
+          logger.warn(
+            { err, sessionId: id },
+            "sessions.get: the run's process could not be read"
+          );
+          return null;
+        })
+      );
     }
     // One question of one session (frame contract 23): the read an ask card
     // draws from, on the viewer's floor; no slot is the procedure's
@@ -1272,6 +1333,16 @@ export async function runFrameReadOp(
         )
       );
     }
+    // What the pod holds BY SPACE (frame contract 40, the Data map's
+    // bubbles): each space with its kinds, and the links between spaces, on
+    // the whole graph's floor (`readDataSpaces`).
+    case "data.spaces": {
+      const { readDataSpaces } = await import("./frame-maps.js");
+      return readDataSpaces(ctx, {
+        workspaceId,
+        ...(surface?.inSpaces ? { inSpaces: surface.inSpaces } : {}),
+      });
+    }
     // The WHOLE GRAPH (frame contract 20): every thing the viewer reads in
     // the lens as a columnar skeleton, in the same lens as `data.kinds`;
     // under a project filter, what the space holds of the project.
@@ -1471,6 +1542,25 @@ export async function readProjectDataKinds(
       inSpaces
     )
   );
+}
+
+/**
+ * The Data map's bubbles of a project (frame contract 40): what is FILED in
+ * the project, in the project's spaces the CALLER reads (`spaces`, judged by
+ * the door: the key's binding and grant, then the person's membership), read
+ * once; never wider than the caller's single-space read.
+ */
+export async function readProjectDataSpaces(
+  ctx: Context,
+  projectId: string,
+  spaces: readonly string[]
+) {
+  const { readDataSpaces } = await import("./frame-maps.js");
+  return readDataSpaces(ctx, {
+    workspaceId: null,
+    projectId,
+    inSpaces: spaces,
+  });
 }
 
 /**

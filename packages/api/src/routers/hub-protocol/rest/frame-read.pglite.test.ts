@@ -21,8 +21,10 @@
  *    as `createHtmlCell` stores it): read as a page, in its own space (rules
  *    out "an html-embed frame 404s"); a markdown or plain-text document is
  *    still not a page: 404 (rules out "any text document is a page");
- *  - a cell that declares nothing: answered, logged declared=false (the
- *    backward-compatible default, rules out "undeclared = refused");
+ *  - a cell that declares nothing (a row written before every cell write
+ *    stored a declaration): 403 FRAME_READ_UNDECLARED, logged
+ *    declared=false (finding e8258461; rules out "an undeclared cell reads
+ *    every op the viewer can");
  *  - a page written NOW by the page door with no reads (stored `[]`): 403
  *    (rules out "a new page that forgets its reads reads everything"), while
  *    a page stored before with no reads is still answered, logged
@@ -349,12 +351,17 @@ beforeAll(async () => {
       [id, owner, ws, profile, type]
     );
   }
-  // Two pod-wide cell types: one declares its reads, one declares nothing.
+  // Three pod-wide cell types: one declares a pinned read, one declares two
+  // ops with any params, one declares nothing.
   await q(
     `insert into widget_definitions (type_key, workspace_id, name, renderer_type, renderer_source, is_active, reads)
      values ('cell:pkg:declared', null, 'Declared', 'frame', 'export default () => null', true, $1::jsonb),
+            ('cell:pkg:wide', null, 'Wide', 'frame', 'export default () => null', true, $2::jsonb),
             ('cell:pkg:open', null, 'Open', 'frame', 'export default () => null', true, null)`,
-    [JSON.stringify(DECLARED)]
+    [
+      JSON.stringify(DECLARED),
+      JSON.stringify([{ op: "entities.list" }, { op: "entities.get" }]),
+    ]
   );
   // A's html page in A's space, declaring the same read; B's page.
   await q(
@@ -532,25 +539,45 @@ describe("an html-embed cell's source document (text, mime text/html)", () => {
   });
 });
 
-describe("a cell that declares nothing (the default, founder-overridable)", () => {
-  it("answered, logged declared=false", async () => {
+/**
+ * A cell that declares nothing reads NOTHING (finding e8258461): every cell
+ * write stores a declaration, so a NULL is a row from before, and the door
+ * never answers it "every op the viewer can". Negative control: the door's
+ * old `declared: storedDeclaredReads(chosen.reads)` (NULL answered) makes
+ * this 200.
+ */
+describe("a cell that declares nothing", () => {
+  it("403 FRAME_READ_UNDECLARED, logged refused and declared=false", async () => {
     const res = await read({
       surface: { kind: "cell", typeKey: "cell:pkg:open" },
       op: "entities.list",
       params: { profileSlug: "person" },
     });
-    expect(res.status).toBe(200);
-    expect(idsOf(await res.json())).toEqual([P_A]);
+    expect(res.status).toBe(403);
+    const answer = await res.json();
+    expect(answer).toMatchObject({ code: "FRAME_READ_UNDECLARED" });
+    expect(JSON.stringify(answer)).not.toContain(P_A);
     expect(await lastLog()).toMatchObject({
       surface_key: "cell:pkg:open",
-      allowed: true,
+      allowed: false,
       declared: false,
     });
+  });
+
+  it("a cell declaring the op with any params: answered as the viewer", async () => {
+    const res = await read({
+      surface: { kind: "cell", typeKey: "cell:pkg:wide" },
+      op: "entities.list",
+      params: { profileSlug: "person" },
+    });
+    expect(res.status).toBe(200);
+    expect(idsOf(await res.json())).toEqual([P_A]);
+    expect(await lastLog()).toMatchObject({ allowed: true, declared: true });
   });
 });
 
 describe("the frame load a read belongs to (observe only, design aa6166ee)", () => {
-  const surface = { kind: "cell", typeKey: "cell:pkg:open" };
+  const surface = { kind: "cell", typeKey: "cell:pkg:wide" };
   const body = (extra: Record<string, unknown>) => ({
     surface,
     op: "entities.list",
@@ -839,7 +866,7 @@ describe("a person's own unsaved draft (a preview)", () => {
 describe("refusals before any read", () => {
   it("an op outside the ceiling: 400", async () => {
     const res = await read({
-      surface: { kind: "cell", typeKey: "cell:pkg:open" },
+      surface: { kind: "cell", typeKey: "cell:pkg:wide" },
       op: "users.list",
     });
     expect(res.status).toBe(400);
@@ -856,7 +883,7 @@ describe("refusals before any read", () => {
 
   it("a cell read in a space the viewer cannot read: 403", async () => {
     const res = await read({
-      surface: { kind: "cell", typeKey: "cell:pkg:open" },
+      surface: { kind: "cell", typeKey: "cell:pkg:wide" },
       op: "entities.list",
       workspaceId: WB,
     });
@@ -906,7 +933,7 @@ describe("a key bound to one space (the key's confinement)", () => {
 describe("a declared op missing its required param", () => {
   it("entities.get with no id: 400, not a server error", async () => {
     const res = await read({
-      surface: { kind: "cell", typeKey: "cell:pkg:open" },
+      surface: { kind: "cell", typeKey: "cell:pkg:wide" },
       op: "entities.get",
       params: {},
     });

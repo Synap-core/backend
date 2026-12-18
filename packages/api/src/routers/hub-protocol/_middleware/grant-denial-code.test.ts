@@ -14,14 +14,23 @@
  *  - a field the route set is never overwritten;
  *  - the hub mounts it OUTSIDE auth, so every route is wrapped;
  *  - every source file that WORDS a grant denial records it
- *    (`recordGrantDenial` / `grantWriteDenial`), derived from the tree.
+ *    (`recordGrantDenial` / `grantWriteDenial`), derived from the tree;
+ *  - the body names the refused `permission`, and carries the `request` the
+ *    denial filed, only when it filed one (Approvals v2 wave 1).
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import { grantOfScope, runWithGrant } from "@synap/database";
-import { grantWriteDenial } from "../../../utils/grant-write-check.js";
+import {
+  grantWriteDenial,
+  recordGrantDenial,
+} from "../../../utils/grant-write-check.js";
+import {
+  filedRequestSentence,
+  refusalRequestOf,
+} from "../../../services/access-requests/refusal-envelope.js";
 import { grantDenialCodeMiddleware } from "./grant-denial-code.js";
 
 const KEY = grantOfScope({ permissions: ["entity"] });
@@ -70,7 +79,38 @@ describe("a grant denial on Hub REST carries its code", () => {
       code: "GRANT_DENIED",
       reasonCode: "GRANT_DENIED",
       action: "workspace.update",
+      // Approvals v2 wave 1: what to ask for (no key here, so nothing filed:
+      // no `request`).
+      permission: "workspace.update",
     });
+  });
+
+  it("a denial that filed the key's request carries it: id, link, status (the agent relays it)", async () => {
+    const request = refusalRequestOf("req-77");
+    const a = new Hono();
+    a.use("/*", grantDenialCodeMiddleware);
+    a.post("/filed", (c) => {
+      const message = `${SENTENCE} ${filedRequestSentence(request)}`;
+      recordGrantDenial(message, "workspace.update", { request });
+      return c.json({ error: message }, 403);
+    });
+    a.post("/not-filed", (c) => {
+      recordGrantDenial(SENTENCE, "workspace.update");
+      return c.json({ error: SENTENCE }, 403);
+    });
+    const filed = await a.request("/filed", { method: "POST" });
+    expect(filed.status).toBe(403);
+    expect(await filed.json()).toMatchObject({
+      code: "GRANT_DENIED",
+      permission: "workspace.update",
+      request: { kind: "access_request", id: "req-77", status: "open" },
+    });
+    // No request filed: none is invented.
+    const plain = (await (
+      await a.request("/not-filed", { method: "POST" })
+    ).json()) as Record<string, unknown>;
+    expect(plain.permission).toBe("workspace.update");
+    expect(plain).not.toHaveProperty("request");
   });
 
   it("words that wrap the sentence are tagged too", async () => {

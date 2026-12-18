@@ -27,6 +27,7 @@
 
 import { Hono, type Context } from "hono";
 import { probeIntelligenceService } from "./provision-intelligence-probe.js";
+import { handHubKeyToIntelligence } from "./provision-hub-key-handover.js";
 import { z } from "zod";
 import { randomBytes, createHash } from "crypto";
 import bcrypt from "bcrypt";
@@ -393,6 +394,18 @@ provisionRouter.post("/register-intelligence", async (c) => {
         { err: keyErr },
         "Failed to mint IS pod-read key — IS will lack outbound Hub access"
       );
+    }
+
+    // Hand the fresh key to the IS ourselves (provision-hub-key-handover.ts):
+    // the caller may be the installer, which keeps nothing, and without the
+    // key the IS can never sync this pod's agents (its orchestrator). In the
+    // background, retried; the response still carries the key as before.
+    if (hubProtocolApiKey) {
+      void handHubKeyToIntelligence({
+        serviceUrl,
+        serviceApiKey,
+        hubProtocolApiKey,
+      });
     }
 
     return c.json({ success: true, hubProtocolApiKey });
