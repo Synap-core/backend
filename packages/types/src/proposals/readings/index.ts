@@ -38,6 +38,12 @@ export {
 } from "./registry.js";
 export { proposalHeading, type ProposalHeading } from "./title.js";
 export {
+  IMPORT_GRAPH_PROPOSAL_TYPES,
+  importFileCount,
+  importTitle,
+  isImportGraph,
+} from "./import.js";
+export {
   proposalProfileSlug,
   proposalSubjectKind,
   proposalSubjectName,

@@ -38,7 +38,18 @@ import {
   type SyncKindMapping,
   type SyncKindMappingInput,
 } from "./sync-mapping.js";
-import { shapeProfiles, writeShape } from "./shape-writers.js";
+import {
+  isShapeSkip,
+  shapeProfiles,
+  skipWhenReason,
+  writeShape,
+} from "./shape-writers.js";
+import {
+  SKIP_REASONS,
+  intakeRuleReason,
+  tallySkip,
+  type SyncSkipCounts,
+} from "./sync-skips.js";
 
 /**
  * What this context runs: the mapping declared on its row (else the built-in)
@@ -184,7 +195,7 @@ export type IntakeOutcome =
   /** The person's rule skipped it: nothing is written, nothing is emitted. */
   | { outcome: "rule"; rule: IntakeRule }
   /** The mapping skipped it (its `skipWhen`, or its writer found nothing to write). */
-  | { outcome: "mapping" }
+  | { outcome: "mapping"; skip: string }
   | { outcome: "in"; graph: SyncGraph };
 
 /**
@@ -198,14 +209,14 @@ export function intakeOutcome(
   provider: string,
   exclude: readonly IntakeRule[]
 ): IntakeOutcome {
-  if (mapping.record.skipWhen.some((c) => conditionHolds(item, c))) {
-    return { outcome: "mapping" };
-  }
+  const authored = mapping.record.skipWhen.find((c) => conditionHolds(item, c));
+  if (authored) return { outcome: "mapping", skip: skipWhenReason(authored) };
   const rule = skippingRule(exclude, item);
   if (rule) return { outcome: "rule", rule };
   const written = writeShape(mapping, item, provider);
-  if (!written || written.graph.entities.length === 0) {
-    return { outcome: "mapping" };
+  if (isShapeSkip(written)) return { outcome: "mapping", skip: written.skip };
+  if (written.graph.entities.length === 0) {
+    return { outcome: "mapping", skip: SKIP_REASONS.nothingToWrite };
   }
   return { outcome: "in", graph: written.graph };
 }
@@ -217,23 +228,23 @@ export function mapDeclaredItems(
   exclude: readonly IntakeRule[] = []
 ): ReturnType<SyncKindHandler["mapItems"]> {
   const graph = emptySyncGraph();
-  let skipped = 0;
+  const counts = { skipped: 0, skippedBy: {} as SyncSkipCounts };
   const skippedByRule: Record<string, number> = {};
   for (const item of items) {
     const result = intakeOutcome(mapping, item, provider, exclude);
     if (result.outcome === "in") {
       mergeSyncGraph(graph, result.graph);
-      continue;
-    }
-    skipped += 1;
-    if (result.outcome === "rule") {
+    } else if (result.outcome === "mapping") {
+      tallySkip(counts, result.skip);
+    } else {
+      tallySkip(counts, intakeRuleReason(result.rule.key));
       skippedByRule[result.rule.key] =
         (skippedByRule[result.rule.key] ?? 0) + 1;
     }
   }
   return Object.keys(skippedByRule).length > 0
-    ? { graph, skipped, skippedByRule }
-    : { graph, skipped };
+    ? { graph, ...counts, skippedByRule }
+    : { graph, ...counts };
 }
 
 /** One record of a dry run: its id in the provider and what it would become. */

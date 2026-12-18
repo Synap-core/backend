@@ -28,11 +28,8 @@ import {
   drizzleSql,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
-import {
-  MEDIA_COPY_MAX_BYTES,
-  exceedsImageBounds,
-  type ImageFetchResult,
-} from "./fetch-image.js";
+import { COPY_IMAGE_MAX_BYTES } from "@synap-core/types/capability-media";
+import { exceedsImageBounds, type ImageFetchResult } from "./fetch-image.js";
 import { sniffImageSize, sniffImageType } from "./image-sniff.js";
 import { readLibraryItemMedia } from "@synap-core/types/imports";
 
@@ -80,7 +77,7 @@ export async function imageFromLibraryCopy(
           )
         )
         .limit(1);
-      if (!doc?.storageKey || doc.size > MEDIA_COPY_MAX_BYTES) continue;
+      if (!doc?.storageKey || doc.size > COPY_IMAGE_MAX_BYTES) continue;
       const download =
         deps.download ??
         (async (key: string) => {
@@ -88,7 +85,7 @@ export async function imageFromLibraryCopy(
           return storage.downloadBuffer(key);
         });
       const bytes = await download(doc.storageKey);
-      if (bytes.byteLength === 0 || bytes.byteLength > MEDIA_COPY_MAX_BYTES)
+      if (bytes.byteLength === 0 || bytes.byteLength > COPY_IMAGE_MAX_BYTES)
         continue;
       const mime = sniffImageType(bytes);
       if (!mime) continue;

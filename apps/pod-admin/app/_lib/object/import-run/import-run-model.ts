@@ -90,13 +90,33 @@ export function reconcileParts(
   return parts;
 }
 
+/**
+ * True when a re-import has something to list: a change, a conflict or a
+ * file missing from the source (the parts its section names and rows). A
+ * first import, or a re-run that changed nothing, reads a `reimport` with
+ * all of them zero: its section is OMITTED, never a heading over nothing
+ * (S3 run 6121331d, 17 Dec).
+ */
+export function reimportShown(
+  reimport: RunView["reimport"]
+): reimport is NonNullable<RunView["reimport"]> {
+  return (
+    !!reimport &&
+    (reimport.changed > 0 ||
+      reimport.conflicts > 0 ||
+      reimport.missing > 0 ||
+      reimport.rows.changed.length > 0 ||
+      reimport.rows.missing.length > 0)
+  );
+}
+
 /** True when the run has nothing at all to show beyond its counts. */
 export function runIsEmpty(view: RunView): boolean {
   return (
     view.counts.staged === 0 &&
     view.counts.source === null &&
     !view.needsAHome &&
-    !view.reimport &&
+    !reimportShown(view.reimport) &&
     !view.folders
   );
 }

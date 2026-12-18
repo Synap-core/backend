@@ -70,19 +70,6 @@
         },
         "reviewBy": "2027-03-13"
       },
-      "packages/api/src/services/focus-sessions/session-changes.ts": {
-        "count": 1,
-        "reason": "bounded on its cursor path since backend#1905 (14 Dec 2026, lane-time: prior.timestamp > cursor - 7 days, plus subject_type); a first read (no cursor) keeps the unbounded shape, which is the site counted here. The measured cost below is from before #1905: measure again after the release (finding aebc5c6b)",
-        "measured": {
-          "window": "2026-12-07..2026-12-13",
-          "seen": true,
-          "calls": 1873017,
-          "meanMs": 10.8,
-          "totalS": 20127.6,
-          "sharePct": 6.792
-        },
-        "reviewBy": "2027-01-15"
-      },
       "packages/api/src/services/focus-sessions/session-interactions.ts": {
         "count": 2,
         "reason": "cheap on the founder's pod, kept; triggered, readSessionInteractions updated; 1 of 2 sites not seen",
@@ -274,8 +261,8 @@
         "reviewBy": "2027-03-13"
       },
       "packages/database/src/utils/needs-you-predicate.ts": {
-        "count": 3,
-        "reason": "three unbounded max(events.timestamp) clock terms (sessionLastAgentWriteSql, sessionLastAgentWorkSql, the unbounded arm of sessionAgentEventClocks) still read by the Needs-you, owed-outputs and session-liveness readers that SHOW the clock. The reapers no longer read them: they ask sessionAgentWorkedSinceSql, bounded by the window (reaper lane, session 6310e236). Over 1% of statement time: the remaining readers are the next fix",
+        "count": 1,
+        "reason": "the page clocks (sessionAgentEventClocks) with no `since`: the exact read of the readers that SHOW the agent's clock value (readSessionAgentWorkAt: the runs feed's lastActivityAt, the liveness card's lastAgentWorkAt), which no constant bound leaves exact. Every compared clock is bounded since wt/alpha-reads (16 Dec 2026): the class reads from the Stopped cutoff (needsYouClassSince), a turn's judgment from its turn's start, and the dead no-start arm is gone (started_at is NOT NULL). The measured cost below is the three sites' before that change, the remaining one is a fraction of it: measure again after the release",
         "measured": {
           "window": "2026-12-07..2026-12-13",
           "seen": true,

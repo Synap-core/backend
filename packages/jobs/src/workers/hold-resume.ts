@@ -97,6 +97,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { settleParentAutomationRunFromChild } from "../utils/automation-parent-settle.js";
 import { wakeWaits } from "./waits-wake.js";
+import { DAY_MS, DURATIONS, HOUR_MS, windowMs } from "@synap-core/types/time";
 import { createLogger } from "@synap-core/core";
 import {
   CHECK_GATE_METADATA_KEY,
@@ -673,15 +674,16 @@ export const HOLD_RESUME_EVALUATION_SETTING = "holdResumeEvaluation";
  */
 export const HOLDS_WITHOUT_WAIT_METRIC = "work.holds_without_wait";
 /** How long that count must have read 0 before the switch-off takes. */
-export const HOLD_RESUME_OFF_CLEAN_DAYS = 7;
+export const HOLD_RESUME_OFF_CLEAN_DAYS = DURATIONS.holdResumeOffClean.days;
 /**
  * The longest gap allowed between two readings (and from the newest to now):
  * the metric is read daily, every 24 h and at most one 15-minute tick late;
  * a longer silence is a gap, and a gap is not a 0.
  */
-export const HOLD_RESUME_OFF_MAX_GAP_HOURS = 26;
+export const HOLD_RESUME_OFF_MAX_GAP_HOURS =
+  DURATIONS.holdResumeOffMaxGap.hours;
 /** How long one process keeps the switch's answer. */
-const SWITCH_CACHE_MS = 10 * 60_000;
+const SWITCH_CACHE_MS = windowMs("holdResumeSwitchCache");
 
 export interface HoldResumeSwitch {
   off: boolean;
@@ -749,10 +751,8 @@ export async function holdResumeSwitch(
   if (!holdResumeOffAsked(asked)) {
     return { off: false, reason: "the switch-off was not asked" };
   }
-  const since = new Date(
-    now.getTime() - HOLD_RESUME_OFF_CLEAN_DAYS * 86_400_000
-  );
-  const maxGapMs = HOLD_RESUME_OFF_MAX_GAP_HOURS * 3_600_000;
+  const since = new Date(now.getTime() - HOLD_RESUME_OFF_CLEAN_DAYS * DAY_MS);
+  const maxGapMs = HOLD_RESUME_OFF_MAX_GAP_HOURS * HOUR_MS;
   // The last reading before the window, then every reading in it.
   const [before] = await db
     .select({ at: healthSnapshots.at })

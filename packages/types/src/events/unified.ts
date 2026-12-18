@@ -351,6 +351,9 @@ const SUBJECT_EXTRA_ACTIONS: Record<string, readonly string[]> = {
   // And its state moved (the seventh transition subject, links plan L3):
   // `link.transition.completed`.
   link: ["release", "void", "transition"],
+  // A version marked as a release, or the release pointer moved back to an
+  // earlier one (`documents.versions.promote`): `document.release.completed`.
+  document: ["release"],
 };
 
 /**

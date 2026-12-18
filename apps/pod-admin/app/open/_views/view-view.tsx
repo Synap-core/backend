@@ -113,6 +113,8 @@ export function ViewView({
         id={id}
         failure={fail ?? couldNotLoad("View")}
         breadcrumb={breadcrumb}
+        onRetry={() => void query.refetch()}
+        retrying={query.isFetching}
       />
     );
   }

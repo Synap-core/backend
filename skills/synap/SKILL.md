@@ -382,6 +382,8 @@ Before the first write, name the layer in one word, then take its door. Most req
 
 Two layers in one ask ("connect Gmail AND show my mail as a list"): name both and do two steps, capability first. Never fold a capability install into a view.
 
+**Intent first, then the layers it needs, in this order:** Source (where the facts come from: a connection, a person, a door's fact) → Reaction or Wait (what answers it: a rule for "when X moves, do Y", a Wait for "when X happens, then…") → Automation (its "Steps") or Playbook (repeated work in stages) → Tools (the capabilities a step calls) → Data (the kinds and fields it reads and writes) → View (how the person sees it). Design down from the intent and build only what is missing. **Reuse open work before starting new work:** an open session, goal, Wait or question on the same subject is where to continue (`synap_orient` lists them); a twin is deduped or refused anyway. Code in the pod takes one door per need: `system/synap/backbone`.
+
 ### 0. Orient first (firewall)
 
 Before proposing structure:
@@ -581,6 +583,142 @@ Example, "fund the company to seed": a goal "Fund to seed" (`workKind: "pathway"
 ### After it works
 
 Offer L4, one at a time: session → work template; cell → renderer; **project → pack** (a `suite`) (`synap_export_project_pack` / CLI `--from-project`). Export returns a thin suite **plus** full constituent workspace packages — publish constituents first, then the suite (CLI does both). Install with `projectName` (human) or `projectId` (agent) to mint/reuse a named engagement and stamp uses-edges. Optional `projectSurface` lands in `projects.settings.layout` (engagement UI). Not live entity rows. Never crystallize a guess. No `app` package type.
+
+---
+
+## Build a feature on the backbone
+
+Load: `system/synap/backbone`. For an agent changing the pod's own code (a door, a worker, a reaction). Start from the intent (`system/synap/from-intent`: Source → Reaction or Wait → Automation or Playbook → Tools → Data → View), then take ONE door per need. Each need has exactly one; a second way is a bug, and a tripwire holds most of them.
+
+| Need                           | The one door                                                         | Never                                                                        |
+| ------------------------------ | -------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Record that something happened | `oweEvent(tx, fact)` in the write's transaction, then `dispatchOwed` | a new `emitSideEffects(`, `logEvent(` or `eventRepository.append(` (ratchet) |
+| Wait for something             | `createWait` + an effect registered with `registerWaitEffect`        | a poller, a cron that re-checks, a hold written by hand                      |
+| React to a fact or a move      | a built-in rule (`BUILT_IN_REACTIONS`), WHEN a move or a fact        | a listener that writes on its own                                            |
+| Ask the person                 | `fileAsk` (one slot) or `fileAskList` (a slot list)                  | a notification that asks, a slot written by hand                             |
+| Relate two things              | the links door: `insertLinks`, `releaseLinks`                        | deleting a link to say something changed                                     |
+
+### Record a fact: owe it
+
+The fact and the write commit together, or neither does. Its type MUST be in the fact catalog: the door refuses an uncatalogued type, and the tripwire `emitted-types-catalogued` fails the build first.
+
+```ts
+// packages/events/src/event-types.ts: the entry ships with the first owe.
+INVOICE_SENT: {
+  type: "invoice.sent.completed",
+  label: "Invoice sent",
+  domain: "Billing",
+  description: "An invoice left the pod for its client.",
+  subject: { type: "invoice", id: "the invoice entity" },
+  payload: P.InvoiceSentPayload, // a zod schema in @synap-core/types/fact-catalog
+  source: "pod",
+  class: "fact",
+  reach: "fan-out", // "log" = one events row, no reactor
+  waitable: true,
+},
+
+// The door: owe in the write's transaction, deliver after commit.
+const owed = await db.transaction(async (tx) => {
+  await tx.update(invoices).set({ sentAt }).where(eq(invoices.id, id));
+  return oweEvent(tx, {
+    subjectType: "invoice", subjectId: id, action: "sent",
+    userId, workspaceId, data: { amount }, delivery: "full",
+  });
+});
+await dispatchOwed(owed); // the sweeper delivers what this misses
+```
+
+Name `subjectType` and `action` as literals or UPPER_CASE constants, so the tripwire can read them. The catalog binds the delivery: a `reach: "log"` type is owed `"log"`, a projection signal `"signal"`, a fan-out fact `"full"`.
+
+### Wait for something: a Wait and its effect
+
+One `until` grammar for every wait: `{ moves: "<subjectType>:<id>", to?: "<status>" }`, a dev fact (`pr:<owner/name>#<n>`, `main:<owner/name>`), an answer (`answer:<session>/<slot>`), or a date (`{ date: "<ISO>" }`, read as `date:<ISO>`).
+
+```ts
+const made = await createWait(tx, {
+  userId,
+  workspaceId,
+  subjectType: "focus_session",
+  subjectId: sessionId,
+  until: { moves: `entity:${contractId}`, to: "signed" },
+  then: { kind: "wake_session" },
+  lapsesAt,
+  onLapse: { kind: "notify" },
+  origin: "contract-signature",
+});
+// made.status: "created" | "exists" (the same Wait already waits) | "invalid"
+
+registerWaitEffect("wake_session", {
+  async apply(tx, { wait }) {
+    const moved = await wakeSession(tx, wait.subjectId);
+    // A target gone, moved first or refused is an ANSWER: the Wait ends.
+    if (!moved) return { status: "lost", outcomeCode: "moved_first" };
+    return { status: "applied" };
+  },
+});
+```
+
+Return `lost` for every permanent refusal. Throw ONLY for a transient fault (a lost connection, a timeout): a throw leaves the Wait waiting and it is tried again, so a handler that throws on a refusal is a Wait that never ends.
+
+### React to a fact or a move: a built-in rule
+
+```ts
+{
+  id: "builtin:invoice-sent-tells-owner",
+  title: "A sent invoice tells its owner",
+  when: { on: "fact", type: ["invoice.sent.completed"] }, // or a move:
+  // when: { subjectType: "entity", to: ["signed"], profileSlug: ["contract"] },
+  via: { link: "subject" },
+  do: { effect: "notify", notification: "invoice.sent" }, // its notice: registerReactionNotice
+  order: 40,
+  source: "built_in",
+  enabled: true,
+}
+```
+
+`do` is one `ReactionDo` (packages/jobs/src/utils/reactions.ts). A fact rule hears only a catalogued `fact` that reaches the fan-out, owed `"full"`, acts on the fact's subject (`via: { link: "subject" }`) and takes an explicit-target effect (`notify`, `resume`, `close_ask`, `run_flow`, `start_playbook`, `create_next_occurrence`): a fact has no `from` or `to`. A rule's move fires further rules only when it says `chains: true`, and never deeper than the chain cap (`MAX_REACTION_DEPTH`, the same cap as automations): a person's loop stops there. A STRUCTURAL follow-up (a stage's work moving its thing, a roll-up closing its parent) is heard with `hearsUnchained: true`, for acts only; never raise the cap to reach it. A move into done or lost is proposed unless `terminal: "apply"` says why it is safe.
+
+### Ask the person: the one question door
+
+```ts
+const r = await fileAsk({
+  sessionId,
+  userId,
+  expectedLabel: "Stripe live key",
+  blockedReason: "credential",
+  why: "Only you hold the live account keys",
+  unblocks: "The EU launch deploy",
+  ask: {
+    mode: "confirm",
+    prompt: "Use the EU account?",
+    yes: { recommended: true },
+  },
+  resolvesWhen: { moves: "pr:acme/billing#42" }, // closes by itself on this fact
+});
+```
+
+The door runs the checks before filing: a twin in the session, the same subject elsewhere, a decided decision or a property already set answer it without asking; a `resolvesWhen` already met is `not_asked`; one that waits on a machine fact is filed parked (no card). Friction: past 3 open questions per session or 8 per agent per day, a routine question is folded under your oldest open one. Read `r.status`, never assume the person was asked.
+
+### Relate two things: the links door
+
+```ts
+const write = await releaseLinks(
+  tx,
+  { edge },
+  {
+    actor: { userId, agentUserId },
+    reason: "The supplier was replaced",
+    replacedBy: newLinkId, // as: "voided" when the link was never true
+  }
+);
+// after commit: await write.afterCommit(); or wrap it all in commitLinkWrite
+```
+
+A link that held is RELEASED with a reason, never deleted: the row keeps who, when and why. `deleteLinks` takes only a reason from `LINK_DELETE_REASONS` (a mistake, an undo, a purge).
+
+### Before you build
+
+Reuse open work before starting new work: an open session, Wait, rule or question that already covers the need is extended, not twinned (`synap_list_sessions`, `synap_ask`).
 
 ---
 
@@ -2914,7 +3052,7 @@ Work `degraded` sections, then `attention`; inside a section, the metrics whose 
 | `work.time_in_stage`           | hours work sits in one stage (`neutral`)                                             | context; its sample names what sits longest                                |
 | `work.filed_into_goal`         | the share of work filed into a goal (`neutral`)                                      | context only                                                               |
 | `work.link_use`                | links made in 7 days (`neutral`)                                                     | context; `add_link` only for a link you can show is real                   |
-| `work.holds_without_wait`      | paused things no Wait can resume (`attention` above 0)                               | a "You do this": report the sample; hold-resume stays on until it is 0     |
+| `work.holds_without_wait`      | paused things no Wait can resume (`attention` above 0)                               | a "You do this": report the sample; its `until` was bound to no Wait       |
 | `work.asks_per_day`            | questions agents put to the person a day, over 7 days (`attention` at 20 a day)      | context; name the agent that asks most (`topAgent`) in your report         |
 | `reactions.rule_outcomes`      | the share of reaction attempts that failed                                           | look at the failures; usually a "You do this"                              |
 | `reactions.dead_rules`         | reactions switched on that did nothing in 30 days (`neutral`)                        | context: a quiet reaction may have had nothing to react to                 |
@@ -3594,7 +3732,7 @@ Answer a `QUESTION:` of kind `update` yourself with `synap_post_message` to the 
 
 An `ask` is HOW the person answers a human-owned slot or a question: one tap instead of typing. The tools carry it as one loose object (`mode` plus the fields below); the pod checks it strictly and refuses a wrong shape with the field that failed and nothing filed. Fields are shared by every mode; a field that does not belong to the mode is ignored by the card.
 
-**Shared (any mode):** `risk` (`high|medium|low`: how much is at stake), `stakes` (`routine` default | `commitment`: deploy, spend, publish, delete, anything irreversible; a relayed answer then waits for the person's own tap), `urgency` (`today` default | `whenever`; it can only lower the priority), `answerBy` (ISO-8601 with offset, `2026-11-05T17:00:00Z`, at most 40 chars; due within the hour it breaks through Focus), `consequence` (one line, at most 200 chars: what the answer DOES), `reversible` (boolean; omit when unknown), `dedupeKey` (your own handle, at most 120 chars: asking again with the same key UPDATES your open ask), `lookedAt` (up to 8 `{kind, id}`, kind `entity|document|view|automation|playbook`: what you read before asking; refs the person cannot see are refused, titles you send are ignored).
+**Shared (any mode):** `risk` (`high|medium|low`: how much is at stake), `stakes` (`routine` default | `commitment`: deploy, spend, publish, delete, anything irreversible; a relayed answer then waits for the person's own tap), `urgency` (`today` default | `whenever`; it can only lower the priority the pod derives: P0 = due within the hour by `answerBy`, P1 = waiting on the person, P2 = an agent still working or `urgency` 'whenever', P3 = stale or from the system), `answerBy` (ISO-8601 with offset, `2026-11-05T17:00:00Z`, at most 40 chars; due within the hour it breaks through Focus), `consequence` (one line, at most 200 chars: what the answer DOES), `reversible` (boolean; omit when unknown), `dedupeKey` (your own handle, at most 120 chars: asking again with the same key UPDATES your open ask), `lookedAt` (up to 8 `{kind, id}`, kind `entity|document|view|automation|playbook`: what you read before asking; refs the person cannot see are refused, titles you send are ignored).
 
 **confirm** (yes/no): `{mode:'confirm', prompt (at most 500 chars, IS the question), yes?, no?}`; `yes` / `no` are `{label (<=80), description (<=140, what that answer does), recommended}`; at most ONE recommended.
 
@@ -3623,7 +3761,9 @@ An `ask` is HOW the person answers a human-owned slot or a question: one tap ins
 
 **Refuse.** On every ask, whatever its mode (and on a slot with no ask), the person can refuse it with an optional reason. The slot comes back to you with `answer.value = {type: 'declined', reason?}` and `answer.text` "Refused: <reason>"; nothing is handed over, no decision is filed, the thing it held up stays blocked. Read the reason, then do the work another way, ask something NEW (an identical re-ask is refused `ask_refused` while the refusal stands), withdraw the slot (`retireOutput`), or close the session `failed`. A `closed` close is refused while that outcome is still yours and open.
 
-Where asks go: a `:::synap-ask` block in a document (`synap_create_document` with no `attachTo`, or `synap_update_document`: that door files the question; the reader draws it; an unsent one is explained, and every other door refuses it), an `owner:'human'` slot on `start_session` / `update_session` (and on playbook stages), `synap_ask_person` for one question, `synap_post_message` with kind `question` + `slotLabel`. How answers come back and how to wait: `system/synap/focus-sessions`.
+**What asking costs.** Each reply that files a question says it in `askCost`: `openInSession` against `openPerSessionCap` (3) and `askedTodayByAgent` against `perAgentPerDayCap` (8). Past either soft cap a routine question is folded under your oldest open one (the reply says "Folded under …"): the person sees it once that one is answered or closed. Once 3 of your questions in a session were declined or lapsed, your next question there is refused, whatever the door: post ONE summary in the session's room instead (`synap_post_message`, kind `update`: what you tried, what is blocked, what you need). Your work stays yours and the session stays open. A commitment is never folded, parked or stopped: it is the person's step.
+
+Where asks go: a `:::synap-ask` block in a document (`synap_create_document` with no `attachTo`, or `synap_update_document`: that door files the question; the reader draws it; an unsent one is explained, and every other door refuses it), an `owner:'human'` slot on `start_session` / `update_session` (and on playbook stages), `synap_ask_person` for one question, `synap_post_message` with kind `question` + `slotLabel`. One door: each files the same owed question, through the same checks. How answers come back and how to wait: `system/synap/focus-sessions`.
 
 **Blockers** (a slot that holds a THING up, e.g. a lead that cannot move to Contacted). Three optional fields on the same outcome: `blocks: {entityId?, to?}`, the thing (default: the session's subject) and the status it cannot reach yet (a status key; default: its next status). The thing stays in its column, marked blocked; it never moves to a "blocked" status. `blockerKey`, the blocker's short snake_case name (`not_connected`, `^[a-z][a-z0-9_]{0,63}$`) so repeats can be counted. `clearedBy`, what clears it, exactly ONE of `{answer: true}` (the person's answer), `{intent: "request_connection"}`, `{playbookId: "<uuid>"}`, `{capability: "<id>"}`. A person's owed slot already blocks the session's subject; an agent's slot blocks only when it declares `blocks`. When the person answers, a blocker their answer clears goes; one cleared by an intent, playbook or capability stays until that run delivers.
 
@@ -3631,7 +3771,7 @@ Where asks go: a `:::synap-ask` block in a document (`synap_create_document` wit
 
 **A key a capability install needs** is not an ask: install it without the key (`market.install`, never the key in `params`). Its install proposal asks the person for the key on the proposal, with the manifest's `obtain` steps, and keeps it in the vault.
 
-**Closes on its own (`resolvesWhen`).** A question that something else can answer carries `resolvesWhen: {moves, to?}`, the same grammar as a pause's `until`: `proposal:<id>` (decided), `pr:<owner/name>#<n>` (merged OR closed; `to`: `merged` | `closed` | `checks_green` | `checks_failed` | `settles`), `answer:<session id>/<slot>` (answered), `<focus_session|entity|track|playbook_run>:<id>` or `slot:<session id>/<key>` (moves; `to`: a status), `main:<owner/name>`, `job:<devbox job>`, `date:<ISO>`. Only your person's own sessions and proposals. When it happens the question closes by itself (no answer is written; one line in the room) and an agent waiting on it resumes; nobody answers it in 14 days, it comes back to you. Already happened when you ask: it is NOT asked (the reply says "Not asked: …"; on `synap_update_session`, in its `warnings`). A routine `confirm` that names no `resolvesWhen` and whose `ref` is ONE of your person's proposals takes `proposal:<id>`, and the reply says so (`derived`); never from `lookedAt`, never a pull request (say `pr:` yourself: "Deploy PR #12?" is not answered by its merge), never on stakes `commitment`. If that proposal is already decided, the question is still filed, with a warning: check it is still needed. `resolvesWhen: null` (on `synap_ask_person`, `synap_post_message`) = none, nothing derived. Accepted on `synap_ask_person`, `synap_update_session` (on an `expectedOutputs` item; not yet on `outcomes`), `synap_post_message` kind `question`, and the block door.
+**Closes on its own (`resolvesWhen`).** A question that something else can answer carries `resolvesWhen: {moves, to?}`, the same grammar as a pause's `until`: `proposal:<id>` (decided), `pr:<owner/name>#<n>` (merged OR closed; `to`: `merged` | `closed` | `checks_green` | `checks_failed` | `settles`), `answer:<session id>/<slot>` (answered), `<focus_session|entity|track|playbook_run>:<id>` or `slot:<session id>/<key>` (moves; `to`: a status), `main:<owner/name>`, `job:<devbox job>`, `date:<ISO>`. Only your person's own sessions and proposals. A routine question that waits on a `pr:`, a `proposal:` or an `entity:` is filed parked: owed, but no card and no push. When it happens the question closes by itself (no answer is written; one line in the room) and an agent waiting on it resumes; nobody answers it in 14 days, it comes back to you. Already happened when you ask: it is NOT asked (the reply says "Not asked: …"; on `synap_update_session`, in its `warnings`). A routine `confirm` that names no `resolvesWhen` and whose `ref` is ONE of your person's proposals takes `proposal:<id>`, and the reply says so (`derived`); never from `lookedAt`, never a pull request (say `pr:` yourself: "Deploy PR #12?" is not answered by its merge), never on stakes `commitment`. If that proposal is already decided, the question is still filed, with a warning: check it is still needed. `resolvesWhen: null` (on `synap_ask_person`, `synap_post_message`) = none, nothing derived. Accepted on `synap_ask_person`, `synap_update_session` (on an `expectedOutputs` item; not yet on `outcomes`), `synap_post_message` kind `question`, and the block door.
 
 ---
 

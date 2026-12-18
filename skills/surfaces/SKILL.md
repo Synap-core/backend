@@ -316,7 +316,7 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 38. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 39. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.count`: `profileSlug`, `facetSlug`, `includeDescendants`, `createdAfter`, `statuses`, `statusCategories`
@@ -365,9 +365,11 @@ Frame contract 38. Every op a frame may declare in `reads` and ask with `window.
 - `graph.skeleton`: `version`
 - `work.graph`: `trackId`
 - `find.things`: `query`, `catalogs`, `limit`
-- `search.records`: `query`, `collections`, `entityTypes`, `limit`, `prefix`
+- `search.records`: `query`, `collections`, `entityTypes`, `viewTypes`, `limit`, `prefix`
 - `entities.recent`: `profileSlug`, `limit`
 - `commands.list`: `limit`
+- `query.understand`: `query`
+- `intelligence.commands`: `limit`
 - `ask.answer`: `query`, `limit`
 - `relations.from`: `sourceIds`, `type`, `limit`, `offset`
 - `events.window`: `from`, `to`, `subjectIds`, `sessionId`, `types`, `subjectTypes`, `cursor`, `limit`

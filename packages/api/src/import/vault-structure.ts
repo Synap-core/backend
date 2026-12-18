@@ -59,6 +59,7 @@ import {
 } from "@synap-core/types/imports";
 import type { CorpusFolderEntry, CorpusMap } from "./corpus-map.js";
 import { IMPORT_SOURCE_PROPERTY } from "./import-stable-identity.js";
+import { DRAWN_FROM_NOTE_RELATION } from "./extracted-records.js";
 
 /** A folder needs this many notes to become a proposed project. */
 export const VAULT_PROJECT_MIN_NOTES = 3;
@@ -172,20 +173,20 @@ export function planVaultStructure(
     noteRefs.add(ref);
     notes.push({ i, ref, folder: item.path.join("/") });
   });
-  // The records drawn out of each note: what it references that this import
-  // creates and that is not itself one of its notes.
+  // The records drawn out of each note: what this import creates, is not
+  // itself one of its notes, and `derived_from` the note.
   const drawn = new Map<string, string[]>();
   for (const o of ops) {
     if (
       o.op === "create_relation" &&
-      o.type === "references" &&
-      noteRefs.has(o.sourceRef) &&
-      !noteRefs.has(o.targetRef) &&
-      createdRefs.has(o.targetRef)
+      o.type === DRAWN_FROM_NOTE_RELATION &&
+      noteRefs.has(o.targetRef) &&
+      !noteRefs.has(o.sourceRef) &&
+      createdRefs.has(o.sourceRef)
     ) {
-      const list = drawn.get(o.sourceRef) ?? [];
-      list.push(o.targetRef);
-      drawn.set(o.sourceRef, list);
+      const list = drawn.get(o.targetRef) ?? [];
+      list.push(o.sourceRef);
+      drawn.set(o.targetRef, list);
     }
   }
   const inFolder = (folder: string, path: string): boolean =>

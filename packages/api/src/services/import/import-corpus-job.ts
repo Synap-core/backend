@@ -55,6 +55,8 @@ export interface ImportCorpusAnalyzeResult {
   };
   /** A re-run of a source root (`import-stable-identity.ts`). */
   reimport?: ReimportSummary;
+  /** The earlier pending proposals of the same root this run replaced. */
+  superseded?: string[];
 }
 
 /** What the job learns while the analyze runs (the deep path's chunks). */
@@ -269,7 +271,10 @@ function finishedLine(res: ImportCorpusAnalyzeResult, total: number): string {
     typeof failed === "number" && failed > 0
       ? `; ${files(failed)} could not be structured`
       : "";
-  return `Import finished: ${read}${lost}. The result is waiting for your review.`;
+  const replaced = res.superseded?.length
+    ? ` It replaces the earlier import of these files that was still waiting (${res.superseded.length === 1 ? `proposal ${res.superseded[0]}` : `proposals ${res.superseded.join(", ")}`}).`
+    : "";
+  return `Import finished: ${read}${lost}. The result is waiting for your review.${replaced}`;
 }
 
 /**

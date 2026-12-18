@@ -49,10 +49,9 @@ describe("a board change's Undo, with a shape left out", () => {
       expect(revertableForRow(row(type, "approved", PARTIAL))).toBe(false);
     });
 
-    it(`${type}: pending, it reads the same with or without a shape left out`, () => {
-      expect(revertableForRow(row(type, "pending", PARTIAL))).toBe(
-        revertableForRow(row(type, "pending"))
-      );
+    it(`${type}: pending, it reads not undoable with or without a shape left out`, () => {
+      expect(revertableForRow(row(type, "pending"))).toBe(false);
+      expect(revertableForRow(row(type, "pending", PARTIAL))).toBe(false);
     });
   }
 });

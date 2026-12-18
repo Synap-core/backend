@@ -17,7 +17,19 @@ import {
   type FrameLinkAction,
 } from "@synap-core/types/cell-bridge";
 import { podUrl } from "../../../../lib/pod-address";
+import { navHref } from "../../../../lib/console-nav";
 import { objectPage } from "./markdown-model";
+
+/**
+ * The console page a frame's open names: a kind's own page by its slug
+ * (`FRAME_OPEN_SLUG_KINDS`, frame contract 39: `/kinds/<slug>`, the address
+ * the Kinds pages use), else the object's page (`objectPage`). The slug was
+ * checked by `parseFrameOpen`.
+ */
+export function frameOpenPage(kind: string, id: string): string | null {
+  if (kind === "kind") return `${navHref("kinds")}/${encodeURIComponent(id)}`;
+  return objectPage(kind, id);
+}
 
 /** What the host knows and can do; the browser's own is `browserFrameLinkEnv`. */
 export interface FrameLinkEnv {
@@ -95,7 +107,7 @@ export function handleFrameOpen(
   if (!frameWindow || event.source !== frameWindow) return null;
   const open = parseFrameOpen(event.data);
   if (!open) return null;
-  const href = objectPage(open.surface.objectKind, open.surface.objectId);
+  const href = frameOpenPage(open.surface.objectKind, open.surface.objectId);
   if (!href) return null;
   if (env.activated() === false) {
     return { action: "ignore", reason: "not-activated" };

@@ -44,10 +44,33 @@ export const governancePrincipalEnum = pgEnum("governance_principal", [
 export const GOVERNANCE_PRINCIPALS = governancePrincipalEnum.enumValues;
 export type GovernancePrincipal = (typeof GOVERNANCE_PRINCIPALS)[number];
 
-/** The classes a `class` principal may name (`principal_class`). */
+/**
+ * The classes a `class` principal may name (`principal_class`) through the
+ * generic doors, matched against the acting agent's `users.agent_type`.
+ */
 export const GOVERNANCE_PRINCIPAL_CLASSES = ["machine"] as const;
 export type GovernancePrincipalClass =
   (typeof GOVERNANCE_PRINCIPAL_CLASSES)[number];
+
+/**
+ * "My orchestrator may hand work without asking" (founder decision 3,
+ * orchestration plan 50e1ee8e W0): ONE row per person and space,
+ * `principal_kind 'class'`, `principal_class 'orchestrator'`,
+ * `principal_owner_id` = the person, scope `workspace`, target the exact
+ * action {@link ORCHESTRATOR_HAND_OFF_EVENT_KEY}, verdict `auto`. Written
+ * only by the person's door (`governanceRules.setOrchestratorHandOff`).
+ *
+ * NEVER matched by `users.agent_type`: the person's own Synap AI has
+ * agent_type "orchestrator" (`personal-agent-user.ts`), so an agent_type
+ * match would let this row cover every write of every Synap AI. It is
+ * eligible only when the hand-off door PROVED, at decision time, that the
+ * acting agent is the person's current orchestrator (`OrchestratorProof`).
+ */
+export const ORCHESTRATOR_PRINCIPAL_CLASS = "orchestrator" as const;
+
+/** The one write the orchestrator row covers: an agent handing a session to another agent. */
+export const ORCHESTRATOR_HAND_OFF_EVENT_KEY =
+  "focus_session.assign_agent" as const;
 
 export const governanceScopeEnum = pgEnum("governance_scope", [
   "workspace",

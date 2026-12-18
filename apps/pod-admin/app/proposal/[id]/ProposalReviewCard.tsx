@@ -1290,6 +1290,13 @@ export function ProposalReviewBody({
   ]);
   // The items a person left out of a capture (`rejectItem`).
   const leftOut = leftOutRefs(p.data);
+  // One record's updates are ONE card (the pod's `refs`): its Leave out
+  // writes each.
+  const updateRefs = new Map(
+    (reviewGraph?.updates ?? []).flatMap((u) =>
+      u.refs && u.refs.length > 1 ? [[u.ref, u.refs] as const] : []
+    )
+  );
   const groups = recordGroups(
     vaultHeld ? records.filter((r) => !vaultHeld.has(r.ref)) : records,
     (record) =>
@@ -1636,6 +1643,7 @@ export function ProposalReviewBody({
                         key={record.ref}
                         proposalId={p.id}
                         view={view}
+                        itemRefs={updateRefs.get(record.ref)}
                         frame={frame}
                         removable={removable.has(record.ref)}
                         leftOut={leftOut.has(record.ref)}

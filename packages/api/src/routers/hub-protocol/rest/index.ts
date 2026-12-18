@@ -7,6 +7,7 @@
  */
 
 export { registerAuthRoutes } from "./auth.js";
+export { registerOperationsRoutes } from "./operations.js";
 export { registerHealthRoutes } from "./health.js";
 export { registerHealthDependenciesRoutes } from "./health-dependencies.js";
 export { registerUsersRoutes } from "./users.js";

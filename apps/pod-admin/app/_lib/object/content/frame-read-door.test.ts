@@ -34,6 +34,7 @@ import {
   frameSurfaceKey,
   frameSurfaceOfKey,
   isProjectFilterRefusal,
+  frameReadFor,
   readThroughFrameDoor,
   reviewLens,
   type FrameSurface,
@@ -231,6 +232,66 @@ describe("the host's project filter rides the door for a cell in a space only", 
       { workspaceId: WS }
     );
     expect(none).not.toHaveProperty("projectFilter");
+  });
+});
+
+describe("the command bar's pod-wide read (frame contract 39)", () => {
+  const WS = "22222222-2222-4222-8222-222222222222";
+  const PROJECT = "33333333-3333-4333-8333-333333333333";
+  const BAR = {
+    kind: "cell" as const,
+    typeKey: "cell:synap-renderers:command-bar",
+  };
+  const recording = () => {
+    const seen: Record<string, unknown>[] = [];
+    const client = {
+      surfaces: {
+        frameRead: {
+          query: async (input: Record<string, unknown>) => {
+            seen.push(input);
+            return { hits: [], found: 0 };
+          },
+        },
+      },
+    } as unknown as BridgeClient;
+    return { client, seen };
+  };
+
+  it("an asked pod-wide read stamps podWide, keeps the page's space to name the cell, and carries no project", async () => {
+    const { client, seen } = recording();
+    const read = frameReadFor(client, BAR, {
+      workspaceId: WS,
+      projectId: PROJECT,
+    });
+    await read("search.records", { query: "acme" }, undefined, {
+      podWide: true,
+    });
+    expect(seen[0]).toMatchObject({
+      op: "search.records",
+      workspaceId: WS,
+      podWide: true,
+    });
+    expect(seen[0]).not.toHaveProperty("projectId");
+  });
+
+  it("a read the host did not stamp carries no podWide", async () => {
+    const { client, seen } = recording();
+    await frameReadFor(client, BAR, { workspaceId: WS })("search.records", {
+      query: "acme",
+    });
+    expect(seen[0]).not.toHaveProperty("podWide");
+  });
+
+  it("a page never reads pod-wide", async () => {
+    const { client, seen } = recording();
+    await readThroughFrameDoor(
+      client,
+      { kind: "document", id: DOC },
+      "search.records",
+      { query: "x" },
+      { workspaceId: WS, podWide: true }
+    );
+    expect(seen[0]).not.toHaveProperty("podWide");
   });
 });
 

@@ -209,6 +209,10 @@ async function assertCommandWrite(
   });
 }
 
+/** Why an untrusted framed view's `run_command` is refused (frame contract 39). */
+export const UNTRUSTED_VIEW_RUN_COMMAND =
+  "This view is not trusted to run a command for you: run it from the command's own page.";
+
 export const intelligenceRouter = router({
   /** List commands for workspace */
   listCommands: podProcedure
@@ -419,11 +423,41 @@ export const intelligenceRouter = router({
         argumentValues: z.record(z.string(), z.string()).default({}),
         selectionContext: selectionContextSchema.optional(),
         currentUrl: z.string().optional(),
+        /**
+         * The FRAMED VIEW asking (frame contract 39: a command bar drawn by a
+         * renderer cell runs a command, `run_command`), as pod admin's frame
+         * host stamps it: an IDENTITY, never a trust claim. A run starts an
+         * AI turn as the person at once and has no review to wait in, so only
+         * a view the pod proves trusted (`resolveViewTrust`) runs one; an
+         * untrusted view is refused before anything is written.
+         */
+        viewContext: z
+          .object({
+            viewId: z.string().uuid().optional(),
+            typeKey: z.string().max(200).optional(),
+          })
+          .optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
       const workspaceId = ctx.workspaceId!;
+
+      if (input.viewContext) {
+        const { resolveViewTrust } =
+          await import("../services/view-trust-service.js");
+        const trust = await resolveViewTrust(
+          input.viewContext,
+          userId,
+          workspaceId
+        );
+        if (!trust.trusted) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: UNTRUSTED_VIEW_RUN_COMMAND,
+          });
+        }
+      }
 
       // Load-for-authz through the sharedScope-aware rule: a teammate cannot run
       // another user's private (sharedScope='user') command by id.

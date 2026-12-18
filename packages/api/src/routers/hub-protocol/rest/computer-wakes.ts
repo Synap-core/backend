@@ -41,6 +41,9 @@
  * Each session also says when the agent was last put on it (`handedAt`) and,
  * for a session to resume, since when it is quiet (`quietSince`), as orient
  * gives them to the worker: the waker sees a re-hand (finding caf1e9cf).
+ * And when the newest input for the agent reached it (`signalAt`: an answer,
+ * the owner's words, a hand-off post, a decided proposal): the waker wakes
+ * an agent whose run there ended when it moves (finding f426e7ef).
  * A waker whose CLI is below the pod's minimum (`X-Synap-Runner:
  * synap-waker/<v>`, `cliOutdatedRefusal`, plan d8d386c6 §2) is answered 426
  * `cli_outdated` AFTER its lease is stamped: its computer reads online and
@@ -147,6 +150,13 @@ const ComputerWakesSchema = z
             handedAt: z.string().optional(),
             /** A session to resume: its newest activity, else when it went quiet. */
             quietSince: z.string().nullable().optional(),
+            /**
+             * When the newest input for the agent reached the session (an
+             * answer, the owner's words, a hand-off post, a decided proposal;
+             * ISO, pod clock), null when none: a run that ended before it is
+             * woken again.
+             */
+            signalAt: z.string().nullable().optional(),
           })
         ),
       })
@@ -385,6 +395,7 @@ export function registerComputerWakesRoutes(app: HubHono): void {
           ),
           ...(s.handedAt ? { handedAt: s.handedAt } : {}),
           ...(s.resume ? { quietSince: s.quietSince ?? null } : {}),
+          ...(s.signalAt !== undefined ? { signalAt: s.signalAt } : {}),
         })),
       }));
     return c.json({
