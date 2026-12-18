@@ -23,7 +23,7 @@ import { objectPage } from "./markdown-model";
 /**
  * The kinds that are not records of a kind page but have the console's own
  * list page: a frame naming one opens that page. `playbook`: the Engine
- * river's line "70 more processes were started by a person" opens Processes
+ * river's line "101 more processes are started by hand, not by an automation" opens Processes
  * (founder, 18 Dec 2026: "Automations only + one line").
  */
 const KIND_CONSOLE_PAGES: Readonly<Record<string, "processes">> = {
