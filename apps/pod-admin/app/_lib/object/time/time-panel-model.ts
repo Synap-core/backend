@@ -3,14 +3,16 @@
  * 6 Dec 2026: one feed with filters). Pure: `time-panel.tsx` reads, this
  * folds, `time-panel-view.tsx` draws.
  *
- * Four sources, each read by a door that already exists, each allowed to fail
- * alone (a failed source is said, never folded into "nothing happened"):
+ * Three sources, each read by a door that already exists, each allowed to
+ * fail alone (a failed source is said, never folded into "nothing happened"):
  *   - the changes WAITING on it (`proposals.list` by target, pending);
  *   - its past requests and their decisions (`activity.list({subject})`),
  *     folded into acts by `historyActs`, the ONE derivation the object's
  *     history line uses (one act, one row; who filed, who decided);
- *   - its versions (`documents.listVersions`);
  *   - its open comment threads (`comments.list`).
+ * Its versions are not rows of this feed: they are the panel's Versions
+ * section, releases first (`versions-model.ts`, versions plan b24e4f1a), and
+ * the "Versions" filter shows that section alone.
  *
  * The feed is newest first, grouped by the viewer's calendar day; a waiting
  * change is always on top (the present before the past). Filters only narrow.
@@ -21,11 +23,11 @@ import { historyActs, type HistoryAct } from "../history/history-line-model";
 
 /** Rows drawn before "Show all" (the preview: a short feed, then the rest). */
 export const TIME_SHOWN = 8;
-/** Versions and acts one read asks for. */
-export const TIME_VERSIONS_READ = 20;
 
 export const TIME_FILTERS = ["all", "comments", "changes", "versions"] as const;
 export type TimeFilter = (typeof TIME_FILTERS)[number];
+/** The filters whose rows are this feed's (`versions` is the Versions section). */
+export type FeedFilter = Exclude<TimeFilter, "versions">;
 
 /** Who a row names: a person or an agent, "you" when the viewer. */
 export interface TimeActor {
@@ -52,14 +54,6 @@ export type TimeRow =
       act: HistoryAct;
     }
   | {
-      kind: "version";
-      key: string;
-      at: string;
-      actor: TimeActor;
-      message: string | null;
-      version: number;
-    }
-  | {
       kind: "comment";
       key: string;
       at: string;
@@ -69,12 +63,10 @@ export type TimeRow =
     };
 
 /** The filter a row belongs to (`all` holds every row). */
-export function filterOf(row: TimeRow): Exclude<TimeFilter, "all"> {
+export function filterOf(row: TimeRow): Exclude<FeedFilter, "all"> {
   switch (row.kind) {
     case "comment":
       return "comments";
-    case "version":
-      return "versions";
     case "waiting":
     case "act":
       return "changes";
@@ -88,17 +80,6 @@ export interface WaitingFacts {
   heading: string;
   actor: TimeActor;
   session: { id: string; title: string } | null;
-}
-
-/** The slice of a `documents.listVersions` row the feed reads. */
-export interface VersionFacts {
-  id: string;
-  version: number;
-  message: string | null;
-  author: string;
-  createdBy: string;
-  authorName: string | null;
-  createdAt: Date | string;
 }
 
 /** The slice of a `comments.list` thread the feed reads. */
@@ -116,21 +97,6 @@ const iso = (d: Date | string | null | undefined): string => {
   const t = d instanceof Date ? d : new Date(d);
   return Number.isNaN(t.getTime()) ? "" : t.toISOString();
 };
-
-/** A version row's author: an agent, the pod's own checkpoint, or a person. */
-export function versionActor(
-  v: VersionFacts,
-  viewerId: string | null
-): TimeActor {
-  if (v.author === "ai")
-    return { kind: "agent", name: v.authorName, you: false };
-  if (v.author === "system") return { kind: "pod", name: null, you: false };
-  return {
-    kind: "person",
-    name: v.authorName,
-    you: viewerId !== null && v.createdBy === viewerId,
-  };
-}
 
 /** A thread's author, from the pod's author type and the viewer's id. */
 export function threadActor(
@@ -156,11 +122,10 @@ export interface TimeSources {
   waiting: Source<WaitingFacts>;
   /** `activity.list` rows. */
   acts: Source<ActivityRow>;
-  versions: Source<VersionFacts>;
   comments: Source<ThreadFacts>;
 }
 
-export const SOURCE_KEYS = ["waiting", "acts", "versions", "comments"] as const;
+export const SOURCE_KEYS = ["waiting", "acts", "comments"] as const;
 export type SourceKey = (typeof SOURCE_KEYS)[number];
 
 export interface TimeModel {
@@ -172,7 +137,7 @@ export interface TimeModel {
   loading: SourceKey[];
   /** Every source answered: the feed is whole. */
   settled: boolean;
-  counts: Record<TimeFilter, number>;
+  counts: Record<FeedFilter, number>;
   /** Rows waiting on the viewer (for the head's count). */
   waitingCount: number;
 }
@@ -210,17 +175,6 @@ export function timeModel(
     for (const act of historyActs(sources.acts.items, waitingIds))
       past.push({ kind: "act", key: `act:${act.key}`, at: act.at, act });
   }
-  if (sources.versions.status === "ok") {
-    for (const v of sources.versions.items)
-      past.push({
-        kind: "version",
-        key: `version:${v.id}`,
-        at: iso(v.createdAt),
-        actor: versionActor(v, viewerId),
-        message: v.message?.trim() ? v.message.trim() : null,
-        version: v.version,
-      });
-  }
   if (sources.comments.status === "ok") {
     for (const c of sources.comments.items)
       past.push({
@@ -239,11 +193,10 @@ export function timeModel(
   past.sort((a, b) => time(b) - time(a));
 
   const rows = [...waitingRows, ...past];
-  const counts: Record<TimeFilter, number> = {
+  const counts: Record<FeedFilter, number> = {
     all: rows.length,
     comments: 0,
     changes: 0,
-    versions: 0,
   };
   for (const r of rows) counts[filterOf(r)] += 1;
   return {
@@ -259,7 +212,7 @@ export function timeModel(
 /** The rows a filter shows. */
 export function filteredRows(
   rows: readonly TimeRow[],
-  filter: TimeFilter
+  filter: FeedFilter
 ): TimeRow[] {
   return filter === "all"
     ? [...rows]

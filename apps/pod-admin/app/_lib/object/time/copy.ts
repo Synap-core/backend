@@ -30,9 +30,6 @@ export const en = {
   "actor.pod": "Synap",
   "waiting.line": "{who} suggests a change",
   "waiting.review": "Review the change",
-  "version.line": "{who} saved a version",
-  "version.pod": "Checkpoint saved",
-  "version.number": "Version {n}",
   "comment.line": "{who} commented",
   "comment.replies": "{n, plural, one {# reply} other {# replies}}",
   "show.all": "Show all {n}",
@@ -40,19 +37,103 @@ export const en = {
   loading: "Loading its time",
   "empty.title": "Nothing here yet",
   "empty.body":
-    "A request an agent files, a version or a comment fills this. Ask an agent to work on it.",
+    "A request an agent files or a comment fills this. Ask an agent to work on it.",
+  "empty.feed": "No request or comment yet.",
   "empty.comments": "No comment yet.",
   "empty.changes": "No change yet.",
-  "empty.versions": "No version saved yet.",
   "failed.title": "Its time couldn’t be read",
   "failed.body":
     "This is not “nothing happened”: the read failed. Nothing was changed.",
   retry: "Try again",
   "source.waiting": "Changes waiting on you couldn’t be checked.",
   "source.acts": "Past changes couldn’t be read.",
-  "source.versions": "Versions couldn’t be read.",
   "source.comments": "Comments couldn’t be read.",
   offline: "You are offline. Showing what was loaded.",
+  // Versions and releases (versions plan b24e4f1a, Track 2 slice 4). A
+  // release marks a saved draft as the agreed one; the working copy is the
+  // document as it is edited.
+  "versions.title": "Versions",
+  "versions.working": "Working copy",
+  "versions.working.mark": "Draft",
+  "versions.working.saved": "Last saved {when}",
+  "versions.working.unsaved": "Not saved as a version yet",
+  "versions.release": "Release {n}",
+  "versions.release.label": "Release {n} · {label}",
+  "versions.release.by": "Released by {who}",
+  "versions.release.current": "Current",
+  "versions.none.title": "No release yet",
+  "versions.none.body":
+    "A release marks a saved draft as the agreed one, so people and links can read exactly that text.",
+  "versions.releases.all": "Show all {n} releases",
+  "versions.releases.fewer": "Show fewer releases",
+  "versions.revisions.show": "Show all revisions",
+  "versions.revisions.hide": "Hide revisions",
+  "versions.revisions.none": "No saved revision yet.",
+  "versions.revisions.more": "Load older revisions",
+  "versions.draft.line": "{who} saved a draft",
+  "versions.draft.pod": "Checkpoint saved",
+  "versions.run":
+    "{n, plural, one {# agent edit} other {# agent edits}} by {who}",
+  "versions.run.show": "Show the {n} edits",
+  "versions.run.hide": "Hide the edits",
+  "versions.read": "Read {name}",
+  "versions.compare": "Compare",
+  "versions.compare.working": "Compare {name} with the working copy",
+  "versions.compare.previous": "Compare {name} with release {n}",
+  "versions.loading": "Loading versions",
+  "versions.failed": "Versions couldn’t be read.",
+  "versions.stale":
+    "The versions couldn’t be refreshed. This list may be out of date.",
+  "name.working": "the working copy",
+  "name.release": "release {n}",
+  "name.releaseLabel": "release {n} ({label})",
+  "name.draft": "the draft saved {when}",
+  // Make a release (the person's door; the pod decides who may).
+  "release.make": "Make release",
+  "release.make.aria": "Make release {n} from {name}",
+  "release.confirm.title": "Make release {n}",
+  "release.confirm.draft":
+    "Creates release {n} from this draft. It does not change the working copy.",
+  "release.confirm.working":
+    "Creates release {n} from the working copy as last saved ({when}). Edits after that save are not in it. It does not change the working copy.",
+  "release.confirm.permanent":
+    "A release stays: it can’t be changed or deleted later.",
+  "release.label": "Label (optional)",
+  "release.label.hint": "Shown beside the number, for example “Pricing agreed”.",
+  "release.cancel": "Cancel",
+  "release.made": "Release {n} made",
+  "release.refused": "You can’t make a release of this document.",
+  "release.failed": "The release couldn’t be made. Nothing was released.",
+  "release.retry": "Try again",
+  // The document's release mark on its header.
+  "badge.released": "Released: {n}",
+  "badge.newer": "newer revisions",
+  "badge.title": "Read release {n}",
+  "badge.titleNewer": "Read release {n}. Newer revisions than release {n} exist.",
+  // Reading a past version on the document's page.
+  "reading.label": "Version you are reading",
+  "reading.release": "You are reading release {n}, not the latest.",
+  "reading.releaseLabel":
+    "You are reading release {n} ({label}), not the latest.",
+  "reading.draft": "You are reading the draft saved {when}, not the latest.",
+  "reading.readOnly": "Read-only",
+  "reading.back": "Back to working copy",
+  "reading.compare": "Compare with the working copy",
+  "reading.loading": "Loading this version",
+  "reading.missing": "This document has no such version.",
+  "reading.failed": "This version couldn’t be read.",
+  "reading.retry": "Try again",
+  // Comparing two versions: the summary first, the changes on demand.
+  "compare.title": "Changes from {from} to {to}",
+  "compare.lines":
+    "{added, plural, one {# line added} other {# lines added}}, {removed, plural, one {# line removed} other {# lines removed}}",
+  "compare.blocks":
+    "{n, plural, one {# block changed} other {# blocks changed}}",
+  "compare.same": "These two versions are the same.",
+  "compare.show": "Show the changes",
+  "compare.hide": "Hide the changes",
+  "compare.cannot": "These versions can’t be compared as text.",
+  "compare.loading": "Comparing the two versions",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -77,9 +158,6 @@ export const fr: Catalog<typeof en> = {
   "actor.pod": "Synap",
   "waiting.line": "{who} propose une modification",
   "waiting.review": "Examiner la modification",
-  "version.line": "{who} a enregistré une version",
-  "version.pod": "Point de sauvegarde enregistré",
-  "version.number": "Version {n}",
   "comment.line": "{who} a commenté",
   "comment.replies": "{n, plural, one {# réponse} other {# réponses}}",
   "show.all": "Tout afficher ({n})",
@@ -87,10 +165,10 @@ export const fr: Catalog<typeof en> = {
   loading: "Chargement de son historique",
   "empty.title": "Rien ici pour l’instant",
   "empty.body":
-    "Une demande d’agent, une version ou un commentaire l’alimente. Demandez à un agent d’y travailler.",
+    "Une demande d’agent ou un commentaire l’alimente. Demandez à un agent d’y travailler.",
+  "empty.feed": "Aucune demande ni aucun commentaire pour l’instant.",
   "empty.comments": "Aucun commentaire pour l’instant.",
   "empty.changes": "Aucune modification pour l’instant.",
-  "empty.versions": "Aucune version enregistrée pour l’instant.",
   "failed.title": "Impossible de lire son historique",
   "failed.body":
     "Ce n’est pas « rien ne s’est passé » : la lecture a échoué. Rien n’a été modifié.",
@@ -98,9 +176,91 @@ export const fr: Catalog<typeof en> = {
   "source.waiting":
     "Impossible de vérifier les modifications qui vous attendent.",
   "source.acts": "Impossible de lire les modifications passées.",
-  "source.versions": "Impossible de lire les versions.",
   "source.comments": "Impossible de lire les commentaires.",
   offline: "Vous êtes hors ligne. Affichage de ce qui était chargé.",
+  // DRAFT: "release" is rendered "jalon" here, pending the founder's review.
+  "versions.title": "Versions",
+  "versions.working": "Copie de travail",
+  "versions.working.mark": "Brouillon",
+  "versions.working.saved": "Dernier enregistrement {when}",
+  "versions.working.unsaved": "Pas encore enregistrée comme version",
+  "versions.release": "Jalon {n}",
+  "versions.release.label": "Jalon {n} · {label}",
+  "versions.release.by": "Posé par {who}",
+  "versions.release.current": "Actuel",
+  "versions.none.title": "Aucun jalon pour l’instant",
+  "versions.none.body":
+    "Un jalon marque un brouillon enregistré comme la version convenue : les personnes et les liens peuvent alors lire exactement ce texte.",
+  "versions.releases.all": "Afficher les {n} jalons",
+  "versions.releases.fewer": "Afficher moins de jalons",
+  "versions.revisions.show": "Afficher toutes les révisions",
+  "versions.revisions.hide": "Masquer les révisions",
+  "versions.revisions.none": "Aucune révision enregistrée pour l’instant.",
+  "versions.revisions.more": "Charger les révisions plus anciennes",
+  "versions.draft.line": "{who} a enregistré un brouillon",
+  "versions.draft.pod": "Point de sauvegarde enregistré",
+  "versions.run":
+    "{n, plural, one {# modification d’agent} other {# modifications d’agent}} par {who}",
+  "versions.run.show": "Afficher les {n} modifications",
+  "versions.run.hide": "Masquer les modifications",
+  "versions.read": "Lire {name}",
+  "versions.compare": "Comparer",
+  "versions.compare.working": "Comparer {name} avec la copie de travail",
+  "versions.compare.previous": "Comparer {name} avec le jalon {n}",
+  "versions.loading": "Chargement des versions",
+  "versions.failed": "Impossible de lire les versions.",
+  "versions.stale":
+    "Impossible d’actualiser les versions. Cette liste n’est peut-être plus à jour.",
+  "name.working": "la copie de travail",
+  "name.release": "le jalon {n}",
+  "name.releaseLabel": "le jalon {n} ({label})",
+  "name.draft": "le brouillon enregistré {when}",
+  "release.make": "Poser un jalon",
+  "release.make.aria": "Poser le jalon {n} depuis {name}",
+  "release.confirm.title": "Poser le jalon {n}",
+  "release.confirm.draft":
+    "Crée le jalon {n} à partir de ce brouillon. La copie de travail ne change pas.",
+  "release.confirm.working":
+    "Crée le jalon {n} à partir de la copie de travail telle qu’enregistrée ({when}). Les modifications faites après cet enregistrement n’y figurent pas. La copie de travail ne change pas.",
+  "release.confirm.permanent":
+    "Un jalon reste : il ne pourra être ni modifié ni supprimé.",
+  "release.label": "Libellé (facultatif)",
+  "release.label.hint":
+    "Affiché à côté du numéro, par exemple « Tarifs validés ».",
+  "release.cancel": "Annuler",
+  "release.made": "Jalon {n} posé",
+  "release.refused": "Vous ne pouvez pas poser de jalon sur ce document.",
+  "release.failed":
+    "Le jalon n’a pas pu être posé. Aucun jalon n’a été créé.",
+  "release.retry": "Réessayer",
+  "badge.released": "Jalon : {n}",
+  "badge.newer": "révisions plus récentes",
+  "badge.title": "Lire le jalon {n}",
+  "badge.titleNewer":
+    "Lire le jalon {n}. Des révisions plus récentes que le jalon {n} existent.",
+  "reading.label": "Version que vous lisez",
+  "reading.release": "Vous lisez le jalon {n}, pas la dernière version.",
+  "reading.releaseLabel":
+    "Vous lisez le jalon {n} ({label}), pas la dernière version.",
+  "reading.draft":
+    "Vous lisez le brouillon enregistré {when}, pas la dernière version.",
+  "reading.readOnly": "Lecture seule",
+  "reading.back": "Revenir à la copie de travail",
+  "reading.compare": "Comparer avec la copie de travail",
+  "reading.loading": "Chargement de cette version",
+  "reading.missing": "Ce document n’a pas cette version.",
+  "reading.failed": "Impossible de lire cette version.",
+  "reading.retry": "Réessayer",
+  "compare.title": "Modifications de {from} à {to}",
+  "compare.lines":
+    "{added, plural, one {# ligne ajoutée} other {# lignes ajoutées}}, {removed, plural, one {# ligne supprimée} other {# lignes supprimées}}",
+  "compare.blocks":
+    "{n, plural, one {# bloc modifié} other {# blocs modifiés}}",
+  "compare.same": "Ces deux versions sont identiques.",
+  "compare.show": "Afficher les modifications",
+  "compare.hide": "Masquer les modifications",
+  "compare.cannot": "Ces versions ne peuvent pas être comparées en texte.",
+  "compare.loading": "Comparaison des deux versions",
 };
 
 export const TIME_CATALOGS = { en, fr };
