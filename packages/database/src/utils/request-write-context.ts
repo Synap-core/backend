@@ -436,7 +436,8 @@ export function callingKeyAttribution(): { apiKeyId?: string } {
 /**
  * HOW a write's `sessionId` was arrived at.
  * - `"explicit"`: the caller NAMED it (an ownership-checked handle, a proposal's
- *   own session, a parent session). It may place the write into its project.
+ *   own session, a parent session, or the ONE open session this MCP client
+ *   started itself). It may place the write into its project.
  * - `"derived"`: a door PICKED it — the MCP adapter's newest-session guess, or a
  *   session the permission gate minted/reused. It groups the write, and
  *   contributes NOTHING to project placement.
