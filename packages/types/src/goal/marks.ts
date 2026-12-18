@@ -399,7 +399,9 @@ export function holdLine(
   const until = hold.until;
   if (until && "date" in until) {
     const at = holdResumesAt({ until }, timeZone);
-    const when = at ? formatUntil(at, now) : "";
+    // As epoch ms: an ISO string at midnight UTC would be read as a whole day
+    // in the process's zone by the value format.
+    const when = at ? formatUntil(Date.parse(at), now) : "";
     if (when) parts.push(`resumes ${when}`);
   } else if (until && "moves" in until) {
     const dev = devHoldResumes(until.moves, until.to);
