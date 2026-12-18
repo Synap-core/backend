@@ -160,12 +160,13 @@ function appAs(vars: { userId: string; agentUserId?: string }): HubHono {
 }
 const computer = () => appAs({ userId: PERSON, agentUserId: MACHINE });
 
-const wait = (app: HubHono, query: string) =>
-  app.request(`/computers/me/wakes?${query}`, {
-    headers: { "x-synap-runner": `synap-waker/${CLI_MIN_VERSION}` },
-  });
+const headers = { "x-synap-runner": `synap-waker/${CLI_MIN_VERSION}` };
+const wait = (app: HubHono, query: string, signal?: AbortSignal) =>
+  app.request(`/computers/me/wakes/wait?${query}`, { headers, signal });
+const poll = (app: HubHono) => app.request("/computers/me/wakes", { headers });
 
 interface Body {
+  wakesAgents: boolean;
   agents: Array<{
     agentUserId: string;
     sessions: Array<{ id: string; signalAt?: string | null }>;
@@ -240,8 +241,14 @@ beforeEach(() => {
   h.subs = new Map();
   h.stamps = [];
 });
+beforeEach(async () => {
+  await q(
+    `UPDATE users SET agent_metadata = '{"wakesAgents": true}' WHERE id = $1`,
+    [MACHINE]
+  );
+});
 
-describe("GET /computers/me/wakes?waitSeconds= (the computer scope)", () => {
+describe("GET /computers/me/wakes/wait (the computer scope)", () => {
   it("returns early on a wake-worthy event of a session in its list", async () => {
     handS1();
     const t0 = Date.now();
@@ -257,6 +264,9 @@ describe("GET /computers/me/wakes?waitSeconds= (the computer scope)", () => {
     const body = (await res.json()) as Body;
     expect(body.wait).toMatchObject({ status: "changed", nextSince: at });
     expect(Date.now() - t0).toBeLessThan(10_000);
+    // The NOTIFY re-read only the set's changes, never the roster.
+    expect(h.feedCalls).toHaveLength(2);
+    expect(h.rosterCalls).toBe(1);
     // The same list a plain poll answers.
     expect(body.agents).toMatchObject([
       { agentUserId: AGENT, sessions: [{ id: S1 }] },
@@ -278,13 +288,14 @@ describe("GET /computers/me/wakes?waitSeconds= (the computer scope)", () => {
     expect(new Set(h.feedCalls.flat())).toEqual(new Set([S1]));
   });
 
-  it("returns on a signalAt move during the wait, and on one after `since` at once", async () => {
+  it("returns on a signalAt move during the wait (its next list read), and on one after `since` at once", async () => {
     handS1("2020-01-01T00:00:00.000Z");
-    const pending = wait(computer(), "waitSeconds=30");
+    // A 2 s wait: its second list read is at the deadline (the floor poll is
+    // 30 s), and a move it sees there is news, not a timeout.
+    const pending = wait(computer(), "waitSeconds=2");
     await vi.waitFor(() => expect(h.feedCalls.length).toBe(1));
     const moved = new Date().toISOString();
     handS1(moved);
-    fire(S1);
     const body = (await (await pending).json()) as Body;
     expect(body.wait).toMatchObject({ status: "changed", nextSince: moved });
     expect(body.agents[0]!.sessions[0]!.signalAt).toBe(moved);
@@ -316,10 +327,10 @@ describe("GET /computers/me/wakes?waitSeconds= (the computer scope)", () => {
       waitedSeconds: 1,
     });
     expect(Date.now() - t0).toBeGreaterThanOrEqual(900);
-    // The route's stamp, then one per read of the wait (a read at the start,
-    // one at the deadline).
-    expect(h.feedCalls.length).toBeGreaterThanOrEqual(2);
-    expect(h.stamps).toEqual(Array(1 + h.feedCalls.length).fill(KEY));
+    // The route's stamp, then one per list read of the wait (one at the
+    // start, one at the deadline).
+    expect(h.rosterCalls).toBeGreaterThanOrEqual(2);
+    expect(h.stamps).toEqual(Array(1 + h.rosterCalls).fill(KEY));
     const stamped = await q<{ n: number }>(
       `select count(*)::int as n from api_keys where id = $1 and worker_served_at is not null`,
       [KEY]
@@ -330,11 +341,39 @@ describe("GET /computers/me/wakes?waitSeconds= (the computer scope)", () => {
     expect((await wait(computer(), "waitSeconds=5&since=nope")).status).toBe(
       400
     );
-    // No waitSeconds: the plain poll, no wait, no set read.
+    // The plain poll: no wait, no set read.
     h.feedCalls = [];
-    const plain = (await (await wait(computer(), "")).json()) as Body;
+    const plain = (await (await poll(computer())).json()) as Body;
     expect(plain.wait).toBeUndefined();
     expect(h.feedCalls).toHaveLength(0);
+  });
+
+  it('re-reads the computer\'s row: turning "Wakes agents" off during the wait is news', async () => {
+    handS1();
+    const pending = wait(computer(), "waitSeconds=2");
+    await vi.waitFor(() => expect(h.feedCalls.length).toBe(1));
+    await q(
+      `UPDATE users SET agent_metadata = '{"wakesAgents": false}' WHERE id = $1`,
+      [MACHINE]
+    );
+    const body = (await (await pending).json()) as Body;
+    expect(body.wait?.status).toBe("changed");
+    expect(body.wakesAgents).toBe(false);
+    expect(body.agents).toEqual([]);
+  });
+
+  it("a caller that hung up is not read again, and its lease is not stamped again", async () => {
+    handS1();
+    const hangUp = new AbortController();
+    const t0 = Date.now();
+    const pending = wait(computer(), "waitSeconds=30", hangUp.signal);
+    await vi.waitFor(() => expect(h.feedCalls.length).toBe(1));
+    hangUp.abort();
+    await pending;
+    expect(Date.now() - t0).toBeLessThan(10_000);
+    expect(h.rosterCalls).toBe(1);
+    // The route's stamp and the first list read's: none after the hang-up.
+    expect(h.stamps).toEqual([KEY, KEY]);
   });
 
   it("only a computer's own key of its own person may wait, and the set is read as that person", async () => {

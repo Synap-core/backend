@@ -201,10 +201,13 @@ async function waitLoop<P>(
    * One read. `watch` subscribes more sessions to the wake: a read over a SET
    * (a conversation) calls it once it knows the set, BEFORE it reads their
    * changes, so a write landing during the read still wakes the wait.
+   * `notified`: a session's NOTIFY ended the last sleep (or landed during the
+   * last read), not the floor poll.
    */
   read: (
     startedAt: number,
-    watch: (ids: readonly string[]) => void
+    watch: (ids: readonly string[]) => void,
+    notified: boolean
   ) => Promise<P | null>,
   isHit: (page: P) => boolean,
   onHit: (page: P) => Promise<void>,
@@ -246,8 +249,9 @@ async function waitLoop<P>(
 
   try {
     for (;;) {
+      const notified = woken;
       woken = false;
-      const page = await read(startedAt, watch);
+      const page = await read(startedAt, watch, notified);
       if (!page) return null;
       if (
         p.sessionId &&
@@ -607,7 +611,7 @@ function isoOf(t: string | null | undefined): string | null {
 /**
  * The COMPUTER change feed wait (plan c9b5b7ac D2a): the change-feed
  * long-poll over the sessions a computer's waker is offered
- * (`GET /computers/me/wakes?waitSeconds=`, the route owns who may call it and
+ * (`GET /computers/me/wakes/wait`, the route owns who may call it and
  * builds the list; `read` is that list). It returns the list the moment it
  * has news for the waker, else the last list at the timeout. News, after the
  * exclusive cursor (`since`, else the wait's start):
@@ -623,9 +627,12 @@ function isoOf(t: string | null | undefined): string | null {
  * skipped. A failed read is returned at once (`failed`), never a timeout.
  *
  * Only the offered sessions nobody runs now carry news (a run on one hears
- * its own changes); it wakes on their NOTIFY, else on the floor poll
- * ({@link COMPUTER_FALLBACK_POLL_MS}): a session handed while it waits is
- * seen at the next floor read. Always a peek: it stamps no receipt.
+ * its own changes); it wakes on their NOTIFY, which re-reads only their
+ * changes. The list itself (`read`: the roster, the hands, the runners, the
+ * computer's switch) is re-read on the floor poll
+ * ({@link COMPUTER_FALLBACK_POLL_MS}): a session handed, a signalAt moved or
+ * the switch turned while it waits is seen at the next floor read. A caller
+ * that hung up is not read again. Always a peek: it stamps no receipt.
  */
 export async function waitForComputerWakes<L, F>(
   p: {
@@ -648,6 +655,7 @@ export async function waitForComputerWakes<L, F>(
   let began = 0;
   let cursor: string | null = p.since ? p.since.toISOString() : null;
   let offered: string | null = null;
+  let last: Extract<ComputerWakeRead<L, F>, { ok: true }> | null = null;
   type Page = {
     read: ComputerWakeRead<L, F>;
     news: boolean;
@@ -656,11 +664,17 @@ export async function waitForComputerWakes<L, F>(
   const out = await waitLoop<Page>(
     { ...p, sessionId: "" },
     { ...deps, pollMs: deps.pollMs ?? COMPUTER_FALLBACK_POLL_MS },
-    async (startedAt, watch) => {
+    async (startedAt, watch, notified) => {
       began = startedAt;
       const from = (cursor ??= new Date(startedAt).toISOString());
-      const read = await p.read();
+      // A caller that hung up gets its last list: no read, no lease stamp.
+      if (last && p.signal?.aborted)
+        return { read: last, news: false, next: from };
+      // A NOTIFY re-reads only the set's changes; the list (roster, hands,
+      // runners, the computer's switch) is re-read on the floor poll.
+      const read = last && notified ? last : await p.read();
       if (!read.ok) return { read, news: true, next: from };
+      last = read;
       // A session a run is on now is that run's to hear: only the others
       // carry news. Subscribed before their changes are read, so a write
       // landing during the read still wakes the wait.
