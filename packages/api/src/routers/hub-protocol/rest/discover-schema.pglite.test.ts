@@ -473,3 +473,167 @@ describe("D2 — each kind's links, both directions", () => {
     for (const p of body.profiles) expect(p).not.toHaveProperty("links");
   });
 });
+
+/**
+ * D3 THREAT TABLE — a key bounded by a grant reads the schema door.
+ *
+ *  T1 pinned scope, its own space ......... its kinds only, counts in that space
+ *  T2 pod-wide scope (an app's people) .... that kind appears, and links to it
+ *  T3 kind with no read grant ............. never listed, never named by a link
+ *  T4 kind readable in ONE space only ..... listed in that space, not the other
+ *  T5 counts .............................. = what the list door gives the key
+ *  T6 a space the grant does not reach .... 403, nothing read; no space = 403
+ *  T7 no relation read .................... vocabulary and links withheld
+ *  T8 no kind at all ...................... 403 at the fence
+ *  T9 the person's own key ................ unchanged: every kind, no space needed
+ *  T10 fill under a grant ................. counted in the granted space only
+ */
+describe("D3 — a key bounded by a grant reads only what its grant reads", () => {
+  const summary = async (key: KeyName, ws: string) =>
+    ok<Summary>(
+      await get(
+        `/discover?userId=${OWNER}&workspaceId=${ws}&summary=true&sort=name`,
+        key
+      )
+    );
+  const slugs = (rows: Array<{ slug: string }>) =>
+    rows.map((r) => r.slug).sort();
+
+  it("T1 pinned scope: only its kinds, in its space", async () => {
+    const body = await summary("space", WS);
+    expect(slugs(body.profiles)).toEqual(["note", "quote"]);
+  });
+
+  it("T2 pod-wide scope: the app reading people sees person, its role and the link to it", async () => {
+    const s = await summary("app", WS);
+    expect(slugs(s.profiles)).toEqual(["lead", "note", "person", "quote"]);
+    const body = await full(`workspaceId=${WS}&profileSlugs=quote`, "app");
+    expect(linkKeys(body.profiles[0]!.links)).toEqual([
+      "outgoing:about:note",
+      "outgoing:billed_to:person",
+    ]);
+  });
+
+  it("T3 a kind it does not read: not listed, not by slug, not named by a link", async () => {
+    const s = await summary("space", WS);
+    expect(slugs(s.profiles)).not.toContain("contract");
+    expect(slugs(s.profiles)).not.toContain("person");
+    expect(slugs(s.profiles)).not.toContain("lead");
+    const asked = await full(
+      `workspaceId=${WS}&profileSlugs=contract`,
+      "space"
+    );
+    expect(asked.profiles).toEqual([]);
+    const quote = await full(`workspaceId=${WS}&profileSlugs=quote`, "space");
+    expect(linkKeys(quote.profiles[0]!.links)).toEqual(["outgoing:about:note"]);
+    expect(JSON.stringify(quote)).not.toContain("contract");
+    expect(JSON.stringify(quote.profiles[0]!.links)).not.toContain("person");
+  });
+
+  it("T4 a kind readable in one space only: there and not elsewhere, links included", async () => {
+    expect(slugs((await summary("split", WS)).profiles)).toEqual(["note"]);
+    expect(slugs((await summary("split", WS2)).profiles)).toEqual(["quote"]);
+    // At WS the quote end of note's link is not read: the link is not named.
+    const note = await full(`workspaceId=${WS}&profileSlugs=note`, "split");
+    expect(note.profiles[0]!.links).toEqual([]);
+  });
+
+  it("T5 counts are the key's own: equal to what the list door gives it, never the pod's", async () => {
+    for (const [key, ws, kind] of [
+      ["space", WS, "note"],
+      ["space", WS, "quote"],
+      ["split", WS2, "quote"],
+    ] as const) {
+      const s = await summary(key, ws);
+      const counted = s.profiles.find((p) => p.slug === kind)!.entityCount;
+      const listed = await ok<unknown[]>(
+        await get(
+          `/entities?limit=100&workspaceId=${ws}&profileSlug=${kind}`,
+          key
+        )
+      );
+      expect(counted, `${key}@${ws}:${kind}`).toBe(listed.length);
+    }
+    expect((await summary("space", WS)).profiles).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ slug: "note", entityCount: 2 }),
+        expect.objectContaining({ slug: "quote", entityCount: 1 }),
+      ])
+    );
+    expect(
+      (await summary("split", WS2)).profiles.find((p) => p.slug === "quote")!
+        .entityCount
+    ).toBe(2);
+  });
+
+  it("T6 a space the grant does not reach, or none named: 403, nothing read", async () => {
+    for (const path of [
+      `/discover?userId=${OWNER}&workspaceId=${WS2}&summary=true`,
+      `/discover?userId=${OWNER}&workspaceId=${THEIRS}&summary=true`,
+      `/discover?userId=${OWNER}&summary=true`,
+      `/discover?userId=${OWNER}&profileSlugs=note`,
+    ]) {
+      const res = await get(path, "space");
+      const text = await res.text();
+      expect(res.status, `${path} → ${text}`).toBe(403);
+      expect(text).not.toContain("note");
+      expect(text).not.toContain("contract");
+    }
+  });
+
+  it("T7 no relation read: the vocabulary and the links are withheld, said so", async () => {
+    const s = await summary("noRel", WS);
+    expect(slugs(s.profiles)).toEqual(["note"]);
+    expect(s.relationTypes).toBeUndefined();
+    expect(s.relationTypesWithheld).toEqual(expect.any(String));
+    const body = await full(`workspaceId=${WS}&profileSlugs=note`, "noRel");
+    expect(body.profiles[0]).not.toHaveProperty("links");
+    expect(body.relationTypes).toBeUndefined();
+    expect(body.relationTypesWithheld).toEqual(expect.any(String));
+    // With relation.read: the lens's vocabulary (base + WS), not WS2's overlay.
+    const withRel = await summary("space", WS);
+    const types = (withRel.relationTypes ?? []).map((t) => t.slug).sort();
+    expect(types).toEqual(["about", "billed_to", "covers"]);
+  });
+
+  it("T8 a key reading no kind is refused at the fence", async () => {
+    const res = await get(
+      `/discover?userId=${OWNER}&workspaceId=${WS}&summary=true`,
+      "sessions"
+    );
+    expect(res.status).toBe(403);
+  });
+
+  it("T9 the person's own key: every kind, no space needed, counts across its spaces", async () => {
+    const body = await ok<Summary>(
+      await get(`/discover?userId=${OWNER}&summary=true&sort=name`)
+    );
+    expect(slugs(body.profiles)).toEqual(
+      expect.arrayContaining(["contract", "lead", "note", "person", "quote"])
+    );
+    expect(body.relationTypesWithheld).toBeUndefined();
+    // The pod-wide count the pinned app must never see: notes in WS and WS2.
+    expect(body.profiles.find((p) => p.slug === "note")!.entityCount).toBe(5);
+  });
+
+  it("T10 fill under a grant: measured over the granted space only", async () => {
+    const body = await ok<{
+      profiles: Array<{
+        slug: string;
+        properties: Array<{
+          slug: string;
+          fill?: { filled: number; sampleSize: number };
+        }>;
+      }>;
+    }>(
+      await get(
+        `/discover?userId=${OWNER}&workspaceId=${WS}&profileSlugs=note&fill=true`,
+        "space"
+      )
+    );
+    const status = body.profiles[0]!.properties.find(
+      (p) => p.slug === "status"
+    );
+    expect(status?.fill?.sampleSize).toBe(2);
+  });
+});

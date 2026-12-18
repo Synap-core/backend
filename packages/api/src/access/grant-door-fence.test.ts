@@ -19,6 +19,7 @@ import {
   hubRouteClass,
   GRANT_OWNER_WIDE_UNSUPPORTED,
   GRANT_WRITE_DOOR_UNSUPPORTED,
+  discoverGrantReach,
   grantReadsInSpace,
   isFencedGrant,
   isUnboundedFullAccess,
@@ -1370,7 +1371,6 @@ describe("read doors a scoped key met unclassified (findings 3122ba42, cce86e6b,
       "/capabilities/catalog",
       ["tool.read", "skill.read", "link.read", "automation.read"],
     ],
-    ["/discover", ["entity.read", "relation_def.read"]],
     ["/memory", ["entity.read", "preference.read"]],
     ["/widget-definitions", ["widget.read"]],
   ];
@@ -1404,6 +1404,40 @@ describe("read doors a scoped key met unclassified (findings 3122ba42, cce86e6b,
           key({ permissions: subjects, workspaceIds: ["w1"] })
         )
       ).toBe(false);
+      expect(restDoorAllowed("GET", path, DENY_ALL)).toBe(false);
+    }
+  );
+  // THE SCHEMA DOOR (founder decision D3): NARROWED like /flow. A pinned
+  // key holding `entity.<kind>.read` is admitted (the route narrows it to
+  // the space it names: discover-schema.pglite.test.ts); a key reading no
+  // kind, or deny-all, is refused here. The computer's key (every kind,
+  // unpinned) still passes and still gets the whole answer.
+  it.each(["/discover", "/discover/"])(
+    "GET %s: a pinned key reading a kind is admitted; one reading none is refused",
+    (path) => {
+      expect(restDoorAllowed("GET", path, COMPUTER)).toBe(true);
+      expect(
+        restDoorAllowed(
+          "GET",
+          path,
+          key({ permissions: ["entity.note.read"], workspaceIds: ["w1"] })
+        )
+      ).toBe(true);
+      expect(
+        restDoorAllowed(
+          "GET",
+          path,
+          key({ permissions: ["entity.read", "relation_def.read"] })
+        )
+      ).toBe(true);
+      expect(
+        restDoorAllowed(
+          "GET",
+          path,
+          key({ permissions: ["session.read"], workspaceIds: ["w1"] })
+        )
+      ).toBe(false);
+      expect(restDoorAllowed("GET", path, DOC_ONLY)).toBe(false);
       expect(restDoorAllowed("GET", path, DENY_ALL)).toBe(false);
     }
   );
@@ -1926,5 +1960,79 @@ describe("GET /status-of: the per-subject status door for a pinned key", () => {
         }) as never
       ).whole
     ).toBe(true);
+  });
+});
+
+describe("discoverGrantReach — what a fenced key reads of the schema in one space (D3)", () => {
+  const app = (...scopes: Array<Record<string, unknown>>) =>
+    ({ scopes, clientId: "an-app" }) as never;
+  it("a scope pinned to the space: its kinds there, roles and relations only when granted", () => {
+    const r = discoverGrantReach(
+      app({
+        permissions: ["entity.note.read", "entity.quote.read", "relation.read"],
+        workspaceIds: ["w1"],
+      }),
+      "w1"
+    );
+    expect(r.reachesSpace).toBe(true);
+    expect([...(r.kinds as Set<string>)].sort()).toEqual(["note", "quote"]);
+    expect(r.roles).toBe(false);
+    expect(r.relations).toBe(true);
+  });
+  it("another space: nothing reaches it", () => {
+    const r = discoverGrantReach(
+      app({ permissions: ["entity.note.read"], workspaceIds: ["w1"] }),
+      "w2"
+    );
+    expect(r.reachesSpace).toBe(false);
+    expect([...(r.kinds as Set<string>)]).toEqual([]);
+    expect(r.relations).toBe(false);
+  });
+  it("an app's pod-wide read reaches every space, for its kinds only", () => {
+    const r = discoverGrantReach(
+      app(
+        { permissions: ["entity.note.read"], workspaceIds: ["w1"] },
+        { permissions: ["entity.person.read"], workspaceIds: null }
+      ),
+      "w2"
+    );
+    expect(r.reachesSpace).toBe(true);
+    expect([...(r.kinds as Set<string>)]).toEqual(["person"]);
+  });
+  it("a kind readable in one space only is not read in the other", () => {
+    const g = app(
+      { permissions: ["entity.note.read"], workspaceIds: ["w1"] },
+      { permissions: ["entity.quote.read"], workspaceIds: ["w2"] }
+    );
+    expect([...(discoverGrantReach(g, "w1").kinds as Set<string>)]).toEqual([
+      "note",
+    ]);
+    expect([...(discoverGrantReach(g, "w2").kinds as Set<string>)]).toEqual([
+      "quote",
+    ]);
+  });
+  it("entity.read reads every kind; facet.read the roles; relation_def.read the vocabulary", () => {
+    const r = discoverGrantReach(
+      app({
+        permissions: ["entity.read", "facet.read", "relation_def.read"],
+        workspaceIds: ["w1"],
+      }),
+      "w1"
+    );
+    expect(r.kinds).toBe("all");
+    expect(r.roles).toBe(true);
+    expect(r.relations).toBe(true);
+  });
+  it("fails closed: a project or object pin, a deny-all scope, an empty space list reach no space", () => {
+    for (const scope of [
+      { permissions: ["entity.read"], projectIds: ["p1"] },
+      { permissions: ["entity.read"], entityIds: ["e1"] },
+      { permissions: [], workspaceIds: ["w1"] },
+      { permissions: ["entity.read"], workspaceIds: [] },
+    ]) {
+      const r = discoverGrantReach(app(scope), "w1");
+      expect(r.reachesSpace, JSON.stringify(scope)).toBe(false);
+      expect(r.kinds, JSON.stringify(scope)).not.toBe("all");
+    }
   });
 });

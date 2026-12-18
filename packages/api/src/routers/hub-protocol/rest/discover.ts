@@ -31,6 +31,7 @@
 import { z } from "@hono/zod-openapi";
 import {
   getDb,
+  getRequestGrant,
   isTemporalRole,
   PROPERTY_ROLES,
   propertyRoleOf,
@@ -64,6 +65,13 @@ import {
   type DiscoverKindLink,
 } from "../../../services/discover/kind-links.js";
 import { PROFILE_ORIGINS } from "@synap/database/schema";
+import {
+  discoverGrantReach,
+  grantBoundsDoor,
+  grantHoldsAction,
+  isFencedGrant,
+  READS,
+} from "../../../access/grant-door-fence.js";
 
 const DiscoverPropertySchema = z.object({
   slug: z.string(),
@@ -571,6 +579,12 @@ const DiscoverRelationTypeFields = {
   relationTypes: z.array(DiscoverRelationTypeSchema).optional(),
   /** Present INSTEAD of `relationTypes` when the read failed — never an empty list. */
   relationTypesError: z.string().optional(),
+  /**
+   * Present INSTEAD of `relationTypes` (and every kind's `links`) when the
+   * caller's grant does not read the relation vocabulary in this space
+   * (`relation.read` or `relation_def.read`): withheld, never an empty list.
+   */
+  relationTypesWithheld: z.string().optional(),
 };
 
 const DiscoverResponseSchema = z
@@ -653,6 +667,52 @@ export function registerDiscoverRoutes(app: HubHono): void {
       ? [...new Set(profileSlugs.split(",").map((slug) => slug.trim()))]
       : undefined;
 
+    // ── The grant (founder decision D3) ────────────────────────────────────
+    // A key that reads every kind unbounded gets the whole answer, as before.
+    // Any other fenced key (a pod app pinned to spaces, a kind-limited key)
+    // must name a space its grant reaches, and is answered only what it
+    // reads there: never a pod-wide list or count.
+    const grant = getRequestGrant();
+    const fenced = isFencedGrant(grant);
+    const narrowed = fenced && !grantBoundsDoor(READS("entity"), grant!);
+    let reach: ReturnType<typeof discoverGrantReach> | undefined;
+    if (narrowed) {
+      if (!workspaceId) {
+        return c.json(
+          {
+            error:
+              "A key bounded by a grant must name `workspaceId`: the schema is read one granted space at a time.",
+            code: "GRANT_WORKSPACE_REQUIRED",
+          },
+          403
+        );
+      }
+      reach = discoverGrantReach(grant!, workspaceId);
+      if (!reach.reachesSpace) {
+        return c.json(
+          {
+            error: `This key's grant does not reach space ${workspaceId}. Nothing was read: this is a refusal, not an empty schema. The person can widen this access in pod admin.`,
+            code: "GRANT_SPACE_NOT_REACHED",
+          },
+          403
+        );
+      }
+    }
+    /** A kind (or role) this caller may be shown. */
+    const kindReadable = (p: { slug: string; profileKind?: string | null }) =>
+      !reach ||
+      ((p.profileKind ?? "kind") === "role"
+        ? reach.roles
+        : reach.kinds === "all" || reach.kinds.has(p.slug));
+    // The relation vocabulary (and each kind's links): a fenced key needs
+    // `relation.read` or `relation_def.read` (in the space, when narrowed).
+    const relationsReadable = !fenced
+      ? true
+      : reach
+        ? reach.relations
+        : grantHoldsAction(grant!, "relation", "read") ||
+          grantHoldsAction(grant!, "relation_def", "read");
+
     try {
       const caller = await getCaller(c, { userId, workspaceId });
 
@@ -685,25 +745,38 @@ export function registerDiscoverRoutes(app: HubHono): void {
         applicableKinds?: string[] | null;
       }[];
 
-      const selectedProfiles = selectedSlugs
-        ? profiles.filter((profile) => selectedSlugs.includes(profile.slug))
-        : profiles;
+      // Under a grant, only the kinds it reads: everything below (schemas,
+      // counts, fill, links) is computed over this list, never the full one.
+      const selectedProfiles = (
+        selectedSlugs
+          ? profiles.filter((profile) => selectedSlugs.includes(profile.slug))
+          : profiles
+      ).filter(kindReadable);
 
       // Relation vocabulary for this lens. A failed read is surfaced as
       // `relationTypesError`, never folded into an empty list.
-      const relationTypes = await getDb()
-        .then((database) =>
-          listEffectiveRelationTypes(database, workspaceId ?? null)
-        )
-        .then(
-          (types) => ({ relationTypes: types }),
-          (err: unknown) => {
-            logger.error({ err }, "discover: relation types read failed");
-            return {
-              relationTypesError: `Relation types could not be read: ${err instanceof Error ? err.message : String(err)}`,
-            };
+      const relationTypes: {
+        relationTypes?: Awaited<ReturnType<typeof listEffectiveRelationTypes>>;
+        relationTypesError?: string;
+        relationTypesWithheld?: string;
+      } = !relationsReadable
+        ? {
+            relationTypesWithheld:
+              "This key's grant does not read relations in this space (relation.read or relation_def.read): the relation types and each kind's links are withheld.",
           }
-        );
+        : await getDb()
+            .then((database) =>
+              listEffectiveRelationTypes(database, workspaceId ?? null)
+            )
+            .then(
+              (types) => ({ relationTypes: types }),
+              (err: unknown) => {
+                logger.error({ err }, "discover: relation types read failed");
+                return {
+                  relationTypesError: `Relation types could not be read: ${err instanceof Error ? err.message : String(err)}`,
+                };
+              }
+            );
 
       // ── Summary tier: slugs + displayNames + scopes + description + icon +
       // usage (entityCount / lastActivityAt / rank) + origin, no property
@@ -834,17 +907,22 @@ export function registerDiscoverRoutes(app: HubHono): void {
 
       // Each kind's declared links (founder decision D2), in ONE batched
       // read. A failed read is `linksError`, never an empty list per kind.
+      // Under a grant: only with the relation vocabulary, and only links whose
+      // other kind it reads (a kind it may not read is never named here).
       let linksByProfileId: Map<string, DiscoverKindLink[]> | undefined;
       let linksError: string | undefined;
-      try {
-        linksByProfileId = await loadKindLinks({
-          userId: c.get("userId") as string,
-          workspaceId: workspaceId ?? null,
-          profileIds: selectedProfiles.map((p) => p.id),
-        });
-      } catch (err) {
-        logger.error({ err }, "discover: kind links read failed");
-        linksError = "Links could not be read.";
+      if (relationsReadable) {
+        try {
+          linksByProfileId = await loadKindLinks({
+            userId: c.get("userId") as string,
+            workspaceId: workspaceId ?? null,
+            profileIds: selectedProfiles.map((p) => p.id),
+            ...(reach ? { otherEndReadable: kindReadable } : {}),
+          });
+        } catch (err) {
+          logger.error({ err }, "discover: kind links read failed");
+          linksError = "Links could not be read.";
+        }
       }
 
       const discoveredProfiles = selectedProfiles.map((p) => {

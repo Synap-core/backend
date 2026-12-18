@@ -127,6 +127,24 @@ export const REFUSED = (reason: string): FencedReadDoor => ({
 export const FLOW_OF = NARROWED("entity", []);
 
 /**
+ * THE SCHEMA DOOR (`GET /discover`, founder decision D3, pod session
+ * 171ed5f8): the kinds with their schemas, roles and links, the relation
+ * vocabulary, and each kind's usage counted over the person's floor. It is a
+ * `NARROWED` door like `/flow`: admitted when one live scope grants
+ * `entity.<some kind>.read`, pinned or not, and the ROUTE narrows itself
+ * (`discoverGrantReach`): a key that reads every kind unbounded gets the whole
+ * answer as before; any other fenced key must name a `workspaceId` its grant
+ * reaches and gets only the kinds it reads there (`entity.<kind>.read`;
+ * `facet.read` for a role), their links to kinds it reads, the relation
+ * vocabulary only with `relation.read` or `relation_def.read` there, and counts
+ * read through the entity floor that ANDs its grant (`ownerPrivateVisibleWhere`
+ * → the grant hook), in that one space.
+ */
+export const DISCOVER = NARROWED("entity", ["entity", "relation_def"], "read", {
+  orReadsFull: true,
+});
+
+/**
  * THE DIAGNOSE DOOR (Hub `POST /diagnose`, MCP `synap_diagnose`): a MIXED door,
  * refused for some arguments and answered for others, so the fence cannot
  * decide it from the route alone. It is a `NARROWED` door like `flow.of`: the
@@ -432,6 +450,66 @@ export function grantReadsInSpace(
         )
     )
   );
+}
+
+/**
+ * What a fenced key reads of the SCHEMA in space `workspaceId` (`GET
+ * /discover`, founder decision D3): only the scopes whose place reaches that
+ * space count (anywhere: unbounded or an app's pod-wide read; or spaces that
+ * include it). A scope pinned to projects or objects reaches no space (fail
+ * closed, as `grantReadsInSpace`: a kind's schema and its counts are
+ * space-wide), nor a deny-all scope, nor one whose place does not parse.
+ *
+ *  - `reachesSpace`: one such scope exists (else the door refuses the space);
+ *  - `kinds`: the kinds it reads there (`entity.<kind>.read`; `all` for
+ *    `entity.read` / `*`), the union over those scopes;
+ *  - `roles`: it reads roles there (`facet.read`);
+ *  - `relations`: it reads the relation vocabulary there (`relation.read` or
+ *    `relation_def.read`).
+ */
+export function discoverGrantReach(
+  grant: KeyGrant,
+  workspaceId: string
+): {
+  reachesSpace: boolean;
+  kinds: "all" | ReadonlySet<string>;
+  roles: boolean;
+  relations: boolean;
+} {
+  const holder = holderOfGrant(grant);
+  const reaching = grant.scopes.filter((scope) => {
+    if (scope.permissions.length === 0) return false;
+    if (scope.projectIds || scope.entityIds) return false;
+    let place: ReturnType<typeof parsePlace>;
+    try {
+      place = parsePlace(scope, holder);
+    } catch {
+      return false; // not a place (PlaceError): it reaches no space
+    }
+    if (place.kind === "unbounded" || place.kind === "pod") return true;
+    return place.kind === "spaces" && place.ids.includes(workspaceId);
+  });
+  let kinds: "all" | Set<string> = new Set<string>();
+  for (const scope of reaching) {
+    const allowed = allowedQualifiers(scope, "entity", "read");
+    if (allowed === "all") {
+      kinds = "all";
+      break;
+    }
+    for (const k of allowed) kinds.add(k);
+  }
+  const reads = (subject: string) =>
+    reaching.some((scope) =>
+      scope.permissions.some((p) =>
+        patternMatches(p, { subject, action: "read" })
+      )
+    );
+  return {
+    reachesSpace: reaching.length > 0,
+    kinds,
+    roles: reads("facet"),
+    relations: reads("relation") || reads("relation_def"),
+  };
 }
 
 /**
@@ -1490,9 +1568,9 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // session bootstrap): the kinds and roles with their property schemas
   // (`profiles.listProfiles`), the relation types of the lens
   // (`listEffectiveRelationTypes`) and each kind's usage, counted over its
-  // entities (`loadProfileFill`). The same rule as MCP `synap_list_profiles`,
-  // plus the relation vocabulary.
-  [/^\/discover\/?$/, READS("entity", "relation_def")],
+  // entities (`loadProfileFill`). Narrowed by the route for a key that does
+  // not read every kind unbounded: see `DISCOVER` (founder decision D3).
+  [/^\/discover\/?$/, DISCOVER],
   // Find by words (`findForCaller`): the same door as MCP `synap_find` (FIND).
   [/^\/find\/?$/, FIND],
   // Full-text recall of remembered facts: the twin of POST /memory/search.
@@ -2194,8 +2272,9 @@ export function restDoorAllowed(
  *    vocabulary), admitted when the grant reads every kind unbounded
  *    (`READS("entity")`), because the summary tier counts each kind's
  *    records over the person's floor: with every kind readable those counts
- *    are within the grant; a grant pinned to a space or limited to some kinds
- *    stays refused (`READS("entity", "relation_def")` below).
+ *    are within the grant. A turn's grant pinned to a space or limited to
+ *    some kinds stays refused HERE; the fence's own door (`DISCOVER`, for a
+ *    key) narrows such a grant instead.
  *  - `GET /sessions/active` and `GET /compacted-states/latest` when their
  *    `?channelId=` is the turn's channel: the conversation's own memory (the
  *    AI service's session rows and their compacted summaries, keyed by that

@@ -2266,6 +2266,12 @@ export interface HubDiscoverResult {
   hint: string;
   /** Present instead of every profile's `links` when their read failed. */
   linksError?: string;
+  /**
+   * Present when the caller's grant does not read relations in the asked
+   * space: the relation types and every kind's `links` are withheld (a key
+   * bounded by a grant reads `/discover` one granted space at a time).
+   */
+  relationTypesWithheld?: string;
 }
 
 /** Progressive-disclosure controls for GET /discover. */
