@@ -164,6 +164,26 @@ describe("requestRow — what · what it holds · who and where", () => {
     expect(rows.every((r) => r.goal?.id === G)).toBe(true);
   });
 
+  it("the row carries the picture its ask shows (the hand-back's show[0]); a session card, its first ask's", () => {
+    const hero = {
+      kind: "entity" as const,
+      id: "33333333-3333-4333-8333-333333333333",
+      title: "planche-34px.png",
+      media: { mimeType: "image/png", documentId: "d1" },
+    };
+    expect(requestRow(rowOf(owed({ hero }))).hero).toEqual(hero);
+    expect(requestRow(rowOf(owed())).hero).toBeUndefined();
+    const rows = lensItemsOfClass(
+      [
+        owed({ id: `slot:${S}:first`, title: "First ask" }),
+        owed({ id: `slot:${S}:second`, title: "Second ask", hero }),
+      ],
+      "blocking"
+    ).map((c) => c.row);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.some((r) => r.hero?.id === hero.id)).toBe(true);
+  });
+
   it("no part is a joined sentence", () => {
     const view = requestRow(
       rowOf(owed({ unblocks: "Merging the delivery PR" }))

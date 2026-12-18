@@ -40816,6 +40816,12 @@ export interface Signal {
 	 */
 	goal?: SignalGoal;
 	/**
+	 * `owed-slot`: the picture its ask shows (`show[0]`, decision 79eb0b7b),
+	 * when the pod holds one to preview. Read once per page
+	 * (`readHeroMedia`); absent otherwise.
+	 */
+	hero?: SignalHero;
+	/**
 	 * WHO asked — the ONE agent that filed it, as a door to the agent's page
 	 * ("from Claude Code"). On a `proposal-cluster` only when EVERY member
 	 * came from that agent (`ProposalCluster.agent`); several agents, or a
@@ -40954,6 +40960,21 @@ export interface SignalSource {
 export interface SignalGoal {
 	id: string;
 	name: string;
+}
+/**
+ * The picture a row leads with: its ask's hand-back `show[0]` (a file entity
+ * or a document), named for the reader, with the preview's two facts
+ * (`SessionOutput.media`'s projection).
+ */
+export interface SignalHero {
+	kind: "document" | "entity";
+	id: string;
+	title?: string;
+	media: {
+		documentId: string | null;
+		documentType?: string;
+		mimeType: string | null;
+	};
 }
 /**
  * The minimum a notification row must expose to become a signal. Mirrors the
