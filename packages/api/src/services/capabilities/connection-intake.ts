@@ -7,8 +7,9 @@
  * `connectors.sourceFeedTrail` (§3, slice S4: `event-sync/source-feed.ts`).
  *
  * A rule says which records of a kind this connection does NOT take. It is data
- * on the provider tool row (`metadata.sync.kinds.<kind>.intake.<connectionId>`),
- * written in the condition grammar of the mapping's `skipWhen`, and applied by
+ * on the connection's private record (`connection_sync_state.intake`, never the
+ * provider tool row, which every member reads: finding b2c546a4), written in
+ * the condition grammar of the mapping's `skipWhen`, and applied by
  * the ONE mapping reader before anything is written (`readKindMapping`,
  * `intakeOutcome`): a skipped record creates nothing and emits nothing; the run
  * counts it under the rule's key. The tool's author may suggest rules in its
@@ -52,7 +53,10 @@ import {
   readSuggestedRules,
   type IntakeRule,
 } from "../event-sync/sync-mapping.js";
-import { setKindIntake } from "../event-sync/sync-state-store.js";
+import {
+  readConnectionSync,
+  setKindIntake,
+} from "../event-sync/sync-state-store.js";
 import type { SyncKindContext } from "../event-sync/sync-kind-registry.js";
 import { resolveRowSyncProvider } from "./capability-nango-sync.js";
 import { DAY_MS } from "@synap-core/types/time";
@@ -112,7 +116,10 @@ async function ownedSyncConnection(userId: string, connectionId: string) {
     connectionId: row.id,
     provider: synced.provider,
     tool: synced.tool,
+    /** The tool row's metadata: the kinds' config, shared by every member. */
     metadata: (synced.tool.metadata ?? {}) as Record<string, unknown>,
+    /** This connection's private record per kind: run state and rules. */
+    records: await readConnectionSync(synced.tool.id, row.id),
   };
 }
 
@@ -153,7 +160,7 @@ export async function readConnectionIntake(input: {
       owned.provider,
       kind,
       owned.metadata,
-      owned.connectionId
+      owned.records.get(kind)?.intake
     );
     const suggested = readSuggestedRules(owned.metadata, kind);
     return {
@@ -236,7 +243,7 @@ export async function dryRunConnectionIntake(input: {
   const handler = getSyncKinds(owned.provider).find(
     (h) => h.kind === input.kind
   );
-  // The kind's mapping alone (no connection named: no stored rule is read).
+  // The kind's mapping alone (no stored rules given: none is read).
   const kindMapping = handler
     ? readKindMapping(owned.provider, input.kind, owned.metadata)
     : ({ status: "none" } as const);
@@ -261,7 +268,7 @@ export async function dryRunConnectionIntake(input: {
       owned.provider,
       input.kind,
       owned.metadata,
-      owned.connectionId
+      owned.records.get(input.kind)?.intake
     );
     if (stored.status === "invalid") {
       return { ok: false, reason: "invalid", error: stored.message };
@@ -333,7 +340,9 @@ async function feedConnection(
     connectionId: owned.connectionId,
     userId,
     provider: owned.provider,
-    metadata: owned.metadata,
+    states: new Map(
+      [...owned.records].map(([kind, record]) => [kind, record.state] as const)
+    ),
     kinds: getSyncKinds(owned.provider).map((h) => h.kind),
   };
 }

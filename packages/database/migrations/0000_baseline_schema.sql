@@ -7426,3 +7426,20 @@ CREATE INDEX IF NOT EXISTS "write_receipts_created_at_idx"
 CREATE UNIQUE INDEX IF NOT EXISTS "write_receipts_operation_uq"
   ON "write_receipts" ("operation_id")
   WHERE "operation_id" IS NOT NULL;
+
+-- 0547: connection_sync_state — one person's sync run state and intake rules
+-- per tool x kind x connection, off the shared provider tool row (finding
+-- b2c546a4). Mirrors 0547_connection_sync_state.sql (its data move is a no-op
+-- on a fresh pod).
+CREATE TABLE IF NOT EXISTS "connection_sync_state" (
+  "tool_id"       uuid NOT NULL,
+  "kind"          text NOT NULL,
+  "connection_id" uuid NOT NULL REFERENCES "secrets"("id") ON DELETE CASCADE,
+  "state"         jsonb,
+  "intake"        jsonb,
+  "updated_at"    timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT "connection_sync_state_pk" PRIMARY KEY ("tool_id", "kind", "connection_id")
+);
+
+CREATE INDEX IF NOT EXISTS "connection_sync_state_connection_idx"
+  ON "connection_sync_state" ("connection_id");

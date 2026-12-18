@@ -44,6 +44,7 @@ import {
   type FeedConnection,
   type SourceFeedRow,
 } from "./source-feed.js";
+import type { KindSyncState } from "./sync-state-store.js";
 
 const NOW = new Date("2026-12-18T12:00:00.000Z");
 const ago = (ms: number) => new Date(NOW.getTime() - ms);
@@ -115,34 +116,30 @@ const CONNECTION: FeedConnection = {
   userId: OWNER,
   provider: "google",
   kinds: ["event", "contact", "email.thread"],
-  metadata: {
-    sync: {
-      kinds: {
-        "email.thread": {
-          connections: {
-            [CONN]: {
-              phase: "synced",
-              lastRunAt: ago(15 * MIN).toISOString(),
-              counts: {
-                fetched: 9,
-                created: 1,
-                merged: 0,
-                skipped: 3,
-                skippedBy: { "intake_rule:promotions": 3 },
-              },
-              skipSamples: {
-                "intake_rule:promotions": [
-                  { externalId: "t-promo", at: ago(15 * MIN).toISOString() },
-                  // Older than the window: not a row.
-                  { externalId: "t-old", at: ago(20 * DAY).toISOString() },
-                ],
-              },
-            },
-          },
+  // The connection's private run state per kind (`connection_sync_state`).
+  states: new Map<string, KindSyncState>([
+    [
+      "email.thread",
+      {
+        phase: "synced",
+        lastRunAt: ago(15 * MIN).toISOString(),
+        counts: {
+          fetched: 9,
+          created: 1,
+          merged: 0,
+          skipped: 3,
+          skippedBy: { "intake_rule:promotions": 3 },
+        },
+        skipSamples: {
+          "intake_rule:promotions": [
+            { externalId: "t-promo", at: ago(15 * MIN).toISOString() },
+            // Older than the window: not a row.
+            { externalId: "t-old", at: ago(20 * DAY).toISOString() },
+          ],
         },
       },
-    },
-  },
+    ],
+  ]),
 };
 
 beforeAll(async () => {

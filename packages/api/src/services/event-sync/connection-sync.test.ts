@@ -39,6 +39,15 @@ const h = vi.hoisted(() => ({
   register: vi.fn(),
   entityRows: [] as unknown[],
   toolRows: [] as unknown[],
+  /**
+   * The private run state of each tool row's connections (`connection_sync_state`),
+   * by tool id → kind → connection id. A tool id not listed reads `h.state`
+   * (the runner's own state of `conn-1`, per kind).
+   */
+  toolStates: {} as Record<
+    string,
+    Record<string, Record<string, Record<string, unknown>>>
+  >,
   connections: [] as Array<{ id: string; userId: string }>,
   owned: new Set<string>(),
   findApproved: vi.fn(),
@@ -96,36 +105,22 @@ vi.mock("../../utils/domain-mutation.js", async (importOriginal) => {
 
 vi.mock("./sync-state-store.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./sync-state-store.js")>();
-  const metadataFor = (kind: string, connectionId: string) => ({
-    sync: {
-      ...h.sync,
-      kinds: {
-        ...h.sync.kinds,
-        [kind]: {
-          ...((h.sync.kinds[kind] as object) ?? {}),
-          connections: { [connectionId]: h.state[kind] ?? {} },
-        },
-      },
-    },
-  });
-  // The tool row as the store holds it: config plus each kind's current state.
-  const toolMetadata = () => {
-    const kinds: Record<string, unknown> = { ...h.sync.kinds };
-    for (const [kind, state] of Object.entries(h.state)) {
-      kinds[kind] = {
-        ...((kinds[kind] as object) ?? {}),
-        connections: { "conn-1": state },
-      };
-    }
-    return { sync: { ...h.sync, kinds } };
-  };
+  // Each kind's run state of `conn-1`, as the store's records hold it.
+  const ownStates = () =>
+    Object.fromEntries(
+      Object.entries(h.state).map(([kind, state]) => [
+        kind,
+        { "conn-1": state },
+      ])
+    );
   return {
     ...actual,
     resolveSyncTool: vi.fn(async () => ({
       id: "tool-1",
       createdBy: "creator",
       workspaceId: "ws-1",
-      metadata: toolMetadata(),
+      // The tool row carries the kinds' config only (never a run state).
+      metadata: { sync: h.sync },
     })),
     renewLease: h.renewLease,
     resolveSyncConnections: vi.fn(async () => h.connections),
@@ -138,7 +133,16 @@ vi.mock("./sync-state-store.js", async (importOriginal) => {
         ...(h.state[key.kind] ?? {}),
         leaseUntil: new Date(Date.now() + 60_000).toISOString(),
       };
-      return metadataFor(key.kind, key.connectionId);
+      return { state: { ...h.state[key.kind] } };
+    }),
+    readToolKindStates: vi.fn(async (toolId: string) => {
+      const byKind = h.toolStates[toolId] ?? ownStates();
+      return new Map(
+        Object.entries(byKind).map(([kind, byConnection]) => [
+          kind,
+          new Map(Object.entries(byConnection)),
+        ])
+      );
     }),
     patchKindState: vi.fn(
       async (key: { kind: string }, patch: Record<string, unknown>) => {
@@ -455,6 +459,7 @@ beforeEach(() => {
   h.bindRecord.mockResolvedValue(true);
   h.entityRows = [];
   h.toolRows = [];
+  h.toolStates = {};
   h.connections = [{ id: "conn-1", userId: "u1" }];
   h.owned = new Set();
   h.lookup.mockResolvedValue(null);
@@ -715,25 +720,19 @@ describe("getConnectionSyncStatus", () => {
   it("names the profiles each kind writes and the ones that open in the source app", async () => {
     h.toolRows = [
       {
+        id: "tool-1",
         name: "google",
         workspaceId: "ws-1",
-        metadata: {
-          sync: {
-            enabled: true,
-            kinds: {
-              event: {
-                connections: {
-                  "conn-1": {
-                    phase: "synced",
-                    lastRunAt: "2026-09-12T00:00:00.000Z",
-                  },
-                },
-              },
-            },
-          },
-        },
+        metadata: { sync: { enabled: true, kinds: {} } },
       },
     ];
+    h.toolStates = {
+      "tool-1": {
+        event: {
+          "conn-1": { phase: "synced", lastRunAt: "2026-09-12T00:00:00.000Z" },
+        },
+      },
+    };
     const rows = await getConnectionSyncStatus({ provider: "google" });
     expect(rows).toEqual(
       expect.arrayContaining([
@@ -1740,39 +1739,31 @@ describe("a failed kind carries its CLASS, and the operator hears of it once", (
   it("status exposes the class and fix link on a failed row, and nothing on a healthy one", async () => {
     h.toolRows = [
       {
+        id: "tool-1",
         name: "google",
         workspaceId: null,
-        metadata: {
-          sync: {
-            enabled: true,
-            kinds: {
-              event: {
-                connections: {
-                  "conn-1": {
-                    phase: "failed",
-                    error: "not enabled",
-                    failure: {
-                      errorClass: "permission",
-                      next: ENABLE,
-                      enableProposalId: "enable-req-1",
-                    },
-                  },
-                },
-              },
-              contact: {
-                connections: {
-                  // A stale class with no error must never be shown.
-                  "conn-1": {
-                    phase: "synced",
-                    failure: { errorClass: "auth" },
-                  },
-                },
-              },
+        metadata: { sync: { enabled: true, kinds: {} } },
+      },
+    ];
+    h.toolStates = {
+      "tool-1": {
+        event: {
+          "conn-1": {
+            phase: "failed",
+            error: "not enabled",
+            failure: {
+              errorClass: "permission",
+              next: ENABLE,
+              enableProposalId: "enable-req-1",
             },
           },
         },
+        contact: {
+          // A stale class with no error must never be shown.
+          "conn-1": { phase: "synced", failure: { errorClass: "auth" } },
+        },
       },
-    ];
+    };
     const rows = await getConnectionSyncStatus({ provider: "google" });
     const byKind = new Map(rows.map((r) => [r.kind, r]));
     expect(byKind.get("event")!.failure).toEqual({
@@ -1847,10 +1838,7 @@ describe("enqueueConnectionSync", () => {
   it("persists `fetching` per enabled kind at enqueue, keeping a kind held on a pending review", async () => {
     h.send.mockResolvedValue("job-1");
     const held = { phase: "review_ready", proposalId: "prop-9" };
-    h.sync.kinds = {
-      event: { connections: { "conn-1": held } },
-      contact: { enabled: false },
-    };
+    h.sync.kinds = { contact: { enabled: false } };
     h.state.event = { ...held };
     h.state["email.thread"] = { phase: "failed", error: "old" };
     h.proposalStatus.mockResolvedValue(ProposalStatus.PENDING);

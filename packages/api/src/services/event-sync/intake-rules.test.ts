@@ -149,7 +149,11 @@ function threadHandler(): SyncKindHandler {
   return found;
 }
 
-function ctxWith(kindEntry: Record<string, unknown>): SyncKindContext {
+/** A context whose tool row holds `kindEntry` and whose connection holds `intake`. */
+function ctxWith(
+  kindEntry: Record<string, unknown>,
+  intake?: unknown
+): SyncKindContext {
   return {
     provider: "google",
     kind: "email.thread",
@@ -159,6 +163,7 @@ function ctxWith(kindEntry: Record<string, unknown>): SyncKindContext {
     kindConfig: { enabled: true, windowDays: 90, itemLimit: 200, sources: [] },
     toolId: "tool-1",
     toolMetadata: { sync: { kinds: { "email.thread": kindEntry } } },
+    ...(intake !== undefined ? { connectionSync: { state: {}, intake } } : {}),
   };
 }
 
@@ -307,43 +312,31 @@ describe("Gmail's suggested rules", () => {
 
 describe("readKindMapping reads the connection's rules with the mapping", () => {
   const rules = { exclude: accepted("promotions") };
-  const metadata = {
-    sync: { kinds: { "email.thread": { intake: { "conn-1": rules } } } },
-  };
+  // The tool row holds config only; the rules come from the connection's own
+  // record (`connection_sync_state`), never from the row.
+  const metadata = { sync: { kinds: { "email.thread": { enabled: true } } } };
 
-  it("names the rules of THIS connection only", () => {
-    const mine = readKindMapping("google", "email.thread", metadata, "conn-1");
+  it("applies the stored rules it is given, and none when given none", () => {
+    const mine = readKindMapping("google", "email.thread", metadata, rules);
     expect(
       mine.status === "built-in" && mine.exclude.map((r) => r.key)
     ).toEqual(["promotions"]);
-    const theirs = readKindMapping(
-      "google",
-      "email.thread",
-      metadata,
-      "conn-2"
-    );
-    expect(theirs.status === "built-in" && theirs.exclude).toEqual([]);
     const none = readKindMapping("google", "email.thread", metadata);
     expect(none.status === "built-in" && none.exclude).toEqual([]);
   });
 
+  it("never reads rules off the tool row (a row written before 0547 carries no rule)", () => {
+    const legacy = {
+      sync: { kinds: { "email.thread": { intake: { "conn-1": rules } } } },
+    };
+    const read = readKindMapping("google", "email.thread", legacy);
+    expect(read.status === "built-in" && read.exclude).toEqual([]);
+  });
+
   it("stored rules that do not validate fail the kind, never run without them", () => {
-    const read = readKindMapping(
-      "google",
-      "email.thread",
-      {
-        sync: {
-          kinds: {
-            "email.thread": {
-              intake: {
-                "conn-1": { exclude: [{ key: "x", label: "X", when: [] }] },
-              },
-            },
-          },
-        },
-      },
-      "conn-1"
-    );
+    const read = readKindMapping("google", "email.thread", metadata, {
+      exclude: [{ key: "x", label: "X", when: [] }],
+    });
     expect(read).toMatchObject({
       status: "invalid",
       verb: "gmail_list_threads",
@@ -351,7 +344,7 @@ describe("readKindMapping reads the connection's rules with the mapping", () => 
     expect(() =>
       threadHandler().mapItems(
         [PLAIN],
-        ctxWith({ intake: { "conn-1": { exclude: [{ key: "x" }] } } })
+        ctxWith({}, { exclude: [{ key: "x" }] })
       )
     ).toThrow(SyncReadError);
   });
@@ -363,11 +356,7 @@ describe("rules act before the shape writer", () => {
   it("a skipped record writes nothing and is counted under its rule", () => {
     const { graph, skipped, skippedByRule } = threadHandler().mapItems(
       [PROMO, NEWSLETTER, NOTIFICATION, PLAIN],
-      ctxWith({
-        intake: {
-          "conn-1": { exclude: accepted("promotions", "newsletters") },
-        },
-      })
+      ctxWith({}, { exclude: accepted("promotions", "newsletters") })
     );
     // The notification thread is not skipped by a rule (not accepted): it
     // lands as its own record, but its automated sender is dropped by the
@@ -393,7 +382,7 @@ describe("rules act before the shape writer", () => {
     const failedDetail = { ...PROMO, error: "detail read failed" };
     const { skipped, skippedByRule } = threadHandler().mapItems(
       [failedDetail],
-      ctxWith({ intake: { "conn-1": { exclude: accepted("promotions") } } })
+      ctxWith({}, { exclude: accepted("promotions") })
     );
     expect(skipped).toBe(1);
     expect(skippedByRule).toBeUndefined();
@@ -406,11 +395,7 @@ describe("rules act before the shape writer", () => {
     });
     const { skippedByRule } = threadHandler().mapItems(
       [both],
-      ctxWith({
-        intake: {
-          "conn-1": { exclude: accepted("automated-senders", "updates") },
-        },
-      })
+      ctxWith({}, { exclude: accepted("automated-senders", "updates") })
     );
     expect(skippedByRule).toEqual({ "automated-senders": 1 });
   });

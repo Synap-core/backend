@@ -2,11 +2,15 @@
  * Connection-sync persistence — where the runner reads WHICH tool row and
  * connections a run covers, and writes its per-connection state.
  *
- * State lives on the provider tool row at
- * `metadata.sync.kinds.<kind>.connections.<connectionId>`, written through ONE
- * jsonb path expression that creates missing parents and merges the patch over
- * the existing leaf — so config keys the template/user own beside it
- * (`enabled`, `windowDays`, …) are never rewritten by a run.
+ * The tool row carries the kind's CONFIG (`metadata.sync.kinds.<kind>`:
+ * `enabled`, `windowDays`, `mapping`, `suggestedRules`…), shared by every
+ * member the row serves. What belongs to ONE person's connection — its run
+ * state and their intake rules — lives in `connection_sync_state` (0547), one
+ * row per tool × kind × connection, never on the tool row: `tools.list` /
+ * `tools.get` and every other door that returns a tool row would show it to
+ * every member (finding b2c546a4). No door returns these rows: the runner reads
+ * them, and the doors that show them check the connection's owner first
+ * (`getConnectionSyncStatus({ userId })`, `connection-intake.ts`).
  */
 
 import { IMPORT_GRAPH_PROPOSAL_TYPES } from "../import/import-graph-proposal-types.js";
@@ -25,7 +29,7 @@ import {
   desc,
   drizzleSql,
 } from "@synap/database";
-import type { SQL } from "drizzle-orm";
+import { connectionSyncState } from "@synap/database/schema";
 import { resolveTool } from "../tools/resolve-tool.js";
 import type { IntakeRules } from "./sync-mapping.js";
 import type { SkipSamples } from "./skip-samples.js";
@@ -101,60 +105,67 @@ export function isProviderSyncEnabled(metadata: unknown): boolean {
   return (metadata as { sync?: { enabled?: boolean } })?.sync?.enabled === true;
 }
 
-export function readKindState(
-  metadata: unknown,
-  kind: string,
+/**
+ * One connection's private sync record for one kind: its run state and the
+ * person's stored intake rules (`IntakeRules`, validated by the reader,
+ * `readKindMapping`; undefined = none stored).
+ */
+export interface ConnectionSyncRecord {
+  state: KindSyncState;
+  intake?: unknown;
+}
+
+const S = connectionSyncState;
+
+/**
+ * Every kind's record of ONE connection on a tool row, by kind. A kind with no
+ * row is absent (no state, no rules).
+ */
+export async function readConnectionSync(
+  toolId: string,
   connectionId: string
-): KindSyncState {
-  const sync = (
-    metadata as {
-      sync?: {
-        kinds?: Record<string, { connections?: Record<string, KindSyncState> }>;
-      };
-    } | null
-  )?.sync;
-  return sync?.kinds?.[kind]?.connections?.[connectionId] ?? {};
+): Promise<Map<string, ConnectionSyncRecord>> {
+  const rows = await db
+    .select({ kind: S.kind, state: S.state, intake: S.intake })
+    .from(S)
+    .where(and(eq(S.toolId, toolId), eq(S.connectionId, connectionId)));
+  return new Map(
+    rows.map((r) => [
+      r.kind,
+      {
+        state: (r.state ?? {}) as unknown as KindSyncState,
+        ...(r.intake != null ? { intake: r.intake } : {}),
+      },
+    ])
+  );
 }
 
 /**
- * `metadata` with ONE leaf `sync.kinds.<kind>.<branch>.<connectionId>` set to
- * `leaf`, creating every missing parent and leaving each sibling as it is.
+ * The run state of every connection of a tool row: kind → connection id →
+ * state. Rules alone (a cleared run state) are not listed: the status reads it
+ * as "which connections ran".
  */
-function withKindLeaf(
-  kind: string,
-  branch: "connections" | "intake",
-  connectionId: string,
-  leaf: SQL
-) {
-  const m = tools.metadata;
-  return drizzleSql`jsonb_set(
-    jsonb_set(
-      jsonb_set(
-        jsonb_set(
-          jsonb_set(COALESCE(${m}, '{}'::jsonb), '{sync}', COALESCE(${m}#>'{sync}', '{}'::jsonb), true),
-          '{sync,kinds}', COALESCE(${m}#>'{sync,kinds}', '{}'::jsonb), true),
-        ARRAY['sync','kinds',${kind}]::text[],
-        COALESCE(${m}#>ARRAY['sync','kinds',${kind}]::text[], '{}'::jsonb), true),
-      ARRAY['sync','kinds',${kind},${branch}]::text[],
-      COALESCE(${m}#>ARRAY['sync','kinds',${kind},${branch}]::text[], '{}'::jsonb), true),
-    ARRAY['sync','kinds',${kind},${branch},${connectionId}]::text[],
-    ${leaf},
-    true)`;
-}
-
-function withKindState(
-  kind: string,
-  connectionId: string,
-  patch: KindSyncState
-) {
-  const m = tools.metadata;
-  return withKindLeaf(
-    kind,
-    "connections",
-    connectionId,
-    drizzleSql`COALESCE(${m}#>ARRAY['sync','kinds',${kind},'connections',${connectionId}]::text[], '{}'::jsonb)
-      || ${JSON.stringify(patch)}::jsonb`
-  );
+export async function readToolKindStates(
+  toolId: string
+): Promise<Map<string, Map<string, KindSyncState>>> {
+  const rows = await db
+    .select({
+      kind: S.kind,
+      connectionId: S.connectionId,
+      state: S.state,
+    })
+    .from(S)
+    .where(and(eq(S.toolId, toolId), isNotNull(S.state)));
+  const out = new Map<string, Map<string, KindSyncState>>();
+  for (const r of rows) {
+    let byConnection = out.get(r.kind);
+    if (!byConnection) out.set(r.kind, (byConnection = new Map()));
+    byConnection.set(
+      r.connectionId,
+      (r.state ?? {}) as unknown as KindSyncState
+    );
+  }
+  return out;
 }
 
 /**
@@ -169,64 +180,97 @@ export function normalizeKindStatePatch(patch: KindSyncState): KindSyncState {
     : patch;
 }
 
+/** The record's run state with `patch` merged over it (a missing state is `{}`). */
+const mergedState = (patch: KindSyncState) =>
+  drizzleSql`COALESCE(${S.state}, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb`;
+
+/**
+ * Merge `patch` over one connection's run state for a kind, creating its
+ * record when there is none. Keys the patch does not name are kept.
+ */
 export async function patchKindState(
   key: KindStateKey,
   patch: KindSyncState
 ): Promise<void> {
   const normalized = normalizeKindStatePatch(patch);
   await db
-    .update(tools)
-    .set({ metadata: withKindState(key.kind, key.connectionId, normalized) })
-    .where(eq(tools.id, key.toolId));
+    .insert(S)
+    .values({
+      toolId: key.toolId,
+      kind: key.kind,
+      connectionId: key.connectionId,
+      state: normalized as unknown as Record<string, unknown>,
+    })
+    .onConflictDoUpdate({
+      target: [S.toolId, S.kind, S.connectionId],
+      set: { state: mergedState(normalized), updatedAt: new Date() },
+    });
 }
 
 /**
- * Replace ONE connection's intake rules for a kind
- * (`metadata.sync.kinds.<kind>.intake.<connectionId>`), in one statement: the
- * kind's config, its run state and every other connection's rules stay as
- * they are. Kept beside the run state, never inside it, so a disconnect that
- * clears the run state does not take the person's rules with it. The caller
- * validates `rules` (`intakeRulesSchema`); false = no such tool row.
+ * Replace ONE connection's intake rules for a kind, in one statement: its run
+ * state and every other connection's rules stay as they are. Kept beside the
+ * run state, never inside it, so a disconnect that clears the run state does
+ * not take the person's rules with it. The caller validates `rules`
+ * (`intakeRulesSchema`); false = no such tool row.
  */
 export async function setKindIntake(
   key: KindStateKey,
   rules: IntakeRules
 ): Promise<boolean> {
-  const rows = await db
-    .update(tools)
-    .set({
-      metadata: withKindLeaf(
-        key.kind,
-        "intake",
-        key.connectionId,
-        drizzleSql`${JSON.stringify(rules)}::jsonb`
-      ),
-      updatedAt: new Date(),
-    })
+  const [tool] = await db
+    .select({ id: tools.id })
+    .from(tools)
     .where(eq(tools.id, key.toolId))
-    .returning({ id: tools.id });
-  return rows.length > 0;
+    .limit(1);
+  if (!tool) return false;
+  const stored = rules as unknown as Record<string, unknown>;
+  await db
+    .insert(S)
+    .values({
+      toolId: key.toolId,
+      kind: key.kind,
+      connectionId: key.connectionId,
+      intake: stored,
+    })
+    .onConflictDoUpdate({
+      target: [S.toolId, S.kind, S.connectionId],
+      set: { intake: stored, updatedAt: new Date() },
+    });
+  return true;
 }
 
 /**
- * Atomic lease: returns the row's metadata when acquired, null while another
- * run holds it. An expired lease (a crashed run) is simply taken over.
+ * Atomic lease: returns the connection's record for the kind when acquired,
+ * null while another run holds it. An expired lease (a crashed run) is simply
+ * taken over.
  */
-export async function acquireLease(key: KindStateKey): Promise<unknown | null> {
-  const leaseUntil = new Date(Date.now() + LEASE_MS).toISOString();
+export async function acquireLease(
+  key: KindStateKey
+): Promise<ConnectionSyncRecord | null> {
+  const patch: KindSyncState = {
+    leaseUntil: new Date(Date.now() + LEASE_MS).toISOString(),
+  };
   const rows = await db
-    .update(tools)
-    .set({
-      metadata: withKindState(key.kind, key.connectionId, { leaseUntil }),
+    .insert(S)
+    .values({
+      toolId: key.toolId,
+      kind: key.kind,
+      connectionId: key.connectionId,
+      state: patch as unknown as Record<string, unknown>,
     })
-    .where(
-      and(
-        eq(tools.id, key.toolId),
-        drizzleSql`COALESCE((${tools.metadata}#>>ARRAY['sync','kinds',${key.kind},'connections',${key.connectionId},'leaseUntil']::text[])::timestamptz, 'epoch'::timestamptz) < now()`
-      )
-    )
-    .returning({ metadata: tools.metadata });
-  return rows.length > 0 ? (rows[0]!.metadata ?? {}) : null;
+    .onConflictDoUpdate({
+      target: [S.toolId, S.kind, S.connectionId],
+      set: { state: mergedState(patch), updatedAt: new Date() },
+      setWhere: drizzleSql`COALESCE((${S.state} ->> 'leaseUntil')::timestamptz, 'epoch'::timestamptz) < now()`,
+    })
+    .returning({ state: S.state, intake: S.intake });
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    state: (row.state ?? {}) as unknown as KindSyncState,
+    ...(row.intake != null ? { intake: row.intake } : {}),
+  };
 }
 
 /** Extend a held lease, so a long run is not taken over while it is still working. */
@@ -338,34 +382,26 @@ function runnableConnection() {
 }
 
 /**
- * Remove the run state of connections that are gone from every provider tool
- * and every kind (`metadata.sync.kinds.<kind>.connections.<id>`). Config keys
- * beside the state (`enabled`, `windowDays`, …) are left as they are.
+ * Remove the run state of connections that are gone, from every tool and every
+ * kind. The person's intake rules stay (a reconnect keeps them); a record left
+ * with neither is deleted.
  */
 export async function clearConnectionSyncState(
   connectionIds: string[]
 ): Promise<void> {
   if (connectionIds.length === 0) return;
-  const ids = drizzleSql`ARRAY[${drizzleSql.join(
-    connectionIds.map((id) => drizzleSql`${id}`),
-    drizzleSql`, `
-  )}]::text[]`;
-  const kinds = drizzleSql`jsonb_each(${tools.metadata}#>'{sync,kinds}') AS e(k, v)`;
   await db
-    .update(tools)
-    .set({
-      metadata: drizzleSql`jsonb_set(${tools.metadata}, '{sync,kinds}', (
-        SELECT jsonb_object_agg(k, CASE
-          WHEN jsonb_typeof(v->'connections') = 'object'
-            THEN jsonb_set(v, '{connections}', (v->'connections') - ${ids})
-          ELSE v END)
-        FROM ${kinds}))`,
-    })
+    .update(S)
+    .set({ state: null, updatedAt: new Date() })
+    .where(and(inArray(S.connectionId, connectionIds), isNotNull(S.state)));
+  await db
+    .delete(S)
     .where(
-      drizzleSql`jsonb_typeof(${tools.metadata}#>'{sync,kinds}') = 'object'
-        AND EXISTS (SELECT 1 FROM ${kinds}
-          WHERE jsonb_typeof(v->'connections') = 'object'
-            AND jsonb_exists_any(v->'connections', ${ids}))`
+      and(
+        inArray(S.connectionId, connectionIds),
+        isNull(S.state),
+        isNull(S.intake)
+      )
     );
 }
 

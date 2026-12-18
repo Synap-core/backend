@@ -63,7 +63,7 @@ import { skippedItem, type SkippedItem } from "./skip-samples.js";
 export function kindReadFor(
   ctx: Pick<
     SyncKindContext,
-    "provider" | "kind" | "toolMetadata" | "connectionId"
+    "provider" | "kind" | "toolMetadata" | "connectionSync"
   >,
   builtIn: SyncKindMapping
 ): { mapping: SyncKindMapping; exclude: IntakeRule[] } {
@@ -71,7 +71,7 @@ export function kindReadFor(
     ctx.provider,
     ctx.kind,
     ctx.toolMetadata,
-    ctx.connectionId
+    ctx.connectionSync?.intake
   );
   if (read.status === "invalid") {
     throw new SyncReadError(read.message, read.verb, {
@@ -87,7 +87,7 @@ export function kindReadFor(
 export function mappingFor(
   ctx: Pick<
     SyncKindContext,
-    "provider" | "kind" | "toolMetadata" | "connectionId"
+    "provider" | "kind" | "toolMetadata" | "connectionSync"
   >,
   builtIn: SyncKindMapping
 ): SyncKindMapping {

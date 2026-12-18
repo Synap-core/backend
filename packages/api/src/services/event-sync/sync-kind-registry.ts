@@ -30,6 +30,7 @@ import type { SyncGraph, SyncGraphEntity } from "./sync-graph.js";
 import type { db } from "@synap/database";
 import type { SyncSkipCounts } from "./sync-skips.js";
 import type { SkippedItem } from "./skip-samples.js";
+import type { ConnectionSyncRecord } from "./sync-state-store.js";
 
 /**
  * The transaction ONE sync write runs in (an upserted record, its refresh, or
@@ -107,7 +108,14 @@ export interface SyncKindContext {
   runId?: string;
   kindConfig: ResolvedKindSyncConfig;
   toolId: string;
+  /** The tool row's metadata: the kind's CONFIG, shared by every member. */
   toolMetadata: Record<string, unknown>;
+  /**
+   * This connection's private record for the kind (`connection_sync_state`,
+   * never the tool row): its run state when the run took its lease, and the
+   * person's stored intake rules. Absent = none (a dry run).
+   */
+  connectionSync?: ConnectionSyncRecord;
 }
 
 export interface SyncFetchRequest {
