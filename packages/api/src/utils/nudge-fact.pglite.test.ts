@@ -95,7 +95,9 @@ vi.mock("./personal-channel.js", async (importOriginal) => ({
 }));
 vi.mock("./chat-realtime-broadcast.js", () => ({ emitChatEvent: vi.fn() }));
 vi.mock("../notifications/NotificationService.js", () => ({
-  NotificationService: { create: vi.fn(async () => "notif-1") },
+  NotificationService: {
+    create: vi.fn(async () => "5d0a0a0a-0000-4000-8000-000000000001"),
+  },
 }));
 
 import { dispatchDueOwedEvents } from "@synap/events";
@@ -264,7 +266,7 @@ describe("a nudge that wrote no message owes ONE fact alone, after the send", ()
     expect(await oweUnwrittenNudge(route, i)).toBe(true);
     const owed = await owedOf(u.userId);
     expect(owed).toHaveLength(1);
-    expect(owed[0]!.subject_id).toBe("notif-1");
+    expect(owed[0]!.subject_id).toBe("5d0a0a0a-0000-4000-8000-000000000001");
     await dispatchDueOwedEvents();
     expect(await loggedOf(u.userId)).toHaveLength(1);
   });

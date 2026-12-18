@@ -229,7 +229,10 @@ beforeAll(async () => {
   await h.client!.exec(M0502);
 }, 180_000);
 
-beforeEach(() => {
+beforeEach(async () => {
+  // The alert's cooldown reads the notifications the mock leaves: each test
+  // starts with none.
+  await h.client!.query(`delete from notifications`);
   h.crash = false;
   h.abortAfterOwe = false;
   notify.create.mockClear();
