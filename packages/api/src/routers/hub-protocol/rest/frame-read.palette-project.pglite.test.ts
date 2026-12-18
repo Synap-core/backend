@@ -156,7 +156,7 @@ vi.mock("../../../routers/knowledge.js", () => ({
   },
 }));
 
-import type { PgTable } from "drizzle-orm/pg-core";
+import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
@@ -245,7 +245,9 @@ beforeAll(async () => {
     (v): v is PgTable =>
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
-  for (const t of tables) await h.client!.exec(pgliteTableDdl(t));
+  // One DDL per table name: the schema exports some tables under two names.
+  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
+  for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
 
   for (const [id, name] of [
     [A, "Avery A"],
