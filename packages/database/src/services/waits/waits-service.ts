@@ -32,6 +32,7 @@
  * Nothing calls this door yet (W1): W2 moves holds onto it.
  */
 import { randomUUID } from "node:crypto";
+import { createLogger } from "@synap-core/core";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
@@ -195,6 +196,20 @@ export interface WaitFactDoor {
 
 let waitFactDoor: WaitFactDoor | null = null;
 
+const logger = createLogger({ module: "waits-service" });
+
+/** The direct-append fallback is said once per process, never per change. */
+let warnedDirectFallback = false;
+
+function warnDirectFallbackOnce(change: keyof typeof WAIT_EVENT_TYPES): void {
+  if (warnedDirectFallback) return;
+  warnedDirectFallback = true;
+  logger.warn(
+    { change },
+    "no Wait fact door registered (@synap/events never loaded): Wait history is appended to events directly, not owed through the outbox"
+  );
+}
+
 /** Wired at module load by @synap/events (`owed-events.ts`). Last registration wins. */
 export function registerWaitFactDoor(next: WaitFactDoor | null): void {
   waitFactDoor = next;
@@ -255,6 +270,7 @@ async function appendWaitEvent(
     });
     return id;
   }
+  warnDirectFallbackOnce(change);
   switch (change) {
     case "created":
       await tx

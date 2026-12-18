@@ -206,6 +206,8 @@ async function oweRunEnded(
     agentUserId: p.agentUserId,
     source: "api",
     at: p.at,
+    // Holds while the outbox row is kept (pruned after delivery); a late,
+    // stale end saying another verdict or exit owes a second fact.
     dedupeKey: `run_ended:${p.sessionId}:${p.clientKey}:${p.processKey}:${verdict ?? ""}:${exitCode ?? ""}`,
     data: {
       sessionId: p.sessionId,
@@ -302,15 +304,31 @@ export async function stampSessionRunner(p: {
   waitOpenedAt?: Date;
   /** Claim the run handed to the agent (default true): an ended run does not. */
   claim?: boolean;
+  /**
+   * The run's END is written elsewhere, with its fact, in one transaction
+   * ({@link reportRunnerState}): this stamp creates or refreshes the row and
+   * leaves its state, exit and verdict alone, so that transaction is the one
+   * end write (a crash between the two leaves the run unended, never ended
+   * with no fact).
+   */
+  leaveEnd?: boolean;
 }): Promise<boolean> {
   const runner = requestRunner();
   if (!runner) return false;
   const { clientKey, parsed } = runner;
   const cwd = getRequestConversationCwd() ?? null;
   const proc = getRequestProcess();
-  const report = getRequestRunnerState();
+  const report = p.leaveEnd ? undefined : getRequestRunnerState();
   const ran = getRequestReportedModel();
-  const run = getRequestRunReport();
+  const said = getRequestRunReport();
+  // Leaving the end: who launched it still rides, never its exit or verdict.
+  const run: ReturnType<typeof getRequestRunReport> =
+    p.leaveEnd && said
+      ? {
+          ...(said.sessionId ? { sessionId: said.sessionId } : {}),
+          ...(said.launchedBy ? { launchedBy: said.launchedBy } : {}),
+        }
+      : said;
   const agentUserId = p.agentUserId ?? null;
   // The report is newer than the row's: it may move the state (0384).
   const fresher = drizzleSql`(excluded.state IS NOT NULL AND (${sessionRunners.stateReportedAt} IS NULL OR excluded.state_reported_at > ${sessionRunners.stateReportedAt}))`;
@@ -468,6 +486,8 @@ export async function stampWritingRunner(p: {
    * past this process's minute, and an `ended` run claims nothing.
    */
   state?: RunnerState;
+  /** The end is the caller's transaction's to write (`stampSessionRunner`). */
+  leaveEnd?: boolean;
   database?: typeof db;
   nowMs?: number;
 }): Promise<boolean> {
@@ -509,6 +529,7 @@ export async function stampWritingRunner(p: {
       agentUserId: p.agentUserId ?? null,
       // An ended run claims nothing: it is no longer working the session.
       claim: p.state !== "ended",
+      ...(p.leaveEnd ? { leaveEnd: true } : {}),
     });
   } catch (err) {
     // Called with `void` by the gate: it must never reject. The failed stamp
@@ -583,14 +604,24 @@ export async function reportRunnerState(
     if (!report || !runner) return 0;
     const { clientKey } = runner;
     const processKey = getRequestProcess()?.key ?? "";
+    const ended = report.state === "ended";
+    const endSaid = !!(run?.exitCode || run?.verdict);
+    // A run's end that says how it ended, on a session the key's person
+    // owns: written, with its fact, in ONE transaction below.
+    const runEnd =
+      ended && endSaid && run?.sessionId && opts.personId
+        ? { sessionId: run.sessionId, personId: opts.personId, run }
+        : null;
     if (run?.sessionId && processKey && opts.personId) {
       // The run's own row, created when it has none yet: a run that died
-      // before its first call is recorded by its end report.
+      // before its first call is recorded by its end report. Its end is the
+      // transaction's to write, never this stamp's.
       await stampWritingRunner({
         sessionId: run.sessionId,
         ownerId: opts.personId,
         agentUserId: opts.agentUserId ?? null,
         state: report.state,
+        ...(runEnd ? { leaveEnd: true } : {}),
         database: opts.database,
         nowMs,
       });
@@ -603,8 +634,6 @@ export async function reportRunnerState(
         database: opts.database,
       });
     }
-    const ended = report.state === "ended";
-    const endSaid = !!(run?.exitCode || run?.verdict);
     // The debounce: a runner repeats its state on EVERY call; the same word
     // from the same process inside the window costs no query. An end that
     // names its exit or verdict is never skipped.
@@ -661,12 +690,7 @@ export async function reportRunnerState(
           )
         )
         .returning({ sessionId: sessionRunners.sessionId });
-    // A run's end that says how it ended, on a session the key's person
-    // owns: its fact is owed in the SAME transaction as the end write.
-    const runEnd =
-      ended && endSaid && run?.sessionId && opts.personId
-        ? { sessionId: run.sessionId, personId: opts.personId, run }
-        : null;
+    // The end and its fact commit together, or neither does.
     let owed: OwedEvent | null = null;
     const moved = runEnd
       ? await database.transaction(async (tx) => {

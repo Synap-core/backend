@@ -1883,6 +1883,58 @@ describe("a run's end is an owed fact (focus_session.run_ended)", () => {
     expect(await facts(sessionId)).toEqual([]);
   });
 
+  it("a run that NAMES its process: its stamp leaves the end to the transaction, so a failed owe leaves the run unended and no fact", async () => {
+    // A run that died before its first call: its end report makes its row
+    // (the stamp) and ends it (the transaction).
+    const { sessionId } = await seed();
+    const row = async () =>
+      (
+        await q<{
+          state: string | null;
+          verdict: string | null;
+          exit_code: string | null;
+          launched_by: string | null;
+        }>(
+          `select state, verdict, exit_code, launched_by from session_runners where session_id = $1 and process_key = $2`,
+          [sessionId, RUN]
+        )
+      ).rows[0];
+
+    await h.client!.exec(`ALTER TABLE event_outbox RENAME TO event_outbox_off`);
+    try {
+      await run(report(OWNER), {
+        state: "ended",
+        headers: endHeaders(sessionId),
+      });
+    } finally {
+      await h.client!.exec(
+        `ALTER TABLE event_outbox_off RENAME TO event_outbox`
+      );
+    }
+    // The stamp made the row, who launched it included, and wrote no end.
+    expect(await row()).toMatchObject({
+      verdict: null,
+      exit_code: null,
+      launched_by: "worker",
+    });
+    expect((await row())!.state).not.toBe("ended");
+    expect(await facts(sessionId)).toEqual([]);
+
+    // The outbox back: the same end ends the row AND owes its fact.
+    resetRunnerReportDebounce();
+    await new Promise((r) => setTimeout(r, 5));
+    await run(report(OWNER), {
+      state: "ended",
+      headers: endHeaders(sessionId),
+    });
+    expect(await row()).toMatchObject({
+      state: "ended",
+      verdict: "blocked",
+      exit_code: "0",
+    });
+    expect(await facts(sessionId)).toHaveLength(1);
+  });
+
   it("the end write and its fact commit together: an owe that fails leaves the row unended and no fact", async () => {
     const { sessionId } = await seed();
     // A client that names no process: the end write is the transaction's
