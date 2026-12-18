@@ -36,6 +36,7 @@ import {
   FRAME_OPEN_SLUG_KINDS,
   FRAME_CONTEXT_TYPE,
   FRAME_KIT_LAYER_EMBEDDING,
+  FRAME_MODULE_BASE_KIT,
   FRAME_MODULE_MESSAGE_TYPES,
   FRAME_ROOM_MESSAGE_TYPES,
   FRAME_ROOM_PROTOCOL_VERSION,
@@ -112,6 +113,7 @@ import {
  * page's fields and the most pages a show carries (`commandBarPage`).
  * 42 changes `engine.map`'s answer (each automation's `autonomy`, `produces`,
  * `creates`) and adds the `river` map selection (`mapSelectionTypes`).
+ * 47 lets a frame ask the module door for the base kit (`baseKitModule`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -155,6 +157,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   41: "eb94deef8671906c8a84b91d68b0c2267c585877183736a5d3591eeb26a9213f",
   42: "16d972a1ff3b90976e28f53cbb0cfd3d730d6c33ede1ed0f5b49244dd659996d",
   43: "16d972a1ff3b90976e28f53cbb0cfd3d730d6c33ede1ed0f5b49244dd659996d",
+  47: "RECORD-ME",
 };
 
 describe("the frame contract's version", () => {
@@ -199,6 +202,7 @@ describe("the frame contract's version", () => {
           spaceNarrowOps: [...CELL_BRIDGE_SPACE_NARROW_OPS].sort(),
           mapSelectionTypes: MAP_SELECTION_TYPES,
           commandBarPage: [...COMMAND_BAR_PAGE_FIELDS, COMMAND_BAR_PAGES_MAX],
+          baseKitModule: FRAME_MODULE_BASE_KIT,
         })
       )
       .digest("hex");

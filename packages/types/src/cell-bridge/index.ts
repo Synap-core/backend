@@ -456,10 +456,12 @@ export {
   type FrameOpenSlugKind,
 } from "./frame-links.js";
 export {
+  FRAME_MODULE_BASE_KIT,
   FRAME_MODULE_GET_TYPE,
   FRAME_MODULE_MESSAGE_TYPES,
   FRAME_MODULE_TIMEOUT_MS,
   FRAME_MODULE_TYPE,
+  isFrameModuleName,
   parseFrameModuleAnswer,
   parseFrameModuleRequest,
   type FrameModuleAnswer,

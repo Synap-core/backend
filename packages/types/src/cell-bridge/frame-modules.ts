@@ -21,6 +21,14 @@
  * An older host does not answer: the frame's request times out and the
  * feature that asked shows its failed state (a diagram: "didn't load", Try
  * again), never a blank block.
+ *
+ * From contract 47 a frame may also ask for the BASE KIT by name (`kit`,
+ * `FRAME_MODULE_BASE_KIT`): a frame whose srcdoc carries no kit (a cell on a
+ * self-contained layer: the document, the room) loads it to draw a saved view
+ * or a catalog cell embedded in its text, live. The kit imports only the
+ * React modules, from the frame's own import map, so the frame still runs
+ * one React; it is the bundle's own code, already public to every frame of
+ * the bundle.
  */
 
 import { RENDERER_BUNDLE_KIT_LAYER } from "../renderables/renderer-bundle.js";
@@ -33,6 +41,17 @@ export const FRAME_MODULE_MESSAGE_TYPES = [
   FRAME_MODULE_TYPE,
 ] as const;
 
+/**
+ * The base kit's module name (contract 47): what a frame that carries no kit
+ * asks for to draw a live view or cell embed.
+ */
+export const FRAME_MODULE_BASE_KIT = "kit" as const;
+
+/** Whether a frame may ask for a module of this name: a kit layer (`kit:<layer>`) or the base kit. */
+export function isFrameModuleName(name: string): boolean {
+  return name === FRAME_MODULE_BASE_KIT || RENDERER_BUNDLE_KIT_LAYER.test(name);
+}
+
 /** How long a frame waits for a module before it says so. */
 export const FRAME_MODULE_TIMEOUT_MS = 30_000;
 
@@ -41,7 +60,7 @@ export interface FrameModuleRequest {
   type: typeof FRAME_MODULE_GET_TYPE;
   /** The frame's own id for the answer (at most 64 characters). */
   id: string;
-  /** A host module of the bundle by its name: a kit layer, `kit:<layer>`. */
+  /** A host module of the bundle by its name: a kit layer, `kit:<layer>`, or the base kit, `kit` (contract 47). */
   name: string;
 }
 
@@ -51,9 +70,10 @@ export type FrameModuleAnswer =
   | { type: typeof FRAME_MODULE_TYPE; id: string; error: string };
 
 /**
- * A module request, validated, or null: an id and a kit layer's name,
- * nothing else. A frame is stored code the host does not trust: any other
- * name (React, the tokens, a path) is dropped, whatever it claims.
+ * A module request, validated, or null: an id and a kit layer's name or the
+ * base kit's (`isFrameModuleName`), nothing else. A frame is stored code the
+ * host does not trust: any other name (React, the tokens, a path) is
+ * dropped, whatever it claims.
  */
 export function parseFrameModuleRequest(
   data: unknown
@@ -63,8 +83,7 @@ export function parseFrameModuleRequest(
   if (msg.type !== FRAME_MODULE_GET_TYPE) return null;
   const { id, name } = msg;
   if (typeof id !== "string" || id.length === 0 || id.length > 64) return null;
-  if (typeof name !== "string" || !RENDERER_BUNDLE_KIT_LAYER.test(name))
-    return null;
+  if (typeof name !== "string" || !isFrameModuleName(name)) return null;
   return { type: FRAME_MODULE_GET_TYPE, id, name };
 }
 

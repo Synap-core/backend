@@ -336,5 +336,15 @@
  *      nothing to draw. A bundle that draws a run needs 43: a pod on 42 sends
  *      no process, so it holds the bundle. The op tables are unchanged: the
  *      recorded shape is 42's.
+ *  47  the BASE KIT through the module door (lane room-r5 of the room wave
+ *      9efd9627): a frame may ask for `kit` (`FRAME_MODULE_BASE_KIT`,
+ *      `isFrameModuleName`) besides a `kit:<layer>`. The document and room
+ *      frames carry no kit (their layers are self-contained); a
+ *      `:::synap-view` or `:::synap-cell` in a document or a message loads
+ *      it on demand and draws the view or the cell live. A bundle built for
+ *      47 asks for it; a pod on an older contract drops the ask (the embed
+ *      shows its failed state after the module timeout), so it holds the
+ *      bundle. From 47 the shape also holds the base kit's module name.
+ *      (44 to 46 are other lanes of the wave.)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 43;
+export const CELL_BRIDGE_CONTRACT_VERSION = 47;
