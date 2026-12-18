@@ -3596,7 +3596,7 @@ export function toolDefinitions() {
           .enum(["full", "lean", "deploys", "brief"])
           .optional()
           .describe(
-            "How much to read. full (default) = the whole session. lean = outcomes, next move, asks, work units, room (last 3 + unread), own gates: a fraction of the size, for a wake. deploys = the deploys approved on any of your sessions, filtered by `commitSha`. brief = a ≤6k-char resume for a fresh conversation."
+            "How much to read: full (default), lean (a wake), deploys (by `commitSha`) or brief (a fresh conversation). The description says what each returns."
           ),
         commitSha: z
           .string()

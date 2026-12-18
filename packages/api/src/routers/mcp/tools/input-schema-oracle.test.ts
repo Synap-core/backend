@@ -35,7 +35,7 @@ const VACUOUS_KEYS =
 const NULLABLE =
   "a nullable is written type: [t, 'null'] (same meaning as the anyOf zod emits)";
 const BRIEF_READ =
-  "the brief session read (design de186594 B1): detail 'brief', a capped projection of the packet for a fresh conversation, after the manifest was frozen";
+  "the brief session read (design de186594 B1): detail 'brief', a capped projection of the packet for a fresh conversation; the detail description shortened to one line so the entry profile stays inside its token budget, after the manifest was frozen";
 const TEXT_EDITS =
   "textEdits added to the patch in ac87e604, after the manifest was frozen";
 
