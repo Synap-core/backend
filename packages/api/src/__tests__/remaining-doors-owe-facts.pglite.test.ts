@@ -235,6 +235,11 @@ beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
   await h.client!.exec(M0502);
+  // The partial unique edge (0535): the membership door's insert names it in
+  // its ON CONFLICT, so the fixture carries it.
+  await h.client!.exec(
+    `create unique index idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type) where state = 'active'`
+  );
   await q(
     `insert into users (id, email, name, user_type, timezone) values ($1, 'b@x.test', 'Bea', 'human', 'UTC')`,
     [USER]
