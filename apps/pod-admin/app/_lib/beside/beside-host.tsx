@@ -74,10 +74,15 @@ function storage(): Storage | null {
 }
 
 /** The browser's own window, for `createBesideActions`. */
-const BROWSER: BesideWindow = {
+export const BROWSER: BesideWindow = {
   href: () => window.location.href,
-  replace: (href) =>
-    window.history.replaceState(window.history.state, "", href),
+  // `null`, never the entry's own state: Next's state carries `__NA`, and
+  // Next takes a `replaceState` with `__NA` as its OWN call and skips the
+  // sync, so `useSearchParams` never saw `?beside=` and History (or any
+  // door) opened nothing until a reload (dogfood, 18 Dec 2026). Next copies
+  // its internal state onto the entry itself (`copyNextJsInternalHistoryState`),
+  // as `useVersionAddress` relies on.
+  replace: (href) => window.history.replaceState(null, "", href),
   activeElement: () => {
     const active = document.activeElement;
     return active instanceof HTMLElement && active !== document.body
