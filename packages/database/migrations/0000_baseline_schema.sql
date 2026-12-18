@@ -7332,6 +7332,12 @@ CREATE INDEX IF NOT EXISTS "event_outbox_subject_idx"
   ON "event_outbox" ("subject_key", "seq")
   WHERE "emitted_at" IS NULL AND "parked_at" IS NULL;
 
+CREATE INDEX IF NOT EXISTS "event_outbox_emitted_idx"
+  ON "event_outbox" ("emitted_at") WHERE "emitted_at" IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS "event_outbox_parked_idx"
+  ON "event_outbox" ("parked_at") WHERE "parked_at" IS NOT NULL;
+
 -- 0548: the events log's projections (design 4bf699b6, L1): the newest
 -- snapshot per repo and the newest activity per session, POINTERS to their
 -- event, written by triggers on `events` (0548 creates the functions and the
@@ -7355,12 +7361,6 @@ CREATE TABLE IF NOT EXISTS "session_activity" (
   "event_at"      timestamptz NOT NULL,
   PRIMARY KEY ("session_id", "user_id", "workspace_key", "subject_key")
 );
-
-CREATE INDEX IF NOT EXISTS "event_outbox_emitted_idx"
-  ON "event_outbox" ("emitted_at") WHERE "emitted_at" IS NOT NULL;
-
-CREATE INDEX IF NOT EXISTS "event_outbox_parked_idx"
-  ON "event_outbox" ("parked_at") WHERE "parked_at" IS NOT NULL;
 
 -- 0528: a pod has exactly one owner. A BEFORE trigger (a partial unique index
 -- cannot see `workspaces.system_slug`; ordinary spaces may have several

@@ -134,6 +134,7 @@ import {
   lensRowProgress,
 } from "@synap-core/types/lens";
 import { signalsRouter } from "./signals.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 import { sessionsWithOwedSlot } from "../services/signals/lens-containers.js";
 
 const USER = "user-1";
@@ -301,6 +302,8 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The events log's projections (0548), as a pod has them: triggers and keys.
+  await installEventProjections((s) => h.client!.exec(s));
   await q(
     `insert into users (id, name, user_type) values ($1, 'Me', 'human')`,
     [USER]

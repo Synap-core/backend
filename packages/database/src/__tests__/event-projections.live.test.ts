@@ -106,7 +106,12 @@ describe.skipIf(!env.timescale)("event projections (live)", () => {
     );
     const repo = `l1-live-${process.pid}/repo`;
     const id = crypto.randomUUID();
-    const projected = await sql
+    // The rows are read INSIDE the transaction, then a sentinel rolls it
+    // back. Any other error is reported with its message, never folded
+    // into "no rows".
+    const ROLLBACK = new Error("rollback (expected)");
+    let projected: string[] | undefined;
+    const ended = await sql
       .begin(async (tx) => {
         await tx`
           INSERT INTO events (id, type, subject_id, subject_type, data, user_id)
@@ -114,9 +119,20 @@ describe.skipIf(!env.timescale)("event projections (live)", () => {
                   ${sql.json({ repo })}, 'l1-live-test')`;
         const rows = await tx<{ event_id: string }[]>`
           SELECT event_id FROM repo_state WHERE repo = ${repo}`;
-        throw Object.assign(new Error("rollback"), { rows });
+        projected = rows.map((r) => r.event_id);
+        throw ROLLBACK;
       })
-      .catch((e: { rows?: { event_id: string }[] }) => e.rows);
-    expect(projected).toEqual([{ event_id: id }]);
+      .then(
+        () => "committed",
+        (e: unknown) => (e === ROLLBACK ? "rolled back" : e)
+      );
+    expect(
+      projected,
+      `the transaction failed before its read: ${String(ended)}`
+    ).toEqual([id]);
+    expect(ended).toBe("rolled back");
+    const left = await sql<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM repo_state WHERE repo = ${repo}`;
+    expect(left[0]!.n).toBe(0);
   });
 });
