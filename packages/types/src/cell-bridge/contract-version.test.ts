@@ -13,6 +13,8 @@ import {
   CELL_BRIDGE_LIST_PARAMS,
   COMMAND_BAR_CONTEXT_FIELDS,
   COMMAND_BAR_MESSAGE_FIELDS,
+  COMMAND_BAR_PAGE_FIELDS,
+  COMMAND_BAR_PAGES_MAX,
   FRAME_COMMAND_BAR_MESSAGE_TYPES,
   CELL_FRAME_INPUTS,
   CELL_FRAME_PAGE_INIT_FIELDS,
@@ -106,6 +108,8 @@ import {
  * 40 adds `data.spaces` and the `space` param of `data.kinds` and
  * `data.map`; from 40 also the ops a frame narrows to one space
  * (`spaceNarrowOps`) and the map selection's types (`mapSelectionTypes`).
+ * 41 adds the show message's `pages` (`commandBarMessage`) and from 41 also a
+ * page's fields and the most pages a show carries (`commandBarPage`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -146,6 +150,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   38: "d555884fd82f93ef9af8ce8fadf9a5f3ca79a2d68df5f3346daee18653115c29",
   39: "a01d00bf86f69fcf5040a658f7b5007311b8893635f74b8fdc49a4915f2506d4",
   40: "5b5e7db68635696fabe7589a99023f1787761f6a781968a4d705430995c1a303",
+  41: "eb94deef8671906c8a84b91d68b0c2267c585877183736a5d3591eeb26a9213f",
 };
 
 describe("the frame contract's version", () => {
@@ -189,6 +194,7 @@ describe("the frame contract's version", () => {
           openSlugKinds: FRAME_OPEN_SLUG_KINDS,
           spaceNarrowOps: [...CELL_BRIDGE_SPACE_NARROW_OPS].sort(),
           mapSelectionTypes: MAP_SELECTION_TYPES,
+          commandBarPage: [...COMMAND_BAR_PAGE_FIELDS, COMMAND_BAR_PAGES_MAX],
         })
       )
       .digest("hex");

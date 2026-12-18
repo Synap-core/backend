@@ -90,6 +90,9 @@ export {
   COMMAND_BAR_SLOT,
   COMMAND_BAR_CONTEXT_FIELDS,
   COMMAND_BAR_MESSAGE_FIELDS,
+  COMMAND_BAR_PAGE_FIELDS,
+  COMMAND_BAR_PAGE_LIMITS,
+  COMMAND_BAR_PAGES_MAX,
   COMMAND_BAR_QUERY_MAX,
   FRAME_COMMAND_BAR_TYPE,
   FRAME_COMMAND_BAR_DISMISS_TYPE,
@@ -99,6 +102,7 @@ export {
   isCommandBarMessage,
   parseCommandBarMessage,
   type CommandBarContext,
+  type CommandBarPage,
   type FrameCommandBarMessage,
   type FrameCommandBarDismissMessage,
 } from "./command-bar.js";
