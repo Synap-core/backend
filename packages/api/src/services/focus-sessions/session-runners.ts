@@ -267,9 +267,18 @@ export async function stampSessionRunner(p: {
         model: ran?.model ?? null,
         provider: ran?.provider ?? null,
         exitCode: run?.exitCode ?? null,
-        verdict: run?.verdict ?? null,
-        // Why, with the verdict (0537): never without one.
-        verdictReason: run?.verdict ? (run.reason ?? null) : null,
+        // How it ended, with why (0537, never a reason without a verdict).
+        // A row of a run already replaced (fenced) takes neither: the end
+        // the session reads is its replacement's, not the run's late word.
+        ...(run?.verdict && ofThisRun
+          ? {
+              verdict: drizzleSql`CASE WHEN (SELECT max(sr.fenced_at) ${ofThisRun}) IS NULL THEN ${run.verdict}::text END`,
+              verdictReason: drizzleSql`CASE WHEN (SELECT max(sr.fenced_at) ${ofThisRun}) IS NULL THEN ${run.reason ?? null}::text END`,
+            }
+          : {
+              verdict: run?.verdict ?? null,
+              verdictReason: run?.verdict ? (run.reason ?? null) : null,
+            }),
         launchedBy: run?.launchedBy ?? null,
         ...(ofThisRun
           ? {
@@ -306,10 +315,12 @@ export async function stampSessionRunner(p: {
           fencedByAgentId: drizzleSql`CASE WHEN ${sessionRunners.fencedAt} IS NULL THEN excluded.fenced_by_agent_id ELSE ${sessionRunners.fencedByAgentId} END`,
           // A runner that came back is no longer ended: its old end is history.
           exitCode: drizzleSql`CASE WHEN ${revived} THEN NULL ELSE coalesce(excluded.exit_code, ${sessionRunners.exitCode}) END`,
-          verdict: drizzleSql`CASE WHEN ${revived} THEN NULL ELSE coalesce(excluded.verdict, ${sessionRunners.verdict}) END`,
+          // A replaced (fenced) row keeps the end it has: a late word of
+          // the run it stopped never lands on it.
+          verdict: drizzleSql`CASE WHEN ${revived} THEN NULL WHEN ${sessionRunners.fencedAt} IS NOT NULL THEN ${sessionRunners.verdict} ELSE coalesce(excluded.verdict, ${sessionRunners.verdict}) END`,
           // The reason belongs to the verdict it came with: a new verdict
           // brings its own (or none), and it is cleared with it.
-          verdictReason: drizzleSql`CASE WHEN ${revived} THEN NULL WHEN excluded.verdict IS NOT NULL THEN excluded.verdict_reason ELSE ${sessionRunners.verdictReason} END`,
+          verdictReason: drizzleSql`CASE WHEN ${revived} THEN NULL WHEN ${sessionRunners.fencedAt} IS NOT NULL THEN ${sessionRunners.verdictReason} WHEN excluded.verdict IS NOT NULL THEN excluded.verdict_reason ELSE ${sessionRunners.verdictReason} END`,
           state: drizzleSql`CASE WHEN ${fresher} THEN excluded.state WHEN ${revived} THEN NULL ELSE ${sessionRunners.state} END`,
           stateSince: drizzleSql`CASE WHEN ${fresher} AND excluded.state IS DISTINCT FROM ${sessionRunners.state} THEN excluded.state_since WHEN ${revived} THEN now() ELSE ${sessionRunners.stateSince} END`,
           stateReportedAt: drizzleSql`CASE WHEN ${fresher} THEN excluded.state_reported_at WHEN ${revived} THEN now() ELSE ${sessionRunners.stateReportedAt} END`,
@@ -538,8 +549,14 @@ export async function reportRunnerState(
         stateSince: drizzleSql`CASE WHEN ${sessionRunners.state} IS DISTINCT FROM ${report.state}::text THEN ${report.reportedAt.toISOString()}::timestamptz ELSE ${sessionRunners.stateSince} END`,
         stateReportedAt: report.reportedAt,
         ...(ended && run?.exitCode ? { exitCode: run.exitCode } : {}),
+        // A replaced run (fenced: stopped, taken over) keeps the end its
+        // replacement wrote: its own late verdict and reason never land on
+        // the row the session may still read as its newest.
         ...(ended && run?.verdict
-          ? { verdict: run.verdict, verdictReason: run.reason ?? null }
+          ? {
+              verdict: drizzleSql`CASE WHEN ${sessionRunners.fencedAt} IS NULL THEN ${run.verdict}::text ELSE ${sessionRunners.verdict} END`,
+              verdictReason: drizzleSql`CASE WHEN ${sessionRunners.fencedAt} IS NULL THEN ${run.reason ?? null}::text ELSE ${sessionRunners.verdictReason} END`,
+            }
           : {}),
         // Which program launched it, when this call says (0497).
         ...(run?.launchedBy ? { launchedBy: run.launchedBy } : {}),
