@@ -326,6 +326,31 @@ describe("synap_update_session — blockers on a running session", () => {
     ]);
   });
 
+  it("the session-write grant covers a RELEASE only: removing a `serves` edge (a hard delete) gets no grant", async () => {
+    const { governedRemoveDependencyLink } =
+      await import("../../../services/links/dependency-links.js");
+    const work = await seedSession(USER);
+    h.permCalls.length = 0;
+    await governedRemoveDependencyLink({
+      userId: USER,
+      agentUserId: AGENT,
+      edge: {
+        fromType: "session",
+        fromId: work,
+        toType: "track",
+        toId: randomUUID(),
+        linkType: "serves",
+      },
+      door: "test",
+    });
+    expect(h.permCalls).toHaveLength(1);
+    expect(h.permCalls[0]).toMatchObject({
+      subjectType: "link",
+      action: "delete",
+    });
+    expect(h.permCalls[0]).not.toHaveProperty("grantNamedPermission");
+  });
+
   it("removeBlockedByReason with nothing removed, or not text, is refused whole — NOTHING WAS CHANGED", async () => {
     const work = await seedSession(USER);
     const kept = await seedSession(USER);

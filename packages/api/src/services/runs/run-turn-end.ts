@@ -1047,6 +1047,18 @@ export function nextUtcMonth(now: Date): Date {
 }
 
 /**
+ * A retry instant that is never read as a WHOLE DAY. A hold's `until.date` at
+ * exactly 00:00 UTC is the DAY (THE ONE DATE RULE: it resumes at the start of
+ * the owner's day, `holdResumesAt`), but an AI retry is an exact instant (the
+ * budget resets at the first instant of the UTC month, 9h earlier than the
+ * start of that day in Tokyo, 8h later in Los Angeles). One millisecond
+ * keeps the instant an instant.
+ */
+export function aiRetryInstant(at: Date): Date {
+  return at.getTime() % (24 * 3600_000) === 0 ? new Date(at.getTime() + 1) : at;
+}
+
+/**
  * How many of the run's latest turns IN A ROW the IS refused for AI
  * availability (`failureCode` read through `aiWaitOf`), the current one
  * included. Any other turn ends the row.
@@ -1147,7 +1159,7 @@ export function aiTurnHold(p: {
         : null,
   });
   const until: HoldUntil = retryAt
-    ? { date: retryAt.toISOString() }
+    ? { date: aiRetryInstant(retryAt).toISOString() }
     : { moves: HOLD_AI_MOVES };
   const next = retryAt
     ? `${slowed ? `AI refused this run ${p.refusalsInARow} times in a row, so it now tries again once a day. ` : ""}This run waits here and tries again by itself on ${formatDateTime(retryAt, now.getTime())}.`

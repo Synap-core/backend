@@ -1219,6 +1219,7 @@ export async function readSessionTimelines(
     ),
     floor
   );
+  const ownerOfSession = new Map(sessions.map((s) => [s.id, s.userId]));
   for (const { r, direction } of released) {
     const view = edgeViewOf(r);
     if (view.live) continue;
@@ -1246,10 +1247,13 @@ export async function readSessionTimelines(
         line: linkReleasedLine(link),
       },
       actorId: view.releasedBy,
-      isAgent: false,
+      // Released by someone other than the session's own person: an agent
+      // acting for them (the same reading as a stage move above).
+      isAgent:
+        view.releasedBy != null &&
+        view.releasedBy !== ownerOfSession.get(r.owner),
     });
   }
-  const ownerOfSession = new Map(sessions.map((s) => [s.id, s.userId]));
   for (const r of runners) {
     if (!keep(r)) continue;
     const runnerId = `${r.harness}:${r.conversationId}`;

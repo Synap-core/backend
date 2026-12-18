@@ -907,8 +907,12 @@ async function gate(
     // as `link.delete` does: an agent key re-plans its own session's
     // blockers without a delete grant (round 2, 18 Dec 2026). Rung 0 only:
     // every rung after it runs unchanged. The waiting end was already
-    // floored writable by its caller (`validateDependencyEdge`).
-    ...(action === "delete" && input.edge.fromType === "session"
+    // floored writable by its caller (`validateDependencyEdge`). ONLY for a
+    // type that is RELEASED (`RELEASED_LINK_TYPES`): any other type (`serves`,
+    // `advances`) is still hard-deleted, which stays a `link.delete` grant.
+    ...(action === "delete" &&
+    input.edge.fromType === "session" &&
+    RELEASED_LINK_TYPES.has(input.edge.linkType)
       ? {
           grantNamedPermission: {
             subject: "session",

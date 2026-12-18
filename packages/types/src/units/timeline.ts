@@ -323,7 +323,9 @@ export function linkReleasedLine(link: {
   state: "released" | "voided";
   reason: string | null;
 }): string {
-  const other = link.other.title?.trim() || `a ${link.other.kind}`;
+  // A track is what people call a goal.
+  const noun = link.other.kind === "track" ? "goal" : link.other.kind;
+  const other = link.other.title?.trim() || `a ${noun}`;
   const verb = link.type.replace(/_/g, " ");
   const head =
     link.type === "blocked_by"

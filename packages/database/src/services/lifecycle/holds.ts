@@ -257,6 +257,7 @@ export async function listHolds(
   const raw = (
     Array.isArray(res) ? res : ((res as { rows?: unknown[] }).rows ?? [])
   ) as Array<{ transition: HeldTransition | string }>;
+  const zones = new Map<string, string>();
   let held = raw.map((r) =>
     typeof r.transition === "string"
       ? (JSON.parse(r.transition) as HeldTransition)
@@ -273,7 +274,11 @@ export async function listHolds(
     );
   }
   if ("resumeDueBy" in filter) {
-    held = dueByDate(held, filter.resumeDueBy, await ownerZones(db, held));
+    held = dueByDate(
+      held,
+      filter.resumeDueBy,
+      await ownerZones(db, held, zones)
+    );
   }
   if ("awaitingSubjects" in filter) {
     held = held.filter((t) => {
@@ -288,7 +293,7 @@ export async function listHolds(
   const standing = await statusesNow(db, held);
   const nowMs = now.getTime();
   const current = held.filter((t) => standing.get(keyOf(t)) === t.to);
-  const zones = await ownerZones(db, current);
+  await ownerZones(db, current, zones);
   return current.map((t) => {
     const resumesAt = holdResumesAt(t.hold, zones.get(t.userId));
     return {
@@ -361,7 +366,9 @@ export async function listSubjectMoves(
  */
 async function ownerZones(
   db: Db | Tx,
-  held: readonly HeldTransition[]
+  held: readonly HeldTransition[],
+  /** Zones already read in this call: an owner is read once, never twice. */
+  zones: Map<string, string> = new Map()
 ): Promise<Map<string, string>> {
   const owners = new Set(
     held
@@ -371,8 +378,8 @@ async function ownerZones(
       })
       .map((t) => t.userId)
   );
-  const zones = new Map<string, string>();
   for (const userId of owners) {
+    if (zones.has(userId)) continue;
     zones.set(userId, await personTimeZone(db, userId));
   }
   return zones;
