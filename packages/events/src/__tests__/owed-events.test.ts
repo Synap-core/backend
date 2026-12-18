@@ -987,6 +987,13 @@ describe("an observation (a catalogued family: dev.*, ci.*)", () => {
       correlationId: CORRELATION,
       agentUserId: "agent-1",
     });
+    // When the pod HEARD of it: the delivery's own time, on the row only
+    // (a late delivery is still news for a change-feed cursor). The
+    // fan-out's data stays the owed data (the trigger's fingerprint).
+    expect(Date.parse(h.appended[0].data.ingestedAt)).toBeGreaterThanOrEqual(
+      Date.parse(AT.toISOString())
+    );
+    expect(h.fanned[0].payload.data).not.toHaveProperty("ingestedAt");
     expect(h.fanned[0].payload).toMatchObject({
       observationType: "ci.finished",
       observationContext: {
@@ -1008,6 +1015,7 @@ describe("an observation (a catalogued family: dev.*, ci.*)", () => {
     );
     await dispatchOwed("fact-2");
     expect(h.appended[0]).not.toHaveProperty("correlationId");
+    expect(h.appended[0].data).not.toHaveProperty("ingestedAt");
     expect(h.fanned[0].payload).not.toHaveProperty("observationType");
     expect(h.fanned[0].payload).not.toHaveProperty("observationContext");
   });

@@ -481,7 +481,11 @@ export async function fanOutSideEffects(
 
   const factId = payload.durable && payload.eventId ? payload.eventId : null;
   for (const reactor of getReactors()) {
-    // An observation reaches only the reactors that opt in (see `observationType`).
+    // An observation reaches only the reactors that opt in (see
+    // `observationType`). ROLLBACK: drain the owed observations (the
+    // `event_outbox` rows of `dev.*` / `ci.*`) before rolling back to an image
+    // without this filter, because its sweeper would fan them out to every
+    // reactor.
     if (payload.observationType && !reactor.observations) continue;
     if (reactor.match && !reactor.match(payload)) continue;
     if (skip.has(reactor.id)) continue;

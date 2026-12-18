@@ -21,7 +21,13 @@
  *      producer's other namespace still fires;
  *  (d) a Wait on `pr:` wakes end to end: the observation's delivery, the
  *      Waits reactor, the Waits jobs, and the Wait fires naming the recorded
- *      fact.
+ *      fact;
+ *  (e) a fact the pod could never write is refused at the door, before
+ *      anything is claimed or owed (review finding 1): a ref the event schema
+ *      refuses as a subject id is hashed, and the row is delivered; a row the
+ *      schema refuses anyway throws, owes nothing and holds no key;
+ *  (f) a row delivered late is still news for a change-feed cursor (review
+ *      finding 2): the delivery stamps `ingestedAt`, which the feed reads.
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -122,9 +128,11 @@ import {
   type WaitsJobData,
 } from "@synap/jobs/workers/waits.js";
 import {
+  deriveSubjectUuid,
   recordObservation,
   registerObservationReactors,
 } from "../record-observation.js";
+import { readSessionOutcomeFacts } from "../../focus-sessions/session-changes.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -451,5 +459,95 @@ describe("(d) a Wait on a pull request wakes from the observation", () => {
     } finally {
       registerWaitEffect("move_status", null);
     }
+  });
+});
+
+describe("(e) a fact the pod could never write is refused at the door", () => {
+  it("a uuid-shaped ref the event schema refuses as a subject id is hashed, and its row is delivered", async () => {
+    // Version digit 1 at the wrong place for RFC 9562, variant digit 1: a
+    // Postgres uuid, not a schema uuid.
+    const ref = "12345678-1234-1234-1234-123456789012";
+    const { id } = await recordObservation({
+      type: "dev.commit",
+      subjectRef: ref,
+      subjectType: "observation",
+      data: { repo: REPO, sha: "e-hash" },
+      userId: USER,
+    });
+    expect((await owedRow(id))!.emitted).toBe(true);
+    const [row] = await eventRow(id);
+    expect(row).toMatchObject({ subject_id: deriveSubjectUuid(ref) });
+    expect(row!.data.subjectRef).toBe(ref);
+  });
+
+  it("a row the schema refuses anyway (a slot subject) throws: nothing owed, the key not held", async () => {
+    const slot = {
+      type: "dev.pr_merged",
+      // A slot's events are keyed `<session uuid>/<slot key>`: neither this
+      // ref nor its hash is one.
+      subjectRef: `${REPO}#70`,
+      subjectType: "slot",
+      data: merged(70),
+      userId: USER,
+    };
+    await expect(recordObservation(slot)).rejects.toThrow(
+      /the pod cannot record it: subjectId/
+    );
+    expect(
+      await q(
+        `select id from event_outbox where type = 'dev.pr_merged' and payload->'data'->>'number' = '70'`
+      )
+    ).toEqual([]);
+    expect(h.sent).toEqual([]);
+    // The fact key was never claimed: the same fact, writable, records.
+    const ok = await observe("dev.pr_merged", merged(70));
+    expect(ok.duplicate).toBeUndefined();
+    expect((await owedRow(ok.id))!.emitted).toBe(true);
+  });
+});
+
+describe("(f) a late delivery is still news for a change-feed cursor", () => {
+  it("a merge the sweep delivers after a poll's cursor appears on the next poll", async () => {
+    const session = randomUUID();
+    const read = (floor: string) =>
+      readSessionOutcomeFacts({
+        sessions: [
+          {
+            id: session,
+            expectedOutputs: [],
+            createdAt: new Date(Date.now() - 60 * 60_000),
+          },
+        ],
+        userId: USER,
+        kinds: new Set(["pr_merged"]),
+        floor,
+        limit: 10,
+      });
+    h.crash = true;
+    const { id } = await observe("dev.pr_merged", {
+      ...merged(71),
+      sessionId: session,
+    });
+    h.crash = false;
+    // The inline delivery was lost; the sweep runs minutes later.
+    await q(
+      `update event_outbox set created_at = now() - interval '5 minutes' where id = $1`,
+      [id]
+    );
+    const cursor = new Date().toISOString();
+    expect((await read(cursor)).events).toEqual([]);
+    await new Promise((r) => setTimeout(r, 5));
+
+    await dispatchDueOwedEvents();
+    const [row] = await eventRow(id);
+    // The row keeps its owe time; when the pod heard of it is its delivery.
+    expect(new Date(row!.timestamp).getTime()).toBeLessThan(
+      new Date(cursor).getTime()
+    );
+    expect(Date.parse(row!.data.ingestedAt)).toBeGreaterThan(
+      Date.parse(cursor)
+    );
+    const next = await read(cursor);
+    expect(next.events.map((e) => e.event.id)).toEqual([`event:${id}`]);
   });
 });

@@ -517,7 +517,14 @@ export async function emitOwedEvent(
         type: row.type,
         subjectId: p.subjectId,
         subjectType: p.subjectType,
-        data: p.data,
+        // An observation says when the pod HEARD of it (`ingestedAt`), the
+        // moment its row is appended: a fact delivered late (by a retry or
+        // the sweep) is still news for a change-feed cursor that moved past
+        // its owe time (`session-changes.ts` reads `ingestedAt`, else the
+        // row time).
+        data: isObservationFactType(row.type)
+          ? { ...p.data, ingestedAt: new Date().toISOString() }
+          : p.data,
         metadata: {},
         userId: row.userId,
         workspaceId: row.workspaceId ?? undefined,

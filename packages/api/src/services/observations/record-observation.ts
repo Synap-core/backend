@@ -18,9 +18,9 @@
  * `isAgent`.
  */
 
-import { createHash } from "crypto";
+import { createHash, randomUUID } from "crypto";
 
-import { createLogger } from "@synap-core/core";
+import { createLogger, SynapEventSchema } from "@synap-core/core";
 import {
   DEV_LOOP_EVENT_TYPES,
   holdDevFactOf,
@@ -58,7 +58,6 @@ import {
   sessionsInDeploy,
 } from "../dev-loop/pr-session-resolver.js";
 import { observationFactKey } from "./fact-key.js";
-import { PG_UUID_RE } from "../../routers/hub-protocol/rest/_codecs/_openapi.js";
 
 const logger = createLogger({ module: "observations/record" });
 
@@ -170,8 +169,6 @@ export function deriveSubjectUuid(ref: string): string {
   ].join("-");
 }
 
-const UUID_RE = PG_UUID_RE; // the ONE Postgres-uuid shape (rest/_codecs/_openapi.ts)
-
 export interface RecordObservationInput {
   /** A validated observation type (`dev.pr_merged`). */
   type: string;
@@ -229,6 +226,51 @@ async function priorCopyOf(key: string): Promise<string | null> {
 }
 
 /**
+ * The events row's `subjectId` for this fact, once the WHOLE would-be row
+ * passes `SynapEventSchema` (the parse its delivery's append runs): the
+ * producer's ref when the schema takes it as a subject id, else its hash
+ * (`deriveSubjectUuid`; the real ref rides in `data.subjectRef`, so nothing
+ * is lost). A row the schema refuses anyway throws, and nothing is written.
+ */
+function eventSubjectIdOf(
+  input: RecordObservationInput,
+  data: Record<string, unknown>
+): string {
+  const row = (subjectId: string) =>
+    SynapEventSchema.safeParse({
+      id: randomUUID(),
+      version: "v1",
+      type: input.type,
+      subjectId,
+      subjectType: input.subjectType,
+      data,
+      userId: input.userId,
+      source: "api",
+      timestamp: input.occurredAt ?? new Date(),
+      ...(input.correlationId ? { correlationId: input.correlationId } : {}),
+      ...(input.agentUserId ? { agentUserId: input.agentUserId } : {}),
+      ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+    });
+  let subjectId = input.subjectRef;
+  let parsed = row(subjectId);
+  if (
+    !parsed.success &&
+    parsed.error.issues.some((i) => i.path[0] === "subjectId")
+  ) {
+    subjectId = deriveSubjectUuid(input.subjectRef);
+    parsed = row(subjectId);
+  }
+  if (!parsed.success) {
+    throw new Error(
+      `observation refused, the pod cannot record it: ${parsed.error.issues
+        .map((i) => `${i.path.join(".") || "event"}: ${i.message}`)
+        .join("; ")}`
+    );
+  }
+  return subjectId;
+}
+
+/**
  * The verb an observation's fan-out carries. Its type is named outright
  * (`dev.pr_merged`), so the verb names no type; it only keeps the reactors
  * that match on a verb (`transition`, `update`...) from reading it as theirs.
@@ -277,16 +319,20 @@ export async function recordObservation(
   const data: Record<string, unknown> = {
     ...payload,
     subjectRef: input.subjectRef,
-    // When we HEARD about it, kept only when the producer told us when it
-    // actually happened (the row `timestamp` is that occurrence time). This
-    // lives in `data`, NOT `metadata`: the events row is appended with no
-    // caller metadata (`emitOwedEvent`), and `data` is the only
-    // caller-controlled payload that survives.
-    ...(input.occurredAt ? { ingestedAt: new Date().toISOString() } : {}),
+    // When the pod HEARD of it (`data.ingestedAt`) is stamped by the
+    // delivery, when it appends the events row (`emitOwedEvent`): a row
+    // delivered late is news for a change-feed cursor that already moved
+    // past its owe time.
     // Kept for back-compat with readers that COALESCE the two; the
     // indexable column is the owed fact's `workspaceId` below.
     ...(workspaceId ? { workspaceId } : {}),
   };
+
+  // The events row this fact will be, judged NOW by the one validator its
+  // delivery's append parses (`SynapEventSchema`): a fact the pod could never
+  // write is refused here, before anything is claimed or owed, never owed and
+  // then parked with its key held.
+  const subjectId = eventSubjectIdOf(input, data);
 
   // Claimed right before the write, so nothing that can throw sits between
   // the claim and the release below.
@@ -308,12 +354,8 @@ export async function recordObservation(
     owed = await db.transaction((tx) =>
       oweObservation(tx, {
         type: input.type,
-        // Hashed, because the events row's subjectId must be a UUID. The
-        // real ref rides in data.subjectRef so nothing is lost.
         subjectType: input.subjectType,
-        subjectId: UUID_RE.test(input.subjectRef)
-          ? input.subjectRef
-          : deriveSubjectUuid(input.subjectRef),
+        subjectId,
         userId,
         // The real, indexable `workspace_id` column (0223): readers index
         // on it, never on `data` alone.

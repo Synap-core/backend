@@ -330,6 +330,36 @@ describe("observations.append — the mutation actually records", () => {
     expect(appended[0].subjectId).toBe(uuid);
   });
 
+  it("hashes a uuid-shaped ref the event schema refuses as a subject id (a fact it would never write)", async () => {
+    // A Postgres uuid, not an RFC 9562 one (variant digit 1): the events
+    // row's schema refuses it, so the door hashes it like any other ref.
+    appended.length = 0;
+    const ref = "12345678-1234-1234-1234-123456789012";
+    const res = await callAppend([
+      { type: "dev.commit", subjectId: ref, data: {} },
+    ]);
+    expect(res.recorded).toBe(1);
+    expect(appended[0].subjectId).not.toBe(ref);
+    expect(appended[0].subjectId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+    );
+    expect(appended[0].data.subjectRef).toBe(ref);
+  });
+
+  it("REFUSES the slot subjectType: a slot's events are keyed <session>/<slot>, never an observation's", () => {
+    const parsed = appendInput().safeParse({
+      observations: [
+        {
+          type: "dev.commit",
+          subjectType: "slot",
+          subjectId: "repo:backend",
+          data: {},
+        },
+      ],
+    });
+    expect(parsed.success).toBe(false);
+  });
+
   it("sets agentUserId but NOT isAgent (budget + metric rationale in the header)", async () => {
     appended.length = 0;
     await callAppend([
