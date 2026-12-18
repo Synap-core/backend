@@ -6,23 +6,38 @@
  * between two pod-wide records carries no space, and the door returned nobody
  * ("Nobody at Attitude Sport yet").
  *
- * The door now returns a pod-wide `works_at` edge, with its neighbour, when
- * either end wears a role in a granted space (stamped there, or a shared role
- * granted to it) and the key reads both ends (grant-read.ts
- * `worksAtRoleLinkWhere`); and a workspace lens no longer drops a pod-wide
- * neighbour the caller reads there (relations.ts
- * `entityConnectionVisibilityWhere` → the entity read floor).
+ * The door returns a pod-wide edge, with its neighbour, when the key's scope
+ * reads BOTH ends in one granted space (a role worn there, a shared role
+ * granted to it, or a record filed for it): grant-read.ts `podWideLinkWhere`.
+ * Founder decision D4 (pod session 171ed5f8) generalized it from `works_at`
+ * with a role-wearing end to ANY relation type between two records the scope
+ * reads; the owner floor (a pod-wide edge is private to its author) is kept.
+ * And a workspace lens no longer drops a pod-wide neighbour the caller reads
+ * there (relations.ts `entityConnectionVisibilityWhere` → the entity read
+ * floor).
+ *
+ * D4 THREAT TABLE (rows below):
+ *  - both ends read, any type (works_at, related_to, knows; ends homed or
+ *    roled) .................................................... returned
+ *  - one end of a kind the scope does not read (person-only key) .. NOT
+ *  - one end unread (no role, no home in S; home or role only in
+ *    another space) ............................................ NOT
+ *  - one end trashed ........................................... NOT
+ *  - an edge another person wrote (owner floor) ................ NOT
+ *  - one scope over two spaces: ends read in different spaces .. NOT
+ *  - the full key (floor alone) reads every edge the app may not, but the
+ *    other person's.
  *
  * Through the REAL hub auth door (its W1 fence + `runWithGrant`), the REAL
  * route → tRPC `relations.getConnections`, the grant read seam compiled and
  * run as SQL on PGlite. Only the key lookup and the guest check are stubbed;
  * the key's grant is a real `grants` row.
  *
- * Rows rule out: an edge whose ends wear no role in S (both read through their
- * home space) coming back, an end the app does not read (no role, no home)
- * coming back, another edge type between the same records, and a company whose
- * role is in another space. The full-access control shows the floor alone
- * returns the edges the CRM key must not.
+ * Rows rule out: an end the app does not read (no role, no home; another
+ * kind; another space; trashed) coming back, another person's edge coming
+ * back, two ends read through two different spaces joined, and (D4) a second
+ * edge type or two filed-for-CRM records' edge staying out. The full-access
+ * control shows the floor alone returns the edges the CRM key must not.
  */
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { Hono } from "hono";
@@ -111,9 +126,15 @@ const OTHERCO = randomUUID(); // LEAD in OTHER only
 const JEANLUC = randomUUID(); // home CRM, works_at ATTITUDE  → returned
 const PAULINE = randomUUID(); // home CRM, works_at PODCO     → returned
 const UNHOMED = randomUUID(); // no home, works_at ATTITUDE  → not (unread end)
-const HOMED = randomUUID(); // home CRM, works_at HOMEDCO     → not (no role)
+const HOMED = randomUUID(); // home CRM, works_at HOMEDCO     → returned (D4: both read)
 const OTTO = randomUUID(); // home CRM, works_at OTHERCO      → not (role elsewhere)
-const REL_RELATED = randomUUID(); // JEANLUC related_to ATTITUDE → not (type)
+const REL_RELATED = randomUUID(); // JEANLUC related_to ATTITUDE → returned (D4: any type)
+const GHOST = randomUUID(); // home CRM, trashed
+const STRANGER = randomUUID(); // another person of the pod
+const KNOWS = randomUUID(); // JEANLUC knows PAULINE (both home CRM) → returned
+const KNOWS_THEIRS = randomUUID(); // the same, written by STRANGER   → not (floor)
+const KNOWS_GHOST = randomUUID(); // JEANLUC knows GHOST (trashed)    → not
+const KNOWS_MIXED = randomUUID(); // JEANLUC knows MIXED (home OTHER) → not
 // Home OTHER, works_at ATTITUDE (lead in CRM): read only through OTHER, the
 // role only in CRM. Per-space scopes never join the two (finding 3, W3d).
 const MIXED = randomUUID();
@@ -146,6 +167,12 @@ const KEYS = {
     ],
     workspaceIds: [CRM, OTHER] as string[] | null,
   },
+  /** People and links in CRM, no company (D4: an unread kind at one end). */
+  people: {
+    id: randomUUID(),
+    permissions: ["entity.person.read", "relation.read"],
+    workspaceIds: [CRM] as string[] | null,
+  },
   /** The owner, unbounded: the floor alone. */
   full: {
     id: randomUUID(),
@@ -174,6 +201,10 @@ beforeAll(async () => {
     `insert into users (id, email, user_type, created_by_user_id) values ($1,$2,'agent',$3)`,
     [AGENT, "app-agent@example.test", OWNER]
   );
+  await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+    STRANGER,
+    "stranger@example.test",
+  ]);
   await q(
     `insert into pod_members (id, user_id, pod_role) values ($1,$2,'owner')`,
     [randomUUID(), OWNER]
@@ -214,6 +245,7 @@ beforeAll(async () => {
     [HOMED, "person", PERSON_KIND, "Hugo Homed", CRM],
     [OTTO, "person", PERSON_KIND, "Otto", CRM],
     [MIXED, "person", PERSON_KIND, "Mia Mixed", OTHER],
+    [GHOST, "person", PERSON_KIND, "Gus Ghost", CRM],
   ] as const) {
     await q(
       `insert into entities (id, user_id, workspace_id, home_workspace_id, profile_id, type, title, properties, system_data)
@@ -221,6 +253,7 @@ beforeAll(async () => {
       [id, OWNER, home, kindId, kind, title]
     );
   }
+  await q(`update entities set deleted_at = now() where id = $1`, [GHOST]);
   for (const [entityId, role, ws] of [
     [ATTITUDE, ROLE_LEAD, CRM],
     [PODCO, ROLE_CLIENT, null],
@@ -241,6 +274,9 @@ beforeAll(async () => {
     [randomUUID(), OTTO, OTHERCO, "works_at"],
     [REL_RELATED, JEANLUC, ATTITUDE, "related_to"],
     [randomUUID(), MIXED, ATTITUDE, "works_at"],
+    [KNOWS, JEANLUC, PAULINE, "knows"],
+    [KNOWS_GHOST, JEANLUC, GHOST, "knows"],
+    [KNOWS_MIXED, JEANLUC, MIXED, "knows"],
   ] as const) {
     await q(
       `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type)
@@ -248,6 +284,12 @@ beforeAll(async () => {
       [id, OWNER, source, target, type]
     );
   }
+  // The same link, written by another person: pod-wide, so private to them.
+  await q(
+    `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type)
+     values ($1,$2,null,$3,$4,'knows')`,
+    [KNOWS_THEIRS, STRANGER, PAULINE, JEANLUC]
+  );
   for (const k of Object.values(KEYS)) {
     await q(
       `insert into api_keys (id, user_id, linked_user_id, is_active) values ($1,$2,$3,true)`,
@@ -317,7 +359,7 @@ async function graphOf(key: KeyName, id: string): Promise<Conn[]> {
 }
 const neighbours = (conns: Conn[]) => conns.map((c) => c.entityId).sort();
 
-describe("GET /entities/:id/connections?workspaceId=CRM — a pod-wide works_at edge reaches the app", () => {
+describe("GET /entities/:id/connections?workspaceId=CRM — a pod-wide works_at edge reaches the app (CRM G17)", () => {
   it("the company wearing a role stamped in CRM: its person comes back, edge and record (the Attitude Sport case)", async () => {
     const conns = await graphOf("crm", ATTITUDE);
     const jeanLuc = conns.find((c) => c.entityId === JEANLUC);
@@ -343,17 +385,50 @@ describe("GET /entities/:id/connections?workspaceId=CRM — a pod-wide works_at 
   });
 });
 
-describe("SECURITY: nothing else reaches the app", () => {
-  it("only Jean-Luc's works_at edge: not the person the app does not read, not another edge type", async () => {
+describe("D4: any pod-wide edge whose two ends the scope reads reaches the app", () => {
+  it("another relation type between the same two records comes back (related_to beside works_at)", async () => {
     const conns = await graphOf("crm", ATTITUDE);
-    expect(neighbours(conns)).toEqual([JEANLUC]);
-    expect(conns.map((c) => c.relationId)).not.toContain(REL_RELATED);
+    expect(neighbours(conns)).toEqual([JEANLUC, JEANLUC]);
+    expect(conns.map((c) => c.relationId)).toContain(REL_RELATED);
+  });
+
+  it("two records both filed for CRM (no role on either): their edge comes back", async () => {
+    expect(neighbours(await graphOf("crm", HOMEDCO))).toEqual([HOMED]);
+    expect(neighbours(await graphOf("crm", HOMED))).toEqual([HOMEDCO]);
+  });
+
+  it("two people the app reads: their `knows` edge comes back, from both sides", async () => {
+    const conns = await graphOf("crm", JEANLUC);
+    expect(conns.map((c) => c.relationId)).toContain(KNOWS);
+    expect((await graphOf("crm", PAULINE)).map((c) => c.relationId)).toContain(
+      KNOWS
+    );
+  });
+});
+
+describe("SECURITY: nothing else reaches the app", () => {
+  it("never the person the app does not read", async () => {
+    const conns = await graphOf("crm", ATTITUDE);
+    expect(neighbours(conns)).not.toContain(UNHOMED);
+    expect(neighbours(conns)).not.toContain(MIXED);
     expect(JSON.stringify(conns)).not.toContain("Una Unhomed");
   });
 
-  it("an edge whose ends wear no role in CRM (both read through their home) is NOT returned", async () => {
-    expect(await graphOf("crm", HOMEDCO)).toEqual([]);
-    expect(await graphOf("crm", HOMED)).toEqual([]);
+  it("an end of a kind the scope does not read keeps the edge out (a people-only key: no company)", async () => {
+    const conns = await graphOf("people", JEANLUC);
+    expect(neighbours(conns)).toEqual([PAULINE]);
+    expect(conns.map((c) => c.relationId)).toEqual([KNOWS]);
+    expect(await graphOf("people", ATTITUDE)).toEqual([]);
+  });
+
+  it("a trashed end, an end read only in another space, another person's edge: NOT returned", async () => {
+    const ids = (await graphOf("crm", JEANLUC)).map((c) => c.relationId);
+    expect(ids).not.toContain(KNOWS_GHOST);
+    expect(ids).not.toContain(KNOWS_MIXED);
+    expect(ids).not.toContain(KNOWS_THEIRS);
+    expect(
+      (await graphOf("crm", PAULINE)).map((c) => c.relationId)
+    ).not.toContain(KNOWS_THEIRS);
   });
 
   it("asked about the person the app does not read (by id): the edge to the lead company is NOT returned", async () => {
@@ -372,20 +447,34 @@ describe("SECURITY: nothing else reaches the app", () => {
     );
     expect(neighbours(await graphOf("full", HOMEDCO))).toEqual([HOMED]);
     expect(neighbours(await graphOf("full", OTTO))).toEqual([OTHERCO]);
+    const ids = (await graphOf("full", JEANLUC)).map((c) => c.relationId);
+    expect(ids).toContain(KNOWS_MIXED);
+    // The floor keeps another person's pod-wide edge from the owner too: D4
+    // never widened it.
+    expect(ids).not.toContain(KNOWS_THEIRS);
   });
 });
 
-describe("SECURITY: one scope over two spaces joins works_at per space (W3d, finding 3)", () => {
-  it("the edge whose role is in CRM and whose person is read only through OTHER is NOT returned", async () => {
-    // Per-space scopes (CRM; OTHER) never read the role and both ends in one
-    // space: CRM does not read Mia (home OTHER), OTHER holds no role on
-    // Attitude. Read once over [CRM, OTHER] the join saw all three.
-    expect(neighbours(await graphOf("merged", ATTITUDE))).toEqual([JEANLUC]);
+describe("SECURITY: one scope over two spaces reads both ends per space (W3d, finding 3)", () => {
+  it("an edge whose ends are read in two different spaces is NOT returned", async () => {
+    // Per-space scopes (CRM; OTHER) never read both ends in one space: CRM
+    // does not read Mia (home OTHER), OTHER does not read Attitude (role in
+    // CRM) nor Jean-Luc (home CRM). Read once over [CRM, OTHER] the join saw
+    // both ends.
+    expect(neighbours(await graphOf("merged", ATTITUDE))).toEqual([
+      JEANLUC,
+      JEANLUC,
+    ]);
     expect(await graphOf("merged", MIXED)).toEqual([]);
+    expect(
+      (await graphOf("merged", JEANLUC)).map((c) => c.relationId)
+    ).not.toContain(KNOWS_MIXED);
   });
 
   it("what one space joins on its own still comes back (Jean-Luc, Pauline)", async () => {
-    expect(neighbours(await graphOf("merged", JEANLUC))).toEqual([ATTITUDE]);
+    expect(neighbours(await graphOf("merged", JEANLUC))).toEqual(
+      [ATTITUDE, ATTITUDE, PAULINE].sort()
+    );
     expect(neighbours(await graphOf("merged", PODCO))).toEqual([PAULINE]);
   });
 

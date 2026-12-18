@@ -236,13 +236,14 @@ export const GRANT_READ_SPECS = new Map<object, GrantReadSpec>([
     }),
   ],
   // An edge between a space entity and a pod-wide one is stamped with that
-  // space (lib/relation-workspace-inherit.ts). Beyond it, ONE pod-wide edge:
-  // `works_at` from or to a record wearing a role in a granted space, both
-  // ends read by the same scope (`worksAtRoleLinkWhere`, CRM G17).
+  // space (lib/relation-workspace-inherit.ts). Beyond it, a pod-wide edge
+  // (no space to stamp) of ANY type whose BOTH ends the same scope reads in
+  // the same space (`podWideLinkWhere`: CRM G17's works_at, generalized by
+  // founder decision D4).
   [
     relations,
     spec("relation", relations, {
-      spaceReach: (spaces, scope) => worksAtRoleLinkWhere(spaces, scope),
+      spaceReach: (spaces, scope) => podWideLinkWhere(spaces, scope),
       // An edge follows its entities: BOTH ends in one of the projects (the
       // project itself is in it, so an entity's `belongs_to_project` edge to
       // P is read with P). One end outside would name a record the project
@@ -486,28 +487,36 @@ export function channelFollowsEntityWhere(scope: GrantScope): SQL {
 }
 
 /**
- * The pod-wide `works_at` edges a scope limited to `spaces` reads: a person's
- * link to the company they work at when either end wears a live role in one
- * of the spaces (`roleInSpacesWhere`, the role rule the member lenses and the
- * conversations door's company-lead contacts read, backend #871), and BOTH
- * ends are records this same scope reads (`grantReadClause(entities, scope)`:
- * its kinds, its spaces and their reach). Two pod-wide records have no space
- * to stamp the edge with, so without this an app granted the space of the
- * company's lead role never saw who works there (CRM G17). Nothing else is
- * widened: another edge type, an edge stamped in a space, or an end the scope
- * does not read stays out.
+ * The POD-WIDE edges a scope limited to `spaces` reads (founder decision D4,
+ * pod session 171ed5f8, generalizing CRM G17's `works_at` rule, b7b7b6d6cf):
+ * an edge with no space (`workspace_id` NULL: two pod-wide records have none
+ * to stamp it with) of ANY relation type, when BOTH its ends are live records
+ * this same scope reads (`grantReadClause(entities, scope)`: its kinds, its
+ * spaces and their reach: a role worn there, a record filed for it). The edge
+ * tells the app nothing about a record it may not read: an end it does not
+ * read (another kind, another space, no role and no home there, trashed)
+ * keeps the edge out. An edge stamped in a space stays the stamped rule's; a
+ * cell edge (no entity end) never matches.
+ *
+ * The owner floor is not touched (registry.ts: a pod-wide edge stays private
+ * to its author): this clause only NARROWS what that floor already gives, so
+ * an edge another person wrote never reaches the app either.
+ *
+ * Before D4 only `works_at`, and only with one end wearing a role in the
+ * space: an app granted a space never saw how two of its records (a client
+ * and their company, two people it reads) were linked.
  *
  * PER SPACE (W3d, review finding 3 of #1196, pod knowledge 0245b542): a scope
- * naming several spaces is read as one scope per space, so the role and BOTH
- * ends are read in the SAME space. Read once over the merged list, an edge
- * whose role is in A and whose ends are read only through B's reach was
- * revealed, which per-space scopes (every app grant before W2) never did.
+ * naming several spaces is read as one scope per space, so BOTH ends are read
+ * in the SAME space. Read once over the merged list, an edge between a record
+ * read only through A and one read only through B was revealed, which
+ * per-space scopes (every app grant before W2) never did.
  */
-export function worksAtRoleLinkWhere(spaces: string[], scope: GrantScope): SQL {
+export function podWideLinkWhere(spaces: string[], scope: GrantScope): SQL {
   if (spaces.length > 1) {
     return or(
       ...spaces.map((space) =>
-        worksAtRoleLinkWhere([space], { ...scope, workspaceIds: [space] })
+        podWideLinkWhere([space], { ...scope, workspaceIds: [space] })
       )
     )!;
   }
@@ -525,17 +534,8 @@ export function worksAtRoleLinkWhere(spaces: string[], scope: GrantScope): SQL {
           )
         )
     );
-  const roleWearers = db
-    .select({ id: entities.id })
-    .from(entities)
-    .where(roleInSpacesWhere(entities.workspaceId, entities.id, spaces));
   return and(
     isNull(relations.workspaceId),
-    eq(relations.type, "works_at"),
-    or(
-      inArray(relations.sourceEntityId, roleWearers),
-      inArray(relations.targetEntityId, roleWearers)
-    ),
     readable(relations.sourceEntityId),
     readable(relations.targetEntityId)
   )!;
