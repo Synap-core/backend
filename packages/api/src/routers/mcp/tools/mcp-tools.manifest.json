@@ -2081,6 +2081,15 @@
                       "items": {
                         "type": "object"
                       }
+                    },
+                    "did": {
+                      "type": "string"
+                    },
+                    "show": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
                     }
                   },
                   "required": ["mode"],
@@ -2470,6 +2479,15 @@
                     },
                     "lookedAt": {
                       "description": "[{kind, id}], up to 8",
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "did": {
+                      "type": "string"
+                    },
+                    "show": {
                       "type": "array",
                       "items": {
                         "type": "object"
@@ -3122,6 +3140,15 @@
               },
               "lookedAt": {
                 "description": "[{kind, id}], up to 8",
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "did": {
+                "type": "string"
+              },
+              "show": {
                 "type": "array",
                 "items": {
                   "type": "object"
@@ -4375,6 +4402,15 @@
                             "items": {
                               "type": "object"
                             }
+                          },
+                          "did": {
+                            "type": "string"
+                          },
+                          "show": {
+                            "type": "array",
+                            "items": {
+                              "type": "object"
+                            }
                           }
                         },
                         "required": ["mode"],
@@ -4692,6 +4728,15 @@
                     },
                     "lookedAt": {
                       "description": "[{kind, id}], up to 8",
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "did": {
+                      "type": "string"
+                    },
+                    "show": {
                       "type": "array",
                       "items": {
                         "type": "object"
@@ -5039,6 +5084,15 @@
                           },
                           "lookedAt": {
                             "description": "[{kind, id}], up to 8",
+                            "type": "array",
+                            "items": {
+                              "type": "object"
+                            }
+                          },
+                          "did": {
+                            "type": "string"
+                          },
+                          "show": {
                             "type": "array",
                             "items": {
                               "type": "object"
@@ -5438,6 +5492,15 @@
                     },
                     "lookedAt": {
                       "description": "[{kind, id}], up to 8",
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "did": {
+                      "type": "string"
+                    },
+                    "show": {
                       "type": "array",
                       "items": {
                         "type": "object"
@@ -7845,7 +7908,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Move entities into another Space (workspace; e.g. a mis-routed lead), or playbooks (`playbookIds`: each takes its automations; refused when something left behind uses it). You must be able to write both spaces. Returns { moved, proposed, errors } per item — a proposed move is success.",
+      "description": "Move entities, playbooks (`playbookIds`, with their automations) or automations (`automationIds`) into another Space (workspace); refused, naming what would break. You must write both spaces. Returns { moved, proposed, errors, warnings } per item; proposed is success.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -7857,6 +7920,12 @@
             }
           },
           "playbookIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "automationIds": {
             "type": "array",
             "items": {
               "type": "string"
@@ -8640,6 +8709,15 @@
               },
               "lookedAt": {
                 "description": "[{kind, id}], up to 8",
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "did": {
+                "type": "string"
+              },
+              "show": {
                 "type": "array",
                 "items": {
                   "type": "object"

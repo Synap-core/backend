@@ -80,6 +80,7 @@ import {
 import { RendererSkeleton } from "../content/module-frame";
 import { WorkMap } from "../../work-map/work-map";
 import { GoalRollup, useGoalStanding } from "./goal-standing";
+import { GoalGallery } from "./goal-gallery";
 import type { ObjectFrame } from "./object-frame";
 
 export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
@@ -323,6 +324,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
             )}
             <GoalRollup standing={sits.standing} onRetry={sits.retry} />
             <DoneWhen view={view} onJudge={judge} onOpenSession={openSession} />
+            <GoalGallery projectId={goal.projectId} goalId={id} />
             {view.dropConditions && (
               <section className="flex flex-col gap-2">
                 <h2 className="text-[13px] font-medium text-foreground">

@@ -3773,7 +3773,9 @@
                       "description": "[{kind, id}], up to 8",
                       "type": "array",
                       "items": { "type": "object" }
-                    }
+                    },
+                    "did": { "type": "string" },
+                    "show": { "type": "array", "items": { "type": "object" } }
                   },
                   "required": ["mode"],
                   "description": "HOW the person answers (shapes: synap_load_skill(\"system/synap/asks\")). mode: confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}."
@@ -4352,7 +4354,9 @@
                       "description": "[{kind, id}], up to 8",
                       "type": "array",
                       "items": { "type": "object" }
-                    }
+                    },
+                    "did": { "type": "string" },
+                    "show": { "type": "array", "items": { "type": "object" } }
                   },
                   "required": ["mode"],
                   "description": "HOW the person answers (shapes: synap_load_skill(\"system/synap/asks\")). mode: confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}."
@@ -5332,7 +5336,9 @@
                 "description": "[{kind, id}], up to 8",
                 "type": "array",
                 "items": { "type": "object" }
-              }
+              },
+              "did": { "type": "string" },
+              "show": { "type": "array", "items": { "type": "object" } }
             },
             "required": ["mode"],
             "description": "HOW the person answers (shapes: synap_load_skill(\"system/synap/asks\")). mode: confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}."
@@ -7416,6 +7422,11 @@
                             "description": "[{kind, id}], up to 8",
                             "type": "array",
                             "items": { "type": "object" }
+                          },
+                          "did": { "type": "string" },
+                          "show": {
+                            "type": "array",
+                            "items": { "type": "object" }
                           }
                         },
                         "required": ["mode"],
@@ -7652,7 +7663,9 @@
                       "description": "[{kind, id}], up to 8",
                       "type": "array",
                       "items": { "type": "object" }
-                    }
+                    },
+                    "did": { "type": "string" },
+                    "show": { "type": "array", "items": { "type": "object" } }
                   },
                   "required": ["mode"],
                   "description": "HOW the person answers (shapes: synap_load_skill(\"system/synap/asks\")). mode: confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}."
@@ -8080,6 +8093,11 @@
                             "description": "[{kind, id}], up to 8",
                             "type": "array",
                             "items": { "type": "object" }
+                          },
+                          "did": { "type": "string" },
+                          "show": {
+                            "type": "array",
+                            "items": { "type": "object" }
                           }
                         },
                         "required": ["mode"],
@@ -8370,7 +8388,9 @@
                       "description": "[{kind, id}], up to 8",
                       "type": "array",
                       "items": { "type": "object" }
-                    }
+                    },
+                    "did": { "type": "string" },
+                    "show": { "type": "array", "items": { "type": "object" } }
                   },
                   "required": ["mode"],
                   "description": "HOW the person answers (shapes: synap_load_skill(\"system/synap/asks\")). mode: confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}."
@@ -12005,7 +12025,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Move entities into another Space (workspace; e.g. a mis-routed lead), or playbooks (`playbookIds`: each takes its automations; refused when something left behind uses it). You must be able to write both spaces. Returns { moved, proposed, errors } per item — a proposed move is success.",
+      "description": "Move entities, playbooks (`playbookIds`, with their automations) or automations (`automationIds`) into another Space (workspace); refused, naming what would break. You must write both spaces. Returns { moved, proposed, errors, warnings } per item; proposed is success.",
       "parameters": [
         {
           "name": "entityIds",
@@ -12014,6 +12034,7 @@
           "description": "Entity UUIDs to move (1-500)."
         },
         { "name": "playbookIds", "type": "array<string>", "required": false },
+        { "name": "automationIds", "type": "array<string>", "required": false },
         {
           "name": "workspaceId",
           "type": "string",
@@ -12042,6 +12063,7 @@
             "items": { "type": "string" }
           },
           "playbookIds": { "type": "array", "items": { "type": "string" } },
+          "automationIds": { "type": "array", "items": { "type": "string" } },
           "workspaceId": {
             "type": "string",
             "description": "Destination workspace UUID."
@@ -13380,7 +13402,9 @@
                 "description": "[{kind, id}], up to 8",
                 "type": "array",
                 "items": { "type": "object" }
-              }
+              },
+              "did": { "type": "string" },
+              "show": { "type": "array", "items": { "type": "object" } }
             },
             "required": ["mode"],
             "description": "HOW the person answers (shapes: synap_load_skill(\"system/synap/asks\")). mode: confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}."

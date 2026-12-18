@@ -110,6 +110,8 @@ export interface ProjectOutputItem {
   producedBy?: SessionOutput["producedBy"];
   /** An `entity` output's kind — see `SessionOutput.entityProfile`. */
   entityProfile?: SessionOutput["entityProfile"];
+  /** What a preview needs — see `SessionOutput.media` (a goal's gallery). */
+  media?: SessionOutput["media"];
 }
 
 export interface ProjectOutputsResult {
@@ -237,6 +239,7 @@ export async function scanSessionOutputs(
         ...(o.state ? { state: o.state } : {}),
         ...(o.producedBy ? { producedBy: o.producedBy } : {}),
         ...(o.entityProfile ? { entityProfile: o.entityProfile } : {}),
+        ...(o.media ? { media: o.media } : {}),
       });
     }
   }

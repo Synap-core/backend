@@ -21,12 +21,21 @@
  * this read the "Release gate" alone ("Full suite red is a backlog, not a
  * release blocker").
  *
- * The merge queue's run has the SAME commit sha (main fast-forwards to the
- * queue's commit), and its checks may have passed by reuse or a "Not
- * affected" step; only the push run's own check suite counts, so a queue
- * verdict never stands in for the post-merge run.
+ * THE QUEUE VERDICT (founder, 2026-12-18; reverses "a queue verdict never
+ * stands in for the post-merge run"): the merge queue's run has the SAME
+ * commit sha (main fast-forwards to the queue's commit) and, since
+ * 2026-12-02, runs the whole Full suite on it. So a push run of main may take
+ * its Full suite from that run (scripts/ci/queue-verdict.mjs: same sha, all 5
+ * required checks green, a safety net that still runs it in full one push in
+ * FULL_EVERY+1 and after a red); every other required check still runs in
+ * the push run. Such a run names the queue run in a "What changed" step
+ * (`Queue verdict <id>`), and here it counts only if that run, read again, is
+ * a completed, green merge_group run of THIS sha with all 5 required checks
+ * `success` (queueRunProblem); otherwise the push run reads red. A pod still
+ * never gets a commit without one all-green verdict on its exact sha.
  *
- *   pass  some push run of the commit has all 5 required checks `success`.
+ *   pass  some push run of the commit has all 5 required checks `success`
+ *         (and, when it took the queue's Full suite, that queue run is too).
  *   wait  a push run is queued or running and none of its required checks has
  *         ended without success yet.
  *   fail  no push run at all (a commit superseded before its run started, or
@@ -42,13 +51,15 @@
  * names the culprit range (`--culprits`).
  *
  * Polls every RELEASE_GATE_POLL_SECONDS (default 60) for at most
- * RELEASE_GATE_TIMEOUT_MINUTES (default 90: a post-merge run is the full
- * suite, ~20-30 min plus its queue wait). Reads GitHub only, through `gh api`
+ * RELEASE_GATE_TIMEOUT_MINUTES (default 90: a post-merge run that runs the
+ * full suite is ~35-50 min plus its runner wait; one that takes the queue's
+ * is the Release gate's ~15 min). Reads GitHub only, through `gh api`
  * (GH_TOKEN). A failed read is a failure, never taken for "no run".
  */
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { queueRunProblem, takenFrom } from "./queue-verdict.mjs";
 
 /** The ruleset's required checks; all must pass on one post-merge run. */
 export const REQUIRED_CHECKS = [
@@ -71,10 +82,13 @@ const IN_FLIGHT = new Set([
 
 /**
  * One push run's state: "green" | "pending" | "red", and a line per check.
- * `run` = { status, html_url, checks: [{ name, status, conclusion }] } where
- * checks are the LATEST attempt of each check run of the run's check suite.
+ * `run` = { status, html_url, checks: [{ name, status, conclusion }], queue? }
+ * where checks are the LATEST attempt of each check run of the run's check
+ * suite, and `queue` (a run whose Full suite was taken from the merge queue)
+ * = that queue run read again ({ id, event, head_sha, status, conclusion,
+ * checks }); `sha` = the commit being judged.
  */
-export function runState(run) {
+export function runState(run, sha) {
   const lines = [];
   let red = false;
   let pending = false;
@@ -94,6 +108,15 @@ export function runState(run) {
       lines.push(`${name}: ${c.conclusion ?? c.status}`);
     }
   }
+  if (!red && !pending && run.queue) {
+    const problem = queueRunProblem(run.queue, sha, REQUIRED_CHECKS);
+    if (problem) {
+      red = true;
+      lines.push(
+        `Full suite taken from merge-queue run ${run.queue.id}, which is not an all-green merge-queue run of this commit (${problem})`
+      );
+    } else lines.push(`Full suite taken from merge-queue run ${run.queue.id}`);
+  }
   return { state: red ? "red" : pending ? "pending" : "green", lines };
 }
 
@@ -102,14 +125,14 @@ export function runState(run) {
  * @param {{ pushRuns: Array<{status: string, html_url?: string, checks: Array<{name: string, status: string, conclusion: string|null}>}> }} read
  * @returns {{ verdict: "pass"|"wait"|"fail", reason: string }}
  */
-export function decide({ pushRuns }) {
+export function decide({ pushRuns, sha }) {
   if (!pushRuns?.length)
     return {
       verdict: "fail",
       reason:
         "No post-merge CI run (event push) of this commit. Only a main commit whose push run went all green can reach a pod.",
     };
-  const states = pushRuns.map((r) => ({ r, ...runState(r) }));
+  const states = pushRuns.map((r) => ({ r, ...runState(r, sha) }));
   const green = states.find((s) => s.state === "green");
   if (green)
     return {
@@ -174,23 +197,56 @@ function ghJson(path) {
   return JSON.parse(out);
 }
 
-/** The push runs of a commit, each with the latest check runs of its suite. */
+/** A check suite's latest check runs, as runState reads them. */
+function suiteChecks(repo, suiteId) {
+  return ghJson(
+    `repos/${repo}/check-suites/${suiteId}/check-runs?filter=latest&per_page=100`
+  ).check_runs.map((c) => ({
+    id: c.id,
+    name: c.name,
+    status: c.status,
+    conclusion: c.conclusion,
+  }));
+}
+
+/**
+ * The push runs of a commit, each with the latest check runs of its suite.
+ * A push run whose required checks are all green is also read for the queue
+ * run its Full suite was taken from ("What changed" › `Queue verdict <id>`),
+ * which is read again in full (THE QUEUE VERDICT); any failed read throws.
+ */
 export function githubReader(repo, sha) {
   return () => ({
+    sha,
     pushRuns: ghJson(
       `repos/${repo}/actions/workflows/${CI_WORKFLOW}/runs?head_sha=${sha}&event=push&per_page=100`
-    ).workflow_runs.map((r) => ({
-      status: r.status,
-      conclusion: r.conclusion,
-      html_url: r.html_url,
-      checks: ghJson(
-        `repos/${repo}/check-suites/${r.check_suite_id}/check-runs?filter=latest&per_page=100`
-      ).check_runs.map((c) => ({
-        name: c.name,
-        status: c.status,
-        conclusion: c.conclusion,
-      })),
-    })),
+    ).workflow_runs.map((r) => {
+      const run = {
+        status: r.status,
+        conclusion: r.conclusion,
+        html_url: r.html_url,
+        checks: suiteChecks(repo, r.check_suite_id),
+      };
+      if (runState(run, sha).state !== "green") return run;
+      const queueId = takenFrom(
+        ghJson(
+          `repos/${repo}/actions/runs/${r.id}/jobs?filter=latest&per_page=100`
+        ).jobs
+      );
+      if (!queueId) return run;
+      const q = ghJson(`repos/${repo}/actions/runs/${queueId}`);
+      return {
+        ...run,
+        queue: {
+          id: q.id,
+          event: q.event,
+          head_sha: q.head_sha,
+          status: q.status,
+          conclusion: q.conclusion,
+          checks: suiteChecks(repo, q.check_suite_id),
+        },
+      };
+    }),
   });
 }
 
