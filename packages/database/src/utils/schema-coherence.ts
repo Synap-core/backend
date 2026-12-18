@@ -2697,6 +2697,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "launched_by",
     addedBy: "0497_session_runners_run_end.sql",
   },
+  // Why the run ended as it did (0537). Absence means every runner stamp
+  // fails (its insert names `verdict_reason`) and the runners read 42703s.
+  {
+    table: "session_runners",
+    column: "verdict_reason",
+    addedBy: "0537_session_runners_verdict_reason.sql",
+  },
   // The run fence (0510). Absence means every runner stamp fails (its insert
   // names `run_epoch`), the liveness rule 42703s on `fenced_at`, and a
   // replaced run's writes are never refused.

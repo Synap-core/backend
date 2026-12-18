@@ -71,6 +71,11 @@ export interface SessionRunEnd {
 	at: Date | string | null;
 	/** `RUN_VERDICTS` (done | blocked | failed); null = it said none. */
 	verdict: string | null;
+	/**
+	 * Why, with the verdict (0537, `X-Synap-Run-Reason`): the run's own
+	 * one-line reason, as it wrote it. null or absent = it said none.
+	 */
+	reason?: string | null;
 	/** Its process's exit code (text, a signal name fits); null = none said. */
 	exitCode: string | null;
 	/**
@@ -104,6 +109,12 @@ export interface SessionLiveEnd {
 	result: RunEndResult;
 	/** `RUN_VERDICTS`; null = the run said none. */
 	verdict: string | null;
+	/**
+	 * Why, with the verdict (0537): the run's own one-line reason, content as
+	 * it wrote it (never translated); its words: `resolveRunEndLabel`
+	 * ("Ended: blocked (<reason>)"). null = it said none.
+	 */
+	reason: string | null;
 	/** Its process's exit code; null = none said. */
 	exitCode: string | null;
 	/** When it ended (ISO); null = not recorded. */
@@ -29171,6 +29182,12 @@ export interface SessionRunner {
 	 */
 	exitCode?: string | null;
 	verdict?: string | null;
+	/**
+	 * Why, with the verdict (0537, `X-Synap-Run-Reason`): the run's one-line
+	 * reason, at most 300 characters. `null` = it said none, or no verdict;
+	 * absent on a row not built by the loader.
+	 */
+	verdictReason?: string | null;
 	/**
 	 * Which run of the session this is (0510, the run fence): 1, 2, ... in
 	 * claim order; `null` = not a worker's run. Absent on a row not built by
