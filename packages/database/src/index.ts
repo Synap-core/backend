@@ -618,6 +618,7 @@ export {
 export {
   REACTION_LOG_SUBJECT_TYPE,
   REACTION_OUTCOMES,
+  countReactionFailures,
   listReactionOutcomes,
   reactionLogEventType,
   recordReactionOutcomes,

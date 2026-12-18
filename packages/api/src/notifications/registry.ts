@@ -1893,6 +1893,38 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
   },
   {
     /**
+     * An ANSWER was stored but nothing could act on it: the answer router
+     * (`services/reactions/answer-router.ts`) hit a passing fault on every
+     * try the reactions job had (pg-boss's retries), so it gave up. Without
+     * this the answer would sit on its card with nothing done and nobody
+     * told (effect-contract plan, D6). Producer: `routeAnswerEffect`, once
+     * per answer (`groupKey`: the session and the answer's time). `sourceId`
+     * is the session. Answering again re-routes it.
+     */
+    type: "session.answer_not_acted",
+    category: "system",
+    label: "Answer not acted on",
+    icon: "alert-triangle",
+    priority: "high",
+    titleTemplate: 'Your answer to "{{expectedLabel}}" was not acted on',
+    bodyTemplate:
+      "It is saved, but Synap could not act on it after {{tries}} tries. Answer again to retry, or ask your admin.",
+    defaultChannels: ["in_app"],
+    ttl: 0,
+    dedupeWindowMs: 24 * 60 * 60 * 1000,
+    // The pod writes it on nobody's behalf (as `session.unblocked`).
+    needsYou: "from_system",
+    actions: [
+      {
+        id: "view",
+        label: "Open Session",
+        variant: "primary",
+        handler: { type: "navigate-object", kind: "session" },
+      },
+    ],
+  },
+  {
+    /**
      * A GOAL this session waited on (`blocked_by`) was DROPPED: it did not
      * deliver, so the session waits until its owner re-plans. A goal that
      * closed is `session.unblocked` instead, once nothing else holds the
