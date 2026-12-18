@@ -35,12 +35,22 @@
  * and every skill, automation or playbook, created or changed (founder
  * default, 14 Dec 2026, decision proposal 95ba16f9): its instructions, flow or
  * stages run later AS the person, and what they do is not checked against the
- * key's spaces. A graph with no space after placement is refused: pod-wide is
- * outside every space grant. Unfenced keys never reach this module.
+ * key's spaces. A graph with no space after placement, from a key whose grant
+ * is not limited to spaces (the AI preset's shape), lands in the person's
+ * default space (`fencedCaptureDefaultSpace`: on a fresh pod, its general
+ * space). Otherwise it is refused: pod-wide is outside every space grant, and
+ * a key limited to spaces names one of them. Unfenced keys never reach this
+ * module.
  */
 
 import { TRPCError } from "@trpc/server";
-import { db, eq, getRequestGrant, type KeyGrant } from "@synap/database";
+import {
+  db,
+  eq,
+  findUserDefaultWorkspaceId,
+  getRequestGrant,
+  type KeyGrant,
+} from "@synap/database";
 import {
   entities,
   focusSessions,
@@ -53,6 +63,7 @@ import {
   type CompositeProposalOperation,
 } from "@synap-core/types/proposals";
 import type { FailureErrorClass } from "@synap-core/types/failures";
+import { spacesOfScopeRows } from "@synap-core/types/grants";
 import { compositeOpEventKeys } from "./capture-graph-policy.js";
 import { isFencedGrant } from "../../access/grant-door-fence.js";
 import {
@@ -162,6 +173,29 @@ async function storedRowSpace(
           .limit(1)
       );
   }
+}
+
+/**
+ * Where a fenced key's graph lands when placement left it pod-wide: the
+ * person's default space (`findUserDefaultWorkspaceId`, the ONE ordered
+ * default: never a system space, never archived), which a fresh pod has from
+ * install (its general space; finding 86b0b2c3). Before, every such capture
+ * was refused ("captures into one of its spaces") on a pod that had no space
+ * to name. Null for an unfenced caller (pod-wide is fine there), a person
+ * with no space, and a key limited to spaces: no scope of its grant reaches
+ * anywhere (`spacesOfScopeRows`), so it names one of ITS spaces and is told
+ * to (the fence's `workspaceId` refusal), never sent to a default it may not
+ * hold. The fence below still checks each step in the default space at rung
+ * 0, so a key whose verbs do not reach it is refused as before.
+ */
+export async function fencedCaptureDefaultSpace(
+  userId: string,
+  grant: KeyGrant | undefined = getRequestGrant()
+): Promise<string | null> {
+  if (!isFencedGrant(grant)) return null;
+  if (!grant!.scopes.some((scope) => spacesOfScopeRows(scope) === "anywhere"))
+    return null;
+  return findUserDefaultWorkspaceId(db, userId);
 }
 
 /**

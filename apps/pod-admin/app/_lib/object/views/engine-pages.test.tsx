@@ -34,6 +34,8 @@ const h = vi.hoisted(() => ({
   hostSelects: [] as unknown[],
   /** Every `playbooks.get` asked, with whether it was enabled. */
   playbookGets: [] as boolean[],
+  /** The page's query string (`?tab=map` opens an automation's Map). */
+  search: "",
 }));
 
 vi.mock("../../../../lib/trpc", () => {
@@ -96,7 +98,7 @@ vi.mock("../../../../lib/trpc", () => {
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/",
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(h.search),
 }));
 vi.mock("../../../../lib/exit-link", () => ({
   ExitLink: ({ label }: { label: string }) => <span data-exit="">{label}</span>,
@@ -220,6 +222,7 @@ beforeEach(() => {
   setAmbientCatalogLocale("en");
   h.hostSelects = [];
   h.playbookGets = [];
+  h.search = "";
   h.process = processRead();
   h.rule = {
     id: RULE,
@@ -369,7 +372,8 @@ describe("the step panel is the console page's alone", () => {
     expect(h.playbookGets).toEqual([false]);
   });
 
-  it("an automation page with it asks too; without it, it does not", () => {
+  it("an automation page with it asks too, on its Map tab; without it, it does not", () => {
+    h.search = "tab=map";
     const withPanel = renderToStaticMarkup(
       <AutomationObject id={RULE} frame={FRAME} stepPanel />
     );
@@ -383,11 +387,32 @@ describe("the step panel is the console page's alone", () => {
     expect(h.hostSelects).toEqual([false]);
     expect(without).not.toContain("data-step-panel-page");
   });
+
+  it("the step panel belongs to the map: the Overview draws no panel shell and no flow", () => {
+    h.search = "";
+    const overview = renderToStaticMarkup(
+      <AutomationObject id={RULE} frame={FRAME} stepPanel />
+    );
+    expect(h.hostSelects).toEqual([]);
+    expect(overview).not.toContain("data-step-panel-page");
+  });
 });
 
 describe("an automation's page", () => {
   const renderAutomation = () =>
     renderToStaticMarkup(<AutomationObject id={RULE} frame={FRAME} />);
+
+  it("has three tabs, Overview first: the sentence beside how its runs are doing, then Map, then Runs", () => {
+    h.search = "";
+    const html = renderAutomation();
+    const tabs = [
+      ...html.matchAll(/role="tab"[^>]*>([\s\S]*?)<\/button>/g),
+    ].map((m) => text(m[1]!).trim());
+    expect(tabs).toEqual(["Overview", "Map", "Runs (12931)"]);
+    const page = text(html);
+    expect(page).toContain("What it does");
+    expect(page).toContain("How it’s doing");
+  });
 
   it("holds its act, and no door to another app", () => {
     const header = text(headerOf(renderAutomation()));

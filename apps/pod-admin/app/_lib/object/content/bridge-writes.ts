@@ -39,7 +39,7 @@
  *                     to the same revision;
  *                     `stop-session` → focusSessions.detachAgent with
  *                     `removeAs: "stop"` (a child card of a session's room,
- *                     frame contract 47): the agent the card showed comes
+ *                     frame contract 49): the agent the card showed comes
  *                     off and its run ends now; an agent no longer on it
  *                     (handed on meanwhile) is stale, never stopped unseen.
  *                     Only a frame its host lets act sends it

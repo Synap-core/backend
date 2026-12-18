@@ -38949,7 +38949,7 @@ export interface RoomCards {
 }
 /**
  * What a session's room reads of its work (frame read `sessions.room`, tRPC
- * `focusSessions.room`, frame contract 47): the cards of the session the
+ * `focusSessions.room`, frame contract 49): the cards of the session the
  * room's channel belongs to, from {@link roomCards}. `sessionId: null` = the
  * channel is not a session's room (no cards, and not a failure). A section
  * that failed to read is in `cards.unavailable`, never folded into "no

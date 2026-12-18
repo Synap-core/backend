@@ -421,6 +421,11 @@ export {
 } from "./utils/create-workspace-from-definition.js";
 export { findUserDefaultWorkspaceId } from "./utils/user-default-workspace.js";
 export {
+  ensureGeneralSpace,
+  generalSpaceName,
+  podHasDomainSpace,
+} from "./utils/ensure-general-space.js";
+export {
   seedRefAliasIndex,
   seedKindTitleKey,
   type SeedRefShape,
@@ -652,6 +657,7 @@ export {
 export {
   HOLD_RESUME_SAFETY_LAPSE_DAYS,
   HOLD_WAIT_ORIGIN,
+  HOLD_WAKE_WAIT_ORIGIN,
   backfillHoldWaits,
   currentHoldOf,
   holdStillWaits,

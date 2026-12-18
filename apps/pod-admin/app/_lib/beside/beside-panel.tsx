@@ -7,9 +7,11 @@
  * its head is the panel's own: what it holds, Open as a page, Close (Esc),
  * and More (Copy link, and the off switch: "Always open in this tab").
  *
- * Shown when the address names an object (`?beside=`) and the window is
- * wide enough for a page and a panel (1024 px). A narrower window shows the
- * page alone; a phone sheet is later work. Its width is fixed in slice one.
+ * Shown when the address names an object (`?beside=`) and the window fits a
+ * panel (640 px): beside the page from 1024 px, OVER it from 640 to 1024 px
+ * (`overlay`: the page stays under it; Close and Esc dismiss it), founder
+ * 18 Dec 2026: side panel by default, always. A phone (under 640 px) shows
+ * the page alone; a phone sheet is later work. Its width is fixed.
  *
  * A body that is a page cell (`BesidePage`: the room) tells the panel so
  * (`BesidePageContext`): the panel then draws no head of its own, the cell
@@ -21,7 +23,7 @@
 import { Suspense, useCallback, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { addToast } from "@heroui/react";
-import { LG_UP, useMediaQuery } from "../../../lib/use-media-query";
+import { LG_UP, SM_UP, useMediaQuery } from "../../../lib/use-media-query";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import { EntityView } from "../../open/_views/entity-view";
@@ -47,6 +49,7 @@ import { rememberBesideReturn } from "../object/views/page-window";
 import { useBeside } from "./beside-host";
 import { CATALOGS } from "./copy";
 import { BesidePanel, type BesidePlacement } from "./beside-panel-view";
+import { useBesideToggle } from "./beside-switch";
 
 export type { BesidePlacement } from "./beside-panel-view";
 
@@ -65,18 +68,24 @@ export function BesideSlot({ placement }: { placement: BesidePlacement }) {
 function BesideFromAddress({ placement }: { placement: BesidePlacement }) {
   const door = useBeside();
   const params = useSearchParams();
-  const wide = useMediaQuery(LG_UP);
+  const fits = useMediaQuery(SM_UP);
+  const docked = useMediaQuery(LG_UP);
   const target = parseBesideParam(params?.get(BESIDE_PARAM));
-  if (!door || !target || !wide) return null;
-  return <LiveBesidePanel target={target} placement={placement} />;
+  if (!door || !target || !fits) return null;
+  return (
+    <LiveBesidePanel target={target} placement={placement} overlay={!docked} />
+  );
 }
 
 function LiveBesidePanel({
   target,
   placement,
+  overlay,
 }: {
   target: BesideTarget;
   placement: BesidePlacement;
+  /** Over the page, not beside it (640 to 1024 px). */
+  overlay: boolean;
 }) {
   const door = useBeside()!;
   const router = useRouter();
@@ -124,19 +133,13 @@ function LiveBesidePanel({
     }
   };
 
-  const toggle = () => {
-    const next = !door.on;
-    door.setOn(next);
-    addToast({
-      title: t(next ? "panel.switch.onDone" : "panel.switch.offDone"),
-      color: "default",
-    });
-  };
+  const toggle = useBesideToggle()!;
 
   return (
     <BesidePanel
       target={target}
       placement={placement}
+      overlay={overlay}
       on={door.on}
       canSwitchOff={door.canSwitchOff}
       takeFocus={door.consumeFocus}

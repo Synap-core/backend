@@ -43,7 +43,12 @@ vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: async () => {} }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ...(await import("../__tests__/owed-facts.js")).stubOwedFacts(),
+  emitSideEffects: async () => {},
+  getBoss: () => ({ send: async () => null }),
+}));
 vi.mock("@synap/storage", () => ({
   storage: {
     buildPath: (u: string, k: string, id: string, ext: string) =>

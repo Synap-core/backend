@@ -1509,7 +1509,7 @@ export async function runFrameReadOp(
         })
       );
     }
-    // A session's room cards (frame contract 47): the procedure the app's
+    // A session's room cards (frame contract 49): the procedure the app's
     // own room reads, as the viewer (the channel's rule, then the session's),
     // for the session of the ONE channel it names.
     case "sessions.room": {

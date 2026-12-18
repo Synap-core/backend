@@ -144,7 +144,7 @@ const cell = (typeKey: string) => ({ kind: "cell", typeKey });
 /**
  * The room's reads: every op the Synap-only set names that reads ONE
  * channel (its params name `channelId`): the `chat.*` reads and, from frame
- * contract 47, the session room's cards (`sessions.room`).
+ * contract 49, the session room's cards (`sessions.room`).
  */
 const CHAT_READS = [...CELL_BRIDGE_SYNAP_ONLY_READ_OPS]
   .filter((op) =>
@@ -187,7 +187,7 @@ beforeAll(async () => {
 });
 
 describe("a conversation is read only by Synap's own renderers", () => {
-  it("the set names the room's reads, the channel's page ones (frame contract 37) and its session's cards (47) included", () => {
+  it("the set names the room's reads, the channel's page ones (frame contract 37) and its session's cards (49) included", () => {
     expect(CHAT_READS).toEqual([
       "chat.channel",
       "chat.members",

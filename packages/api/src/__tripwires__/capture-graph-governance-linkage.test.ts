@@ -49,12 +49,17 @@ const read = (rel: string) => readFileSync(join(API_SRC, rel), "utf8");
 describe("capture/approval graph writes carry their governance receipt", () => {
   it("entities.create stamps the composite caller's governanceProposalId onto the event", () => {
     const src = read("routers/entities/create.ts");
-    // The `.completed` append is the row `getTemporalNeighbors` scans.
+    // The `.completed` row `getTemporalNeighbors` scans is the create's echo,
+    // appended under its receipt (durable events E-gamma): the receipt names
+    // the proposal the door binds here.
     const call = src.slice(
-      src.indexOf("await recordDomainMutation({"),
-      src.indexOf("await recordDomainMutation({") + 2600
+      src.indexOf("const factProposalId ="),
+      src.indexOf("const factProposalId =") + 2600
     );
-    expect(call).toContain("recordDomainMutation");
+    expect(call).toContain("const factProposalId =");
+    expect(call).toMatch(
+      /entityFactReceipt\(\{[\s\S]{0,400}?proposalId: factProposalId/
+    );
     expect(call).toContain("autoApprovedProposalId");
     // The fallback is what a composite caller supplies.
     expect(call).toMatch(/governanceProposalId/);

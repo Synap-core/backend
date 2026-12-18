@@ -348,7 +348,7 @@ export const CELL_BRIDGE_READ_OPS = {
   "chat.members": ["channelId"],
   "chat.mentionables": ["channelId", "query", "kinds", "limit"],
   "chat.search": ["channelId", "query", "limit"],
-  // A SESSION'S ROOM (frame contract 47, `session-room-read.ts`, lane E of
+  // A SESSION'S ROOM (frame contract 49, `session-room-read.ts`, lane E of
   // the channel wave, founder 16 Dec 2026): `sessions.room` is
   // `focusSessions.room`, the cards the room of a session draws from the
   // session's state (`roomCards`: a plan to approve, the child work, the
@@ -390,7 +390,7 @@ export function isCellBridgeReadOp(op: unknown): op is CellBridgeReadOp {
  * Synap's own card, whose Approve and Reject (`act`) are Synap-only too.
  * The room's `chat.mentionables` and `chat.search` (frame contract 37, the
  * channel wave) too: who and what the viewer may name, and what was said,
- * are the person's. So is `sessions.room` (frame contract 47): the plans,
+ * are the person's. So is `sessions.room` (frame contract 49): the plans,
  * child work and results of a session are the person's work, read only by
  * Synap's own room.
  */
@@ -403,7 +403,7 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     "chat.mentionables",
     "chat.search",
     "proposals.get",
-    // Frame contract 47: what a session's room shows of its work.
+    // Frame contract 49: what a session's room shows of its work.
     "sessions.room",
   ]);
 
@@ -695,7 +695,7 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // space; the project filter does not narrow them.
   "chat.mentionables": "unaffected",
   "chat.search": "unaffected",
-  // A session's room cards (frame contract 47): the session of the ONE
+  // A session's room cards (frame contract 49): the session of the ONE
   // channel it names, never the frame's lens.
   "sessions.room": "unaffected",
 };

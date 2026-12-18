@@ -984,11 +984,10 @@ function EnginePanel({
 }
 
 /**
- * A box, a band or the person's ribbon of the Engine's river (frame contract
- * 42): its words, how many it holds and how many need a look, then its
- * automations (copies of one as one line), each a row that selects the
- * automation (its read top to bottom is the story of one automation), and
- * the processes a person starts when it holds them.
+ * A box or a band of the Engine's river (frame contract 42; automations only,
+ * 18 Dec 2026): its words, how many it holds and how many need a look, then
+ * its automations (copies of one as one line), each a row that selects the
+ * automation (its read top to bottom is the story of one automation).
  */
 function RiverPanel({
   detail,
@@ -1011,18 +1010,13 @@ function RiverPanel({
   const words =
     pick.kind === "box"
       ? engineRiverBoxWords(pick.column, pick.key, locale, created)
-      : pick.kind === "band"
-        ? {
-            name: `${engineRiverBoxWords(pick.column, pick.source, locale).name} → ${
-              engineRiverBoxWords(
-                (pick.column + 1) as 1 | 2,
-                pick.target,
-                locale
-              ).name
-            }`,
-            sub: "",
-          }
-        : { name: t("river.skip"), sub: "" };
+      : {
+          name: `${engineRiverBoxWords(pick.column, pick.source, locale).name} → ${
+            engineRiverBoxWords((pick.column + 1) as 1 | 2, pick.target, locale)
+              .name
+          }`,
+          sub: "",
+        };
   const rows = all ? detail.rows : detail.rows.slice(0, RIVER_ROWS_CAP);
   return (
     <div className="flex flex-col gap-6" data-panel="river">
@@ -1031,12 +1025,7 @@ function RiverPanel({
         meta={
           <>
             {words.sub && <span className="w-full">{words.sub}</span>}
-            <span>
-              {t("river.count", { n: detail.total })}
-              {detail.person > 0
-                ? ` · ${t("river.person", { n: detail.person })}`
-                : ""}
-            </span>
+            <span>{t("river.count", { n: detail.total })}</span>
             {detail.errors > 0 && (
               <StateMark
                 state={{
@@ -1105,18 +1094,6 @@ function RiverPanel({
                 : t("river.showAll", { n: detail.rows.length })}
             </Button>
           )}
-        </Section>
-      )}
-      {detail.person > 0 && (
-        <Section title={t("river.personTitle")} count={detail.person}>
-          <p className="text-[12px] text-foreground/65">
-            {t("river.personBody")}
-          </p>
-          <div className="-mx-2 flex flex-col">
-            <DoorRow href={navHref("processes")}>
-              {t("river.personDoor")}
-            </DoorRow>
-          </div>
         </Section>
       )}
     </div>

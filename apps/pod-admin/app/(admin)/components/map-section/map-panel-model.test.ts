@@ -684,14 +684,14 @@ describe("a pick of the Engine's river (frame contract 42)", () => {
       ["r2", 2],
     ]);
     expect(d.errors).toBe(1);
-    expect(d.person).toBe(0);
     expect([...d.created].sort()).toEqual(["memo", "report"]);
   });
 
-  it("a band holds what both its ends hold; a process run box and the ribbon hold the person's processes", () => {
+  it("a band holds what both its ends hold; the processes a person starts are in no pick", () => {
     expect(riverDetail(RIVER, "band:1:run:written")!.total).toBe(2);
-    expect(riverDetail(RIVER, "skip")).toMatchObject({ total: 0, person: 1 });
-    expect(riverDetail(RIVER, "box:0:person")).toMatchObject({ person: 1 });
+    expect(riverDetail(RIVER, "skip")).toBeNull();
+    expect(riverDetail(RIVER, "box:0:person")).toBeNull();
+    expect(riverDetail(RIVER, "box:2:process")).toBeNull();
   });
 
   it("is missing, never blank, for a pick that names nothing", () => {
