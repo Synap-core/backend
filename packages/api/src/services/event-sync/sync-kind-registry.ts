@@ -29,6 +29,8 @@ import {
 import type { SyncGraph, SyncGraphEntity } from "./sync-graph.js";
 import type { db } from "@synap/database";
 import type { SyncSkipCounts } from "./sync-skips.js";
+import type { SkippedItem } from "./skip-samples.js";
+import type { ConnectionSyncRecord } from "./sync-state-store.js";
 
 /**
  * The transaction ONE sync write runs in (an upserted record, its refresh, or
@@ -71,6 +73,11 @@ export type SyncCounts = {
    * skipped anything.
    */
   skippedByRule?: Record<string, number>;
+  /**
+   * The items' own channel records this run wrote (`writesRecords` kinds):
+   * the channels touched and the messages newly stored. Absent when none.
+   */
+  records?: { channels: number; messages: number };
 };
 
 /** Template default ⊕ stored override for one kind. */
@@ -101,7 +108,14 @@ export interface SyncKindContext {
   runId?: string;
   kindConfig: ResolvedKindSyncConfig;
   toolId: string;
+  /** The tool row's metadata: the kind's CONFIG, shared by every member. */
   toolMetadata: Record<string, unknown>;
+  /**
+   * This connection's private record for the kind (`connection_sync_state`,
+   * never the tool row): its run state when the run took its lease, and the
+   * person's stored intake rules. Absent = none (a dry run).
+   */
+  connectionSync?: ConnectionSyncRecord;
 }
 
 export interface SyncFetchRequest {
@@ -116,6 +130,12 @@ export interface SyncFetchRequest {
   pageToken: string | null;
   /** Records still allowed this run (the handler clamps to its verb's max). */
   pageSize: number;
+  /**
+   * This run WRITES the items' own channel records (a steady run under the
+   * `auto` rule): a kind that `writesRecords` reads their full content then,
+   * and only then.
+   */
+  records?: boolean;
 }
 
 export interface SyncFetchPage {
@@ -147,7 +167,9 @@ export interface SyncKindHandler {
    * not name is counted as `nothing_to_write`); `skippedByRule` = the intake
    * rules' skips, by rule key. `ctx` is the run's context (a declared mapping
    * and the connection's intake rules are
-   * read from its tool row).
+   * read from its tool row). `skippedItems` = each whole item skipped, with
+   * the reason it is counted under (a mapping reader names them; the run
+   * keeps the newest per reason as the feed's samples, `skip-samples.ts`).
    */
   mapItems(
     items: unknown[],
@@ -157,6 +179,7 @@ export interface SyncKindHandler {
     skipped: number;
     skippedBy?: SyncSkipCounts;
     skippedByRule?: Record<string, number>;
+    skippedItems?: SkippedItem[];
   };
   /**
    * Kind-specific cross-source dedup, consulted when no external link exists
@@ -181,6 +204,13 @@ export interface SyncKindHandler {
     ctx: SyncKindContext,
     tx: SyncWriteTx
   ): Promise<boolean>;
+  /**
+   * Its items land as their own CHANNEL records (`SyncGraph.records`, a mail
+   * thread with its messages) before what is extracted from them. Written
+   * only by a steady run under the `auto` rule; until one runs, the kind
+   * keeps `recordsSince` (the earliest time whose records are not stored).
+   */
+  writesRecords?: boolean;
   /**
    * Whether the provider's connections live with the connection broker (Nango):
    * a failed run is then reported to the broker's operator as well as recorded

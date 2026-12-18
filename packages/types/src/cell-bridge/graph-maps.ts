@@ -18,6 +18,11 @@
  */
 
 import { classifyStepRunner } from "../processes/steps.js";
+import {
+  classifyEngineFlow,
+  type EngineAutonomy,
+  type EngineProduces,
+} from "./engine-river.js";
 
 const recordOf = (v: unknown): Record<string, unknown> =>
   v && typeof v === "object" && !Array.isArray(v)
@@ -424,6 +429,16 @@ export interface EngineMapNode {
    * say (an automation left out might start it).
    */
   startedBy: "automation" | "person" | null;
+  /**
+   * How far an automation goes on its own, from its stored flow
+   * (`classifyEngineFlow`, frame contract 42: the river's middle column);
+   * null for the other parts. Absent from a pod before 42.
+   */
+  autonomy?: EngineAutonomy | null;
+  /** What an automation produces, from its stored flow (contract 42: the river's right column); null for the other parts. */
+  produces?: EngineProduces | null;
+  /** The kinds an automation's flow creates a record of (contract 42); else empty. */
+  creates?: string[];
 }
 
 export interface EngineMapEdge {
@@ -635,6 +650,9 @@ const BLANK = {
   runs: null,
   health: null,
   startedBy: null,
+  autonomy: null,
+  produces: null,
+  creates: [] as string[],
 } satisfies Partial<EngineMapNode>;
 
 export interface EngineMapAnswer {
@@ -775,6 +793,16 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
       CONDITION_STEP_TYPES.has(String(s.type))
     );
     const runCount = countOrNull(a.runCount);
+    // Its place in the river, from its stored flow (one rule,
+    // `classifyEngineFlow`); a folded row that names the processes it runs
+    // but no steps starts a process.
+    const runsPlaybooks = Array.isArray(a.runsPlaybooks) ? a.runsPlaybooks : [];
+    const river = classifyEngineFlow(
+      a.triggerType,
+      steps.length > 0 || runsPlaybooks.length === 0
+        ? steps
+        : runsPlaybooks.map(() => ({ type: "playbook_run" }))
+    );
     add({
       ...BLANK,
       id,
@@ -806,6 +834,9 @@ export function engineMapAnswer(parts: EngineMapParts): EngineMapAnswer {
               lastAt: isoOrNull(a.lastRunAt),
             },
       health: a.status === "error" ? "error" : null,
+      autonomy: river.autonomy,
+      produces: river.produces,
+      creates: river.creates,
     });
   }
   const tools = [
@@ -1513,7 +1544,9 @@ export const MAP_SELECTION_META_KEY = "mapSelection" as const;
  * engine object a flow frame draws (a process page, an automation page:
  * founder, 9 Dec 2026). A step is named inside its object, which the host
  * already knows (the page's own): a process's step by its stage `key`, an
- * automation's by its flow node `id`.
+ * automation's by its flow node `id`. A `river` selection (frame contract
+ * 42) is a box, a band or the person's ribbon of the Engine's river, its id
+ * `engineRiverPickId`'s.
  */
 export const MAP_SELECTION_TYPES = [
   "kind",
@@ -1525,6 +1558,7 @@ export const MAP_SELECTION_TYPES = [
   "tool",
   "entity",
   "step",
+  "river",
 ] as const;
 export type MapSelectionType = (typeof MAP_SELECTION_TYPES)[number];
 
@@ -1532,8 +1566,8 @@ export interface MapSelection {
   type: MapSelectionType;
   /**
    * A kind's slug, the engine part's id as `engine.map` names it, a thing's
-   * id, a space's id, or a step's name inside the page's object (a stage `key`, a flow
-   * node `id`).
+   * id, a space's id, a step's name inside the page's object (a stage `key`,
+   * a flow node `id`), or a river pick (`engineRiverPickId`).
    */
   id: string;
 }

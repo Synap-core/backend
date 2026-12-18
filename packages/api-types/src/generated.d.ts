@@ -8782,6 +8782,41 @@ export type WidgetTrustLevel = "generated" | "installed" | "trusted";
  *   - "panel"           → side or floating panel surface
  */
 export type WidgetRole = "entity-renderer" | "panel" | "view-renderer" | "widget";
+declare const POD_PURPOSE_KINDS: readonly [
+	"personal",
+	"team"
+];
+export type PodPurposeKind = (typeof POD_PURPOSE_KINDS)[number];
+declare const POD_PURPOSE_SOURCES: readonly [
+	"admin",
+	"onboarding"
+];
+export type PodPurposeSource = (typeof POD_PURPOSE_SOURCES)[number];
+/** The stored setting, `pod_settings.settings.purpose`. */
+export interface PodPurpose {
+	kind: PodPurposeKind;
+	/**
+	 * Who the pod serves. Team: the company or project (required to say what
+	 * work belongs here). Personal: the person's name, optional.
+	 */
+	subject?: {
+		name: string;
+	};
+	/** User id of the pod admin who set it. */
+	setBy: string;
+	/** ISO time it was set. */
+	setAt: string;
+	source: PodPurposeSource;
+}
+export interface PodScopeText {
+	kind: PodPurposeKind | "unset";
+	/** Who it serves, cleaned; null when not named. */
+	subject: string | null;
+	/** The first line of the MCP instructions. */
+	line: string;
+	/** What goes here, what stays out, memory, skills, sessions: one rule each. */
+	block: string[];
+}
 export interface PodIntelligenceDefaults {
 	/**
 	 * The embedding model the IS runs on the pod's own provider that lists it
@@ -30758,6 +30793,12 @@ export interface StartHereUnavailable {
  * pending review FIRST.
  */
 export interface StartHere {
+	/**
+	 * What this pod is FOR (R4, `podScopeText`): personal, or a team pod for
+	 * one company. FIRST, because it decides what belongs here at all, and a
+	 * client that drops the MCP `instructions` reads it only here.
+	 */
+	pod: PodScopeText | StartHereUnavailable;
 	pendingReview: {
 		count: number;
 		/**
@@ -36318,31 +36359,6 @@ export interface EnrichmentResult {
  */
 /** Items skipped, per reason. */
 export type SyncSkipCounts = Record<string, number>;
-/** Entities per profile slug — what a run FOUND, not what it read. */
-export type SyncProfileCounts = Record<string, {
-	created: number;
-	merged: number;
-}>;
-export type SyncCounts = {
-	/** Absent on state written before it existed. */
-	byProfile?: SyncProfileCounts;
-	created: number;
-	fetched: number;
-	merged: number;
-	skipped: number;
-	/**
-	 * `skipped` per reason: the mapping's rule or the cause (`SKIP_REASONS`, or
-	 * `skip_when:<condition>` for an author's rule). Absent on state written
-	 * before it existed.
-	 */
-	skippedBy?: SyncSkipCounts;
-	/**
-	 * Of `skipped`, the records each intake rule skipped, by rule key (the
-	 * person's rules, applied before anything is written). Absent when no rule
-	 * skipped anything.
-	 */
-	skippedByRule?: Record<string, number>;
-};
 declare const intakeRuleSchema: z.ZodObject<{
 	description: z.ZodOptional<z.ZodString>;
 	key: z.ZodString;
@@ -36359,11 +36375,115 @@ declare const intakeRuleSchema: z.ZodObject<{
 	}, z.core.$strict>>;
 }, z.core.$strict>;
 export type IntakeRule = z.infer<typeof intakeRuleSchema>;
+/** Entities per profile slug — what a run FOUND, not what it read. */
+export type SyncProfileCounts = Record<string, {
+	created: number;
+	merged: number;
+}>;
+export type SyncCounts = {
+	/** Absent on state written before it existed. */
+	byProfile?: SyncProfileCounts;
+	created: number;
+	fetched: number;
+	merged: number;
+	/**
+	 * The items' own channel records this run wrote (`writesRecords` kinds):
+	 * the channels touched and the messages newly stored. Absent when none.
+	 */
+	records?: {
+		channels: number;
+		messages: number;
+	};
+	skipped: number;
+	/**
+	 * `skipped` per reason: the mapping's rule or the cause (`SKIP_REASONS`, or
+	 * `skip_when:<condition>` for an author's rule). Absent on state written
+	 * before it existed.
+	 */
+	skippedBy?: SyncSkipCounts;
+	/**
+	 * Of `skipped`, the records each intake rule skipped, by rule key (the
+	 * person's rules, applied before anything is written). Absent when no rule
+	 * skipped anything.
+	 */
+	skippedByRule?: Record<string, number>;
+};
 /** One record of a dry run: its id in the provider and what it would become. */
 export interface IntakeTrialItem {
 	externalId: string | null;
 	outcome: "in" | "mapping" | "rule";
 	ruleKey?: string;
+}
+declare const SOURCE_FEED_OUTCOMES: readonly [
+	"created",
+	"updated",
+	"merged",
+	"waiting",
+	"skipped"
+];
+export type SourceFeedOutcome = (typeof SOURCE_FEED_OUTCOMES)[number];
+export interface FeedItem {
+	/** The provider the item is named in (`gmail`, `google`, `email`…). */
+	provider: string | null;
+	/** The item's id in that provider. */
+	externalId: string | null;
+	/** A door back to it in the provider, when the sync kept one. */
+	url: string | null;
+}
+export interface FeedLanding {
+	type: "channel" | "entity";
+	id: string;
+	title: string | null;
+	profileSlug: string | null;
+	workspaceId: string | null;
+	/** The record is no longer in the pod (deleted, or not visible to you). */
+	gone?: true;
+}
+export interface SourceFeedRow {
+	/** The event, proposal or sample id: with `at`, the row's place in the feed. */
+	id: string;
+	/** When it came in (ISO). */
+	at: string;
+	kind: string | null;
+	outcome: SourceFeedOutcome;
+	item: FeedItem;
+	landed: FeedLanding | null;
+	/**
+	 * How it came in: a sync run; the approved first import; a run held for
+	 * review; the reader that skipped it.
+	 */
+	via: "first_import" | "intake" | "review" | "sync";
+	/** `landed` is extracted from the item, whose own record is not in the pod. */
+	extractedFrom?: true;
+	/** skipped: the reason it is counted under (`intake_rule:<key>`, …). */
+	reason?: string;
+	/** waiting, first import: the proposal. */
+	proposalId?: string;
+	/** waiting: the items the proposal would create. */
+	waitingItems?: number;
+}
+export interface SourceFeedKindSummary {
+	kind: string;
+	phase: string | null;
+	lastRunAt: string | null;
+	error: string | null;
+	/** The import waiting for review, if any. */
+	proposalId: string | null;
+	/** The last run's skips, per reason (counts without rows). */
+	skippedBy: SyncSkipCounts;
+}
+export interface FeedTrailStep {
+	eventId: string;
+	at: string;
+	outcome: "created" | "merged" | "updated";
+	landed: FeedLanding;
+}
+export interface FeedTrailEdge {
+	eventId: string;
+	at: string;
+	relationType: string | null;
+	fromEntityId: string | null;
+	toEntityId: string | null;
 }
 export interface KindIntake {
 	kind: string;
@@ -38642,7 +38762,7 @@ export interface RoomCards {
 }
 /**
  * What a session's room reads of its work (frame read `sessions.room`, tRPC
- * `focusSessions.room`, frame contract 42): the cards of the session the
+ * `focusSessions.room`, frame contract 44): the cards of the session the
  * room's channel belongs to, from {@link roomCards}. `sessionId: null` = the
  * channel is not a session's room (no cards, and not a failure). A section
  * that failed to read is in `cards.unavailable`, never folded into "no
@@ -51232,6 +51352,37 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				enabled: boolean;
 				ruleId?: string | undefined;
+			};
+		}>;
+		sourceFeed: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				connectionId: string;
+				cursor?: string | undefined;
+				kind?: string | undefined;
+				limit?: number | undefined;
+				outcome?: "created" | "merged" | "skipped" | "updated" | "waiting" | undefined;
+				since?: string | undefined;
+			};
+			meta: object;
+			output: {
+				kinds: SourceFeedKindSummary[];
+				nextCursor: string | null;
+				rows: SourceFeedRow[];
+				since: string;
+			};
+		}>;
+		sourceFeedTrail: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				at: string;
+				connectionId: string;
+				eventId: string;
+			};
+			meta: object;
+			output: {
+				edges: FeedTrailEdge[];
+				extracted: FeedTrailStep[];
+				record: FeedTrailStep;
+				truncated: boolean;
 			};
 		}>;
 		status: import("@trpc/server").TRPCQueryProcedure<{
@@ -67266,6 +67417,61 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: StorageUsage;
+		}>;
+	}>>;
+	podPurpose: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		get: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				canManage: boolean;
+				purpose: PodPurpose | null;
+				scope: PodScopeText;
+				suggested: PodPurposeKind | null;
+			};
+		}>;
+		set: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				kind: "personal" | "team";
+				source?: "admin" | "onboarding" | undefined;
+				subjectName?: string | null | undefined;
+			};
+			meta: object;
+			output: {
+				canManage: boolean;
+				purpose: PodPurpose | null;
+				scope: PodScopeText;
+				suggested: PodPurposeKind | null;
+			};
 		}>;
 	}>>;
 	preferences: import("@trpc/server").TRPCBuiltRouter<{

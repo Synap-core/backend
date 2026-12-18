@@ -1,6 +1,6 @@
 /**
  * A session's room cards (`session-room-read.ts`, tRPC `focusSessions.room`,
- * frame read `sessions.room`, frame contract 42), through the real door on
+ * frame read `sessions.room`, frame contract 44), through the real door on
  * PGlite: the session the channel names is read on the viewer's floor (the
  * channel's rule, then the session's), every section reads on the real
  * schema (none `unavailable`), and the cards say what the session holds: a

@@ -50,6 +50,7 @@ import { links } from "../schema/links.js";
 import { waits } from "../schema/waits.js";
 import { eventOutbox } from "../schema/event-outbox.js";
 import { writeReceipts } from "../schema/write-receipts.js";
+import { connectionSyncState } from "../schema/connection-sync-state.js";
 
 /**
  * A single column the runtime requires to exist.
@@ -2642,6 +2643,19 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "delivered_at",
     addedBy: "0543_write_receipts_operations.sql",
   },
+  // Connection sync state (0547): each person's sync run state and intake
+  // rules, off the shared provider tool row. Absence means every sync run
+  // fails at its lease (42P01) and the intake-rule doors fail.
+  {
+    table: "connection_sync_state",
+    column: "state",
+    addedBy: "0547_connection_sync_state.sql",
+  },
+  {
+    table: "connection_sync_state",
+    column: "intake",
+    addedBy: "0547_connection_sync_state.sql",
+  },
 
   // session_runners — who holds a session's change-feed wait (0342). Absence
   // means every wait named by a conversation would fail its runner stamp
@@ -3861,6 +3875,9 @@ const REQUIRED_INDEX_TABLES = [
   // principal, door, key and request"; the claim conflicts on it. The purge
   // reads `write_receipts_created_at_idx`.
   writeReceipts,
+  // Connection sync state (0547): the owner reads (a disconnect's clear, a
+  // connection's feed) look rows up by `connection_sync_state_connection_idx`.
+  connectionSyncState,
 ] as const;
 
 /** Every index declared in the drizzle schema but absent from the live DB. */

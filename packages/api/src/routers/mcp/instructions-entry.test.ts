@@ -74,20 +74,36 @@ async function toolsNamedIn(text: string): Promise<string[]> {
 describe("entry-key MCP instructions", () => {
   it("name only entry tools (derived from tools.list())", async () => {
     const named = await toolsNamedIn(liveInstructions("entry"));
-    // Non-vacuity: the scan sees the loop's tools.
-    expect(named.length).toBeGreaterThanOrEqual(8);
-    expect(named).toContain("synap_wait_for_answer");
+    // Non-vacuity: the scan sees the tools the four lines name (R5 P3).
+    expect(named).toEqual(
+      expect.arrayContaining([
+        "synap_ask",
+        "synap_start_session",
+        "synap_load_skill",
+      ])
+    );
     const entry = new Set<string>(entryToolNames());
     expect(named.filter((n) => !entry.has(n))).toEqual([]);
   });
 
-  it("the same scan DOES catch the full reflexes naming non-entry tools (the guard can fire)", async () => {
+  it("the same scan DOES catch a text naming non-entry tools (the guard can fire)", async () => {
+    const entry = new Set<string>(entryToolNames());
+    const outside = (
+      await toolsNamedIn("Use `remember_fact`, then `evaluate_session`.")
+    ).filter((n) => !entry.has(n));
+    expect(outside).toEqual(["synap_remember_fact", "synap_evaluate_session"]);
+  });
+
+  it("the full reflexes keep the one-space rule's tools, which an entry key is not told", async () => {
+    // The pinned one-space reflex (one-space-per-domain.tripwire.test.ts)
+    // names `file_into_project`: a full key lists it, an entry key does not,
+    // so only the full text carries the line.
     const entry = new Set<string>(entryToolNames());
     const outside = (await toolsNamedIn(SYNAP_INSTRUCTIONS)).filter(
       (n) => !entry.has(n)
     );
-    expect(outside).toContain("synap_remember_fact");
-    expect(outside).toContain("synap_evaluate_session");
+    expect(outside).toContain("synap_file_into_project");
+    expect(liveInstructions("entry")).not.toContain("**One space per domain**");
   });
 
   it("teach the way to the rest: every live group as a tools: ref", () => {
@@ -100,41 +116,14 @@ describe("entry-key MCP instructions", () => {
     expect(text).not.toMatch(/reconnect|next conversation/i);
   });
 
-  it("teach the question protocol: `Q-<id8>` in chat, `relay_answer` verbatim, close open asks before complete", () => {
+  it("point multi-step work at `start_session`, whose reply carries the loop", () => {
     const text = liveInstructions("entry");
-    expect(text).toContain("`Q-<id8>`");
-    expect(text).toContain("`relay_answer`, words verbatim");
-    expect(text.indexOf("close open asks")).toBeLessThan(
-      text.indexOf("`complete_session`")
-    );
-  });
-
-  it("keep the work loop: ask in the room, then wait", () => {
-    const text = liveInstructions("entry");
-    for (const token of [
-      "`start_session`",
-      "`owner:'human'`",
-      "`wait_for_answer`",
-      "`post_message`",
-      "`session.channelId`",
-      "`complete_session`",
-    ]) {
-      expect(text).toContain(token);
-    }
-  });
-
-  it("teach a typed `ask` on the human-owned slot, in the hand-back clause", () => {
-    // `ask` is also reflex 1 (recall), so slice the clause rather than grep.
-    const text = liveInstructions("entry");
-    const clause = text.slice(
-      text.indexOf("`blockedReason`"),
-      text.indexOf("`wait_for_answer`")
-    );
-    expect(clause).toContain("`ask`");
-    expect(clause).toContain("`recommended`");
-    for (const mode of ["confirm", "choose", "form", "act", "provide"]) {
-      expect(clause).toContain(mode);
-    }
+    expect(text).toContain("`start_session`");
+    expect(text).toContain("`workLoop`");
+    // The loop itself left the always-on text (it is in the reply).
+    expect(text).not.toContain("`wait_for_answer`");
+    expect(text).not.toContain("`relay_answer`");
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(900);
   });
 
   it("legacy / builder keys keep today's reflexes; entry keys get the entry text", () => {

@@ -314,7 +314,29 @@
  *      never sends them (the cell would find no page), so it holds the
  *      bundle. From 41 the shape also holds a page's fields and the most
  *      pages a show carries.
- *  42  a session's room carries its orchestration (lane E of the channel
+ *  42  the Engine's river (founder, 17 Dec 2026, direction C and its
+ *      categories "Set 2", document 9adbdc3e): each automation of
+ *      `engine.map` carries `autonomy` (how far it goes alone: `run`,
+ *      `tell`, `propose`, `alone`, `agent`), `produces` (`process`,
+ *      `written`, `message`, `outside`, `created`, `changed`, `nothing`) and
+ *      `creates` (the kinds it creates), each from its stored flow by ONE
+ *      rule (`classifyEngineFlow`, `engine-river.ts`); a map selection may
+ *      name a `river` pick (a box, a band or the person's ribbon,
+ *      `engineRiverPickId`, `MAP_SELECTION_TYPES`). A bundle that draws the
+ *      river needs 42: a pod on 41 sends no categories (the frame then
+ *      keeps its pill map). From 42 the shape holds the `river`
+ *      map selection type.
+ *  43  a playbook's run, drawable (finding bb3d3374): `sessions.get` answers
+ *      the lean session read AND `process`, the process its run follows
+ *      (`sessionGetAnswer`, `SessionProcessFrame`: its playbook and its
+ *      stages, the session's own first, else the run's frozen definition,
+ *      else its playbook's; `unavailable` when that read failed, never an
+ *      empty process). The lean
+ *      read names no step and no playbook, so a run cell built for 42 had
+ *      nothing to draw. A bundle that draws a run needs 43: a pod on 42 sends
+ *      no process, so it holds the bundle. The op tables are unchanged: the
+ *      recorded shape is 42's.
+ *  44  a session's room carries its orchestration (lane E of the channel
  *      wave, founder 16 Dec 2026, plan b70cb81c; `session-room/index.ts`):
  *      the read `sessions.room` (`channelId`: `focusSessions.room`'s answer,
  *      `SessionRoomAnswer`, the cards of the session that channel belongs
@@ -323,7 +345,7 @@
  *      `CELL_BRIDGE_SYNAP_ONLY_READ_OPS`), and the block action
  *      `stop-session` (`focusSessions.detachAgent` with `removeAs: "stop"`,
  *      bound to the agent the child card showed). A bundle that declares the
- *      read, or sends the action, needs 42; a pod on 41 would refuse both, so
+ *      read, or sends the action, needs 44; a pod on 43 would refuse both, so
  *      it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 42;
+export const CELL_BRIDGE_CONTRACT_VERSION = 44;

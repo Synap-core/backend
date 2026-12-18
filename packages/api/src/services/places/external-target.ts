@@ -35,9 +35,9 @@ interface WebLocation {
  *           (`https://www.google.com/calendar/event?eid=…`, sometimes
  *           calendar.google.com). Contacts store no url (People resources
  *           have no documented web url).
- * Gmail is deliberately ABSENT: the mail kind syncs correspondents, not
- * threads, and Gmail's web thread url is undocumented, so no thread link is
- * stored. Notion has no sync yet. Add a host here together with the mapper
+ * Gmail is deliberately ABSENT: a mail thread lands as a channel, not an
+ * entity with a link, and Gmail's web thread url is undocumented, so no
+ * thread link is stored. Notion has no sync yet. Add a host here together with the mapper
  * that writes it, never ahead of it.
  */
 const PROVIDER_WEB_LOCATIONS: Record<string, readonly WebLocation[]> = {

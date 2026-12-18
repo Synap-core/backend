@@ -85,6 +85,8 @@ export const CELL_BRIDGE_READ_OPS = {
   // `focusSessions.getLean`, `playbooks.process`, `playbooks.scorecard`,
   // `projects.get` with its pillars (`projectPillarsAnswer`).
   // `playbookIds` (frame contract 8): several processes in one read.
+  // `sessions.get` also carries the process its run follows (frame contract
+  // 43, `sessionGetAnswer`): the lean read alone names no step.
   "sessions.get": ["id"],
   // ONE question of a session (frame contract 23): the stored slot with its
   // answer, the asker and the viewer's role, read on the viewer's own floor
@@ -344,7 +346,7 @@ export const CELL_BRIDGE_READ_OPS = {
   "chat.members": ["channelId"],
   "chat.mentionables": ["channelId", "query", "kinds", "limit"],
   "chat.search": ["channelId", "query", "limit"],
-  // A SESSION'S ROOM (frame contract 42, `session-room-read.ts`, lane E of
+  // A SESSION'S ROOM (frame contract 44, `session-room-read.ts`, lane E of
   // the channel wave, founder 16 Dec 2026): `sessions.room` is
   // `focusSessions.room`, the cards the room of a session draws from the
   // session's state (`roomCards`: a plan to approve, the child work, the
@@ -386,7 +388,7 @@ export function isCellBridgeReadOp(op: unknown): op is CellBridgeReadOp {
  * Synap's own card, whose Approve and Reject (`act`) are Synap-only too.
  * The room's `chat.mentionables` and `chat.search` (frame contract 37, the
  * channel wave) too: who and what the viewer may name, and what was said,
- * are the person's. So is `sessions.room` (frame contract 42): the plans,
+ * are the person's. So is `sessions.room` (frame contract 44): the plans,
  * child work and results of a session are the person's work, read only by
  * Synap's own room.
  */
@@ -399,7 +401,7 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     "chat.mentionables",
     "chat.search",
     "proposals.get",
-    // Frame contract 42: what a session's room shows of its work.
+    // Frame contract 44: what a session's room shows of its work.
     "sessions.room",
   ]);
 
@@ -674,7 +676,7 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // the frame's lens.
   "chat.mentionables": "unaffected",
   "chat.search": "unaffected",
-  // A session's room cards (frame contract 42): the session of the ONE
+  // A session's room cards (frame contract 44): the session of the ONE
   // channel it names, never the frame's lens.
   "sessions.room": "unaffected",
 };
@@ -1582,6 +1584,101 @@ function activatorsOf(subjectProfile: unknown, row: unknown) {
     });
 }
 
+/** One step of a playbook, or of the process a run follows, as a frame reads it (`playbookStagesFrame`). */
+export type PlaybookStageFrame = {
+  key: string;
+  name: string;
+  goal: string;
+  description: string | null;
+  category: string | null;
+  /** The subject status this step works in, and the one its approved work reaches. */
+  subjectStatus: string | null;
+  onApproved: string | null;
+  /** What the step waits for: a person, a check, or a named proposal. */
+  gate: { kind: string; proposalType: string | null } | null;
+  runner: PlaybookRunnerFrame | null;
+  criteria: Array<{
+    key: string;
+    label: string | null;
+    statement: string;
+    check: string | null;
+  }>;
+  expectedOutputs: Array<{
+    key: string | null;
+    kind: string;
+    label: string;
+    owner: "human" | "agent" | null;
+  }>;
+};
+
+/**
+ * A playbook's or a run's stages as a frame reads them (`playbooks.get`,
+ * `sessions.get` `process`): each with its gate, runner, criteria and
+ * expected outputs, trimmed; never its tools, guidance or prompts. At most
+ * `MAX_STAGES`.
+ */
+export function playbookStagesFrame(stages: unknown): PlaybookStageFrame[] {
+  return (Array.isArray(stages) ? stages : [])
+    .slice(0, MAX_STAGES)
+    .map(recordOf)
+    .filter((s) => typeof s.key === "string" || typeof s.name === "string")
+    .map((s) => ({
+      key: textOrNull(s.key, 120) ?? textOrNull(s.name, 120) ?? "",
+      name: textOrNull(s.name, 200) ?? textOrNull(s.key, 200) ?? "",
+      goal: textOrNull(s.goal, 1000) ?? "",
+      description: textOrNull(s.description, 500),
+      category: textOrNull(s.category, 32),
+      subjectStatus: textOrNull(s.subjectStatus, 200),
+      onApproved: textOrNull(s.onApproved, 200),
+      gate: textOrNull(recordOf(s.gate).kind, 32)
+        ? {
+            kind: textOrNull(recordOf(s.gate).kind, 32)!,
+            proposalType: textOrNull(recordOf(s.gate).proposalType, 64),
+          }
+        : typeof recordOf(s.gate).proposalType === "string"
+          ? {
+              // an awaited gate: no `kind`, only the proposal it waits for
+              kind: "awaits",
+              proposalType: textOrNull(recordOf(s.gate).proposalType, 64),
+            }
+          : null,
+      runner: runnerOf(s.runner),
+      criteria: (Array.isArray(s.criteria) ? s.criteria : [])
+        .slice(0, 30)
+        .map(recordOf)
+        .filter(
+          (c) => typeof c.key === "string" && typeof c.statement === "string"
+        )
+        .map((c) => ({
+          key: String(c.key).slice(0, 120),
+          label: textOrNull(c.label, 200),
+          statement: String(c.statement).slice(0, 500),
+          check:
+            typeof c.check === "string"
+              ? textOrNull(c.check, 64)
+              : textOrNull(recordOf(c.check).kind, 64),
+        })),
+      expectedOutputs: (Array.isArray(s.expectedOutputs)
+        ? s.expectedOutputs
+        : []
+      )
+        .slice(0, 30)
+        .map(recordOf)
+        .filter((o) => typeof o.label === "string" || typeof o.key === "string")
+        .map((o) => ({
+          key: textOrNull(o.key, 120),
+          kind: textOrNull(o.kind, 64) ?? "output",
+          label: textOrNull(o.label, 200) ?? textOrNull(o.key, 200) ?? "",
+          owner:
+            o.owner === "human"
+              ? "human"
+              : o.owner === "agent"
+                ? "agent"
+                : null,
+        })),
+    }));
+}
+
 /**
  * The `playbooks.get` answer: ONE playbook as the flow-map adapter reads a
  * playbook row (`fromPlaybook`): its definition with the stages (criteria and
@@ -1610,31 +1707,7 @@ export function playbookGetAnswer(answer: unknown): {
     description: string | null;
   }>;
   schedule: { cron: string; timezone: string | null; on: boolean } | null;
-  stages: Array<{
-    key: string;
-    name: string;
-    goal: string;
-    description: string | null;
-    category: string | null;
-    /** The subject status this step works in, and the one its approved work reaches. */
-    subjectStatus: string | null;
-    onApproved: string | null;
-    /** What the step waits for: a person, a check, or a named proposal. */
-    gate: { kind: string; proposalType: string | null } | null;
-    runner: PlaybookRunnerFrame | null;
-    criteria: Array<{
-      key: string;
-      label: string | null;
-      statement: string;
-      check: string | null;
-    }>;
-    expectedOutputs: Array<{
-      key: string | null;
-      kind: string;
-      label: string;
-      owner: "human" | "agent" | null;
-    }>;
-  }>;
+  stages: PlaybookStageFrame[];
   workspaceId: string | null;
   updatedAt: string | null;
 } {
@@ -1678,67 +1751,7 @@ export function playbookGetAnswer(answer: unknown): {
             on: schedule.on === true,
           }
         : null,
-    stages: (Array.isArray(p.stages) ? p.stages : [])
-      .slice(0, MAX_STAGES)
-      .map(recordOf)
-      .filter((s) => typeof s.key === "string" || typeof s.name === "string")
-      .map((s) => ({
-        key: textOrNull(s.key, 120) ?? textOrNull(s.name, 120) ?? "",
-        name: textOrNull(s.name, 200) ?? textOrNull(s.key, 200) ?? "",
-        goal: textOrNull(s.goal, 1000) ?? "",
-        description: textOrNull(s.description, 500),
-        category: textOrNull(s.category, 32),
-        subjectStatus: textOrNull(s.subjectStatus, 200),
-        onApproved: textOrNull(s.onApproved, 200),
-        gate: textOrNull(recordOf(s.gate).kind, 32)
-          ? {
-              kind: textOrNull(recordOf(s.gate).kind, 32)!,
-              proposalType: textOrNull(recordOf(s.gate).proposalType, 64),
-            }
-          : typeof recordOf(s.gate).proposalType === "string"
-            ? {
-                // an awaited gate: no `kind`, only the proposal it waits for
-                kind: "awaits",
-                proposalType: textOrNull(recordOf(s.gate).proposalType, 64),
-              }
-            : null,
-        runner: runnerOf(s.runner),
-        criteria: (Array.isArray(s.criteria) ? s.criteria : [])
-          .slice(0, 30)
-          .map(recordOf)
-          .filter(
-            (c) => typeof c.key === "string" && typeof c.statement === "string"
-          )
-          .map((c) => ({
-            key: String(c.key).slice(0, 120),
-            label: textOrNull(c.label, 200),
-            statement: String(c.statement).slice(0, 500),
-            check:
-              typeof c.check === "string"
-                ? textOrNull(c.check, 64)
-                : textOrNull(recordOf(c.check).kind, 64),
-          })),
-        expectedOutputs: (Array.isArray(s.expectedOutputs)
-          ? s.expectedOutputs
-          : []
-        )
-          .slice(0, 30)
-          .map(recordOf)
-          .filter(
-            (o) => typeof o.label === "string" || typeof o.key === "string"
-          )
-          .map((o) => ({
-            key: textOrNull(o.key, 120),
-            kind: textOrNull(o.kind, 64) ?? "output",
-            label: textOrNull(o.label, 200) ?? textOrNull(o.key, 200) ?? "",
-            owner:
-              o.owner === "human"
-                ? "human"
-                : o.owner === "agent"
-                  ? "agent"
-                  : null,
-          })),
-      })),
+    stages: playbookStagesFrame(p.stages),
     workspaceId: textOrNull(p.workspaceId, 64),
     updatedAt: isoOrNull(p.updatedAt),
   };
@@ -2037,6 +2050,53 @@ export function automationRunAnswer(answer: unknown): AutomationRunFrameRow & {
       completedAt: isoOrNull(s.completedAt),
     })),
     workspaceId: textOrNull(run.workspaceId, 64),
+  };
+}
+
+/**
+ * The process a playbook's run follows, as `sessions.get` carries it (frame
+ * contract 43): its playbook and its stages in order, as a person reads them:
+ * the session's own stages (seeded from its playbook at instantiate), else
+ * the run's frozen definition, else its playbook's; never a later edit of the
+ * playbook. `stages: []` = the session follows no process (a true state); a
+ * failed read is `unavailable`, never an empty process.
+ */
+export type SessionProcessFrame =
+  | {
+      status: "ok";
+      playbookId: string | null;
+      stages: PlaybookStageFrame[];
+    }
+  | { status: "unavailable"; reason: string };
+
+/**
+ * The `sessions.get` answer: the session's lean read
+ * (`focusSessions.getLean`, unchanged) and the `process` its run follows
+ * (`SessionProcessFrame`), which the lean read does not carry: a run cell
+ * draws its steps from it. `process` is what the pod read (`{ playbookId,
+ * stages }`, the stages trimmed by `playbookStagesFrame`), or `null` when that
+ * read failed. An answer without a session was not that read: it throws.
+ */
+export function sessionGetAnswer<T extends object>(
+  lean: T,
+  process: { playbookId: string | null; stages: unknown } | null
+): T & { process: SessionProcessFrame } {
+  const session = recordOf(recordOf(recordOf(lean).continuation).session);
+  if (typeof session.id !== "string") {
+    throw new Error("The session could not be read.");
+  }
+  return {
+    ...lean,
+    process: process
+      ? {
+          status: "ok",
+          playbookId: textOrNull(process.playbookId, 64),
+          stages: playbookStagesFrame(process.stages),
+        }
+      : {
+          status: "unavailable",
+          reason: "The steps of this run could not be read.",
+        },
   };
 }
 

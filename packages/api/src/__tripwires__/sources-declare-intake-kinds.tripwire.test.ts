@@ -76,6 +76,8 @@ const MESSAGE_DOORS: Record<
   "services/connectors/messaging-history-import.ts": {
     tools: ["unipile_linkedin"],
   },
+  // The connection sync's channel records (a Gmail thread and its messages).
+  "services/event-sync/land-channel-records.ts": { tools: ["google"] },
   // The sink's own door; its callers are scanned.
   "services/connectors/land-inbound-message.ts": { notADoor: "the-sink" },
   // A verb's answer: records land because someone asked (a tool's action).
