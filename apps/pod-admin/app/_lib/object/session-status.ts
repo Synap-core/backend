@@ -192,14 +192,17 @@ export function sessionMoves(s: SessionStatusFacts): SessionMoves {
 /**
  * Whether the header's primary move is the page's ONE filled button. It
  * steps back (flat) when getting the work run is the next move (nobody runs
- * it), and while a change is open on the page: its Approve is then the one
- * filled button (review 0d30741a: Close and Approve were both filled).
+ * it), while a change is open on the page: its Approve is then the one
+ * filled button (review 0d30741a: Close and Approve were both filled), and
+ * while an agent's hand-back leads the page: answering it is the next move
+ * (decision 79eb0b7b).
  */
 export function primaryMoveFilled(input: {
   runIsTheNextMove: boolean;
   changeOpen: boolean;
+  handBackOpen?: boolean;
 }): boolean {
-  return !input.runIsTheNextMove && !input.changeOpen;
+  return !input.runIsTheNextMove && !input.changeOpen && !input.handBackOpen;
 }
 
 // ─── Who started it ──────────────────────────────────────────────────────────

@@ -97,7 +97,10 @@ import {
   type PullRequestRef,
   type PullRequestStateFacts,
 } from "@synap-core/types";
-import type { OpenBlocker } from "@synap-core/types/connections";
+import {
+  releaseOnWords,
+  type OpenBlocker,
+} from "@synap-core/types/connections";
 import type { RecordedHold } from "@synap-core/types/lifecycle";
 import { readDependencyState } from "../links/dependency-links.js";
 import { holdNextMove } from "../status/next-move.js";
@@ -2994,11 +2997,15 @@ export function deriveNextMove(input: {
         dropped.length > 1
           ? ` (and ${dropped.length - 1} more dropped blocker(s))`
           : "";
+      // Released by a PR's merge: the PR was closed without merging.
+      const ended = gone.releaseOn
+        ? `, and ${releaseOnWords(gone.releaseOn, true)}`
+        : `, which ended without delivering${how}`;
       return {
         kind: "blocker_dropped",
         actor: "ai",
         label: `Re-plan without ${name}`,
-        reason: `This session waited on ${name}, which ended without delivering${how}${others}. Its work cannot go ahead as planned: let that dependency go if the work no longer needs it (it is released and kept as history, never deleted), or wait on the session that retries it instead.`,
+        reason: `This session waited on ${name}${ended}${others}. Its work cannot go ahead as planned: let that dependency go if the work no longer needs it (it is released and kept as history, never deleted), or wait on the session that retries it instead.`,
         ...(gone.kind === "session" ? { sessionId: gone.id } : {}),
       };
     }
@@ -3011,11 +3018,15 @@ export function deriveNextMove(input: {
       const state = first.status
         ? `still ${resolveStatusLabel(first.status).toLowerCase()}`
         : "not finished";
+      // Released by a PR's merge, not by the session ending.
+      const why = first.releaseOn
+        ? `, and ${releaseOnWords(first.releaseOn)}`
+        : `, which is ${state}`;
       return {
         kind: "waiting_on_session",
         actor: "none",
         label: `Waiting on ${name}`,
-        reason: `This session is blocked by ${name}, which is ${state}${others}; its work waits until that settles.`,
+        reason: `This session is blocked by ${name}${why}${others}; its work waits until that settles.`,
         sessionId: first.id,
       };
     }

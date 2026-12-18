@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const pod = vi.hoisted(() => ({ query: vi.fn() }));
-vi.mock("./pod-trpc", () => ({ callPodQuery: pod.query }));
+vi.mock("./pod-trpc", () => ({ callPodQueryAnonymous: pod.query }));
 
 import {
   POD_THEME_TTL_MS,
@@ -42,12 +42,7 @@ describe("the pod's theme", () => {
     const css = await themeStylesheet();
     expect(css).toContain("--heroui-radius-large: 20px;");
     // No cookie: the sign-in page is themed too.
-    expect(pod.query).toHaveBeenCalledWith(
-      "consoleTheme.get",
-      undefined,
-      expect.any(Headers)
-    );
-    expect([...(pod.query.mock.calls[0][2] as Headers).keys()]).toEqual([]);
+    expect(pod.query).toHaveBeenCalledWith("consoleTheme.get");
   });
 
   it("is reused inside the TTL and read again after it", async () => {

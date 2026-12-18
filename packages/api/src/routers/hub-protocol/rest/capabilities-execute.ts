@@ -367,7 +367,15 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
 
       switch (outcome.kind) {
         case "not_found":
-          return c.json({ error: outcome.message }, 404);
+          // A limit carries the marketplace offer (`enhance`), the same block
+          // MCP forwards: any AI on any door grows the pod instead of stopping.
+          return c.json(
+            {
+              error: outcome.message,
+              ...(outcome.enhance ? { enhance: outcome.enhance } : {}),
+            },
+            404
+          );
         case "deny":
           // The refusal carries WHAT to enable and WHERE (`enable.hint` +
           // `enable.url`) — a 403 that only says "refused" is the dead end this

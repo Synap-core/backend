@@ -41,6 +41,9 @@ import {
   FRAME_ROOM_PROTOCOL_VERSION,
   FRAME_TURN_MESSAGE_TYPES,
   FRAME_TURN_PROTOCOL_VERSION,
+  FRAME_ROOM_EVENT_KINDS,
+  FRAME_ROOM_EVENT_PROTOCOL_VERSION,
+  FRAME_ROOM_EVENT_TYPE,
   SURFACE_CONTEXT_FIELDS,
 } from "./index.js";
 import {
@@ -114,7 +117,10 @@ import {
  * `creates`) and adds the `river` map selection (`mapSelectionTypes`).
  * 43 changes `sessions.get`'s answer (`process`), not the tables: its
  * shape is 42's.
- * 44 adds the read `sessions.room` and the block action `stop-session`.
+ * 46 adds the live room's host message (`roomEvent`: its version, its type
+ * and its kinds, `room-events.ts`); 44 and 45 were held for lanes E and R1
+ * and never released.
+ * 47 adds the read `sessions.room` and the block action `stop-session`.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -158,7 +164,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   41: "eb94deef8671906c8a84b91d68b0c2267c585877183736a5d3591eeb26a9213f",
   42: "16d972a1ff3b90976e28f53cbb0cfd3d730d6c33ede1ed0f5b49244dd659996d",
   43: "16d972a1ff3b90976e28f53cbb0cfd3d730d6c33ede1ed0f5b49244dd659996d",
-  44: "eb311809867a851da35c6381ded29b6b49981947aa5da05ea9a908608d59433e",
+  46: "6f34833e0a5ce9866e427c5262b4fd8c67cb15db5ab8f67445b0c58f50f71cf7",
+  47: "60a296a2d6025a174aad98ffa289eb43cd13c61ac8d543a00d0edd1644125d4e",
 };
 
 describe("the frame contract's version", () => {
@@ -203,6 +210,11 @@ describe("the frame contract's version", () => {
           spaceNarrowOps: [...CELL_BRIDGE_SPACE_NARROW_OPS].sort(),
           mapSelectionTypes: MAP_SELECTION_TYPES,
           commandBarPage: [...COMMAND_BAR_PAGE_FIELDS, COMMAND_BAR_PAGES_MAX],
+          roomEvent: [
+            FRAME_ROOM_EVENT_PROTOCOL_VERSION,
+            FRAME_ROOM_EVENT_TYPE,
+            ...FRAME_ROOM_EVENT_KINDS,
+          ],
         })
       )
       .digest("hex");
@@ -348,8 +360,8 @@ describe("the frame contract's version", () => {
     ]);
   });
 
-  it("is at least 44 from a session's room cards on (sessions.room, Stop a child's run)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(44);
+  it("is at least 47 from a session's room cards on (sessions.room, Stop a child's run)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(47);
     expect(CELL_BRIDGE_READ_OPS["sessions.room"]).toEqual(["channelId"]);
     expect(BLOCK_ACTION_SLUGS).toContain("stop-session");
   });

@@ -504,7 +504,7 @@ describe("the proposal card's actions: approve and reject in place (frame contra
   });
 });
 
-describe("a child card's Stop (frame contract 44)", () => {
+describe("a child card's Stop (frame contract 47)", () => {
   const CHILD = "55555555-5555-4555-8555-555555555555";
   const child = (over: Partial<RoomChildCard> = {}): RoomChildCard => ({
     sessionId: CHILD,

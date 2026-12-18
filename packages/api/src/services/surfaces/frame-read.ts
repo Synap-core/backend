@@ -118,7 +118,7 @@
  *  14. SYNAP-ONLY READS (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`: `chat.channel`,
  *      `chat.messages`, `chat.members`, and from frame contract 37 the
  *      room's `chat.mentionables` and `chat.search`; `proposals.get`; from
- *      frame contract 44 a session room's cards, `sessions.room`;
+ *      frame contract 47 a session room's cards, `sessions.room`;
  *      founder default of the renderers
  *      wave review, 15 Dec 2026, open to override): the same fence as
  *      `chat.send`. Only an installed cell of a renderer bundle from Synap
@@ -212,6 +212,10 @@ import {
   readProjectWorkGraph,
   readProjectEntitiesCount,
   readProjectEntitiesWindow,
+  readProjectAskAnswer,
+  readProjectFindThings,
+  readProjectMentionables,
+  readProjectSearchRecords,
   runEngineAcrossProjectSpaces,
   runFrameReadOp,
 } from "./frame-read-ops.js";
@@ -846,6 +850,39 @@ export interface CallerProjectSpaces {
   names: ReadonlyMap<string, string>;
 }
 
+/**
+ * The composer's `@` and `#` with no room (the command bar, wave 6f5b924c):
+ * a project lens scopes it like the project's other palette reads. With a
+ * channel, the room scopes it whatever the lens (`chat.mentionables` is
+ * `unaffected`).
+ */
+function isChannelLessMentionables(
+  op: string,
+  params: Record<string, unknown>
+): boolean {
+  return (
+    op === "chat.mentionables" &&
+    !(typeof params.channelId === "string" && params.channelId.length > 0)
+  );
+}
+
+/**
+ * Whether a project lens reads `op` across the project's spaces: per space
+ * (`CELL_BRIDGE_PROJECT_SPACE_OPS`), once over the project
+ * (`CELL_BRIDGE_PROJECT_MERGED_OPS`), or the room-less `chat.mentionables`.
+ * Every other op reads in the host's one space.
+ */
+function readsAcrossProject(
+  op: string,
+  params: Record<string, unknown>
+): boolean {
+  return (
+    (CELL_BRIDGE_PROJECT_SPACE_OPS as ReadonlySet<string>).has(op) ||
+    (CELL_BRIDGE_PROJECT_MERGED_OPS as ReadonlySet<string>).has(op) ||
+    isChannelLessMentionables(op, params)
+  );
+}
+
 const projectSpacesMemo = shortMemo<CallerProjectSpaces | null>(
   PROJECT_SPACES_MEMO_MS,
   1_000
@@ -1127,11 +1164,7 @@ export async function frameRead(
     }
     // A project lens: the space ops read across the project's spaces the
     // caller reads. A project the caller cannot see reads nothing.
-    if (
-      input.projectId &&
-      (CELL_BRIDGE_PROJECT_SPACE_OPS.has(op) ||
-        CELL_BRIDGE_PROJECT_MERGED_OPS.has(op))
-    ) {
+    if (input.projectId && readsAcrossProject(op, params)) {
       projectSpaces = await callerProjectSpaces(principal, input.projectId);
       if (!projectSpaces) {
         throw new FrameReadError(
@@ -1319,12 +1352,57 @@ export async function frameRead(
   if (
     projectSpaces &&
     input.projectId &&
-    CELL_BRIDGE_PROJECT_MERGED_OPS.has(op)
+    (CELL_BRIDGE_PROJECT_MERGED_OPS.has(op) ||
+      isChannelLessMentionables(op, params))
   ) {
     // A key bound to a space or granted some reads the project's spaces it
     // reads, never the person's whole floor narrowed to the project.
     const limited = Boolean(principal.key) || principal.grant != null;
     const inSpaces = limited ? projectSpaces.ids : undefined;
+    // The command bar's reads on a project's page (wave 6f5b924c): the
+    // project's scope, read once, in the op's own shape.
+    if (op === "find.things") {
+      return readProjectFindThings(
+        ctx,
+        input.projectId,
+        projectSpaces.ids,
+        limited,
+        surface.workspaceId,
+        params
+      );
+    }
+    if (op === "search.records") {
+      return readProjectSearchRecords(
+        ctx,
+        input.projectId,
+        projectSpaces.ids,
+        limited,
+        params
+      );
+    }
+    if (op === "ask.answer") {
+      // A person asks on their own floor; a limited caller in the page's
+      // space (one it reads), never its person's whole floor.
+      const lens = limited
+        ? (surface.workspaceId ?? projectSpaces.ids[0] ?? null)
+        : null;
+      if (limited && !lens) {
+        throw new FrameReadError(
+          403,
+          "FRAME_SPACE_FORBIDDEN",
+          "You cannot read this project."
+        );
+      }
+      return readProjectAskAnswer(ctx, input.projectId, lens, params);
+    }
+    if (op === "chat.mentionables") {
+      return readProjectMentionables(
+        ctx,
+        input.projectId,
+        projectSpaces.ids,
+        params
+      );
+    }
     if (op === "data.kinds") {
       return readProjectDataKinds(ctx, input.projectId, inSpaces);
     }

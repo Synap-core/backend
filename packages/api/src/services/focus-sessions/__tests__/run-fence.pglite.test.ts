@@ -170,6 +170,8 @@ function asRun<T>(
     key?: string;
     conv?: string;
     state?: string;
+    verdict?: string;
+    reason?: string;
   },
   fn: () => Promise<T>
 ): Promise<T> {
@@ -177,6 +179,8 @@ function asRun<T>(
   const headers: Record<string, string> = {
     "x-synap-runner": "synap-worker/1.13.1",
     ...(o.session ? { "x-synap-session": o.session } : {}),
+    ...(o.verdict ? { "x-synap-run-verdict": o.verdict } : {}),
+    ...(o.reason ? { "x-synap-run-reason": encodeURIComponent(o.reason) } : {}),
   };
   return runWithCallingKey(key, () =>
     runWithClientKey(
@@ -511,6 +515,41 @@ describe("a replaced run stays replaced", () => {
     for (const r of rows) {
       expect(r.fenced_at).not.toBeNull();
       expect(r.run_epoch).toBe(1);
+    }
+  });
+
+  it("a replaced run's late end keeps its verdict and reason off its row: the session reads the stop, not the run's own word", async () => {
+    const s = await session();
+    const old = proc("laptop");
+    await claim(s, old);
+    await q(
+      `update session_runners set last_seen_at = now() - interval '10 minutes' where session_id = $1`,
+      [s]
+    );
+    await claim(s, proc("devbox"));
+    await asRun(
+      {
+        proc: old,
+        session: s,
+        state: "ended",
+        verdict: "blocked",
+        reason: "nobody answered",
+      },
+      () => reportRunnerState({ personId: OWNER, agentUserId: AGENT })
+    );
+    const rows = await q<{
+      fenced_at: string | null;
+      verdict: string | null;
+      verdict_reason: string | null;
+    }>(
+      `select fenced_at, verdict, verdict_reason from session_runners where session_id = $1 and process_key = $2`,
+      [s, old]
+    );
+    expect(rows.length).toBeGreaterThan(0);
+    for (const r of rows) {
+      expect(r.fenced_at).not.toBeNull();
+      expect(r.verdict).toBeNull();
+      expect(r.verdict_reason).toBeNull();
     }
   });
 

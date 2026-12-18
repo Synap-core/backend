@@ -73,6 +73,22 @@ describe("sweepPlan — what one press takes", () => {
     ]);
   });
 
+  it("never takes an import: its row opens its review (finding c0f85980)", () => {
+    const imported = row("import", {
+      proposalType: "capture.graph",
+      targetType: "entity",
+      data: {
+        source: "markdown",
+        sourceDocumentIds: ["d1"],
+        reimport: { files: 13 },
+        operations: [],
+      },
+    });
+    const plan = sweepPlan([imported], null);
+    expect(plan.sweep).toEqual([]);
+    expect(plan.apart).toEqual([{ row: imported, reason: "needs_input" }]);
+  });
+
   it("marks an irreversible or high-risk row, for the reader only", () => {
     expect(sweepMarkOf(row("send", { revertable: false }))).toBe(
       "irreversible"

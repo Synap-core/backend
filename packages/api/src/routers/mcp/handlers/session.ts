@@ -65,6 +65,7 @@ import {
   readLeanSession,
   readSessionDeploys,
 } from "../../../services/focus-sessions/session-lean.js";
+import { readSessionBrief } from "../../../services/focus-sessions/session-brief.js";
 import {
   describeRelayRefusal,
   relaySessionAnswer,
@@ -1121,7 +1122,8 @@ export const sessionHandlers = {
       return ok({ error: `Focus session ${wantedId} not found` });
     }
     // `detail` (C8): `full` (default, as ever) · `lean` (what a wake needs, no
-    // other session's deploys) · `deploys` (the owner's deploys, by commit).
+    // other session's deploys) · `deploys` (the owner's deploys, by commit) ·
+    // `brief` (what a fresh conversation starts from, capped).
     // MCP schemas are ADVISORY, so an off-enum value is answered in words.
     const detail = args.detail ?? "full";
     // How the session is worked (code | work-folder): what its playbook
@@ -1131,6 +1133,14 @@ export const sessionHandlers = {
       import("../../../services/agent-dispatch/work-fit.js").then((m) =>
         m.readSessionWork(session.id)
       );
+    if (detail === "brief") {
+      // The same projection as Hub `GET /focus-sessions/:id?detail=brief`,
+      // capped by construction (`SESSION_BRIEF_MAX_CHARS`).
+      return ok({
+        ...(await readSessionBrief(session, { userId })),
+        ...(ambient?.sessionId ? { inferred: true, via: ambient.source } : {}),
+      });
+    }
     if (detail === "deploys") {
       return ok(
         await readSessionDeploys(session, {

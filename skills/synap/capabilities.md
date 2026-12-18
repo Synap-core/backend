@@ -91,7 +91,7 @@ fabricate, never silent give-up. Provider 200-with-error-body: always check
 
 | You see roughly...                          | Meaning                                                                   | Next step                                                                       |
 | ------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| verb/skill "not found" in this workspace    | No capability by that name is registered here                             | `list_capabilities({query})`; if nothing, tell the user what's missing          |
+| verb/skill "not found" in this workspace    | No capability by that name is registered here: a limit (`enhance`)        | `list_capabilities({query})`; then the `enhance.search`, offer `market.install` |
 | capability "not approved" / DRAFT           | It exists but the user hasn't enabled it yet                              | Hand the user its approval link (never a settings page); don't retry            |
 | a required parameter is missing             | Your `parameters` didn't satisfy the verb's `paramsSchema`                | Re-check `paramsSchema` from discovery, fill the gap, retry once                |
 | no connection / credential for this service | The verb needs a connected account (Gmail, Calendar, …) that isn't set up | Hand the user the connect link; don't retry until connected                     |

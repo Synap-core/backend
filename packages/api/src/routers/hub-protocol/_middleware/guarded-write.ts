@@ -202,6 +202,7 @@ export const SECRET_HUB_WRITE_PATHS: readonly string[] = [
   "/host-jobs/:id/agent-key", // an agent's key for a host job
   "/vault/redeem", // a vault secret's value
   "/forms/:id/rotate-token", // a form's new public token
+  "/focus-sessions/:id/github-pass", // a run's GitHub token
 ];
 
 /**

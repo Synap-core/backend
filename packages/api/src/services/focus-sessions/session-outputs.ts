@@ -43,6 +43,7 @@ import {
   and,
   eq,
   inArray,
+  drizzleSql,
 } from "@synap/database";
 import { normalizeObjectKind } from "@synap-core/types/vocabulary";
 import { effectiveSlotAsk } from "@synap-core/types/ask";
@@ -89,6 +90,15 @@ export interface SessionOutput {
    * entity the title read did not find.
    */
   entityProfile?: EntityProfileRef;
+  /**
+   * What a preview needs to draw it, read in the SAME title reads (no extra
+   * query): the stored file's media type and the document that holds its
+   * bytes. An `entity` output: its own document and its `mimeType` property;
+   * a `document` output: itself, its `mime_type` and its `type` (an `html`
+   * document is a page). Absent for kinds with no file (view, cell, url, …)
+   * and for an object the read did not find.
+   */
+  media?: SessionOutputMedia;
   /** Artifact lifecycle, when an artifact row backs this output. */
   state?: "working" | "kept" | "swept";
   producedAt: Date;
@@ -115,6 +125,16 @@ export interface SessionOutput {
   };
   /** Which ledger(s) reported it — provenance for the join itself. */
   source: Array<"artifact" | "produced_edge" | "expected">;
+}
+
+/** See {@link SessionOutput.media}. */
+export interface SessionOutputMedia {
+  /** The stored media type (`image/png`, `text/html`…); null when none is recorded. */
+  mimeType: string | null;
+  /** The document holding the bytes or the body; null when there is none. */
+  documentId: string | null;
+  /** A `document` output's own type (`html`, `markdown`, `file`…). */
+  documentType?: string;
 }
 
 /** A declared, undelivered slot; `blockedThing` on the outcomes read only. */
@@ -248,6 +268,8 @@ export interface JoinSessionOutputsInput {
   titles: Map<string, string>;
   /** Entity kinds by `entity:<refId>`; absent ⇒ the output carries no kind. */
   entityProfiles?: Map<string, EntityProfileRef>;
+  /** Preview facts by `<kind>:<refId>`; absent ⇒ the output carries none. */
+  media?: Map<string, SessionOutputMedia>;
 }
 
 /**
@@ -305,7 +327,11 @@ export function joinSessionOutputs(
   const keyClaimOf = new Map<string, string>();
   const profileOf = (id: string) => {
     const entityProfile = input.entityProfiles?.get(id);
-    return entityProfile ? { entityProfile } : {};
+    const media = input.media?.get(id);
+    return {
+      ...(entityProfile ? { entityProfile } : {}),
+      ...(media ? { media } : {}),
+    };
   };
 
   for (const a of input.artifacts) {
@@ -621,7 +647,8 @@ async function joinOne(
   const stored = Array.isArray(session.expectedOutputs)
     ? (session.expectedOutputs as ExpectedOutput[])
     : [];
-  if (!stored.some((e) => e?.ask?.lookedAt?.length)) {
+  // The hand-back's `show` is named by the same read (`looked-at.ts`).
+  if (!stored.some((e) => e?.ask?.lookedAt?.length || e?.ask?.show?.length)) {
     return { result, slots: stored };
   }
   const { resolveLookedAtForReader } = await import("./looked-at.js");
@@ -720,7 +747,7 @@ export async function listOutputsForSessions(
         .where(inArray(proposals.id, proposalIds))
     : [];
 
-  const { titles, entityProfiles } = await resolveTitles(database, [
+  const { titles, entityProfiles, media } = await resolveTitles(database, [
     ...artifactRows.map((a) => ({
       kind: a.kind,
       refId: artifactRefId(a as JoinArtifactRow),
@@ -746,6 +773,7 @@ export async function listOutputsForSessions(
         proposals: proposalRows,
         titles,
         entityProfiles,
+        media,
       })
     );
   }
@@ -815,6 +843,7 @@ async function resolveTitles(
 ): Promise<{
   titles: Map<string, string>;
   entityProfiles: Map<string, EntityProfileRef>;
+  media: Map<string, SessionOutputMedia>;
 }> {
   const byKind = new Map<string, Set<string>>();
   for (const r of refs) {
@@ -854,13 +883,23 @@ async function resolveTitles(
             title: entities.title,
             type: entities.type,
             profileId: entities.profileId,
+            // The preview's two facts, projected: never the whole JSONB.
+            documentId: entities.documentId,
+            mimeType: drizzleSql<
+              string | null
+            >`${entities.properties} ->> 'mimeType'`,
           })
           .from(entities)
           .where(inArray(entities.id, entityIds))
       : Promise.resolve([]),
     documentIds.length
       ? database
-          .select({ id: documents.id, title: documents.title })
+          .select({
+            id: documents.id,
+            title: documents.title,
+            type: documents.type,
+            mimeType: documents.mimeType,
+          })
           .from(documents)
           .where(inArray(documents.id, documentIds))
       : Promise.resolve([]),
@@ -902,10 +941,24 @@ async function resolveTitles(
       : Promise.resolve([]),
   ]);
 
+  const media = new Map<string, SessionOutputMedia>();
   for (const r of entityRows) {
     if (r.title) titles.set(`entity:${r.id}`, r.title);
+    if (r.documentId || r.mimeType) {
+      media.set(`entity:${r.id}`, {
+        mimeType: r.mimeType?.trim() || null,
+        documentId: r.documentId ?? null,
+      });
+    }
   }
-  for (const r of documentRows) titles.set(`document:${r.id}`, r.title);
+  for (const r of documentRows) {
+    titles.set(`document:${r.id}`, r.title);
+    media.set(`document:${r.id}`, {
+      mimeType: r.mimeType?.trim() || null,
+      documentId: r.id,
+      documentType: r.type,
+    });
+  }
   for (const r of viewRows) titles.set(`view:${r.id}`, r.name);
   for (const r of automationRows) titles.set(`automation:${r.id}`, r.name);
   for (const r of playbookRows) titles.set(`playbook:${r.id}`, r.name);
@@ -920,7 +973,7 @@ async function resolveTitles(
   )) {
     entityProfiles.set(`entity:${id}`, ref);
   }
-  return { titles, entityProfiles };
+  return { titles, entityProfiles, media };
 }
 
 const sectionLogger = createLogger({ module: "session-outcomes-section" });

@@ -1216,6 +1216,17 @@ export type HubSlotAsk = (
    */
   lookedAt?: HubSlotAskLookedAt[];
   /**
+   * The hand-back (decision 79eb0b7b): one line, what the agent did. Rides
+   * beside the question; never part of it.
+   */
+  did?: string;
+  /**
+   * The hand-back: 1-3 objects the PERSON should look at before answering,
+   * the first is the picture. Named by the pod on the owed read, like
+   * `lookedAt`.
+   */
+  show?: HubSlotAskLookedAt[];
+  /**
    * What answering commits the person to. `commitment` (deploy, spend,
    * publish, delete) makes a relayed answer wait for their tap. Absent =
    * `routine`; the pod can only raise it.
@@ -2281,7 +2292,14 @@ export interface HubBuiltSpaceBrief {
   name?: string;
   purpose?: string;
   persona?: string;
-  anchors?: { root?: { kind: string; entityId?: string }; context?: string[] };
+  anchors?: {
+    root?: { kind: string; entityId?: string };
+    context?: string[];
+    /** Context anchors resolved to one entity (at most 8); shed before `context`. */
+    contextRefs?: Array<{ kind: string; entityId: string }>;
+  };
+  /** Where to look before acting (at most 6); shed before the rule keys. */
+  fetch?: Array<{ kind?: string; query?: string; note?: string }>;
   rules?: string[];
   /** Present only when `rules` was capped: how many rule keys exist. */
   rulesTotal?: number;

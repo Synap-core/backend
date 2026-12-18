@@ -8,6 +8,8 @@
  * connection grouped by space, each named by the tool it connects.
  *
  * Sections:
+ *   0. Your sources — the caller's own connections that bring records in,
+ *      each a door to its Source page (`[connectionId]/page.tsx`)
  *   1. Provider health — one card per broker integration (`id`) the caller
  *      has connected or is installing (`_lib/provider-health-model.ts`)
  *   2. Pod-level sources — `sourceConfigs.list` (admin-scope; never the
@@ -56,7 +58,9 @@ import { SourceConfigDrawer } from "./_lib/source-config-drawer";
 import type { SourceConfigRow } from "./_lib/source-config-model";
 import { REACH_CATALOGS } from "./_lib/reach-copy";
 import { connectionName } from "../../../lib/governance-rules/rule-view-model";
-import { describeReach, type ScopeChip } from "./_lib/reach-model";
+import { describeReach } from "./_lib/reach-model";
+import { ReachDetail, ScopeCode } from "./_lib/reach-view";
+import { YourSourcesSection } from "./_lib/your-sources-section";
 import {
   providerHealth,
   type ProviderCardView,
@@ -83,6 +87,7 @@ function SourcesInner() {
       />
 
       <div className="flex flex-col gap-6">
+        <YourSourcesSection />
         <ProviderHealthGrid />
         <PodLevelConnectorsSection />
         <PerWorkspaceGridSection />
@@ -586,50 +591,6 @@ function ReachSummary({ row }: { row: ConnectionRow }) {
         </span>
       )}
     </span>
-  );
-}
-
-function ReachDetail({ row }: { row: ConnectionRow }) {
-  const t = useT(REACH_CATALOGS);
-  const view = describeReach(row, Number.POSITIVE_INFINITY);
-  if (view.state !== "listed") {
-    const notReported = view.state === "not_reported";
-    return (
-      <div className="flex flex-col gap-0.5">
-        <span className="text-[12.5px] text-foreground/85">
-          {t(notReported ? "reach.notReported" : "reach.notRead")}
-        </span>
-        <span className="text-[11.5px] text-foreground/65">
-          {t(notReported ? "reach.notReportedWhy" : "reach.notReadWhy")}
-        </span>
-      </div>
-    );
-  }
-  return (
-    <div className="flex flex-col gap-1.5">
-      <span className="flex flex-wrap items-center gap-1">
-        {view.all.map((scope) => (
-          <ScopeCode key={scope.value} scope={scope} />
-        ))}
-      </span>
-      {row.scopesReadAt && (
-        <span className="text-[11px] text-foreground/65">
-          {t("reach.readAt", { when: formatRelative(row.scopesReadAt) })}
-        </span>
-      )}
-    </div>
-  );
-}
-
-/** A scope by its short name; the full scope as the provider wrote it on hover. */
-function ScopeCode({ scope }: { scope: ScopeChip }) {
-  return (
-    <code
-      title={scope.value}
-      className="rounded bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-foreground/85"
-    >
-      {scope.label}
-    </code>
   );
 }
 

@@ -338,7 +338,9 @@ export const CELL_BRIDGE_READ_OPS = {
   // project, named on the viewer's floor); `chat.mentionables` is
   // `chat.listMentionables` (the composer's `@` and `#`: `query` ranks,
   // `kinds` narrows to some of `CHAT_MENTIONABLE_KINDS`, `limit` at most
-  // `CHAT_MENTIONABLES_MAX_LIMIT` a list); `chat.search` is
+  // `CHAT_MENTIONABLES_MAX_LIMIT` a list; with no `channelId`, the command
+  // bar's: the people, agents and things of the door's lens, its space, or a
+  // project's spaces, `CELL_BRIDGE_PROJECT_MERGED_OPS`); `chat.search` is
   // `chat.searchMessages` in that one channel (`query` required, `limit` at
   // most `CHAT_SEARCH_FRAME_MAX_LIMIT`).
   "chat.channel": ["channelId", "includeContext", "includePlace"],
@@ -346,7 +348,7 @@ export const CELL_BRIDGE_READ_OPS = {
   "chat.members": ["channelId"],
   "chat.mentionables": ["channelId", "query", "kinds", "limit"],
   "chat.search": ["channelId", "query", "limit"],
-  // A SESSION'S ROOM (frame contract 44, `session-room-read.ts`, lane E of
+  // A SESSION'S ROOM (frame contract 47, `session-room-read.ts`, lane E of
   // the channel wave, founder 16 Dec 2026): `sessions.room` is
   // `focusSessions.room`, the cards the room of a session draws from the
   // session's state (`roomCards`: a plan to approve, the child work, the
@@ -388,7 +390,7 @@ export function isCellBridgeReadOp(op: unknown): op is CellBridgeReadOp {
  * Synap's own card, whose Approve and Reject (`act`) are Synap-only too.
  * The room's `chat.mentionables` and `chat.search` (frame contract 37, the
  * channel wave) too: who and what the viewer may name, and what was said,
- * are the person's. So is `sessions.room` (frame contract 44): the plans,
+ * are the person's. So is `sessions.room` (frame contract 47): the plans,
  * child work and results of a session are the person's work, read only by
  * Synap's own room.
  */
@@ -401,7 +403,7 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     "chat.mentionables",
     "chat.search",
     "proposals.get",
-    // Frame contract 44: what a session's room shows of its work.
+    // Frame contract 47: what a session's room shows of its work.
     "sessions.room",
   ]);
 
@@ -466,6 +468,18 @@ export const CELL_BRIDGE_PROJECT_SPACE_OPS: ReadonlySet<CellBridgeReadOp> =
  * contract 21): the project's sessions and goals, read once. `entities.count`
  * (frame contract 29): what is filed in the project over the caller's floor,
  * counted once (a per-space sum would count a pod-wide thing per space).
+ *
+ * The command bar on a project's page (wave 6f5b924c), in the same shape as
+ * on a space's page: `search.records` reads the index once and keeps a
+ * record filed in the project and any other hit of one of the project's
+ * spaces the caller reads; `find.things` keeps its objects by the same
+ * scope (its runnables are what the project's home space runs; founder,
+ * 18 Dec 2026: "like when on a space we show only for the space"; on a
+ * space's page its objects are that space's); `ask.answer` is one answer
+ * from the recall door with its project lens. `chat.mentionables` WITHOUT a
+ * channel (the bar has no room) is read the same way, once over the project
+ * (the people and agents of its spaces, records filed in it); with a
+ * channel the room scopes it, project or not.
  */
 export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
   new Set<CellBridgeReadOp>([
@@ -480,6 +494,10 @@ export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
     // What is dated in the project, read once over the caller's floor
     // (frame contract 33).
     "entities.window",
+    // The command bar on a project's page (wave 6f5b924c).
+    "find.things",
+    "search.records",
+    "ask.answer",
   ]);
 
 /**
@@ -673,10 +691,11 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "chat.members": "unaffected",
   // The room's `@` / `#` and its search (frame contract 37): scoped by the
   // ONE channel they name (its space, pod-wide when it has none), never by
-  // the frame's lens.
+  // the frame's lens. With no channel (the command bar), `@` / `#` read the
+  // space; the project filter does not narrow them.
   "chat.mentionables": "unaffected",
   "chat.search": "unaffected",
-  // A session's room cards (frame contract 44): the session of the ONE
+  // A session's room cards (frame contract 47): the session of the ONE
   // channel it names, never the frame's lens.
   "sessions.room": "unaffected",
 };

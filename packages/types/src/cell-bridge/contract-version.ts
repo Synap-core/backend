@@ -336,7 +336,24 @@
  *      nothing to draw. A bundle that draws a run needs 43: a pod on 42 sends
  *      no process, so it holds the bundle. The op tables are unchanged: the
  *      recorded shape is 42's.
- *  44  a session's room carries its orchestration (lane E of the channel
+ *  44  (lane E of the room wave, the room's orchestration cards) and
+ *  45  (lane R1, the room's doors through the frame): numbers held for those
+ *      lanes (plan 6491f645), never released: 46 landed first, so each lane
+ *      takes the next free number when it lands (lane E: 47).
+ *  46  the live room in a frame (room wave lane R2, plan 6491f645, gap 2):
+ *      the host relays what happens in the channel its page shows to the
+ *      room cell's frame as ONE host message, `synap:room-event`
+ *      (`room-events.ts`: `FrameRoomEventMessage`, built by
+ *      `frameRoomEventOf`, read by `parseFrameRoomEventMessage`): a new
+ *      message, a message changed (edited, deleted, a reaction, a pin), an
+ *      agent answering, a branch decision, a route to a room, and `resync`
+ *      after the host's socket was away. Only that channel's events, only
+ *      what the pod sends the person, only to a frame whose cell may talk in
+ *      the channel (`cellMaySendChat`). A bundle that draws a live room needs
+ *      46: a pod on 45 sends nothing (the room is live only on the frame's
+ *      own turns, as before). From 46 the shape also holds the room-event
+ *      message, its version and its kinds (`roomEvent`).
+ *  47  a session's room carries its orchestration (lane E of the channel
  *      wave, founder 16 Dec 2026, plan b70cb81c; `session-room/index.ts`):
  *      the read `sessions.room` (`channelId`: `focusSessions.room`'s answer,
  *      `SessionRoomAnswer`, the cards of the session that channel belongs
@@ -345,7 +362,7 @@
  *      `CELL_BRIDGE_SYNAP_ONLY_READ_OPS`), and the block action
  *      `stop-session` (`focusSessions.detachAgent` with `removeAs: "stop"`,
  *      bound to the agent the child card showed). A bundle that declares the
- *      read, or sends the action, needs 44; a pod on 43 would refuse both, so
+ *      read, or sends the action, needs 47; a pod on 46 would refuse both, so
  *      it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 44;
+export const CELL_BRIDGE_CONTRACT_VERSION = 47;

@@ -36,8 +36,17 @@ import type { PacketInboxSection } from "./session-inbox.js";
 /** The room messages a lean read carries (newest first). */
 export const LEAN_ROOM_LAST = 3;
 
-/** The values of the `detail` argument the three session-read doors accept. */
-export const SESSION_READ_DETAILS = ["full", "lean", "deploys"] as const;
+/**
+ * The values of the `detail` argument the session-read doors accept. `brief`
+ * (`session-brief.ts`) is read by Hub and MCP only; the tRPC door has no
+ * procedure for it (acknowledged in `cross-door-input-parity.test.ts`).
+ */
+export const SESSION_READ_DETAILS = [
+  "full",
+  "lean",
+  "deploys",
+  "brief",
+] as const;
 export type SessionReadDetail = (typeof SESSION_READ_DETAILS)[number];
 
 /** `undefined` ⇒ `full` (today's read, so no caller breaks); off-enum ⇒ `null`. */

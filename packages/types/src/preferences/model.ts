@@ -107,6 +107,21 @@ export interface IntelligenceServicePreferences {
   defaultCompanionAgentId?: string;
 }
 
+/**
+ * `user_preferences.agent_github_push` (0539, design 2763e190 G2b): the
+ * person lets their agents push to GitHub from their computers, through a
+ * token the pod hands to one live claimed run at a time (`POST
+ * /api/hub/focus-sessions/:id/github-pass`). Null = not allowed. Written only
+ * by the person-only door (`preferences.setAgentGithubPush`); an agent never
+ * grants it.
+ */
+export interface AgentGithubPushGrant {
+  /** The repositories (`owner/name`) agents may push to, 1 to 20. */
+  repositories: string[];
+  /** When the person allowed it (ISO). */
+  grantedAt: string;
+}
+
 /** A `user_preferences` row, as the pod reads it. */
 export interface UserPreference {
   userId: string;
@@ -123,6 +138,8 @@ export interface UserPreference {
   homeLastSeenAt: Date | null;
   /** The agent that orchestrates this person's work; null = Synap AI (0534). */
   orchestratorAgentId: string | null;
+  /** Agents may push to these repositories; null = not allowed (0539). */
+  agentGithubPush: AgentGithubPushGrant | null;
   updatedAt: Date;
 }
 
@@ -141,5 +158,6 @@ export interface NewUserPreference {
   onboardingStep?: string | null;
   homeLastSeenAt?: Date | null;
   orchestratorAgentId?: string | null;
+  agentGithubPush?: AgentGithubPushGrant | null;
   updatedAt?: Date;
 }

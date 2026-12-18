@@ -472,6 +472,90 @@ describe("a plain tool (one credentialRef) dispatches exactly as before", () => 
   });
 });
 
+/**
+ * A run-time connection pick (a connection sync pinned to its account; a code
+ * skill's `callProvider` carries the run's pick here since finding 2bec0cd5)
+ * runs on the account it names when that is the person's own connection of
+ * the called tool's capability, and is refused otherwise: never the newest
+ * account in its place.
+ */
+describe("a run-time connection pick on a plain tool", () => {
+  const GMAIL_CAPABILITY = "66666666-6666-4666-8666-666666666666";
+  const OTHER_MEMBER = "77777777-7777-4777-8777-777777777777";
+  const MY_SECOND = "88888888-8888-4888-8888-888888888881";
+  const THEIRS = "88888888-8888-4888-8888-888888888882";
+
+  beforeAll(async () => {
+    const [gmail] = await sql<{ id: string }>(
+      `select id from tools where name = 'gmail'`
+    );
+    await sql(
+      `insert into links (from_type, from_id, link_type, to_type, to_id)
+       values ('tool', $1, 'member_of', 'capability', $2)`,
+      [gmail!.id, GMAIL_CAPABILITY]
+    );
+  });
+
+  async function connectGmail(): Promise<void> {
+    // The person's two Google accounts: the default (newest) and a second
+    // one; and another member's account of the same capability.
+    h.connections = [
+      {
+        provider: "gmail",
+        connectionId: "conn-gmail-newest",
+        createdAt: new Date(),
+      },
+      {
+        provider: "gmail",
+        connectionId: "conn-gmail-second",
+        createdAt: new Date(Date.now() - 86_400_000),
+      },
+    ];
+    await sql(
+      `insert into secrets (id, user_id, name, capability_id, account_hint)
+       values ($1, $2, 'my second gmail', $3, 'conn-gmail-second'),
+              ($4, $5, 'their gmail', $3, 'conn-gmail-theirs')`,
+      [MY_SECOND, OWNER, GMAIL_CAPABILITY, THEIRS, OTHER_MEMBER]
+    );
+  }
+  const READ = { ...CALL, provider: "gmail", method: "GET", body: undefined };
+
+  it("the person's own second account: the call runs on it, not on the newest", async () => {
+    await connectGmail();
+    const out = await triggerProviderAction({
+      ...READ,
+      connectionSelector: { connectionId: MY_SECOND },
+    });
+    expect(out.success, JSON.stringify(out)).toBe(true);
+    expect(h.proxied).toEqual([
+      { providerConfigKey: "gmail", connectionId: "conn-gmail-second" },
+    ]);
+  });
+
+  it("another member's account: refused, nothing sent", async () => {
+    await connectGmail();
+    const out = await triggerProviderAction({
+      ...READ,
+      connectionSelector: { connectionId: THEIRS },
+    });
+    expect(out.success).toBe(false);
+    expect(out.status).toBe(400);
+    expect(out.error).toContain(
+      `Connection "${THEIRS}" is not a valid connection`
+    );
+    expect(h.proxied).toEqual([]);
+  });
+
+  it("no pick: the newest account, as before (non-vacuity of the pick above)", async () => {
+    await connectGmail();
+    const out = await triggerProviderAction(READ);
+    expect(out.success).toBe(true);
+    expect(h.proxied).toEqual([
+      { providerConfigKey: "gmail", connectionId: "conn-gmail-newest" },
+    ]);
+  });
+});
+
 describe("the rule's parts", () => {
   it("the verb catalog carries a verb's ways on the ONE tool they name only", () => {
     const [onGithub] = deriveToolVerbs(
