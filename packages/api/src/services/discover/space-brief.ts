@@ -117,6 +117,10 @@ export const BRIEF_REF_BYTE_CAP = 48;
 const BRIEF_SLUG_BYTE_CAP = 128;
 /** Last resort only: a root anchor over this many bytes is dropped. */
 const BRIEF_ANCHOR_BYTE_CAP = 200;
+/** Context anchors with an entity id served in `anchors.contextRefs`. */
+export const BRIEF_CONTEXT_REF_CAP = 8;
+/** Stored `fetch` hints served in `fetch`. */
+export const BRIEF_FETCH_HINT_CAP = 6;
 /** Last resort only: the space name is clipped to this many bytes. */
 const BRIEF_NAME_BYTE_CAP = 120;
 
@@ -126,6 +130,13 @@ interface Unavailable {
   status: "unavailable";
 }
 const UNAVAILABLE: Unavailable = { status: "unavailable" };
+
+/** A stored `fetch` hint, as served (lines clipped to `BRIEF_LINE_CAP`). */
+export interface BuiltFetchHint {
+  kind?: string;
+  query?: string;
+  note?: string;
+}
 
 export interface SpaceBriefKind {
   slug: string;
@@ -160,7 +171,19 @@ export interface BuiltSpaceBrief {
   anchors?: {
     root?: { kind: string; entityId?: string };
     context?: string[];
+    /**
+     * The `context` anchors the pod resolved to ONE entity: `{ kind,
+     * entityId }`, at most `BRIEF_CONTEXT_REF_CAP`. `context` (kind slugs)
+     * stays as it was: published readers join it as strings. Shed before
+     * `context` and before `rules` (`anchors.contextRefs`).
+     */
+    contextRefs?: Array<{ kind: string; entityId: string }>;
   };
+  /**
+   * Where to look before acting (the stored `fetch` hints, at most
+   * `BRIEF_FETCH_HINT_CAP`). Shed before the rule keys (`fetch`).
+   */
+  fetch?: BuiltFetchHint[];
   /**
    * Keys of the rules this space's template installed (the brief's refs).
    * Protected: never shed to fit (bounded by `BRIEF_RULE_KEY_CAP`).
@@ -437,9 +460,26 @@ const TRIM_LADDER: Array<[string, (b: BuiltSpaceBrief) => boolean]> = [
   ["expertise", (b) => !!b.expertise && (delete b.expertise, true)],
   // keyKinds already follow collect's order; the list itself is the cheap half.
   ["collect", (b) => !!b.collect && (delete b.collect, true)],
+  // Below `rules` (protected, never on the ladder): the served `fetch` hints
+  // and the context anchors' entity ids go before the kind-slug list does.
+  ["fetch", (b) => !!b.fetch && (delete b.fetch, true)],
+  [
+    "anchors.contextRefs",
+    (b) => {
+      if (!b.anchors?.contextRefs) return false;
+      delete b.anchors.contextRefs;
+      if (!Object.keys(b.anchors).length) delete b.anchors;
+      return true;
+    },
+  ],
   [
     "anchors.context",
-    (b) => !!b.anchors?.context && (delete b.anchors.context, true),
+    (b) => {
+      if (!b.anchors?.context) return false;
+      delete b.anchors.context;
+      if (!Object.keys(b.anchors).length) delete b.anchors;
+      return true;
+    },
   ],
   // The playbook LIST goes before purpose, persona, the root anchor and the
   // kinds (founder order 2026-09-28): its `total` stays, so the agent knows
@@ -787,6 +827,26 @@ export async function buildSpaceBrief(p: {
         .map((a) => a.profileSlug)
     ),
   ];
+  const contextRefs: Array<{ kind: string; entityId: string }> = [];
+  for (const a of stored.anchors ?? []) {
+    if (a.role !== "context" || !a.entityId) continue;
+    if (contextRefs.some((r) => r.entityId === a.entityId)) continue;
+    if (contextRefs.length < BRIEF_CONTEXT_REF_CAP)
+      contextRefs.push({ kind: a.profileSlug, entityId: a.entityId });
+  }
+  const fetchHints: BuiltFetchHint[] = [];
+  for (const f of stored.fetch ?? []) {
+    const kind = line(f.profileSlug, BRIEF_LINE_CAP);
+    const query = line(f.query, BRIEF_LINE_CAP);
+    const note = line(f.note, BRIEF_LINE_CAP);
+    if (!kind && !query) continue;
+    if (fetchHints.length < BRIEF_FETCH_HINT_CAP)
+      fetchHints.push({
+        ...(kind ? { kind } : {}),
+        ...(query ? { query } : {}),
+        ...(note ? { note } : {}),
+      });
+  }
   const anchors =
     rootAnchor || contextKinds.length
       ? {
@@ -801,6 +861,7 @@ export async function buildSpaceBrief(p: {
               }
             : {}),
           ...(contextKinds.length ? { context: contextKinds } : {}),
+          ...(contextRefs.length ? { contextRefs } : {}),
         }
       : undefined;
   const rules = stored.rules?.map((r) => r.key);
@@ -847,6 +908,7 @@ export async function buildSpaceBrief(p: {
     ...(purpose ? { purpose } : {}),
     ...(persona ? { persona } : {}),
     ...(anchors ? { anchors } : {}),
+    ...(fetchHints.length ? { fetch: fetchHints } : {}),
     ...(rules?.length ? { rules } : {}),
     ...(skills?.length ? { skills } : {}),
     ...(expertise ? { expertise } : {}),
