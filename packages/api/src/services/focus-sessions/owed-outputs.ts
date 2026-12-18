@@ -1030,7 +1030,10 @@ async function stampOwedSlots(
       ).withBlockedThings(userId, slots)
     : slots;
   const named = await withAskerNames(placed);
-  if (!named.some((s) => s.ask?.lookedAt?.length)) return named;
+  // The hand-back's `show` is named by the same read (`looked-at.ts`).
+  if (!named.some((s) => s.ask?.lookedAt?.length || s.ask?.show?.length)) {
+    return named;
+  }
   const { resolveLookedAtForReader } = await import("./looked-at.js");
   return resolveLookedAtForReader(userId, named);
 }
