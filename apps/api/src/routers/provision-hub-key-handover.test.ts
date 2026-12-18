@@ -9,15 +9,18 @@
  * Two halves:
  *   - the REAL `register-intelligence` handler hands the key it returned to
  *     the IS it registered (the hand-over helper is stubbed at its module edge,
- *     the database and JWT verification at theirs);
+ *     the database handle and JWT verification at theirs: `databaseMock`);
  *   - the REAL hand-over helper: the right door, the right credential, retried
  *     on a transient failure, final on a refusal (fetch and sleep injected).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@synap-core/core", () => {
+vi.mock("@synap-core/core", async (importOriginal) => {
   const log = { info() {}, warn() {}, error() {}, debug() {} };
-  return { createLogger: () => log };
+  return {
+    ...(await importOriginal<typeof import("@synap-core/core")>()),
+    createLogger: () => log,
+  };
 });
 vi.mock("bcrypt", () => ({ default: { hash: async () => "bcrypt-hash" } }));
 vi.mock("./pod-updates-deps.js", () => ({
@@ -71,26 +74,15 @@ function dbHandle(): unknown {
   };
   return new Proxy({}, handler);
 }
-vi.mock("@synap/database", () => ({
-  getDb: async () => dbHandle(),
-  readControlPlaneLink: async () => ({ issuer: "https://cp.test.invalid" }),
-  eq: vi.fn(),
-  and: vi.fn(),
-  sql: vi.fn(),
-  drizzleSql: vi.fn(),
-  EventRepository: vi.fn(),
-  ApiKeyRepository: vi.fn(),
-  TrustedIssuerService: vi.fn(),
-}));
+vi.mock("@synap/database", async (importOriginal) => {
+  const { databaseMock } = await import("@synap/database/testing");
+  return databaseMock(importOriginal, {
+    getDb: async () => dbHandle(),
+    readControlPlaneLink: async () => ({ issuer: "https://cp.test.invalid" }),
+  });
+});
 vi.mock("@synap/database/api-key-revocation", () => ({
   revokeApiKeys: vi.fn(async () => undefined),
-}));
-vi.mock("@synap/database/schema", () => ({
-  workspaces: {},
-  intelligenceServices: {},
-  users: {},
-  workspaceMembers: {},
-  apiKeys: {},
 }));
 const { handHubKeyToIntelligence } = vi.hoisted(() => ({
   handHubKeyToIntelligence: vi.fn(async () => ({
