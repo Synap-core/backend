@@ -27,7 +27,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("../../routers/channels/mentionables.js", () => ({
-  listMentionables: async (ctx: unknown, input: Record<string, unknown>) => {
+  listMentionables: async (_ctx: unknown, input: Record<string, unknown>) => {
     h.calls.push({ method: "service.listMentionables", input });
     return { mentionables: [], hashables: [] };
   },

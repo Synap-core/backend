@@ -145,7 +145,7 @@ vi.mock("../../../routers/knowledge.js", () => ({
   },
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import type { PgTable } from "drizzle-orm/pg-core";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
