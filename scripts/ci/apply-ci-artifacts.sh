@@ -72,9 +72,9 @@ git_auth fetch -q ${FETCH_DEPTH:+--depth="$FETCH_DEPTH"} origin "refs/heads/$BRA
 # guard maps the manifest only.
 fetch() { local d; d=$(mktemp -d); gh run download "$RUN" -R "$REPO" -n "$1" -D "$d" >&2; echo "$d"; }
 SPECS=()
-for a in reference-docs generated-api-types mcp-generated; do
-  if grep -qx "$a" <<<"$ARTS"; then SPECS+=("$a=$(fetch "$a")"); fi
-done
+if grep -qx reference-docs <<<"$ARTS"; then SPECS+=("reference-docs=$(fetch reference-docs)"); fi
+if grep -qx generated-api-types <<<"$ARTS"; then SPECS+=("generated-api-types=$(fetch generated-api-types)"); fi
+if grep -qx mcp-generated <<<"$ARTS"; then SPECS+=("mcp-generated=$(fetch mcp-generated)"); fi
 [ "${#SPECS[@]}" -gt 0 ] || { echo "#$PR: no known artifact"; exit 0; }
 
 TREE=$(node "$GUARD" stage "$SHA" "${SPECS[@]}")
