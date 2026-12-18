@@ -38,6 +38,7 @@ import {
   ne,
   TrustedIssuerService,
   TRUSTED_ISSUER_CAPABILITIES,
+  podRoleOf,
 } from "@synap/database";
 import {
   federatedIdentityLinks,
@@ -134,18 +135,9 @@ async function canWriteSourceConfig(input: {
 
   // Pod-wide source configuration is an administrative operation. A user with
   // access only to an ordinary workspace cannot create it through an issuer.
-  const podAdmin = await db
-    .select({ role: workspaceMembers.role })
-    .from(workspaceMembers)
-    .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
-    .where(
-      and(
-        eq(workspaceMembers.userId, input.userId),
-        eq(workspaces.systemSlug, "pod-admin")
-      )
-    )
-    .limit(1);
-  return !!podAdmin[0] && ["owner", "admin"].includes(podAdmin[0].role);
+  // THE reader of the pod role (R3 W2).
+  const podRole = await podRoleOf(input.userId, db);
+  return podRole === "owner" || podRole === "admin";
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
