@@ -43127,6 +43127,64 @@
         }
       }
     },
+    "/pod/purpose": {
+      "get": {
+        "tags": ["System"],
+        "summary": "What this pod is for: personal, or a team pod",
+        "description": "The pod's purpose in the words every connected AI reads: `line` leads the MCP instructions, `block` says what goes here, what stays out, memory, skills and sessions. `kind` is `unset` until a pod admin sets it.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "The pod's purpose",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["personal", "team", "unset"]
+                    },
+                    "subject": { "type": ["string", "null"] },
+                    "line": { "type": "string" },
+                    "block": { "type": "array", "items": { "type": "string" } },
+                    "suggested": {
+                      "type": ["string", "null"],
+                      "enum": ["personal", "team", null]
+                    },
+                    "setAt": { "type": ["string", "null"] }
+                  },
+                  "required": [
+                    "kind",
+                    "subject",
+                    "line",
+                    "block",
+                    "suggested",
+                    "setAt"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
     "/pod/adopt": {
       "post": {
         "tags": ["System"],
