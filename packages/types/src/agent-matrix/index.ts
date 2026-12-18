@@ -108,6 +108,7 @@ export const GOVERNANCE_RUNGS = [
   "agent-schema-definition",
   "agent-structure-write",
   "destructive-actions-hard-floor",
+  "irreversible-act",
   "user-observation-inference",
   "per-capability-governance",
   "agent-owned-workspace-destructive",
