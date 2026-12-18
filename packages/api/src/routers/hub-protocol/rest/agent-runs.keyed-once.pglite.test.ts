@@ -321,6 +321,14 @@ describe("POST /agent-runs: the telemetry lands on the run's ONE events row", ()
     expect(res.status).toBe(200);
     expect(await eventRows(r.summary), "not delivered yet").toHaveLength(0);
     h.crash = false;
+    // The sweep only lists rows owed longer than OUTBOX_SWEEP_GRACE_SECONDS
+    // (30s, database/services/outbox/engine.ts; not exported from the package
+    // root), the inline dispatch's window: age the row well past it.
+    await q(
+      `update event_outbox set created_at = now() - interval '5 minutes'
+        where type = $1 and payload->'data'->>'summary' = $2`,
+      [TYPE, r.summary]
+    );
     await dispatchDueOwedEvents();
     await dispatchDueOwedEvents();
     const rows = await eventRows(r.summary);
