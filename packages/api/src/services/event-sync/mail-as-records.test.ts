@@ -53,12 +53,9 @@ function ctx(exclude: unknown[] = []): SyncKindContext {
     connectionId: "conn-1",
     kindConfig: { enabled: true, windowDays: 90, itemLimit: 200, sources: [] },
     toolId: "tool-1",
-    toolMetadata: {
-      sync: {
-        enabled: true,
-        kinds: { "email.thread": { intake: { "conn-1": { exclude } } } },
-      },
-    },
+    toolMetadata: { sync: { enabled: true, kinds: { "email.thread": {} } } },
+    // The person's rules: the connection's own record, never the tool row.
+    connectionSync: { state: {}, intake: { exclude } },
   };
 }
 

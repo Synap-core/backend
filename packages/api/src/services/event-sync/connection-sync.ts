@@ -7,15 +7,17 @@
  * (`runScheduledConnectionSyncs`). Enqueued runs execute on the pg-boss
  * `connection-sync-run` queue.
  *
- * CONFIG vs STATE. The connection's provider tool row carries both, under
- * `metadata.sync`:
- *   - `sync.enabled`, `sync.kinds.<kind>.{enabled,windowDays,itemLimit,sources}`
+ * CONFIG vs STATE.
+ *   - CONFIG is on the connection's provider tool row, under `metadata.sync`:
+ *     `sync.enabled`, `sync.kinds.<kind>.{enabled,windowDays,itemLimit,sources}`
  *     — template defaults (nango-google.capability.json) ⊕ user override; a
  *     reconcile merges the template UNDER existing values, so overrides survive.
- *   - `sync.kinds.<kind>.connections.<connectionId>` — per-CONNECTION run state
- *     (`cursor`, `phase`, `counts`, `proposalId`, `error`, `pageToken`, lease).
- *     Keyed by connection because one workspace's tool row serves every
- *     member's connection, and each member's mirror has its own cursor.
+ *   - STATE is per CONNECTION (`cursor`, `phase`, `counts`, `proposalId`,
+ *     `error`, `pageToken`, lease, skipped-item samples) and lives with the
+ *     person's intake rules in `connection_sync_state` (`sync-state-store.ts`),
+ *     never on the tool row: one workspace's tool row serves every member's
+ *     connection, each member's mirror has its own cursor, and a tool row is
+ *     returned whole to every member (finding b2c546a4).
  *
  * PHASE SWITCH, per connection:
  *   - FIRST run (no cursor) of every enabled kind → one bounded read per kind
@@ -81,8 +83,8 @@ import {
   isProviderSyncEnabled,
   patchKindState,
   proposalStatus,
-  readKindState,
   readOwnedConnectionIds,
+  readToolKindStates,
   renewLease,
   resolveSyncConnections,
   resolveSyncTool,
@@ -154,7 +156,7 @@ export {
 } from "./sync-kind-registry.js";
 export {
   isProviderSyncEnabled,
-  readKindState,
+  type ConnectionSyncRecord,
   type KindSyncState,
 } from "./sync-state-store.js";
 
@@ -175,7 +177,6 @@ export interface StoredKindSyncConfig {
   windowDays?: number;
   itemLimit?: number;
   sources?: string[];
-  connections?: Record<string, KindSyncState>;
 }
 
 export interface ProviderSyncConfig {
@@ -1638,7 +1639,7 @@ export async function runConnectionSync(opts: {
         kinds[handler.kind] = { skipped: true, reason: "already_running" };
         continue;
       }
-      const state = readKindState(leased, handler.kind, conn.id);
+      const state = leased.state;
       const ctx: SyncKindContext = {
         provider: opts.provider,
         kind: handler.kind,
@@ -1649,6 +1650,7 @@ export async function runConnectionSync(opts: {
         kindConfig,
         toolId: tool.id,
         toolMetadata: metadata as Record<string, unknown>,
+        connectionSync: leased,
       };
       const run = new KindRun(handler, ctx, state);
 
@@ -1911,12 +1913,10 @@ async function restoreQueued(
 ): Promise<void> {
   if (marked.length === 0) return;
   try {
-    const tool = await resolveSyncTool({
-      provider,
-      toolId: marked[0]!.key.toolId,
-    });
+    const states = await readToolKindStates(marked[0]!.key.toolId);
     for (const m of marked) {
-      const now = readKindState(tool?.metadata, m.key.kind, m.key.connectionId);
+      const now: KindSyncState =
+        states.get(m.key.kind)?.get(m.key.connectionId) ?? {};
       const leased =
         !!now.leaseUntil && Date.parse(now.leaseUntil) > Date.now();
       if (
@@ -1963,10 +1963,11 @@ async function markQueued(
     tool.id,
     input.connectionId ?? syncCfg.connectionId
   );
+  const states = await readToolKindStates(tool.id);
   for (const conn of connections) {
     for (const handler of getSyncKinds(input.provider)) {
       if (!resolveKindConfig(handler, syncCfg).enabled) continue;
-      const state = readKindState(tool.metadata, handler.kind, conn.id);
+      const state: KindSyncState = states.get(handler.kind)?.get(conn.id) ?? {};
       if (
         state.phase === "review_ready" &&
         state.proposalId &&
@@ -2152,6 +2153,7 @@ export async function getConnectionSyncStatus(input: {
         ? await resolveSyncConnections(row.id, syncCfg.connectionId)
         : [];
     for (const c of live) liveOwner.set(c.id, c.userId);
+    const toolStates = await readToolKindStates(row.id);
     for (const handler of getSyncKinds(row.name)) {
       const cfg = resolveKindConfig(handler, syncCfg);
       const base = {
@@ -2166,17 +2168,18 @@ export async function getConnectionSyncStatus(input: {
         out.push({ ...base, phase: "not_connected" });
         continue;
       }
-      const states = syncCfg?.kinds?.[handler.kind]?.connections ?? {};
+      const states =
+        toolStates.get(handler.kind) ?? new Map<string, KindSyncState>();
       const connectionIds = new Set([
         ...live.map((c) => c.id),
-        ...Object.keys(states),
+        ...states.keys(),
       ]);
       if (connectionIds.size === 0) {
         out.push(base);
         continue;
       }
       for (const connectionId of connectionIds) {
-        const state: KindSyncState = states[connectionId] ?? {};
+        const state: KindSyncState = states.get(connectionId) ?? {};
         out.push({
           ...base,
           connectionId,

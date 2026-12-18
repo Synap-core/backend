@@ -21,9 +21,10 @@
  * one (validated; an invalid one FAILS the kind, it never falls back), else the
  * built-in mapping registered for that provider and kind — the old
  * `metadata.sync` shape every pod carries today — else none; with it, the
- * person's intake rules for one connection (`intake.<connectionId>`), written
- * in the same condition grammar as the mapping's `skipWhen`. PURE: no I/O, no
- * import of the capability door (the pure mappers and their tests load it).
+ * person's intake rules for one connection (its private record's `intake`),
+ * written in the same condition grammar as the mapping's `skipWhen`. PURE: no
+ * I/O, no import of the capability door (the pure mappers and their tests load
+ * it).
  */
 
 import { z } from "zod";
@@ -135,7 +136,7 @@ export function readList(record: unknown, path: string): unknown[] {
 
 /**
  * A condition on a record: the mapping's `skipWhen` (the author's, the same for
- * everyone) and the person's intake rules (`intake.<connectionId>.exclude`) are
+ * everyone) and the person's intake rules (`intake.exclude` of the connection) are
  * written in this ONE grammar and read by the one reader below.
  *
  *   { path }                     the value is truthy (present)
@@ -243,9 +244,9 @@ export const intakeRuleSchema = z
 export type IntakeRule = z.infer<typeof intakeRuleSchema>;
 
 /**
- * What ONE connection takes of ONE kind: stored at
- * `metadata.sync.kinds.<kind>.intake.<connectionId>`, beside the kind's config
- * and outside the run state a disconnect clears. `exclude`: named rules, the
+ * What ONE connection takes of ONE kind: the `intake` of the connection's
+ * private record (`connection_sync_state`, never the shared tool row), beside
+ * its run state and kept when a disconnect clears that. `exclude`: named rules, the
  * first one that holds skips the record before anything is written.
  */
 export const intakeRulesSchema = z
@@ -509,10 +510,11 @@ export type ReadKindMapping =
 /**
  * THE reader (pure). The tool row's `metadata.sync.kinds.<kind>.mapping` when
  * present, else the built-in mapping, else `none` (the kind has no mapping).
- * With the mapping come the intake rules of `connectionId`
- * (`metadata.sync.kinds.<kind>.intake.<connectionId>.exclude`; none stored, or
- * no connection named = no rule): what the runner applies, after the mapping's
- * own `skipWhen`, BEFORE the shape writer, so a skipped record writes nothing.
+ * With the mapping come the connection's stored intake rules (`storedIntake`:
+ * the `intake` of its private record, `connection_sync_state`, never the tool
+ * row; none stored, or none given = no rule): what the runner applies, after
+ * the mapping's own `skipWhen`, BEFORE the shape writer, so a skipped record
+ * writes nothing.
  *
  * A declared mapping that does not validate, or whose shape/form differs from
  * the built-in one (the kind's registered writer and profile slugs), is
@@ -525,7 +527,7 @@ export function readKindMapping(
   provider: string,
   kind: string,
   toolMetadata: Record<string, unknown> | null | undefined,
-  connectionId?: string | null
+  storedIntake?: unknown
 ): ReadKindMapping {
   const builtIn = getBuiltInMapping(provider, kind);
   // Not `readPath`: a kind key may hold a dot (`email.thread`).
@@ -568,11 +570,10 @@ export function readKindMapping(
     found = { status: "declared", mapping: parsed.data };
   }
 
-  const stored = connectionId
-    ? step(step(kindEntry, "intake"), connectionId)
-    : undefined;
-  if (stored === undefined || stored === null) return { ...found, exclude: [] };
-  const rules = intakeRulesSchema.safeParse(stored);
+  if (storedIntake === undefined || storedIntake === null) {
+    return { ...found, exclude: [] };
+  }
+  const rules = intakeRulesSchema.safeParse(storedIntake);
   if (!rules.success) {
     const issue = rules.error.issues[0];
     return {

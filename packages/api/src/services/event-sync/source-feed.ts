@@ -57,7 +57,7 @@ import {
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { IMPORT_GRAPH_PROPOSAL_TYPES } from "../import/import-graph-proposal-types.js";
-import { readKindState } from "./sync-state-store.js";
+import type { KindSyncState } from "./sync-state-store.js";
 import type { SkipSample } from "./skip-samples.js";
 import type { SyncSkipCounts } from "./sync-skips.js";
 import { DAY_MS } from "@synap-core/types/time";
@@ -107,8 +107,11 @@ export interface FeedConnection {
   /** The owner: every sync write of this connection is owed as them. */
   userId: string;
   provider: string;
-  /** The provider tool row's metadata (its kinds' run state). */
-  metadata: Record<string, unknown>;
+  /**
+   * This connection's run state per kind, from its private record
+   * (`connection_sync_state`, `readConnectionSync`), never the tool row.
+   */
+  states: ReadonlyMap<string, KindSyncState>;
   /** The kinds the provider brings. */
   kinds: string[];
 }
@@ -496,7 +499,7 @@ function skippedStream(a: StreamArgs, kinds: string[]): Candidate[] {
   const floor = BigInt(a.since.getTime()) * 1000n;
   const out: Candidate[] = [];
   for (const kind of kinds) {
-    const state = readKindState(a.conn.metadata, kind, a.conn.connectionId);
+    const state: KindSyncState = a.conn.states.get(kind) ?? {};
     for (const [reason, list] of Object.entries(state.skipSamples ?? {})) {
       if (!Array.isArray(list)) continue;
       for (const s of list as SkipSample[]) {
@@ -789,7 +792,7 @@ export async function readSourceFeed(
     nextCursor: merged.length > limit && last ? encodeFeedCursor(last) : null,
     since: since.toISOString(),
     kinds: kinds.map((kind) => {
-      const state = readKindState(conn.metadata, kind, conn.connectionId);
+      const state: KindSyncState = conn.states.get(kind) ?? {};
       return {
         kind,
         phase: state.phase ?? null,

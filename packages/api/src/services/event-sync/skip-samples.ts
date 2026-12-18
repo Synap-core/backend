@@ -4,18 +4,17 @@
  * rule, and the NEWEST 20 skipped items per rule are kept so the feed can show
  * "Skipped · 12 · see why" and a too-broad rule can be caught).
  *
- * Kept on the run state of one connection × kind
- * (`metadata.sync.kinds.<kind>.connections.<connectionId>.skipSamples`), keyed
- * by the SAME reason key the run counts the skip under (`counts.skippedBy`:
+ * Kept on the run state of one connection × kind (`skipSamples` of its private
+ * record, `connection_sync_state`), keyed by the SAME reason key the run
+ * counts the skip under (`counts.skippedBy`:
  * `intake_rule:<key>`, `skip_when:<condition>`, `no_identity`…). A disconnect
  * clears them with the rest of the run state.
  *
- * IDENTITY AND WHY, NEVER CONTENT: a sample is the item's id in the provider
- * and when it was skipped (the reason is its key). The run state lives on the
- * provider tool row, which one workspace's members share and `tools.list` /
- * `tools.get` return whole: a subject line, a sender or an event title written
- * there would show one person's mail to every member. What the item was (its
- * subject, its title) needs an owner-private home first.
+ * IDENTITY AND WHY: a sample is the item's id in the provider and when it was
+ * skipped (the reason is its key). The run state used to live on the shared
+ * provider tool row, which is why a sample carries no subject, sender or
+ * title; since 0547 it is the connection's own record, read only by its owner
+ * (finding b2c546a4), so what the item was may be added here.
  *
  * Only a whole item a mapping reader skipped is sampled (`intakeOutcome`): it
  * is the only skip that names one item; an item with no id is counted, never
