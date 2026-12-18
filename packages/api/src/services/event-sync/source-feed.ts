@@ -117,7 +117,10 @@ export interface FeedConnection {
 export interface FeedVisibility {
   events?: SQL;
   proposals?: SQL;
+  /** Entities opened by id (a row's trail). */
   entities?: SQL;
+  /** Entities a page LISTS: the access floor and the listing rule. */
+  listedEntities?: SQL;
   channels?: SQL;
 }
 
@@ -547,6 +550,8 @@ function none<T>(): Promise<T[]> {
 async function readLandings(
   page: Candidate[],
   conn: FeedConnection,
+  /** The entity predicate: the listing one for a page, the by-id one for a trail. */
+  entityWhere: SQL | undefined,
   visible: FeedVisibility
 ): Promise<{
   entityById: Map<string, { title: string | null; workspaceId: string | null }>;
@@ -590,7 +595,7 @@ async function readLandings(
             and(
               inArray(entities.id, entityIds),
               isNull(entities.deletedAt),
-              visible.entities
+              entityWhere
             )
           )
       : none<NamedRow>(),
@@ -765,7 +770,12 @@ export async function readSourceFeed(
   const merged = streams.flat().sort(newerFirst);
   const page = merged.slice(0, limit);
   const last = page[page.length - 1];
-  const read = await readLandings(page, conn, args.visible);
+  const read = await readLandings(
+    page,
+    conn,
+    args.visible.listedEntities,
+    args.visible
+  );
 
   return {
     ok: true,
@@ -931,7 +941,7 @@ export async function readSourceFeedTrail(input: {
     },
   });
   const candidates = stepRows.map(asCandidate);
-  const read = await readLandings(candidates, conn, visible);
+  const read = await readLandings(candidates, conn, visible.entities, visible);
   const steps = candidates.map((c): FeedTrailStep => ({
     eventId: c.id,
     at: isoFromUs(c.us),

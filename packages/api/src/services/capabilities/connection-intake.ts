@@ -33,6 +33,8 @@ import {
   proposals,
   entities,
   channels,
+  and,
+  listableEntityWhere,
 } from "@synap/database";
 import { scopedDb, type AccessContext } from "../../access/index.js";
 import {
@@ -303,14 +305,19 @@ export async function dryRunConnectionIntake(input: {
 
 /**
  * The caller's visibility over the tables the feed reads (the access layer's
- * predicates), ANDed onto each of its reads.
+ * predicates), ANDed onto each of its reads. The feed LISTS the records a sync
+ * landed, so its page reads them under the listing rule too
+ * (`listedEntities`: no probe-key or sample row, FB1020); one row's trail
+ * opens that item, a by-id read, under the access floor alone (`entities`).
  */
 export function feedVisibility(access: AccessContext): FeedVisibility {
   const scoped = scopedDb(access);
+  const entityFloor = scoped.predicate(entities);
   return {
     events: scoped.predicate(events),
     proposals: scoped.predicate(proposals),
-    entities: scoped.predicate(entities),
+    entities: entityFloor,
+    listedEntities: and(entityFloor, listableEntityWhere()),
     channels: scoped.predicate(channels),
   };
 }
