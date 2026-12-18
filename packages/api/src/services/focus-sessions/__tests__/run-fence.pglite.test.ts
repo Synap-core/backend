@@ -180,9 +180,7 @@ function asRun<T>(
     "x-synap-runner": "synap-worker/1.13.1",
     ...(o.session ? { "x-synap-session": o.session } : {}),
     ...(o.verdict ? { "x-synap-run-verdict": o.verdict } : {}),
-    ...(o.reason
-      ? { "x-synap-run-reason": encodeURIComponent(o.reason) }
-      : {}),
+    ...(o.reason ? { "x-synap-run-reason": encodeURIComponent(o.reason) } : {}),
   };
   return runWithCallingKey(key, () =>
     runWithClientKey(
