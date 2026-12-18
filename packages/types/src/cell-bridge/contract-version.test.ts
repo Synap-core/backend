@@ -110,6 +110,8 @@ import {
  * (`spaceNarrowOps`) and the map selection's types (`mapSelectionTypes`).
  * 41 adds the show message's `pages` (`commandBarMessage`) and from 41 also a
  * page's fields and the most pages a show carries (`commandBarPage`).
+ * 42 changes `engine.map`'s answer (each automation's `autonomy`, `produces`,
+ * `creates`) and adds the `river` map selection (`mapSelectionTypes`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -151,6 +153,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   39: "a01d00bf86f69fcf5040a658f7b5007311b8893635f74b8fdc49a4915f2506d4",
   40: "5b5e7db68635696fabe7589a99023f1787761f6a781968a4d705430995c1a303",
   41: "eb94deef8671906c8a84b91d68b0c2267c585877183736a5d3591eeb26a9213f",
+  42: "16d972a1ff3b90976e28f53cbb0cfd3d730d6c33ede1ed0f5b49244dd659996d",
 };
 
 describe("the frame contract's version", () => {

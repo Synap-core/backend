@@ -314,5 +314,17 @@
  *      never sends them (the cell would find no page), so it holds the
  *      bundle. From 41 the shape also holds a page's fields and the most
  *      pages a show carries.
+ *  42  the Engine's river (founder, 17 Dec 2026, direction C and its
+ *      categories "Set 2", document 9adbdc3e): each automation of
+ *      `engine.map` carries `autonomy` (how far it goes alone: `run`,
+ *      `tell`, `propose`, `alone`, `agent`), `produces` (`process`,
+ *      `written`, `message`, `outside`, `created`, `changed`, `nothing`) and
+ *      `creates` (the kinds it creates), each from its stored flow by ONE
+ *      rule (`classifyEngineFlow`, `engine-river.ts`); a map selection may
+ *      name a `river` pick (a box, a band or the person's ribbon,
+ *      `engineRiverPickId`, `MAP_SELECTION_TYPES`). A bundle that draws the
+ *      river needs 42: a pod on 41 sends no categories (the frame then
+ *      keeps its pill map). From 42 the shape holds the `river`
+ *      map selection type.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 41;
+export const CELL_BRIDGE_CONTRACT_VERSION = 42;
