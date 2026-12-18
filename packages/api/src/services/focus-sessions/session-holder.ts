@@ -21,6 +21,8 @@
  *   the session's last-added roster agent, by the live rule
  *     (`isSessionWorkingNow` on the agent's own clock, `lastAgentWorkAt`)
  *     working → agent_work · not working → agent_stopped
+ *     (the live rule's "working", with no turn in flight, yields to a
+ *     person's lead wait: a guess never outranks a move the person owes)
  *   not at work, and the lead wait (`leadWaitKind` over `readWaitingOn`) is
  *     the person's (ball `me`): that wait kind → person (handed back)
  *   no agent anywhere, nothing on the person → nobody (no_agent)
@@ -420,12 +422,19 @@ function deriveHolderWord(
   if (candidate && WAIT_KIND_BALL[candidate.waitKind] === "me") {
     return { kind: "person", ...candidate };
   }
-  if (candidate?.waitKind === "agent_work") {
+  const lead = leadWaitKind(f.waitingOn);
+  const personLeads = !!lead && WAIT_KIND_BALL[lead] === "me";
+  // At work, unless that is only the live rule's guess (the agent acted a
+  // moment ago, no turn in flight, no runner or outside agent saying so)
+  // while the person owes the next move: then it is the person's (an import
+  // run whose proposal waits for review read "Agent at work", finding
+  // 63bc678d).
+  const guessed = candidate?.source.from === "live" && !f.live.turnInFlight;
+  if (candidate?.waitKind === "agent_work" && !(guessed && personLeads)) {
     return { kind: "agent", ...candidate };
   }
   // Not at work: handed back when the lead wait is the person's.
-  const lead = leadWaitKind(f.waitingOn);
-  if (lead && WAIT_KIND_BALL[lead] === "me") {
+  if (lead && personLeads) {
     return {
       kind: "person",
       waitKind: lead,

@@ -439,7 +439,13 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
       summary:
         mark?.draft && owner
           ? draftSummary(starter, holdsRun(session.metadata))
-          : sessionSummary(session),
+          : sessionSummary({
+              ...session,
+              holder:
+                session.continuation.holder?.status === "ok"
+                  ? session.continuation.holder.holder
+                  : null,
+            }),
       status: mark
         ? {
             kind: mark.kind,
