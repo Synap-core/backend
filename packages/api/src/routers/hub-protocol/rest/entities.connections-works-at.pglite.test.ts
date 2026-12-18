@@ -85,6 +85,7 @@ import * as schema from "@synap/database/schema";
 import "../../../access/grant-read.js";
 import { hubAuthMiddleware } from "../_middleware/auth.js";
 import { registerEntitiesRoutes } from "./entities.js";
+import { registerRelationsRoutes } from "./relations.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
 const BASIC =
@@ -112,6 +113,11 @@ const OWNER = randomUUID(); // the person who connected the app
 const AGENT = randomUUID(); // the app's own agent (the key principal)
 const CRM = randomUUID();
 const OTHER = randomUUID();
+// STRANGER's space OWNER is NOT in; an app grant still names it (N3).
+const LOST = randomUUID();
+const LOST_A = randomUUID(); // STRANGER's pod-wide person, home LOST
+const LOST_B = randomUUID(); // STRANGER's pod-wide person, home LOST
+const KNOWS_LOST = randomUUID(); // LOST_A knows LOST_B, written by OWNER
 const PERSON_KIND = randomUUID();
 const COMPANY_KIND = randomUUID();
 const ROLE_LEAD = randomUUID(); // stamped per space
@@ -157,6 +163,12 @@ const KEYS = {
    * scope per tier over its spaces, W2): the works_at join must still read the
    * role and both ends in the SAME space (W3d, finding 3 of #1196).
    */
+  /** People and links in LOST, a space the person is not in (N3). */
+  lost: {
+    id: randomUUID(),
+    permissions: ["entity.person.read", "relation.read"],
+    workspaceIds: [LOST] as string[] | null,
+  },
   merged: {
     id: randomUUID(),
     permissions: [
@@ -208,6 +220,14 @@ beforeAll(async () => {
   await q(
     `insert into pod_members (id, user_id, pod_role) values ($1,$2,'owner')`,
     [randomUUID(), OWNER]
+  );
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values ($1,'Lost',$2,'{}'::jsonb)`,
+    [LOST, STRANGER]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+    [randomUUID(), LOST, STRANGER]
   );
   for (const [ws, name] of [
     [CRM, "CRM"],
@@ -284,6 +304,22 @@ beforeAll(async () => {
       [id, OWNER, source, target, type]
     );
   }
+  // N3: two of STRANGER's records filed for LOST, linked by OWNER (pod-wide).
+  for (const [id, title] of [
+    [LOST_A, "Lia Lost"],
+    [LOST_B, "Leo Lost"],
+  ] as const) {
+    await q(
+      `insert into entities (id, user_id, workspace_id, home_workspace_id, profile_id, type, title, properties, system_data)
+       values ($1,$2,null,$3,$4,'person',$5,'{}'::jsonb,'{}'::jsonb)`,
+      [id, STRANGER, LOST, PERSON_KIND, title]
+    );
+  }
+  await q(
+    `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type)
+     values ($1,$2,null,$3,$4,'knows')`,
+    [KNOWS_LOST, OWNER, LOST_A, LOST_B]
+  );
   // The same link, written by another person: pod-wide, so private to them.
   await q(
     `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type)
@@ -333,6 +369,7 @@ function app() {
   const hub: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
   hub.use("/*", hubAuthMiddleware as never);
   registerEntitiesRoutes(hub);
+  registerRelationsRoutes(hub);
   const root = new Hono();
   root.route("/api/hub", hub);
   return root;
@@ -480,4 +517,76 @@ describe("SECURITY: one scope over two spaces reads both ends per space (W3d, fi
 
   // Control: the owner's full key reads Mia's edge (the ATTITUDE row of the
   // full-access control above): the grant is what keeps it out.
+});
+
+/**
+ * D4 through the two other graph doors a pod app reads (security review):
+ * GET /relations (with includeEnds) and GET /entities?includeRelations=true
+ * read the same grant clause as /connections, so the same edges, and no
+ * others, reach the app.
+ */
+describe("D4 through GET /relations and GET /entities?includeRelations=true", () => {
+  type RelRow = {
+    id: string;
+    ends?: {
+      source: { id: string; kind?: string };
+      target: { id: string; kind?: string };
+    };
+  };
+  const relations = async (key: KeyName, query: string) => {
+    const res = await app().request(`/api/hub/relations?${query}`, {
+      headers: { authorization: `Bearer synap_${key}` },
+    });
+    const text = await res.text();
+    expect(res.status, text).toBe(200);
+    return (JSON.parse(text) as { relations: RelRow[] }).relations;
+  };
+
+  it("GET /relations: the readable pod-wide edges, ends named; nothing else", async () => {
+    const rows = await relations(
+      "crm",
+      `workspaceId=${CRM}&sourceIds=${JEANLUC}&targetIds=${JEANLUC}&includeEnds=true`
+    );
+    const ids = rows.map((r) => r.id);
+    expect(ids).toEqual(expect.arrayContaining([KNOWS, REL_RELATED]));
+    for (const hidden of [KNOWS_GHOST, KNOWS_MIXED, KNOWS_THEIRS])
+      expect(ids).not.toContain(hidden);
+    const knows = rows.find((r) => r.id === KNOWS)!;
+    expect(knows.ends!.target).toMatchObject({ id: PAULINE, kind: "person" });
+  });
+
+  it("GET /entities?includeRelations=true: each row carries the same edges", async () => {
+    const res = await app().request(
+      `/api/hub/entities?workspaceId=${CRM}&profileSlug=person&includeRelations=true&limit=100`,
+      { headers: { authorization: "Bearer synap_crm" } }
+    );
+    const text = await res.text();
+    expect(res.status, text).toBe(200);
+    const rows = JSON.parse(text) as Array<{
+      id: string;
+      relations?: Array<{ id: string }>;
+    }>;
+    const jeanLuc = rows.find((r) => r.id === JEANLUC)!;
+    const ids = (jeanLuc.relations ?? []).map((l) => l.id);
+    expect(ids).toContain(KNOWS);
+    for (const hidden of [KNOWS_GHOST, KNOWS_MIXED, KNOWS_THEIRS])
+      expect(ids).not.toContain(hidden);
+  });
+
+  it("N3: an edge between two records of a space the person is not in never reaches the app that names it", async () => {
+    const res = await app().request(
+      `/api/hub/relations?sourceIds=${LOST_A}&targetIds=${LOST_A}`,
+      { headers: { authorization: "Bearer synap_lost" } }
+    );
+    const text = await res.text();
+    // A refusal is no leak either; an answer must not carry the edge.
+    if (res.status === 200) expect(text).not.toContain(KNOWS_LOST);
+    else expect(res.status).toBe(403);
+    // Control: the person's own key reads the edge they wrote (owner floor).
+    const own = await relations(
+      "full",
+      `sourceIds=${LOST_A}&targetIds=${LOST_A}`
+    );
+    expect(own.map((r) => r.id)).toContain(KNOWS_LOST);
+  });
 });
