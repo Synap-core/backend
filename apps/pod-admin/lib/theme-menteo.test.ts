@@ -61,3 +61,36 @@ describe("the corner dial, the field and the chrome", () => {
     ).toMatch(/\.pa-chrome \{[^}]*--pa-chrome-fill/);
   });
 });
+
+describe("themes saved before a token was removed keep working", () => {
+  const legacy = `.light { --synap-color: #1d1c19; --pa-glass-fill: rgba(255, 255, 255, 0.55); --pa-glass-edge: rgba(255, 255, 255, 0.8); }
+.dark { --pa-glass-fill: rgba(42, 40, 36, 0.55); --pa-glass-edge: rgba(255, 255, 255, 0.08); }`;
+
+  it("accepts a removed token, and ignores it", () => {
+    const { file, errors } = parseThemeFile(legacy, known);
+    expect(errors).toEqual([]);
+    expect(file.light["--pa-glass-fill"]).toBeUndefined();
+    expect(file.dark["--pa-glass-edge"]).toBeUndefined();
+    expect(file.light["--synap-color"]).toBe("#1d1c19");
+  });
+
+  it("the first Menteo (PR #2042) still compiles, and emits nothing for them", () => {
+    const first = readFileSync(
+      join(process.cwd(), "lib/__fixtures__/menteo-v1.theme.css"),
+      "utf8"
+    );
+    const result = checkThemeText(first);
+    expect(result.ok, !result.ok ? result.errors.join("; ") : "").toBe(true);
+    if (result.ok) expect(result.css).not.toContain("glass-fill");
+  });
+
+  it("a truly unknown token is still refused, once, without the whole list", () => {
+    const { errors } = parseThemeFile(
+      ".light { --pa-nope: 1; }\n.dark { --pa-nope: 1; }",
+      known
+    );
+    expect(errors).toEqual([
+      "--pa-nope is not a console look token (see themes/README.md for the list)",
+    ]);
+  });
+});
