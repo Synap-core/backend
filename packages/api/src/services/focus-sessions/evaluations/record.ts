@@ -110,7 +110,11 @@ export function isClippedUnmeasured(
  * write door (refusal and `exhausted`), `pendingCriteria` (whose move it is,
  * also for the close door) and the escalation. `attempts` = non-human rows
  * that count; `clipped` = judge-unmeasured rows over clipped material;
- * `spentBy` = which bound is reached, `null` while the agent can still check.
+ * `spentBy` = which bound is reached, `null` while the agent can still check;
+ * `spentAt` = the rows of the bound reached (the counted checks for
+ * `attempts`, the clipped verdicts for `clipped`), never the two added: a
+ * clipped verdict is not a failed check, so "checked N times and still not
+ * passing" counts only the counted ones.
  */
 export function criterionAttempts(
   rows: ReadonlyArray<
@@ -120,6 +124,7 @@ export function criterionAttempts(
   attempts: number;
   clipped: number;
   spentBy: "attempts" | "clipped" | null;
+  spentAt: number;
 } {
   let attempts = 0;
   let clipped = 0;
@@ -134,7 +139,12 @@ export function criterionAttempts(
       : clipped >= MAX_CLIPPED_JUDGE_VERDICTS
         ? "clipped"
         : null;
-  return { attempts, clipped, spentBy };
+  return {
+    attempts,
+    clipped,
+    spentBy,
+    spentAt: spentBy === "clipped" ? clipped : attempts,
+  };
 }
 
 const logger = createLogger({ module: "criterion-evaluations" });
@@ -279,7 +289,7 @@ export async function recordSessionEvaluation(
       if (spent.spentBy) {
         return {
           status: "attempts_exhausted" as const,
-          attempts: spent.attempts + spent.clipped,
+          attempts: spent.spentAt,
         };
       }
       if (evaluatorKind === "judge") {
@@ -409,7 +419,7 @@ export async function escalateFailingCriteria(params: {
   for (const criterion of criteria) {
     const mine = rows.filter((r) => r.criterionKey === criterion.key);
     if (mine.some((r) => r.evaluatorKind === "human")) continue;
-    const { attempts, clipped, spentBy } = criterionAttempts(mine);
+    const { spentBy, spentAt } = criterionAttempts(mine);
     if (!spentBy) continue;
     if (latest.get(criterion.key) === "pass") continue;
     // After any commit: the owed-slot door takes its own row lock.
@@ -420,8 +430,7 @@ export async function escalateFailingCriteria(params: {
         criterionSlotWhy(criterion, spentBy)
       )
     ) {
-      // Every check it had, clipped ones included.
-      escalated.push({ criterion, attempts: attempts + clipped, spentBy });
+      escalated.push({ criterion, attempts: spentAt, spentBy });
     }
   }
   const [first] = escalated;
