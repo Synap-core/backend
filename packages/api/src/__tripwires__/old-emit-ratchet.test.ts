@@ -307,11 +307,13 @@ const byForm = (found: Scan, name: string) =>
  * Floors well under main's counts on 17 Dec 2026 (emitSideEffects 88,
  * recordDomainMutation 23, fanOutSideEffects 6, logEvent 36, its wrappers 1,
  * event.append 35, insert(events) 10, createSynapEvent 9, in 94 files): a
- * renamed door or a broken walk fails here.
+ * renamed door or a broken walk fails here. As doors move to owing their
+ * facts the counts fall (emitSideEffects 39 on 19 Dec 2026, after E-γ, E-δ1
+ * and E-β2): lower a floor with them, never below what a broken walk finds.
  */
 function expectNonVacuous(found: Scan, what: string): void {
   const floors: Record<string, number> = {
-    emitSideEffects: 40,
+    emitSideEffects: 20,
     recordDomainMutation: 10,
     fanOutSideEffects: 2,
     logEvent: 10,
