@@ -68,7 +68,7 @@ import { GALLERY_GRID, GalleryCard } from "../../components/gallery-card";
 import { DisplayLayoutSwitch } from "../../display/_lib/display-toolbar";
 import { FOCUS_OUTLINE } from "../../display/_lib/focus";
 import { useDisplayLayout } from "../../display/_lib/use-display-layout";
-import { objectMark } from "../../_lib/object/kind-icon";
+import { objectMark } from "../../../_lib/object/kind-icon";
 import { CATALOGS } from "./copy";
 import {
   DOCUMENT_TYPE_FILTERS,
