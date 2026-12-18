@@ -27,13 +27,14 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import {
   ARTIFACTS,
   MAX_BOT_COMMITS,
@@ -266,6 +267,11 @@ case "$1 $2" in
 esac
 `;
 
+  const made: string[] = [];
+  afterAll(() => {
+    for (const d of made) rmSync(d, { recursive: true, force: true });
+  });
+
   type World = {
     base: string;
     origin: string;
@@ -284,6 +290,7 @@ esac
   /** A branch feat/x on origin whose seed content `prep` writes. */
   const world = (prep: (seed: string) => void = () => {}): World => {
     const base = mkdtempSync(join(tmpdir(), "apply-generated-w-"));
+    made.push(base);
     const origin = join(base, "origin.git");
     const seed = join(base, "seed");
     const root = join(base, "root");
