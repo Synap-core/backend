@@ -105,7 +105,7 @@ export async function commitEntityWrite<Tx, T>(
 ): Promise<{ result: T; afterCommit: () => Promise<void> }> {
   const echoes = holdEchoes(eventRepository);
   const { result, release } = await holdNoticesUntilCommit(() =>
-    database.transaction((tx) => write(tx, echoes.repo))
+    database.transaction((tx) => write(tx, eventRepository))
   );
   return {
     result,
