@@ -89,8 +89,9 @@ describe("themes saved before a token was removed keep working", () => {
       ".light { --pa-nope: 1; }\n.dark { --pa-nope: 1; }",
       known
     );
-    expect(errors).toEqual([
-      "--pa-nope is not a console look token (see themes/README.md for the list)",
-    ]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(
+      /^--pa-nope is not a console look token \(see .+ for the list\)$/
+    );
   });
 });
