@@ -253,11 +253,17 @@ export async function defineProfile(
     string,
     { role: PropertyRole | null; spelling: "role" | "temporalRole" }
   >();
+  // A `role` that is not one: said on the field, never silently dropped.
+  const invalidRoles = new Map<string, string>();
   for (const spec of fieldSpecs) {
     if (typeof spec.slug !== "string") continue;
     const key = slugifyPropertyKey(spec.slug) || spec.slug;
-    if ("role" in spec && (spec.role === null || isPropertyRole(spec.role))) {
-      declaredRoles.set(key, { role: spec.role, spelling: "role" });
+    if ("role" in spec && spec.role !== undefined) {
+      if (spec.role === null || isPropertyRole(spec.role)) {
+        declaredRoles.set(key, { role: spec.role, spelling: "role" });
+      } else {
+        invalidRoles.set(key, String(spec.role));
+      }
     } else if (
       "temporalRole" in spec &&
       (spec.temporalRole === null || isTemporalRole(spec.temporalRole))
@@ -399,6 +405,14 @@ export async function defineProfile(
   // waits until the field exists (its outcome says so).
   const roleOutcomeBySlug = new Map<string, Record<string, unknown>>();
   for (const field of carried) {
+    const invalid = invalidRoles.get(field.slug);
+    if (invalid !== undefined) {
+      roleOutcomeBySlug.set(field.slug, {
+        status: "error",
+        error: `"${invalid}" is not a property role: at, start, end, due, amount, reference, title or identifier (status is the kind's lifecycle).`,
+      });
+      continue;
+    }
     const declared = declaredRoles.get(field.slug);
     if (!declared) continue;
     const { role, spelling } = declared;
@@ -540,8 +554,12 @@ export async function defineProfile(
             outcomeBySlug.get(checked.field.slug) !==
               roleOutcomeBySlug.get(checked.field.slug)
               ? {
-                  [declaredRoles.get(checked.field.slug)?.spelling ??
-                  "temporalRole"]: roleOutcomeBySlug.get(checked.field.slug),
+                  [invalidRoles.has(checked.field.slug)
+                    ? "role"
+                    : (declaredRoles.get(checked.field.slug)?.spelling ??
+                      "temporalRole")]: roleOutcomeBySlug.get(
+                    checked.field.slug
+                  ),
                 }
               : {}),
           }

@@ -1674,18 +1674,7 @@
                 },
                 "role": {
                   "type": ["string", "null"],
-                  "enum": [
-                    "at",
-                    "start",
-                    "end",
-                    "due",
-                    "amount",
-                    "reference",
-                    "title",
-                    "identifier",
-                    null
-                  ],
-                  "description": "Existing field: what it means for the kind (a date role, amount, reference, title, identifier), one field per role; null clears. Status is the lifecycle."
+                  "description": "Existing field's role: at|start|end|due|amount|reference|title|identifier; null clears."
                 }
               },
               "required": ["slug", "valueType"]
