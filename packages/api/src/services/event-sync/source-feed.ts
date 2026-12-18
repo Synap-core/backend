@@ -20,8 +20,10 @@
  *   - waits for review: the connection's pending import proposal, one row per
  *     proposal (its items are reviewed together), with its item count.
  *   - skipped: the newest 20 skipped items per rule kept on the run state
- *     (`skip-samples.ts`); every skip is counted per rule on the kind's last
- *     run (`kinds[].skippedBy`, counts without rows).
+ *     (`skip-samples.ts`), each named by its subject or title and sender when
+ *     its sample kept them (the owner's own record: this feed is owner-only);
+ *     every skip is counted per rule on the kind's last run
+ *     (`kinds[].skippedBy`, counts without rows).
  * Where it landed: the record (one IN read), its provider link from the
  * external link the sync wrote for this connection (one IN read).
  *
@@ -134,6 +136,14 @@ export interface FeedItem {
   externalId: string | null;
   /** A door back to it in the provider, when the sync kept one. */
   url: string | null;
+  /**
+   * skipped: what names it, kept with its sample (a thread's subject, an
+   * event's title, a contact's name). Absent on a sample stored before
+   * samples carried it: the row is then named by `externalId`.
+   */
+  title?: string;
+  /** skipped: who it is from (a thread's first sender, an event's organiser). */
+  from?: string;
 }
 
 export interface FeedLanding {
@@ -518,7 +528,12 @@ function skippedStream(a: StreamArgs, kinds: string[]): Candidate[] {
           row: {
             kind,
             outcome: "skipped",
-            item: { provider: a.conn.provider, externalId: s.externalId },
+            item: {
+              provider: a.conn.provider,
+              externalId: s.externalId,
+              ...(typeof s.title === "string" ? { title: s.title } : {}),
+              ...(typeof s.from === "string" ? { from: s.from } : {}),
+            },
             via: "intake",
             reason,
           },
@@ -696,6 +711,8 @@ function itemOf(
     provider: c.row.item.provider ?? link?.provider ?? null,
     externalId: c.row.item.externalId ?? link?.externalId ?? null,
     url: link?.url ?? null,
+    ...(c.row.item.title !== undefined ? { title: c.row.item.title } : {}),
+    ...(c.row.item.from !== undefined ? { from: c.row.item.from } : {}),
   };
 }
 

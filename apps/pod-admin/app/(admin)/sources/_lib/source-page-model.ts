@@ -482,6 +482,10 @@ export interface FeedRowInput {
     provider: string | null;
     externalId: string | null;
     url: string | null;
+    /** skipped: the subject, title or name its sample kept. */
+    title?: string;
+    /** skipped: who it is from (a sender, an organiser). */
+    from?: string;
   };
   landed: {
     type: "entity" | "channel";
@@ -508,6 +512,31 @@ export function outcomeTone(outcome: FeedRowInput["outcome"]): SourceTone {
     default:
       return "healthy";
   }
+}
+
+/** How a skipped row names its item; each part null when its sample kept none. */
+export interface SkippedItemLabel {
+  /** The row's title: the subject, title or name. */
+  title: string | null;
+  /** Who it is from. */
+  from: string | null;
+  /** Its id in the provider: only when the sample kept no name at all. */
+  id: string | null;
+}
+
+/**
+ * A skipped item by what its owner recognises (its sample's subject or title,
+ * then its sender), never its provider id; the id only when the sample kept
+ * neither (a sample stored before samples carried them).
+ */
+export function skippedItemLabel(item: FeedRowInput["item"]): SkippedItemLabel {
+  const title = item.title?.trim() || null;
+  const from = item.from?.trim() || null;
+  return {
+    title,
+    from,
+    id: title || from ? null : item.externalId,
+  };
 }
 
 /** Whether a row has a trail to read (`connectors.sourceFeedTrail`). */

@@ -33,6 +33,7 @@ export const GOOGLE_EVENT_MAPPING: SyncKindMappingInput = {
     id: "id",
     idProperty: "googleEventId",
     title: "summary",
+    organizer: "organizer.displayName|organizer.email",
     url: "htmlLink",
     skipWhen: [{ path: "status", equals: "cancelled" }],
     start: "start.dateTime|start.date|start",
