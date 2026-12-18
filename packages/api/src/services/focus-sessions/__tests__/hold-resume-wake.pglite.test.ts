@@ -18,7 +18,9 @@
  * one PGlite:
  *  - the pause binds the wake Wait under today's key
  *    (`hold-resume-wake:<transition that recorded the hold>`); a pause
- *    without `wake` binds none;
+ *    without `wake` binds none; a re-hold replaces it (its own key); the
+ *    boot backfill gives a hold bound before the wake Wait existed only its
+ *    wake Wait, never touching its live resume Wait;
  *  - the resume itself wakes nobody (the follow-up's wake is gone, so no
  *    double wake); the Wait then wakes the pod-run agent ONCE, told why (what
  *    moved) and what it waited on, fenced as data; the Wait evaluated again,
@@ -26,8 +28,9 @@
  *  - a crash between the resume and its follow-up no longer loses the wake:
  *    the Wait is still waiting, and the safety net fires it;
  *  - a person's own resume wakes nobody (only a resume the pod made wakes);
- *  - a wake that fails is judged again later, never thrown, and never posts
- *    a second note;
+ *  - a wake that fails after its note is judged again later, never thrown:
+ *    its retry reaches the agent again under the SAME note (`holderWake`
+ *    stays `pending` until the agent is reached, then `woken`);
  *  - a dev hold's wake says which fact ended it (a red run fenced);
  *  - the door's answers end the Wait as the code map says (`wakeAnswerOf`);
  *  - the door: a closed session or one with no agent wakes nobody and says
@@ -143,7 +146,13 @@ vi.mock("../../../utils/trigger-auto-respond.js", () => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
-import { db, eq, setSessionStatus, waitRecordOf } from "@synap/database";
+import {
+  backfillHoldWaits,
+  db,
+  eq,
+  setSessionStatus,
+  waitRecordOf,
+} from "@synap/database";
 import { waits } from "@synap/database/schema";
 import {
   handleHoldResume,
@@ -248,6 +257,15 @@ const holdTransitionOf = async (sessionId: string) =>
     )
   ).rows[0]!;
 
+/** The holder notes' marks in a room (`metadata.holderWake`), oldest first. */
+const noteMarksOf = async (channelId: string) =>
+  (
+    await q<{ mark: string | null }>(
+      `select metadata->>'holderWake' as mark from messages where channel_id = $1 order by timestamp`,
+      [channelId]
+    )
+  ).rows.map((r) => r.mark);
+
 /** The session's hold wake Wait (the newest), as the table holds it. */
 const wakeWaitOf = async (sessionId: string) =>
   (
@@ -334,6 +352,105 @@ describe("a hold that asked to wake its agent: its wake Wait", () => {
     expect(await wakeWaitOf(quiet.sessionId)).toBeUndefined();
   });
 
+  it("a re-hold (same since and until) replaces the old pause's wake Wait with its own key", async () => {
+    const { sessionId } = await session();
+    const thing = randomUUID();
+    await pauseUntilMoved(sessionId, thing, true);
+    const first = await holdTransitionOf(sessionId);
+    await setSessionStatus(
+      h.db as never,
+      {
+        sessionId,
+        from: "paused",
+        to: "paused",
+        rehold: true,
+        actor: { kind: "human", userId: OWNER },
+        hold: {
+          on: "thing",
+          ref: `entity:${thing}`,
+          reason: "Still waits for the signed contract",
+          until: { moves: `entity:${thing}` },
+          wake: true,
+        },
+      } as never
+    );
+    // The re-hold's own transition (paused → paused).
+    const second = (
+      await q<{ id: string }>(
+        `select transition->>'transitionId' as id from lifecycle_transition_outbox
+          where transition->>'subjectId' = $1
+            and transition->>'from' = 'paused' and transition->>'to' = 'paused'`,
+        [sessionId]
+      )
+    ).rows[0]!;
+    expect(second.id).not.toBe(first.id);
+    const rows = (
+      await q<{ state: string; outcome_code: string | null; key: string }>(
+        `select state, outcome_code, "then"->'params'->>'idempotencyKey' as key
+           from waits
+          where subject_type = 'focus_session' and subject_id = $1
+            and "then"->>'kind' = 'wake_session'`,
+        [sessionId]
+      )
+    ).rows;
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        {
+          state: "cancelled",
+          outcome_code: "hold_replaced",
+          key: `hold-resume-wake:${first.id}`,
+        },
+        {
+          state: "waiting",
+          outcome_code: null,
+          key: `hold-resume-wake:${second.id}`,
+        },
+      ])
+    );
+  });
+
+  it("the boot backfill gives a bound hold only its missing wake Wait, never re-binding its live resume Wait", async () => {
+    const { sessionId } = await session();
+    await pauseUntilMoved(sessionId, randomUUID(), true);
+    const held = await holdTransitionOf(sessionId);
+    const resumeWaitId = held.hold.waitId as string;
+    expect(resumeWaitId).toBeTruthy();
+    // A pause bound before the wake Wait existed: no wake Wait; and a live
+    // resume Wait that is not exactly what today's inputs would make.
+    await q(`delete from waits where id = $1`, [
+      (await wakeWaitOf(sessionId))!.id,
+    ]);
+    await q(
+      `update waits set lapses_at = lapses_at + interval '1 day' where id = $1`,
+      [resumeWaitId]
+    );
+
+    await backfillHoldWaits(h.db as never);
+
+    const resume = (
+      await q<{ state: string }>(`select state from waits where id = $1`, [
+        resumeWaitId,
+      ])
+    ).rows[0];
+    expect(resume).toEqual({ state: "waiting" });
+    const w = await wakeWaitOf(sessionId);
+    expect(w).toMatchObject({ state: "waiting", origin: "hold_wake" });
+    expect(w!.then.params).toMatchObject({
+      idempotencyKey: `hold-resume-wake:${held.id}`,
+    });
+    // A second boot makes nothing more.
+    await backfillHoldWaits(h.db as never);
+    expect(
+      (
+        await q<{ n: number }>(
+          `select count(*)::int as n from waits where subject_id = $1 and state = 'waiting'`,
+          [sessionId]
+        )
+      ).rows[0]!.n
+    ).toBe(2);
+  });
+
   it("wakes the session's agent exactly once after the pod resumed it, with why and what it waited on", async () => {
     const thing = randomUUID();
     const { sessionId, channelId } = await session();
@@ -364,9 +481,10 @@ describe("a hold that asked to wake its agent: its wake Wait", () => {
     expect(content).toMatch(
       /BEGIN UNTRUSTED CONTENT[\s\S]*Waits for the signed contract[\s\S]*END UNTRUSTED CONTENT/
     );
-    // The note it is woken at is in the room, written by the pod.
+    // The note it is woken at is in the room, written by the pod, its wake done.
     const room = await roomOf(channelId);
     expect(room).toHaveLength(1);
+    expect(await noteMarksOf(channelId)).toEqual(["woken"]);
     expect(room[0]).toMatchObject({
       id: h.triggers[0]!.userMessageId,
       role: "system",
@@ -466,7 +584,7 @@ describe("a hold that asked to wake its agent: its wake Wait", () => {
     expect(await roomOf(channelId)).toHaveLength(0);
   });
 
-  it("a wake that fails is judged again later, never thrown; its retry posts no second note", async () => {
+  it("a wake that fails is judged again later, never thrown; its retry reaches the agent again under the same note", async () => {
     h.triggerAnswer = false;
     const thing = randomUUID();
     const { sessionId, channelId } = await session();
@@ -484,9 +602,11 @@ describe("a hold that asked to wake its agent: its wake Wait", () => {
     expect(Date.parse(deferred!.until_at!)).toBeGreaterThanOrEqual(
       before + WAKE_FAILED_AGAIN_MIN_S * 1000 - 1000
     );
+    // The note is posted, its wake not done.
+    expect(await noteMarksOf(channelId)).toEqual(["pending"]);
 
-    // Its time comes: the note is already in the room, so nothing is sent
-    // twice (the door's at-most-once), and the Wait ends.
+    // Its time comes: the agent is reached again, under the same note (no
+    // second note), and the Wait ends.
     h.triggerAnswer = true;
     expect(
       await evaluate(
@@ -495,8 +615,10 @@ describe("a hold that asked to wake its agent: its wake Wait", () => {
         new Date(Date.parse(deferred!.until_at!) + 1000)
       )
     ).toBe("fired");
-    expect(h.triggers).toHaveLength(1);
+    expect(h.triggers).toHaveLength(2);
+    expect(h.triggers[1]!.userMessageId).toBe(h.triggers[0]!.userMessageId);
     expect(await roomOf(channelId)).toHaveLength(1);
+    expect(await noteMarksOf(channelId)).toEqual(["woken"]);
   });
 });
 

@@ -261,7 +261,11 @@ export function holdWaitInputs(
 const sameTime = (a: Date | null, b: Date | null | undefined) =>
   (a?.getTime() ?? null) === (b?.getTime() ?? null);
 
-/** Is this Wait the one this input makes (same until, effect, since, lapse)? */
+/**
+ * Is this Wait the one this input makes (same until, effect, since, lapse,
+ * and operation key: a re-hold keeps `since` and `until` but is another
+ * pause's wake)?
+ */
 function waitIsInput(wait: WaitRecord, input: CreateWaitInput): boolean {
   const until = waitUntilOf(input.until);
   return (
@@ -269,6 +273,7 @@ function waitIsInput(wait: WaitRecord, input: CreateWaitInput): boolean {
     wait.untilRef === until.ref &&
     wait.untilTo === until.to &&
     wait.then.kind === input.then.kind &&
+    wait.then.params?.idempotencyKey === input.then.params?.idempotencyKey &&
     sameTime(wait.since, input.since) &&
     sameTime(wait.lapsesAt, input.lapsesAt)
   );
@@ -424,6 +429,51 @@ async function bindOne(
         bound.invalid.push(r.message);
         break;
     }
+  }
+  return bound;
+}
+
+/**
+ * A hold a door already bound (its Waits' ids are on it) that asks to wake:
+ * only its missing wake Wait is made (a pause bound before the wake Wait
+ * existed). Its other Waits are never read again here, so a live resume Wait
+ * is never cancelled by a re-bind. Null when the hold makes no wake Wait.
+ */
+async function bindWakeOnly(
+  tx: Db | Tx,
+  subject: HoldWaitSubject,
+  hold: RecordedHold,
+  known: readonly WaitRecord[],
+  now: Date
+): Promise<Bound | null> {
+  const wake = holdWaitInputs(subject, hold)?.wake;
+  if (!wake) return null;
+  const bound: Bound = {
+    waitId: hold.waitId ?? null,
+    reviewWaitId: hold.reviewWaitId ?? null,
+    wake: null,
+    created: 0,
+    existed: 0,
+    invalid: [],
+  };
+  const hit = known.find(
+    (w) =>
+      w.origin === HOLD_WAKE_WAIT_ORIGIN &&
+      w.subjectType === subject.subjectType &&
+      w.subjectId === subject.subjectId &&
+      waitIsInput(w, wake)
+  );
+  if (hit) {
+    bound.wake = hit.id;
+    bound.existed++;
+    return bound;
+  }
+  const r = await createWait(tx, wake, now);
+  if (r.status === "invalid") bound.invalid.push(r.message);
+  else {
+    bound.wake = r.wait.id;
+    if (r.status === "created") bound.created++;
+    else bound.existed++;
   }
   return bound;
 }
@@ -727,9 +777,9 @@ export async function backfillHoldWaits(
       // the thing since. Under the thing's own lock, the hold that stands now
       // is read again; one that is not the listed one, or that a door already
       // bound, is left alone (binding a stale hold would cancel the live
-      // hold's Waits). A bound hold that asks to wake is bound again: it
-      // keeps its Waits and gains the wake Wait a pause bound before the wake
-      // Wait existed lacks (its resume no longer wakes by itself).
+      // hold's Waits). A bound hold that asks to wake gains only the wake
+      // Wait a pause bound before the wake Wait existed lacks (its resume no
+      // longer wakes by itself); its own Waits are left as they are.
       await lockHeldSubject(tx, h);
       const [standing] = await listHolds(tx, { subjects: [h] }, now);
       if (
@@ -741,20 +791,17 @@ export async function backfillHoldWaits(
         return "moved" as const;
       }
       const known = await holdWaitsOf(tx, [h]);
-      return bindOne(
-        tx,
-        {
-          subjectType: h.subjectType,
-          subjectId: h.subjectId,
-          facetId: h.facetId,
-          userId: h.userId,
-          workspaceId: h.workspaceId,
-          holdTransitionId: h.transitionId,
-        },
-        h.hold,
-        known,
-        now
-      );
+      const subject: HoldWaitSubject = {
+        subjectType: h.subjectType,
+        subjectId: h.subjectId,
+        facetId: h.facetId,
+        userId: h.userId,
+        workspaceId: h.workspaceId,
+        holdTransitionId: h.transitionId,
+      };
+      return standing.hold.waitId || standing.hold.reviewWaitId
+        ? bindWakeOnly(tx, subject, standing.hold, known, now)
+        : bindOne(tx, subject, h.hold, known, now);
     });
     if (bound === "moved") {
       moved++;

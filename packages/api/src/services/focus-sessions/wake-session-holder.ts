@@ -27,9 +27,15 @@
  * run's log), each passed FENCED as data (`fenceUntrustedData`), never as
  * instructions.
  *
- * AT MOST ONCE per operation: the note is posted under `idempotencyKey` (its
- * id derives from the key, `postedMessageIdFor`); a note already there means
- * this wake already happened (`already`), and nothing is woken twice.
+ * ONCE per operation: the note is posted under `idempotencyKey` (its id
+ * derives from the key, `postedMessageIdFor`), marked `holderWake: pending`,
+ * and marked `woken` once the agent is reached (woken, or the dispatch send
+ * proposed). A replay finds the note: `woken` (or no mark: a note written
+ * before the mark) means this wake already happened (`already`); `pending`
+ * means the reach failed after the post, so the reach is tried again under
+ * the same note, never a second note (the dispatch send dedupes on its own
+ * key; an IS turn may run twice only on a crash between its queueing and the
+ * mark: at least once).
  * BOUNDED: at most {@link SESSION_POST_WAKE_LIMIT} wakes of one session per
  * {@link SESSION_POST_WAKE_WINDOW_MINUTES} minutes (the cap coordination posts
  * use), taken atomically with the "still active" check
@@ -77,6 +83,19 @@ import {
 import { HOLDER_WAKE_META_KEY } from "./session-metadata.js";
 
 const logger = createLogger({ module: "wake-session-holder" });
+
+/** The holder note's mark (`messages.metadata`): see the header. */
+export const HOLDER_WAKE_NOTE_META_KEY = "holderWake";
+
+/** The agent was reached: the note's wake is done. */
+async function markNoteWoken(messageId: string): Promise<void> {
+  await db
+    .update(messages)
+    .set({
+      metadata: drizzleSql`COALESCE(${messages.metadata}, '{}'::jsonb) || jsonb_build_object(${HOLDER_WAKE_NOTE_META_KEY}::text, 'woken'::text)`,
+    })
+    .where(eq(messages.id, messageId));
+}
 
 export interface WakeSessionHolderInput {
   sessionId: string;
@@ -252,14 +271,18 @@ export async function wakeSessionHolder(
     };
   }
 
-  // A replay of this operation: the note is there, the wake happened.
+  // A replay of this operation: the note is there. Its wake happened, unless
+  // the reach failed after the post (`pending`): then it is tried again.
   const messageId = postedMessageIdFor(channelId, input.idempotencyKey);
   const [prior] = await db
-    .select({ id: messages.id })
+    .select({ id: messages.id, metadata: messages.metadata })
     .from(messages)
     .where(eq(messages.id, messageId))
     .limit(1);
-  if (prior) return { status: "already", messageId };
+  const mark = (prior?.metadata as Record<string, unknown> | null)?.[
+    HOLDER_WAKE_NOTE_META_KEY
+  ];
+  if (prior && mark !== "pending") return { status: "already", messageId };
 
   const taken = await takeHolderWake(session.id, new Date());
   if (taken === "not_active") {
@@ -282,16 +305,23 @@ export async function wakeSessionHolder(
   }
 
   const content = holderWakeNote(input.reason, input.context, input.evidence);
-  const posted = await postChannelMessage({
-    channelId,
-    content,
-    userId: session.userId,
-    role: "system",
-    idempotencyKey: input.idempotencyKey,
-  });
-  // Two deliveries racing past the read above: the one that inserted wakes.
-  if (posted.ackState !== "applied") {
-    return { status: "already", messageId: posted.messageId };
+  let posted: { messageId: string };
+  if (prior) {
+    posted = { messageId };
+  } else {
+    const note = await postChannelMessage({
+      channelId,
+      content,
+      userId: session.userId,
+      role: "system",
+      idempotencyKey: input.idempotencyKey,
+      holderWake: "pending",
+    });
+    // Two deliveries racing past the read above: the one that inserted wakes.
+    if (note.ackState !== "applied") {
+      return { status: "already", messageId: note.messageId };
+    }
+    posted = note;
   }
 
   const failed = (message: string): WakeSessionHolderResult => {
@@ -304,6 +334,7 @@ export async function wakeSessionHolder(
 
   if (!target) {
     // An agent on a computer: the note in its room is what wakes it.
+    await markNoteWoken(posted.messageId);
     return { status: "woken", reach: "pull", messageId: posted.messageId };
   }
   if (target.reach === "dispatch") {
@@ -314,6 +345,9 @@ export async function wakeSessionHolder(
       text: content,
       idempotencyKey: `holder-wake:${input.idempotencyKey}`,
     });
+    if (sent.status === "sent" || sent.status === "proposed") {
+      await markNoteWoken(posted.messageId);
+    }
     switch (sent.status) {
       case "sent":
         return {
@@ -346,6 +380,7 @@ export async function wakeSessionHolder(
     target,
     freeMessage: true,
   });
+  if (queued) await markNoteWoken(posted.messageId);
   return queued
     ? { status: "woken", reach: "pod", messageId: posted.messageId }
     : failed(

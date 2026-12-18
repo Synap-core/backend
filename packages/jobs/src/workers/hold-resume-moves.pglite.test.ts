@@ -217,7 +217,6 @@ describe("the awaited move's wake was lost: the hourly sweep resumes the holder"
     const awaited = await session();
     const holder = await session();
     await pause(holder, { moves: `focus_session:${awaited}` }, true);
-    const pauseRow = await lastOwed(holder);
     // Nothing moved yet: the sweep leaves it paused.
     expect((await handleHoldResume({})).resumed).toBe(0);
     expect(await statusOf(holder)).toBe("paused");
@@ -239,14 +238,12 @@ describe("the awaited move's wake was lost: the hourly sweep resumes the holder"
       actorKind: "system",
       reason: `What it waited on (focus_session:${awaited}) moved to closed.`,
     });
-    // The api's follow-up ran once, with the hold and the pause it ends (the
-    // holder `wake` asks for is woken by the hold's wake Wait, not by it).
+    // The api's follow-up ran once (the holder `wake` asks for is woken by
+    // the hold's wake Wait, not by it).
     expect(followUpsOf(holder)).toHaveLength(1);
     expect(followUpsOf(holder)[0]).toMatchObject({
       from: "paused",
       to: "active",
-      hold: { wake: true, until: { moves: `focus_session:${awaited}` } },
-      holdTransitionId: pauseRow.transitionId,
     });
 
     // The next tick, and the reactor's late send of the same move: nothing
