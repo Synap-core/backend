@@ -70,6 +70,7 @@ import { withConnectionFacts } from "./sync-status-facts.js";
 import { dispatchOwed, getBoss, oweEvent, type OwedEvent } from "@synap/events";
 import {
   humanizeToken,
+  resolveObjectNoun,
   resolveObjectNounPlural,
 } from "@synap-core/types/vocabulary";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
@@ -101,14 +102,20 @@ import { importGraphIdempotencyKey } from "../import/structuring.js";
 import { findRejectedConnectionSyncImport } from "../../utils/pending-capture-dedup.js";
 import { recordDomainMutation } from "../../utils/domain-mutation.js";
 import {
+  channelMessageKey,
   emptySyncGraph,
   foldEventTwins,
   mergeSyncGraph,
+  personRef,
   separateSyncCreates,
   type SyncGraph,
   type SyncGraphEntity,
   type SyncItemKey,
 } from "./sync-graph.js";
+import {
+  bindChannelRecord,
+  landChannelRecord,
+} from "./land-channel-records.js";
 import {
   getSyncKinds,
   getSyncProviders,
@@ -254,6 +261,11 @@ class KindRun {
   failure: SyncFailure | undefined;
   /** The read stopped at `itemLimit` with records still unread. */
   truncated = false;
+  /**
+   * Channel records read by a run that cannot write them (a proposal run):
+   * they land on the first `auto` run (`recordsSince`).
+   */
+  heldRecords = { channels: 0, messages: 0 };
 
   constructor(
     readonly handler: SyncKindHandler,
@@ -449,15 +461,44 @@ interface ReadWindow {
   windowEnd: string;
 }
 
-function readWindow(run: KindRun, mode: "initial" | "steady"): ReadWindow {
+function readWindow(
+  run: KindRun,
+  mode: "initial" | "steady",
+  /** The run writes the items' own channel records (steady `auto`). */
+  records = false
+): ReadWindow {
   const now = Date.now();
   const span = run.ctx.kindConfig.windowDays * DAY_MS;
+  const windowStart = new Date(now - span).toISOString();
   return {
     mode,
-    since: mode === "steady" ? (run.state.cursor ?? null) : null,
-    windowStart: new Date(now - span).toISOString(),
+    since:
+      mode !== "steady"
+        ? null
+        : records && run.handler.writesRecords
+          ? recordsReadSince(run.state, windowStart)
+          : (run.state.cursor ?? null),
+    windowStart,
     windowEnd: new Date(now + span).toISOString(),
   };
+}
+
+/**
+ * Where a run that writes a kind's channel records reads from: the earliest
+ * time whose records are not stored (`recordsSince`), else the cursor. A
+ * connection that synced before its items landed as records (no
+ * `recordsSince` at all) reads the first-import window once.
+ */
+function recordsReadSince(
+  state: KindSyncState,
+  windowStart: string
+): string | null {
+  if (state.recordsSince === undefined) return windowStart;
+  if (state.recordsSince === null) return state.cursor ?? null;
+  const cursor = state.cursor ?? null;
+  return cursor && Date.parse(cursor) < Date.parse(state.recordsSince)
+    ? cursor
+    : state.recordsSince;
 }
 
 /**
@@ -683,6 +724,8 @@ export interface UpsertSyncGraphResult {
   byProfile: SyncProfileCounts;
   /** Writes the rule did not auto-approve — filed for review, never written. */
   deferred: SyncGraph;
+  /** The items' own channel records: channels touched, messages stored now. */
+  records: { channels: number; messages: number };
 }
 
 /**
@@ -956,6 +999,33 @@ export async function upsertSyncGraph(
       deferred.entities.push(e);
   };
 
+  // Items whose own record is a channel (a mail thread) land first: each new
+  // message's fact heads the chain of what is extracted from it. Written only
+  // under the connection's `auto` verdict (the one caller, `runAuto`).
+  const records = { channels: 0, messages: 0 };
+  /** A channel record's thread → its channel, and whether a person holds it. */
+  const recordChannel = new Map<string, { id: string; bound: boolean }>();
+  for (const rec of graph.records ?? []) {
+    const landedRecord = await landChannelRecord(rec, ctx, (messageId) =>
+      syncWriteSource(ctx, {
+        identity: channelMessageKey(rec, messageId),
+      })
+    );
+    for (const [messageId, factId] of landedRecord.factIds) {
+      if (factId) {
+        chainByItem.set(itemKey(channelMessageKey(rec, messageId)), factId);
+      }
+    }
+    if (landedRecord.channelId) {
+      records.channels += 1;
+      recordChannel.set(itemKey(rec), {
+        id: landedRecord.channelId,
+        bound: landedRecord.bound,
+      });
+    }
+    records.messages += landedRecord.recorded;
+  }
+
   // Each item's own record lands first, so what is extracted from it can name
   // its chain.
   const ordered = [
@@ -1091,7 +1161,16 @@ export async function upsertSyncGraph(
     );
     await dispatchOwed(edge.owed);
   }
-  return { created, merged, refreshSkipped, byProfile, deferred };
+
+  // A conversation with ONE person is that person's channel, once they landed.
+  for (const rec of graph.records ?? []) {
+    const channel = recordChannel.get(itemKey(rec));
+    const one = rec.counterparts.length === 1 ? rec.counterparts[0] : null;
+    if (!channel || channel.bound || !one) continue;
+    const personId = refToId.get(personRef(one.email));
+    if (personId) await bindChannelRecord(channel.id, personId, ctx.owner, rec);
+  }
+  return { created, merged, refreshSkipped, byProfile, deferred, records };
 }
 
 /**
@@ -1136,7 +1215,7 @@ async function runAuto(run: KindRun): Promise<void> {
   if (resuming && run.state.counts) {
     run.counts = { ...zeroCounts(), ...structuredClone(run.state.counts) };
   }
-  const window = readWindow(run, "steady");
+  const window = readWindow(run, "steady", true);
   const limit = run.ctx.kindConfig.itemLimit;
   let pageToken: string | null = resuming ? run.state.pageToken! : null;
 
@@ -1148,13 +1227,24 @@ async function runAuto(run: KindRun): Promise<void> {
   // `itemLimit`, while `counts` keep adding up until the cursor moves.
   let fetched = 0;
 
-  await run.advance("fetching", { runStartedAt, pageToken, error: null });
+  await run.advance("fetching", {
+    runStartedAt,
+    pageToken,
+    error: null,
+    // A connection's first run that writes records reads the first-import
+    // window: pinned, so a resumed page reads the same window.
+    ...(run.handler.writesRecords && run.state.recordsSince === undefined
+      ? { recordsSince: window.since }
+      : {}),
+  });
   do {
     const remaining = limit - fetched;
     const page = await run.handler.fetchPage(run.ctx, {
       ...window,
       pageToken,
       pageSize: remaining,
+      // This run writes the items' own channel records: their bodies are read.
+      records: true,
     });
     const items = page.items.slice(0, remaining);
     fetched += items.length;
@@ -1170,6 +1260,11 @@ async function runAuto(run: KindRun): Promise<void> {
     );
     run.counts.created += landed.created;
     run.counts.merged += landed.merged;
+    if (landed.records.channels > 0 || landed.records.messages > 0) {
+      const into = (run.counts.records ??= { channels: 0, messages: 0 });
+      into.channels += landed.records.channels;
+      into.messages += landed.records.messages;
+    }
     tallySkip(
       run.counts,
       SKIP_REASONS.refreshNotApproved,
@@ -1217,6 +1312,10 @@ async function runAuto(run: KindRun): Promise<void> {
     ...windowCheckpoint(runStartedAt, pageToken),
     error: null,
     ...(filedProposalId ? { proposalId: filedProposalId } : {}),
+    // A complete read stored every record from where they were owed.
+    ...(run.handler.writesRecords && pageToken === null
+      ? { recordsSince: null }
+      : {}),
   });
 }
 
@@ -1258,6 +1357,10 @@ async function runGroupedProposal(
       for (const e of kindGraph.entities) {
         if (!refKind.has(e.ref)) refKind.set(e.ref, run);
       }
+      for (const rec of kindGraph.records ?? []) {
+        run.heldRecords.channels += 1;
+        run.heldRecords.messages += rec.messages.length;
+      }
       mergeSyncGraph(graph, kindGraph);
       read.push(run);
       // The first import is a bounded read by design: its cursor moves even
@@ -1274,7 +1377,10 @@ async function runGroupedProposal(
 
   const checkpoint = (run: KindRun) => {
     const w = window.get(run)!;
-    return windowCheckpoint(w.runStartedAt, w.nextPageToken);
+    return {
+      ...windowCheckpoint(w.runStartedAt, w.nextPageToken),
+      ...heldRecordsSince(run, mode),
+    };
   };
 
   for (const run of read) await run.advance("mapping");
@@ -1334,6 +1440,30 @@ async function runGroupedProposal(
   }
 }
 
+/**
+ * A proposal run cannot write a kind's channel records (nothing lands before
+ * the person says yes, and `propose` holds every write): it keeps where they
+ * are owed from, for the first `auto` run. The first import owes its window;
+ * a steady run owes from its cursor unless an earlier time is already owed. A
+ * connection that never wrote records (no `recordsSince`) already owes the
+ * first-import window.
+ */
+function heldRecordsSince(
+  run: KindRun,
+  mode: "initial" | "steady"
+): Pick<KindSyncState, "recordsSince"> {
+  if (!run.handler.writesRecords) return {};
+  const owed = run.state.recordsSince;
+  if (mode === "initial") {
+    const windowStart = readWindow(run, "initial").windowStart;
+    return {
+      recordsSince:
+        owed && Date.parse(owed) < Date.parse(windowStart) ? owed : windowStart,
+    };
+  }
+  return owed === null ? { recordsSince: run.state.cursor ?? null } : {};
+}
+
 /** "a", "a and b", "a, b and c". */
 function listSentence(parts: readonly string[]): string {
   if (parts.length <= 1) return parts.join("");
@@ -1363,9 +1493,26 @@ function syncProposalSummary(
       : truncated.length === 0
         ? `first ${provider} sync, last ${days} days`
         : `first ${provider} sync; reading stopped at the limit for ${listSentence(truncated)}, so it does not cover all of the last ${days} days`;
+  // The items' own records this proposal does not carry: what happens to them.
+  const held = runs
+    .filter((r) => r.heldRecords.channels > 0)
+    .map((r) => {
+      const n = r.heldRecords.channels;
+      const m = r.heldRecords.messages;
+      // One thread is "1 thread", not "1 threads": the vocabulary's own singular.
+      const noun =
+        n === 1 ? resolveObjectNoun(r.ctx.kind).toLowerCase() : kindNoun(r);
+      return `${n} ${noun} (${m} ${m === 1 ? "message" : "messages"})`;
+    });
+  const records =
+    held.length === 0
+      ? ""
+      : mode === "initial"
+        ? `; ${listSentence(held)} are stored after you approve`
+        : `; ${listSentence(held)} are stored once syncing runs on its own again`;
   // Consent to keep syncing is carried by `data.connectionSync`, which clients
   // render as its own row and switch — never repeated in this text.
-  return `${created} new and ${merged} matching records from ${kinds} (${scope})`;
+  return `${created} new and ${merged} matching records from ${kinds} (${scope})${records}`;
 }
 
 // ── Runner ───────────────────────────────────────────────────────────────────────

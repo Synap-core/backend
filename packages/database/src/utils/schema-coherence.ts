@@ -2697,6 +2697,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "launched_by",
     addedBy: "0497_session_runners_run_end.sql",
   },
+  // Why the run ended as it did (0537). Absence means every runner stamp
+  // fails (its insert names `verdict_reason`) and the runners read 42703s.
+  {
+    table: "session_runners",
+    column: "verdict_reason",
+    addedBy: "0537_session_runners_verdict_reason.sql",
+  },
   // The run fence (0510). Absence means every runner stamp fails (its insert
   // names `run_epoch`), the liveness rule 42703s on `fenced_at`, and a
   // replaced run's writes are never refused.
@@ -2726,6 +2733,14 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "session_runners",
     column: "fenced_by_agent_id",
     addedBy: "0538_session_runners_fence_actor.sql",
+  },
+  // A provider's transcription model (0541). Absence means every
+  // `db.query.aiProviders` read 42703s: the provider list, the push to the
+  // IS and the chat model picker.
+  {
+    table: "ai_providers",
+    column: "transcription_model",
+    addedBy: "0541_ai_providers_transcription_model.sql",
   },
   // Presets per agent (0390). Absence means every preset read and write
   // 42703s (the preset door names `preset_key`).

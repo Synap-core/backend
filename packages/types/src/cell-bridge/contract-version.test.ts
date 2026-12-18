@@ -13,6 +13,8 @@ import {
   CELL_BRIDGE_LIST_PARAMS,
   COMMAND_BAR_CONTEXT_FIELDS,
   COMMAND_BAR_MESSAGE_FIELDS,
+  COMMAND_BAR_PAGE_FIELDS,
+  COMMAND_BAR_PAGES_MAX,
   FRAME_COMMAND_BAR_MESSAGE_TYPES,
   CELL_FRAME_INPUTS,
   CELL_FRAME_PAGE_INIT_FIELDS,
@@ -23,6 +25,8 @@ import {
   CELL_FRAME_PROPOSED_OPS,
   CELL_BRIDGE_LIVE_OPS,
   CELL_BRIDGE_POD_LENS_OPS,
+  CELL_BRIDGE_SPACE_NARROW_OPS,
+  MAP_SELECTION_TYPES,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_PROJECT_SPACE_OPS,
   CELL_BRIDGE_READ_OPS,
@@ -101,9 +105,13 @@ import {
  * `channel` and `project`; from 39 also the reads a command bar's host may
  * stamp pod-wide (`podLensOps`) and the kinds a frame opens by slug
  * (`openSlugKinds`).
- * 40 is reserved for backend#2106. 41 changes `engine.map`'s answer (each
- * automation's `autonomy`, `produces`, `creates`) and adds the `river` map
- * selection, not the tables: its shape is 39's.
+ * 40 adds `data.spaces` and the `space` param of `data.kinds` and
+ * `data.map`; from 40 also the ops a frame narrows to one space
+ * (`spaceNarrowOps`) and the map selection's types (`mapSelectionTypes`).
+ * 41 adds the show message's `pages` (`commandBarMessage`) and from 41 also a
+ * page's fields and the most pages a show carries (`commandBarPage`).
+ * 42 changes `engine.map`'s answer (each automation's `autonomy`, `produces`,
+ * `creates`) and adds the `river` map selection (`mapSelectionTypes`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -143,7 +151,9 @@ const RECORDED_SHAPES: Record<number, string> = {
   37: "cf400c7129077f1515881bb7f2b29282e54c0a295bbb6e0f91107cfd53276b7b",
   38: "d555884fd82f93ef9af8ce8fadf9a5f3ca79a2d68df5f3346daee18653115c29",
   39: "a01d00bf86f69fcf5040a658f7b5007311b8893635f74b8fdc49a4915f2506d4",
-  41: "a01d00bf86f69fcf5040a658f7b5007311b8893635f74b8fdc49a4915f2506d4",
+  40: "5b5e7db68635696fabe7589a99023f1787761f6a781968a4d705430995c1a303",
+  41: "eb94deef8671906c8a84b91d68b0c2267c585877183736a5d3591eeb26a9213f",
+  42: "16d972a1ff3b90976e28f53cbb0cfd3d730d6c33ede1ed0f5b49244dd659996d",
 };
 
 describe("the frame contract's version", () => {
@@ -185,6 +195,9 @@ describe("the frame contract's version", () => {
           commandBarMessage: COMMAND_BAR_MESSAGE_FIELDS,
           podLensOps: [...CELL_BRIDGE_POD_LENS_OPS].sort(),
           openSlugKinds: FRAME_OPEN_SLUG_KINDS,
+          spaceNarrowOps: [...CELL_BRIDGE_SPACE_NARROW_OPS].sort(),
+          mapSelectionTypes: MAP_SELECTION_TYPES,
+          commandBarPage: [...COMMAND_BAR_PAGE_FIELDS, COMMAND_BAR_PAGES_MAX],
         })
       )
       .digest("hex");
@@ -291,6 +304,18 @@ describe("the frame contract's version", () => {
       "synap:chat:read",
       "synap:chat:read:done",
     ]);
+  });
+
+  it("is at least 40 from the Data map's bubbles (data.spaces, a read narrowed to one space, a space selected)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(40);
+    expect(CELL_BRIDGE_READ_OPS["data.spaces"]).toEqual([]);
+    expect(CELL_BRIDGE_READ_OPS["data.kinds"]).toContain("space");
+    expect(CELL_BRIDGE_READ_OPS["data.map"]).toContain("space");
+    expect([...CELL_BRIDGE_SPACE_NARROW_OPS].sort()).toEqual([
+      "data.kinds",
+      "data.map",
+    ]);
+    expect(MAP_SELECTION_TYPES).toContain("space");
   });
 
   it("is at least 39 from the palette brain on (view types, understanding, AI commands, three writes, pod-wide searches)", () => {

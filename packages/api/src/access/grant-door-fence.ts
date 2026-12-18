@@ -1807,7 +1807,7 @@ export const GRANT_SAFE_TRPC_QUERIES: ReadonlySet<string> = new Set([
 ]);
 
 export const GRANT_DOOR_UNSUPPORTED =
-  "This door does not support scoped keys yet: its reads are not bounded by a grant. Use a door that does (for example the ask, orient or find tools), or ask the person for a key with unrestricted full access ('*' with no space, project or object limit), which they create on the Keys page of pod admin.";
+  "This door does not support scoped keys yet: its reads are not bounded by a grant, so no permission opens it to this key (there is nothing to ask for). Use a door that does, for example the ask, orient or find tools.";
 
 /**
  * What a READ door asks of a grant that does not hold it, in the grant
@@ -1901,6 +1901,11 @@ export function mcpToolMissingPermissions(
  * fenced, so it is refused here too).
  */
 export const GRANT_OWNER_WIDE_REST_DOORS: readonly RegExp[] = [
+  // `/automations/dry-run` and `/automations/:id/dry-run`: an automation's
+  // read steps run AS its owner and their output comes back, and an unsaved
+  // definition names what they read; no grant narrows them. The tRPC door
+  // asserts the same owner authority (`assertKeyMayActAsFlowOwner`).
+  /^\/automations\/(?:[^/]+\/)?dry-run\/?$/,
   /^\/webhooks\/[^/]+\/.+$/,
   /^\/calendar\/feed(?:\/rotate)?\/?$/,
   /^\/agents\/sync\/?$/,
@@ -1964,7 +1969,7 @@ export const GRANT_OWNER_WIDE_REST_WRITES: readonly RegExp[] = [
 ];
 
 export const GRANT_OWNER_WIDE_UNSUPPORTED =
-  "This door acts on everything you own (it cannot be limited to a space, project or kind), so it needs a key with unrestricted full access ('*' with no space, project or object limit).";
+  "This door acts on everything you own (it cannot be limited to a space, project or kind), so no permission opens it to a scoped key (there is nothing to ask for). Ask the person to do it themselves, or do it through a door that is limited to a space.";
 
 /**
  * DESTRUCTIVE writes (finding c26c9a96, 15 Dec 2026): an irreversible teardown
@@ -2506,7 +2511,7 @@ export const TRPC_KEY_MUTATION_DOORS: Readonly<Record<string, TrpcWriteDoor>> =
   };
 
 export const GRANT_WRITE_DOOR_UNSUPPORTED =
-  "This door does not support scoped keys yet: its writes are not bounded by a grant. Use a door that does, or ask the person for a key with unrestricted full access ('*' with no space, project or object limit), which they create on the Keys page of pod admin.";
+  "This door does not support scoped keys yet: its writes are not bounded by a grant, so no permission opens it to this key (there is nothing to ask for). Use a door that does.";
 
 /**
  * tRPC (the Bearer door): may a key holding `grant` call this procedure?

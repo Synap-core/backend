@@ -658,6 +658,19 @@ const EmittedEventTypes = {
     reach: "fan-out",
     waitable: true,
   },
+  DOCUMENT_RELEASED: {
+    type: "document.release.completed",
+    label: "Document version released",
+    domain: "Documents",
+    description:
+      "A person marked a version of a document as a release (release 1, 2, 3…), or moved the document back to an earlier release. The version itself is not changed.",
+    subject: { type: "document", id: "the document" },
+    payload: P.DocumentReleasedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
 
   // ── Quick capture ────────────────────────────────────────────────────────
   CAPTURE_COMPLETE: {
@@ -1652,9 +1665,16 @@ export type OperationalEventType =
  * The chat producer's types a webhook receives only by LISTING them. They
  * are not catalog facts: `@synap/api`'s `emitChatEvent` sends them to
  * webhooks as `chat.v1` (`utils/chat-realtime-broadcast.ts`). `chat:message`
- * is a message someone wrote in a channel (decision 712468b1).
+ * is a message someone wrote in a channel (decision 712468b1); `chat:stream`
+ * (the answer as it is typed, chunk by chunk) and `ai:step` (the tool and
+ * thinking steps) carry the same words and the agent's working, so they too
+ * leave the pod only for a subscription that names them (founder, 18 Dec).
  */
-export const CHAT_WEBHOOK_OPT_IN_TYPES = ["chat:message"] as const;
+export const CHAT_WEBHOOK_OPT_IN_TYPES = [
+  "chat:message",
+  "chat:stream",
+  "ai:step",
+] as const;
 
 /**
  * The types a webhook receives only by LISTING them (`webhookOptIn`): never

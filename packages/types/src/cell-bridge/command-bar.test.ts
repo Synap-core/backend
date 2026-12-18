@@ -8,6 +8,10 @@ import {
   CELL_BRIDGE_LIST_PARAMS,
   CELL_BRIDGE_PROJECT_FILTER_OPS,
   CELL_BRIDGE_READ_OPS,
+  COMMAND_BAR_MESSAGE_FIELDS,
+  COMMAND_BAR_PAGE_FIELDS,
+  COMMAND_BAR_PAGE_LIMITS,
+  COMMAND_BAR_PAGES_MAX,
   COMMAND_BAR_QUERY_MAX,
   COMMAND_BAR_SLOT,
   FRAME_COMMAND_BAR_DISMISS_TYPE,
@@ -121,6 +125,148 @@ describe("the command bar's messages", () => {
       expect(parseCommandBarMessage(other)).toBeNull();
       expect(isCommandBarMessage(other)).toBe(false);
     }
+  });
+
+  describe("the host's pages (frame contract 41)", () => {
+    const page = { workspaceId: "w-1", projectId: null, anchor: null };
+    const members = {
+      id: "page:members",
+      title: "Members",
+      path: "/members",
+      subtitle: "Team",
+      keywords: ["people", "team"],
+    };
+    const data = {
+      id: "page:data",
+      title: "Data",
+      path: "/data?scope=workspace:w-1",
+    };
+
+    it("are a field of the show message, each page with its fields in order", () => {
+      expect(COMMAND_BAR_MESSAGE_FIELDS).toEqual([
+        "open",
+        "context",
+        "query",
+        "pages",
+      ]);
+      expect(COMMAND_BAR_PAGE_FIELDS).toEqual([
+        "id",
+        "title",
+        "path",
+        "subtitle",
+        "keywords",
+      ]);
+    });
+
+    it("a show carries them; a hide, none or an empty list carries none", () => {
+      expect(commandBarMessage(true, page, "", [members, data])).toEqual({
+        type: FRAME_COMMAND_BAR_TYPE,
+        open: true,
+        context: page,
+        pages: [members, data],
+      });
+      expect(commandBarMessage(false, page, "", [members])).not.toHaveProperty(
+        "pages"
+      );
+      expect(commandBarMessage(true, page, "", [])).not.toHaveProperty("pages");
+      expect(commandBarMessage(true, page)).not.toHaveProperty("pages");
+    });
+
+    it("the host sends only pages on itself, within the limits, at most the cap", () => {
+      const sent = commandBarMessage(true, page, "", [
+        members,
+        { ...members, id: "other", path: "https://evil.example/" },
+        { ...members, id: "proto", path: "//evil.example/" },
+        { ...members, id: "slash", path: "/\\evil.example" },
+        { ...members, id: "", path: "/x" },
+        {
+          ...members,
+          id: "long",
+          title: "x".repeat(COMMAND_BAR_PAGE_LIMITS.title + 1),
+        },
+        { ...members, id: "empty-sub", subtitle: "", keywords: [] },
+      ]);
+      expect(sent.pages?.map((p) => p.id)).toEqual([
+        "page:members",
+        "empty-sub",
+      ]);
+      expect(sent.pages?.[1]).toEqual({
+        id: "empty-sub",
+        title: "Members",
+        path: "/members",
+      });
+      const many = Array.from(
+        { length: COMMAND_BAR_PAGES_MAX + 5 },
+        (_, i) => ({
+          id: `p${i}`,
+          title: `Page ${i}`,
+          path: `/p/${i}`,
+        })
+      );
+      expect(commandBarMessage(true, page, "", many).pages).toHaveLength(
+        COMMAND_BAR_PAGES_MAX
+      );
+    });
+
+    it("the frame takes the pages the host sends, read back as sent", () => {
+      const sent = commandBarMessage(true, page, "crm", [members, data]);
+      expect(parseCommandBarMessage(sent)).toEqual(sent);
+      // Pages on a hide are no pages.
+      expect(
+        parseCommandBarMessage({
+          ...commandBarMessage(false, page),
+          pages: [members],
+        })
+      ).toEqual(commandBarMessage(false, page));
+      expect(
+        parseCommandBarMessage({ ...commandBarMessage(true, page), pages: [] })
+      ).toEqual(commandBarMessage(true, page));
+    });
+
+    it("the frame refuses whole a show whose pages are not the contract's", () => {
+      const show = commandBarMessage(true, page);
+      const L = COMMAND_BAR_PAGE_LIMITS;
+      for (const pages of [
+        "members",
+        { 0: members },
+        [members, null],
+        [members, "page:data"],
+        [{ ...members, path: "https://evil.example/members" }],
+        [{ ...members, path: "//evil.example/members" }],
+        [{ ...members, path: "/\\evil.example" }],
+        [{ ...members, path: "members" }],
+        [{ ...members, path: "/a b" }],
+        [{ ...members, path: "/a\u0000b" }],
+        [{ ...members, title: "" }],
+        [{ ...members, title: 7 }],
+        [{ ...members, id: "x".repeat(L.id + 1) }],
+        [{ ...members, title: "x".repeat(L.title + 1) }],
+        [{ ...members, path: `/${"x".repeat(L.path)}` }],
+        [{ ...members, subtitle: 3 }],
+        [{ ...members, subtitle: "x".repeat(L.subtitle + 1) }],
+        [{ ...members, keywords: "people" }],
+        [{ ...members, keywords: ["people", 3] }],
+        [{ ...members, keywords: [""] }],
+        [{ ...members, keywords: ["x".repeat(L.keyword + 1)] }],
+        [
+          {
+            ...members,
+            keywords: Array.from({ length: L.keywords + 1 }, () => "k"),
+          },
+        ],
+        Array.from({ length: COMMAND_BAR_PAGES_MAX + 1 }, (_, i) => ({
+          id: `p${i}`,
+          title: `Page ${i}`,
+          path: `/p/${i}`,
+        })),
+      ]) {
+        expect(
+          parseCommandBarMessage({ ...show, pages }),
+          JSON.stringify(pages).slice(0, 80)
+        ).toBeNull();
+        expect(isCommandBarMessage({ ...show, pages })).toBe(false);
+      }
+    });
   });
 
   it("only the exact dismiss type closes the bar", () => {

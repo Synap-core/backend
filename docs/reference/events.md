@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 181 event types its doors emit or log. 92 reach reactions and webhooks, 87 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 182 event types its doors emit or log. 93 reach reactions and webhooks, 88 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -32,7 +32,7 @@ The pod's fact catalog: the 181 event types its doors emit or log. 92 reach reac
 | `slot.transition.completed`                   | Ask or output changed           | Fires when a session's ask or declared output changes state (owed by you, answered, done, retired). | `slot`: `<session id>/<slot key>` | fan-out | yes      | `from`, `to`, `fromCategory`, `category`, `actorKind`, `slotKey`, `projectId`, `trackId`                                                     |
 | `focus_session.closed.completed`              | Session closed                  | A work session was closed (done, not done, cancelled), through its one close door.                  | `focus_session`: the session      | fan-out | yes      | `attached`, `closedAs`, `goal`, `origin`, `playbookId`, `projectId`, `sessionId`, `status`, `subjectId`, `summary`, `userId`, `workspaceId`  |
 | `focus_session.slot_answered.completed`       | Question answered               | The person answered what an agent asked about one of a session's slots.                             | `focus_session`: the session      | fan-out | yes      | `answeredAt`, `answeredBy`, `confirmedAt`, `decisionId`, `expectedLabel`, `handedBack`, `kind`, `messageId`, `relayedBy`, `sessionId`, `via` |
-| `focus_session.slot_asked.completed`          | Question asked                  | An agent asked the person something about one of a session's slots.                                 | `focus_session`: the session      | fan-out | no       | `askFingerprint`, `askedByAgentUserId`, `blockedReason`, `decisionId`, `expectedLabel`, `kind`, `sessionId`, `why`                           |
+| `focus_session.slot_asked.completed`          | Question asked                  | An agent asked the person something about one of a session's slots.                                 | `focus_session`: the session      | fan-out | no       | `askFingerprint`, `askedByAgentUserId`, `blockedReason`, `decisionId`, `expectedLabel`, `kind`, `repose`, `sessionId`, `why`                 |
 | `focus_session.question_withdrawn.completed`  | Question withdrawn              | An agent withdrew a question it had asked the person.                                               | `focus_session`: the session      | fan-out | no       | `expectedLabel`, `handedBack`, `note`, `questionId`, `sessionId`, `withdrawnAt`, `withdrawnBy`                                               |
 | `focus_session.slot_handed_back.completed`    | Handed back                     | The person said "Not mine" about a slot an agent handed them.                                       | `focus_session`: the session      | fan-out | no       | `askMode`, `askedBy`, `blockedReason`, `expectedLabel`, `handedBackAt`, `handedBackBy`, `kind`, `messageId`, `sessionId`                     |
 | `focus_session.slot_attested.completed`       | Marked as done by you           | The person said they did a slot they owed ("I did this"): the slot is done.                         | `focus_session`: the session      | fan-out | yes      | `askMode`, `attestedAt`, `attestedBy`, `blockedReason`, `expectedLabel`, `kind`, `sessionId`                                                 |
@@ -94,11 +94,12 @@ The pod's fact catalog: the 181 event types its doors emit or log. 92 reach reac
 
 ### Documents
 
-| Event type                  | Name             | Description                        | Subject                  | Reach   | Waitable | Filter keys   |
-| --------------------------- | ---------------- | ---------------------------------- | ------------------------ | ------- | -------- | ------------- |
-| `document.create.completed` | Document created | Fires after a document is created. | `document`: the document | fan-out | yes      |               |
-| `document.update.completed` | Document updated | Fires after a document is updated. | `document`: the document | fan-out | yes      | `id`, `title` |
-| `document.delete.completed` | Document deleted | Fires after a document is deleted. | `document`: the document | fan-out | yes      | `id`, `title` |
+| Event type                   | Name                      | Description                                                                                                                                                   | Subject                  | Reach   | Waitable | Filter keys                                                                      |
+| ---------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ | ------- | -------- | -------------------------------------------------------------------------------- |
+| `document.create.completed`  | Document created          | Fires after a document is created.                                                                                                                            | `document`: the document | fan-out | yes      |                                                                                  |
+| `document.update.completed`  | Document updated          | Fires after a document is updated.                                                                                                                            | `document`: the document | fan-out | yes      | `id`, `title`                                                                    |
+| `document.release.completed` | Document version released | A person marked a version of a document as a release (release 1, 2, 3…), or moved the document back to an earlier release. The version itself is not changed. | `document`: the document | fan-out | yes      | `id`, `label`, `newRelease`, `releaseNumber`, `releasedBy`, `title`, `versionId` |
+| `document.delete.completed`  | Document deleted          | Fires after a document is deleted.                                                                                                                            | `document`: the document | fan-out | yes      | `id`, `title`                                                                    |
 
 ### Capture
 

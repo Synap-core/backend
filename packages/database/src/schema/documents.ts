@@ -14,7 +14,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import { getTableColumns, sql } from "drizzle-orm";
+import { getTableColumns, sql, type SQL } from "drizzle-orm";
 import type { ProvenanceKind } from "./provenance.js";
 import type { LensScope } from "@synap-core/types/lens";
 import type { DocumentVersionKind } from "@synap-core/types/documents";
@@ -295,6 +295,17 @@ export const documentVersionPreReleaseColumns = {
   releasedBy: false,
   releasedAt: false,
 } as const;
+
+/**
+ * A DRAFT version row (kind NULL or 'draft'): the only rows a version delete
+ * may name. A release is permanent (0533 trigger: deleting one while its
+ * document exists raises check_violation), so every delete path that names
+ * version rows filters on this and skips a release, or refuses it before.
+ * Deleting the DOCUMENT still cascades to its releases.
+ */
+export function documentVersionIsDraft(): SQL {
+  return sql`${documentVersions.kind} IS DISTINCT FROM 'release'`;
+}
 
 /**
  * @internal For monorepo usage - enables schema composition in API layer

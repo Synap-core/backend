@@ -186,33 +186,51 @@ export interface AutomationGovernanceOpts {
 }
 
 /**
- * Governance gate for automation entity writes.
+ * The VERDICT half of {@link checkAutomationWriteOrPropose}: RBAC, the agent
+ * ladder and the confused-deputy guard, read-only. It files nothing: the
+ * proposal and the auto-approve receipt are the gate's side effects, applied
+ * by {@link checkAutomationWriteOrPropose} from this verdict.
  *
- * Returns:
- *   - { granted }  → the caller MAY perform the direct write.
- *   - { proposed } → a PENDING attributed proposal was created; the caller must
- *                    NOT write. The change awaits human review in Reactions.
- *   - { denied }   → RBAC / capabilities forbid the action; the caller must NOT
- *                    write and should surface the reason.
+ * Split out so the automation DRY RUN (`workers/automation-dry-run.ts`) says
+ * whether a step would need approval through the SAME decision the live gate
+ * takes, never a second ladder.
+ *
+ *   - `denied`  → the live gate returns `{ denied }`;
+ *   - `propose` → the live gate files a PENDING proposal for `propose.agentUserId`;
+ *   - `granted` → the live gate returns `{ granted }`, after filing the run's
+ *                 auto-approve receipt for `receiptAgentUserId` when one is set.
  */
-export async function checkAutomationWriteOrPropose(
-  opts: AutomationGovernanceOpts
-): Promise<AutomationGovernanceResult> {
+export type AutomationWriteDecision =
+  | { verdict: "denied"; reason: string }
+  | {
+      verdict: "propose";
+      /** Who the proposal is filed for: `proposeAutomationWrite`'s own fields. */
+      propose: Pick<
+        Parameters<typeof proposeAutomationWrite>[0],
+        "agentUserId" | "subjectUserId" | "policyReason" | "governanceReason"
+      >;
+    }
+  | { verdict: "granted"; receiptAgentUserId?: string };
+
+export async function decideAutomationWrite(
+  opts: Omit<
+    AutomationGovernanceOpts,
+    | "reasoning"
+    | "automationRunId"
+    | "correlationId"
+    | "sessionId"
+    | "openSession"
+    | "stepRunId"
+    | "nodeId"
+  >
+): Promise<AutomationWriteDecision> {
   const {
     ownerId,
     workspaceId,
     subjectType,
     action,
-    data,
-    reasoning,
     policyReason,
     subjectProfileSlug,
-    automationRunId,
-    correlationId,
-    sessionId,
-    openSession,
-    stepRunId,
-    nodeId,
     producerAgentUserId,
   } = opts;
   const governedId = opts.actorAgentUserId || ownerId;
@@ -234,7 +252,7 @@ export async function checkAutomationWriteOrPropose(
       "Automation write denied by RBAC"
     );
     return {
-      denied: true,
+      verdict: "denied",
       reason: rbac.reason || "Permission denied",
     };
   }
@@ -323,51 +341,36 @@ export async function checkAutomationWriteOrPropose(
           },
           "Automation write denied by PRODUCER agent governance (confused-deputy guard)"
         );
-        return { denied: true, reason: producerGov.reason };
+        return { verdict: "denied", reason: producerGov.reason };
       }
       if (producerGov.decision === "propose") {
-        return proposeAutomationWrite({
-          agentUserId: producerAgentUserId as string,
-          workspaceId,
-          subjectType,
-          action,
-          data,
-          reasoning,
-          // The engine's sentence is the POLICY's words, not the proposer's.
-          policyReason: policyReason ?? producerGov.reason,
-          governanceReason: producerGov.reasonCode,
-          // OWNER FLOOR (0248): this branch is reached only when the automation's
-          // owning principal resolved `not-agent` — i.e. `ownerId` is the HUMAN.
-          subjectUserId: ownerId,
-          automationRunId,
-          correlationId,
-          sessionId,
-          openSession,
-          stepRunId,
-          nodeId,
-        });
+        return {
+          verdict: "propose",
+          propose: {
+            agentUserId: producerAgentUserId as string,
+            // The engine's sentence is the POLICY's words, not the proposer's.
+            policyReason: policyReason ?? producerGov.reason,
+            governanceReason: producerGov.reasonCode,
+            // OWNER FLOOR (0248): this branch is reached only when the automation's
+            // owning principal resolved `not-agent` — i.e. `ownerId` is the HUMAN.
+            subjectUserId: ownerId,
+          },
+        };
       }
       if (producerGov.decision === "execute") {
         // Reachable only with the force lifted (an internal write on an
         // optimistic pod, `setOffFollowsPod`):
         // the producer's ladder applied it, so its receipt is the producer's,
         // with Undo like any write that agent made directly.
-        await recordAutomationAutoApproveReceipt({
-          agentUserId: producerAgentUserId as string,
-          workspaceId,
-          subjectType,
-          action,
-          automationRunId,
-          correlationId,
-          sessionId,
-          stepRunId,
-          nodeId,
-        });
+        return {
+          verdict: "granted",
+          receiptAgentUserId: producerAgentUserId as string,
+        };
       }
       // `"not-agent"` means the producer is not an agent → fall through to grant.
     }
 
-    return { granted: true };
+    return { verdict: "granted" };
   }
 
   if (gov.decision === "deny") {
@@ -380,25 +383,74 @@ export async function checkAutomationWriteOrPropose(
       },
       "Automation write denied by agent governance policy"
     );
-    return { denied: true, reason: gov.reason };
+    return { verdict: "denied", reason: gov.reason };
   }
 
   if (gov.decision === "propose") {
+    return {
+      verdict: "propose",
+      propose: {
+        agentUserId: governedId,
+        subjectUserId: ownerId,
+        // gov.reason carries the per-branch default (the POLICY's words, never
+        // the proposer's WHY); undefined for the plain default-propose case.
+        policyReason: policyReason ?? gov.reason,
+        // gov.reasonCode is the STRUCTURED companion (the PROPOSE_REASON key, e.g.
+        // "DAILY_WRITE_CEILING") — persisted to `governance_reason` so the review
+        // UI can branch on WHY, exactly as the chat door stamps it in permission-check.
+        governanceReason: gov.reasonCode,
+      },
+    };
+  }
+
+  // gov.decision === "execute": auto-approved → the caller may write directly,
+  // after the RUN's auto-approve receipt is filed (see the helper's contract
+  // for why it is per RUN and not per row).
+  return { verdict: "granted", receiptAgentUserId: governedId };
+}
+
+/**
+ * Governance gate for automation entity writes: {@link decideAutomationWrite}
+ * plus its side effects.
+ *
+ * Returns:
+ *   - { granted }  → the caller MAY perform the direct write.
+ *   - { proposed } → a PENDING attributed proposal was created; the caller must
+ *                    NOT write. The change awaits human review in Reactions.
+ *   - { denied }   → RBAC / capabilities forbid the action; the caller must NOT
+ *                    write and should surface the reason.
+ */
+export async function checkAutomationWriteOrPropose(
+  opts: AutomationGovernanceOpts
+): Promise<AutomationGovernanceResult> {
+  const {
+    workspaceId,
+    subjectType,
+    action,
+    data,
+    reasoning,
+    automationRunId,
+    correlationId,
+    sessionId,
+    openSession,
+    stepRunId,
+    nodeId,
+  } = opts;
+
+  const decision = await decideAutomationWrite(opts);
+
+  if (decision.verdict === "denied") {
+    return { denied: true, reason: decision.reason };
+  }
+
+  if (decision.verdict === "propose") {
     return proposeAutomationWrite({
-      agentUserId: governedId,
-      subjectUserId: ownerId,
+      ...decision.propose,
       workspaceId,
       subjectType,
       action,
       data,
       reasoning,
-      // gov.reason carries the per-branch default (the POLICY's words, never
-      // the proposer's WHY); undefined for the plain default-propose case.
-      policyReason: policyReason ?? gov.reason,
-      // gov.reasonCode is the STRUCTURED companion (the PROPOSE_REASON key, e.g.
-      // "DAILY_WRITE_CEILING") — persisted to `governance_reason` so the review
-      // UI can branch on WHY, exactly as the chat door stamps it in permission-check.
-      governanceReason: gov.reasonCode,
       automationRunId,
       correlationId,
       sessionId,
@@ -408,21 +460,22 @@ export async function checkAutomationWriteOrPropose(
     });
   }
 
-  // gov.decision === "execute": auto-approved → the caller may write directly.
-  // File the RUN's auto-approve receipt first, so an auto-approved automation
-  // write is packaged the same way a proposed one is (see the helper's contract
-  // for why it is per RUN and not per row).
-  await recordAutomationAutoApproveReceipt({
-    agentUserId: governedId,
-    workspaceId,
-    subjectType,
-    action,
-    automationRunId,
-    correlationId,
-    sessionId,
-    stepRunId,
-    nodeId,
-  });
+  // Granted. File the RUN's auto-approve receipt first when the ladder
+  // executed it, so an auto-approved automation write is packaged the same
+  // way a proposed one is.
+  if (decision.receiptAgentUserId) {
+    await recordAutomationAutoApproveReceipt({
+      agentUserId: decision.receiptAgentUserId,
+      workspaceId,
+      subjectType,
+      action,
+      automationRunId,
+      correlationId,
+      sessionId,
+      stepRunId,
+      nodeId,
+    });
+  }
   return { granted: true };
 }
 

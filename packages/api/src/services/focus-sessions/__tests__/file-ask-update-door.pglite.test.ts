@@ -634,6 +634,113 @@ describe("the block door: the day cap and the cost (F6, A9)", () => {
   });
 });
 
+describe("the block door: a re-pose of an open question is not a new question (live 17 Dec 2026)", () => {
+  it("the same slot asked again with the same dedupeKey: recorded as a re-pose, the day count unchanged", async () => {
+    const REPOSER = randomUUID();
+    await q(
+      `insert into users (id, name, email, user_type, agent_type, agent_metadata, created_by_user_id)
+       values ($1, 'Reposer', 'r@x', 'agent', 'claude-code', '{}'::jsonb, $2)`,
+      [REPOSER, USER]
+    );
+    const id = await session([
+      { kind: "decision", label: "Test ask" } as ExpectedOutput,
+    ]);
+    const ask = (prompt: string) => ({
+      mode: "confirm" as const,
+      prompt,
+      dedupeKey: "dogfood-test-ask",
+    });
+    const first = await fileAsk({
+      sessionId: id,
+      userId: USER,
+      agentUserId: REPOSER,
+      expectedLabel: "Test ask",
+      blockedReason: "decision",
+      why: "Which one goes first?",
+      unblocks: "The March post goes out",
+      ask: ask("Ship it?"),
+    });
+    expect(first).toMatchObject({
+      status: "blocked",
+      askCost: { askedTodayByAgent: 1 },
+    });
+    // The same ticket again, in other words: it UPDATES the open ask.
+    const again = await fileAsk({
+      sessionId: id,
+      userId: USER,
+      agentUserId: REPOSER,
+      expectedLabel: "Test ask",
+      blockedReason: "decision",
+      why: "Which one goes first?",
+      unblocks: "The March post goes out",
+      ask: ask("Ship it today?"),
+    });
+    expect(again).toMatchObject({
+      status: "blocked",
+      askCost: { askedTodayByAgent: 1 },
+    });
+    // Both wordings are on record (who posed each, the escalation stop's
+    // read), the second one a re-pose.
+    const { rows } = await q<{ repose: string | null }>(
+      `select data ->> 'repose' as repose from events
+        where type = 'focus_session.slot_asked.completed' and subject_id = $1
+        order by repose nulls first`,
+      [id]
+    );
+    expect(rows.map((r) => r.repose)).toEqual([null, "true"]);
+    // And a fresh read of the day agrees: one question.
+    expect(
+      (await readAskCost({ agentUserId: REPOSER, outputs: [] }))
+        ?.askedTodayByAgent
+    ).toBe(1);
+  });
+
+  it("CONTROL: a re-pose that changes the blockedReason re-notifies the person, so it counts", async () => {
+    const REBLOCKER = randomUUID();
+    await q(
+      `insert into users (id, name, email, user_type, agent_type, agent_metadata, created_by_user_id)
+       values ($1, 'Reblocker', 'rb@x', 'agent', 'claude-code', '{}'::jsonb, $2)`,
+      [REBLOCKER, USER]
+    );
+    const id = await session([
+      { kind: "decision", label: "Test ask" } as ExpectedOutput,
+    ]);
+    const base = {
+      sessionId: id,
+      userId: USER,
+      agentUserId: REBLOCKER,
+      expectedLabel: "Test ask",
+      why: "Which one goes first?",
+      unblocks: "The March post goes out",
+    };
+    expect(
+      await fileAsk({
+        ...base,
+        blockedReason: "decision",
+        ask: { mode: "confirm", prompt: "Ship it?", dedupeKey: "rb" },
+      })
+    ).toMatchObject({ status: "blocked", askCost: { askedTodayByAgent: 1 } });
+    // The same slot, now blocked for ANOTHER reason: a new block declaration.
+    expect(
+      await fileAsk({
+        ...base,
+        blockedReason: "permission",
+        ask: { mode: "confirm", prompt: "May I ship it?", dedupeKey: "rb" },
+      })
+    ).toMatchObject({ status: "blocked", askCost: { askedTodayByAgent: 2 } });
+    const { rows } = await q<{ repose: string | null }>(
+      `select data ->> 'repose' as repose from events
+        where type = 'focus_session.slot_asked.completed' and subject_id = $1`,
+      [id]
+    );
+    expect(rows.map((r) => r.repose)).toEqual([null, null]);
+    expect(
+      (await readAskCost({ agentUserId: REBLOCKER, outputs: [] }))
+        ?.askedTodayByAgent
+    ).toBe(2);
+  });
+});
+
 describe("the escalation stop (P11): 3 declined or lapsed, the next question is refused", () => {
   const STOP = /post ONE summary in the session's room/;
   /** One of `askedBy`'s questions that nobody answered in time. */

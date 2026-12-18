@@ -37,6 +37,7 @@ import {
   views,
   documents,
   documentVersions,
+  documentVersionIsDraft,
   entities,
   profiles,
   relations,
@@ -55,6 +56,8 @@ import {
   listableEntityWhere,
   isUniqueViolation,
   holdEchoes,
+  getRequestGrant,
+  type EchoReceipt,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
 import { ViewEvents } from "../lib/event-helpers.js";
@@ -463,6 +466,42 @@ async function findViewByIdentity(
   return row ?? null;
 }
 
+/**
+ * THE ONE `events` ROW of a view's fact (durable events W-a, the project
+ * doors' echo adoption): the repository's echo is appended under the owed
+ * fact's id and time, so the owed delivery adopts it instead of a second
+ * row. Live 17 Dec 2026: every create or rename of a view in a space landed
+ * TWO rows of one fact, the echo (its own id, no `workspace_id`) beside an
+ * audit row under the owed id, and neither named the agent or its session.
+ * The echo now carries what the audit row did: the space, the session the
+ * write belongs to (`ctx.sessionId`, the verified handle), the agent that
+ * made it (`ctx.agentUserId`, set by the key doors, never the body), the
+ * correlation and the app whose key wrote it.
+ */
+export function viewFactReceipt(
+  ctx: { agentUserId?: string | null; sessionId?: string | null },
+  workspaceId: string | null | undefined,
+  correlationId?: string
+): EchoReceipt {
+  return {
+    id: randomUUID(),
+    at: new Date(),
+    workspaceId: workspaceId ?? null,
+    sessionId: ctx.sessionId ?? null,
+    agentUserId: ctx.agentUserId ?? null,
+    correlationId: correlationId ?? null,
+    appId: getRequestGrant()?.clientId ?? null,
+  };
+}
+
+/** The owed fact's own columns, from the same receipt as its echo. */
+const owedOf = (fact: EchoReceipt) => ({
+  id: fact.id,
+  at: fact.at,
+  agentUserId: fact.agentUserId ?? null,
+  sessionId: fact.sessionId ?? null,
+});
+
 export const viewsRouter = router({
   /**
    * Create a new view (Synchronous: Direct DB insert)
@@ -817,6 +856,7 @@ export const viewsRouter = router({
 
       // The row and its fact commit together (durable events W-d2).
       const echoes = holdEchoes(eventRepo);
+      const fact = viewFactReceipt(ctx, effectiveWorkspaceId, correlationId);
       const { createdView, owed } = await dbInstance.transaction(async (tx) => {
         const viewRepo = new ViewRepository(tx, echoes.repo);
         const row = await viewRepo.create(
@@ -837,9 +877,11 @@ export const viewsRouter = router({
             embeddedViewIds: input.embeddedViewIds || [],
             metadata: baseMetadata,
           },
-          ctx.userId
+          ctx.userId,
+          fact
         );
         const owedFact = await oweEvent(tx, {
+          ...owedOf(fact),
           subjectType: "view",
           action: "create",
           subjectId: viewId,
@@ -854,27 +896,9 @@ export const viewsRouter = router({
         });
         return { createdView: row, owed: owedFact };
       });
+      // The echo IS the fact's one events row (the owed id): the delivery
+      // below adopts it (`viewFactReceipt`).
       await echoes.flush();
-
-      // Emit .completed event: the audit row IS the fact's one events row
-      // (same type, the owed id).
-      await auditLog({
-        subjectType: "view",
-        action: "create",
-        phase: "completed",
-        subjectId: viewId,
-        userId: ctx.userId,
-        workspaceId: effectiveWorkspaceId,
-        correlationId,
-        data: {
-          id: viewId,
-          type: input.type,
-          name: input.name,
-          ...(docId ? { documentId: docId } : {}),
-        },
-        id: owed.id,
-        timestamp: owed.at,
-      });
 
       // Side-effects (search indexing, webhooks): the owed fact's delivery.
       await dispatchOwed(owed);
@@ -1214,9 +1238,16 @@ export const viewsRouter = router({
         // Log reap failures — a swallowed delete leaks an empty doc row with
         // zero observability otherwise.
         if (docId) {
+          // Drafts only: a release cannot be deleted while its document
+          // exists (0533); the document delete below cascades to any.
           await db
             .delete(documentVersions)
-            .where(eq(documentVersions.documentId, docId))
+            .where(
+              and(
+                eq(documentVersions.documentId, docId),
+                documentVersionIsDraft()
+              )
+            )
             .catch((reapErr: unknown) =>
               logger.warn(
                 { err: reapErr, docId },
@@ -1928,6 +1959,7 @@ export const viewsRouter = router({
       const eventRepo = eventRepository;
 
       const echoes = holdEchoes(eventRepo);
+      const fact = viewFactReceipt(ctx, view.workspaceId);
       const { updatedView, owed } = await dbInstance.transaction(async (tx) => {
         const viewRepo = new ViewRepository(tx, echoes.repo);
         const row = await viewRepo.update(
@@ -1964,9 +1996,11 @@ export const viewsRouter = router({
               ? { ...metadata, ...input.metadata }
               : undefined,
           },
-          ctx.userId
+          ctx.userId,
+          fact
         );
         const owedFact = await oweEvent(tx, {
+          ...owedOf(fact),
           subjectType: "view",
           action: "update",
           subjectId: input.id,
@@ -1982,22 +2016,7 @@ export const viewsRouter = router({
       });
       await echoes.flush();
 
-      // Audit log: the fact's one events row (same type, the owed id).
-      await auditLog({
-        subjectType: "view",
-        action: "update",
-        phase: "completed",
-        subjectId: input.id,
-        userId: ctx.userId,
-        workspaceId: view.workspaceId,
-        data: {
-          id: input.id,
-          name: input.name,
-          type: input.type,
-        },
-        id: owed.id,
-        timestamp: owed.at,
-      });
+      // The echo flushed above IS the fact's one events row (the owed id).
 
       // Side-effects (search indexing, webhooks): the owed fact's delivery.
       await dispatchOwed(owed);
@@ -2177,9 +2196,15 @@ export const viewsRouter = router({
 
       // The delete and its fact commit together (durable events W-d2).
       const echoes = holdEchoes(eventRepo);
+      const fact = viewFactReceipt(ctx, view.workspaceId);
       const owed = await dbInstance.transaction(async (tx) => {
-        await new ViewRepository(tx, echoes.repo).delete(input.id, ctx.userId);
+        await new ViewRepository(tx, echoes.repo).delete(
+          input.id,
+          ctx.userId,
+          fact
+        );
         return oweEvent(tx, {
+          ...owedOf(fact),
           subjectType: "view",
           action: "delete",
           subjectId: input.id,
@@ -2200,18 +2225,7 @@ export const viewsRouter = router({
         await deleteDocumentAndBlobs(view.documentId);
       }
 
-      // Audit log: the fact's one events row (same type, the owed id).
-      await auditLog({
-        subjectType: "view",
-        action: "delete",
-        phase: "completed",
-        subjectId: input.id,
-        userId: ctx.userId,
-        workspaceId: view.workspaceId,
-        data: { id: input.id },
-        id: owed.id,
-        timestamp: owed.at,
-      });
+      // The echo flushed above IS the fact's one events row (the owed id).
 
       // Side-effects (search de-index, webhooks): the owed fact's delivery.
       await dispatchOwed(owed);

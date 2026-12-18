@@ -10,9 +10,12 @@
  * `POST /frame/read`): a read outside the declaration is refused there
  * (`FRAME_READ_UNDECLARED`), whatever the host did.
  *
- *   - `null` / absent: the surface declares nothing. The door answers every
- *     ceiling op (backward compatible while hosts and authors migrate) and
- *     logs the call `declared: false`.
+ *   - `null` / absent: the surface declares nothing. A CELL that declares
+ *     nothing reads nothing (every read refused, logged `declared: false`):
+ *     each cell write stores a declaration (`readsNamedInSource` when the
+ *     writer states none), so NULL is only a row written before that. An
+ *     HTML PAGE that declares nothing is still answered every ceiling op
+ *     (finding 39e50788, to be closed the same way).
  *   - `[]`: it declares that it reads nothing. Every read is refused.
  *   - An entry `{ op, params? }`: the op is allowed. Each NAMED param must
  *     hold exactly that value (`"*"` = any value, or none); a param the entry
@@ -204,6 +207,57 @@ export function storedDeclaredReads(
   if (stored === null || stored === undefined) return null;
   const parsed = parseDeclaredReads(stored);
   return parsed.ok ? parsed.value : [];
+}
+
+/**
+ * The bridge ops a frame's SOURCE names (`query("op"` / `mutate("op"`), each
+ * once, first appearance first: what a reviewer is told a cell reads and
+ * writes, and what a cell that states no `reads` is stored with
+ * (`readsNamedInSource`). A text read: an op name built at run time is not
+ * seen (that cell states its `reads`).
+ */
+export function cellBridgeOpsNamedIn(source: string): {
+  reads: string[];
+  writes: string[];
+} {
+  const reads: string[] = [];
+  const writes: string[] = [];
+  for (const m of source.matchAll(
+    /\b(query|mutate)\(\s*(["'`])([\w.:-]+)\2/g
+  )) {
+    const list = m[1] === "query" ? reads : writes;
+    if (!list.includes(m[3]!)) list.push(m[3]!);
+  }
+  return { reads, writes };
+}
+
+/**
+ * The declaration of a cell whose writer states none: the frame reads its
+ * source names that are in the ceiling, each once, sorted, no params. A
+ * name outside the ceiling is dropped (the door would refuse it anyway);
+ * `[]` when the source names none.
+ */
+export function readsNamedInSource(source: string): CellBridgeDeclaredReads {
+  const ops = cellBridgeOpsNamedIn(source).reads.filter(isCellBridgeReadOp);
+  return [...new Set(ops)].sort().map((op) => ({ op }));
+}
+
+/**
+ * What a cell write that states no `reads` leaves on the row: the stored
+ * declaration kept whole (its entries, their pinned params), plus each op
+ * the new source names that it does not already name (the person writing,
+ * or approving, the source is shown those ops: `cellBridgeOpsNamedIn`). A
+ * row that declares nothing gets the source's ops. Never a NULL.
+ */
+export function withReadsNamedInSource(
+  stored: unknown,
+  source: string
+): CellBridgeDeclaredReads {
+  const kept = storedDeclaredReads(stored);
+  const named = readsNamedInSource(source);
+  if (kept === null) return named;
+  const have = new Set(kept.map((entry) => entry.op));
+  return [...kept, ...named.filter((entry) => !have.has(entry.op))];
 }
 
 /**

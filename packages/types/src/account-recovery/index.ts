@@ -222,6 +222,16 @@ export interface AccountRecoveryStatus {
     /** The caller may create codes / change trust right now. */
     canManage: boolean;
   };
+  /**
+   * The signed-in ACCOUNT, whatever proved this session: does it hold a
+   * pod-held way in (a password someone set, a passkey, unused recovery
+   * codes; the one rule `accountHasPodHeldFactor`)? `false` = its only way
+   * in is Synap Cloud: pod admin offers a passkey right after that sign-in.
+   * Absent from a pod older than this field: read as unknown.
+   */
+  account?: {
+    podHeldFactor: boolean;
+  };
 }
 
 export interface GeneratedRecoveryCodes {

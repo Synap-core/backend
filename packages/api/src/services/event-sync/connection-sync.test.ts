@@ -49,6 +49,22 @@ const h = vi.hoisted(() => ({
   relationExists: vi.fn(),
   renewLease: vi.fn(),
   report: vi.fn(),
+  /** A channel record's landing (a Gmail thread): its messages through the one writer. */
+  landRecord: vi.fn(),
+  bindRecord: vi.fn(),
+}));
+
+// The channel + message writer has its own PGlite suite
+// (land-channel-records.pglite.test.ts); here, what the runner hands it and
+// what it does with the facts it owed.
+vi.mock("./land-channel-records.js", () => ({
+  landChannelRecord: (...a: unknown[]) => {
+    h.steps.push(
+      `record-thread:${(a[0] as { externalId: string }).externalId}`
+    );
+    return h.landRecord(...a);
+  },
+  bindChannelRecord: (...a: unknown[]) => h.bindRecord(...a),
 }));
 
 // The broker seam: the pod's report of a failed sync to its operator (the CP).
@@ -332,6 +348,17 @@ const GMAIL_PAGE = {
     },
   ],
 };
+// The `gmail_get_thread` read of GMAIL_PAGE's thread (format=full, bodies).
+const GMAIL_FULL = {
+  id: "18f2a1b3c4d5e6f7",
+  subject: "Lunch",
+  messageCount: 2,
+  messages: [
+    { id: "m1", body: "Lunch on Tuesday?", bodyFormat: "text" },
+    { id: "m2", body: "Yes, see you", bodyFormat: "text" },
+  ],
+  truncated: false,
+};
 const CONTACTS_PAGE = {
   count: 1,
   nextPageToken: null,
@@ -367,6 +394,13 @@ function scriptVerbs(
         return run(parameters.pageToken === "cal-p2" ? CAL_PAGE_2 : CAL_PAGE_1);
       }
       if (verbId === "gmail_list_threads") return run(GMAIL_PAGE);
+      if (verbId === "gmail_get_thread") {
+        return run(
+          parameters.id === GMAIL_FULL.id
+            ? GMAIL_FULL
+            : { id: parameters.id, messages: [] }
+        );
+      }
       if (verbId === "contacts_list") return run(CONTACTS_PAGE);
       throw new Error(`unscripted verb ${verbId}`);
     }
@@ -402,6 +436,23 @@ beforeEach(() => {
     })
   );
   h.relCreate.mockResolvedValue({ id: "rel" });
+  h.landRecord.mockImplementation(
+    async (rec: {
+      externalId: string;
+      messages: Array<{ externalId: string; text: string | null }>;
+    }) => {
+      const stored = rec.messages.filter((m) => m.text !== null);
+      return {
+        channelId: `ch:${rec.externalId}`,
+        bound: false,
+        factIds: new Map(
+          stored.map((m) => [m.externalId, `fact:${m.externalId}`])
+        ),
+        recorded: stored.length,
+      };
+    }
+  );
+  h.bindRecord.mockResolvedValue(true);
   h.entityRows = [];
   h.toolRows = [];
   h.connections = [{ id: "conn-1", userId: "u1" }];
@@ -1055,25 +1106,105 @@ describe("steady run under an auto rule", () => {
     expect(firstExtracted).toBeGreaterThan(0);
   });
 
-  it("a Gmail thread has no record yet: its correspondents name the thread and no chain (the mail-as-records gap)", async () => {
+  it("a Gmail thread lands FIRST as a channel with its messages; its correspondents join the chain of the message they came from", async () => {
     h.sync.kinds = {
       event: { enabled: false },
       "email.thread": { enabled: true },
       contact: { enabled: false },
     };
-    h.state = { "email.thread": { phase: "synced", cursor: CURSOR } };
+    h.state = {
+      "email.thread": { phase: "synced", cursor: CURSOR, recordsSince: null },
+    };
     await runConnectionSync({ provider: "google" });
+
+    // The bodies come from the full-content read of the thread let in.
+    expect(callsOf("gmail_get_thread")).toEqual([
+      { id: "18f2a1b3c4d5e6f7", maxChars: 50000 },
+    ]);
+    // The thread is the item's own record: a channel holding both messages,
+    // direction from SENT, bodies joined by message id.
+    expect(h.landRecord).toHaveBeenCalledTimes(1);
+    const [rec, , stamp] = h.landRecord.mock.calls[0]! as [
+      Record<string, unknown>,
+      unknown,
+      (id: string) => Record<string, unknown>,
+    ];
+    expect(rec).toMatchObject({
+      source: "gmail",
+      externalId: "18f2a1b3c4d5e6f7",
+      counterparts: [{ email: "ana@acme-corp.io", name: "Ana Lima" }],
+      messages: [
+        {
+          externalId: "m1",
+          text: "Lunch on Tuesday?",
+          direction: "inbound",
+          sentAt: new Date(1784000000000).toISOString(),
+        },
+        { externalId: "m2", text: "Yes, see you", direction: "outbound" },
+      ],
+    });
+    // Each message's fact says where it came from.
+    const runId = (h.state["email.thread"] as { runId?: string }).runId;
+    expect(stamp("m2")).toEqual({
+      connectionId: "conn-1",
+      kind: "email.thread",
+      runId,
+      externalId: "m2",
+      externalProvider: "gmail",
+    });
+    // It lands before anything extracted from it.
+    expect(h.steps.indexOf("record-thread:18f2a1b3c4d5e6f7")).toBeLessThan(
+      h.steps.findIndex((x) => x.startsWith("owe:entity."))
+    );
+
+    // Ana is extracted from the LAST message she appears in (m2), and joins
+    // the chain that message's fact heads.
     const ana = h.owe.mock.calls
       .map((c) => c[0] as { subjectId?: string; data?: { sync?: unknown } })
       .find((f) => f.subjectId === "id:email:ana@acme-corp.io");
     expect(ana?.data?.sync).toMatchObject({
       kind: "email.thread",
-      extractedFrom: {
-        externalProvider: "google",
-        externalId: "18f2a1b3c4d5e6f7",
-      },
+      extractedFrom: { externalProvider: "gmail", externalId: "m2" },
+      chainId: "fact:m2",
+    });
+    // The conversation is with one person: the channel is theirs once they landed.
+    expect(h.bindRecord).toHaveBeenCalledWith(
+      "ch:18f2a1b3c4d5e6f7",
+      "id:email:ana@acme-corp.io",
+      "u1",
+      expect.objectContaining({ externalId: "18f2a1b3c4d5e6f7" })
+    );
+    expect(h.state["email.thread"]).toMatchObject({
+      recordsSince: null,
+      counts: { records: { channels: 1, messages: 2 } },
+    });
+  });
+
+  it("a message recorded by an earlier run owes no new fact: what is extracted from it carries no chain", async () => {
+    h.sync.kinds = {
+      event: { enabled: false },
+      "email.thread": { enabled: true },
+      contact: { enabled: false },
+    };
+    h.state = {
+      "email.thread": { phase: "synced", cursor: CURSOR, recordsSince: null },
+    };
+    h.landRecord.mockResolvedValue({
+      channelId: "ch:18f2a1b3c4d5e6f7",
+      bound: true,
+      factIds: new Map(),
+      recorded: 0,
+    });
+    await runConnectionSync({ provider: "google" });
+    const ana = h.owe.mock.calls
+      .map((c) => c[0] as { subjectId?: string; data?: { sync?: unknown } })
+      .find((f) => f.subjectId === "id:email:ana@acme-corp.io");
+    expect(ana?.data?.sync).toMatchObject({
+      extractedFrom: { externalProvider: "gmail", externalId: "m2" },
       chainId: null,
     });
+    // A channel a person already holds is never re-bound.
+    expect(h.bindRecord).not.toHaveBeenCalled();
   });
 
   it("logs each write under its owed id AFTER the commit, then dispatches it", async () => {
@@ -2324,9 +2455,12 @@ describe("first-import summary is truthful about a truncated read", () => {
     await runConnectionSync({ provider: "google", reason: "connect" });
     const summary = h.submit.mock.calls[0]![0].summary as string;
     expect(summary).toMatch(
-      /^\d+ new and \d+ matching records from events, threads and contacts \(first Google sync, last 90 days\)$/
+      /^\d+ new and \d+ matching records from events, threads and contacts \(first Google sync, last 90 days\)(; .+ are stored after you approve)?$/
     );
     expect(summary).not.toContain("Event, ");
+    // The held records' clause counts in the vocabulary's own number.
+    expect(summary).toContain("1 thread (2 messages)");
+    expect(summary).not.toContain("1 threads");
   });
 });
 
@@ -2527,5 +2661,99 @@ describe("intake rules act before the write (Sources S3)", () => {
       (h.state["email.thread"]!.counts as { skippedByRule?: unknown })
         .skippedByRule
     ).toBeUndefined();
+  });
+});
+
+describe("mail records: nothing lands before the person says yes, then everything owed lands", () => {
+  const CURSOR = "2026-09-10T00:00:00.000Z";
+  beforeEach(() => {
+    h.sync.kinds = {
+      event: { enabled: false },
+      contact: { enabled: false },
+      "email.thread": { enabled: true },
+    };
+  });
+
+  it("first import: no message is written or read whole; the kind owes its window and the proposal says so", async () => {
+    await runConnectionSync({ provider: "google", reason: "connect" });
+    expect(h.landRecord).not.toHaveBeenCalled();
+    expect(callsOf("gmail_get_thread")).toEqual([]);
+    expect(h.submit).toHaveBeenCalledTimes(1);
+    const { summary } = h.submit.mock.calls[0]![0] as { summary: string };
+    expect(summary).toContain("(2 messages) are stored after you approve");
+    const state = h.state["email.thread"] as {
+      recordsSince?: string;
+      cursor?: string;
+    };
+    // The window's start: 90 days before the run.
+    expect(typeof state.recordsSince).toBe("string");
+    expect(
+      Math.abs(Date.parse(state.recordsSince!) - (Date.now() - 90 * 86_400_000))
+    ).toBeLessThan(60_000);
+    expect(state.cursor).toBeTruthy();
+  });
+
+  it("the first run under the auto rule reads from where records are owed, lands them, and is caught up", async () => {
+    const owed = "2026-06-12T00:00:00.000Z";
+    h.state["email.thread"] = {
+      phase: "synced",
+      cursor: CURSOR,
+      recordsSince: owed,
+    };
+    h.decision.mockResolvedValue({ verdict: "auto", source: "rule" });
+    await runConnectionSync({ provider: "google" });
+    expect(callsOf("gmail_list_threads")[0]!.query).toBe(
+      `after:${Math.floor(Date.parse(owed) / 1000)}`
+    );
+    expect(h.landRecord).toHaveBeenCalledTimes(1);
+    expect(h.state["email.thread"]).toMatchObject({ recordsSince: null });
+  });
+
+  it("caught up: a steady auto run reads from its cursor", async () => {
+    h.state["email.thread"] = {
+      phase: "synced",
+      cursor: CURSOR,
+      recordsSince: null,
+    };
+    h.decision.mockResolvedValue({ verdict: "auto", source: "rule" });
+    await runConnectionSync({ provider: "google" });
+    expect(callsOf("gmail_list_threads")[0]!.query).toBe(
+      `after:${Math.floor(Date.parse(CURSOR) / 1000)}`
+    );
+  });
+
+  it("a connection that synced before mail landed as records reads its first window once, pinned for a resumed page", async () => {
+    h.state["email.thread"] = { phase: "synced", cursor: CURSOR };
+    h.decision.mockResolvedValue({ verdict: "auto", source: "rule" });
+    scriptVerbs({
+      gmail_list_threads: () => run({ ...GMAIL_PAGE, nextPageToken: "g2" }),
+    });
+    h.sync.kinds["email.thread"] = { enabled: true, itemLimit: 1 };
+    await runConnectionSync({ provider: "google" });
+    const since = Number(
+      String(callsOf("gmail_list_threads")[0]!.query).slice("after:".length)
+    );
+    expect(
+      Math.abs(since * 1000 - (Date.now() - 90 * 86_400_000))
+    ).toBeLessThan(60_000);
+    // Truncated: the window it reads is kept for the next page.
+    const state = h.state["email.thread"] as {
+      recordsSince?: string;
+      pageToken?: string;
+    };
+    expect(state.pageToken).toBe("g2");
+    expect(Math.floor(Date.parse(state.recordsSince!) / 1000)).toBe(since);
+  });
+
+  it("steady under propose: nothing lands, and the records stay owed from the cursor", async () => {
+    h.state["email.thread"] = {
+      phase: "synced",
+      cursor: CURSOR,
+      recordsSince: null,
+    };
+    h.decision.mockResolvedValue({ verdict: "propose", source: "rule" });
+    await runConnectionSync({ provider: "google" });
+    expect(h.landRecord).not.toHaveBeenCalled();
+    expect(h.state["email.thread"]).toMatchObject({ recordsSince: CURSOR });
   });
 });

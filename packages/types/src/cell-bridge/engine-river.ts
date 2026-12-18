@@ -17,7 +17,7 @@
  * ONE RULE, on the server: `classifyEngineFlow` reads an automation's STORED
  * flow (its trigger type and its steps), never a label a person gave it, and
  * the `engine.map` fold stamps its answer on each automation (frame contract
- * 41). A rule picks the first case that applies, so every automation lands in
+ * 42). A rule picks the first case that applies, so every automation lands in
  * exactly one box of each column. The frame's river and pod admin's panel
  * read the same columns, bands and members through `engineRiverModel`: no
  * surface forks the rule.
@@ -328,7 +328,7 @@ export interface EngineRiverModel {
   skip: number;
   /** The live, classified automations it counts (archived ones left out); one that produces nothing sits in When and how far alone only. */
   automations: EngineMapNode[];
-  /** Live automations the answer did not classify (a pod before frame contract 41): no river for them. */
+  /** Live automations the answer did not classify (a pod before frame contract 42): no river for them. */
   unclassified: number;
   /** Automations that produce nothing yet: named under the river, never drawn. */
   nothing: number;

@@ -185,6 +185,13 @@ export interface PendingViewProps {
   dutyPicker?: (p: DutyPickerSlotProps) => ReactNode;
   busy: "approve" | "deny" | null;
   error: string | null;
+  /**
+   * A step that must come BEFORE Approve, on this page: the person has no
+   * way to confirm it's them and the pod will ask for one
+   * (`approvalNeedsFirstWay`). A slot (the flow passes the passkey step);
+   * while it is set, Approve waits and "This wasn't me" stays.
+   */
+  firstWay?: ReactNode;
   onApprove: () => void;
   onDeny: () => void;
   ago: (iso: string) => string;
@@ -399,12 +406,19 @@ export function PendingView(p: PendingViewProps) {
           </div>
         )}
 
+        {p.firstWay ? <div data-device-first-way="">{p.firstWay}</div> : null}
+
         <div className="flex flex-col gap-2.5 sm:flex-row">
           <Button
             color="primary"
             size="md"
             className="flex-1 font-medium"
-            isDisabled={p.busy !== null || !canApprove(p.computerName)}
+            isDisabled={
+              p.busy !== null ||
+              !canApprove(p.computerName) ||
+              Boolean(p.firstWay)
+            }
+            data-device-approve=""
             isLoading={p.busy === "approve"}
             startContent={
               p.busy === "approve" ? undefined : (

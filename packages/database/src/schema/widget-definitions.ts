@@ -326,10 +326,12 @@ export const widgetDefinitions = pgTable(
      * frame read door (`surfaces.frameRead`, Hub `POST /frame/read`), which
      * refuses a read outside it (`FRAME_READ_UNDECLARED`).
      *
-     * NULL = declares nothing: every ceiling read is answered, and logged
-     * `declared: false` (hosts and authors migrate). `[]` = reads nothing.
-     * Written through `defineCell` only (omit-is-silence on update). See
-     * migration 0456.
+     * NULL = declares nothing: the door refuses every read (as `[]`, logged
+     * `declared: false`; finding e8258461). Every write stores a declaration
+     * (`defineCell`: the writer's, else the read ops the source names; a
+     * synced row: its source's), and conversion `d1.surfaces.cell-reads`
+     * filled the rows written before. `[]` = reads nothing. See migration
+     * 0456.
      */
     reads: jsonb("reads").$type<CellBridgeDeclaredReads>(),
 

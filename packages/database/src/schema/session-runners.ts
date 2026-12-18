@@ -130,6 +130,11 @@ export const sessionRunners = pgTable(
     exitCode: text("exit_code"),
     /** The run's verdict at its end (0497, `RUN_VERDICTS`); NULL = none said. */
     verdict: text("verdict"),
+    /**
+     * Why, with the verdict (0537, `X-Synap-Run-Reason`): the run's one-line
+     * reason, decoded, at most 300 characters. NULL = none said, or no verdict.
+     */
+    verdictReason: text("verdict_reason"),
     /** The program that launched it (0497, `RUN_LAUNCHERS`); NULL = unknown. */
     launchedBy: text("launched_by"),
     /**

@@ -72,6 +72,11 @@ import {
 } from "@synap/governance-policy/grants";
 import { covers, placeBeyondPodWideReads } from "@synap-core/types/grants";
 import { noteAccessRefusal } from "../services/access-requests/refusals.js";
+import {
+  filedRequestSentence,
+  refusalRequestOf,
+  type RefusalRequest,
+} from "../services/access-requests/refusal-envelope.js";
 
 export interface GrantWriteInput {
   subjectType: string;
@@ -160,6 +165,13 @@ export interface GrantDenialRecord {
   workspaceId?: string | null;
   /** The app the refused key's grant names (`KeyGrant.clientId`), if any. */
   clientId?: string | null;
+  /**
+   * The access request this refusal filed (or merged into) for the key: the
+   * refusal carries it (Approvals v2 wave 1, "every refusal carries the
+   * request it filed"). Absent when nothing was filed (no key, an app's key,
+   * a place refusal, "Not now") or the filing failed (logged).
+   */
+  request?: RefusalRequest | null;
 }
 
 const denialSink = new AsyncLocalStorage<GrantDenialRecord[]>();
@@ -183,13 +195,18 @@ export function runCollectingGrantDenials<T>(
 export function recordGrantDenial(
   message: string,
   action?: string,
-  where?: { workspaceId?: string | null; clientId?: string | null }
+  where?: {
+    workspaceId?: string | null;
+    clientId?: string | null;
+    request?: RefusalRequest | null;
+  }
 ): void {
   denialSink.getStore()?.push({
     message,
     ...(action ? { action } : {}),
     ...(where?.workspaceId ? { workspaceId: where.workspaceId } : {}),
     ...(where?.clientId ? { clientId: where.clientId } : {}),
+    ...(where?.request ? { request: where.request } : {}),
   });
 }
 
@@ -424,25 +441,33 @@ export async function grantWriteDenial(
   if (!grant) return null;
   const denied = await grantDeniedKey(input, grant);
   if (!denied) return null;
-  const message = `This key's grant does not allow "${denied.key}"${
+  const base = `This key's grant does not allow "${denied.key}"${
     denied.workspaceId ? ` in workspace ${denied.workspaceId}` : ""
   }.`;
-  recordGrantDenial(message, denied.key, {
-    workspaceId: denied.workspaceId,
-    clientId: grant.clientId ?? null,
-  });
   // Access P3 (founder decision 3): a permission this key holds NOWHERE is
   // recorded and files the key's ONE request to widen it. A key that holds it
   // in other places was refused where, not what: no request (places are the
-  // key's page). Best-effort and never awaited: the refusal is the answer.
-  if (!grantHoldsAnywhere(grant, denied.key))
-    void noteAccessRefusal({
-      // The calling key, read inside (`getRequestApiKeyId`).
-      keyId: undefined,
-      permissions: [denied.key],
-      door: "write",
-      app: !!grant.clientId,
-    });
+  // key's page). The refusal AWAITS the filing, so it always CARRIES the
+  // request when filing succeeds (Approvals v2 wave 1: the agent hands the
+  // person a link instead of "I can't"; one shape, whatever the load, no
+  // timer). A failed filing never fails the refusal: it resolves null (logged
+  // in `noteAccessRefusal`), and the sentence still names the permission.
+  const requestId = grantHoldsAnywhere(grant, denied.key)
+    ? null
+    : await noteAccessRefusal({
+        // The calling key, read inside (`getRequestApiKeyId`).
+        keyId: undefined,
+        permissions: [denied.key],
+        door: "write",
+        app: !!grant.clientId,
+      });
+  const request = requestId ? refusalRequestOf(requestId) : null;
+  const message = request ? `${base} ${filedRequestSentence(request)}` : base;
+  recordGrantDenial(message, denied.key, {
+    workspaceId: denied.workspaceId,
+    clientId: grant.clientId ?? null,
+    request,
+  });
   return message;
 }
 

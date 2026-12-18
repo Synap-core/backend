@@ -382,6 +382,8 @@ Before the first write, name the layer in one word, then take its door. Most req
 
 Two layers in one ask ("connect Gmail AND show my mail as a list"): name both and do two steps, capability first. Never fold a capability install into a view.
 
+**Intent first, then the layers it needs, in this order:** Source (where the facts come from: a connection, a person, a door's fact) → Reaction or Wait (what answers it: a rule for "when X moves, do Y", a Wait for "when X happens, then…") → Automation (its "Steps") or Playbook (repeated work in stages) → Tools (the capabilities a step calls) → Data (the kinds and fields it reads and writes) → View (how the person sees it). Design down from the intent and build only what is missing. **Reuse open work before starting new work:** an open session, goal, Wait or question on the same subject is where to continue (`synap_orient` lists them); a twin is deduped or refused anyway. Code in the pod takes one door per need: `system/synap/backbone`.
+
 ### 0. Orient first (firewall)
 
 Before proposing structure:
@@ -581,6 +583,142 @@ Example, "fund the company to seed": a goal "Fund to seed" (`workKind: "pathway"
 ### After it works
 
 Offer L4, one at a time: session → work template; cell → renderer; **project → pack** (a `suite`) (`synap_export_project_pack` / CLI `--from-project`). Export returns a thin suite **plus** full constituent workspace packages — publish constituents first, then the suite (CLI does both). Install with `projectName` (human) or `projectId` (agent) to mint/reuse a named engagement and stamp uses-edges. Optional `projectSurface` lands in `projects.settings.layout` (engagement UI). Not live entity rows. Never crystallize a guess. No `app` package type.
+
+---
+
+## Build a feature on the backbone
+
+Load: `system/synap/backbone`. For an agent changing the pod's own code (a door, a worker, a reaction). Start from the intent (`system/synap/from-intent`: Source → Reaction or Wait → Automation or Playbook → Tools → Data → View), then take ONE door per need. Each need has exactly one; a second way is a bug, and a tripwire holds most of them.
+
+| Need                           | The one door                                                         | Never                                                                        |
+| ------------------------------ | -------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Record that something happened | `oweEvent(tx, fact)` in the write's transaction, then `dispatchOwed` | a new `emitSideEffects(`, `logEvent(` or `eventRepository.append(` (ratchet) |
+| Wait for something             | `createWait` + an effect registered with `registerWaitEffect`        | a poller, a cron that re-checks, a hold written by hand                      |
+| React to a fact or a move      | a built-in rule (`BUILT_IN_REACTIONS`), WHEN a move or a fact        | a listener that writes on its own                                            |
+| Ask the person                 | `fileAsk` (one slot) or `fileAskList` (a slot list)                  | a notification that asks, a slot written by hand                             |
+| Relate two things              | the links door: `insertLinks`, `releaseLinks`                        | deleting a link to say something changed                                     |
+
+### Record a fact: owe it
+
+The fact and the write commit together, or neither does. Its type MUST be in the fact catalog: the door refuses an uncatalogued type, and the tripwire `emitted-types-catalogued` fails the build first.
+
+```ts
+// packages/events/src/event-types.ts: the entry ships with the first owe.
+INVOICE_SENT: {
+  type: "invoice.sent.completed",
+  label: "Invoice sent",
+  domain: "Billing",
+  description: "An invoice left the pod for its client.",
+  subject: { type: "invoice", id: "the invoice entity" },
+  payload: P.InvoiceSentPayload, // a zod schema in @synap-core/types/fact-catalog
+  source: "pod",
+  class: "fact",
+  reach: "fan-out", // "log" = one events row, no reactor
+  waitable: true,
+},
+
+// The door: owe in the write's transaction, deliver after commit.
+const owed = await db.transaction(async (tx) => {
+  await tx.update(invoices).set({ sentAt }).where(eq(invoices.id, id));
+  return oweEvent(tx, {
+    subjectType: "invoice", subjectId: id, action: "sent",
+    userId, workspaceId, data: { amount }, delivery: "full",
+  });
+});
+await dispatchOwed(owed); // the sweeper delivers what this misses
+```
+
+Name `subjectType` and `action` as literals or UPPER_CASE constants, so the tripwire can read them. The catalog binds the delivery: a `reach: "log"` type is owed `"log"`, a projection signal `"signal"`, a fan-out fact `"full"`.
+
+### Wait for something: a Wait and its effect
+
+One `until` grammar for every wait: `{ moves: "<subjectType>:<id>", to?: "<status>" }`, a dev fact (`pr:<owner/name>#<n>`, `main:<owner/name>`), an answer (`answer:<session>/<slot>`), or a date (`{ date: "<ISO>" }`, read as `date:<ISO>`).
+
+```ts
+const made = await createWait(tx, {
+  userId,
+  workspaceId,
+  subjectType: "focus_session",
+  subjectId: sessionId,
+  until: { moves: `entity:${contractId}`, to: "signed" },
+  then: { kind: "wake_session" },
+  lapsesAt,
+  onLapse: { kind: "notify" },
+  origin: "contract-signature",
+});
+// made.status: "created" | "exists" (the same Wait already waits) | "invalid"
+
+registerWaitEffect("wake_session", {
+  async apply(tx, { wait }) {
+    const moved = await wakeSession(tx, wait.subjectId);
+    // A target gone, moved first or refused is an ANSWER: the Wait ends.
+    if (!moved) return { status: "lost", outcomeCode: "moved_first" };
+    return { status: "applied" };
+  },
+});
+```
+
+Return `lost` for every permanent refusal. Throw ONLY for a transient fault (a lost connection, a timeout): a throw leaves the Wait waiting and it is tried again, so a handler that throws on a refusal is a Wait that never ends.
+
+### React to a fact or a move: a built-in rule
+
+```ts
+{
+  id: "builtin:invoice-sent-tells-owner",
+  title: "A sent invoice tells its owner",
+  when: { on: "fact", type: ["invoice.sent.completed"] }, // or a move:
+  // when: { subjectType: "entity", to: ["signed"], profileSlug: ["contract"] },
+  via: { link: "subject" },
+  do: { effect: "notify", notification: "invoice.sent" }, // its notice: registerReactionNotice
+  order: 40,
+  source: "built_in",
+  enabled: true,
+}
+```
+
+`do` is one `ReactionDo` (packages/jobs/src/utils/reactions.ts). A fact rule hears only a catalogued `fact` that reaches the fan-out, owed `"full"`, acts on the fact's subject (`via: { link: "subject" }`) and takes an explicit-target effect (`notify`, `resume`, `close_ask`, `run_flow`, `start_playbook`, `create_next_occurrence`): a fact has no `from` or `to`. A rule's move fires further rules only when it says `chains: true`, and never deeper than the chain cap (`MAX_REACTION_DEPTH`, the same cap as automations): a person's loop stops there. A STRUCTURAL follow-up (a stage's work moving its thing, a roll-up closing its parent) is heard with `hearsUnchained: true`, for acts only; never raise the cap to reach it. A move into done or lost is proposed unless `terminal: "apply"` says why it is safe.
+
+### Ask the person: the one question door
+
+```ts
+const r = await fileAsk({
+  sessionId,
+  userId,
+  expectedLabel: "Stripe live key",
+  blockedReason: "credential",
+  why: "Only you hold the live account keys",
+  unblocks: "The EU launch deploy",
+  ask: {
+    mode: "confirm",
+    prompt: "Use the EU account?",
+    yes: { recommended: true },
+  },
+  resolvesWhen: { moves: "pr:acme/billing#42" }, // closes by itself on this fact
+});
+```
+
+The door runs the checks before filing: a twin in the session, the same subject elsewhere, a decided decision or a property already set answer it without asking; a `resolvesWhen` already met is `not_asked`; one that waits on a machine fact is filed parked (no card). Friction: past 3 open questions per session or 8 per agent per day, a routine question is folded under your oldest open one. Read `r.status`, never assume the person was asked.
+
+### Relate two things: the links door
+
+```ts
+const write = await releaseLinks(
+  tx,
+  { edge },
+  {
+    actor: { userId, agentUserId },
+    reason: "The supplier was replaced",
+    replacedBy: newLinkId, // as: "voided" when the link was never true
+  }
+);
+// after commit: await write.afterCommit(); or wrap it all in commitLinkWrite
+```
+
+A link that held is RELEASED with a reason, never deleted: the row keeps who, when and why. `deleteLinks` takes only a reason from `LINK_DELETE_REASONS` (a mistake, an undo, a purge).
+
+### Before you build
+
+Reuse open work before starting new work: an open session, Wait, rule or question that already covers the need is extended, not twinned (`synap_list_sessions`, `synap_ask`).
 
 ---
 
@@ -1127,10 +1265,10 @@ Every write returns a `status` field:
 ```
 "approved"  → done, use { id }
 "proposed"  → queued for user approval; response also carries { proposalId, summary, reasoning, reviewPath, reviewUrl } — surface the link
-"denied"    → blocked, explain reason to user
+"denied"    → not done. If it carries `request` (or says "Filed a request"), give the person its link in one line and go on; if it names a permission, ask for it with synap_request_access. Never tell the person to change settings or to give full access
 ```
 
-**`DENIED_BY_RULE` is a person's "Never".** A refusal whose reason opens with `DENIED_BY_RULE` (a write's `reason`, a run's `reasonCode`) means the person said never for this agent and this kind of act. It was not done. Do not retry it or do it another way; ask the person if it is needed. Only a pod admin can take that back, in pod admin Settings.
+**`DENIED_BY_RULE` is a person's "Never".** A refusal whose reason opens with `DENIED_BY_RULE` (a write's `reason`, a run's `reasonCode`) means the person said never for this agent and this kind of act. It was not done. Do not retry it or do it another way; ask the person if it is needed. File no access request for it. Only a pod admin can take that back.
 
 **`"proposed"` is not an error.** It's the governance system queueing your change. When you get it:
 
@@ -1211,7 +1349,7 @@ Each entry carries:
 - `name` (the `verbId` you pass to `run_capability`), `label`, backing tool
 - `paramsSchema` — the shape `parameters` must satisfy; check it before calling
 - `enabled` — `true` means it will run right now. `false`/DRAFT means it's
-  installed but the user hasn't approved it yet (Settings → Capabilities)
+  installed but the user hasn't approved it yet (hand them its approval link)
 
 ## Run: `run_capability`
 
@@ -1249,10 +1387,10 @@ and do not silently give up. Follow this order:
    wants. Capabilities are added over time; don't assume today's tool list is
    the ceiling.
 2. **Found but blocked?** If the verb exists but is DRAFT (not enabled) or its
-   backing connection is missing, tell the user exactly what to do and where:
-   "This needs Gmail connected — enable it in Settings → Capabilities" (or
-   the equivalent connect deep-link the error hands you). Don't attempt the
-   run again until they've acted.
+   backing connection is missing, tell the user exactly what is missing and
+   hand them the link the error carries (an approval, an access `request`, or
+   a connect link): "This needs Gmail connected: <link>". Never send them to
+   a settings page. Don't attempt the run again until they've acted.
 3. **Still nothing? Search the marketplace.** `market.search({query, kind?})`
    over what could be _installed_ (capabilities, automations, workspace
    templates, cells) — a cache read, not a live fetch, so it's always fast.
@@ -1283,7 +1421,7 @@ fabricate, never silent give-up. Provider 200-with-error-body: always check
 | You see roughly...                          | Meaning                                                                   | Next step                                                                       |
 | ------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | verb/skill "not found" in this workspace    | No capability by that name is registered here                             | `list_capabilities({query})`; if nothing, tell the user what's missing          |
-| capability "not approved" / DRAFT           | It exists but the user hasn't enabled it yet                              | Tell the user to enable it (Settings → Capabilities); don't retry               |
+| capability "not approved" / DRAFT           | It exists but the user hasn't enabled it yet                              | Hand the user its approval link (never a settings page); don't retry            |
 | a required parameter is missing             | Your `parameters` didn't satisfy the verb's `paramsSchema`                | Re-check `paramsSchema` from discovery, fill the gap, retry once                |
 | no connection / credential for this service | The verb needs a connected account (Gmail, Calendar, …) that isn't set up | Hand the user the connect link; don't retry until connected                     |
 | `status: "proposed"`                        | Normal governed outcome — this run needs human approval                   | Share `summary` + `reviewUrl`; don't retry (see `governance.md`)                |
@@ -2878,7 +3016,7 @@ The person asks "what is wrong with my pod", "clean it up", or presses **Analyze
 
 Not this skill: why ONE run, capture or automation did not do what it should → `diagnostics` (the runs door). What the review queue and the governance rules are → `governance`. A roll-up declared on a link → `work-model`. Why links matter → `linking-principle`.
 
-**Who.** Pod health is pod-wide: only the pod's owner and admins read it, and only they (or an agent or the pod's AI acting for one, with full access) file a pack. Anyone else is refused; say so and stop.
+**Who.** Pod health is pod-wide: only the pod's owner and admins read it, and only they (or an agent or the pod's AI acting for one, whose key holds `health.read`) file a pack. Anyone else is refused; say so and stop.
 
 ### 1. Read the marks
 
@@ -2899,7 +3037,7 @@ Read them honestly:
 - `value: null` means **not measured** (nothing to count yet, no owner yet), never 0. A metric with `error` **could not be read**: report it as that, never as healthy.
 - `exact: false` means the count is a floor ("100+").
 - A `neutral` number is context. It is never, on its own, a reason to file anything.
-- A refusal is an answer. `{ status: "withheld", section, reason, allowed }`: your access limit is narrower than full access, so the section is withheld (never read it as "all good"); `reason` tells the person how to give full access, `allowed` lists the sections you may read (none today). An error "only the pod's owner and admins can read it": the person is not one. Post it in the room and stop. **Never estimate a number you could not read.**
+- A refusal is an answer. `{ status: "withheld", section, reason, allowed, permission, request }`: your key does not hold `health.read`, so the section is withheld (never read it as "all good"); `request` is the access request the pod already filed for it: give the person its `url` in one line (one approval) and go on; with no `request`, ask for `health.read` with synap_request_access. Never tell the person to give full access or change settings. `allowed` lists the sections you may read. An error "only the pod's owner and admins can read it": the person is not one. Post it in the room and stop. **Never estimate a number you could not read.**
 
 ### 2. Take the worst first
 
@@ -3457,7 +3595,9 @@ All three are optional: without them a playbook runs exactly as before.
   worktree and a branch on a computer) or `"work-folder"` (a folder of pod
   data, no git; the default). DECLARE `"code"` on a playbook that changes a
   repository: an agent is handed only the work it takes, and nothing is
-  guessed from its outputs or params.
+  guessed from its outputs or params. A session with no playbook is code only
+  when it declares a code deliverable (an outcome of kind `pull_request`,
+  `branch`, `code` or `design`); otherwise it is general work.
 - `tools`: what a RUN of it may use beyond the floor of its class, and ONLY
   these (a one-shot `generate` playbook gets no tools; a run of at most 2
   stages and no gate gets 6 reads; a longer one 26: the pod's core tools,
@@ -3579,8 +3719,8 @@ The person says "start this on my devbox", "have my Mac's Claude Code do it", "g
 
 **3. Follow the room.** Everything the agent says lands in the session's room (`session.channelId`). Read it with `synap_get_thread_context { threadId: channelId }`; read the session's outcomes with `synap_get_session`. A `synap worker` on that computer checks for handed sessions about every 30 seconds (never one its own identity started), starts ONE run of Claude Code per session, and **claims** it in the room in one line. Which protocol the run follows depends on the session:
 
-- **Code** — a session that runs no playbook, or a run of a playbook that declares `work: code` (the session read's `work` says which). It works on a branch (`devbox/<session>-<slug>`, in a git worktree), never pushes to main, never deploys, and may open a DRAFT pull request. It **asks** with a room message starting `QUESTION:`: kind `update` = you, the orchestrating AI, can answer; kind `question` = a decision only the person can make (the person is notified). It waits up to 30 minutes and takes the FIRST reply posted after its question; no reply: it states its assumption and continues, or stops and says what is blocked.
-- **Work-folder** — a run of a playbook that declares `work: work-folder` (the default): a process over pod data (a video edit, a CRM list, an interview). It works in a folder of its own (`<work root>/<session id>`), with no git; files every deliverable to the pod and records it on the session's outcomes. It **asks** through a human-owned slot with an ask (what the person sees in Needs you), never a `QUESTION:` line, and waits up to 30 minutes for the answer.
+- **Code** — a run of a playbook that declares `work: code`, or a session with no playbook that declares a code deliverable (an outcome of kind `pull_request`, `branch`, `code` or `design`; a design run needs no GitHub); the session read's `work` says which, and a hand-off reply echoes it (`work`): a code hand-off that reads `work-folder` has not declared its pull request yet. It works on a branch (`devbox/<session>-<slug>`, in a git worktree), never pushes to main, never deploys, and may open a DRAFT pull request. It **asks** with a room message starting `QUESTION:`: kind `update` = you, the orchestrating AI, can answer; kind `question` = a decision only the person can make (the person is notified). It waits up to 30 minutes and takes the FIRST reply posted after its question; no reply: it states its assumption and continues, or stops and says what is blocked.
+- **Work-folder** — everything else, the default: a run of a playbook that declares `work: work-folder`, or a session with no playbook and no code deliverable (a design, a document, research, an ops task, a process over pod data). It works in a folder of its own (`<work root>/<session id>`), with no git; files every deliverable to the pod and records it on the session's outcomes. It **asks** through a human-owned slot with an ask (what the person sees in Needs you), never a `QUESTION:` line, and waits up to 30 minutes for the answer.
 - Either way it **reports** in the room (what it made and where, the first thing to check) and records deliverables against the session's outcomes. It does not close the session; the owner does.
 - **Any room message posted after its run ended, by anyone but the agent, wakes it again** in the same conversation (up to 20 times). That is how an answer reaches it after it stopped. So post in the room only what you want it to act on.
 

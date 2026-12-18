@@ -985,7 +985,7 @@ function EnginePanel({
 
 /**
  * A box, a band or the person's ribbon of the Engine's river (frame contract
- * 41): its words, how many it holds and how many need a look, then its
+ * 42): its words, how many it holds and how many need a look, then its
  * automations (copies of one as one line), each a row that selects the
  * automation (its read top to bottom is the story of one automation), and
  * the processes a person starts when it holds them.

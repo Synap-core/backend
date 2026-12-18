@@ -151,6 +151,48 @@ describe("registry needsYou roles in the union", () => {
     expect(count([row("session.room_update")], new Set())).toBe(0);
   });
 
+  it("a pointer row SAYS its session's open question; an unreadable session keeps the stored title (plan 25a50ba4 L2)", () => {
+    const pointer = {
+      ...row("session.needs_you"),
+      title: "Needs you: Minerve en 2D",
+    };
+    const questions = new Map([[S, { text: "États lisibles à 34 px ?" }]]);
+    const container = {
+      sessionId: S,
+      sessionTitle: "Minerve en 2D",
+      projectId: null,
+      trackId: null,
+    };
+    const listed = (readable: boolean) =>
+      unionNeedsYou({
+        clusters: [],
+        notifications: [pointer],
+        notificationContainers: readable
+          ? new Map([[pointer.id, container]])
+          : new Map(),
+        owedSlots: [],
+        openQuestionSessionIds: new Set([S]),
+        openQuestions: questions,
+      });
+    expect(listed(true).map((s) => [s.title, s.source?.label])).toEqual([
+      ["États lisibles à 34 px ?", "Minerve en 2D"],
+    ]);
+    expect(listed(false).map((s) => s.title)).toEqual([
+      "Needs you: Minerve en 2D",
+    ]);
+    // A row that is not a session pointer is never retitled.
+    const item = { ...row("inbox.email"), title: "New mail" };
+    expect(
+      unionNeedsYou({
+        clusters: [],
+        notifications: [item],
+        notificationContainers: new Map([[item.id, container]]),
+        owedSlots: [],
+        openQuestions: questions,
+      }).map((s) => s.title)
+    ).toEqual(["New mail"]);
+  });
+
   it("list and count agree on the same population", () => {
     const notifications = [
       row("session.needs_you", "a"),

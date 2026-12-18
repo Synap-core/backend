@@ -1,5 +1,5 @@
 /**
- * The Engine's river (frame contract 41): the ONE rule that places an
+ * The Engine's river (frame contract 42): the ONE rule that places an
  * automation in "how far it goes alone" and "what it produces", read from
  * its stored flow, and the river counted from an `engine.map` answer.
  *
@@ -270,7 +270,7 @@ function founderAnswer(person = 0) {
   });
 }
 
-describe("engine.map carries the river (frame contract 41)", () => {
+describe("engine.map carries the river (frame contract 42)", () => {
   it("stamps each automation with its autonomy, what it produces and the kinds it creates", () => {
     const answer = founderAnswer();
     const autos = answer.nodes.filter((n) => n.type === "automation");
@@ -366,7 +366,7 @@ describe("engineRiverModel", () => {
     expect(sum(1)).toBe(97);
   });
 
-  it("leaves archived automations out, and says how many a pod before 41 did not classify", () => {
+  it("leaves archived automations out, and says how many a pod before 42 did not classify", () => {
     const answer = founderAnswer();
     const [first, second] = answer.nodes.filter(
       (n) => n.type === "automation"

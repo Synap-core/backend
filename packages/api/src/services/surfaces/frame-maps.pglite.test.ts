@@ -351,7 +351,7 @@ describe("engine.map", () => {
       expect(text).not.toContain(secret);
   });
 
-  it("places each automation in the river from its stored flow, never naming the agent (contract 41)", async () => {
+  it("places each automation in the river from its stored flow, never naming the agent (contract 42)", async () => {
     const map = (await read("engine.map")) as EngineMapAnswer;
     const by = (id: string) => map.nodes.find((n) => n.id === id)!;
     // A process handed to a named agent: the projection reads that it is handed, not to whom.
