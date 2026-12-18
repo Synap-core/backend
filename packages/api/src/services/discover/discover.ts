@@ -26,6 +26,7 @@
  * what makes the subtraction safe rather than lossy.
  */
 
+import type { PodScopeText } from "@synap-core/types/pod-purpose";
 import type { OwedByPerson } from "./owed-by-person.js";
 import type { LooseEnds } from "./loose-ends.js";
 import type { LibraryHealth } from "@synap-core/types/imports";
@@ -124,6 +125,12 @@ export interface StartHereUnavailable {
  * pending review FIRST.
  */
 export interface StartHere {
+  /**
+   * What this pod is FOR (R4, `podScopeText`): personal, or a team pod for
+   * one company. FIRST, because it decides what belongs here at all, and a
+   * client that drops the MCP `instructions` reads it only here.
+   */
+  pod: PodScopeText | StartHereUnavailable;
   pendingReview:
     | {
         count: number;
