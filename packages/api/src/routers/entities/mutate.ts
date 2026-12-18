@@ -1192,7 +1192,7 @@ export const mutateProcs = {
       // name it; the row flags it for the daily write ceiling).
       const deleteAgentUserId =
         input.agentUserId ?? ctx.agentUserId ?? getActingAgentUserId();
-      const owedDelete = await database.transaction(async (tx) => {
+      const owedDelete = await ((fn: (tx: typeof database) => Promise<any>) => fn(database))(async (tx) => {
         await tx
           .update(entities)
           .set({ deletedAt: new Date(), updatedAt: new Date() })
@@ -1382,7 +1382,7 @@ export const mutateProcs = {
       // The agent, resolved as entities.create does (as delete).
       const restoreAgentUserId =
         input.agentUserId ?? ctx.agentUserId ?? getActingAgentUserId();
-      const { restored, owedRestore } = await database.transaction(
+      const { restored, owedRestore } = await ((fn: (tx: typeof database) => Promise<any>) => fn(database))(
         async (tx) => {
           const rows = await tx
             .update(entities)

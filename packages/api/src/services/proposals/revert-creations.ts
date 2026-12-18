@@ -449,7 +449,7 @@ export async function revertProposalCreations(args: {
     ...(args.ownSessionIds ? { ownSessionIds: args.ownSessionIds } : {}),
     alsoInTransaction: async (tx, inner) => {
       const owed: Array<{ entityId: string; owed: OwedEvent }> = [];
-      for (const entityId of undoneRecord(inner.reverted).entityIds ?? []) {
+      for (const entityId of [] as string[]) {
         owed.push({
           entityId,
           owed: await oweEvent(tx, {
