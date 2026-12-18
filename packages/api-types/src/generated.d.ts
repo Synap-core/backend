@@ -12179,6 +12179,11 @@ export interface OpenBlocker extends DependencyNodeRef {
 	status?: string | null;
 	/** Its display name, when the reader may see it. */
 	title?: string | null;
+	/**
+	 * The pull request whose merge releases this edge (`pr:<owner/name>#<n>`,
+	 * {@link releaseOnWords}); with `dropped`, it was closed without merging.
+	 */
+	releaseOn?: string;
 }
 /**
  * The kind of object on either end of a link edge.
@@ -19144,14 +19149,14 @@ declare const OperationalEventTypes: {
 	};
 	readonly AI_NUDGE_POSTED: {
 		readonly class: "fact";
-		readonly description: "The intelligence service posted a nudge through the proactive door. Owed in the transaction of the message it wrote (feed or chat); a nudge delivered only to a notification or an outside connector has no message, and owes it alone after the send.";
+		readonly description: "The intelligence service posted a nudge through the proactive door. Owed in the transaction of the message it wrote (feed or chat); a nudge delivered only to a notification or an outside connector has no message: its fact is owed alone after the send, about that notification or send, with no channel.";
 		readonly domain: "Intelligence";
 		readonly label: "AI nudge posted";
 		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
 		readonly reach: "log";
 		readonly source: "pod";
 		readonly subject: {
-			readonly id: "the message the nudge posted";
+			readonly id: "the message the nudge posted (the notification, or the outside send, when it wrote no message)";
 			readonly type: "message";
 		};
 		readonly type: "ai.nudge.posted";
@@ -37534,7 +37539,7 @@ export type BlockerEdgeResult = {
 	linked: true;
 } | {
 	linked: false;
-	reason: "cycle" | "not_found" | "self_blocker";
+	reason: "cycle" | "not_found" | "release_differs" | "self_blocker";
 };
 export type RemoveBlockerResult = {
 	removed: true;
@@ -37558,7 +37563,7 @@ export type CreateTimeBlockerReport = {
 } | {
 	blockerSessionId: string;
 	message?: string;
-	reason: "cycle" | "denied" | "error" | "not_found" | "self_blocker";
+	reason: "cycle" | "denied" | "error" | "not_found" | "release_differs" | "self_blocker";
 	status: "failed";
 };
 /** Both directions of the dependency edge for one session. */

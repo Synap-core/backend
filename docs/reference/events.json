@@ -3465,8 +3465,11 @@
       "type": "ai.nudge.posted",
       "label": "AI nudge posted",
       "domain": "Intelligence",
-      "description": "The intelligence service posted a nudge through the proactive door. Owed in the transaction of the message it wrote (feed or chat); a nudge delivered only to a notification or an outside connector has no message, and owes it alone after the send.",
-      "subject": { "type": "message", "id": "the message the nudge posted" },
+      "description": "The intelligence service posted a nudge through the proactive door. Owed in the transaction of the message it wrote (feed or chat); a nudge delivered only to a notification or an outside connector has no message: its fact is owed alone after the send, about that notification or send, with no channel.",
+      "subject": {
+        "type": "message",
+        "id": "the message the nudge posted (the notification, or the outside send, when it wrote no message)"
+      },
       "source": "pod",
       "class": "fact",
       "reach": "log",
