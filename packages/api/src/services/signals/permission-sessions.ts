@@ -51,7 +51,10 @@ import {
 import { sessionListConditions } from "../focus-sessions/session-list-conditions.js";
 import type { SessionSubject } from "../focus-sessions/session-subject-where.js";
 import type { PermissionSessionSignalInput } from "./needs-you-union.js";
-import { listSessionsNobodyRuns } from "../agent-dispatch/nobody-running.js";
+import {
+  listSessionsNobodyRuns,
+  type NobodyRunningSession,
+} from "../agent-dispatch/nobody-running.js";
 
 /** Sessions read at most; past it the count is a floor (`truncated`). */
 export const PERMISSION_SCAN_LIMIT = 200;
@@ -198,8 +201,10 @@ export async function listSessionsWaitingForPermission(q: {
  * terminal ({@link listSessionsWaitingForPermission}) and, beside them, the
  * sessions handed to an agent NOBODY RUNS (0497, `listSessionsNobodyRuns`:
  * wait kind `agent_not_running`, the person starts it or picks another
- * runner). One row per session: a terminal wait outranks it. Both reads run
- * together; a failed one THROWS.
+ * runner), or whose agent's run FINISHED since the hand (`finished`: ready
+ * to review, never "Agent not running"; plan 25a50ba4 L2). One row per
+ * session: a terminal wait outranks both. Both reads run together; a failed
+ * one THROWS.
  */
 export async function listSessionsWaitingOnYouToRun(
   q: Parameters<typeof listSessionsWaitingForPermission>[0]
@@ -209,21 +214,31 @@ export async function listSessionsWaitingOnYouToRun(
     listSessionsNobodyRuns(q),
   ]);
   const drawn = new Set(terminal.sessions.map((r) => r.id));
+  const handed = (
+    r: NobodyRunningSession,
+    by: "notRunning" | "finished"
+  ): PermissionSessionSignalInput => {
+    const agent = { agentUserId: r.agentUserId, agentName: r.agentName };
+    return {
+      id: r.id,
+      title: r.title,
+      goal: r.goal,
+      runnerState: null,
+      ...(by === "finished" ? { finished: agent } : { notRunning: agent }),
+      since: r.since,
+      projectId: r.projectId,
+      workspaceId: r.workspaceId,
+    };
+  };
   return {
     sessions: [
       ...terminal.sessions,
       ...notRunning.sessions
         .filter((r) => !drawn.has(r.id))
-        .map((r): PermissionSessionSignalInput => ({
-          id: r.id,
-          title: r.title,
-          goal: r.goal,
-          runnerState: null,
-          notRunning: { agentUserId: r.agentUserId, agentName: r.agentName },
-          since: r.since,
-          projectId: r.projectId,
-          workspaceId: r.workspaceId,
-        })),
+        .map((r) => handed(r, "notRunning")),
+      ...(notRunning.finished ?? [])
+        .filter((r) => !drawn.has(r.id))
+        .map((r) => handed(r, "finished")),
     ],
     truncated: terminal.truncated || notRunning.truncated,
   };

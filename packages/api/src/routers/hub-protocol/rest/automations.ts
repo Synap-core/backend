@@ -8,6 +8,7 @@ import { ErrorSchema, uuidQueryParam } from "./_codecs/_openapi.js";
 import {
   AutomationLifecycleRequestSchema,
   CreateAutomationRequestSchema,
+  DryRunAutomationRequestSchema,
   ListAutomationsQuerySchema,
   TriggerAutomationRequestSchema,
   UpdateAutomationRequestSchema,
@@ -23,8 +24,11 @@ import {
   resolveActingContext,
   resolveActorId,
   type HubHono,
+  type HubVariables,
   readJsonBody,
+  requireUuidParam,
 } from "./_shared.js";
+import type { Context } from "hono";
 import { jsonGoverned } from "../proposal-response.js";
 import { AUTOMATION_SCHEMA } from "./automation-schema-doc.js";
 
@@ -104,6 +108,52 @@ export function registerAutomationsRoutes(app: HubHono): void {
     responses: {
       200: {
         description: "Trigger result (run id, status, optional output)",
+        schema: z.record(z.string(), z.unknown()),
+      },
+      400: { description: "Bad request", schema: ErrorSchema },
+      403: { description: "Forbidden", schema: ErrorSchema },
+      404: { description: "Automation not found", schema: ErrorSchema },
+      500: { description: "Internal error", schema: ErrorSchema },
+    },
+  });
+
+  registerOpenApi(app, {
+    method: "post",
+    path: "/automations/dry-run",
+    tags: ["Automations"],
+    summary: "Dry-run an unsaved automation",
+    description:
+      "Previews what the automation in `definition` would do, step by step, on its latest real matching events (default 5): the write each step would make (before and after for an edit), the call outside the pod it would make (never made), and whether it would need approval. Writes nothing.",
+    request: {
+      body: DryRunAutomationRequestSchema,
+    },
+    responses: {
+      200: {
+        description:
+          "Dry-run result: the previewed runs (one per event) and caveats",
+        schema: z.record(z.string(), z.unknown()),
+      },
+      400: { description: "Bad request", schema: ErrorSchema },
+      403: { description: "Forbidden", schema: ErrorSchema },
+      500: { description: "Internal error", schema: ErrorSchema },
+    },
+  });
+
+  registerOpenApi(app, {
+    method: "post",
+    path: "/automations/{automationId}/dry-run",
+    tags: ["Automations"],
+    summary: "Dry-run an automation",
+    description:
+      "Previews what this automation would do, step by step, on its latest real matching events (default 5). Writes nothing and calls nothing outside the pod. Only the person it runs for (or their agent) may preview it.",
+    request: {
+      params: z.object({ automationId: z.string() }),
+      body: DryRunAutomationRequestSchema,
+    },
+    responses: {
+      200: {
+        description:
+          "Dry-run result: the previewed runs (one per event) and caveats",
         schema: z.record(z.string(), z.unknown()),
       },
       400: { description: "Bad request", schema: ErrorSchema },
@@ -341,6 +391,104 @@ export function registerAutomationsRoutes(app: HubHono): void {
   });
 
   /**
+   * POST /automations/dry-run (unsaved `definition`) and
+   * POST /automations/:automationId/dry-run (stored). A read: writes nothing.
+   */
+  const dryRun = async (
+    c: Context<{ Variables: HubVariables }>,
+    automationId: string | undefined
+  ) => {
+    if (!hasScope(c.get("scopes") as string[], "hub-protocol.read")) {
+      return c.json({ error: "Missing scope: hub-protocol.read" }, 403);
+    }
+    const jsonRead = await readJsonBody(c);
+    if (!jsonRead.ok) return jsonRead.res;
+    const parsed = DryRunAutomationRequestSchema.safeParse(jsonRead.body);
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.message }, 400);
+    }
+    const body = parsed.data;
+    if (automationId ? body.definition : !body.definition) {
+      return c.json(
+        {
+          error: automationId
+            ? "A stored automation is named by the path: send no definition."
+            : "definition is required (or POST /automations/{id}/dry-run).",
+        },
+        400
+      );
+    }
+    // Service-key workspace confinement: pin/clamp BOTH workspaces (the
+    // events lens and an unsaved automation's space) before either reaches
+    // resolveActingContext or the caller.
+    const confined = confineWorkspaceOrForbidden(c, body.workspaceId ?? null);
+    if (!confined.ok) return c.json({ error: confined.error }, 403);
+    const confinedDefinition = body.definition
+      ? confineWorkspaceOrForbidden(c, body.definition.workspaceId ?? null)
+      : null;
+    if (confinedDefinition && !confinedDefinition.ok) {
+      return c.json({ error: confinedDefinition.error }, 403);
+    }
+    // SECURITY: the acting identity comes from the verified auth context,
+    // never `body.userId` alone.
+    const acting = await resolveActingContext(c, {
+      userId: body.userId,
+      ...(confined.workspaceId ? { workspaceId: confined.workspaceId } : {}),
+    });
+    if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+    const ctxAgentUserId = c.get("agentUserId") as string | undefined;
+
+    try {
+      const caller = await getCaller(c, {
+        userId: acting.userId,
+        workspaceId: acting.workspaceId,
+      });
+      const result = await caller.automations.dryRunAutomation({
+        userId: acting.userId,
+        workspaceId: acting.workspaceId,
+        ...(ctxAgentUserId ? { agentUserId: ctxAgentUserId } : {}),
+        ...(automationId ? { id: automationId } : {}),
+        ...(body.definition
+          ? {
+              definition: {
+                ...body.definition,
+                // A confined key's definition lands in its pinned space.
+                workspaceId:
+                  confinedDefinition && confinedDefinition.ok
+                    ? (confinedDefinition.workspaceId ?? null)
+                    : null,
+                triggerConfig: (body.definition.triggerConfig ?? {}) as Record<
+                  string,
+                  unknown
+                >,
+                flowDefinition: body.definition.flowDefinition as {
+                  nodes: Array<Record<string, unknown>>;
+                  edges: Array<Record<string, unknown>>;
+                },
+              },
+            }
+          : {}),
+        ...(body.eventCount ? { eventCount: body.eventCount } : {}),
+        ...(body.windowDays ? { windowDays: body.windowDays } : {}),
+      });
+      return c.json(result);
+    } catch (err) {
+      logger.error({ err }, "automations.dryRun failed");
+      return c.json(
+        { error: err instanceof Error ? err.message : "Unknown error" },
+        httpStatusForTrpcError(err)
+      );
+    }
+  };
+  // Static route first (Hono matches in order).
+  app.post("/automations/dry-run", (c) => dryRun(c, undefined));
+  app.post("/automations/:automationId/dry-run", (c) => {
+    const automationId = requireUuidParam(c, "automationId");
+    if (automationId instanceof Response) return automationId;
+    return dryRun(c, automationId);
+  });
+
+  /**
    * POST /automations/:automationId/trigger
    */
   app.post("/automations/:automationId/trigger", async (c) => {
@@ -461,11 +609,15 @@ export function registerAutomationsRoutes(app: HubHono): void {
           | {
               nodes: Record<string, unknown>[];
               edges: Record<string, unknown>[];
+              precondition?: string;
             }
           | undefined,
         status: body.status as
           "draft" | "active" | "paused" | "error" | undefined,
         metadata: body.metadata as Record<string, unknown> | undefined,
+        ...(typeof body.reasoning === "string" && body.reasoning
+          ? { reasoning: body.reasoning }
+          : {}),
       });
       return jsonGoverned(c, result);
     } catch (err) {

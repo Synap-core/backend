@@ -7,7 +7,7 @@
  *   start page         → `workspacesRouter.setPrimarySurface` (ADMIN floor)
  *   health ignore      → `workspacesRouter.setHealthIgnore` (ADMIN floor)
  *   move entities      → `entitiesRouter.moveToWorkspace`  (per-entity gate)
- *   move playbooks     → `moveToSpace`                     (ADMIN floor, destination)
+ *   move playbooks / automations → `moveToSpace`           (ADMIN floor, destination)
  *   grant kind access  → `profilesRouter.grantAccess`      (ADMIN floor)
  *   share playbook/skill → `shareWithSpace`                (ADMIN floor, destination)
  *   file into project  → `projectsRouter.fileEntities`     (ACCESS: agent proposes;
@@ -26,6 +26,7 @@
 import { TRPCError } from "@trpc/server";
 import {
   and,
+  automations,
   db,
   eq,
   inArray,
@@ -33,6 +34,7 @@ import {
   playbooks,
   profiles,
 } from "@synap/database";
+import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import type { WorkspaceStartPage } from "@synap-core/types/workspaces";
 import { entities } from "@synap/database/schema";
 import { createHubProtocolCallerContext } from "../routers/hub-protocol/utils.js";
@@ -195,57 +197,123 @@ export async function moveEntitiesDoor(
   });
 }
 
-/**
- * Move playbooks into a space, each with the automations that run it, through
- * the one move door (`moveToSpace`), best-effort per playbook like
- * {@link moveEntitiesDoor}. A key bound to a space moves only its own
- * playbooks, and only into it.
- */
-export async function movePlaybooksDoor(
+/** What the move doors move: a playbook (with its automations) or an automation. */
+export type MovableByDoor = "playbook" | "automation";
+
+/** A key bound to a space moves only what lives in it, and only into it. */
+async function assertConfinedMove(
   actor: WorkspaceOpsActor,
-  input: { playbookIds: string[]; workspaceId: string; reasoning?: string }
+  objectType: MovableByDoor,
+  objectIds: string[],
+  workspaceId: string
+): Promise<void> {
+  resolveConfinedWorkspace(actor.keyType, actor.keyWorkspaceId, workspaceId);
+  if (!actor.keyWorkspaceId) return;
+  const homes =
+    objectType === "playbook"
+      ? await db
+          .select({ workspaceId: playbooks.workspaceId })
+          .from(playbooks)
+          .where(inArray(playbooks.id, objectIds))
+      : await db
+          .select({ workspaceId: automations.workspaceId })
+          .from(automations)
+          .where(inArray(automations.id, objectIds));
+  if (homes.some((r) => r.workspaceId !== actor.keyWorkspaceId)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: `This key is confined to workspace ${actor.keyWorkspaceId}: every ${resolveObjectNoun(objectType).toLowerCase()} it moves must be in it.`,
+    });
+  }
+}
+
+/**
+ * Move ONE playbook (with the automations that run it) or automation into a
+ * space through the one move door (`moveToSpace`): Hub REST
+ * `POST /automations/:id/move` and tRPC `automations.move` come here, and
+ * {@link moveObjectsDoor} for a batch. A refusal throws, naming what would
+ * break; `proposed` is success; `warnings` says what the move let lapse.
+ */
+export async function moveObjectDoor(
+  actor: WorkspaceOpsActor,
+  input: {
+    objectType: MovableByDoor;
+    objectId: string;
+    workspaceId: string;
+    reasoning?: string;
+  }
 ) {
-  resolveConfinedWorkspace(
-    actor.keyType,
-    actor.keyWorkspaceId,
+  await assertConfinedMove(
+    actor,
+    input.objectType,
+    [input.objectId],
     input.workspaceId
   );
-  if (actor.keyWorkspaceId) {
-    const homes = await db
-      .select({ workspaceId: playbooks.workspaceId })
-      .from(playbooks)
-      .where(inArray(playbooks.id, input.playbookIds));
-    if (homes.some((r) => r.workspaceId !== actor.keyWorkspaceId)) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: `This key is confined to workspace ${actor.keyWorkspaceId}: every playbook it moves must be in it.`,
-      });
-    }
+  return moveToSpace({
+    userId: actor.userId,
+    agentUserId: actor.agentUserId ?? null,
+    objectType: input.objectType,
+    objectId: input.objectId,
+    workspaceId: input.workspaceId,
+    ...(input.reasoning ? { reasoning: input.reasoning } : {}),
+  });
+}
+
+/**
+ * Move several playbooks or automations ({@link moveObjectDoor} each),
+ * best-effort per object like {@link moveEntitiesDoor}: MCP
+ * `synap_move_entities`. A key bound to a space refuses the whole batch when
+ * one object lives elsewhere.
+ */
+export async function moveObjectsDoor(
+  actor: WorkspaceOpsActor,
+  input: {
+    objectType: MovableByDoor;
+    objectIds: string[];
+    workspaceId: string;
+    reasoning?: string;
   }
+) {
+  await assertConfinedMove(
+    actor,
+    input.objectType,
+    input.objectIds,
+    input.workspaceId
+  );
   const moved: string[] = [];
-  const proposed: Array<{ playbookId: string; proposalId: string }> = [];
-  const errors: Array<{ playbookId: string; error: string }> = [];
-  for (const playbookId of input.playbookIds) {
+  const proposed: Array<{
+    id: string;
+    proposalId: string;
+    reviewUrl?: string;
+  }> = [];
+  const errors: Array<{ id: string; error: string }> = [];
+  const warnings: string[] = [];
+  for (const id of input.objectIds) {
     try {
-      const r = await moveToSpace({
-        userId: actor.userId,
-        agentUserId: actor.agentUserId ?? null,
-        objectType: "playbook",
-        objectId: playbookId,
+      const r = await moveObjectDoor(actor, {
+        objectType: input.objectType,
+        objectId: id,
         workspaceId: input.workspaceId,
         ...(input.reasoning ? { reasoning: input.reasoning } : {}),
       });
-      if (r.status === "proposed")
-        proposed.push({ playbookId, proposalId: r.proposalId });
-      else moved.push(playbookId);
+      if (r.status === "proposed") {
+        proposed.push({
+          id,
+          proposalId: r.proposalId,
+          ...(r.reviewUrl ? { reviewUrl: r.reviewUrl } : {}),
+        });
+      } else {
+        moved.push(id);
+        warnings.push(...r.warnings);
+      }
     } catch (err) {
       errors.push({
-        playbookId,
+        id,
         error: err instanceof Error ? err.message : String(err),
       });
     }
   }
-  return { moved, proposed, errors };
+  return { moved, proposed, errors, warnings };
 }
 
 /**

@@ -70,6 +70,13 @@ export const aiProviders = pgTable(
     /** Prefix injected at the start of the system message */
     systemPromptPrefix: text("system_prompt_prefix"),
 
+    /**
+     * Speech-to-text model the IS transcribes audio with on this provider
+     * (e.g. "whisper-large-v3-turbo"). NULL: the IS default for the provider id
+     * (`DEFAULT_TRANSCRIPTION_MODELS` in the intelligence hub). Migration 0541.
+     */
+    transcriptionModel: text("transcription_model"),
+
     metadata: jsonb("metadata")
       .$type<Record<string, unknown>>()
       .notNull()

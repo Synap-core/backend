@@ -696,7 +696,47 @@ describe("GET /status and PUT /cloud-trust", () => {
       courier: { configured: false, status: "catchall" },
       cloud: { trust: "sign_in", available: true, canEdit: true },
       session: { privileged: true, cloudOnly: true, canManage: false },
+      account: { podHeldFactor: true },
     });
+  });
+
+  it("an account whose only way in is Synap Cloud reads podHeldFactor false", async () => {
+    // No recovery codes, no pod-held Kratos credential: the account rule,
+    // not the session's methods (a Cloud session of an account WITH a
+    // password is cloudOnly too).
+    const world = makeWorld();
+    world.kratos.credential = false;
+    const res = await app(world).request("/status", {
+      headers: {
+        "x-test-session": session({
+          methods: [{ method: "oidc", provider: "cp" }],
+        }),
+      },
+    });
+    const body = await res.json();
+    expect(body.account).toEqual({ podHeldFactor: false });
+    // The first factor is allowed for exactly this account.
+    expect(body.session).toEqual({
+      privileged: true,
+      cloudOnly: true,
+      canManage: true,
+    });
+  });
+
+  it("a Cloud session of an account with a password it set reads podHeldFactor true", async () => {
+    const world = makeWorld({ trust: "sign_in_recovery" });
+    world.kratos.credential = true;
+    const res = await app(world).request("/status", {
+      headers: {
+        "x-test-session": session({
+          methods: [{ method: "oidc", provider: "cp" }],
+        }),
+      },
+    });
+    const body = await res.json();
+    expect(body.account).toEqual({ podHeldFactor: true });
+    // Under sign_in_recovery canManage is true either way: it cannot tell.
+    expect(body.session.canManage).toBe(true);
   });
 
   it("only a pod admin may change Cloud trust", async () => {

@@ -207,6 +207,9 @@ const GATED_WRITE_ROUTES: Readonly<Record<string, Gate>> = {
   // rest/focus-sessions.ts — a run claim needs the key's session update right
   // where the session counts (the PATCH door's check).
   "POST /focus-sessions/:id/run-claim": "grantWriteDenial",
+  // The GitHub pass (design 2763e190 G2b) leads to writes on the session's
+  // work: the claim's check, before the live-run check.
+  "POST /focus-sessions/:id/github-pass": "grantWriteDenial",
 };
 
 const ID = "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8";
@@ -763,6 +766,14 @@ const GRANT_CHECKED_DEEPER: Readonly<
       { name: "gate", file: "services/surfaces/attach.ts" },
     ],
     why: "surface.detach through checkPermissionOrPropose in the service's one gate (an agent's detach is a proposal), shared with tRPC surfaces.detach and MCP synap_attach_surface {detach: true}",
+  },
+  "POST /automations/:automationId/move": {
+    chain: [
+      { name: "moveObjectDoor", file: "services/workspace-ops-doors.ts" },
+      { name: "moveToSpace", file: "services/move-to-space.ts" },
+      { name: "gate", file: "services/move-to-space.ts" },
+    ],
+    why: "a move is workspace.update on the destination through checkPermissionOrPropose in the move door's one gate (ADMIN floor: an agent proposes), shared with MCP synap_move_entities automationIds and tRPC automations.move",
   },
   "POST /proposals/:id/reject": {
     chain: [{ name: "reject", file: "routers/proposals.ts" }],

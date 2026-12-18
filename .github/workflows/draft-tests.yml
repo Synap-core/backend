@@ -1,0 +1,194 @@
+name: Draft tests
+
+# Two answers for a DRAFT pull request of this repository, before it is marked
+# ready (pod plan "Backend tests: easy on the devbox, big on GitHub", P1, and
+# "catch backend test-ratchet reds while the PR is still a draft", phase 1).
+# The rules live in scripts/ci/draft-tests.mjs; the tripwire is
+# scripts/ci/draft-tests.tripwire.test.ts.
+#   - Early tripwires (every draft push, SHADOW): every tripwire through the
+#     Full suite's own judge and baseline (scripts/test-ratchet.mjs --select,
+#     scripts/test-ratchet-baseline.txt), one shard. The verdict goes to the
+#     job summary and file annotations; the job never fails on it.
+#   - Targeted tests (label `run-tests`, sticky: every push while it is on):
+#     the changed test files and the tests beside changed source files,
+#     selected by scripts/ci-changes.mjs targetedTests() (the list a negctl
+#     branch runs in ci.yml's "Targeted tests"), against a migrated Postgres.
+#
+# WHAT THIS WORKFLOW MUST NEVER DO (pinned by the tripwire):
+#   - carry a required-check name, or be named "CI": the merge bot, "Post to
+#     the pod", red-main and docker-publish wake only on runs of workflow CI
+#     (workflow_run: workflows: [CI]); a job named like a required check
+#     would vouch for a PR it never judged;
+#   - run for a ready PR (it has the full CI) or a fork's (no secrets reach
+#     it): every job's `if:` asks for a draft from this repository;
+#   - add `labeled` to ci.yml (a label on a ready PR would cancel its running
+#     CI): the label trigger lives HERE only;
+#   - comment on a PR, or write anything: `contents: read`.
+# A draft's CI run is unchanged: "Full suite" and "API e2e" stay red ("suites
+# not run: draft"), so nothing here makes a draft mergeable.
+
+on:
+  pull_request:
+    # No ready_for_review: a ready PR runs the full CI instead.
+    # converted_to_draft: a PR moved back to draft gets its early verdict.
+    # labeled: `run-tests` starts the targeted tests at once; any other label
+    # runs nothing (each job's `if:` and its own concurrency group).
+    types: [opened, synchronize, reopened, labeled, converted_to_draft]
+
+# Least privilege. The only secrets are the ones ci.yml's own PR jobs pass to
+# .github/actions/monorepo-setup: the read-only Synap Reader App key (or the
+# CROSS_REPO_TOKEN fallback) that lays out the private sibling checkouts the
+# cross-repo tripwires read. A fork's PR never reaches a job.
+permissions:
+  contents: read
+
+jobs:
+  early-tripwires:
+    name: Early tripwires (draft, shadow)
+    if: ${{ github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'negctl/') && github.event.action != 'labeled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # One run per PR; a newer push cancels the older one. A `labeled` event
+    # skips this job and gets its own group, so it never cancels a running one.
+    concurrency:
+      group: draft-tests-early-${{ github.event.pull_request.number }}${{ github.event.action == 'labeled' && format('-skip-{0}', github.run_id) || '' }}
+      cancel-in-progress: true
+
+    services:
+      postgres:
+        image: timescale/timescaledb-ha:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: synap_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Monorepo layout + dependencies
+        uses: ./.github/actions/monorepo-setup
+        with:
+          app-id: ${{ vars.SYNAP_READER_APP_ID }}
+          app-key: ${{ secrets.SYNAP_READER_APP_KEY }}
+          cross-repo-token: ${{ secrets.CROSS_REPO_TOKEN }}
+
+      # The shards' setup: the tripwires run where the Full suite runs them.
+      - name: Migrate the test database
+        run: pnpm --filter @synap/database migrate
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synap_test
+
+      - name: Plan every tripwire (one shard)
+        run: node scripts/ci/draft-tests.mjs tripwires --out="$RUNNER_TEMP/early/selection.json"
+
+      # The Full suite's judge on that selection: it runs the shard, retries
+      # each new failure once, then judges against the baseline. Its exit
+      # code is the verdict; this step never fails on it (shadow).
+      - name: Every tripwire, judged against the Full suite's baseline
+        id: ratchet
+        timeout-minutes: 20
+        shell: bash
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synap_test
+          NODE_ENV: test
+          TEST_RATCHET_CONCURRENCY: "2"
+        run: |
+          set +e
+          node scripts/test-ratchet.mjs --select="$RUNNER_TEMP/early/selection.json" 2>&1 | tee "$RUNNER_TEMP/early/ratchet.log"
+          echo "exit=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Report (job summary and annotations; shadow, never red)
+        if: ${{ !cancelled() }}
+        env:
+          EXIT: ${{ steps.ratchet.outputs.exit }}
+        run: node scripts/ci/draft-tests.mjs report --log="$RUNNER_TEMP/early/ratchet.log" --exit="$EXIT"
+
+  targeted-tests:
+    name: Draft tests (run-tests label)
+    if: ${{ github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'negctl/') && contains(github.event.pull_request.labels.*.name, 'run-tests') && (github.event.action != 'labeled' || github.event.label.name == 'run-tests') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # One run per PR; a newer push cancels the older one. Another label's
+    # `labeled` event skips this job and gets its own group.
+    concurrency:
+      group: draft-tests-targeted-${{ github.event.pull_request.number }}${{ github.event.action == 'labeled' && github.event.label.name != 'run-tests' && format('-skip-{0}', github.run_id) || '' }}
+      cancel-in-progress: true
+
+    services:
+      postgres:
+        image: timescale/timescaledb-ha:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: synap_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # `git diff base...head` needs the merge base.
+          fetch-depth: 0
+
+      - name: Select the test files (scripts/ci-changes.mjs targetedTests)
+        id: select
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ci/draft-tests.mjs targeted
+
+      - name: Nothing to run
+        if: ${{ steps.select.outputs.count == '0' }}
+        run: |
+          echo "This draft changes no test file and no source file with a test beside it: nothing to run."
+          printf '### Draft tests: nothing to run\n\nNo changed test file, and no test file beside a changed source file (scripts/ci-changes.mjs targetedTests).\n' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Monorepo layout + dependencies
+        if: ${{ steps.select.outputs.count != '0' }}
+        uses: ./.github/actions/monorepo-setup
+        with:
+          app-id: ${{ vars.SYNAP_READER_APP_ID }}
+          app-key: ${{ secrets.SYNAP_READER_APP_KEY }}
+          cross-repo-token: ${{ secrets.CROSS_REPO_TOKEN }}
+
+      - name: Migrate the test database
+        if: ${{ steps.select.outputs.count != '0' }}
+        run: pnpm --filter @synap/database migrate
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synap_test
+
+      # The per-package loop of ci.yml's "Targeted tests" (the tripwire pins
+      # the two loops equal).
+      - name: Run the selected test files
+        if: ${{ steps.select.outputs.count != '0' }}
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synap_test
+          NODE_ENV: test
+          FILES: ${{ steps.select.outputs.files }}
+        run: |
+          failed=""
+          # One vitest run per owning package, under that package's config.
+          for dir in $(for f in $FILES; do echo "$f" | grep -oE '^(packages|apps)/[^/]+' || echo .; done | sort -u); do
+            # `|| true`: for any package dir the loop's last test is false, and
+            # under `bash -e` that failed substitution ended the step before vitest.
+            rel=$(for f in $FILES; do case "$f" in "$dir"/*) echo "${f#"$dir"/}";; esac; [ "$dir" = . ] && ! echo "$f" | grep -qE '^(packages|apps)/' && echo "$f"; done) || true
+            echo "::group::$dir: $rel"
+            (cd "$dir" && npx vitest run $rel) || failed="$failed $dir"
+            echo "::endgroup::"
+          done
+          [ -z "$failed" ] || { echo "::error::red in:$failed"; exit 1; }

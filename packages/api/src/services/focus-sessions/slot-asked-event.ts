@@ -10,6 +10,14 @@
  * them after commit (`dispatchOwed`: the history row, then every reactor).
  * "Newly" is the ask's fingerprint changing on a human-owned slot:
  * re-sending the same ask is not a second question.
+ *
+ * A RE-POSE is not a new question either (live 17 Dec 2026: the same slot
+ * asked again with the same `dedupeKey` folded into one card, yet the day
+ * count went 50 → 51): the slot was already the person's open question,
+ * only its wording changed, and no new notification reaches them
+ * (`reposedIn`: a changed `blockedReason` is a new block, and counts). Its fact is still owed (the record says who posed
+ * each wording, which the escalation stop reads), stamped `repose: true`, and
+ * nothing that counts QUESTIONS (the day cap, `work.asks_per_day`) counts it.
  */
 
 import type { ExpectedOutput, SlotAskCause } from "@synap/playbooks";
@@ -51,6 +59,45 @@ export function newlyAskedSlots(
     if (!was || was.owner !== "human" || !was.ask) return true;
     return askFingerprint(was.ask) !== askFingerprint(o.ask);
   });
+}
+
+/**
+ * "Was this slot already the person's open question before the write, and
+ * does the new wording reach them without a new notification?" — its stored
+ * twin (`storedTwins`: key first, then label) was owed with an ask, and the
+ * write declares no new block on it. Then a posed ask on it is a RE-POSE (new
+ * words, same question), never a new question: the day cap, the fold and
+ * `work.asks_per_day` do not count it.
+ *
+ * A re-pose that CHANGES the slot's `blockedReason` is a new block
+ * declaration (the rule `newlyBlockedSlots` reads: human-owned, a reason, not
+ * the same reason before), which reaches the person again, so it COUNTS
+ * (lead decision, 17 Dec 2026): only a re-wording that sends nothing new is
+ * free. Pure.
+ */
+export function reposedIn(
+  before: readonly ExpectedOutput[]
+): (o: ExpectedOutput) => boolean {
+  const priorOf = storedTwins(before).twinOf;
+  return (o) => {
+    const was = priorOf(o);
+    if (!was || !was.ask || !isOwedSlot(was, before)) return false;
+    const reblocked =
+      o.owner === "human" &&
+      !!o.blockedReason &&
+      !(was.owner === "human" && was.blockedReason === o.blockedReason);
+    return !reblocked;
+  };
+}
+
+/** A posed ask's owed fact, and whether it re-posed an open question. */
+export type OwedAsk = OwedEvent & { repose: boolean };
+
+/** The ids of the owed asks that are NEW questions (a re-pose left out). Pure. */
+export function newQuestionIds(
+  owed: readonly (OwedEvent & { repose?: boolean })[]
+): string[] {
+  return owed.filter((o) => !o.repose).map((o) => o.id);
 }
 
 /**
@@ -207,9 +254,11 @@ export function unblocksAdvisedMessage(labels: readonly string[]): string {
 export function slotAskedEventData(
   sessionId: string,
   slot: ExpectedOutput,
-  askedByAgentUserId: string | null
+  askedByAgentUserId: string | null,
+  repose = false
 ): Record<string, unknown> {
   return {
+    ...(repose ? { repose: true } : {}),
     sessionId,
     expectedLabel: slot.label,
     kind: slot.kind,
@@ -238,18 +287,21 @@ export async function oweSlotsAsked(
     after: readonly ExpectedOutput[];
     agentUserId?: string | null;
   }
-): Promise<OwedEvent[]> {
+): Promise<OwedAsk[]> {
   const asked = newlyAskedSlots(p.before, p.after);
   if (asked.length === 0) return [];
+  const reposed = reposedIn(p.before);
   const [row] = await tx
     .select({ workspaceId: focusSessions.workspaceId })
     .from(focusSessions)
     .where(eq(focusSessions.id, p.sessionId))
     .limit(1);
-  const owed: OwedEvent[] = [];
+  const owed: OwedAsk[] = [];
   for (const slot of asked) {
-    owed.push(
-      await oweEvent(tx, {
+    const repose = reposed(slot);
+    owed.push({
+      repose,
+      ...(await oweEvent(tx, {
         subjectType: FOCUS_SESSION_SUBJECT_TYPE,
         action: FOCUS_SESSION_SLOT_ASK_ACTION,
         subjectId: p.sessionId,
@@ -258,10 +310,15 @@ export async function oweSlotsAsked(
         sessionId: p.sessionId,
         agentUserId: p.agentUserId ?? null,
         source: p.agentUserId ? "intelligence" : "api",
-        data: slotAskedEventData(p.sessionId, slot, p.agentUserId ?? null),
+        data: slotAskedEventData(
+          p.sessionId,
+          slot,
+          p.agentUserId ?? null,
+          repose
+        ),
         delivery: "full",
-      })
-    );
+      })),
+    });
   }
   return owed;
 }

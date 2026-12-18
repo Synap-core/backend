@@ -97,9 +97,15 @@ function isLastPasskeyRefusal(err: unknown): boolean {
 
 export function PasskeysCard({
   returnTo,
+  onAdded,
 }: {
   /** Where sign-in brings the person back (this page, `#passkeys`). */
   returnTo: string;
+  /**
+   * A passkey was added (either way: created here, or this device approved
+   * from another one). A step that offers the card moves on with it.
+   */
+  onAdded?: () => void;
 }) {
   const t = useT(CATALOGS);
   const utils = trpc.useUtils();
@@ -231,7 +237,10 @@ export function PasskeysCard({
       settle(
         r,
         { done: t("passkeys.added"), failed: t("passkeys.addFailed") },
-        rememberThisDevicePasskey
+        () => {
+          rememberThisDevicePasskey();
+          onAdded?.();
+        }
       );
     } catch (err) {
       if (!(err instanceof PasskeyCancelled)) {
@@ -451,6 +460,7 @@ export function PasskeysCard({
                   addToast({ title: t("passkeys.added"), color: "default" });
                   // The new passkey joins the list.
                   void start();
+                  onAdded?.();
                 }}
                 onCancel={() => setLinking(false)}
               />

@@ -10,7 +10,11 @@ import {
   CAN_REACH_LABEL,
   type ProposalReviewGraph,
 } from "@synap-core/types/proposals";
-import { compositeItems, turnOnRecords } from "./composite-parts-model";
+import {
+  compositeItems,
+  turnOnRecords,
+  updateDoorsOf,
+} from "./composite-parts-model";
 
 const SKILL_ID = "7d4f6c0e-6a1b-4a8e-9a53-3f2b1c0d9e11";
 const NEW_BODY = "## Creative director\n\nWrite the new way.";
@@ -56,12 +60,15 @@ function updateRecord(graph: ProposalReviewGraph) {
 
 describe("compositeItems — an update to a skill", () => {
   it("names the skill in its heading and its door", () => {
-    const record = updateRecord(graphWith({ targetName: "creative-director" }));
+    const graph = graphWith({ targetName: "creative-director" });
+    const record = updateRecord(graph);
     expect(record.title).toContain("creative-director");
-    const target = record.fields.find((f) => f.key === "target");
-    expect(target?.after).toMatchObject({
-      kind: "ref",
-      name: "creative-director",
+    // The door is the card's (on its frame), never a "Target" row.
+    expect(record.fields.find((f) => f.key === "target")).toBeUndefined();
+    expect(updateDoorsOf(graph).get("u1")).toEqual({
+      kind: "skill",
+      id: SKILL_ID,
+      objectKind: null,
     });
   });
 
@@ -108,9 +115,9 @@ describe("compositeItems — an update to a skill", () => {
   });
 
   it("from a pod that read neither: the noun, and the new body whole", () => {
-    const record = updateRecord(graphWith({}));
-    const target = record.fields.find((f) => f.key === "target");
-    expect(target?.after).toMatchObject({ kind: "ref", id: SKILL_ID });
+    const graph = graphWith({});
+    const record = updateRecord(graph);
+    expect(updateDoorsOf(graph).get("u1")?.id).toBe(SKILL_ID);
     const body = record.fields.find((f) => f.key === "body");
     expect(body?.before).toBeUndefined();
     expect(body?.after).toMatchObject({ kind: "code", text: NEW_BODY });
@@ -363,9 +370,13 @@ describe("compositeItems — an update of an existing record (S3 run 6121331d)",
     expect(card.record.title).toContain("Hashguard");
     expect(card.record.title).not.toMatch(/^Update$/);
     const byKey = new Map(card.record.fields.map((f) => [f.key, f]));
-    expect(byKey.get("target")!.after).toMatchObject({
-      kind: "ref",
-      name: "Hashguard",
+    // Its name is the heading's and its door the card's: no "Target" row
+    // marked as added (S3 walk, proposal d9eade6c).
+    expect(byKey.has("target")).toBe(false);
+    expect(updateDoorsOf(graph).get("c0_src78-fill")).toEqual({
+      kind: "entity",
+      id: NOTE,
+      objectKind: "note",
     });
     expect(byKey.get("folder")!.label).toBe("Folder");
     // A list is tags, never a JSON array.
@@ -378,5 +389,29 @@ describe("compositeItems — an update of an existing record (S3 run 6121331d)",
     for (const f of card.record.fields) {
       expect(JSON.stringify(f.after)).not.toContain('{\\"');
     }
+  });
+});
+
+describe("compositeItems — a record field that was empty (proposal d9eade6c)", () => {
+  it("says it was empty when the pod read it so; says nothing when it did not read it", () => {
+    const graph = graphWith({
+      op: "update_entity",
+      kind: "entity",
+      profileSlug: "note",
+      targetName: "Smart live revolution",
+      fields: [
+        {
+          key: "content",
+          value: "## Idées",
+          truncated: false,
+          beforeEmpty: true,
+        },
+        { key: "folder", value: "5. Projects", truncated: false },
+      ],
+    });
+    const record = updateRecord(graph);
+    const byKey = new Map(record.fields.map((f) => [f.key, f]));
+    expect(byKey.get("content")).toMatchObject({ op: "change", before: null });
+    expect(byKey.get("folder")!.before).toBeUndefined();
   });
 });

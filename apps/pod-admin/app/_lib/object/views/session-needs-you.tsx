@@ -96,6 +96,7 @@ import { reviewRowView } from "../../../(admin)/review/_lib/review-row-view";
 import { usePodSensitivity } from "../../presence/use-sensitivity";
 import { objectViewsT } from "./copy";
 import { owedActOf, openRoomQuestion, type OwedAct } from "./owed-act";
+import { sessionHandBack } from "../hand-back-model";
 import { NotRunningReason } from "./session-run";
 import type { SessionMove, SessionMoveKey } from "../session-status";
 import { TRANSCRIPT_LIMIT } from "../../../open/_views/channel-model";
@@ -128,7 +129,7 @@ const BOX =
 type SessionSignals = Parameters<typeof reviewRows>[0];
 
 /** This session's asks, in the server's order — Review's rows, narrowed. */
-function sessionAskRows(signals: SessionSignals): ReviewRow[] {
+export function sessionAskRows(signals: SessionSignals): ReviewRow[] {
   return reviewRows(signals, new Map()).filter((r) => r.group === "asks");
 }
 
@@ -159,12 +160,23 @@ export function criterionGradeSignals(
   return out;
 }
 
-/** The one needs-you read of a session; Needs you and each grade share it. */
-function useSessionSignals(sessionId: string) {
+/**
+ * The one needs-you read of a session; Needs you, each grade and the
+ * hand-back card share it (one query key, one request).
+ */
+export function useSessionSignals(
+  sessionId: string,
+  { enabled = true }: { enabled?: boolean } = {}
+) {
   return trpc.signals.list.useQuery(
     { lens: "needs-you", sessionId, limit: NEEDS_YOU_LIMIT },
     // Live through `useAttentionLive` in the console; the poll is the fallback.
-    { staleTime: 15_000, refetchInterval: NEEDS_YOU_POLL_MS, retry: false }
+    {
+      staleTime: 15_000,
+      refetchInterval: NEEDS_YOU_POLL_MS,
+      retry: false,
+      enabled,
+    }
   );
 }
 
@@ -221,8 +233,14 @@ export function NeedsYouSection({
       .filter(([criterionKey]) => gradedInRail?.has(criterionKey))
       .map(([, signalId]) => signalId)
   );
+  // The hand-back leads the page (`HandBackCard`): its question is answered
+  // there, never drawn a second time here.
+  const handBackKey = sessionHandBack(rows)?.row.key ?? null;
   const owed = rows.filter(
-    (r) => !inRail.has(r.key) && (answeredAt.get(r.key) ?? -1) < readAt
+    (r) =>
+      r.key !== handBackKey &&
+      !inRail.has(r.key) &&
+      (answeredAt.get(r.key) ?? -1) < readAt
   );
   if (owed.length === 0) {
     return failure ? (

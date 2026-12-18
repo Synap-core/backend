@@ -26,6 +26,7 @@ import { ASK_COPY, askFingerprint, type Ask } from "@synap-core/types/ask";
 const {
   SESSION_ID,
   ASK,
+  handBack,
   owedHere,
   owedElsewhere,
   criterionSlot,
@@ -71,6 +72,41 @@ const {
       kind: "agent",
       id: "a0000000-0000-4000-8000-000000000001",
       label: "Claude-code",
+    },
+  });
+  // An agent's hand-back (decision 79eb0b7b): the question with what it did
+  // and what to look at, the first ref the picture.
+  const handBack = signal({
+    id: "owed:hand-back",
+    kind: "owed-slot",
+    title: "Readable at 34 px",
+    why: "Readability at 34 px is a judgement, not a measure.",
+    unblocks: "The redraw of the states that do not hold",
+    blockedReason: "decision",
+    slotKind: "decision",
+    ask: {
+      mode: "confirm",
+      prompt: "Are the seven states readable at 34 px?",
+      yes: { label: "Yes", recommended: true },
+      did: "Drew the seven states side by side at 104 and 34 px.",
+      show: [
+        {
+          kind: "entity",
+          id: "e0000000-0000-4000-8000-0000000000aa",
+          title: "Contact sheet",
+        },
+        {
+          kind: "document",
+          id: "d0000000-0000-4000-8000-0000000000bb",
+          title: "Test page",
+        },
+      ],
+    },
+    target: { kind: "session", id: SESSION_ID },
+    by: {
+      kind: "agent",
+      id: "a0000000-0000-4000-8000-000000000001",
+      label: "Hermes",
     },
   });
   const owedElsewhere = signal({
@@ -137,6 +173,7 @@ const {
   return {
     SESSION_ID,
     ASK,
+    handBack,
     owedHere,
     owedElsewhere,
     criterionSlot,
@@ -181,6 +218,18 @@ vi.mock("../../presence/use-approve", () => ({
     isPending: false,
   }),
 }));
+
+// The media door signs through react-query: drawn as a marker here.
+vi.mock("../../media/media-view", async () => {
+  const { createElement } = await import("react");
+  return {
+    MediaView: (props: { media: { documentId?: string }; alt: string }) =>
+      createElement("img", {
+        "data-media": props.media.documentId,
+        alt: props.alt,
+      }),
+  };
+});
 
 vi.mock("next/navigation", () => ({
   usePathname: () => `/sessions/${SESSION_ID}`,
@@ -278,6 +327,26 @@ vi.mock("../../../../lib/trpc", () => {
       presence: {
         sensitivity: { useQuery: () => ({ data: undefined }) },
       },
+      // The hand-back's picture: a stored image file.
+      entities: {
+        get: {
+          useQuery: (input: { id: string }) => {
+            calls.push(["entities.get", input]);
+            return {
+              data: {
+                entity: {
+                  id: input.id,
+                  documentId: "doc-sheet",
+                  properties: { mimeType: "image/png" },
+                },
+              },
+              isLoading: false,
+              error: null,
+              refetch() {},
+            };
+          },
+        },
+      },
       agentUsers: {
         roster: {
           useQuery: () => ({
@@ -366,6 +435,7 @@ import {
   ProposedChangesSection,
 } from "./session-needs-you";
 import { AskAnswer } from "../../../(admin)/review/_lib/ask-answer";
+import { HandBackCard } from "./hand-back-card";
 import { reviewRows } from "../../../(admin)/review/_lib/review-rows";
 import {
   REQUEST_CATALOGS,
@@ -1807,3 +1877,49 @@ const twinData = {
     ],
   },
 };
+
+describe("the hand-back card (decision 79eb0b7b): what the agent handed back leads", () => {
+  it("draws what it did, the picture, the other refs as doors, the question and what the answer moves, in that order", () => {
+    seen.signals = [handBack, owedHere];
+    const html = render(<HandBackCard sessionId={SESSION_ID} />);
+    const seenText = text(html);
+    expect(html).toContain("data-hand-back");
+    // The picture: the first ref, through the media door, read once.
+    expect(calls).toContainEqual([
+      "entities.get",
+      { id: "e0000000-0000-4000-8000-0000000000aa" },
+    ]);
+    expect(html).toContain('data-media="doc-sheet"');
+    // The other ref is a door to its own page.
+    expect(html).toMatch(
+      /<a [^>]*href="[^"]*d0000000-0000-4000-8000-0000000000bb[^"]*"[^>]*>Test page<\/a>/
+    );
+    const order = [
+      html.indexOf("Drew the seven states"),
+      html.indexOf('data-media="doc-sheet"'),
+      html.indexOf("Test page"),
+      html.indexOf("Are the seven states readable at 34 px?"),
+      html.indexOf("The redraw of the states that do not hold"),
+    ];
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // Only the hand-back: the session's other question stays in Needs you.
+    expect(seenText).not.toContain("Which day do we ship?");
+  });
+
+  it("Needs you leaves the hand-back's question out, so it is drawn once", () => {
+    seen.signals = [handBack, owedHere];
+    const seenText = text(render(<NeedsYouSection sessionId={SESSION_ID} />));
+    expect(seenText).toContain("Which day do we ship?");
+    expect(seenText).not.toContain("Are the seven states readable at 34 px?");
+    expect(seenText).toContain("1 waiting on you");
+  });
+
+  it("is omitted when no question carries a hand-back; Needs you is as before", () => {
+    seen.signals = [owedHere];
+    expect(render(<HandBackCard sessionId={SESSION_ID} />)).toBe("");
+    expect(text(render(<NeedsYouSection sessionId={SESSION_ID} />))).toContain(
+      "Which day do we ship?"
+    );
+  });
+});

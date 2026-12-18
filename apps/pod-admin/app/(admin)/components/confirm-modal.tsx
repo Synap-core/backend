@@ -70,6 +70,11 @@ interface ConfirmModalProps {
    * component owns the shape, not the rule.
    */
   children?: ReactNode;
+  /**
+   * The Cancel button's words, from the caller's catalog (a page that speaks
+   * French: the document's Make release). English when omitted.
+   */
+  cancelLabel?: string;
 }
 
 export function ConfirmModal({
@@ -83,6 +88,7 @@ export function ConfirmModal({
   confirmColor = "danger",
   isConfirmDisabled = false,
   children,
+  cancelLabel = "Cancel",
 }: ConfirmModalProps) {
   return (
     /* Not dismissable while the mutation is in flight: the modal now stays up
@@ -128,7 +134,7 @@ export function ConfirmModal({
             isDisabled={isPending}
             onPress={onClose}
           >
-            Cancel
+            {cancelLabel}
           </Button>
           <Button
             color={confirmColor}

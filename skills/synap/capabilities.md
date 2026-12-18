@@ -20,7 +20,7 @@ Each entry carries:
 - `name` (the `verbId` you pass to `run_capability`), `label`, backing tool
 - `paramsSchema` — the shape `parameters` must satisfy; check it before calling
 - `enabled` — `true` means it will run right now. `false`/DRAFT means it's
-  installed but the user hasn't approved it yet (Settings → Capabilities)
+  installed but the user hasn't approved it yet (hand them its approval link)
 
 ## Run: `run_capability`
 
@@ -58,10 +58,10 @@ and do not silently give up. Follow this order:
    wants. Capabilities are added over time; don't assume today's tool list is
    the ceiling.
 2. **Found but blocked?** If the verb exists but is DRAFT (not enabled) or its
-   backing connection is missing, tell the user exactly what to do and where:
-   "This needs Gmail connected — enable it in Settings → Capabilities" (or
-   the equivalent connect deep-link the error hands you). Don't attempt the
-   run again until they've acted.
+   backing connection is missing, tell the user exactly what is missing and
+   hand them the link the error carries (an approval, an access `request`, or
+   a connect link): "This needs Gmail connected: <link>". Never send them to
+   a settings page. Don't attempt the run again until they've acted.
 3. **Still nothing? Search the marketplace.** `market.search({query, kind?})`
    over what could be _installed_ (capabilities, automations, workspace
    templates, cells) — a cache read, not a live fetch, so it's always fast.
@@ -91,8 +91,8 @@ fabricate, never silent give-up. Provider 200-with-error-body: always check
 
 | You see roughly...                          | Meaning                                                                   | Next step                                                                       |
 | ------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| verb/skill "not found" in this workspace    | No capability by that name is registered here                             | `list_capabilities({query})`; if nothing, tell the user what's missing          |
-| capability "not approved" / DRAFT           | It exists but the user hasn't enabled it yet                              | Tell the user to enable it (Settings → Capabilities); don't retry               |
+| verb/skill "not found" in this workspace    | No capability by that name is registered here: a limit (`enhance`)        | `list_capabilities({query})`; then the `enhance.search`, offer `market.install` |
+| capability "not approved" / DRAFT           | It exists but the user hasn't enabled it yet                              | Hand the user its approval link (never a settings page); don't retry            |
 | a required parameter is missing             | Your `parameters` didn't satisfy the verb's `paramsSchema`                | Re-check `paramsSchema` from discovery, fill the gap, retry once                |
 | no connection / credential for this service | The verb needs a connected account (Gmail, Calendar, …) that isn't set up | Hand the user the connect link; don't retry until connected                     |
 | `status: "proposed"`                        | Normal governed outcome — this run needs human approval                   | Share `summary` + `reviewUrl`; don't retry (see `governance.md`)                |

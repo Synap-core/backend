@@ -2,11 +2,12 @@
  * A template re-apply onto an existing tool must not drop runtime state that a
  * running sync wrote after the applier found the row — on a real Postgres.
  *
- * A connection sync keeps its cursor, lease and proposal id in
- * `tools.metadata.sync.kinds.<kind>.connections.<id>`. A lost cursor makes the
- * next run "initial" (a second first-import proposal); a lost proposalId breaks
- * the awaiting-review guard. The applier therefore merges the template UNDER
- * the row as read inside its `FOR UPDATE` transaction.
+ * A connection sync USED to keep its cursor, lease and proposal id in
+ * `tools.metadata.sync.kinds.<kind>.connections.<id>` (since 0547 they live in
+ * `connection_sync_state`, finding b2c546a4); the fixture keeps that shape as
+ * an example of a key written on the row after the applier read it. The
+ * applier merges the template UNDER the row as read inside its `FOR UPDATE`
+ * transaction, so such a key is never dropped.
  *
  * ENGINE: PGlite; `tools` is created from its drizzle definition (enums mapped
  * to text, constraints dropped).
