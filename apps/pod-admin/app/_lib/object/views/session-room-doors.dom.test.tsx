@@ -22,7 +22,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, type ReactElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
-const h = vi.hoisted(() => ({ pushed: [] as string[] }));
+const h = vi.hoisted(() => ({
+  pushed: [] as string[],
+  /** The session page's address, as the fake window holds it. */
+  href: "",
+}));
 
 vi.mock("next/link", () => ({
   default: ({
@@ -45,17 +49,18 @@ vi.mock("next/navigation", () => ({
     push: (href: string) => void h.pushed.push(href),
     replace() {},
   }),
-  useSearchParams: () => new URLSearchParams(),
+  // Next keeps it in step with replaceState: here, the fake window's address.
+  useSearchParams: () => new URL(h.href, "http://pod.invalid").searchParams,
 }));
 
-// The doors read nothing from the pod; the modules around them only need a
-// client that answers nothing.
+// The doors read nothing from the pod; the room drawn in the panel reads its
+// channel, which stays loading here (the panel's own loading is drawn).
 vi.mock("../../../../lib/trpc", () => {
   const leaf = (): unknown =>
     new Proxy(() => undefined, {
       get(_t, key: string) {
         if (key === "useQuery")
-          return () => ({ data: undefined, isLoading: false, error: null });
+          return () => ({ data: undefined, isLoading: true, error: null });
         if (key === "useMutation")
           return () => ({ mutate: () => undefined, isPending: false });
         if (key === "useUtils") return () => leaf();
@@ -66,6 +71,7 @@ vi.mock("../../../../lib/trpc", () => {
 });
 
 import { BesideHost } from "../../beside/beside-host";
+import { BesideSlot } from "../../beside/beside-panel";
 import type { BesideWindow } from "../../beside/beside-actions";
 import { besideKey } from "../../beside/beside-model";
 import { RoomSection } from "./session-body";
@@ -88,8 +94,20 @@ let replaced: string[] = [];
 
 beforeEach(() => {
   h.pushed = [];
+  h.href = PAGE;
   replaced = [];
   window.localStorage.clear();
+  // jsdom has no media queries: a window at least 1024 px wide.
+  window.matchMedia = ((query: string) => ({
+    matches: true,
+    media: query,
+    onchange: null,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
 });
 
 afterEach(() => {
@@ -100,12 +118,11 @@ afterEach(() => {
 
 /** The session page's window: its address, and whether it is wide. */
 function fakeWindow(wide: boolean): BesideWindow {
-  let href = PAGE;
   return {
-    href: () => href,
+    href: () => h.href,
     replace: (next) => {
       replaced.push(next);
-      href = next;
+      h.href = next;
     },
     activeElement: () => null,
     wide: () => wide,
@@ -125,6 +142,31 @@ function mount(door: ReactElement, { wide = true } = {}) {
       </BesideHost>
     )
   );
+}
+
+/**
+ * The session page as `/open/session/:id` lays it out (`OpenSurface`): the
+ * page, and the beside slot next to it. `draw()` draws it again, as Next
+ * does once the address changed.
+ */
+function mountPage(body: ReactElement) {
+  const win = fakeWindow(true);
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+  const draw = () =>
+    act(() =>
+      root!.render(
+        <BesideHost email={EMAIL} canSwitchOff win={win}>
+          <div className="flex">
+            <div className="min-w-0 flex-1">{body}</div>
+            <BesideSlot placement="page" />
+          </div>
+        </BesideHost>
+      )
+    );
+  draw();
+  return draw;
 }
 
 /** Click; true when the click was left to the browser (the link is followed). */
@@ -236,5 +278,25 @@ describe.each(LINK_DOORS)("%s", (_name, door, text) => {
     mount(door);
     expect(click(link(text))).toBe(true);
     expect(replaced).toEqual([]);
+  });
+});
+
+describe("on /open/session/:id, Open room ends in the side panel, never the room's page", () => {
+  it("a click draws the room in the 370 px side panel beside the session, the page stays", () => {
+    const draw = mountPage(ROOM_CARD);
+    expect(document.querySelector("aside")).toBeNull();
+    click(button("Open room"));
+    draw();
+    const panel = document.querySelector<HTMLElement>(
+      'aside[data-beside-kind="channel"]'
+    );
+    expect(panel).not.toBeNull();
+    // The side panel's own width and place, beside the page, not over it.
+    expect(panel!.className).toContain("w-[370px]");
+    expect(panel!.className).toContain("sticky");
+    // The session page is still drawn, and nothing navigated.
+    expect(button("Open room")).toBeTruthy();
+    expect(h.href).toBe(BESIDE);
+    expect(h.pushed).toEqual([]);
   });
 });
