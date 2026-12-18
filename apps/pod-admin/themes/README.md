@@ -34,6 +34,19 @@ Only custom properties, only these two families:
 | `--pa-ease-spring`, `--pa-dur-base/slow`, `--pa-press-scale` | declared for components to adopt                                                                       | nothing reads them yet                                                                                                                                                       |
 | `--pa-glass-blur/saturate`                                   | the backdrop of `.pa-glass` surfaces                                                                   | blur + saturate only: a surface keeps its own translucent fill and ring. Today the receiver card (sign-in, connect, consent) carries it; add the class to adopt it elsewhere |
 
+## Versions: telling an admin their theme is older
+
+A bundled example starts with a marker, its FIRST comment: `/* @theme <id> @version <n> */` (id: lower-case letters, digits,
+dashes; n: a positive integer). `lib/theme-marker.ts` reads it from the raw text; the compiler strips comments, so a marker
+is never needed to compile. When the theme in Settings › Appearance carries a marker for a bundled id with a lower version,
+the page offers "Update to the latest <name>", which only LOADS the example into the editor (the admin still presses Check and
+Apply). No marker or an unknown id: nothing is said. A Menteo stored before markers (first comment starts "Menteo, as a pod-admin
+theme file") counts as `menteo` version 1.
+
+**Rule:** when you change an example in a way an admin should pick up, bump its `@version`. `lib/theme-marker.test.ts` keeps a
+hash of each example's text (marker line excluded) next to its version and fails when the text changed and the numbers did not:
+bump the version in the file, then update both numbers in `SHIPPED`.
+
 ## What is refused (whole file, with the reasons in the server log; the default look stays)
 
 At-rules, selectors other than the three blocks, `url()` and image functions, `;`/`{}`/`\`/`!` inside a value,
