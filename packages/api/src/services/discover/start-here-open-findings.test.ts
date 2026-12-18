@@ -71,6 +71,11 @@ vi.mock("../../utils/deep-links.js", () => ({
   openLink: (id: string) => `https://pod.example/open/${id}`,
 }));
 
+// The pod's purpose reads through its own door (`services/pod-purpose`).
+vi.mock("../pod-purpose/pod-purpose.js", () => ({
+  readPodPurpose: async () => null,
+}));
+
 import { buildStartHere } from "./start-here.js";
 import { OPEN_FINDINGS_READ_CAP } from "./open-findings-door.js";
 
@@ -253,7 +258,9 @@ describe("startHere.beforeYouFinish — the instruction lives in the pod", () =>
 
   it("briefing order puts blockers right after the review queue", async () => {
     const out = await build();
-    expect(Object.keys(out).slice(0, 4)).toEqual([
+    expect(Object.keys(out).slice(0, 5)).toEqual([
+      // What the pod is for leads (R4).
+      "pod",
       "pendingReview",
       "openFindings",
       // What the person owes comes before the agent's own work.

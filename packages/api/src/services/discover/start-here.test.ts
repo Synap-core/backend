@@ -25,6 +25,8 @@ const h = vi.hoisted(() => ({
   libraryThrow: false,
   owedThrow: false,
   owedProposed: [] as unknown[],
+  purpose: null as null | { kind: "personal" | "team"; subject?: { name: string } },
+  purposeThrow: false,
 }));
 
 vi.mock("../../routers/mcp/handlers/shared.js", () => ({
@@ -138,6 +140,14 @@ vi.mock("./open-goals.js", () => ({
   }),
 }));
 
+// The pod's purpose reads through its own door (`services/pod-purpose`).
+vi.mock("../pod-purpose/pod-purpose.js", () => ({
+  readPodPurpose: async () => {
+    if (h.purposeThrow) throw new Error("pool exhausted");
+    return h.purpose;
+  },
+}));
+
 import { buildStartHere } from "./start-here.js";
 
 const caller = {
@@ -182,6 +192,40 @@ beforeEach(() => {
   h.owingThrow = false;
   h.owedThrow = false;
   h.owedProposed = [];
+  h.purpose = null;
+  h.purposeThrow = false;
+});
+
+describe("startHere.pod — what the pod is for (R4)", () => {
+  const ok = { status: "unavailable" } as never;
+
+  it("a team pod: the team's line and its rules, first", async () => {
+    h.purpose = { kind: "team", subject: { name: "Sillage" } };
+    const s = await build(ok);
+    expect(Object.keys(s)[0]).toBe("pod");
+    expect(s.pod).toMatchObject({
+      kind: "team",
+      subject: "Sillage",
+      line: expect.stringMatching(/^This is the Sillage team pod/),
+    });
+    expect((s.pod as { block: string[] }).block.join(" ")).toMatch(
+      /never their private life/
+    );
+  });
+
+  it("unset: says so, and that the admin may be asked once", async () => {
+    const s = await build(ok);
+    expect(s.pod).toMatchObject({ kind: "unset" });
+    expect((s.pod as { block: string[] }).block.join(" ")).toMatch(
+      /ask them once/
+    );
+  });
+
+  it("a failed read is unavailable, never unset", async () => {
+    h.purposeThrow = true;
+    const s = await build(ok);
+    expect(s.pod).toEqual({ status: "unavailable" });
+  });
 });
 
 describe("startHere", () => {
@@ -194,6 +238,8 @@ describe("startHere", () => {
       reviewLater: 0,
     });
     expect(Object.keys(s)).toEqual([
+      // What the pod is for leads (R4): it decides what belongs here at all.
+      "pod",
       "pendingReview",
       // Known blockers in Synap itself come SECOND — right after the review
       // queue and before the agent's own work, because they change what the

@@ -654,6 +654,9 @@ export const GRANT_SAFE_REST_READS: readonly RegExp[] = [
   // grant entered for this request and the names of the spaces it already
   // names — an app reads it to say what it can see.
   /^\/auth\/grant\/?$/,
+  // What the pod is for (R4, `podScopeText`): the pod's own setting, no row
+  // a grant bounds. Every AI must know it before it reads anything else.
+  /^\/pod\/purpose\/?$/,
   // `userId` is the caller's own id or `me` (rest/entities.ts).
   new RegExp(`^/users/(?:me|${ID})/entities/?$`),
   // The list door. Every branch reads through `entities.getEntities` (the

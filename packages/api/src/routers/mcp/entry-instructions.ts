@@ -23,6 +23,8 @@ import { BUILDER_REF } from "./tool-profiles.js";
 import { callToolNote, loadSkillCall, toolGroupList } from "./tool-guidance.js";
 
 export const ENTRY_REFLEX_PROSE = [
+  // The first sentence is replaced per pod by its purpose line
+  // (`composeInstructions`, `podScopeText`).
   "The user's Synap pod: source of truth. Tool names below are stems; your door may prefix them (`synap_ask`).",
   "",
   // Four lines (R5 P3): purpose, recall, `proposed`, where the next move is.

@@ -117,6 +117,7 @@ import {
   registerDiscoverRoutes,
   registerOrientRoutes,
   registerPodConfigRoutes,
+  registerPodPurposeRoutes,
   registerPodAdoptRoutes,
   registerFederationRoutes,
   registerKeysRoutes,
@@ -423,6 +424,7 @@ registerManifestRoutes(app); // /manifest
 registerDiscoverRoutes(app); // /discover
 registerOrientRoutes(app); // /orient
 registerPodConfigRoutes(app); // /pod/config
+registerPodPurposeRoutes(app); // /pod/purpose — what the pod is for (R4)
 registerPodAdoptRoutes(app); // /pod/adopt
 registerFederationRoutes(app); // /federation/oidc-config — CP→pod OIDC federation push
 registerKeysRoutes(app); // /keys/rotate-cli + key requests (/keys/templates, /keys/requests[/token], /keys/requested[/:keyId])
