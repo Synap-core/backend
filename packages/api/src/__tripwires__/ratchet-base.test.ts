@@ -271,16 +271,22 @@ describe("readBase in a shallow CI clone", () => {
       script,
       `import { readBase, gitIn } from ${JSON.stringify(pathToFileURL(join(here, "ratchet-base.ts")).href)};
 const m = { scannedPath: (p) => p.endsWith(".ts"), countForms: () => ({}), prefilter: ["MARKER"] };
-const b = readBase(gitIn(process.argv[2]), m, { env: { CI: "true" } });
+// Start together, and never retry: only the lock may keep them apart.
+while (Date.now() < Number(process.argv[3])) { /* barrier */ }
+const b = readBase(gitIn(process.argv[2]), m, { env: { CI: "true" }, attempts: 1 });
 console.log(JSON.stringify("error" in b ? { error: b.error } : { ref: b.ref }));
 `
     );
-    const child = (clone: string) =>
+    const child = (clone: string, at: number) =>
       new Promise<{ code: number | null; out: string; err: string }>((done) => {
-        const c = spawn(process.execPath, ["--import", "tsx", script, clone], {
-          cwd: here,
-          stdio: ["ignore", "pipe", "pipe"],
-        });
+        const c = spawn(
+          process.execPath,
+          ["--import", "tsx", script, clone, String(at)],
+          {
+            cwd: here,
+            stdio: ["ignore", "pipe", "pipe"],
+          }
+        );
         let out = "";
         let err = "";
         c.stdout.on("data", (d) => (out += d));
@@ -289,7 +295,8 @@ console.log(JSON.stringify("error" in b ? { error: b.error } : { ref: b.ref }));
       });
     for (let round = 0; round < 3; round++) {
       const { clone, c2 } = shallowClone();
-      const both = await Promise.all([child(clone), child(clone)]);
+      const at = Date.now() + 8000; // both are up by then, and go at once
+      const both = await Promise.all([child(clone, at), child(clone, at)]);
       for (const r of both) {
         expect(r.code, r.err).toBe(0);
         expect(JSON.parse(r.out.trim().split("\n").pop()!)).toEqual({

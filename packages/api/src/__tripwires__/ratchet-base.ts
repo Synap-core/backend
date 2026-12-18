@@ -360,6 +360,8 @@ export interface BaseOptions {
   branch?: string;
   deepenSteps?: readonly number[];
   lock?: { waitMs?: number; staleMs?: number };
+  /** Tries per git call (default 3). A test sets 1 to see a lock, not hide it. */
+  attempts?: number;
   /** Test seam: the retry pause. */
   pause?: (ms: number) => void;
 }
@@ -370,6 +372,7 @@ interface Resolve {
   ci: boolean;
   steps: readonly number[];
   pause: (ms: number) => void;
+  attempts: number;
 }
 
 /** The merge base of HEAD and the remote's main, fetched and deepened as needed. */
@@ -389,7 +392,7 @@ function resolveRef(git: Git, o: Resolve): string | { error: string } {
       git,
       ["fetch", "-q", "--no-tags", ...extra, o.remote, refspec],
       ms,
-      3,
+      o.attempts,
       o.pause
     );
   const stale = (why: string) =>
@@ -433,7 +436,7 @@ function resolveRef(git: Git, o: Resolve): string | { error: string } {
     if (!m.ok) {
       return { error: `cannot deepen ${tracking} by ${n} commits: ${m.err}` };
     }
-    const h = run(git, [...deepen, head], 300_000, 3, o.pause);
+    const h = run(git, [...deepen, head], 300_000, o.attempts, o.pause);
     if (!h.ok) headErr = h.err;
     deepened += n;
     found = mergeBase();
@@ -466,6 +469,7 @@ export function readBase(
     ci: whenBaseUnreadable(env) === "fail",
     steps: opts.deepenSteps ?? DEEPEN_STEPS,
     pause,
+    attempts: opts.attempts ?? 3,
   };
   const has = (spec: string) =>
     run(git, ["cat-file", "-e", spec], undefined, 1).ok;
@@ -518,7 +522,7 @@ export function readBase(
         git,
         ["fetch", "-q", "--no-tags", "--depth=1", remote, r],
         undefined,
-        3,
+        o.attempts,
         pause
       );
       if (!f.ok) return { error: `cannot fetch ${r}: ${f.err}` };
