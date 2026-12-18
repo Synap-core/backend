@@ -1,0 +1,564 @@
+/**
+ * NEWS WAKES THE AGENT THROUGH A WAIT (plan "One wake door", D1a step 4 and
+ * D4a): the producers of `wake_session` Waits in `session-wake-waits.ts`.
+ *
+ * Through the REAL blocker door (`addSessionBlocker`, its link and its
+ * release Wait), the REAL session status door, the REAL Wait evaluator
+ * (`evaluateWait`) with the REAL effects registered as apps/api does at boot
+ * (`release_link`, `wake_session`), the REAL room post door, the REAL wake
+ * target rule and the REAL wake door, on one PGlite:
+ *  - a blocker that delivers releases its link AND binds one wake Wait on an
+ *    ACTIVE dependent, which wakes its agent exactly once (evaluated again,
+ *    or bound again for the same link: nobody is woken again); a planned
+ *    dependent gets no wake Wait (its status move is the unblock reactor's);
+ *  - a lane's run ending blocked or failed, and the lane closing, wake its
+ *    ACTIVE lead once per fact (the fact delivered again wakes nobody again);
+ *    a run ending done while the lane stays open, and a paused lead, bind
+ *    nothing;
+ *  - a run ending blocked on its person binds a Wait on the answer: nothing
+ *    wakes before the answer, the answer wakes the agent once; without an
+ *    open ask nothing is bound; unanswered, the Wait lapses;
+ *  - the answer door's half (`takeAnswerWakes`): a waiting Wait is taken
+ *    (cancelled, so it never wakes too), one being run or fired since the
+ *    answer is left to wake the agent;
+ *  - a news wake that cannot be delivered (its session paused) past its lapse
+ *    ends, `lost`.
+ *
+ * Stubbed, and why: the IS turn door (`triggerAutoRespond`, CAPTURED — the
+ * call is what is under test; pg-boss + IS resolution are its own suite), the
+ * owed and transition dispatch, event fan-out and realtime transports (no
+ * transport here: each Wait is evaluated by calling the evaluator, as its job
+ * does), the domain-mutation recorder and the channel visibility predicate
+ * (their own suites).
+ */
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => {
+  process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
+  const state = {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+    },
+    db: null as unknown,
+    triggers: [] as Array<Record<string, unknown>>,
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        const db = drizzle(client, { schema });
+        (db as unknown as { transaction: unknown }).transaction = async (
+          fn: (tx: unknown) => Promise<unknown>
+        ) => fn(db);
+        state.db = db;
+      }
+      return state.db;
+    },
+    async clientPgModule() {
+      const db = await state.init();
+      return {
+        db,
+        sql: undefined,
+        getDb: async () => db,
+        setCurrentUser: async () => undefined,
+        clearCurrentUser: async () => undefined,
+        closeDatabase: async () => undefined,
+      };
+    },
+  };
+  return state;
+});
+
+vi.mock("../../../../../database/dist/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../../../database/src/client-pg.js", () => h.clientPgModule());
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    db: await h.init(),
+    getDb: async () => h.init(),
+    oweMessageEvent: async () => null,
+    dispatchMessageEvent: async () => undefined,
+  };
+});
+vi.mock("@synap/jobs", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  broadcastNotification: vi.fn(async () => undefined),
+}));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: vi.fn(async () => undefined),
+  dispatchLifecycleTransition: vi.fn(async () => undefined),
+  // The owed delivery: not run (its suite: events owed-events.test.ts).
+  dispatchOwed: async () => 0,
+  getBoss: () => ({ send: async () => null }),
+}));
+vi.mock("../../../lib/event-helpers.js", () => ({
+  logEvent: async () => undefined,
+}));
+vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  recordDomainMutation: async () => null,
+}));
+vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitHubRealtimeEvent: vi.fn(),
+}));
+vi.mock("../../../utils/chat-realtime-broadcast.js", () => ({
+  emitChatEvent: () => undefined,
+}));
+vi.mock("../../../notifications/expo-push.js", () => ({
+  sendExpoPush: async () => ({ sent: 1, revoked: 0, failed: 0 }),
+}));
+vi.mock("../../../utils/channel-visibility.js", async (importOriginal) => {
+  const { sql } = await import("drizzle-orm");
+  return {
+    ...(await importOriginal<
+      typeof import("../../../utils/channel-visibility.js")
+    >()),
+    channelVisibilityWhere: () => sql`true`,
+  };
+});
+vi.mock("../../../utils/trigger-auto-respond.js", () => ({
+  triggerAutoRespond: async (p: Record<string, unknown>) => {
+    h.triggers.push(p);
+    return true;
+  },
+}));
+
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { claimWait, setSessionStatus } from "@synap/database";
+import { evaluateWait, registerWaitEffect } from "@synap/jobs/workers/waits.js";
+import type { ReactorPayload } from "@synap/events";
+import { releaseLinkWaitEffect } from "../../links/blocked-by-waits.js";
+import { addSessionBlocker } from "../session-blocked-by.js";
+import { wakeSessionWaitEffect } from "../wake-session-wait.js";
+import {
+  ANSWER_WAKE_LAPSE_MS,
+  ANSWER_WAKE_WAIT_ORIGIN,
+  BLOCKER_WAKE_WAIT_ORIGIN,
+  LANE_WAKE_WAIT_ORIGIN,
+  WAKE_NEWS_LAPSE_MS,
+  bindBlockerReleasedWake,
+  bindSessionNewsWakes,
+  takeAnswerWakes,
+} from "../session-wake-waits.js";
+
+const q = <T>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+
+const OWNER = randomUUID();
+const POD_AGENT = randomUUID();
+const LABEL = "Stripe key";
+
+/** An owed ask of the person (as the answer loop's seed writes one). */
+const OWED_SLOT = {
+  kind: "document",
+  label: LABEL,
+  owner: "human",
+  blockedReason: "decision",
+  why: "Which Stripe account?",
+  owedSince: "2026-12-01T09:00:00.000Z",
+};
+
+/** A session in its own room, worked by `agentIds`. */
+async function session(
+  opts: { agentIds?: string[]; status?: string; slots?: unknown[] } = {}
+): Promise<string> {
+  const channelId = randomUUID();
+  await q(
+    `insert into channels (id, user_id, channel_type, title, created_at, updated_at)
+     values ($1, $2, 'group', 'Ship billing', now(), now())`,
+    [channelId, OWNER]
+  );
+  const sessionId = randomUUID();
+  await q(
+    `insert into focus_sessions
+       (id, user_id, title, goal, status, expected_outputs, criteria, metadata, agent_ids, channel_id, started_at, created_at, updated_at)
+     values ($1, $2, 'Ship billing', 'Ship billing', $3, $4::jsonb, '[]'::jsonb, '{}'::jsonb, $5, $6, now(), now(), now())`,
+    [
+      sessionId,
+      OWNER,
+      opts.status ?? "active",
+      JSON.stringify(opts.slots ?? []),
+      opts.agentIds ?? [POD_AGENT],
+      channelId,
+    ]
+  );
+  return sessionId;
+}
+
+/** `child --spawned_from--> parent`: a lane of its lead. */
+async function lane(parentId: string, childId: string): Promise<void> {
+  await q(
+    `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, state, created_at)
+     values ($1, 'session', $2, 'session', $3, 'spawned_from', '{}'::jsonb, 'active', now())`,
+    [randomUUID(), childId, parentId]
+  );
+}
+
+type WaitRow = {
+  id: string;
+  state: string;
+  origin: string;
+  until_ref: string;
+  outcome_code: string | null;
+  key: string;
+};
+/** The wake Waits on a session, oldest first. */
+const wakeWaitsOf = async (sessionId: string): Promise<WaitRow[]> =>
+  (
+    await q<WaitRow>(
+      `select id, state, origin, until_ref, outcome_code,
+              "then"->'params'->>'idempotencyKey' as key
+         from waits
+        where subject_type = 'focus_session' and subject_id = $1
+          and "then"->>'kind' = 'wake_session'
+        order by created_at`,
+      [sessionId]
+    )
+  ).rows;
+
+const evaluate = (
+  waitId: string,
+  why: "event" | "lapse" = "event",
+  now: Date = new Date()
+) => evaluateWait({ waitId, eventId: null, why }, now);
+
+/** The turns started for a session's agent. */
+const turnsOf = (sessionId: string) =>
+  h.triggers.filter((t) => t.focusSessionId === sessionId);
+
+/** An owed fact of a session, as its fan-out hands it to a reactor. */
+const fact = (
+  sessionId: string,
+  action: "run_ended" | "closed",
+  data: Record<string, unknown>,
+  eventId: string = randomUUID()
+): ReactorPayload => ({
+  subjectType: "focus_session",
+  action,
+  subjectId: sessionId,
+  userId: OWNER,
+  eventId,
+  data: { sessionId, ...data },
+});
+
+const move = (sessionId: string, from: string, to: string) =>
+  setSessionStatus(
+    h.db as never,
+    {
+      sessionId,
+      from,
+      to,
+      actor: { kind: "human", userId: OWNER },
+    } as never
+  );
+
+beforeAll(async () => {
+  await h.init();
+  await h.client!.exec(pgliteAllTablesDdl());
+  // The partial unique edge (0535): the link door's insert names it.
+  await h.client!.exec(
+    `create unique index idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type) where state = 'active'`
+  );
+  await q(
+    `insert into users (id, name, email, user_type) values ($1, 'Founder', 'f@x', 'human')`,
+    [OWNER]
+  );
+  // A pod-run agent: an agent user with a type, no key of its own, no binding.
+  await q(
+    `insert into users (id, name, email, user_type, agent_type, agent_metadata, created_by_user_id)
+     values ($1, 'Researcher', 'r@x', 'agent', 'researcher', '{}'::jsonb, $2)`,
+    [POD_AGENT, OWNER]
+  );
+  registerWaitEffect("release_link", releaseLinkWaitEffect);
+  registerWaitEffect("wake_session", wakeSessionWaitEffect);
+}, 120_000);
+
+beforeEach(() => {
+  h.triggers = [];
+});
+
+describe("a blocker delivered wakes the dependent's agent (D1a step 4)", () => {
+  /** `dependent --blocked_by--> blocker`, and the link's release Wait. */
+  async function blocked(dependentStatus = "active") {
+    const dependent = await session({ status: dependentStatus });
+    const blocker = await session({ agentIds: [] });
+    const r = await addSessionBlocker({
+      sessionId: dependent,
+      blockerSessionId: blocker,
+      userId: OWNER,
+    });
+    expect(r).toMatchObject({ linked: true });
+    const [link] = (
+      await q<{ id: string; wait_id: string }>(
+        `select l.id, w.id as wait_id from links l
+           join waits w on w.subject_type = 'link' and w.subject_id = l.id::text
+          where l.from_id = $1 and l.to_id = $2 and l.link_type = 'blocked_by'`,
+        [dependent, blocker]
+      )
+    ).rows;
+    return { dependent, blocker, link: link! };
+  }
+
+  it("the release binds ONE wake Wait on the active dependent, which wakes its agent once", async () => {
+    const { dependent, blocker, link } = await blocked();
+    expect(await wakeWaitsOf(dependent)).toEqual([]);
+
+    await move(blocker, "active", "closed");
+    expect(await evaluate(link.wait_id)).toBe("fired");
+
+    const [wake] = await wakeWaitsOf(dependent);
+    expect(wake).toMatchObject({
+      state: "waiting",
+      origin: BLOCKER_WAKE_WAIT_ORIGIN,
+      key: `blocker-released:${link.id}`,
+    });
+    expect(turnsOf(dependent)).toHaveLength(0);
+
+    expect(await evaluate(wake!.id)).toBe("fired");
+    expect(turnsOf(dependent)).toHaveLength(1);
+    // Evaluated again: the Wait ended, nobody is woken again.
+    expect(await evaluate(wake!.id)).toBe("ended");
+    expect(turnsOf(dependent)).toHaveLength(1);
+  });
+
+  it("a replay (the same link's wake bound again) wakes nobody again", async () => {
+    const { dependent, blocker, link } = await blocked();
+    await move(blocker, "active", "closed");
+    expect(await evaluate(link.wait_id)).toBe("fired");
+    const [first] = await wakeWaitsOf(dependent);
+    expect(await evaluate(first!.id)).toBe("fired");
+    expect(turnsOf(dependent)).toHaveLength(1);
+
+    const row = { id: link.id, fromType: "session", fromId: dependent };
+    expect(
+      await bindBlockerReleasedWake(
+        h.db as never,
+        { ...row, toType: "session" },
+        { reason: "again", now: new Date() }
+      )
+    ).toBe("bound");
+    const again = (await wakeWaitsOf(dependent)).find(
+      (w) => w.state === "waiting"
+    );
+    expect(again?.key).toBe(`blocker-released:${link.id}`);
+    // Its wake runs under the same key: the door answers `already`.
+    expect(await evaluate(again!.id)).toBe("fired");
+    expect(turnsOf(dependent)).toHaveLength(1);
+  });
+
+  it("a planned dependent gets no wake Wait: its status move is the unblock reactor's", async () => {
+    const { dependent, blocker, link } = await blocked("forming");
+    await move(blocker, "active", "closed");
+    expect(await evaluate(link.wait_id)).toBe("fired");
+    expect(await wakeWaitsOf(dependent)).toEqual([]);
+    expect(turnsOf(dependent)).toHaveLength(0);
+  });
+
+  it("a blocker that ended without delivering releases nothing and wakes nobody", async () => {
+    const { dependent, blocker, link } = await blocked();
+    await move(blocker, "active", "cancelled");
+    expect(await evaluate(link.wait_id)).toBe("waiting");
+    expect(await wakeWaitsOf(dependent)).toEqual([]);
+  });
+});
+
+describe("a lane's news wakes its lead (D1a step 4)", () => {
+  async function leadWithLane(leadStatus = "active") {
+    const lead = await session({ status: leadStatus });
+    const child = await session();
+    await lane(lead, child);
+    return { lead, child };
+  }
+
+  it("a run ending blocked wakes the active lead once; the fact delivered again wakes nobody again", async () => {
+    const { lead, child } = await leadWithLane();
+    const ended = fact(child, "run_ended", {
+      verdict: "blocked",
+      reason: "needs the EU account",
+      personAskOpen: false,
+      endedAt: new Date().toISOString(),
+    });
+    await bindSessionNewsWakes(ended);
+    // Delivered twice before it fired: still ONE Wait.
+    await bindSessionNewsWakes(ended);
+    const waits = await wakeWaitsOf(lead);
+    expect(waits).toEqual([
+      expect.objectContaining({
+        state: "waiting",
+        origin: LANE_WAKE_WAIT_ORIGIN,
+        key: `lane-news:${lead}:${child}:${ended.eventId}`,
+      }),
+    ]);
+    expect(await evaluate(waits[0]!.id)).toBe("fired");
+    expect(turnsOf(lead)).toHaveLength(1);
+
+    // Delivered again after it fired: the wake runs under the same key.
+    await bindSessionNewsWakes(ended);
+    const again = (await wakeWaitsOf(lead)).find((w) => w.state === "waiting");
+    if (again) await evaluate(again.id);
+    expect(turnsOf(lead)).toHaveLength(1);
+  });
+
+  it("a run ending failed wakes the lead; a run ending done while the lane stays open does not", async () => {
+    const { lead, child } = await leadWithLane();
+    await bindSessionNewsWakes(fact(child, "run_ended", { verdict: "done" }));
+    expect(await wakeWaitsOf(lead)).toEqual([]);
+
+    await bindSessionNewsWakes(fact(child, "run_ended", { verdict: "failed" }));
+    const [wake] = await wakeWaitsOf(lead);
+    expect(await evaluate(wake!.id)).toBe("fired");
+    expect(turnsOf(lead)).toHaveLength(1);
+  });
+
+  it("the lane closing wakes the lead, delivered or not", async () => {
+    const { lead, child } = await leadWithLane();
+    await bindSessionNewsWakes(
+      fact(child, "closed", { status: "closed", summary: "Billing shipped" })
+    );
+    const [wake] = await wakeWaitsOf(lead);
+    expect(wake).toMatchObject({ origin: LANE_WAKE_WAIT_ORIGIN });
+    expect(await evaluate(wake!.id)).toBe("fired");
+    expect(turnsOf(lead)).toHaveLength(1);
+  });
+
+  it("a paused lead, and a session with no lead, bind nothing", async () => {
+    const { lead, child } = await leadWithLane("paused");
+    await bindSessionNewsWakes(fact(child, "run_ended", { verdict: "failed" }));
+    expect(await wakeWaitsOf(lead)).toEqual([]);
+
+    const alone = await session();
+    await bindSessionNewsWakes(fact(alone, "closed", { status: "failed" }));
+    expect(await wakeWaitsOf(alone)).toEqual([]);
+  });
+
+  it("a news wake its session cannot take (paused) ends, lost, once its lapse has come", async () => {
+    const { lead, child } = await leadWithLane();
+    await bindSessionNewsWakes(fact(child, "run_ended", { verdict: "failed" }));
+    const [wake] = await wakeWaitsOf(lead);
+    // Paused after its news (the pause door's hold is its own suite).
+    await q(`update focus_sessions set status = 'paused' where id = $1`, [
+      lead,
+    ]);
+    const past = new Date(Date.now() + WAKE_NEWS_LAPSE_MS + 60_000);
+    expect(await evaluate(wake!.id, "event", past)).toBe("superseded");
+    expect((await wakeWaitsOf(lead))[0]).toMatchObject({
+      state: "superseded",
+      outcome_code: "session_not_active",
+    });
+    expect(turnsOf(lead)).toHaveLength(0);
+  });
+});
+
+describe("the answer to a run that ended blocked wakes its agent (D4a)", () => {
+  const blockedEnd = (sessionId: string, personAskOpen = true) =>
+    fact(sessionId, "run_ended", {
+      verdict: "blocked",
+      reason: "waits for the Stripe key",
+      personAskOpen,
+    });
+  /** The person answers the slot (as the answer door stores it). */
+  const answer = (sessionId: string) =>
+    q(`update focus_sessions set expected_outputs = $2::jsonb where id = $1`, [
+      sessionId,
+      JSON.stringify([
+        {
+          kind: "document",
+          label: LABEL,
+          answer: {
+            text: "EU",
+            answeredAt: new Date().toISOString(),
+            answeredBy: OWNER,
+          },
+        },
+      ]),
+    ]);
+
+  it("binds one Wait on the answer; nothing wakes before it; the answer wakes the agent once", async () => {
+    const s = await session({ slots: [OWED_SLOT] });
+    const ended = blockedEnd(s);
+    await bindSessionNewsWakes(ended);
+    const [wake] = await wakeWaitsOf(s);
+    expect(wake).toMatchObject({
+      state: "waiting",
+      origin: ANSWER_WAKE_WAIT_ORIGIN,
+      until_ref: `answer:${s}/${LABEL}`,
+      key: `answer-wake:${s}:${LABEL.toLowerCase()}:${ended.eventId}`,
+    });
+    expect(await evaluate(wake!.id)).toBe("waiting");
+    expect(turnsOf(s)).toHaveLength(0);
+
+    await answer(s);
+    expect(await evaluate(wake!.id)).toBe("fired");
+    expect(turnsOf(s)).toHaveLength(1);
+    expect(await evaluate(wake!.id)).toBe("ended");
+    expect(turnsOf(s)).toHaveLength(1);
+
+    // The run end delivered again: its wake runs under the same key.
+    await bindSessionNewsWakes(ended);
+    const again = (await wakeWaitsOf(s)).find((w) => w.state === "waiting");
+    if (again) await evaluate(again.id);
+    expect(turnsOf(s)).toHaveLength(1);
+  });
+
+  it("a run ended blocked with no ask open binds nothing", async () => {
+    const s = await session({ slots: [OWED_SLOT] });
+    await bindSessionNewsWakes(blockedEnd(s, false));
+    expect(await wakeWaitsOf(s)).toEqual([]);
+  });
+
+  it("unanswered, the Wait lapses: it ends, and wakes nobody", async () => {
+    const s = await session({ slots: [OWED_SLOT] });
+    const then = new Date(Date.now() - ANSWER_WAKE_LAPSE_MS - 60_000);
+    await bindSessionNewsWakes(blockedEnd(s), then);
+    const [wake] = await wakeWaitsOf(s);
+    expect(await evaluate(wake!.id, "lapse")).toBe("lapsed");
+    expect((await wakeWaitsOf(s))[0]).toMatchObject({ state: "lapsed" });
+    expect(turnsOf(s)).toHaveLength(0);
+  });
+
+  it("the answer door takes a waiting Wait (cancelled: it never wakes too)", async () => {
+    const s = await session({ slots: [OWED_SLOT] });
+    await bindSessionNewsWakes(blockedEnd(s));
+    await answer(s);
+    expect(await takeAnswerWakes(s, LABEL.toUpperCase(), new Date())).toBe(
+      "taken"
+    );
+    const [wake] = await wakeWaitsOf(s);
+    expect(wake).toMatchObject({
+      state: "cancelled",
+      outcome_code: "answer_woke",
+    });
+    expect(await evaluate(wake!.id)).toBe("ended");
+    expect(turnsOf(s)).toHaveLength(0);
+  });
+
+  it("a Wait being run, or fired since the answer, is left to wake the agent: the door does not", async () => {
+    const running = await session({ slots: [OWED_SLOT] });
+    await bindSessionNewsWakes(blockedEnd(running));
+    const [claimed] = await wakeWaitsOf(running);
+    await claimWait(h.db as never, {
+      id: claimed!.id,
+      until: new Date(Date.now() + 120_000),
+    });
+    expect(await takeAnswerWakes(running, LABEL, new Date())).toBe("waking");
+    expect((await wakeWaitsOf(running))[0]).toMatchObject({
+      state: "waiting",
+    });
+
+    const fired = await session({ slots: [OWED_SLOT] });
+    await bindSessionNewsWakes(blockedEnd(fired));
+    const answeredAt = new Date(Date.now() - 1000);
+    await answer(fired);
+    const [wake] = await wakeWaitsOf(fired);
+    expect(await evaluate(wake!.id)).toBe("fired");
+    expect(await takeAnswerWakes(fired, LABEL, answeredAt)).toBe("waking");
+    expect(turnsOf(fired)).toHaveLength(1);
+  });
+});

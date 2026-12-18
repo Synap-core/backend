@@ -49,8 +49,10 @@
  * entity`). The status door's `entity.transition` carries the kind's own move
  * (`to`, `category`); when it moves the entity into a DONE category (a
  * decision accepted), the same "last open blocker" rule runs and the waiting
- * session gets `session.unblocked`. Notification only: nothing is moved or
- * woken. An entity that ends LOST (a decision rejected) did not deliver: it
+ * session gets `session.unblocked`. Notification only: nothing is moved here.
+ * An ACTIVE dependent's agent is woken by its link's own Wait, not here: the
+ * `release_link` effect that releases the link binds its wake
+ * (`bindBlockerReleasedWake`, `session-wake-waits.ts`). An entity that ends LOST (a decision rejected) did not deliver: it
  * holds the session until its owner re-plans, which the session's own reads
  * already say (`blocker_dropped`); no notification type says it for an
  * entity yet, so none is sent. A role's move never matches (the dependency

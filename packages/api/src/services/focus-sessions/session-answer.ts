@@ -136,6 +136,7 @@ import { wakeExternalAgent } from "../agent-dispatch/wake-external-agent.js";
 import { normalizeExpectedLabel } from "./expected-label.js";
 import { isTerminalSessionStatus } from "./session-statuses.js";
 import { MESSAGE_WAKE_META_KEY } from "./session-metadata.js";
+import { takeAnswerWakes } from "./session-wake-waits.js";
 import {
   attestExpectedOutput,
   criterionMetBy,
@@ -672,6 +673,39 @@ export async function wake(p: {
 }
 
 /**
+ * The answer door's inline wake, ONCE (plan "One wake door", D4a): a run that
+ * ended blocked on this question left a Wait to wake its agent on the answer
+ * (`session-wake-waits.ts`). With someone to reach at once, the door takes
+ * that Wait first (`takeAnswerWakes`), so the agent is woken by the door or by
+ * the Wait, never both: one already being run (or fired since the answer)
+ * wakes it, and the door does not. With nobody to reach, the door wakes
+ * nothing and the Wait wakes the agent. A failed take is logged and the door
+ * wakes as before: a second wake is better than none.
+ */
+async function wakeOnAnswer(
+  p: Parameters<typeof wake>[0] & { answeredAt: Date }
+): Promise<boolean> {
+  const { answeredAt, ...input } = p;
+  if (input.target && input.slotLabel) {
+    try {
+      const taken = await takeAnswerWakes(
+        input.sessionId,
+        input.slotLabel,
+        answeredAt
+      );
+      if (taken === "waking") return true;
+    } catch (err) {
+      logger.warn(
+        { err, sessionId: input.sessionId },
+        "answer: taking the blocked run's wake failed — the door wakes the agent itself"
+      );
+      return wake(input);
+    }
+  }
+  return wake(input);
+}
+
+/**
  * How long one wake of the owner's FREE message covers (founder, 9 Nov 2026,
  * outcome `wake-on-message` on session 4e027878): a burst of messages is ONE
  * turn. The woken turn reads the room, so a message sent inside the window
@@ -1112,8 +1146,8 @@ export async function recordOwnerRoomReply(p: {
       }
     }
 
-    const woke = p.wake
-      ? await wake({
+    const wakeInput = p.wake
+      ? {
           channelId: p.channelId,
           messageId: p.messageId,
           content: p.content,
@@ -1125,8 +1159,15 @@ export async function recordOwnerRoomReply(p: {
           }),
           slotLabel: question.slotLabel,
           ...(answeredValue ? { value: answeredValue } : {}),
-        })
-      : false;
+        }
+      : null;
+    // Only an answered slot met a blocked run's Wait: a reply kept owed
+    // takes nothing.
+    const woke = !wakeInput
+      ? false
+      : slot === "answered"
+        ? await wakeOnAnswer({ ...wakeInput, answeredAt })
+        : await wake(wakeInput);
     if (woke) await openWakeWindowAfterAnswer(session.id);
 
     return {
@@ -1606,7 +1647,8 @@ export async function answerSessionSlot(p: {
         session: { id: session.id, ownerId: p.userId },
       });
       wokeAgentType = wakeTargetLabel(target);
-      triggered = await wake({
+      triggered = await wakeOnAnswer({
+        answeredAt: new Date(answered.answer.answeredAt),
         channelId: session.channelId,
         messageId,
         content: text,

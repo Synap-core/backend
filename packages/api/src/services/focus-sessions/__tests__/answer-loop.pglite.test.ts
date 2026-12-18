@@ -157,7 +157,13 @@ import {
   links,
   tools,
   playbookRuns,
+  createWait,
+  db,
 } from "@synap/database";
+import {
+  ANSWER_WAKE_WAIT_ORIGIN,
+  sessionWakeWaitInput,
+} from "../session-wake-waits.js";
 import { postChannelMessage } from "../../messaging/post-message.js";
 import { FOCUS_SESSION_SLOT_ANSWERED_EVENT_TYPE } from "../lifecycle-events.js";
 import { recordOwnerRoomReply } from "../session-answer.js";
@@ -861,6 +867,55 @@ describe("the answer loop", () => {
       userMessageId: messageId,
       agentType: "researcher",
     });
+  });
+
+  it("a run that ended blocked on this question left a Wait on the answer: the door wakes the agent ONCE, taking that Wait (D4a)", async () => {
+    const { sessionId, channelId } = await seed({
+      blockedReason: "credential",
+    });
+    // What a run ending blocked on the person binds (`session-wake-waits.ts`,
+    // whose own suite drives the producer).
+    const bound = await createWait(
+      db,
+      sessionWakeWaitInput(
+        {
+          sessionId,
+          userId: OWNER,
+          workspaceId: null,
+          part: `answer:${LABEL.toLowerCase()}`,
+          until: { moves: `answer:${sessionId}/${LABEL}` },
+          idempotencyKey: `answer-wake:${sessionId}:run-1`,
+          reason: "The person answered.",
+          origin: ANSWER_WAKE_WAIT_ORIGIN,
+          lapsesAt: new Date(Date.now() + 86_400_000),
+        },
+        new Date()
+      )
+    );
+    expect(bound.status).toBe("created");
+    await hubQuestion(channelId, IS_AGENT);
+    const res = await send(
+      app(),
+      "POST",
+      `/focus-sessions/${sessionId}/outputs/answer`,
+      { expectedLabel: LABEL, text: "EU account, please" }
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      triggered: true,
+      wokeAgentType: "researcher",
+    });
+    // The door woke the agent; the Wait was taken, so it never wakes it too.
+    expect(h.triggers).toHaveLength(1);
+    const waits = (
+      await q<{ state: string; outcome_code: string | null }>(
+        `select state, outcome_code from waits where subject_id = $1 and origin = $2`,
+        [sessionId, ANSWER_WAKE_WAIT_ORIGIN]
+      )
+    ).rows;
+    expect(waits).toEqual([
+      { state: "cancelled", outcome_code: "answer_woke" },
+    ]);
   });
 
   /**

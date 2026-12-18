@@ -13,6 +13,10 @@
  * AT MOST ONCE per Wait: the door posts its note under `idempotencyKey`
  * (`params.idempotencyKey`, else `wait:<id>`), and a replay answers `already`.
  *
+ * Its producers: a hold that asked to wake (`bindHoldWaits`), and news the
+ * agent must act on (`session-wake-waits.ts`: a blocker delivered, a lane's
+ * run ended or the lane ended, the answer to a run that ended blocked).
+ *
  * What the agent is told comes from the Wait's params: `reason` (the pod's
  * line), `context` and `evidence` (fenced as data by the door). A hold's wake
  * (`params.hold`, bound with the pause, `bindHoldWaits`) says it instead from

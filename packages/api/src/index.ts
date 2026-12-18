@@ -610,6 +610,9 @@ export { registerImportRunDeclinedReactor } from "./services/import/import-run-d
 export { holdResumeFollowUp } from "./services/lifecycle/hold-resume-follow-up.js";
 // THE wake door as a Wait's effect (`wake_session`), registered at boot.
 export { wakeSessionWaitEffect } from "./services/focus-sessions/wake-session-wait.js";
+// Its producers for news (a lane's run ended or closed, a blocked run's
+// answer): the reactor that binds those wake Waits, registered at boot.
+export { registerSessionWakeReactor } from "./services/focus-sessions/session-wake-waits.js";
 // A decision's timeout as a Wait's effect (W5c), registered at boot.
 export { decisionTimeoutWaitEffect } from "./services/decisions/decision-timeout.js";
 // Exported for @synap/jobs' `registerAiHeldGateRegrader` IoC slot: a check
