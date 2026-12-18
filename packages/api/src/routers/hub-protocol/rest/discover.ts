@@ -615,6 +615,18 @@ export const DiscoverSummaryResponseSchema = z
   })
   .openapi("DiscoverSummaryResponse");
 
+/**
+ * THE one refusal a key bounded by a grant gets from this door, whatever the
+ * cause: a space its grant does not reach, a space the person cannot read, no
+ * space named and no pod-wide read. Constant text: never the asked id, never
+ * the read's own error (security review S3).
+ */
+export const DISCOVER_GRANT_REFUSAL = {
+  error:
+    "This key's grant does not let it read the schema here. Nothing was read: this is a refusal, not an empty schema. Name a space the grant reaches (`workspaceId`); the person can widen this access in pod admin.",
+  code: "GRANT_SCHEMA_NOT_REACHED",
+} as const;
+
 export function registerDiscoverRoutes(app: HubHono): void {
   registerOpenApi(app, {
     method: "get",
@@ -670,40 +682,87 @@ export function registerDiscoverRoutes(app: HubHono): void {
     // ── The grant (founder decision D3) ────────────────────────────────────
     // A key that reads every kind unbounded gets the whole answer, as before.
     // Any other fenced key (a pod app pinned to spaces, a kind-limited key)
-    // must name a space its grant reaches, and is answered only what it
-    // reads there: never a pod-wide list or count.
+    // is answered only what it reads: in the space it names (its spaces
+    // scopes reaching it, plus its pod-wide reads there), or with no space the
+    // base lens (its pod-wide reads only). Never a pod-wide list or count.
+    // Every refusal says the SAME thing (security review S3: no oracle on
+    // whether a space exists or the person belongs to it).
     const grant = getRequestGrant();
     const fenced = isFencedGrant(grant);
     const narrowed = fenced && !grantBoundsDoor(READS("entity"), grant!);
     let reach: ReturnType<typeof discoverGrantReach> | undefined;
     if (narrowed) {
-      if (!workspaceId) {
-        return c.json(
-          {
-            error:
-              "A key bounded by a grant must name `workspaceId`: the schema is read one granted space at a time.",
-            code: "GRANT_WORKSPACE_REQUIRED",
-          },
-          403
-        );
-      }
-      reach = discoverGrantReach(grant!, workspaceId);
-      if (!reach.reachesSpace) {
-        return c.json(
-          {
-            error: `This key's grant does not reach space ${workspaceId}. Nothing was read: this is a refusal, not an empty schema. The person can widen this access in pod admin.`,
-            code: "GRANT_SPACE_NOT_REACHED",
-          },
-          403
-        );
-      }
+      reach = discoverGrantReach(grant!, workspaceId ?? null);
+      if (!reach.reachesSpace) return c.json(DISCOVER_GRANT_REFUSAL, 403);
+      // A grant never reads past its person: a space they cannot read (left,
+      // never joined) is refused with the SAME answer as one the grant does
+      // not reach, so the refusal tells nothing about the space (S3).
+      if (
+        workspaceId &&
+        !(
+          await getUserAccessibleWorkspaceIds(c.get("userId") as string)
+        ).includes(workspaceId)
+      )
+        return c.json(DISCOVER_GRANT_REFUSAL, 403);
     }
-    /** A kind (or role) this caller may be shown. */
-    const kindReadable = (p: { slug: string; profileKind?: string | null }) =>
+    /**
+     * A kind (or role) this caller may be shown. Under a grant, a person's own
+     * kind (`scope: user`) only when the grant names it: `entity.read` reads
+     * the space's kinds, never the person's private ones (review N2).
+     */
+    const kindReadable = (p: {
+      slug: string;
+      profileKind?: string | null;
+      scope?: string | null;
+    }) =>
       !reach ||
       ((p.profileKind ?? "kind") === "role"
         ? reach.roles
-        : reach.kinds === "all" || reach.kinds.has(p.slug));
+        : reach.kinds === "all"
+          ? p.scope !== "user"
+          : reach.kinds.has(p.slug));
+    /** A kind slug named INSIDE a readable row (a target, a role's kinds). */
+    const slugReadable = (slug: unknown) =>
+      !reach ||
+      (typeof slug === "string" &&
+        (reach.kinds === "all" || reach.kinds.has(slug)));
+    /**
+     * Under a grant, a property never names a kind the grant does not read
+     * (review S1): its target, in the projection, its `uiHints` and its
+     * `constraints`, is dropped instead.
+     */
+    const hideUnreadableTargets = <
+      P extends {
+        targetProfileSlug?: string;
+        uiHints?: Record<string, unknown>;
+        constraints?: Record<string, unknown>;
+      },
+    >(
+      prop: P
+    ): P => {
+      if (!reach) return prop;
+      const out = { ...prop };
+      if (out.targetProfileSlug && !slugReadable(out.targetProfileSlug))
+        delete out.targetProfileSlug;
+      if (
+        out.uiHints?.linkedProfileSlug !== undefined &&
+        !slugReadable(out.uiHints.linkedProfileSlug)
+      ) {
+        const { linkedProfileSlug: _hidden, ...rest } = out.uiHints;
+        out.uiHints = rest;
+      }
+      if (
+        out.constraints?.targetProfileSlug !== undefined &&
+        !slugReadable(out.constraints.targetProfileSlug)
+      ) {
+        const { targetProfileSlug: _hidden, ...rest } = out.constraints;
+        out.constraints = rest;
+      }
+      return out;
+    };
+    /** A role's applicable kinds, under a grant only the ones it reads. */
+    const readableKinds = (kinds: string[] | null | undefined) =>
+      kinds && reach ? kinds.filter(slugReadable) : (kinds ?? null);
     // The relation vocabulary (and each kind's links): a fenced key needs
     // `relation.read` or `relation_def.read` (in the space, when narrowed).
     const relationsReadable = !fenced
@@ -794,7 +853,7 @@ export function registerDiscoverRoutes(app: HubHono): void {
           description: resolveProfileDescription(p),
           icon: resolveProfileIcon(p),
           profileKind: p.profileKind ?? "kind",
-          applicableKinds: p.applicableKinds ?? null,
+          applicableKinds: readableKinds(p.applicableKinds),
         });
         const byName = (
           a: { displayName: string },
@@ -821,6 +880,30 @@ export function registerDiscoverRoutes(app: HubHono): void {
           usageError = "Usage could not be read; rows are in name order.";
         }
 
+        /** Under a grant, an origin never names a space it does not reach. */
+        const reachedOrigin = <
+          O extends {
+            workspaceId?: string;
+            templateId?: string;
+            packageSlug?: string;
+          },
+        >(
+          origin: O
+        ): O => {
+          if (
+            !reach ||
+            !origin?.workspaceId ||
+            origin.workspaceId === workspaceId
+          )
+            return origin;
+          const {
+            workspaceId: _ws,
+            templateId: _t,
+            packageSlug: _p,
+            ...rest
+          } = origin;
+          return rest as O;
+        };
         const summaryProfiles = ranking
           ? ranking.ranked.map((r) => ({
               ...baseRow(r.profile as (typeof selectedProfiles)[number]),
@@ -828,7 +911,7 @@ export function registerDiscoverRoutes(app: HubHono): void {
               // Compact: omitted when the kind has no activity at all.
               ...(r.lastActivityAt ? { lastActivityAt: r.lastActivityAt } : {}),
               rank: r.rank,
-              origin: r.origin,
+              origin: reachedOrigin(r.origin),
             }))
           : selectedProfiles.map(baseRow);
         if (!ranking || sort === "name") summaryProfiles.sort(byName);
@@ -839,7 +922,17 @@ export function registerDiscoverRoutes(app: HubHono): void {
           ...(!ranking
             ? { usageError }
             : query.data.groups === "origin"
-              ? { groups: ranking.groups }
+              ? {
+                  // Under a grant, never a group naming a space it does not
+                  // reach (review N1).
+                  groups: reach
+                    ? ranking.groups.filter(
+                        (g) =>
+                          !g.key.startsWith("workspace:") ||
+                          g.key === `workspace:${workspaceId}`
+                      )
+                    : ranking.groups,
+                }
               : {}),
           ...relationTypes,
           commands: {
@@ -879,7 +972,11 @@ export function registerDiscoverRoutes(app: HubHono): void {
       // carry no `fill` key at all — unmeasured, never a fabricated zero.
       const fillByProfileId = new Map<string, ProfileFill>();
       if (wantsFill) {
-        const accessible = await getUserAccessibleWorkspaceIds(userId);
+        // The AUTHENTICATED owner, as the usage read below, never the query's
+        // legacy `userId` (security review B2: a key could otherwise measure
+        // another user's floor and spaces).
+        const authUserId = c.get("userId") as string;
+        const accessible = await getUserAccessibleWorkspaceIds(authUserId);
         const lens = workspaceId
           ? accessible.filter((id) => id === workspaceId)
           : accessible;
@@ -889,7 +986,7 @@ export function registerDiscoverRoutes(app: HubHono): void {
               fillByProfileId.set(
                 p.id,
                 await loadProfileFill({
-                  userId,
+                  userId: authUserId,
                   profileId: p.id,
                   ...(workspaceId ? { workspaceId } : {}),
                   workspaceIds: lens,
@@ -930,19 +1027,21 @@ export function registerDiscoverRoutes(app: HubHono): void {
         const defs =
           rowSchema?.status === "resolved" ? rowSchema.effectiveProperties : [];
         const profileFill = fillByProfileId.get(p.id);
-        const properties = defs.map((d) =>
-          toDiscoverProperty(
-            d,
-            profileFill
-              ? {
-                  // A key nobody has filled has no group in the lateral — read
-                  // as 0, which is only safe because sampleSize is independent.
-                  filled: profileFill.filledBySlug.get(String(d.slug)) ?? 0,
-                  sampleSize: profileFill.sampleSize,
-                }
-              : undefined
+        const properties = defs
+          .map((d) =>
+            toDiscoverProperty(
+              d,
+              profileFill
+                ? {
+                    // A key nobody has filled has no group in the lateral — read
+                    // as 0, which is only safe because sampleSize is independent.
+                    filled: profileFill.filledBySlug.get(String(d.slug)) ?? 0,
+                    sampleSize: profileFill.sampleSize,
+                  }
+                : undefined
+            )
           )
-        );
+          .map(hideUnreadableTargets);
 
         const propExample =
           properties.length > 0
@@ -963,7 +1062,7 @@ export function registerDiscoverRoutes(app: HubHono): void {
           description: resolveProfileDescription(p),
           icon: resolveProfileIcon(p),
           profileKind: p.profileKind ?? "kind",
-          applicableKinds: p.applicableKinds ?? null,
+          applicableKinds: readableKinds(p.applicableKinds),
           properties,
           ...(linksByProfileId
             ? { links: linksByProfileId.get(p.id) ?? [] }
@@ -1026,9 +1125,14 @@ export function registerDiscoverRoutes(app: HubHono): void {
       });
     } catch (err) {
       logger.error({ err }, "discover failed");
+      const status = httpStatusForTrpcError(err);
+      // Under a grant, a refusal from the reads (a space the person is not a
+      // member of, a profile not found) is THE refusal: same body.
+      if (reach && (status === 403 || status === 404))
+        return c.json(DISCOVER_GRANT_REFUSAL, 403);
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
-        httpStatusForTrpcError(err)
+        status
       );
     }
   });

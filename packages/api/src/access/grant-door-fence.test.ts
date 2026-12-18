@@ -1988,16 +1988,38 @@ describe("discoverGrantReach — what a fenced key reads of the schema in one sp
     expect([...(r.kinds as Set<string>)]).toEqual([]);
     expect(r.relations).toBe(false);
   });
-  it("an app's pod-wide read reaches every space, for its kinds only", () => {
-    const r = discoverGrantReach(
-      app(
-        { permissions: ["entity.note.read"], workspaceIds: ["w1"] },
-        { permissions: ["entity.person.read"], workspaceIds: null }
-      ),
-      "w2"
+  it("S3: an app's pod-wide read never reaches a space by itself: only beside a spaces scope there, and at the base lens", () => {
+    const g = app(
+      { permissions: ["entity.note.read"], workspaceIds: ["w1"] },
+      { permissions: ["entity.person.read"], workspaceIds: null }
     );
-    expect(r.reachesSpace).toBe(true);
-    expect([...(r.kinds as Set<string>)]).toEqual(["person"]);
+    const w2 = discoverGrantReach(g, "w2");
+    expect(w2.reachesSpace).toBe(false);
+    expect([...(w2.kinds as Set<string>)]).toEqual([]);
+    const w1 = discoverGrantReach(g, "w1");
+    expect(w1.reachesSpace).toBe(true);
+    expect([...(w1.kinds as Set<string>)].sort()).toEqual(["note", "person"]);
+    const base = discoverGrantReach(g, null);
+    expect(base.reachesSpace).toBe(true);
+    expect([...(base.kinds as Set<string>)]).toEqual(["person"]);
+    // A pod-wide read alone: the base lens, never a space.
+    const podOnly = app({
+      permissions: ["entity.person.read"],
+      workspaceIds: null,
+    });
+    expect(discoverGrantReach(podOnly, "w1").reachesSpace).toBe(false);
+    expect(discoverGrantReach(podOnly, null).reachesSpace).toBe(true);
+  });
+  it("a spaces scope never counts at the base lens; an unbounded key's scope counts everywhere", () => {
+    expect(
+      discoverGrantReach(
+        app({ permissions: ["entity.note.read"], workspaceIds: ["w1"] }),
+        null
+      ).reachesSpace
+    ).toBe(false);
+    const unbounded = key({ permissions: ["entity.note.read"] });
+    expect(discoverGrantReach(unbounded, "w9").reachesSpace).toBe(true);
+    expect(discoverGrantReach(unbounded, null).reachesSpace).toBe(true);
   });
   it("a kind readable in one space only is not read in the other", () => {
     const g = app(

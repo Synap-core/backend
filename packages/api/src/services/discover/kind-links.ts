@@ -43,7 +43,11 @@ export async function loadKindLinks(params: {
   /** The listed profile rows (ids). */
   profileIds: readonly string[];
   /** For a key bounded by a grant: may it read the other end's kind? */
-  otherEndReadable?: (p: { slug: string; profileKind: string }) => boolean;
+  otherEndReadable?: (p: {
+    slug: string;
+    profileKind: string;
+    scope: string | null;
+  }) => boolean;
 }): Promise<Map<string, DiscoverKindLink[]>> {
   const out = new Map<string, DiscoverKindLink[]>();
   if (params.profileIds.length === 0) return out;
@@ -89,7 +93,11 @@ export async function loadKindLinks(params: {
   const endById = new Map(
     ends.map((p) => [
       p.id,
-      { slug: p.slug, profileKind: p.profileKind ?? "kind" },
+      {
+        slug: p.slug,
+        profileKind: p.profileKind ?? "kind",
+        scope: (p.scope as string | null) ?? null,
+      },
     ])
   );
 

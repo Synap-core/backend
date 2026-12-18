@@ -133,12 +133,15 @@ export const FLOW_OF = NARROWED("entity", []);
  * `NARROWED` door like `/flow`: admitted when one live scope grants
  * `entity.<some kind>.read`, pinned or not, and the ROUTE narrows itself
  * (`discoverGrantReach`): a key that reads every kind unbounded gets the whole
- * answer as before; any other fenced key must name a `workspaceId` its grant
- * reaches and gets only the kinds it reads there (`entity.<kind>.read`;
- * `facet.read` for a role), their links to kinds it reads, the relation
- * vocabulary only with `relation.read` or `relation_def.read` there, and counts
- * read through the entity floor that ANDs its grant (`ownerPrivateVisibleWhere`
- * → the grant hook), in that one space.
+ * answer as before; any other fenced key gets only what its counting scopes
+ * read: in the space it names (its spaces scopes there, and its pod-wide
+ * reads beside them), or with no space the base lens (its pod-wide reads):
+ * those kinds (`entity.<kind>.read`; `facet.read` for a role; never the
+ * person's own `user` kinds through `entity.read`), no slug of another kind
+ * (targets, a role's kinds, links, origin groups), the relation vocabulary only
+ * with `relation.read` or `relation_def.read`, and counts read through the
+ * entity floor that ANDs its grant (`ownerPrivateVisibleWhere` → the grant
+ * hook). Every refusal is one constant answer (`DISCOVER_GRANT_REFUSAL`).
  */
 export const DISCOVER = NARROWED("entity", ["entity", "relation_def"], "read", {
   orReadsFull: true,
@@ -453,23 +456,30 @@ export function grantReadsInSpace(
 }
 
 /**
- * What a fenced key reads of the SCHEMA in space `workspaceId` (`GET
- * /discover`, founder decision D3): only the scopes whose place reaches that
- * space count (anywhere: unbounded or an app's pod-wide read; or spaces that
- * include it). A scope pinned to projects or objects reaches no space (fail
- * closed, as `grantReadsInSpace`: a kind's schema and its counts are
- * space-wide), nor a deny-all scope, nor one whose place does not parse.
+ * What a fenced key reads of the SCHEMA (`GET /discover`, founder decision
+ * D3) in space `workspaceId`, or with `null` at the base lens (no space).
  *
- *  - `reachesSpace`: one such scope exists (else the door refuses the space);
- *  - `kinds`: the kinds it reads there (`entity.<kind>.read`; `all` for
- *    `entity.read` / `*`), the union over those scopes;
- *  - `roles`: it reads roles there (`facet.read`);
- *  - `relations`: it reads the relation vocabulary there (`relation.read` or
+ * Which scopes count (security review S3):
+ *  - a scope pinned to SPACES counts for a space it names, never at the base
+ *    lens;
+ *  - an app's POD-WIDE read (`place: pod`: named kinds, no space) never reaches
+ *    a space BY ITSELF: it counts in a space only beside a spaces scope that
+ *    reaches it (an app granted that space), and at the base lens;
+ *  - an unbounded scope (a key's, no pin) counts everywhere;
+ *  - a scope pinned to projects or objects, a deny-all scope or one whose
+ *    place does not parse never counts (fail closed, as `grantReadsInSpace`:
+ *    a kind's schema and its counts are space-wide).
+ *
+ *  - `reachesSpace`: one counting scope exists (else the door refuses);
+ *  - `kinds`: the kinds they read (`entity.<kind>.read`; `all` for
+ *    `entity.read` / `*`), the union;
+ *  - `roles`: they read roles (`facet.read`);
+ *  - `relations`: they read the relation vocabulary (`relation.read` or
  *    `relation_def.read`).
  */
 export function discoverGrantReach(
   grant: KeyGrant,
-  workspaceId: string
+  workspaceId: string | null
 ): {
   reachesSpace: boolean;
   kinds: "all" | ReadonlySet<string>;
@@ -477,18 +487,32 @@ export function discoverGrantReach(
   relations: boolean;
 } {
   const holder = holderOfGrant(grant);
-  const reaching = grant.scopes.filter((scope) => {
-    if (scope.permissions.length === 0) return false;
-    if (scope.projectIds || scope.entityIds) return false;
-    let place: ReturnType<typeof parsePlace>;
+  const placed = grant.scopes.flatMap((scope) => {
+    if (scope.permissions.length === 0) return [];
+    if (scope.projectIds || scope.entityIds) return [];
     try {
-      place = parsePlace(scope, holder);
+      return [{ scope, place: parsePlace(scope, holder) }];
     } catch {
-      return false; // not a place (PlaceError): it reaches no space
+      return []; // not a place (PlaceError): it reaches nothing
     }
-    if (place.kind === "unbounded" || place.kind === "pod") return true;
-    return place.kind === "spaces" && place.ids.includes(workspaceId);
   });
+  const spacesReach = placed.some(
+    ({ place }) =>
+      place.kind === "spaces" &&
+      workspaceId !== null &&
+      place.ids.includes(workspaceId)
+  );
+  const reaching = placed
+    .filter(({ place }) =>
+      place.kind === "unbounded"
+        ? true
+        : place.kind === "pod"
+          ? workspaceId === null || spacesReach
+          : place.kind === "spaces" &&
+            workspaceId !== null &&
+            place.ids.includes(workspaceId)
+    )
+    .map(({ scope }) => scope);
   let kinds: "all" | Set<string> = new Set<string>();
   for (const scope of reaching) {
     const allowed = allowedQualifiers(scope, "entity", "read");

@@ -72,6 +72,7 @@ import "../../../access/grant-read.js";
 import { hubAuthMiddleware } from "../_middleware/auth.js";
 import { registerEntitiesRoutes } from "./entities.js";
 import { registerDiscoverRoutes } from "./discover.js";
+import { invalidateProfileFillCache } from "../../../services/discover/usage-aggregate.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
 const BASIC =
@@ -102,13 +103,16 @@ const STRANGER = randomUUID();
 const WS = randomUUID(); // the space the app is granted
 const WS2 = randomUUID(); // OWNER's other space
 const THEIRS = randomUUID(); // STRANGER's space
+const LOST = randomUUID(); // STRANGER's space OWNER is not in (a grant can still name it)
 
 // Kinds.
 const NOTE = randomUUID(); // workspace kind: lifecycle + due date
 const QUOTE = randomUUID(); // workspace kind: amount + reference
 const PERSON = randomUUID(); // pod-wide kind
 const CONTRACT = randomUUID(); // a kind no app key reads
-const LEAD = randomUUID(); // a role
+const LEAD = randomUUID(); // a role (applies to person and contract)
+const MEMO = randomUUID(); // a kind homed in WS2, seen at WS's lens (origin: WS2)
+const DIARY = randomUUID(); // OWNER's own kind (scope user)
 // Property defs.
 const D_STATUS = randomUUID();
 const D_DUE = randomUUID();
@@ -149,6 +153,7 @@ const KEYS = {
         permissions: [
           "entity.note.read",
           "entity.quote.read",
+          "entity.memo.read",
           "relation.read",
           "facet.read",
         ],
@@ -178,6 +183,25 @@ const KEYS = {
         permissions: ["entity.quote.read", "relation.read"],
         workspaceIds: [WS2] as string[],
       },
+    ],
+  },
+  /** Every kind, pinned to WS (N2: never the person's own kinds). */
+  wide: {
+    id: randomUUID(),
+    keyType: "app_person",
+    scopes: [
+      {
+        permissions: ["entity.read", "relation.read"],
+        workspaceIds: [WS] as string[],
+      },
+    ],
+  },
+  /** Notes in LOST, a space OWNER is not in (S3: no oracle). */
+  lost: {
+    id: randomUUID(),
+    keyType: "app_person",
+    scopes: [
+      { permissions: ["entity.note.read"], workspaceIds: [LOST] as string[] },
     ],
   },
   /** Sessions only: no kind at all. */
@@ -217,6 +241,7 @@ beforeAll(async () => {
     [WS, "Studio", OWNER],
     [WS2, "Other", OWNER],
     [THEIRS, "Theirs", STRANGER],
+    [LOST, "Lost", STRANGER],
   ] as const) {
     await q(
       `insert into workspaces (id, name, owner_id, settings) values ($1,$2,$3,'{}'::jsonb)`,
@@ -239,13 +264,23 @@ beforeAll(async () => {
     [NOTE, QUOTE, PERSON, CONTRACT, LEAD]
   );
   await q(
+    `update profiles set applicable_kinds = '{person,contract}' where id = $1`,
+    [LEAD]
+  );
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints, origin, workspace_id, user_id)
+     values ($1,'memo','Memo','kind','workspace','pod',true,'{}'::jsonb,'template',$3,null),
+            ($2,'diary','Diary','kind','user','workspace',true,'{}'::jsonb,'authored',null,$4)`,
+    [MEMO, DIARY, WS2, OWNER]
+  );
+  await q(
     `insert into property_defs (id, slug, value_type, constraints, ui_hints)
      values ($1,'status','string',$7::jsonb,'{}'::jsonb),
             ($2,'due','date','{}'::jsonb,'{}'::jsonb),
             ($3,'body','string','{}'::jsonb,'{}'::jsonb),
             ($4,'total','number','{}'::jsonb,'{}'::jsonb),
             ($5,'ref','string','{}'::jsonb,'{}'::jsonb),
-            ($6,'client','entity_id','{}'::jsonb,'{}'::jsonb)`,
+            ($6,'client','entity_id',$8::jsonb,$9::jsonb)`,
     [
       D_STATUS,
       D_DUE,
@@ -254,6 +289,9 @@ beforeAll(async () => {
       D_REF,
       D_CLIENT,
       JSON.stringify({ enum: ["draft", "done"] }),
+      // S1: the client field names `person`, a kind the pinned app does not read.
+      JSON.stringify({ targetProfileSlug: "person" }),
+      JSON.stringify({ linkedProfileSlug: "person" }),
     ]
   );
   await q(
@@ -313,6 +351,10 @@ beforeAll(async () => {
   await entity(OWNER, WS2, QUOTE, "quote", "Q-3");
   await entity(OWNER, WS, CONTRACT, "contract", "Secret contract");
   await entity(OWNER, null, PERSON, "person", "Ada");
+  // OWNER's pod-scoped rows (no space): the person's own key counts them in a
+  // fill, a key pinned to WS never (B1).
+  await entity(OWNER, null, NOTE, "note", "Pocket note");
+  await entity(OWNER, null, QUOTE, "quote", "Pocket quote");
   await entity(STRANGER, THEIRS, NOTE, "note", "Stranger's note");
 
   for (const k of Object.values(KEYS)) {
@@ -508,7 +550,13 @@ describe("D3 — a key bounded by a grant reads only what its grant reads", () =
 
   it("T2 pod-wide scope: the app reading people sees person, its role and the link to it", async () => {
     const s = await summary("app", WS);
-    expect(slugs(s.profiles)).toEqual(["lead", "note", "person", "quote"]);
+    expect(slugs(s.profiles)).toEqual([
+      "lead",
+      "memo",
+      "note",
+      "person",
+      "quote",
+    ]);
     const body = await full(`workspaceId=${WS}&profileSlugs=quote`, "app");
     expect(linkKeys(body.profiles[0]!.links)).toEqual([
       "outgoing:about:note",
@@ -614,8 +662,9 @@ describe("D3 — a key bounded by a grant reads only what its grant reads", () =
       expect.arrayContaining(["contract", "lead", "note", "person", "quote"])
     );
     expect(body.relationTypesWithheld).toBeUndefined();
-    // The pod-wide count the pinned app must never see: notes in WS and WS2.
-    expect(body.profiles.find((p) => p.slug === "note")!.entityCount).toBe(5);
+    // The pod-wide count the pinned app must never see: notes in WS and WS2
+    // and the person's pod-scoped one.
+    expect(body.profiles.find((p) => p.slug === "note")!.entityCount).toBe(6);
   });
 
   it("T10 fill under a grant: measured over the granted space only", async () => {
@@ -637,5 +686,156 @@ describe("D3 — a key bounded by a grant reads only what its grant reads", () =
       (p) => p.slug === "status"
     );
     expect(status?.fill?.sampleSize).toBe(2);
+  });
+});
+
+/**
+ * SECURITY REVIEW of feat/app-schema-roles (independent read-only pass): each
+ * finding's row, written to go red without its fix.
+ */
+describe("security review — findings B1, B2, S1, S3, N1, N2", () => {
+  type FillBody = {
+    profiles: Array<{
+      slug: string;
+      properties: Array<{
+        slug: string;
+        fill?: { filled: number; sampleSize: number };
+      }>;
+    }>;
+  };
+  const sampleOf = async (key: KeyName, kind: string, user = OWNER) => {
+    const body = await ok<FillBody>(
+      await get(
+        `/discover?userId=${user}&workspaceId=${WS}&profileSlugs=${kind}&fill=true`,
+        key
+      )
+    );
+    return body.profiles[0]!.properties[0]!.fill?.sampleSize;
+  };
+
+  it("B1 the fill cache never serves one grant's numbers to another, in either order", async () => {
+    invalidateProfileFillCache();
+    // The person first (2 notes in WS + their pod-scoped one), then the app.
+    expect(await sampleOf("full", "note")).toBe(3);
+    expect(await sampleOf("space", "note")).toBe(2);
+    invalidateProfileFillCache();
+    // The app first (1 quote in WS), then the person (+ their pod-scoped one).
+    expect(await sampleOf("space", "quote")).toBe(1);
+    expect(await sampleOf("full", "quote")).toBe(2);
+  });
+
+  it("B2 the fill reads the authenticated person, never the query's userId", async () => {
+    invalidateProfileFillCache();
+    expect(await sampleOf("full", "note", STRANGER)).toBe(3);
+    expect(await sampleOf("full", "note", OWNER)).toBe(3);
+  });
+
+  it("S1 a property never names a kind the grant does not read; a role's kinds are filtered", async () => {
+    type P = {
+      slug: string;
+      targetProfileSlug?: string;
+      uiHints?: Record<string, unknown>;
+      constraints?: Record<string, unknown>;
+    };
+    const clientOf = async (key: KeyName) =>
+      (
+        await full(`workspaceId=${WS}&profileSlugs=quote`, key)
+      ).profiles[0]!.properties.find((p) => p.slug === "client") as P;
+    const hidden = await clientOf("space");
+    expect(hidden.targetProfileSlug).toBeUndefined();
+    expect(hidden.uiHints?.linkedProfileSlug).toBeUndefined();
+    expect(hidden.constraints?.targetProfileSlug).toBeUndefined();
+    expect(JSON.stringify(hidden)).not.toContain("person");
+    // The app that reads people sees the same field whole.
+    expect((await clientOf("app")).constraints?.targetProfileSlug).toBe(
+      "person"
+    );
+    // A role's applicable kinds: only the ones read.
+    const lead = async (key: KeyName) =>
+      (
+        await ok<{ profiles: Array<{ applicableKinds?: string[] | null }> }>(
+          await get(
+            `/discover?userId=${OWNER}&workspaceId=${WS}&profileSlugs=lead`,
+            key
+          )
+        )
+      ).profiles[0]!.applicableKinds;
+    expect(await lead("app")).toEqual(["person"]);
+    expect([...((await lead("full")) ?? [])].sort()).toEqual([
+      "contract",
+      "person",
+    ]);
+  });
+
+  it("S3 a pod-wide read reaches no space by itself; with no space it reads the base lens", async () => {
+    expect(
+      (
+        await get(
+          `/discover?userId=${OWNER}&workspaceId=${WS2}&summary=true`,
+          "app"
+        )
+      ).status
+    ).toBe(403);
+    const base = await ok<Summary>(
+      await get(`/discover?userId=${OWNER}&summary=true&sort=name`, "app")
+    );
+    expect(base.profiles.map((p) => p.slug)).toEqual(["person"]);
+  });
+
+  it("S3 every refusal is the same answer: unreached space, a space the person is not in, no space", async () => {
+    const bodies = await Promise.all(
+      [
+        [`workspaceId=${THEIRS}`, "space"],
+        [`workspaceId=${LOST}`, "space"],
+        [`workspaceId=${LOST}`, "lost"],
+        [``, "space"],
+        [`workspaceId=${LOST}&profileSlugs=note`, "lost"],
+      ].map(async ([query, key]) => {
+        const res = await get(
+          `/discover?userId=${OWNER}&summary=true&${query}`,
+          key as KeyName
+        );
+        return `${res.status} ${await res.text()}`;
+      })
+    );
+    expect(bodies[0]).toMatch(/^403 /);
+    for (const b of bodies) expect(b).toBe(bodies[0]);
+    expect(bodies[0]).not.toContain(LOST);
+    expect(bodies[0]).not.toContain(THEIRS);
+  });
+
+  it("N1 origin groups and rows never name a space the grant does not reach", async () => {
+    const groupsOf = async (key: KeyName) =>
+      ok<{
+        profiles: Array<{ slug: string; origin?: { workspaceId?: string } }>;
+        groups?: Array<{ key: string; label: string }>;
+      }>(
+        await get(
+          `/discover?userId=${OWNER}&workspaceId=${WS}&summary=true&groups=origin`,
+          key
+        )
+      );
+    // Control: the person's own key names WS2 (memo is homed there).
+    const own = await groupsOf("full");
+    expect(own.groups!.map((g) => g.key)).toContain(`workspace:${WS2}`);
+    const app = await groupsOf("app");
+    expect(app.profiles.map((p) => p.slug)).toContain("memo");
+    expect(app.groups!.map((g) => g.key)).not.toContain(`workspace:${WS2}`);
+    expect(JSON.stringify(app)).not.toContain(WS2);
+  });
+
+  it("N2 a pinned entity.read never lists the person's own kinds", async () => {
+    const wide = await ok<Summary>(
+      await get(
+        `/discover?userId=${OWNER}&workspaceId=${WS}&summary=true`,
+        "wide"
+      )
+    );
+    expect(wide.profiles.map((p) => p.slug)).toContain("note");
+    expect(wide.profiles.map((p) => p.slug)).not.toContain("diary");
+    const own = await ok<Summary>(
+      await get(`/discover?userId=${OWNER}&workspaceId=${WS}&summary=true`)
+    );
+    expect(own.profiles.map((p) => p.slug)).toContain("diary");
   });
 });
