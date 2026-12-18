@@ -547,6 +547,9 @@ export async function withdrawOwnProposal(
       createdBy: true,
       // Needed only to discard a staged source blob on withdrawal — see below.
       data: true,
+      // An import's run settles once its proposal ends — see below.
+      proposalType: true,
+      sessionId: true,
     },
   });
   // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
@@ -671,6 +674,22 @@ export async function withdrawOwnProposal(
   // Realtime + notification clear only (no approve/reject automation side
   // effects — see emitProposalReviewed): removes it from the pending queue.
   emitProposalReviewed(proposalId, proposal.workspaceId, "withdrawn", userId);
+
+  // An import's run with nothing left to review closes, naming the run that
+  // replaced it when a re-run superseded it, instead of staying "working"
+  // (finding 9ac8772b). Never throws.
+  if (proposal.proposalType === "import.graph") {
+    const { settleImportRunOfEndedProposal } = await import(
+      "../services/import/run-replaced.js"
+    );
+    await settleImportRunOfEndedProposal({
+      proposalId,
+      sessionId: proposal.sessionId ?? null,
+      userId,
+      supersededBy:
+        end.reason === "superseded" ? (end.supersededBy ?? null) : null,
+    });
+  }
 
   return { success: true };
 }

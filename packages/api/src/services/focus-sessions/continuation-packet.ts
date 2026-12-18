@@ -108,6 +108,10 @@ import {
   type StagesLeft,
 } from "../runs/stages-left.js";
 import {
+  readRunReplacedBy,
+  type RunReplacedBy,
+} from "../import/run-replaced.js";
+import {
   holdWaitingOnRef,
   readWaitingOn,
   sessionWaitingOnQuestion,
@@ -2903,6 +2907,12 @@ export function deriveNextMove(input: {
    * reads it for a terminal session only.
    */
   stagesLeft?: StagesLeft | null;
+  /**
+   * Where an import run's work went (`metadata.run.replacedBy`, finding
+   * 9ac8772b): a CLOSED run that carries it points at that run, never
+   * "Stopped at …". Read for a terminal session only.
+   */
+  replacedBy?: RunReplacedBy | null;
 }): ContinuationNextMove {
   const { owedSlots, pendingProposals, aiCanDo, blockers } = input;
   const terminal = isTerminalSessionStatus(input.status);
@@ -3106,6 +3116,23 @@ export function deriveNextMove(input: {
     ? undefined
     : prWith((pr) => pr.state === "open" && !pr.checks);
   if (pending) return pullRequestMove(pending, "checks_pending");
+  // An import run whose work waits in another run (a re-run superseded it,
+  // or deduplicated onto it): the move is THERE, not "run it again". Actor
+  // none: a closed run is nobody's move (it never surfaces as needs-you);
+  // `sessionId` is the door to the live run.
+  if (terminal && input.replacedBy) {
+    const { sessionId, reason } = input.replacedBy;
+    return {
+      kind: "waiting_on_session",
+      actor: "none",
+      label: "Continues in another run",
+      reason:
+        reason === "superseded"
+          ? "A re-run of these files filed a new proposal in another run; this run's proposal was replaced, so nothing waits for review here. Review the import in that run."
+          : "This same import already waits for review in another run, so nothing new was filed here. Review it in that run.",
+      sessionId,
+    };
+  }
   if (terminal && input.stagesLeft && input.status !== "cancelled") {
     const left = input.stagesLeft;
     const where = stoppedWhere(left);
@@ -3921,6 +3948,7 @@ export async function projectContinuationPacket(
       workUnits: allWorkUnits,
       hold,
       stagesLeft: stagesLeft(row.stages, row.currentStage),
+      replacedBy: readRunReplacedBy(row.metadata),
     }),
     evaluation,
   };

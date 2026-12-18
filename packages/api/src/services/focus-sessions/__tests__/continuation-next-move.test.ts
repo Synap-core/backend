@@ -919,3 +919,57 @@ describe("deriveNextMove — a session that ENDED before its last stage (stopped
     ).toBe("owed_slot");
   });
 });
+
+describe("deriveNextMove — an import run whose work went to another run (finding 9ac8772b)", () => {
+  const IMPORT = [
+    { key: "structure", name: "Structure" },
+    { key: "review", name: "Review", gate: { kind: "human" } },
+    { key: "commit", name: "Commit" },
+  ];
+
+  it("a deduplicated run points at the run that holds the proposal, never 'Stopped at Structure'", () => {
+    const move = deriveNextMove(
+      input({
+        status: "closed",
+        stagesLeft: stagesLeft(IMPORT, "structure"),
+        replacedBy: { sessionId: "live-run", reason: "deduplicated" },
+      })
+    );
+    expect(move).toMatchObject({
+      kind: "waiting_on_session",
+      actor: "none",
+      label: "Continues in another run",
+      sessionId: "live-run",
+    });
+    expect(move.reason).toContain("already waits for review in another run");
+    expect(move.reason).not.toContain("run it again");
+  });
+
+  it("a superseded run says its proposal was replaced, and names the new run", () => {
+    const move = deriveNextMove(
+      input({
+        status: "closed",
+        stagesLeft: stagesLeft(IMPORT, "review"),
+        replacedBy: { sessionId: "new-run", reason: "superseded" },
+      })
+    );
+    expect(move).toMatchObject({ kind: "waiting_on_session", sessionId: "new-run" });
+    expect(move.reason).toContain("this run's proposal was replaced");
+  });
+
+  it("an OPEN run never reads the pointer, and a closed run without it still stopped early", () => {
+    expect(
+      deriveNextMove(
+        input({
+          status: "active",
+          replacedBy: { sessionId: "live-run", reason: "deduplicated" },
+        })
+      ).kind
+    ).not.toBe("waiting_on_session");
+    expect(
+      deriveNextMove(
+        input({ status: "closed", stagesLeft: stagesLeft(IMPORT, "structure") })
+      ).kind
+    ).toBe("stopped_early");
+  });
+});
