@@ -405,8 +405,9 @@ export function registerCellsRoutes(app: HubHono): void {
         placeOn: CellPlacementSchema.optional(),
         /**
          * The reads its frame declares (`CellBridgeDeclaredReads`): a subset
-         * of `CELL_BRIDGE_READ_OPS`, enforced by `POST /frame/read`. Absent =
-         * undeclared (every ceiling read, logged).
+         * of `CELL_BRIDGE_READ_OPS`, enforced by `POST /frame/read`. Absent:
+         * the read ops the source names (`defineCell`); a cell that declares
+         * nothing reads nothing.
          */
         reads: z
           .array(

@@ -79,8 +79,9 @@ permissions:
 # every job also runs when `changes` itself fails (`needs.changes.result !=
 # 'success'`), and a job skipped by its `if:` reports success to the required
 # check, so a skip must only ever come from a positive decision.
-# The Full suite runs as 4 shard jobs and one judge job named "Full suite"
-# (the required check); see scripts/test-ratchet-shards.mjs.
+# The Full suite runs as shard jobs (1 to 12, see full-suite-shard) and one
+# judge job named "Full suite" (the required check); see
+# scripts/test-ratchet-shards.mjs.
 
 # PREFLIGHT FIRST (2026-10-28, pod document "Fast verdicts"): one merge took
 # ~4 h, five runs of 22-34 min in a row, each finding ONE red that a 1-second
@@ -655,7 +656,9 @@ jobs:
   # selection (scope=selected, lane L8) and its full tier run in 1 to 8
   # shards sized from their measured cost (`shards`,
   # scripts/test-ratchet-shards.mjs planSelection), a merge-queue entry's full
-  # tier in up to 12 (QUEUE_MAX_SHARDS); everything else (main, a
+  # tier in up to 12 (QUEUE_MAX_SHARDS); a push (main, develop, release/**)
+  # runs the full mode in 8 shards on its own committed plan (MAIN_SHARDS,
+  # scripts/ci/shard-plan-8.json, 2026-12-17); everything else (a
   # COMMITTED_PLAN change, `changes` failed) runs the 4-shard plan. Measured
   # 2026-10-27: one job took 65 min, of which packages/api (1,950 files) was
   # ~38 min of critical path; split 4 ways it is ~10 min per shard. Since

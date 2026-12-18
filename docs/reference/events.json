@@ -2230,6 +2230,7 @@
         "decisionId",
         "expectedLabel",
         "kind",
+        "repose",
         "sessionId",
         "why"
       ],
@@ -2244,7 +2245,8 @@
           "ask": {},
           "askFingerprint": { "type": ["string", "null"] },
           "askedByAgentUserId": { "type": ["string", "null"] },
-          "decisionId": { "type": "string" }
+          "decisionId": { "type": "string" },
+          "repose": { "type": "boolean", "const": true }
         },
         "required": [
           "sessionId",

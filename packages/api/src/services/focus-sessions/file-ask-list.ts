@@ -21,6 +21,7 @@ import {
 import { parseWaitUntil, type WaitTarget } from "@synap-core/types/waits";
 import {
   posedBy,
+  reposedIn,
   stampAskProvenance,
   type AskProvenance,
 } from "./slot-asked-event.js";
@@ -487,6 +488,9 @@ function foldOverCaps<T extends ExpectedOutput>(
   at: string
 ): T[] {
   const posedNow = posedBy(before, after);
+  // A re-pose (new words on a question already open) is not a new question:
+  // it costs no unit of the day cap (live 17 Dec 2026, 50 → 51 on a fold).
+  const reposed = reposedIn(before);
   const out = [...after];
   let open = out.filter((o) => visibleOpen(o, out) && !posedNow(o)).length;
   let today = context.askedTodayByAgent;
@@ -495,7 +499,7 @@ function foldOverCaps<T extends ExpectedOutput>(
     const q = out[i]!;
     if (!posedNow(q) || !visibleOpen(q, out)) continue;
     open += 1;
-    if (today !== undefined) today += 1;
+    if (today !== undefined && !reposed(q)) today += 1;
     const over =
       open > ASK_OPEN_PER_SESSION_CAP ||
       (today !== undefined && today > ASK_PER_AGENT_PER_DAY_CAP);

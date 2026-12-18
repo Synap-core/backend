@@ -296,13 +296,14 @@ describe("only an owner or admin makes a draft live", () => {
         [3, false, 2],
       ]);
       expect(versions[2]!.created_by).toBe(`${role}-1`);
-      // An owner's own approve (no review) keeps the declaration as drafted:
-      // undeclared stays NULL (FX-5 applies to approvals of a review only).
+      // An owner's own approve (no review) of a draft that declares nothing
+      // stores the read ops its source names (none here), never NULL: a
+      // cell that declares nothing reads nothing (finding e8258461).
       const { rows: readsRow } = await q<{ reads: unknown }>(
         `select reads from widget_definitions where id = $1`,
         [cell.id]
       );
-      expect(readsRow[0]!.reads).toBeNull();
+      expect(readsRow[0]!.reads).toEqual([]);
       const listed = await listCellVersions({ cellId: cell.id, userId: "x" });
       expect(listed.versions.map((v) => [v.version, v.state])).toEqual([
         [3, "live"],

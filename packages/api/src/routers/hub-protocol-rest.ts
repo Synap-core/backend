@@ -17,10 +17,7 @@ import { createLogger } from "@synap-core/core";
 
 import { hubAuthMiddleware } from "./hub-protocol/_middleware/auth.js";
 import { grantDenialCodeMiddleware } from "./hub-protocol/_middleware/grant-denial-code.js";
-import {
-  HUB_IDEMPOTENCY_SKIP_PATHS,
-  idempotencyMiddleware,
-} from "./hub-protocol/_middleware/idempotency.js";
+import { guardHubWrites } from "./hub-protocol/_middleware/guarded-write.js";
 import { sessionMiddleware } from "./hub-protocol/_middleware/session.js";
 import { supersedesMiddleware } from "./hub-protocol/_middleware/supersedes.js";
 import { supersedesDoors } from "./mcp/define-tool.js";
@@ -250,48 +247,30 @@ app.use("/*", hubRequestGuardMiddleware);
 // resolving a session for it would be a wasted round-trip.
 app.use("*", sessionMiddleware);
 
-// ── Idempotency middleware ─────────────────────────────────────────────────
+// ── Guarded writes: every write route, at registration ───────────────────
 //
-// Opt-in HTTP `Idempotency-Key` support for all hub-protocol writes. Read more
-// in `./hub-protocol/_middleware/idempotency.ts`. Summary:
-//   - Header is OPT-IN. No header => pass-through. GET/HEAD/OPTIONS => pass-through.
-//   - Cache key = (userId, idempotencyKey, sha256(body)). Same key + different
-//     body => different entry, so a buggy retry can't be served a stale 200.
-//   - 24h TTL. Only 2xx responses are cached (never 4xx/5xx).
-//   - Replays come back with `X-Idempotent-Replay: true`.
-//   - Durable: claimed in `write_receipts` BEFORE the handler runs, so a retry
-//     sent while the first request still runs gets 409 IN_PROGRESS.
-//   - Fails OPEN on cache errors — never breaks the request.
-//
-// Skip list (E1.1 — must stay aligned with `HUB_AUTH_SKIP_PATHS` above;
-// the list itself is `HUB_IDEMPOTENCY_SKIP_PATHS` in the middleware file):
-//   - `/setup/agent` returns a one-shot `hubApiKey`. With no auth running
-//     before idempotency, two operators replaying the same body + key would
-//     receive the same cached secret. NEVER cache.
-//   - `/entity-share/deliver` is authed via CP JWT (also HUB_AUTH_SKIP_PATHS) and
-//     would fall back to `userId = "anonymous"` for the cache key — same
-//     cross-tenant replay risk. NEVER cache.
-//
-// Belt & suspenders: the middleware also tests every 2xx response body
-// against `secretBodyPattern` (default covers `hubApiKey`, `apiKey`,
-// `subToken`, etc.) and skips caching when it matches.
-//
-// Mounted AFTER auth (needs `userId`) and BEFORE route slices.
-app.use(
-  "/*",
-  idempotencyMiddleware({
-    skipPaths: HUB_IDEMPOTENCY_SKIP_PATHS,
-    // secretBodyPattern uses the default — see middleware source.
-  })
-);
+// Every write route registered below runs its own handler through the one
+// write wrapper (`./hub-protocol/_middleware/guarded-write.ts`,
+// `services/write-receipts/write-requests.ts`, plan 7684aee5 A): a twin sent
+// while the first runs gets 409 IN_PROGRESS, a write still running at the end
+// of the request's budget answers 202 `pending` with an operation id, the
+// retry of a write whose answer was never delivered gets that answer, and an
+// `Idempotency-Key` header replays for 24 h. Installed BEFORE the route
+// slices (it wraps what they register). Routes that run before auth or
+// answer a one-shot secret are left out (allowlisted in
+// `__tripwires__/write-request-doors.allowlist.json`). It replaces the opt-in
+// Idempotency-Key middleware, which read the guard's 503 as the handler's
+// answer and released its claim (finding 31a0529b).
+guardHubWrites(app);
 
 // ── `supersedes` on the filing doors (plan 8032a127 D3) ────────────────────
 //
 // The routes that file the same requests as the MCP tools taking
 // `supersedes` (`supersedes` on each tool's definition) accept it too,
 // through the one function MCP calls (`./hub-protocol/_middleware/
-// supersedes.ts`). AFTER idempotency, so a replay serves the answer that
-// already says what became of the failed proposal; before the routes.
+// supersedes.ts`). A middleware, so it runs before the route's own handler,
+// inside the write wrapper's run: a replay serves the answer that already
+// says what became of the failed proposal.
 for (const door of supersedesDoors()) {
   app.use(door.route, supersedesMiddleware(door.method));
 }
