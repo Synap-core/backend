@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from "fs";
 import { join, relative } from "path";
+import { MINUTE_MS, SECOND_MS } from "@synap-core/types/time";
 import { stripComments } from "../../../../scripts/strip-comments.mjs";
 
 /**
@@ -80,7 +81,7 @@ export const skippedDir = (name: string) =>
 
 export const gitIn =
   (cwd: string): Git =>
-  (args, input, timeoutMs = 120_000) =>
+  (args, input, timeoutMs = 2 * MINUTE_MS) =>
     execFileSync("git", args, {
       cwd,
       input,
@@ -262,9 +263,9 @@ export function whenBaseUnreadable(env: NodeJS.ProcessEnv): "fail" | "skip" {
 /** Commits to deepen by, in turn, until HEAD and origin/main meet. */
 export const DEEPEN_STEPS = [50, 200, 800, 3200];
 
-export const LOCK_WAIT_MS = 120_000;
-export const LOCK_STALE_MS = 5 * 60_000;
-export const CACHE_TTL_MS = 10 * 60_000;
+export const LOCK_WAIT_MS = 2 * MINUTE_MS;
+export const LOCK_STALE_MS = 5 * MINUTE_MS;
+export const CACHE_TTL_MS = 10 * MINUTE_MS;
 const RENAME_LIMIT = 20_000;
 
 export const sleepSync = (ms: number) =>
@@ -337,7 +338,7 @@ export function withLock<T>(
         throw new Error(`waited ${waitMs}ms for the lock ${lockDir}`);
       }
       sleepSync(pause);
-      pause = Math.min(pause * 2, 1000);
+      pause = Math.min(pause * 2, SECOND_MS);
     }
   }
   try {
@@ -409,7 +410,7 @@ function resolveRef(git: Git, o: Resolve): string | { error: string } {
 
   if (!shallow) {
     // Refresh, so a stale tracking ref is never the ceiling. Offline: say so.
-    const r = fetchMain([], 60_000);
+    const r = fetchMain([], MINUTE_MS);
     if (!r.ok) stale(r.err);
     const found = mergeBase();
     return typeof found === "string"
@@ -418,7 +419,7 @@ function resolveRef(git: Git, o: Resolve): string | { error: string } {
   }
 
   // A shallow clone: main's tip, then deepen until HEAD and main meet.
-  const fresh = fetchMain(["--depth=1"], 120_000);
+  const fresh = fetchMain(["--depth=1"], 2 * MINUTE_MS);
   if (!fresh.ok) {
     if (o.ci) return { error: `cannot fetch ${tracking}: ${fresh.err}` };
     stale(fresh.err);
@@ -432,11 +433,11 @@ function resolveRef(git: Git, o: Resolve): string | { error: string } {
     const deepen = ["fetch", "-q", "--no-tags", `--deepen=${n}`, o.remote];
     // Main and HEAD each deepen on their own: a boundary only moves when its
     // own commit is named, and one refused fetch must not stop the other.
-    const m = fetchMain([`--deepen=${n}`], 300_000);
+    const m = fetchMain([`--deepen=${n}`], 5 * MINUTE_MS);
     if (!m.ok) {
       return { error: `cannot deepen ${tracking} by ${n} commits: ${m.err}` };
     }
-    const h = run(git, [...deepen, head], 300_000, o.attempts, o.pause);
+    const h = run(git, [...deepen, head], 5 * MINUTE_MS, o.attempts, o.pause);
     if (!h.ok) headErr = h.err;
     deepened += n;
     found = mergeBase();
