@@ -2488,6 +2488,12 @@ const marketInstallParams = z.object({
   // When present it IS the resolved definition; when absent the fetch path is
   // unchanged (fallback).
   definition: z.record(z.string(), z.unknown()).optional(),
+  /**
+   * Why the agent asks for this install, in one line tied to its task ("To
+   * track these 12 leads I'd add the CRM space"). Shown on the person's
+   * approval card as the agent's own words.
+   */
+  reason: z.string().max(500).optional(),
 });
 
 /**
@@ -2803,6 +2809,10 @@ const marketInstallHandler: BuiltinVerbHandler = async (params, ctx) => {
     mustPropose: ctx.mustPropose === true,
     projectId: input.projectId,
     projectName: input.projectName,
+    // An agent's space-pack install is filed under its session, with its
+    // reason (`propose-market-install.ts`), so it can wait on the proposal.
+    sessionId: ctx.sessionId ?? null,
+    reason: input.reason ?? null,
   });
 };
 

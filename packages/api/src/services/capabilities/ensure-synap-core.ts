@@ -1235,7 +1235,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       scope: "pod",
       intent: "connect_account",
       description:
-        "Install a marketplace entry found via market.search. An agent-initiated install ALWAYS creates a reviewable capability.install proposal (never auto-provisions); an operator call installs directly. Tier-gated (fails early if the pod's plan doesn't cover it). Returns { status: 'installed', result } or { status: 'proposed', proposalId, reviewUrl }.",
+        "Install a marketplace entry found via market.search. An agent-initiated install ALWAYS creates a reviewable proposal (never auto-provisions): a Synap space pack (kind template) files a space install request showing what it adds, refused at once if it would not apply; pass `reason` (why, tied to your task). An operator call installs directly. Tier-gated (fails early if the pod's plan doesn't cover it). Returns { status: 'installed', result } or { status: 'proposed', proposalId, reviewUrl }.",
       parameters: {
         type: "object",
         required: ["slug", "kind"],
@@ -1271,6 +1271,9 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
           // market.search returned. Omitted: Synap's catalog — a bare slug
           // never installs from another source.
           source: { type: "string", minLength: 1, maxLength: 100 },
+          // Why the agent asks, one line tied to its task: shown on the
+          // person's approval card as the agent's own words.
+          reason: { type: "string", maxLength: 500 },
         },
       },
     },

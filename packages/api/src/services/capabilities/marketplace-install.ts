@@ -2356,6 +2356,14 @@ export interface RunMarketInstallInput {
   enableOnInstall?: EnableOnInstall;
   projectId?: string;
   projectName?: string;
+  /**
+   * The focus session the call runs in (the verb's `ctx.sessionId`): an
+   * agent's space-pack install is filed under it, so the agent can hold that
+   * session on `proposal:<id>` and continue once the person decides.
+   */
+  sessionId?: string | null;
+  /** The agent's own words: why it asks for this install, tied to its task. */
+  reason?: string | null;
 }
 
 export type MarketInstallOutcome =
@@ -2571,6 +2579,40 @@ export async function runMarketInstall(
   }
 
   if (decision.allow === "propose") {
+    // An AGENT's Synap space pack: the ONE template filing door (R2 W1), so
+    // the person sees what it brings and its conflicts are refused now, not
+    // after they approve. Added sources and a person's request keep the
+    // `capability.install` row below (`propose-market-install.ts` says why).
+    if (input.kind === "template" && source.official && input.agentUserId) {
+      const definition =
+        input.definition ??
+        (await resolveCatalogDefinition(
+          "template",
+          input.slug,
+          entry,
+          input.version
+        ));
+      if (!definition) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `"${input.slug}" is not in the Synap catalog on this pod.`,
+        });
+      }
+      const { proposeAgentTemplateInstall } =
+        await import("../template-apply/propose-market-install.js");
+      return proposeAgentTemplateInstall({
+        slug: input.slug,
+        definition,
+        catalogVersion: input.version ?? entry?.version ?? null,
+        supplied: !!input.definition,
+        userId: input.userId,
+        agentUserId: input.agentUserId,
+        sessionId: input.sessionId ?? null,
+        reason: input.reason ?? null,
+        ...(input.projectId ? { projectId: input.projectId } : {}),
+        ...(input.projectName ? { projectName: input.projectName } : {}),
+      });
+    }
     const from = source.official
       ? "the marketplace"
       : `${source.name} (${source.id})`;

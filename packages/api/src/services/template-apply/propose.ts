@@ -300,6 +300,19 @@ export async function proposeTemplateApply(input: {
    * as `updatePreview`, drawn as the card's rows. Ignored on a fresh install.
    */
   updatePreview?: SpaceUpdatePreview;
+  /**
+   * The proposer's own words: why it asks for this install, tied to its task
+   * (an agent's `market.install` `reason`). Stored as the proposal's
+   * `reasoning`, the card's "why" in the proposer's name.
+   */
+  reasoning?: string;
+  /**
+   * The focus session the install is filed under (the agent's own): the
+   * proposal's `session_id`, so the agent can hold that session on
+   * `proposal:<id>` and wake when the person decides. Absent: the gate's
+   * own ladder (the session named at the door, else the receipt session).
+   */
+  sessionId?: string;
 }): Promise<ProposeTemplateApplyResult> {
   const { userId, agentUserId, body } = input;
   const packageSlug = body._meta?.slug?.trim() || undefined;
@@ -359,6 +372,8 @@ export async function proposeTemplateApply(input: {
         ? { targetWorkspaceId: body.targetWorkspaceId }
         : {}),
     },
+    ...(input.reasoning?.trim() ? { reasoning: input.reasoning.trim() } : {}),
+    ...(input.sessionId ? { sessionId: input.sessionId } : {}),
   });
   if ("denied" in perm && perm.denied)
     return { kind: "denied", reason: perm.reason };
