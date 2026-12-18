@@ -376,6 +376,11 @@ describe("content is drawn, never injected", () => {
         // A document's Look picker: the selected look's preview, ONE frame
         // while the picker is open (`look-picker.test.tsx`).
         join("app", "_lib", "look-picker", "look-picker.tsx"),
+        // A past version of a stored HTML page (`?at=`, versions plan
+        // b24e4f1a): its content drawn read-only through
+        // `DocumentContentSection`, the same ONE page frame as the page's
+        // body, one per page (`version-reading.test.tsx`).
+        join("app", "_lib", "object", "time", "version-reading.tsx"),
         join("app", "open", "_views", "document-view.tsx"),
         join("app", "open", "_views", "entity-body.tsx"),
         // A record drawn by a cell that IS its page (frame contract 37,
