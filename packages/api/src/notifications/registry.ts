@@ -1911,7 +1911,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
       "It is saved, but Synap could not act on it after {{tries}} tries. Answer again to retry, or ask your admin.",
     defaultChannels: ["in_app"],
     ttl: 0,
-    dedupeWindowMs: 24 * 60 * 60 * 1000,
+    dedupeWindowMs: NOTIFICATION_REPEAT_WINDOW_MS,
     // The pod writes it on nobody's behalf (as `session.unblocked`).
     needsYou: "from_system",
     actions: [
