@@ -12,7 +12,7 @@
  *     db.select({ id: ev.c.id }).from(ev.from).where(and(ev.where, …)))
  *
  * - `since` is required. A reader that truly needs all history says so:
- *   `since: EVENTS_EPOCH` on a line carrying `// read-guard: <reason>`
+ *   `since: EVENTS_EPOCH` on a line carrying a `read-guard:` comment
  *   (`events-read-door.test.ts` refuses EVENTS_EPOCH without it).
  * - `types` narrows to event types, `streams` to streams
  *   (`@synap-core/types/events` EVENT_STREAM_BY_SUBJECT: product, work, dev,
@@ -44,7 +44,8 @@ import { events } from "../schema/index.js";
 
 /**
  * The lower bound for a reader that needs ALL history. Use it only on a line
- * carrying `// read-guard: <reason>`: an all-history read plans every chunk.
+ * carrying a `read-guard:` comment with its reason: an all-history read plans
+ * every chunk.
  */
 export const EVENTS_EPOCH = new Date(0);
 
