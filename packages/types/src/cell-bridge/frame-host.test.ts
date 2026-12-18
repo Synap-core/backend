@@ -167,7 +167,7 @@ describe("the module frame host", () => {
             viewId: VIEW,
             theme: "dark",
             sdkVersion: "2",
-            // Frame contract 47: a frame reads it before asking for the base kit.
+            // Frame contract 48: a frame reads it before asking for the base kit.
             hostContract: CELL_BRIDGE_CONTRACT_VERSION,
           },
         },

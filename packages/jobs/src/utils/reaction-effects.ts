@@ -60,6 +60,32 @@ export interface ReactionEffectContext {
   transition: ReactionTrigger;
   reaction: ReactionDeclaration;
   cause: TransitionCause;
+  /**
+   * Which try of the reactions job this is, as pg-boss itself counts it
+   * ({@link ReactionJobAttempt}). Absent: nothing retries this call (a
+   * direct call, not the queue's worker), so it is the last try.
+   */
+  attempt?: ReactionJobAttempt;
+}
+
+/**
+ * The reactions job's try, read off pg-boss's own job row (the worker works
+ * the queue `includeMetadata`): `retryCount` retries already happened
+ * (0 on the first try; pg-boss adds one each time it hands the job out again,
+ * a crash's or an expiry's redelivery included), and pg-boss retries a failed
+ * try while `retryCount < retryLimit`. THE one source for "is this the last
+ * try": never a count of log rows, which a lost write or a crash leaves short.
+ */
+export interface ReactionJobAttempt {
+  retryCount: number;
+  retryLimit: number;
+}
+
+/** Is this the job's last try (pg-boss will not retry a failure)? Pure. */
+export function isLastReactionTry(
+  attempt: ReactionJobAttempt | undefined
+): boolean {
+  return !attempt || attempt.retryCount >= attempt.retryLimit;
 }
 
 export interface ReactionEffect {

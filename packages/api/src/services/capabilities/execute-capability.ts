@@ -2335,26 +2335,6 @@ async function runResolvedSkillInner(
   );
   if (doNotContact) return doNotContact;
 
-  // A run-time connection pick can't reach a code skill's sandbox (`runSkill`
-  // takes no selector). Rather than SILENTLY running against the capability's
-  // default credential — the wrong account, with no signal — refuse explicitly.
-  // Declarative/provider verbs (below) honor the selector; for a code-backed
-  // verb the user should set the capability's default connection instead.
-  //
-  // Checked before the pod files below, so nothing is minted for a run that
-  // cannot start.
-  if (
-    skill.kind !== "builtin" &&
-    skill.kind !== "declarative" &&
-    (ctx.connectionSelector?.connectionId ||
-      ctx.connectionSelector?.contextObjectId)
-  ) {
-    return {
-      kind: "deny",
-      reason: `Verb "${skill.name}" runs as a code skill and does not support run-time connection selection. Set the capability's default connection instead.`,
-    };
-  }
-
   // POD FILES (plan e7c3c98e): every tier receives the declared file
   // parameters resolved — each file read again as the run's identity, a fresh
   // signed URL in place of its id, one `file.sent` event per file. A file that
@@ -2512,6 +2492,12 @@ async function runResolvedSkillInner(
       skillId: skill.id,
       toolIds: await requiredToolIdsOf(skill.id),
     },
+    // A run-time connection pick (a connection sync pinned to its account):
+    // the sandbox's `callProvider` hands it to the dispatcher, which resolves
+    // it per call exactly as for a declarative verb — the selected account or
+    // a refusal, never the capability's default. `runSkill` refuses it where
+    // no sandbox bridge runs (a box script, the IS rollback).
+    connectionSelector: ctx.connectionSelector ?? null,
     // This run's `:bytes` files: their handles resolve in its bridges only.
     ...(filesResolved.podFiles ? { podFiles: filesResolved.podFiles } : {}),
   });

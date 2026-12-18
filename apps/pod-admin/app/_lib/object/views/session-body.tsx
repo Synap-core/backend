@@ -158,6 +158,8 @@ import {
   ProposedChangesSection,
 } from "./session-needs-you";
 import { BesideFirstLink, useOpenBesideFirst } from "../../beside/beside-door";
+import { HandBackCard, useSessionHandBack } from "./hand-back-card";
+import { firstMadePage, MadePage, MadeRow } from "./session-made";
 import { useWorkRead, WorkSection } from "./work-section";
 import { PlanStepsSection } from "./plan-steps-section";
 import {
@@ -300,6 +302,13 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
   const proposed = useProposedChanges(id, {
     onLanded: () => void query.refetch(),
   });
+  // An agent's hand-back (decision 79eb0b7b): the owner's card leads the
+  // body, and its answer is the page's one filled button. Needs you's own
+  // read (one query key), only for the owner who answers it.
+  const handBackRead = useSessionHandBack(
+    id,
+    query.data?.viewerRole === "owner"
+  );
 
   useReauthOnUnauthorized(
     query.error,
@@ -328,6 +337,7 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
   const owner = session.viewerRole === "owner";
   const run = runViewOf(session);
   const runIsTheNextMove = owner && run.kind === "not_running";
+  const handBackOpen = owner && handBackRead.handBack !== null;
   const mark = sessionStatusMark(session);
   const { primary, more } = sessionMoves(session);
   // An import run on Review with items waiting: the header's ONE filled
@@ -387,6 +397,7 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
   // child row names the output it fills.
   const lanes = outputLanes(children);
   const made = madeSection(outputs);
+  const madePage = made.state === "ok" ? firstMadePage(made.items) : null;
   const sessionHref = (sid: string) =>
     frame.pathFor?.("session", sid) ?? objectPage("session", sid);
   // Picking a move that ends work opens its confirm; the rest go straight
@@ -428,7 +439,13 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
       summary:
         mark?.draft && owner
           ? draftSummary(starter, holdsRun(session.metadata))
-          : sessionSummary(session),
+          : sessionSummary({
+              ...session,
+              holder:
+                session.continuation.holder?.status === "ok"
+                  ? session.continuation.holder.holder
+                  : null,
+            }),
       status: mark
         ? {
             kind: mark.kind,
@@ -452,6 +469,7 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
               primaryMoveFilled({
                 runIsTheNextMove,
                 changeOpen: proposed.open,
+                handBackOpen,
               })
                 ? "solid"
                 : "flat"
@@ -579,6 +597,9 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
       : undefined,
     children: (
       <ProposedChangesDoor changes={proposed} chip={false}>
+        {/* What the agent handed back leads everything: what it did, what
+          to look at, the question and what the answer moves. */}
+        {owner && <HandBackCard sessionId={id} />}
         <Provenance
           starter={starter}
           parent={parent}
@@ -653,6 +674,7 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
             view={run}
             owner={owner}
             onRetry={() => void query.refetch()}
+            quiet={handBackOpen}
           />
         )}
         <WorkSection subjectId={id} self sessionHref={sessionHref} />
@@ -714,33 +736,15 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
                 output,
               }))}
               noun="outputs"
-              render={({ output }) => {
-                const href = objectPage(output.kind, output.refId);
-                const noun =
-                  output.entityProfile?.displayName ??
-                  resolveObjectNoun(output.kind);
-                return (
-                  <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                    <span className="text-[12px] text-foreground/65">
-                      {noun}
-                    </span>
-                    {href ? (
-                      <Link
-                        href={href}
-                        className="break-words rounded-sm text-[13px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                      >
-                        {output.title || "Untitled"}
-                      </Link>
-                    ) : (
-                      <span className="break-words text-[13px] text-foreground/85">
-                        {output.title || "Untitled"}
-                      </span>
-                    )}
-                  </span>
-                );
-              }}
+              render={({ output }) => <MadeRow output={output} />}
             />
           </SectionCard>
+        )}
+        {madePage && (
+          <MadePage
+            documentId={madePage.documentId}
+            title={madePage.output.title || "Untitled"}
+          />
         )}
         <PlanStepsSection sessionId={id} hrefFor={sessionHref} />
         <SubSessionsSection

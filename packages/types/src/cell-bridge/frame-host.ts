@@ -331,7 +331,7 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
           context: {
             ...options.init(),
             sdkVersion: "2",
-            // The contract this host answers (from 47): never the host's own word.
+            // The contract this host answers (from 48): never the host's own word.
             hostContract: CELL_BRIDGE_CONTRACT_VERSION,
           },
         });

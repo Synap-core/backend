@@ -17,7 +17,7 @@
  */
 
 import type { Locale } from "../i18n/index.js";
-import type { LensDoor, LensRow, LensVerb } from "../lens/rows.js";
+import type { LensDoor, LensRow, LensRowHero, LensVerb } from "../lens/rows.js";
 import {
   visibleSource,
   type LensScope,
@@ -63,6 +63,12 @@ export interface RequestRowView {
   what: RequestRowPart[];
   holds: RequestRowPart[];
   who: RequestRowPart[];
+  /**
+   * The picture the row leads with (an ask's hand-back `show[0]`): drawn
+   * beside the three lines as a thumbnail when the host can preview it,
+   * never a control of its own (the row is the door). Absent = none.
+   */
+  hero?: LensRowHero | null;
 }
 
 export function requestRow(
@@ -149,5 +155,13 @@ export function requestRow(
     });
   }
 
-  return { key: row.key, door: row.door, verb: row.verb, what, holds, who };
+  return {
+    key: row.key,
+    door: row.door,
+    verb: row.verb,
+    what,
+    holds,
+    who,
+    ...(row.hero ? { hero: row.hero } : {}),
+  };
 }

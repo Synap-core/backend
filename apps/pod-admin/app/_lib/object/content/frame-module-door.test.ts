@@ -1,6 +1,6 @@
 /**
  * The console's half of the module door (frame contract v12): a running
- * frame asks for a kit layer (or, from contract 47, the base kit) and gets
+ * frame asks for a kit layer (or, from contract 48, the base kit) and gets
  * its text from the per-module read, on its own reply port, only from its
  * own window.
  */
@@ -106,7 +106,7 @@ describe("the console's module door", () => {
     });
   });
 
-  it("answers the base kit to a frame that carries none (contract 47: a live view or cell embed)", async () => {
+  it("answers the base kit to a frame that carries none (contract 48: a live view or cell embed)", async () => {
     const frame = {} as never;
     const post = vi.fn();
     expect(

@@ -945,6 +945,33 @@
                     "type": "string",
                     "enum": ["high", "medium", "low"]
                   },
+                  "did": { "type": "string", "minLength": 1, "maxLength": 200 },
+                  "show": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "minItems": 1,
+                    "maxItems": 3
+                  },
                   "stakes": {
                     "type": "string",
                     "enum": ["routine", "commitment"],
@@ -1186,6 +1213,33 @@
                     "type": "string",
                     "enum": ["high", "medium", "low"]
                   },
+                  "did": { "type": "string", "minLength": 1, "maxLength": 200 },
+                  "show": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "minItems": 1,
+                    "maxItems": 3
+                  },
                   "stakes": {
                     "type": "string",
                     "enum": ["routine", "commitment"],
@@ -1292,6 +1346,33 @@
                     "type": "string",
                     "enum": ["high", "medium", "low"]
                   },
+                  "did": { "type": "string", "minLength": 1, "maxLength": 200 },
+                  "show": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "minItems": 1,
+                    "maxItems": 3
+                  },
                   "stakes": {
                     "type": "string",
                     "enum": ["routine", "commitment"],
@@ -1368,6 +1449,33 @@
                   "risk": {
                     "type": "string",
                     "enum": ["high", "medium", "low"]
+                  },
+                  "did": { "type": "string", "minLength": 1, "maxLength": 200 },
+                  "show": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "minItems": 1,
+                    "maxItems": 3
                   },
                   "stakes": {
                     "type": "string",
@@ -1509,6 +1617,33 @@
                   "risk": {
                     "type": "string",
                     "enum": ["high", "medium", "low"]
+                  },
+                  "did": { "type": "string", "minLength": 1, "maxLength": 200 },
+                  "show": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "entity",
+                            "document",
+                            "view",
+                            "automation",
+                            "playbook"
+                          ]
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "minItems": 1,
+                    "maxItems": 3
                   },
                   "stakes": {
                     "type": "string",
@@ -9808,6 +9943,137 @@
           },
           "403": {
             "description": "Forbidden — agentType not in allowlist or insufficient scope",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/automations/{automationId}/move": {
+      "post": {
+        "tags": ["Automations"],
+        "summary": "Move an automation to another space",
+        "description": "Moves the automation into the destination space. Refused, naming each, when its webhook source is not in that space or its trigger watches a project, record or channel kept in another space. An agent key gets 202 `{status: \"proposed\"}`. `warnings` says what lapsed (an owner's approval that covered the old space).",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "automationId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workspaceId": { "type": "string", "format": "uuid" },
+                  "reasoning": { "type": "string", "maxLength": 2000 }
+                },
+                "required": ["workspaceId"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Moved (or already there)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": ["moved", "unchanged"]
+                    },
+                    "objectType": { "type": "string", "enum": ["automation"] },
+                    "objectId": { "type": "string" },
+                    "workspaceId": { "type": "string" },
+                    "carriedAutomationIds": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    },
+                    "warnings": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "objectType",
+                    "objectId",
+                    "workspaceId",
+                    "carriedAutomationIds",
+                    "warnings"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Proposed: waits for a person's approval",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "enum": ["proposed"] },
+                    "proposalId": { "type": "string" },
+                    "reviewUrl": { "type": "string" }
+                  },
+                  "required": ["status", "proposalId"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Automation not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "The space has one by that name",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "412": {
+            "description": "The move would break something",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -18706,6 +18972,37 @@
                                             "type": "string",
                                             "enum": ["high", "medium", "low"]
                                           },
+                                          "did": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          },
+                                          "show": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "entity",
+                                                    "document",
+                                                    "view",
+                                                    "automation",
+                                                    "playbook"
+                                                  ]
+                                                },
+                                                "id": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 200
+                                                }
+                                              },
+                                              "required": ["kind", "id"]
+                                            },
+                                            "minItems": 1,
+                                            "maxItems": 3
+                                          },
                                           "stakes": {
                                             "type": "string",
                                             "enum": ["routine", "commitment"],
@@ -18997,6 +19294,37 @@
                                             "type": "string",
                                             "enum": ["high", "medium", "low"]
                                           },
+                                          "did": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          },
+                                          "show": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "entity",
+                                                    "document",
+                                                    "view",
+                                                    "automation",
+                                                    "playbook"
+                                                  ]
+                                                },
+                                                "id": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 200
+                                                }
+                                              },
+                                              "required": ["kind", "id"]
+                                            },
+                                            "minItems": 1,
+                                            "maxItems": 3
+                                          },
                                           "stakes": {
                                             "type": "string",
                                             "enum": ["routine", "commitment"],
@@ -19130,6 +19458,37 @@
                                             "type": "string",
                                             "enum": ["high", "medium", "low"]
                                           },
+                                          "did": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          },
+                                          "show": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "entity",
+                                                    "document",
+                                                    "view",
+                                                    "automation",
+                                                    "playbook"
+                                                  ]
+                                                },
+                                                "id": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 200
+                                                }
+                                              },
+                                              "required": ["kind", "id"]
+                                            },
+                                            "minItems": 1,
+                                            "maxItems": 3
+                                          },
                                           "stakes": {
                                             "type": "string",
                                             "enum": ["routine", "commitment"],
@@ -19216,6 +19575,37 @@
                                           "risk": {
                                             "type": "string",
                                             "enum": ["high", "medium", "low"]
+                                          },
+                                          "did": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          },
+                                          "show": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "entity",
+                                                    "document",
+                                                    "view",
+                                                    "automation",
+                                                    "playbook"
+                                                  ]
+                                                },
+                                                "id": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 200
+                                                }
+                                              },
+                                              "required": ["kind", "id"]
+                                            },
+                                            "minItems": 1,
+                                            "maxItems": 3
                                           },
                                           "stakes": {
                                             "type": "string",
@@ -19373,6 +19763,37 @@
                                           "risk": {
                                             "type": "string",
                                             "enum": ["high", "medium", "low"]
+                                          },
+                                          "did": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          },
+                                          "show": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "entity",
+                                                    "document",
+                                                    "view",
+                                                    "automation",
+                                                    "playbook"
+                                                  ]
+                                                },
+                                                "id": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 200
+                                                }
+                                              },
+                                              "required": ["kind", "id"]
+                                            },
+                                            "minItems": 1,
+                                            "maxItems": 3
                                           },
                                           "stakes": {
                                             "type": "string",
@@ -19617,6 +20038,37 @@
                                                     "medium",
                                                     "low"
                                                   ]
+                                                },
+                                                "did": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 200
+                                                },
+                                                "show": {
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "kind": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                          "entity",
+                                                          "document",
+                                                          "view",
+                                                          "automation",
+                                                          "playbook"
+                                                        ]
+                                                      },
+                                                      "id": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 200
+                                                      }
+                                                    },
+                                                    "required": ["kind", "id"]
+                                                  },
+                                                  "minItems": 1,
+                                                  "maxItems": 3
                                                 },
                                                 "stakes": {
                                                   "type": "string",
@@ -19925,6 +20377,37 @@
                                                     "low"
                                                   ]
                                                 },
+                                                "did": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 200
+                                                },
+                                                "show": {
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "kind": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                          "entity",
+                                                          "document",
+                                                          "view",
+                                                          "automation",
+                                                          "playbook"
+                                                        ]
+                                                      },
+                                                      "id": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 200
+                                                      }
+                                                    },
+                                                    "required": ["kind", "id"]
+                                                  },
+                                                  "minItems": 1,
+                                                  "maxItems": 3
+                                                },
                                                 "stakes": {
                                                   "type": "string",
                                                   "enum": [
@@ -20071,6 +20554,37 @@
                                                     "low"
                                                   ]
                                                 },
+                                                "did": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 200
+                                                },
+                                                "show": {
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "kind": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                          "entity",
+                                                          "document",
+                                                          "view",
+                                                          "automation",
+                                                          "playbook"
+                                                        ]
+                                                      },
+                                                      "id": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 200
+                                                      }
+                                                    },
+                                                    "required": ["kind", "id"]
+                                                  },
+                                                  "minItems": 1,
+                                                  "maxItems": 3
+                                                },
                                                 "stakes": {
                                                   "type": "string",
                                                   "enum": [
@@ -20164,6 +20678,37 @@
                                                     "medium",
                                                     "low"
                                                   ]
+                                                },
+                                                "did": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 200
+                                                },
+                                                "show": {
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "kind": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                          "entity",
+                                                          "document",
+                                                          "view",
+                                                          "automation",
+                                                          "playbook"
+                                                        ]
+                                                      },
+                                                      "id": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 200
+                                                      }
+                                                    },
+                                                    "required": ["kind", "id"]
+                                                  },
+                                                  "minItems": 1,
+                                                  "maxItems": 3
                                                 },
                                                 "stakes": {
                                                   "type": "string",
@@ -20340,6 +20885,37 @@
                                                     "medium",
                                                     "low"
                                                   ]
+                                                },
+                                                "did": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 200
+                                                },
+                                                "show": {
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "kind": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                          "entity",
+                                                          "document",
+                                                          "view",
+                                                          "automation",
+                                                          "playbook"
+                                                        ]
+                                                      },
+                                                      "id": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 200
+                                                      }
+                                                    },
+                                                    "required": ["kind", "id"]
+                                                  },
+                                                  "minItems": 1,
+                                                  "maxItems": 3
                                                 },
                                                 "stakes": {
                                                   "type": "string",
@@ -20923,6 +21499,37 @@
                                                   "low"
                                                 ]
                                               },
+                                              "did": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 200
+                                              },
+                                              "show": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "kind": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "entity",
+                                                        "document",
+                                                        "view",
+                                                        "automation",
+                                                        "playbook"
+                                                      ]
+                                                    },
+                                                    "id": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 200
+                                                    }
+                                                  },
+                                                  "required": ["kind", "id"]
+                                                },
+                                                "minItems": 1,
+                                                "maxItems": 3
+                                              },
                                               "stakes": {
                                                 "type": "string",
                                                 "enum": [
@@ -21230,6 +21837,37 @@
                                                   "low"
                                                 ]
                                               },
+                                              "did": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 200
+                                              },
+                                              "show": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "kind": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "entity",
+                                                        "document",
+                                                        "view",
+                                                        "automation",
+                                                        "playbook"
+                                                      ]
+                                                    },
+                                                    "id": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 200
+                                                    }
+                                                  },
+                                                  "required": ["kind", "id"]
+                                                },
+                                                "minItems": 1,
+                                                "maxItems": 3
+                                              },
                                               "stakes": {
                                                 "type": "string",
                                                 "enum": [
@@ -21372,6 +22010,37 @@
                                                   "low"
                                                 ]
                                               },
+                                              "did": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 200
+                                              },
+                                              "show": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "kind": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "entity",
+                                                        "document",
+                                                        "view",
+                                                        "automation",
+                                                        "playbook"
+                                                      ]
+                                                    },
+                                                    "id": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 200
+                                                    }
+                                                  },
+                                                  "required": ["kind", "id"]
+                                                },
+                                                "minItems": 1,
+                                                "maxItems": 3
+                                              },
                                               "stakes": {
                                                 "type": "string",
                                                 "enum": [
@@ -21465,6 +22134,37 @@
                                                   "medium",
                                                   "low"
                                                 ]
+                                              },
+                                              "did": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 200
+                                              },
+                                              "show": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "kind": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "entity",
+                                                        "document",
+                                                        "view",
+                                                        "automation",
+                                                        "playbook"
+                                                      ]
+                                                    },
+                                                    "id": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 200
+                                                    }
+                                                  },
+                                                  "required": ["kind", "id"]
+                                                },
+                                                "minItems": 1,
+                                                "maxItems": 3
                                               },
                                               "stakes": {
                                                 "type": "string",
@@ -21638,6 +22338,37 @@
                                                   "medium",
                                                   "low"
                                                 ]
+                                              },
+                                              "did": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 200
+                                              },
+                                              "show": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "kind": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "entity",
+                                                        "document",
+                                                        "view",
+                                                        "automation",
+                                                        "playbook"
+                                                      ]
+                                                    },
+                                                    "id": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 200
+                                                    }
+                                                  },
+                                                  "required": ["kind", "id"]
+                                                },
+                                                "minItems": 1,
+                                                "maxItems": 3
                                               },
                                               "stakes": {
                                                 "type": "string",
@@ -24193,6 +24924,37 @@
                                             "type": "string",
                                             "enum": ["high", "medium", "low"]
                                           },
+                                          "did": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          },
+                                          "show": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "entity",
+                                                    "document",
+                                                    "view",
+                                                    "automation",
+                                                    "playbook"
+                                                  ]
+                                                },
+                                                "id": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 200
+                                                }
+                                              },
+                                              "required": ["kind", "id"]
+                                            },
+                                            "minItems": 1,
+                                            "maxItems": 3
+                                          },
                                           "stakes": {
                                             "type": "string",
                                             "enum": ["routine", "commitment"],
@@ -24484,6 +25246,37 @@
                                             "type": "string",
                                             "enum": ["high", "medium", "low"]
                                           },
+                                          "did": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          },
+                                          "show": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "entity",
+                                                    "document",
+                                                    "view",
+                                                    "automation",
+                                                    "playbook"
+                                                  ]
+                                                },
+                                                "id": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 200
+                                                }
+                                              },
+                                              "required": ["kind", "id"]
+                                            },
+                                            "minItems": 1,
+                                            "maxItems": 3
+                                          },
                                           "stakes": {
                                             "type": "string",
                                             "enum": ["routine", "commitment"],
@@ -24617,6 +25410,37 @@
                                             "type": "string",
                                             "enum": ["high", "medium", "low"]
                                           },
+                                          "did": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          },
+                                          "show": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "entity",
+                                                    "document",
+                                                    "view",
+                                                    "automation",
+                                                    "playbook"
+                                                  ]
+                                                },
+                                                "id": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 200
+                                                }
+                                              },
+                                              "required": ["kind", "id"]
+                                            },
+                                            "minItems": 1,
+                                            "maxItems": 3
+                                          },
                                           "stakes": {
                                             "type": "string",
                                             "enum": ["routine", "commitment"],
@@ -24703,6 +25527,37 @@
                                           "risk": {
                                             "type": "string",
                                             "enum": ["high", "medium", "low"]
+                                          },
+                                          "did": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          },
+                                          "show": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "entity",
+                                                    "document",
+                                                    "view",
+                                                    "automation",
+                                                    "playbook"
+                                                  ]
+                                                },
+                                                "id": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 200
+                                                }
+                                              },
+                                              "required": ["kind", "id"]
+                                            },
+                                            "minItems": 1,
+                                            "maxItems": 3
                                           },
                                           "stakes": {
                                             "type": "string",
@@ -24860,6 +25715,37 @@
                                           "risk": {
                                             "type": "string",
                                             "enum": ["high", "medium", "low"]
+                                          },
+                                          "did": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          },
+                                          "show": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "entity",
+                                                    "document",
+                                                    "view",
+                                                    "automation",
+                                                    "playbook"
+                                                  ]
+                                                },
+                                                "id": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 200
+                                                }
+                                              },
+                                              "required": ["kind", "id"]
+                                            },
+                                            "minItems": 1,
+                                            "maxItems": 3
                                           },
                                           "stakes": {
                                             "type": "string",
@@ -25104,6 +25990,37 @@
                                                     "medium",
                                                     "low"
                                                   ]
+                                                },
+                                                "did": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 200
+                                                },
+                                                "show": {
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "kind": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                          "entity",
+                                                          "document",
+                                                          "view",
+                                                          "automation",
+                                                          "playbook"
+                                                        ]
+                                                      },
+                                                      "id": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 200
+                                                      }
+                                                    },
+                                                    "required": ["kind", "id"]
+                                                  },
+                                                  "minItems": 1,
+                                                  "maxItems": 3
                                                 },
                                                 "stakes": {
                                                   "type": "string",
@@ -25412,6 +26329,37 @@
                                                     "low"
                                                   ]
                                                 },
+                                                "did": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 200
+                                                },
+                                                "show": {
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "kind": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                          "entity",
+                                                          "document",
+                                                          "view",
+                                                          "automation",
+                                                          "playbook"
+                                                        ]
+                                                      },
+                                                      "id": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 200
+                                                      }
+                                                    },
+                                                    "required": ["kind", "id"]
+                                                  },
+                                                  "minItems": 1,
+                                                  "maxItems": 3
+                                                },
                                                 "stakes": {
                                                   "type": "string",
                                                   "enum": [
@@ -25558,6 +26506,37 @@
                                                     "low"
                                                   ]
                                                 },
+                                                "did": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 200
+                                                },
+                                                "show": {
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "kind": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                          "entity",
+                                                          "document",
+                                                          "view",
+                                                          "automation",
+                                                          "playbook"
+                                                        ]
+                                                      },
+                                                      "id": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 200
+                                                      }
+                                                    },
+                                                    "required": ["kind", "id"]
+                                                  },
+                                                  "minItems": 1,
+                                                  "maxItems": 3
+                                                },
                                                 "stakes": {
                                                   "type": "string",
                                                   "enum": [
@@ -25651,6 +26630,37 @@
                                                     "medium",
                                                     "low"
                                                   ]
+                                                },
+                                                "did": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 200
+                                                },
+                                                "show": {
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "kind": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                          "entity",
+                                                          "document",
+                                                          "view",
+                                                          "automation",
+                                                          "playbook"
+                                                        ]
+                                                      },
+                                                      "id": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 200
+                                                      }
+                                                    },
+                                                    "required": ["kind", "id"]
+                                                  },
+                                                  "minItems": 1,
+                                                  "maxItems": 3
                                                 },
                                                 "stakes": {
                                                   "type": "string",
@@ -25827,6 +26837,37 @@
                                                     "medium",
                                                     "low"
                                                   ]
+                                                },
+                                                "did": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 200
+                                                },
+                                                "show": {
+                                                  "type": "array",
+                                                  "items": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "kind": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                          "entity",
+                                                          "document",
+                                                          "view",
+                                                          "automation",
+                                                          "playbook"
+                                                        ]
+                                                      },
+                                                      "id": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 200
+                                                      }
+                                                    },
+                                                    "required": ["kind", "id"]
+                                                  },
+                                                  "minItems": 1,
+                                                  "maxItems": 3
                                                 },
                                                 "stakes": {
                                                   "type": "string",
@@ -26410,6 +27451,37 @@
                                                   "low"
                                                 ]
                                               },
+                                              "did": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 200
+                                              },
+                                              "show": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "kind": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "entity",
+                                                        "document",
+                                                        "view",
+                                                        "automation",
+                                                        "playbook"
+                                                      ]
+                                                    },
+                                                    "id": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 200
+                                                    }
+                                                  },
+                                                  "required": ["kind", "id"]
+                                                },
+                                                "minItems": 1,
+                                                "maxItems": 3
+                                              },
                                               "stakes": {
                                                 "type": "string",
                                                 "enum": [
@@ -26717,6 +27789,37 @@
                                                   "low"
                                                 ]
                                               },
+                                              "did": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 200
+                                              },
+                                              "show": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "kind": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "entity",
+                                                        "document",
+                                                        "view",
+                                                        "automation",
+                                                        "playbook"
+                                                      ]
+                                                    },
+                                                    "id": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 200
+                                                    }
+                                                  },
+                                                  "required": ["kind", "id"]
+                                                },
+                                                "minItems": 1,
+                                                "maxItems": 3
+                                              },
                                               "stakes": {
                                                 "type": "string",
                                                 "enum": [
@@ -26859,6 +27962,37 @@
                                                   "low"
                                                 ]
                                               },
+                                              "did": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 200
+                                              },
+                                              "show": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "kind": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "entity",
+                                                        "document",
+                                                        "view",
+                                                        "automation",
+                                                        "playbook"
+                                                      ]
+                                                    },
+                                                    "id": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 200
+                                                    }
+                                                  },
+                                                  "required": ["kind", "id"]
+                                                },
+                                                "minItems": 1,
+                                                "maxItems": 3
+                                              },
                                               "stakes": {
                                                 "type": "string",
                                                 "enum": [
@@ -26952,6 +28086,37 @@
                                                   "medium",
                                                   "low"
                                                 ]
+                                              },
+                                              "did": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 200
+                                              },
+                                              "show": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "kind": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "entity",
+                                                        "document",
+                                                        "view",
+                                                        "automation",
+                                                        "playbook"
+                                                      ]
+                                                    },
+                                                    "id": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 200
+                                                    }
+                                                  },
+                                                  "required": ["kind", "id"]
+                                                },
+                                                "minItems": 1,
+                                                "maxItems": 3
                                               },
                                               "stakes": {
                                                 "type": "string",
@@ -27125,6 +28290,37 @@
                                                   "medium",
                                                   "low"
                                                 ]
+                                              },
+                                              "did": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 200
+                                              },
+                                              "show": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "kind": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "entity",
+                                                        "document",
+                                                        "view",
+                                                        "automation",
+                                                        "playbook"
+                                                      ]
+                                                    },
+                                                    "id": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 200
+                                                    }
+                                                  },
+                                                  "required": ["kind", "id"]
+                                                },
+                                                "minItems": 1,
+                                                "maxItems": 3
                                               },
                                               "stakes": {
                                                 "type": "string",
@@ -32952,6 +34148,37 @@
                                         "type": "string",
                                         "enum": ["high", "medium", "low"]
                                       },
+                                      "did": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      },
+                                      "show": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "kind": {
+                                              "type": "string",
+                                              "enum": [
+                                                "entity",
+                                                "document",
+                                                "view",
+                                                "automation",
+                                                "playbook"
+                                              ]
+                                            },
+                                            "id": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 200
+                                            }
+                                          },
+                                          "required": ["kind", "id"]
+                                        },
+                                        "minItems": 1,
+                                        "maxItems": 3
+                                      },
                                       "stakes": {
                                         "type": "string",
                                         "enum": ["routine", "commitment"],
@@ -33232,6 +34459,37 @@
                                         "type": "string",
                                         "enum": ["high", "medium", "low"]
                                       },
+                                      "did": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      },
+                                      "show": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "kind": {
+                                              "type": "string",
+                                              "enum": [
+                                                "entity",
+                                                "document",
+                                                "view",
+                                                "automation",
+                                                "playbook"
+                                              ]
+                                            },
+                                            "id": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 200
+                                            }
+                                          },
+                                          "required": ["kind", "id"]
+                                        },
+                                        "minItems": 1,
+                                        "maxItems": 3
+                                      },
                                       "stakes": {
                                         "type": "string",
                                         "enum": ["routine", "commitment"],
@@ -33357,6 +34615,37 @@
                                         "type": "string",
                                         "enum": ["high", "medium", "low"]
                                       },
+                                      "did": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      },
+                                      "show": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "kind": {
+                                              "type": "string",
+                                              "enum": [
+                                                "entity",
+                                                "document",
+                                                "view",
+                                                "automation",
+                                                "playbook"
+                                              ]
+                                            },
+                                            "id": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 200
+                                            }
+                                          },
+                                          "required": ["kind", "id"]
+                                        },
+                                        "minItems": 1,
+                                        "maxItems": 3
+                                      },
                                       "stakes": {
                                         "type": "string",
                                         "enum": ["routine", "commitment"],
@@ -33439,6 +34728,37 @@
                                       "risk": {
                                         "type": "string",
                                         "enum": ["high", "medium", "low"]
+                                      },
+                                      "did": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      },
+                                      "show": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "kind": {
+                                              "type": "string",
+                                              "enum": [
+                                                "entity",
+                                                "document",
+                                                "view",
+                                                "automation",
+                                                "playbook"
+                                              ]
+                                            },
+                                            "id": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 200
+                                            }
+                                          },
+                                          "required": ["kind", "id"]
+                                        },
+                                        "minItems": 1,
+                                        "maxItems": 3
                                       },
                                       "stakes": {
                                         "type": "string",
@@ -33592,6 +34912,37 @@
                                       "risk": {
                                         "type": "string",
                                         "enum": ["high", "medium", "low"]
+                                      },
+                                      "did": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      },
+                                      "show": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "kind": {
+                                              "type": "string",
+                                              "enum": [
+                                                "entity",
+                                                "document",
+                                                "view",
+                                                "automation",
+                                                "playbook"
+                                              ]
+                                            },
+                                            "id": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 200
+                                            }
+                                          },
+                                          "required": ["kind", "id"]
+                                        },
+                                        "minItems": 1,
+                                        "maxItems": 3
                                       },
                                       "stakes": {
                                         "type": "string",
@@ -34145,6 +35496,37 @@
                                       "type": "string",
                                       "enum": ["high", "medium", "low"]
                                     },
+                                    "did": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "show": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "kind": {
+                                            "type": "string",
+                                            "enum": [
+                                              "entity",
+                                              "document",
+                                              "view",
+                                              "automation",
+                                              "playbook"
+                                            ]
+                                          },
+                                          "id": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          }
+                                        },
+                                        "required": ["kind", "id"]
+                                      },
+                                      "minItems": 1,
+                                      "maxItems": 3
+                                    },
                                     "stakes": {
                                       "type": "string",
                                       "enum": ["routine", "commitment"],
@@ -34423,6 +35805,37 @@
                                       "type": "string",
                                       "enum": ["high", "medium", "low"]
                                     },
+                                    "did": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "show": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "kind": {
+                                            "type": "string",
+                                            "enum": [
+                                              "entity",
+                                              "document",
+                                              "view",
+                                              "automation",
+                                              "playbook"
+                                            ]
+                                          },
+                                          "id": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          }
+                                        },
+                                        "required": ["kind", "id"]
+                                      },
+                                      "minItems": 1,
+                                      "maxItems": 3
+                                    },
                                     "stakes": {
                                       "type": "string",
                                       "enum": ["routine", "commitment"],
@@ -34542,6 +35955,37 @@
                                       "type": "string",
                                       "enum": ["high", "medium", "low"]
                                     },
+                                    "did": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "show": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "kind": {
+                                            "type": "string",
+                                            "enum": [
+                                              "entity",
+                                              "document",
+                                              "view",
+                                              "automation",
+                                              "playbook"
+                                            ]
+                                          },
+                                          "id": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          }
+                                        },
+                                        "required": ["kind", "id"]
+                                      },
+                                      "minItems": 1,
+                                      "maxItems": 3
+                                    },
                                     "stakes": {
                                       "type": "string",
                                       "enum": ["routine", "commitment"],
@@ -34624,6 +36068,37 @@
                                     "risk": {
                                       "type": "string",
                                       "enum": ["high", "medium", "low"]
+                                    },
+                                    "did": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "show": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "kind": {
+                                            "type": "string",
+                                            "enum": [
+                                              "entity",
+                                              "document",
+                                              "view",
+                                              "automation",
+                                              "playbook"
+                                            ]
+                                          },
+                                          "id": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          }
+                                        },
+                                        "required": ["kind", "id"]
+                                      },
+                                      "minItems": 1,
+                                      "maxItems": 3
                                     },
                                     "stakes": {
                                       "type": "string",
@@ -34777,6 +36252,37 @@
                                     "risk": {
                                       "type": "string",
                                       "enum": ["high", "medium", "low"]
+                                    },
+                                    "did": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200
+                                    },
+                                    "show": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "kind": {
+                                            "type": "string",
+                                            "enum": [
+                                              "entity",
+                                              "document",
+                                              "view",
+                                              "automation",
+                                              "playbook"
+                                            ]
+                                          },
+                                          "id": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 200
+                                          }
+                                        },
+                                        "required": ["kind", "id"]
+                                      },
+                                      "minItems": 1,
+                                      "maxItems": 3
                                     },
                                     "stakes": {
                                       "type": "string",
@@ -44482,6 +45988,37 @@
                                   "type": "string",
                                   "enum": ["high", "medium", "low"]
                                 },
+                                "did": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "show": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "entity",
+                                          "document",
+                                          "view",
+                                          "automation",
+                                          "playbook"
+                                        ]
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": ["kind", "id"]
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 3
+                                },
                                 "stakes": {
                                   "type": "string",
                                   "enum": ["routine", "commitment"],
@@ -44751,6 +46288,37 @@
                                   "type": "string",
                                   "enum": ["high", "medium", "low"]
                                 },
+                                "did": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "show": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "entity",
+                                          "document",
+                                          "view",
+                                          "automation",
+                                          "playbook"
+                                        ]
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": ["kind", "id"]
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 3
+                                },
                                 "stakes": {
                                   "type": "string",
                                   "enum": ["routine", "commitment"],
@@ -44863,6 +46431,37 @@
                                   "type": "string",
                                   "enum": ["high", "medium", "low"]
                                 },
+                                "did": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "show": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "entity",
+                                          "document",
+                                          "view",
+                                          "automation",
+                                          "playbook"
+                                        ]
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": ["kind", "id"]
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 3
+                                },
                                 "stakes": {
                                   "type": "string",
                                   "enum": ["routine", "commitment"],
@@ -44939,6 +46538,37 @@
                                 "risk": {
                                   "type": "string",
                                   "enum": ["high", "medium", "low"]
+                                },
+                                "did": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "show": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "entity",
+                                          "document",
+                                          "view",
+                                          "automation",
+                                          "playbook"
+                                        ]
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": ["kind", "id"]
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 3
                                 },
                                 "stakes": {
                                   "type": "string",
@@ -45092,6 +46722,37 @@
                                 "risk": {
                                   "type": "string",
                                   "enum": ["high", "medium", "low"]
+                                },
+                                "did": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "show": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "entity",
+                                          "document",
+                                          "view",
+                                          "automation",
+                                          "playbook"
+                                        ]
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": ["kind", "id"]
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 3
                                 },
                                 "stakes": {
                                   "type": "string",
@@ -46963,6 +48624,37 @@
                                   "type": "string",
                                   "enum": ["high", "medium", "low"]
                                 },
+                                "did": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "show": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "entity",
+                                          "document",
+                                          "view",
+                                          "automation",
+                                          "playbook"
+                                        ]
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": ["kind", "id"]
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 3
+                                },
                                 "stakes": {
                                   "type": "string",
                                   "enum": ["routine", "commitment"],
@@ -47232,6 +48924,37 @@
                                   "type": "string",
                                   "enum": ["high", "medium", "low"]
                                 },
+                                "did": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "show": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "entity",
+                                          "document",
+                                          "view",
+                                          "automation",
+                                          "playbook"
+                                        ]
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": ["kind", "id"]
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 3
+                                },
                                 "stakes": {
                                   "type": "string",
                                   "enum": ["routine", "commitment"],
@@ -47344,6 +49067,37 @@
                                   "type": "string",
                                   "enum": ["high", "medium", "low"]
                                 },
+                                "did": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "show": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "entity",
+                                          "document",
+                                          "view",
+                                          "automation",
+                                          "playbook"
+                                        ]
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": ["kind", "id"]
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 3
+                                },
                                 "stakes": {
                                   "type": "string",
                                   "enum": ["routine", "commitment"],
@@ -47420,6 +49174,37 @@
                                 "risk": {
                                   "type": "string",
                                   "enum": ["high", "medium", "low"]
+                                },
+                                "did": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "show": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "entity",
+                                          "document",
+                                          "view",
+                                          "automation",
+                                          "playbook"
+                                        ]
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": ["kind", "id"]
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 3
                                 },
                                 "stakes": {
                                   "type": "string",
@@ -47573,6 +49358,37 @@
                                 "risk": {
                                   "type": "string",
                                   "enum": ["high", "medium", "low"]
+                                },
+                                "did": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "show": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "entity",
+                                          "document",
+                                          "view",
+                                          "automation",
+                                          "playbook"
+                                        ]
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": ["kind", "id"]
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 3
                                 },
                                 "stakes": {
                                   "type": "string",
@@ -49048,6 +50864,37 @@
                                   "type": "string",
                                   "enum": ["high", "medium", "low"]
                                 },
+                                "did": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "show": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "entity",
+                                          "document",
+                                          "view",
+                                          "automation",
+                                          "playbook"
+                                        ]
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": ["kind", "id"]
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 3
+                                },
                                 "stakes": {
                                   "type": "string",
                                   "enum": ["routine", "commitment"],
@@ -49317,6 +51164,37 @@
                                   "type": "string",
                                   "enum": ["high", "medium", "low"]
                                 },
+                                "did": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "show": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "entity",
+                                          "document",
+                                          "view",
+                                          "automation",
+                                          "playbook"
+                                        ]
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": ["kind", "id"]
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 3
+                                },
                                 "stakes": {
                                   "type": "string",
                                   "enum": ["routine", "commitment"],
@@ -49429,6 +51307,37 @@
                                   "type": "string",
                                   "enum": ["high", "medium", "low"]
                                 },
+                                "did": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "show": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "entity",
+                                          "document",
+                                          "view",
+                                          "automation",
+                                          "playbook"
+                                        ]
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": ["kind", "id"]
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 3
+                                },
                                 "stakes": {
                                   "type": "string",
                                   "enum": ["routine", "commitment"],
@@ -49505,6 +51414,37 @@
                                 "risk": {
                                   "type": "string",
                                   "enum": ["high", "medium", "low"]
+                                },
+                                "did": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "show": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "entity",
+                                          "document",
+                                          "view",
+                                          "automation",
+                                          "playbook"
+                                        ]
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": ["kind", "id"]
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 3
                                 },
                                 "stakes": {
                                   "type": "string",
@@ -49658,6 +51598,37 @@
                                 "risk": {
                                   "type": "string",
                                   "enum": ["high", "medium", "low"]
+                                },
+                                "did": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "show": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "entity",
+                                          "document",
+                                          "view",
+                                          "automation",
+                                          "playbook"
+                                        ]
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": ["kind", "id"]
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 3
                                 },
                                 "stakes": {
                                   "type": "string",
@@ -51529,6 +53500,37 @@
                                   "type": "string",
                                   "enum": ["high", "medium", "low"]
                                 },
+                                "did": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "show": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "entity",
+                                          "document",
+                                          "view",
+                                          "automation",
+                                          "playbook"
+                                        ]
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": ["kind", "id"]
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 3
+                                },
                                 "stakes": {
                                   "type": "string",
                                   "enum": ["routine", "commitment"],
@@ -51798,6 +53800,37 @@
                                   "type": "string",
                                   "enum": ["high", "medium", "low"]
                                 },
+                                "did": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "show": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "entity",
+                                          "document",
+                                          "view",
+                                          "automation",
+                                          "playbook"
+                                        ]
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": ["kind", "id"]
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 3
+                                },
                                 "stakes": {
                                   "type": "string",
                                   "enum": ["routine", "commitment"],
@@ -51910,6 +53943,37 @@
                                   "type": "string",
                                   "enum": ["high", "medium", "low"]
                                 },
+                                "did": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "show": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "entity",
+                                          "document",
+                                          "view",
+                                          "automation",
+                                          "playbook"
+                                        ]
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": ["kind", "id"]
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 3
+                                },
                                 "stakes": {
                                   "type": "string",
                                   "enum": ["routine", "commitment"],
@@ -51986,6 +54050,37 @@
                                 "risk": {
                                   "type": "string",
                                   "enum": ["high", "medium", "low"]
+                                },
+                                "did": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "show": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "entity",
+                                          "document",
+                                          "view",
+                                          "automation",
+                                          "playbook"
+                                        ]
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": ["kind", "id"]
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 3
                                 },
                                 "stakes": {
                                   "type": "string",
@@ -52139,6 +54234,37 @@
                                 "risk": {
                                   "type": "string",
                                   "enum": ["high", "medium", "low"]
+                                },
+                                "did": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "show": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "entity",
+                                          "document",
+                                          "view",
+                                          "automation",
+                                          "playbook"
+                                        ]
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      }
+                                    },
+                                    "required": ["kind", "id"]
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 3
                                 },
                                 "stakes": {
                                   "type": "string",
@@ -53022,6 +55148,37 @@
                             "type": "string",
                             "enum": ["high", "medium", "low"]
                           },
+                          "did": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "show": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "entity",
+                                    "document",
+                                    "view",
+                                    "automation",
+                                    "playbook"
+                                  ]
+                                },
+                                "id": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
+                              "required": ["kind", "id"]
+                            },
+                            "minItems": 1,
+                            "maxItems": 3
+                          },
                           "stakes": {
                             "type": "string",
                             "enum": ["routine", "commitment"],
@@ -53276,6 +55433,37 @@
                             "type": "string",
                             "enum": ["high", "medium", "low"]
                           },
+                          "did": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "show": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "entity",
+                                    "document",
+                                    "view",
+                                    "automation",
+                                    "playbook"
+                                  ]
+                                },
+                                "id": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
+                              "required": ["kind", "id"]
+                            },
+                            "minItems": 1,
+                            "maxItems": 3
+                          },
                           "stakes": {
                             "type": "string",
                             "enum": ["routine", "commitment"],
@@ -53388,6 +55576,37 @@
                             "type": "string",
                             "enum": ["high", "medium", "low"]
                           },
+                          "did": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "show": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "entity",
+                                    "document",
+                                    "view",
+                                    "automation",
+                                    "playbook"
+                                  ]
+                                },
+                                "id": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
+                              "required": ["kind", "id"]
+                            },
+                            "minItems": 1,
+                            "maxItems": 3
+                          },
                           "stakes": {
                             "type": "string",
                             "enum": ["routine", "commitment"],
@@ -53464,6 +55683,37 @@
                           "risk": {
                             "type": "string",
                             "enum": ["high", "medium", "low"]
+                          },
+                          "did": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "show": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "entity",
+                                    "document",
+                                    "view",
+                                    "automation",
+                                    "playbook"
+                                  ]
+                                },
+                                "id": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
+                              "required": ["kind", "id"]
+                            },
+                            "minItems": 1,
+                            "maxItems": 3
                           },
                           "stakes": {
                             "type": "string",
@@ -53614,6 +55864,37 @@
                           "risk": {
                             "type": "string",
                             "enum": ["high", "medium", "low"]
+                          },
+                          "did": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "show": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "entity",
+                                    "document",
+                                    "view",
+                                    "automation",
+                                    "playbook"
+                                  ]
+                                },
+                                "id": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                }
+                              },
+                              "required": ["kind", "id"]
+                            },
+                            "minItems": 1,
+                            "maxItems": 3
                           },
                           "stakes": {
                             "type": "string",
@@ -54882,6 +57163,144 @@
           },
           "500": {
             "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/focus-sessions/{id}/github-pass": {
+      "post": {
+        "tags": ["FocusSessions"],
+        "summary": "Get a GitHub token for the live claimed run",
+        "description": "Design 2763e190 G2b: a worker run asks for a GitHub App token narrowed to the repositories its person allowed agents to push to (`repositories` narrows them further; default: all of them), with write access to push a branch and open its change for review (the answer's `permissions`), valid at most one hour. Answered only for the LIVE CLAIMED run: the process and `epoch` of its run-claim. 409 `RUN_SUPERSEDED` for a stale epoch or a replaced run (stop, do not push); 409 `RUN_NOT_CLAIMED` / `RUN_NOT_LIVE`; 403 `GITHUB_PUSH_NOT_GRANTED` when the person has not allowed agents to push, `GITHUB_REPOS_NOT_GRANTED` when none of the asked repositories is allowed, `SESSION_NOT_YOURS`; 412 `GITHUB_POD_NOT_ENROLLED`. The token is never stored or logged by the pod: keep it in memory and never print it.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "process": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  },
+                  "epoch": { "type": "integer", "minimum": 1 },
+                  "repositories": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 3,
+                      "maxLength": 201
+                    },
+                    "minItems": 1,
+                    "maxItems": 20
+                  }
+                },
+                "required": ["process", "epoch"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The pass",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": { "type": "string" },
+                    "expiresAt": { "type": "string" },
+                    "repositories": {
+                      "type": "array",
+                      "items": { "type": "string" }
+                    },
+                    "permissions": {
+                      "type": "object",
+                      "additionalProperties": { "type": "string" }
+                    }
+                  },
+                  "required": [
+                    "token",
+                    "expiresAt",
+                    "repositories",
+                    "permissions"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "409": {
+            "description": "Not the live claimed run",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "412": {
+            "description": "The pod is not enrolled",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many passes",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "502": {
+            "description": "The Control Plane failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "503": {
+            "description": "No Control Plane",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }

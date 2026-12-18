@@ -24,6 +24,9 @@ const h = vi.hoisted(() => ({
   /** `renderers.status`: what the pod's bundle installs. */
   installed: [] as unknown[],
   cellAsked: [] as unknown[],
+  /** `projects.outputs({ trackId })`: the goal's sessions' outputs. */
+  outputs: [] as unknown[],
+  outputsAsked: [] as unknown[],
 }));
 
 vi.mock("../../../../lib/trpc", () => {
@@ -55,6 +58,17 @@ vi.mock("../../../../lib/trpc", () => {
           project: { id: PROJECT, name: "Synap", workspaceId: null },
           pillars: h.pillars,
         })),
+        outputs: {
+          useQuery: (input: unknown) => {
+            h.outputsAsked.push(input);
+            return {
+              data: { items: h.outputs, nextCursor: null, truncated: false },
+              isLoading: false,
+              error: null,
+              refetch: () => undefined,
+            };
+          },
+        },
       },
       lifecycle: {
         statusOf: {
@@ -123,6 +137,16 @@ vi.mock("../../../../lib/exit-link", () => ({
   ExitLink: ({ label }: { label: string }) => <span>{label}</span>,
 }));
 vi.mock("../use-reauth", () => ({ useReauthOnUnauthorized: () => undefined }));
+// The media door signs through react-query: drawn as a marker here.
+vi.mock("../../media/media-view", () => ({
+  MediaView: ({
+    media,
+    alt,
+  }: {
+    media: { documentId?: string };
+    alt: string;
+  }) => <img data-media={media.documentId} alt={alt} />,
+}));
 
 import { goalCriteriaCount, type GoalLike } from "@synap-core/types/goal";
 import { ObjectPage } from "../object-page";
@@ -249,6 +273,7 @@ beforeEach(() => {
   h.pillars = [];
   h.installed = [];
   h.cellAsked = [];
+  h.outputs = [];
 });
 
 describe("GoalObject — what a goal link lands on", () => {
@@ -371,5 +396,57 @@ describe("GoalObject — where the goal sits, and its work as a map", () => {
     const out = render();
     expect(out).toContain(WORK_MAP_EN["goal.pillars"]);
     expect(out).toContain(WORK_MAP_EN["goal.pillars.failed"]);
+  });
+});
+
+describe("GoalObject — its versions side by side (decision 79eb0b7b, L3)", () => {
+  const image = (
+    sessionId: string,
+    sessionTitle: string,
+    documentId: string,
+    createdAt: string
+  ) => ({
+    id: `${sessionId}|entity:${documentId}`,
+    kind: "entity",
+    title: `${sessionTitle} sheet`,
+    ref: { kind: "entity", id: `e-${documentId}` },
+    sessionId,
+    sessionTitle,
+    createdAt,
+    media: { mimeType: "image/png", documentId },
+  });
+
+  it("draws the newest image of each session, newest session first, read for this goal", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    h.outputs = [
+      image("s-3d", "Minerve v4", "doc-v4-old", "2026-12-16T10:00:00.000Z"),
+      image("s-3d", "Minerve v4", "doc-v4", "2026-12-16T16:00:00.000Z"),
+      image("s-2d", "Minerve 2D", "doc-2d", "2026-12-17T02:00:00.000Z"),
+      {
+        ...image(
+          "s-zip",
+          "Lottie export",
+          "doc-zip",
+          "2026-12-17T03:00:00.000Z"
+        ),
+        media: { mimeType: "application/zip", documentId: "doc-zip" },
+      },
+    ];
+    h.outputsAsked = [];
+    const out = render();
+    expect(h.outputsAsked).toContainEqual(
+      expect.objectContaining({ projectId: PROJECT, trackId: GOAL })
+    );
+    expect(out).toContain("data-goal-gallery");
+    const drawn = [...out.matchAll(/data-media="([^"]+)"/g)].map((m) => m[1]);
+    expect(drawn).toEqual(["doc-2d", "doc-v4"]);
+    expect(out).toContain("Minerve 2D");
+    expect(out).not.toContain("Lottie export");
+  });
+
+  it("is omitted when no session made an image", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    h.outputs = [];
+    expect(render()).not.toContain("data-goal-gallery");
   });
 });

@@ -22,7 +22,7 @@
  * feature that asked shows its failed state (a diagram: "didn't load", Try
  * again), never a blank block.
  *
- * From contract 47 a frame may also ask for the BASE KIT by name (`kit`,
+ * From contract 48 a frame may also ask for the BASE KIT by name (`kit`,
  * `FRAME_MODULE_BASE_KIT`): a frame whose srcdoc carries no kit (a cell on a
  * self-contained layer: the document, the room) loads it to draw a saved view
  * or a catalog cell embedded in its text, live. The kit imports only the
@@ -42,7 +42,7 @@ export const FRAME_MODULE_MESSAGE_TYPES = [
 ] as const;
 
 /**
- * The base kit's module name (contract 47): what a frame that carries no kit
+ * The base kit's module name (contract 48): what a frame that carries no kit
  * asks for to draw a live view or cell embed.
  */
 export const FRAME_MODULE_BASE_KIT = "kit" as const;
@@ -52,7 +52,7 @@ export const FRAME_MODULE_BASE_KIT = "kit" as const;
  * init `hostContract` is below it (or absent) never asks, and says the pod
  * must be updated to draw the embed here.
  */
-export const FRAME_BASE_KIT_MIN_CONTRACT = 47;
+export const FRAME_BASE_KIT_MIN_CONTRACT = 48;
 
 /** Whether a frame may ask for a module of this name: a kit layer (`kit:<layer>`) or the base kit. */
 export function isFrameModuleName(name: string): boolean {
@@ -67,7 +67,7 @@ export interface FrameModuleRequest {
   type: typeof FRAME_MODULE_GET_TYPE;
   /** The frame's own id for the answer (at most 64 characters). */
   id: string;
-  /** A host module of the bundle by its name: a kit layer, `kit:<layer>`, or the base kit, `kit` (contract 47). */
+  /** A host module of the bundle by its name: a kit layer, `kit:<layer>`, or the base kit, `kit` (contract 48). */
   name: string;
 }
 

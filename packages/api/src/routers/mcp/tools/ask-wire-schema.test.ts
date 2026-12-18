@@ -41,6 +41,8 @@ const shared = {
   reversible: false,
   dedupeKey: "k1",
   lookedAt: [{ kind: "entity", id: "e1" }],
+  did: "Drew the seven states",
+  show: [{ kind: "entity", id: "e1" }],
 };
 const VALID: Array<[string, Record<string, unknown>]> = [
   ["confirm bare", { mode: "confirm" }],

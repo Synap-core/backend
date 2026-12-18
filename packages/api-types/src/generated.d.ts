@@ -760,6 +760,7 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 		answerBy: z.ZodOptional<z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>>;
 		consequence: z.ZodOptional<z.ZodString>;
 		dedupeKey: z.ZodOptional<z.ZodString>;
+		did: z.ZodOptional<z.ZodString>;
 		lookedAt: z.ZodOptional<z.ZodArray<z.ZodObject<{
 			id: z.ZodString;
 			kind: z.ZodEnum<{
@@ -783,6 +784,16 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 			low: "low";
 			medium: "medium";
 		}>>;
+		show: z.ZodOptional<z.ZodArray<z.ZodObject<{
+			id: z.ZodString;
+			kind: z.ZodEnum<{
+				automation: "automation";
+				document: "document";
+				entity: "entity";
+				playbook: "playbook";
+				view: "view";
+			}>;
+		}, z.core.$strip>>>;
 		stakes: z.ZodOptional<z.ZodEnum<{
 			commitment: "commitment";
 			routine: "routine";
@@ -803,6 +814,7 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 		answerBy: z.ZodOptional<z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>>;
 		consequence: z.ZodOptional<z.ZodString>;
 		dedupeKey: z.ZodOptional<z.ZodString>;
+		did: z.ZodOptional<z.ZodString>;
 		lookedAt: z.ZodOptional<z.ZodArray<z.ZodObject<{
 			id: z.ZodString;
 			kind: z.ZodEnum<{
@@ -880,6 +892,16 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 			low: "low";
 			medium: "medium";
 		}>>;
+		show: z.ZodOptional<z.ZodArray<z.ZodObject<{
+			id: z.ZodString;
+			kind: z.ZodEnum<{
+				automation: "automation";
+				document: "document";
+				entity: "entity";
+				playbook: "playbook";
+				view: "view";
+			}>;
+		}, z.core.$strip>>>;
 		stakes: z.ZodOptional<z.ZodEnum<{
 			commitment: "commitment";
 			routine: "routine";
@@ -894,6 +916,7 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 		answerBy: z.ZodOptional<z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>>;
 		consequence: z.ZodOptional<z.ZodString>;
 		dedupeKey: z.ZodOptional<z.ZodString>;
+		did: z.ZodOptional<z.ZodString>;
 		form: z.ZodObject<{
 			fields: z.ZodPipe<z.ZodArray<z.ZodObject<{
 				constraints: z.ZodOptional<z.ZodObject<{
@@ -952,6 +975,16 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 			low: "low";
 			medium: "medium";
 		}>>;
+		show: z.ZodOptional<z.ZodArray<z.ZodObject<{
+			id: z.ZodString;
+			kind: z.ZodEnum<{
+				automation: "automation";
+				document: "document";
+				entity: "entity";
+				playbook: "playbook";
+				view: "view";
+			}>;
+		}, z.core.$strip>>>;
 		stakes: z.ZodOptional<z.ZodEnum<{
 			commitment: "commitment";
 			routine: "routine";
@@ -966,6 +999,7 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 		answerBy: z.ZodOptional<z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>>;
 		consequence: z.ZodOptional<z.ZodString>;
 		dedupeKey: z.ZodOptional<z.ZodString>;
+		did: z.ZodOptional<z.ZodString>;
 		lookedAt: z.ZodOptional<z.ZodArray<z.ZodObject<{
 			id: z.ZodString;
 			kind: z.ZodEnum<{
@@ -983,6 +1017,16 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 			low: "low";
 			medium: "medium";
 		}>>;
+		show: z.ZodOptional<z.ZodArray<z.ZodObject<{
+			id: z.ZodString;
+			kind: z.ZodEnum<{
+				automation: "automation";
+				document: "document";
+				entity: "entity";
+				playbook: "playbook";
+				view: "view";
+			}>;
+		}, z.core.$strip>>>;
 		stakes: z.ZodOptional<z.ZodEnum<{
 			commitment: "commitment";
 			routine: "routine";
@@ -999,6 +1043,7 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 		answerBy: z.ZodOptional<z.ZodString & z.ZodType<string, string, z.core.$ZodTypeInternals<string, string>>>;
 		consequence: z.ZodOptional<z.ZodString>;
 		dedupeKey: z.ZodOptional<z.ZodString>;
+		did: z.ZodOptional<z.ZodString>;
 		lookedAt: z.ZodOptional<z.ZodArray<z.ZodObject<{
 			id: z.ZodString;
 			kind: z.ZodEnum<{
@@ -1040,6 +1085,16 @@ declare const AskSchema: z.ZodDiscriminatedUnion<[
 			low: "low";
 			medium: "medium";
 		}>>;
+		show: z.ZodOptional<z.ZodArray<z.ZodObject<{
+			id: z.ZodString;
+			kind: z.ZodEnum<{
+				automation: "automation";
+				document: "document";
+				entity: "entity";
+				playbook: "playbook";
+				view: "view";
+			}>;
+		}, z.core.$strip>>>;
 		stakes: z.ZodOptional<z.ZodEnum<{
 			commitment: "commitment";
 			routine: "routine";
@@ -6434,6 +6489,20 @@ export interface GraphPreferences {
 		y: number;
 	};
 	showMinimap?: boolean;
+}
+/**
+ * `user_preferences.agent_github_push` (0539, design 2763e190 G2b): the
+ * person lets their agents push to GitHub from their computers, through a
+ * token the pod hands to one live claimed run at a time (`POST
+ * /api/hub/focus-sessions/:id/github-pass`). Null = not allowed. Written only
+ * by the person-only door (`preferences.setAgentGithubPush`); an agent never
+ * grants it.
+ */
+export interface AgentGithubPushGrant {
+	/** The repositories (`owner/name`) agents may push to, 1 to 20. */
+	repositories: string[];
+	/** When the person allowed it (ISO). */
+	grantedAt: string;
 }
 /**
  * One entry in a proposal's `revision_history` — a before/after snapshot of a
@@ -12110,6 +12179,11 @@ export interface OpenBlocker extends DependencyNodeRef {
 	status?: string | null;
 	/** Its display name, when the reader may see it. */
 	title?: string | null;
+	/**
+	 * The pull request whose merge releases this edge (`pr:<owner/name>#<n>`,
+	 * {@link releaseOnWords}); with `dropped`, it was closed without merging.
+	 */
+	releaseOn?: string;
 }
 /**
  * The kind of object on either end of a link edge.
@@ -18450,12 +18524,13 @@ export interface PlaybookActivator {
 export type SlotAsk = Ask;
 /**
  * The ask as a READER sees it: the owed read stamps a server-resolved `title`
- * on each `lookedAt` ref ({@link SlotAskLookedAt}), which `Ask` (the write
+ * on each `lookedAt` and hand-back `show` ref ({@link SlotAskLookedAt}), which `Ask` (the write
  * shape: `{kind, id}` only) does not carry. Distributive over the modes, so
  * the union stays a union. The write path keeps {@link SlotAsk}.
  */
-export type SlotAskRead = Ask extends infer A ? A extends unknown ? Omit<A, "lookedAt"> & {
+export type SlotAskRead = Ask extends infer A ? A extends unknown ? Omit<A, "lookedAt" | "show"> & {
 	lookedAt?: SlotAskLookedAt[];
+	show?: SlotAskLookedAt[];
 } : never : never;
 /** One object an ask cites as read. Mirrors `AskLookedAtRef` (@synap-core/types/ask). */
 export interface SlotAskLookedAt {
@@ -20527,6 +20602,28 @@ declare const OperationalEventTypes: {
 			readonly type: "focus_session";
 		};
 		readonly type: "focus_session.update.completed";
+		readonly waitable: false;
+	};
+	readonly GITHUB_PASS_MINTED: {
+		readonly class: "fact";
+		readonly description: "A live run of a session got a GitHub token narrowed to the repositories its person allowed (never the token itself).";
+		readonly domain: "Focus sessions";
+		readonly label: "GitHub pass handed to a run";
+		readonly payload: import("zod").ZodObject<{
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			epoch: import("zod").ZodNumber;
+			expiresAt: import("zod").ZodString;
+			permissions: import("zod").ZodRecord<import("zod").ZodString, import("zod").ZodString>;
+			process: import("zod").ZodString;
+			repositories: import("zod").ZodArray<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "github.pass_minted";
 		readonly waitable: false;
 	};
 	readonly HUB_ACCESS_LOGGED: {
@@ -28891,6 +28988,15 @@ export interface SessionOutput {
 	 * entity the title read did not find.
 	 */
 	entityProfile?: EntityProfileRef;
+	/**
+	 * What a preview needs to draw it, read in the SAME title reads (no extra
+	 * query): the stored file's media type and the document that holds its
+	 * bytes. An `entity` output: its own document and its `mimeType` property;
+	 * a `document` output: itself, its `mime_type` and its `type` (an `html`
+	 * document is a page). Absent for kinds with no file (view, cell, url, …)
+	 * and for an object the read did not find.
+	 */
+	media?: SessionOutputMedia;
 	/** Artifact lifecycle, when an artifact row backs this output. */
 	state?: "kept" | "swept" | "working";
 	producedAt: Date;
@@ -28917,6 +29023,15 @@ export interface SessionOutput {
 	};
 	/** Which ledger(s) reported it — provenance for the join itself. */
 	source: Array<"artifact" | "expected" | "produced_edge">;
+}
+/** See {@link SessionOutput.media}. */
+export interface SessionOutputMedia {
+	/** The stored media type (`image/png`, `text/html`…); null when none is recorded. */
+	mimeType: string | null;
+	/** The document holding the bytes or the body; null when there is none. */
+	documentId: string | null;
+	/** A `document` output's own type (`html`, `markdown`, `file`…). */
+	documentType?: string;
 }
 /** A declared, undelivered slot; `blockedThing` on the outcomes read only. */
 export type PendingExpected = ExpectedOutput & {
@@ -32323,6 +32438,22 @@ export interface GoalRunsRollup {
 export interface ServedGoal {
 	id: string;
 	name: string;
+}
+declare const MOVABLE_TYPES: readonly [
+	"playbook",
+	"automation",
+	"view"
+];
+export type MovableObjectType = (typeof MOVABLE_TYPES)[number];
+export interface MoveToSpaceResult {
+	status: "moved" | "unchanged";
+	objectType: MovableObjectType;
+	objectId: string;
+	workspaceId: string;
+	/** The automations that moved with a playbook. */
+	carriedAutomationIds: string[];
+	/** What the move let lapse, said for the reply (an approval). */
+	warnings: string[];
 }
 /** A slot the parse could not fill — the composer leaves it open. */
 export interface RuleParseGap {
@@ -36342,6 +36473,14 @@ export interface FeedItem {
 	externalId: string | null;
 	/** A door back to it in the provider, when the sync kept one. */
 	url: string | null;
+	/**
+	 * skipped: what names it, kept with its sample (a thread's subject, an
+	 * event's title, a contact's name). Absent on a sample stored before
+	 * samples carried it: the row is then named by `externalId`.
+	 */
+	title?: string;
+	/** skipped: who it is from (a thread's first sender, an event's organiser). */
+	from?: string;
 }
 export interface FeedLanding {
 	type: "channel" | "entity";
@@ -37400,7 +37539,7 @@ export type BlockerEdgeResult = {
 	linked: true;
 } | {
 	linked: false;
-	reason: "cycle" | "not_found" | "self_blocker";
+	reason: "cycle" | "not_found" | "release_differs" | "self_blocker";
 };
 export type RemoveBlockerResult = {
 	removed: true;
@@ -37424,7 +37563,7 @@ export type CreateTimeBlockerReport = {
 } | {
 	blockerSessionId: string;
 	message?: string;
-	reason: "cycle" | "denied" | "error" | "not_found" | "self_blocker";
+	reason: "cycle" | "denied" | "error" | "not_found" | "release_differs" | "self_blocker";
 	status: "failed";
 };
 /** Both directions of the dependency edge for one session. */
@@ -39247,6 +39386,8 @@ export interface ProjectOutputItem {
 	producedBy?: SessionOutput["producedBy"];
 	/** An `entity` output's kind — see `SessionOutput.entityProfile`. */
 	entityProfile?: SessionOutput["entityProfile"];
+	/** What a preview needs — see `SessionOutput.media` (a goal's gallery). */
+	media?: SessionOutput["media"];
 }
 export interface ProjectOutputsResult {
 	items: ProjectOutputItem[];
@@ -40680,6 +40821,12 @@ export interface Signal {
 	 */
 	goal?: SignalGoal;
 	/**
+	 * `owed-slot`: the picture its ask shows (`show[0]`, decision 79eb0b7b),
+	 * when the pod holds one to preview. Read once per page
+	 * (`readHeroMedia`); absent otherwise.
+	 */
+	hero?: SignalHero;
+	/**
 	 * WHO asked — the ONE agent that filed it, as a door to the agent's page
 	 * ("from Claude Code"). On a `proposal-cluster` only when EVERY member
 	 * came from that agent (`ProposalCluster.agent`); several agents, or a
@@ -40818,6 +40965,21 @@ export interface SignalSource {
 export interface SignalGoal {
 	id: string;
 	name: string;
+}
+/**
+ * The picture a row leads with: its ask's hand-back `show[0]` (a file entity
+ * or a document), named for the reader, with the preview's two facts
+ * (`SessionOutput.media`'s projection).
+ */
+export interface SignalHero {
+	kind: "document" | "entity";
+	id: string;
+	title?: string;
+	media: {
+		documentId: string | null;
+		documentType?: string;
+		mimeType: string | null;
+	};
 }
 /**
  * The minimum a notification row must expose to become a signal. Mirrors the
@@ -45616,6 +45778,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				signals: RouteSignal[];
 				triggerSummary: string;
 			}[];
+		}>;
+		move: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				id: string;
+				reasoning?: string | undefined;
+				workspaceId: string;
+			};
+			meta: object;
+			output: MoveToSpaceResult | {
+				proposalId: string;
+				reviewUrl?: string;
+				status: "proposed";
+			};
 		}>;
 		pause: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -54324,6 +54499,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					answerBy?: string | undefined;
 					consequence?: string | undefined;
 					dedupeKey?: string | undefined;
+					did?: string | undefined;
 					lookedAt?: {
 						id: string;
 						kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -54337,6 +54513,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					prompt?: string | undefined;
 					reversible?: boolean | undefined;
 					risk?: "high" | "low" | "medium" | undefined;
+					show?: {
+						id: string;
+						kind: "automation" | "document" | "entity" | "playbook" | "view";
+					}[] | undefined;
 					stakes?: "commitment" | "routine" | undefined;
 					urgency?: "now" | "today" | "whenever" | undefined;
 					yes?: {
@@ -54349,6 +54529,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					answerBy?: string | undefined;
 					consequence?: string | undefined;
 					dedupeKey?: string | undefined;
+					did?: string | undefined;
 					lookedAt?: {
 						id: string;
 						kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -54398,12 +54579,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					presentation?: "recommendation" | undefined;
 					reversible?: boolean | undefined;
 					risk?: "high" | "low" | "medium" | undefined;
+					show?: {
+						id: string;
+						kind: "automation" | "document" | "entity" | "playbook" | "view";
+					}[] | undefined;
 					stakes?: "commitment" | "routine" | undefined;
 					urgency?: "now" | "today" | "whenever" | undefined;
 				} | {
 					answerBy?: string | undefined;
 					consequence?: string | undefined;
 					dedupeKey?: string | undefined;
+					did?: string | undefined;
 					form: {
 						fields: {
 							constraints?: {
@@ -54428,12 +54614,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					mode: "form";
 					reversible?: boolean | undefined;
 					risk?: "high" | "low" | "medium" | undefined;
+					show?: {
+						id: string;
+						kind: "automation" | "document" | "entity" | "playbook" | "view";
+					}[] | undefined;
 					stakes?: "commitment" | "routine" | undefined;
 					urgency?: "now" | "today" | "whenever" | undefined;
 				} | {
 					answerBy?: string | undefined;
 					consequence?: string | undefined;
 					dedupeKey?: string | undefined;
+					did?: string | undefined;
 					lookedAt?: {
 						id: string;
 						kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -54441,6 +54632,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					mode: "act";
 					reversible?: boolean | undefined;
 					risk?: "high" | "low" | "medium" | undefined;
+					show?: {
+						id: string;
+						kind: "automation" | "document" | "entity" | "playbook" | "view";
+					}[] | undefined;
 					stakes?: "commitment" | "routine" | undefined;
 					steps?: string[] | undefined;
 					urgency?: "now" | "today" | "whenever" | undefined;
@@ -54449,6 +54644,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					answerBy?: string | undefined;
 					consequence?: string | undefined;
 					dedupeKey?: string | undefined;
+					did?: string | undefined;
 					lookedAt?: {
 						id: string;
 						kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -54473,6 +54669,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					};
 					reversible?: boolean | undefined;
 					risk?: "high" | "low" | "medium" | undefined;
+					show?: {
+						id: string;
+						kind: "automation" | "document" | "entity" | "playbook" | "view";
+					}[] | undefined;
 					stakes?: "commitment" | "routine" | undefined;
 					urgency?: "now" | "today" | "whenever" | undefined;
 				} | null | undefined;
@@ -54966,6 +55166,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
+						did?: string | undefined;
 						lookedAt?: {
 							id: string;
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -54979,6 +55180,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						prompt?: string | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
+						show?: {
+							id: string;
+							kind: "automation" | "document" | "entity" | "playbook" | "view";
+						}[] | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						urgency?: "now" | "today" | "whenever" | undefined;
 						yes?: {
@@ -54991,6 +55196,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
+						did?: string | undefined;
 						lookedAt?: {
 							id: string;
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -55040,12 +55246,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						presentation?: "recommendation" | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
+						show?: {
+							id: string;
+							kind: "automation" | "document" | "entity" | "playbook" | "view";
+						}[] | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
+						did?: string | undefined;
 						form: {
 							fields: {
 								constraints?: {
@@ -55070,12 +55281,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						mode: "form";
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
+						show?: {
+							id: string;
+							kind: "automation" | "document" | "entity" | "playbook" | "view";
+						}[] | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
+						did?: string | undefined;
 						lookedAt?: {
 							id: string;
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -55083,6 +55299,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						mode: "act";
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
+						show?: {
+							id: string;
+							kind: "automation" | "document" | "entity" | "playbook" | "view";
+						}[] | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						steps?: string[] | undefined;
 						urgency?: "now" | "today" | "whenever" | undefined;
@@ -55091,6 +55311,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
+						did?: string | undefined;
 						lookedAt?: {
 							id: string;
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -55115,6 +55336,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						};
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
+						show?: {
+							id: string;
+							kind: "automation" | "document" | "entity" | "playbook" | "view";
+						}[] | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						urgency?: "now" | "today" | "whenever" | undefined;
 					} | null | undefined;
@@ -56450,6 +56675,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
+						did?: string | undefined;
 						lookedAt?: {
 							id: string;
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -56463,6 +56689,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						prompt?: string | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
+						show?: {
+							id: string;
+							kind: "automation" | "document" | "entity" | "playbook" | "view";
+						}[] | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						urgency?: "now" | "today" | "whenever" | undefined;
 						yes?: {
@@ -56475,6 +56705,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
+						did?: string | undefined;
 						lookedAt?: {
 							id: string;
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -56524,12 +56755,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						presentation?: "recommendation" | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
+						show?: {
+							id: string;
+							kind: "automation" | "document" | "entity" | "playbook" | "view";
+						}[] | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
+						did?: string | undefined;
 						form: {
 							fields: {
 								constraints?: {
@@ -56554,12 +56790,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						mode: "form";
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
+						show?: {
+							id: string;
+							kind: "automation" | "document" | "entity" | "playbook" | "view";
+						}[] | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
+						did?: string | undefined;
 						lookedAt?: {
 							id: string;
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -56567,6 +56808,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						mode: "act";
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
+						show?: {
+							id: string;
+							kind: "automation" | "document" | "entity" | "playbook" | "view";
+						}[] | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						steps?: string[] | undefined;
 						urgency?: "now" | "today" | "whenever" | undefined;
@@ -56575,6 +56820,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
+						did?: string | undefined;
 						lookedAt?: {
 							id: string;
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -56599,6 +56845,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						};
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
+						show?: {
+							id: string;
+							kind: "automation" | "document" | "entity" | "playbook" | "view";
+						}[] | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						urgency?: "now" | "today" | "whenever" | undefined;
 					} | null | undefined;
@@ -56827,6 +57077,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -56840,6 +57091,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							prompt?: string | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 							yes?: {
@@ -56852,6 +57107,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -56901,12 +57157,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							presentation?: "recommendation" | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							form: {
 								fields: {
 									constraints?: {
@@ -56931,12 +57192,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							mode: "form";
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -56944,6 +57210,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							mode: "act";
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							steps?: string[] | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
@@ -56952,6 +57222,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -56976,6 +57247,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							};
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 						} | null | undefined;
@@ -57035,6 +57310,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -57048,6 +57324,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							prompt?: string | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 							yes?: {
@@ -57060,6 +57340,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -57109,12 +57390,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							presentation?: "recommendation" | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							form: {
 								fields: {
 									constraints?: {
@@ -57139,12 +57425,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							mode: "form";
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -57152,6 +57443,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							mode: "act";
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							steps?: string[] | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
@@ -57160,6 +57455,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -57184,6 +57480,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							};
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 						};
@@ -61049,6 +61349,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				detail?: "brief" | "full" | "sources" | undefined;
 				limit?: number | undefined;
+				projectId?: string | null | undefined;
 				query: string;
 				workspaceId?: string | null | undefined;
 			};
@@ -64746,6 +65047,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
+						did?: string | undefined;
 						lookedAt?: {
 							id: string;
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -64759,6 +65061,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						prompt?: string | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
+						show?: {
+							id: string;
+							kind: "automation" | "document" | "entity" | "playbook" | "view";
+						}[] | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						urgency?: "now" | "today" | "whenever" | undefined;
 						yes?: {
@@ -64771,6 +65077,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
+						did?: string | undefined;
 						lookedAt?: {
 							id: string;
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -64820,12 +65127,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						presentation?: "recommendation" | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
+						show?: {
+							id: string;
+							kind: "automation" | "document" | "entity" | "playbook" | "view";
+						}[] | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
+						did?: string | undefined;
 						form: {
 							fields: {
 								constraints?: {
@@ -64850,12 +65162,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						mode: "form";
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
+						show?: {
+							id: string;
+							kind: "automation" | "document" | "entity" | "playbook" | "view";
+						}[] | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
+						did?: string | undefined;
 						lookedAt?: {
 							id: string;
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -64863,6 +65180,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						mode: "act";
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
+						show?: {
+							id: string;
+							kind: "automation" | "document" | "entity" | "playbook" | "view";
+						}[] | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						steps?: string[] | undefined;
 						urgency?: "now" | "today" | "whenever" | undefined;
@@ -64871,6 +65192,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
+						did?: string | undefined;
 						lookedAt?: {
 							id: string;
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -64895,6 +65217,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						};
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
+						show?: {
+							id: string;
+							kind: "automation" | "document" | "entity" | "playbook" | "view";
+						}[] | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						urgency?: "now" | "today" | "whenever" | undefined;
 					} | null | undefined;
@@ -64962,6 +65288,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -64975,6 +65302,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							prompt?: string | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 							yes?: {
@@ -64987,6 +65318,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -65036,12 +65368,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							presentation?: "recommendation" | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							form: {
 								fields: {
 									constraints?: {
@@ -65066,12 +65403,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							mode: "form";
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -65079,6 +65421,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							mode: "act";
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							steps?: string[] | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
@@ -65087,6 +65433,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -65111,6 +65458,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							};
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 						} | null | undefined;
@@ -65170,6 +65521,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -65183,6 +65535,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							prompt?: string | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 							yes?: {
@@ -65195,6 +65551,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -65244,12 +65601,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							presentation?: "recommendation" | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							form: {
 								fields: {
 									constraints?: {
@@ -65274,12 +65636,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							mode: "form";
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -65287,6 +65654,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							mode: "act";
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							steps?: string[] | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
@@ -65295,6 +65666,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -65319,6 +65691,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							};
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 						};
@@ -66194,6 +66570,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
+						did?: string | undefined;
 						lookedAt?: {
 							id: string;
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -66207,6 +66584,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						prompt?: string | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
+						show?: {
+							id: string;
+							kind: "automation" | "document" | "entity" | "playbook" | "view";
+						}[] | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						urgency?: "now" | "today" | "whenever" | undefined;
 						yes?: {
@@ -66219,6 +66600,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
+						did?: string | undefined;
 						lookedAt?: {
 							id: string;
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -66268,12 +66650,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						presentation?: "recommendation" | undefined;
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
+						show?: {
+							id: string;
+							kind: "automation" | "document" | "entity" | "playbook" | "view";
+						}[] | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
+						did?: string | undefined;
 						form: {
 							fields: {
 								constraints?: {
@@ -66298,12 +66685,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						mode: "form";
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
+						show?: {
+							id: string;
+							kind: "automation" | "document" | "entity" | "playbook" | "view";
+						}[] | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						urgency?: "now" | "today" | "whenever" | undefined;
 					} | {
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
+						did?: string | undefined;
 						lookedAt?: {
 							id: string;
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -66311,6 +66703,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						mode: "act";
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
+						show?: {
+							id: string;
+							kind: "automation" | "document" | "entity" | "playbook" | "view";
+						}[] | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						steps?: string[] | undefined;
 						urgency?: "now" | "today" | "whenever" | undefined;
@@ -66319,6 +66715,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						answerBy?: string | undefined;
 						consequence?: string | undefined;
 						dedupeKey?: string | undefined;
+						did?: string | undefined;
 						lookedAt?: {
 							id: string;
 							kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -66343,6 +66740,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						};
 						reversible?: boolean | undefined;
 						risk?: "high" | "low" | "medium" | undefined;
+						show?: {
+							id: string;
+							kind: "automation" | "document" | "entity" | "playbook" | "view";
+						}[] | undefined;
 						stakes?: "commitment" | "routine" | undefined;
 						urgency?: "now" | "today" | "whenever" | undefined;
 					} | null | undefined;
@@ -66411,6 +66812,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -66424,6 +66826,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							prompt?: string | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 							yes?: {
@@ -66436,6 +66842,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -66485,12 +66892,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							presentation?: "recommendation" | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							form: {
 								fields: {
 									constraints?: {
@@ -66515,12 +66927,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							mode: "form";
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -66528,6 +66945,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							mode: "act";
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							steps?: string[] | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
@@ -66536,6 +66957,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -66560,6 +66982,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							};
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 						} | null | undefined;
@@ -66619,6 +67045,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -66632,6 +67059,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							prompt?: string | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 							yes?: {
@@ -66644,6 +67075,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -66693,12 +67125,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							presentation?: "recommendation" | undefined;
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							form: {
 								fields: {
 									constraints?: {
@@ -66723,12 +67160,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							mode: "form";
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 						} | {
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -66736,6 +67178,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							mode: "act";
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							steps?: string[] | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
@@ -66744,6 +67190,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							answerBy?: string | undefined;
 							consequence?: string | undefined;
 							dedupeKey?: string | undefined;
+							did?: string | undefined;
 							lookedAt?: {
 								id: string;
 								kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -66768,6 +67215,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							};
 							reversible?: boolean | undefined;
 							risk?: "high" | "low" | "medium" | undefined;
+							show?: {
+								id: string;
+								kind: "automation" | "document" | "entity" | "playbook" | "view";
+							}[] | undefined;
 							stakes?: "commitment" | "routine" | undefined;
 							urgency?: "now" | "today" | "whenever" | undefined;
 						};
@@ -67113,6 +67564,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		agentGithubPush: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				grant: AgentGithubPushGrant | null;
+			};
+		}>;
 		consoleView: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -67122,6 +67580,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
+				agentGithubPush: AgentGithubPushGrant | null;
 				customEntityTypes: CustomEntityType[] | null;
 				customTheme: CustomTheme | null;
 				defaultTemplates: DefaultTemplates | null;
@@ -67203,6 +67662,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				pins: RailPin[];
+			};
+		}>;
+		setAgentGithubPush: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				repositories: string[] | null;
+			};
+			meta: object;
+			output: {
+				grant: AgentGithubPushGrant | null;
 			};
 		}>;
 		setCompanionMode: import("@trpc/server").TRPCMutationProcedure<{
@@ -78562,6 +79030,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								answerBy?: string | undefined;
 								consequence?: string | undefined;
 								dedupeKey?: string | undefined;
+								did?: string | undefined;
 								lookedAt?: {
 									id: string;
 									kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -78575,6 +79044,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								prompt?: string | undefined;
 								reversible?: boolean | undefined;
 								risk?: "high" | "low" | "medium" | undefined;
+								show?: {
+									id: string;
+									kind: "automation" | "document" | "entity" | "playbook" | "view";
+								}[] | undefined;
 								stakes?: "commitment" | "routine" | undefined;
 								urgency?: "now" | "today" | "whenever" | undefined;
 								yes?: {
@@ -78587,6 +79060,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								answerBy?: string | undefined;
 								consequence?: string | undefined;
 								dedupeKey?: string | undefined;
+								did?: string | undefined;
 								lookedAt?: {
 									id: string;
 									kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -78636,12 +79110,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								presentation?: "recommendation" | undefined;
 								reversible?: boolean | undefined;
 								risk?: "high" | "low" | "medium" | undefined;
+								show?: {
+									id: string;
+									kind: "automation" | "document" | "entity" | "playbook" | "view";
+								}[] | undefined;
 								stakes?: "commitment" | "routine" | undefined;
 								urgency?: "now" | "today" | "whenever" | undefined;
 							} | {
 								answerBy?: string | undefined;
 								consequence?: string | undefined;
 								dedupeKey?: string | undefined;
+								did?: string | undefined;
 								form: {
 									fields: {
 										constraints?: {
@@ -78666,12 +79145,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								mode: "form";
 								reversible?: boolean | undefined;
 								risk?: "high" | "low" | "medium" | undefined;
+								show?: {
+									id: string;
+									kind: "automation" | "document" | "entity" | "playbook" | "view";
+								}[] | undefined;
 								stakes?: "commitment" | "routine" | undefined;
 								urgency?: "now" | "today" | "whenever" | undefined;
 							} | {
 								answerBy?: string | undefined;
 								consequence?: string | undefined;
 								dedupeKey?: string | undefined;
+								did?: string | undefined;
 								lookedAt?: {
 									id: string;
 									kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -78679,6 +79163,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								mode: "act";
 								reversible?: boolean | undefined;
 								risk?: "high" | "low" | "medium" | undefined;
+								show?: {
+									id: string;
+									kind: "automation" | "document" | "entity" | "playbook" | "view";
+								}[] | undefined;
 								stakes?: "commitment" | "routine" | undefined;
 								steps?: string[] | undefined;
 								urgency?: "now" | "today" | "whenever" | undefined;
@@ -78687,6 +79175,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								answerBy?: string | undefined;
 								consequence?: string | undefined;
 								dedupeKey?: string | undefined;
+								did?: string | undefined;
 								lookedAt?: {
 									id: string;
 									kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -78711,6 +79200,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								};
 								reversible?: boolean | undefined;
 								risk?: "high" | "low" | "medium" | undefined;
+								show?: {
+									id: string;
+									kind: "automation" | "document" | "entity" | "playbook" | "view";
+								}[] | undefined;
 								stakes?: "commitment" | "routine" | undefined;
 								urgency?: "now" | "today" | "whenever" | undefined;
 							} | null | undefined;
@@ -78779,6 +79272,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									answerBy?: string | undefined;
 									consequence?: string | undefined;
 									dedupeKey?: string | undefined;
+									did?: string | undefined;
 									lookedAt?: {
 										id: string;
 										kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -78792,6 +79286,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									prompt?: string | undefined;
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
+									show?: {
+										id: string;
+										kind: "automation" | "document" | "entity" | "playbook" | "view";
+									}[] | undefined;
 									stakes?: "commitment" | "routine" | undefined;
 									urgency?: "now" | "today" | "whenever" | undefined;
 									yes?: {
@@ -78804,6 +79302,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									answerBy?: string | undefined;
 									consequence?: string | undefined;
 									dedupeKey?: string | undefined;
+									did?: string | undefined;
 									lookedAt?: {
 										id: string;
 										kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -78853,12 +79352,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									presentation?: "recommendation" | undefined;
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
+									show?: {
+										id: string;
+										kind: "automation" | "document" | "entity" | "playbook" | "view";
+									}[] | undefined;
 									stakes?: "commitment" | "routine" | undefined;
 									urgency?: "now" | "today" | "whenever" | undefined;
 								} | {
 									answerBy?: string | undefined;
 									consequence?: string | undefined;
 									dedupeKey?: string | undefined;
+									did?: string | undefined;
 									form: {
 										fields: {
 											constraints?: {
@@ -78883,12 +79387,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									mode: "form";
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
+									show?: {
+										id: string;
+										kind: "automation" | "document" | "entity" | "playbook" | "view";
+									}[] | undefined;
 									stakes?: "commitment" | "routine" | undefined;
 									urgency?: "now" | "today" | "whenever" | undefined;
 								} | {
 									answerBy?: string | undefined;
 									consequence?: string | undefined;
 									dedupeKey?: string | undefined;
+									did?: string | undefined;
 									lookedAt?: {
 										id: string;
 										kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -78896,6 +79405,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									mode: "act";
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
+									show?: {
+										id: string;
+										kind: "automation" | "document" | "entity" | "playbook" | "view";
+									}[] | undefined;
 									stakes?: "commitment" | "routine" | undefined;
 									steps?: string[] | undefined;
 									urgency?: "now" | "today" | "whenever" | undefined;
@@ -78904,6 +79417,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									answerBy?: string | undefined;
 									consequence?: string | undefined;
 									dedupeKey?: string | undefined;
+									did?: string | undefined;
 									lookedAt?: {
 										id: string;
 										kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -78928,6 +79442,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									};
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
+									show?: {
+										id: string;
+										kind: "automation" | "document" | "entity" | "playbook" | "view";
+									}[] | undefined;
 									stakes?: "commitment" | "routine" | undefined;
 									urgency?: "now" | "today" | "whenever" | undefined;
 								} | null | undefined;
@@ -78987,6 +79505,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									answerBy?: string | undefined;
 									consequence?: string | undefined;
 									dedupeKey?: string | undefined;
+									did?: string | undefined;
 									lookedAt?: {
 										id: string;
 										kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -79000,6 +79519,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									prompt?: string | undefined;
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
+									show?: {
+										id: string;
+										kind: "automation" | "document" | "entity" | "playbook" | "view";
+									}[] | undefined;
 									stakes?: "commitment" | "routine" | undefined;
 									urgency?: "now" | "today" | "whenever" | undefined;
 									yes?: {
@@ -79012,6 +79535,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									answerBy?: string | undefined;
 									consequence?: string | undefined;
 									dedupeKey?: string | undefined;
+									did?: string | undefined;
 									lookedAt?: {
 										id: string;
 										kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -79061,12 +79585,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									presentation?: "recommendation" | undefined;
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
+									show?: {
+										id: string;
+										kind: "automation" | "document" | "entity" | "playbook" | "view";
+									}[] | undefined;
 									stakes?: "commitment" | "routine" | undefined;
 									urgency?: "now" | "today" | "whenever" | undefined;
 								} | {
 									answerBy?: string | undefined;
 									consequence?: string | undefined;
 									dedupeKey?: string | undefined;
+									did?: string | undefined;
 									form: {
 										fields: {
 											constraints?: {
@@ -79091,12 +79620,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									mode: "form";
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
+									show?: {
+										id: string;
+										kind: "automation" | "document" | "entity" | "playbook" | "view";
+									}[] | undefined;
 									stakes?: "commitment" | "routine" | undefined;
 									urgency?: "now" | "today" | "whenever" | undefined;
 								} | {
 									answerBy?: string | undefined;
 									consequence?: string | undefined;
 									dedupeKey?: string | undefined;
+									did?: string | undefined;
 									lookedAt?: {
 										id: string;
 										kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -79104,6 +79638,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									mode: "act";
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
+									show?: {
+										id: string;
+										kind: "automation" | "document" | "entity" | "playbook" | "view";
+									}[] | undefined;
 									stakes?: "commitment" | "routine" | undefined;
 									steps?: string[] | undefined;
 									urgency?: "now" | "today" | "whenever" | undefined;
@@ -79112,6 +79650,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									answerBy?: string | undefined;
 									consequence?: string | undefined;
 									dedupeKey?: string | undefined;
+									did?: string | undefined;
 									lookedAt?: {
 										id: string;
 										kind: "automation" | "document" | "entity" | "playbook" | "view";
@@ -79136,6 +79675,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 									};
 									reversible?: boolean | undefined;
 									risk?: "high" | "low" | "medium" | undefined;
+									show?: {
+										id: string;
+										kind: "automation" | "document" | "entity" | "playbook" | "view";
+									}[] | undefined;
 									stakes?: "commitment" | "routine" | undefined;
 									urgency?: "now" | "today" | "whenever" | undefined;
 								};

@@ -1,7 +1,7 @@
 /**
  * A document's time, folded from its four sources: a waiting change leads
  * and is never counted twice, past requests are the history line's acts,
- * versions and comments join them newest first, filters narrow and count,
+ * acts and comments join them newest first, filters narrow and count,
  * a failed source is carried (never folded into empty), days group in the
  * viewer's zone and the cap keeps whole days' order.
  */
@@ -49,7 +49,6 @@ const ok = <T>(items: T[]): Source<T> => ({ status: "ok", items });
 const empty: TimeSources = {
   waiting: ok([]),
   acts: ok([]),
-  versions: ok([]),
   comments: ok([]),
 };
 const waitingFact = (id: string, mins: number) => ({
@@ -58,15 +57,6 @@ const waitingFact = (id: string, mins: number) => ({
   heading: "Update the report",
   actor: { kind: "agent" as const, name: "Claude", you: false },
   session: null,
-});
-const version = (id: string, mins: number, author = "user") => ({
-  id,
-  version: 3,
-  message: "Before the rewrite",
-  author,
-  createdBy: "u-1",
-  authorName: "Antoine",
-  createdAt: ago(mins),
 });
 const thread = (id: string, mins: number) => ({
   id,
@@ -84,26 +74,25 @@ describe("the time feed", () => {
         ...empty,
         waiting: ok([waitingFact("p-w", 5)]),
         acts: ok([act("p-w", 5, { outcome: "proposed" }), act("p-1", 60)]),
-        versions: ok([version("v-1", 30)]),
+        comments: ok([thread("c-1", 30)]),
       },
       "u-1"
     );
-    expect(m.rows.map((r) => r.kind)).toEqual(["waiting", "version", "act"]);
+    expect(m.rows.map((r) => r.kind)).toEqual(["waiting", "comment", "act"]);
     expect(m.waitingCount).toBe(1);
   });
 
-  it("orders the past newest first across the three sources", () => {
+  it("orders the past newest first across its sources", () => {
     const m = timeModel(
       {
         ...empty,
-        acts: ok([act("p-1", 120)]),
-        versions: ok([version("v-1", 30)]),
+        acts: ok([act("p-1", 120), act("p-2", 30)]),
         comments: ok([thread("c-1", 60)]),
       },
       "u-1"
     );
     expect(m.rows.map((r) => r.key)).toEqual([
-      "version:v-1",
+      "act:p-2",
       "comment:c-1",
       "act:p-1",
     ]);
@@ -115,35 +104,17 @@ describe("the time feed", () => {
         ...empty,
         waiting: ok([waitingFact("p-w", 5)]),
         acts: ok([act("p-1", 120)]),
-        versions: ok([version("v-1", 30), version("v-2", 40)]),
-        comments: ok([thread("c-1", 60)]),
+        comments: ok([thread("c-1", 60), thread("c-2", 70)]),
       },
       "u-1"
     );
-    expect(m.counts).toEqual({ all: 5, comments: 1, changes: 2, versions: 2 });
-    expect(filteredRows(m.rows, "versions").map((r) => r.kind)).toEqual([
-      "version",
-      "version",
+    // Versions are not feed rows: the Versions section counts its own.
+    expect(m.counts).toEqual({ all: 4, comments: 2, changes: 2 });
+    expect(filteredRows(m.rows, "comments").map((r) => r.kind)).toEqual([
+      "comment",
+      "comment",
     ]);
-    expect(filteredRows(m.rows, "all")).toHaveLength(5);
-  });
-
-  it("names the viewer's own version and an agent's, and the pod's checkpoint", () => {
-    const m = timeModel(
-      {
-        ...empty,
-        versions: ok([
-          version("v-me", 1),
-          version("v-ai", 2, "ai"),
-          version("v-sys", 3, "system"),
-        ]),
-      },
-      "u-1"
-    );
-    const actors = m.rows.map((r) => (r.kind === "version" ? r.actor : null));
-    expect(actors[0]).toMatchObject({ kind: "person", you: true });
-    expect(actors[1]).toMatchObject({ kind: "agent", you: false });
-    expect(actors[2]).toMatchObject({ kind: "pod" });
+    expect(filteredRows(m.rows, "all")).toHaveLength(4);
   });
 
   it("carries a failed source and still draws the others (never folds it into empty)", () => {
@@ -151,12 +122,12 @@ describe("the time feed", () => {
     const m = timeModel(
       {
         ...empty,
-        versions: { status: "failed", retry },
+        acts: { status: "failed", retry },
         comments: ok([thread("c-1", 60)]),
       },
       "u-1"
     );
-    expect(m.failed).toEqual([{ key: "versions", retry }]);
+    expect(m.failed).toEqual([{ key: "acts", retry }]);
     expect(m.rows).toHaveLength(1);
     expect(m.settled).toBe(false);
   });
@@ -172,7 +143,7 @@ describe("the time feed", () => {
 describe("days and the cap", () => {
   const rows = (mins: number[]) =>
     timeModel(
-      { ...empty, versions: ok(mins.map((m, i) => version(`v-${i}`, m))) },
+      { ...empty, comments: ok(mins.map((m, i) => thread(`c-${i}`, m))) },
       null
     ).rows;
 

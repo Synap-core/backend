@@ -3,14 +3,20 @@
 /**
  * `TimePanel` — a document's time in the beside panel (time-dimension plan
  * 3c716c27, founder 6 Dec 2026: one feed with filters, docked as a column).
- * It reads its four sources through doors that exist, TOGETHER (none waits
- * for the slowest), and hands the answers to `timeModel`:
+ * It reads its sources through doors that exist, TOGETHER (none waits for
+ * the slowest), and hands the answers to `timeModel`:
  *
  *   waiting   `proposals.list` by target, pending (`pendingChangesInput`:
  *             the object door's own read, so one cache answers both)
  *   acts      `activity.list({ subject })`, the requests and their decisions
- *   versions  `documents.listVersions`
  *   comments  `comments.list` (open threads)
+ *
+ * Its versions are the Versions section (`versions-section.tsx`, versions
+ * plan b24e4f1a): releases first, read through `documents.versions.list`
+ * (`use-document-versions.ts`), so no release is dropped by a row cap. A
+ * version opens on the document's page, read-only (`?at=`, the page's
+ * address); "Make release" is offered to whoever may edit the document
+ * (`documents.get`'s `canEdit`, the page's own read), and the pod decides.
  *
  * Each source fails ALONE: the others still draw, and the failed one says so
  * with its own Try again (`source failed`, never "nothing happened"). The
@@ -27,7 +33,7 @@ import {
 } from "@synap-core/types/proposals";
 import { proposalHeading } from "@synap-core/types/proposals/readings";
 import { trpc } from "../../../../lib/trpc";
-import { useT } from "../../../../lib/i18n/locale-provider";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { LG_UP, useMediaQuery } from "../../../../lib/use-media-query";
 import { useBeside } from "../../beside/beside-host";
 import { HISTORY_LINE_READ } from "../history/history-line-model";
@@ -36,15 +42,16 @@ import type { WaitingProposal } from "../history/history-line";
 import { TIME_CATALOGS } from "./copy";
 import { TimePanelView } from "./time-panel-view";
 import {
-  TIME_VERSIONS_READ,
   timeModel,
   type Source,
   type ThreadFacts,
   type TimeActor,
   type TimeFilter,
-  type VersionFacts,
   type WaitingFacts,
 } from "./time-panel-model";
+import { useDocumentVersions } from "./use-document-versions";
+import { useVersionAddress } from "./use-version-address";
+import { VersionsSection } from "./versions-section";
 
 /** A read as a source: loading, failed with its own retry, or its items. */
 function sourceOf<Q extends { isError: boolean; refetch: () => unknown }, T>(
@@ -105,10 +112,6 @@ export function TimePanel({ documentId }: { documentId: string }) {
     { subject: { kind: "document", id: documentId }, limit: HISTORY_LINE_READ },
     { staleTime: 30_000 }
   );
-  const versions = trpc.documents.listVersions.useQuery(
-    { documentId, limit: TIME_VERSIONS_READ },
-    { staleTime: 30_000 }
-  );
   const comments = trpc.comments.list.useQuery(
     { object: { type: "document", id: documentId }, state: "open" },
     { staleTime: 30_000 }
@@ -132,12 +135,6 @@ export function TimePanel({ documentId }: { documentId: string }) {
             acts,
             acts.data ? (acts.data.items as ActivityRow[]) : undefined
           ),
-          versions: sourceOf(
-            versions,
-            versions.data
-              ? (versions.data.versions as unknown as VersionFacts[])
-              : undefined
-          ),
           comments: sourceOf(
             comments,
             comments.data
@@ -153,12 +150,41 @@ export function TimePanel({ documentId }: { documentId: string }) {
       waiting.isError,
       acts.data,
       acts.isError,
-      versions.data,
-      versions.isError,
       comments.data,
       comments.isError,
       me.data?.id,
     ]
+  );
+
+  const viewerId = me.data?.id ?? null;
+  const versions = useDocumentVersions(documentId, viewerId);
+  // Whoever may edit is offered Make release; the pod says who may release.
+  // The page's own read (same input): one cache answers both.
+  const doc = trpc.documents.get.useQuery(
+    { documentId, format: "raw" },
+    { retry: false, staleTime: 30_000 }
+  );
+  const canRelease = doc.data?.canEdit === true;
+  const t = useT(TIME_CATALOGS);
+  const locale = useConsoleLocale();
+  const { address, go } = useVersionAddress();
+  // The release just made: its row takes focus once the list shows it.
+  const [landedId, setLandedId] = useState<string | null>(null);
+  const renderVersions = (capped: boolean) => (
+    <VersionsSection
+      documentId={documentId}
+      model={versions.model}
+      t={t}
+      locale={locale}
+      canRelease={canRelease}
+      reading={address}
+      capped={capped}
+      onOpen={go}
+      loadMore={versions.loadMore}
+      loadingMore={versions.loadingMore}
+      landedId={landedId}
+      onReleased={setLandedId}
+    />
   );
 
   return (
@@ -167,6 +193,7 @@ export function TimePanel({ documentId }: { documentId: string }) {
       filter={filter}
       onFilter={setFilter}
       online={online}
+      versions={renderVersions}
     />
   );
 }

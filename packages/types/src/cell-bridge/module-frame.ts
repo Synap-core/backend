@@ -163,12 +163,12 @@ export interface CellFrameInitContext {
    */
   hostInset?: CellFrameHostInset;
   /**
-   * Frame contract 47: the frame contract this host answers
+   * Frame contract 48: the frame contract this host answers
    * (`CELL_BRIDGE_CONTRACT_VERSION`), stamped on every init by the shared
    * frame host (`createCellFrameHost`). A frame reads it before it asks for
    * what a newer contract added (the base kit through the module door,
    * `FRAME_BASE_KIT_MIN_CONTRACT`), so an older host is told at once, never
-   * after a timeout. Absent: a host before 47.
+   * after a timeout. Absent: a host before 48.
    */
   hostContract?: number;
 }

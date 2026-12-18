@@ -1017,13 +1017,16 @@ export type SlotAsk = Ask;
 
 /**
  * The ask as a READER sees it: the owed read stamps a server-resolved `title`
- * on each `lookedAt` ref ({@link SlotAskLookedAt}), which `Ask` (the write
+ * on each `lookedAt` and hand-back `show` ref ({@link SlotAskLookedAt}), which `Ask` (the write
  * shape: `{kind, id}` only) does not carry. Distributive over the modes, so
  * the union stays a union. The write path keeps {@link SlotAsk}.
  */
 export type SlotAskRead = Ask extends infer A
   ? A extends unknown
-    ? Omit<A, "lookedAt"> & { lookedAt?: SlotAskLookedAt[] }
+    ? Omit<A, "lookedAt" | "show"> & {
+        lookedAt?: SlotAskLookedAt[];
+        show?: SlotAskLookedAt[];
+      }
     : never
   : never;
 

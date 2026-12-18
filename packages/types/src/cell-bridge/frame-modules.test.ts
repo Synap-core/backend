@@ -22,7 +22,7 @@ describe("the module door's messages (contract v12)", () => {
     });
   });
 
-  it("a request may name the base kit (contract 47: a frame without it draws a live embed)", () => {
+  it("a request may name the base kit (contract 48: a frame without it draws a live embed)", () => {
     expect(
       parseFrameModuleRequest({
         type: FRAME_MODULE_GET_TYPE,
