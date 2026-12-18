@@ -424,6 +424,47 @@ describe("signals: session.needs_you in needs-you (session.room_update retired)"
     ]);
   });
 
+  it("a grade folded under its open question is ONE headline card, and the count says 1 (finding 70f4b9fd)", async () => {
+    // Live: the fold (L6b) hid the grade from the count, not from the rows.
+    const s = await seedSession();
+    const at = new Date(Date.now() - 3_600_000).toISOString();
+    const ask = (label: string, extra: object = {}) => ({
+      label,
+      kind: "decision",
+      owner: "human",
+      status: "pending",
+      blockedReason: "decision",
+      askedBy: "agent-1",
+      owedSince: at,
+      ask: { mode: "confirm" },
+      ...extra,
+    });
+    await q(
+      `update focus_sessions set expected_outputs = $2::jsonb where id = $1`,
+      [
+        s,
+        JSON.stringify([
+          ask("États lisibles à 34 px", { key: "lisible-34px" }),
+          ask("Check: États lisibles à 34 px", {
+            kind: "criterion",
+            criterionKey: "check-etats",
+            foldedInto: { key: "lisible-34px", at },
+          }),
+        ]),
+      ]
+    );
+
+    const read = await caller().needsYou({});
+    expect(read.rows.needs_you.map((r) => r.title)).toEqual([
+      "États lisibles à 34 px",
+    ]);
+    expect(read.count.folds.needsYou).toBe(1);
+    expect(read.count.needsYou).toBe(read.rows.needs_you.length);
+    expect((await list()).map((r) => r.title)).toEqual([
+      "États lisibles à 34 px",
+    ]);
+  });
+
   it("an agent UPDATE post in the room is not an open question", async () => {
     const channelId = randomUUID();
     const s = await seedSession({ channelId });
