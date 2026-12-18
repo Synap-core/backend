@@ -116,7 +116,7 @@ describe.skipIf(!env.timescale)("event projections (live)", () => {
         await tx`
           INSERT INTO events (id, type, subject_id, subject_type, data, user_id)
           VALUES (${id}, 'dev.repo_snapshot', ${repo}, 'repo_snapshot',
-                  ${sql.json({ repo })}, 'l1-live-test')`;
+                  ${JSON.stringify({ repo })}::jsonb, 'l1-live-test')`;
         const rows = await tx<{ event_id: string }[]>`
           SELECT event_id FROM repo_state WHERE repo = ${repo}`;
         projected = rows.map((r) => r.event_id);
