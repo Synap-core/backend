@@ -50,25 +50,27 @@ One `until` grammar for every wait: `{ moves: "<subjectType>:<id>", to?: "<statu
 const made = await createWait(tx, {
   userId,
   workspaceId,
-  subjectType: "focus_session",
-  subjectId: sessionId,
+  subjectType: "entity",
+  subjectId: invoiceId,
   until: { moves: `entity:${contractId}`, to: "signed" },
-  then: { kind: "wake_session" },
+  then: { kind: "move_status", params: { to: "due" } },
   lapsesAt,
   onLapse: { kind: "notify" },
   origin: "contract-signature",
 });
 // made.status: "created" | "exists" (the same Wait already waits) | "invalid"
 
-registerWaitEffect("wake_session", {
-  async apply(tx, { wait }) {
-    const moved = await wakeSession(tx, wait.subjectId);
+registerWaitEffect("move_status", {
+  async apply(tx, { wait, effect }) {
+    const moved = await moveInvoice(tx, wait.subjectId, effect.params?.to);
     // A target gone, moved first or refused is an ANSWER: the Wait ends.
     if (!moved) return { status: "lost", outcomeCode: "moved_first" };
     return { status: "applied" };
   },
 });
 ```
+
+To wake the agent working a session, do not register anything: `wake_session` is built in (filled at boot, `wake-session-wait.ts`). Give the Wait the session as its subject and say what the agent is told in `then.params`: `reason` (the pod's one line), `context` and `evidence` (`{ text, source }`), both passed to the agent fenced as data. It calls the one wake door (`wakeSessionHolder`) once per Wait; registering `wake_session` again would replace it.
 
 Return `lost` for every permanent refusal. Throw ONLY for a transient fault (a lost connection, a timeout): a throw leaves the Wait waiting and it is tried again, so a handler that throws on a refusal is a Wait that never ends.
 
