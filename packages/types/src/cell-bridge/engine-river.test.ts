@@ -397,6 +397,16 @@ describe("engineRiverModel", () => {
         expect(
           engineRiverMembers(model, { kind: "box", column, key: b.key })
         ).toHaveLength(b.count);
+    // "Run by hand" is automations (a manual trigger): it stays in When with its count; only the
+    // processes a person starts with no automation in between leave the river.
+    const hand = engineRiverMembers(model, {
+      kind: "box",
+      column: 0,
+      key: "hand",
+    });
+    expect(hand).toHaveLength(30);
+    expect(hand.every((n) => n.type === "automation")).toBe(true);
+    expect(hand.every((n) => n.trigger?.type === "manual")).toBe(true);
     const none = engineRiverModel(founderAnswer(0));
     expect(none.personStarted).toBe(0);
     expect(none.columns).toEqual(model.columns);
