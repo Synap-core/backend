@@ -407,7 +407,7 @@ describe("an automation's page", () => {
     const html = renderAutomation();
     const tabs = [
       ...html.matchAll(/role="tab"[^>]*>([\s\S]*?)<\/button>/g),
-    ].map((m) => text(m[1]!));
+    ].map((m) => text(m[1]!).trim());
     expect(tabs).toEqual(["Overview", "Map", "Runs (12931)"]);
     const page = text(html);
     expect(page).toContain("What it does");

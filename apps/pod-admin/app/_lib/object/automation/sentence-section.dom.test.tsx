@@ -95,10 +95,15 @@ function type(input: HTMLInputElement, value: string) {
 
 async function press(button: HTMLButtonElement | undefined) {
   expect(button).toBeDefined();
+  // A click with no pointer is a virtual press: react-aria's `usePress` (under
+  // HeroUI's Button) answers it with onPress, as it does for a keyboard user.
   await act(async () => {
     button!.click();
   });
-  // HeroUI's Button answers press on pointer events; a click covers jsdom.
+  // A save awaits the door, then the invalidations: let every step of it land.
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
 }
 
 describe("the sentence, edited in place", () => {
