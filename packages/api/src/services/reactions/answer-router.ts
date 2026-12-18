@@ -268,8 +268,14 @@ export class AnswerNotActedYetError extends Error {
   }
 }
 
-/** The notice an answer not fully acted on raises: one per answer. */
-export const ANSWER_NOT_ACTED_NOTIFICATION_TYPE = "session.answer_not_acted";
+/**
+ * The notice an answer not fully acted on raises: one per answer. Written as
+ * `type: "…"` on purpose: the producer tripwire
+ * (`notifications/notification-producer-allowlist.test.ts`) finds a registry
+ * type's producer by its literal next to `type:` or `notificationType`.
+ */
+const answerNotActedNotice = { type: "session.answer_not_acted" } as const;
+export const ANSWER_NOT_ACTED_NOTIFICATION_TYPE = answerNotActedNotice.type;
 
 /** One notice per answer: its session and its time. Pure. */
 function answerNotActedGroupKey(answered: AnsweredQuestion): string {
