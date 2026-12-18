@@ -326,5 +326,15 @@
  *      river needs 42: a pod on 41 sends no categories (the frame then
  *      keeps its pill map). From 42 the shape holds the `river`
  *      map selection type.
+ *  43  a playbook's run, drawable (finding bb3d3374): `sessions.get` answers
+ *      the lean session read AND `process`, the process its run follows
+ *      (`sessionGetAnswer`, `SessionProcessFrame`: its playbook and its
+ *      stages, the session's own first, else the run's frozen definition,
+ *      else its playbook's; `unavailable` when that read failed, never an
+ *      empty process). The lean
+ *      read names no step and no playbook, so a run cell built for 42 had
+ *      nothing to draw. A bundle that draws a run needs 43: a pod on 42 sends
+ *      no process, so it holds the bundle. The op tables are unchanged: the
+ *      recorded shape is 42's.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 42;
+export const CELL_BRIDGE_CONTRACT_VERSION = 43;
