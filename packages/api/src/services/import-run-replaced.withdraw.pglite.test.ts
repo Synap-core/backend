@@ -96,7 +96,9 @@ beforeAll(async () => {
     (v): v is PgTable =>
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
-  for (const t of new Map(tables.map((t) => [getTableConfig(t).name, t])).values())
+  for (const t of new Map(
+    tables.map((t) => [getTableConfig(t).name, t])
+  ).values())
     await h.client!.exec(ddlFor(t));
   await q(`insert into users (id, email) values ($1, 'owner@x.test')`, [OWNER]);
 }, 120_000);

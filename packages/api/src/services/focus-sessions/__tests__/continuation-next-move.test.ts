@@ -953,7 +953,10 @@ describe("deriveNextMove — an import run whose work went to another run (findi
         replacedBy: { sessionId: "new-run", reason: "superseded" },
       })
     );
-    expect(move).toMatchObject({ kind: "waiting_on_session", sessionId: "new-run" });
+    expect(move).toMatchObject({
+      kind: "waiting_on_session",
+      sessionId: "new-run",
+    });
     expect(move.reason).toContain("this run's proposal was replaced");
   });
 

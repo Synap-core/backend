@@ -679,9 +679,8 @@ export async function withdrawOwnProposal(
   // replaced it when a re-run superseded it, instead of staying "working"
   // (finding 9ac8772b). Never throws.
   if (proposal.proposalType === "import.graph") {
-    const { settleImportRunOfEndedProposal } = await import(
-      "../services/import/run-replaced.js"
-    );
+    const { settleImportRunOfEndedProposal } =
+      await import("../services/import/run-replaced.js");
     await settleImportRunOfEndedProposal({
       proposalId,
       sessionId: proposal.sessionId ?? null,

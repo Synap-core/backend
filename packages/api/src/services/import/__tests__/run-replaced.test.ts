@@ -47,7 +47,12 @@ describe("settleImportRunOfEndedProposal", () => {
   it("a superseded run records and names the run that replaced it, then closes", async () => {
     const d = deps();
     await settleImportRunOfEndedProposal(
-      { proposalId: "p-old", sessionId: "run-old", userId: "u", supersededBy: "p-new" },
+      {
+        proposalId: "p-old",
+        sessionId: "run-old",
+        userId: "u",
+        supersededBy: "p-new",
+      },
       d
     );
     expect(d.markReplaced).toHaveBeenCalledWith({
@@ -80,7 +85,12 @@ describe("settleImportRunOfEndedProposal", () => {
   it("a run that still holds an undecided proposal stays open", async () => {
     const d = deps({ undecidedInSession: vi.fn(async () => 1) });
     await settleImportRunOfEndedProposal(
-      { proposalId: "p-old", sessionId: "run-old", userId: "u", supersededBy: "p-new" },
+      {
+        proposalId: "p-old",
+        sessionId: "run-old",
+        userId: "u",
+        supersededBy: "p-new",
+      },
       d
     );
     expect(d.markReplaced).not.toHaveBeenCalled();

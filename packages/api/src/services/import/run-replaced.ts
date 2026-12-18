@@ -44,9 +44,8 @@ export async function markRunReplaced(input: {
   replacedBy: RunReplacedBy;
 }): Promise<void> {
   try {
-    const { recordSessionRunManifest } = await import(
-      "../intake/record-session-run-manifest.js"
-    );
+    const { recordSessionRunManifest } =
+      await import("../intake/record-session-run-manifest.js");
     await recordSessionRunManifest({
       sessionId: input.sessionId,
       userId: input.userId,
@@ -150,9 +149,8 @@ const defaultDeps: SettleRunDeps = {
   },
   markReplaced: markRunReplaced,
   async close({ sessionId, userId, summary }) {
-    const { completeFocusSession } = await import(
-      "../focus-sessions/complete-session.js"
-    );
+    const { completeFocusSession } =
+      await import("../focus-sessions/complete-session.js");
     await completeFocusSession({ sessionId, userId, summary });
   },
 };

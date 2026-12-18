@@ -425,7 +425,8 @@ function readReplacedBy(raw: unknown): RunReplacedBy | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const r = raw as Record<string, unknown>;
   if (typeof r.sessionId !== "string" || r.sessionId === "") return undefined;
-  if (r.reason !== "superseded" && r.reason !== "deduplicated") return undefined;
+  if (r.reason !== "superseded" && r.reason !== "deduplicated")
+    return undefined;
   return { sessionId: r.sessionId, reason: r.reason };
 }
 
