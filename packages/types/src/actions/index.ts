@@ -98,7 +98,7 @@ export type BlockActionResult = (typeof BLOCK_ACTION_RESULTS)[number];
  *     `reason` (the person's words). Its door refuses a decided request
  *     (stale) and re-checks the same ladder.
  *   stop-session → `focusSessions.detachAgent` with `removeAs: "stop"`, on
- *     a session (a child card of a session's room, frame contract 40): the
+ *     a session (a child card of a session's room, frame contract 42): the
  *     agent that holds it (`agentId`, bound by the card's read, never picked
  *     by the person) is taken off and its run ends now, fenced with the
  *     cause `stop` and the person named (the orchestration wave's child acts,

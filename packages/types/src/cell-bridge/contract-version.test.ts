@@ -152,7 +152,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   39: "a01d00bf86f69fcf5040a658f7b5007311b8893635f74b8fdc49a4915f2506d4",
   40: "5b5e7db68635696fabe7589a99023f1787761f6a781968a4d705430995c1a303",
   41: "eb94deef8671906c8a84b91d68b0c2267c585877183736a5d3591eeb26a9213f",
-  42: "to-record",
+  42: "1b58beeb082d180a2f9c7c74d71d3992b29789a60b90a9f3a7b1d99c52e96601",
 };
 
 describe("the frame contract's version", () => {
@@ -342,8 +342,8 @@ describe("the frame contract's version", () => {
     ]);
   });
 
-  it("is at least 40 from a session's room cards on (sessions.room, Stop a child's run)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(40);
+  it("is at least 42 from a session's room cards on (sessions.room, Stop a child's run)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(42);
     expect(CELL_BRIDGE_READ_OPS["sessions.room"]).toEqual(["channelId"]);
     expect(BLOCK_ACTION_SLUGS).toContain("stop-session");
   });

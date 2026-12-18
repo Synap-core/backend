@@ -40,7 +40,7 @@
  * nothing written. The room-ticket door checks it again. The same holds for
  * a conversation's READS (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`: `chat.channel`,
  * `chat.messages`, `chat.members`, `chat.mentionables`, `chat.search`, and
- * from frame contract 40 a session room's cards `sessions.room`, in
+ * from frame contract 42 a session room's cards `sessions.room`, in
  * `requires.bridgeOps`) and the room's read mark (the live op
  * `chat.markRead`, frame contract 37): from any other
  * source the install is refused RENDERER_BUNDLE_ROOM_NOT_SYNAP, and the

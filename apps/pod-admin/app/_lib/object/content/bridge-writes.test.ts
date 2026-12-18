@@ -745,7 +745,7 @@ describe("act: a proposal card approves or rejects through the ONE door each (fr
   });
 });
 
-describe("act: a child card's Stop ends the agent's run through the child-run door (frame contract 40)", () => {
+describe("act: a child card's Stop ends the agent's run through the child-run door (frame contract 42)", () => {
   const CHILD = "77777777-7777-4777-8777-777777777777";
   const stop = (input: Record<string, unknown>, fingerprint = "agent-1") =>
     req("act", {

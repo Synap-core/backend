@@ -1990,7 +1990,7 @@ export const focusSessionsRouter = router({
 
   /**
    * What a session's ROOM shows of its work (lane E of the channel wave,
-   * founder 16 Dec 2026; the frame read `sessions.room`, frame contract 40):
+   * founder 16 Dec 2026; the frame read `sessions.room`, frame contract 42):
    * the cards of the session the ONE channel `channelId` belongs to
    * (`roomCards`: a plan to approve, its child work, its results, its other
    * proposals), read on the viewer's floor (the channel's rule, then the
