@@ -36183,6 +36183,22 @@ export interface EnrichmentResult {
  */
 /** Items skipped, per reason. */
 export type SyncSkipCounts = Record<string, number>;
+declare const intakeRuleSchema: z.ZodObject<{
+	description: z.ZodOptional<z.ZodString>;
+	key: z.ZodString;
+	label: z.ZodString;
+	when: z.ZodArray<z.ZodObject<{
+		any: z.ZodOptional<z.ZodString>;
+		contains: z.ZodOptional<z.ZodString>;
+		equals: z.ZodOptional<z.ZodString>;
+		matches: z.ZodOptional<z.ZodUnion<readonly [
+			z.ZodString,
+			z.ZodArray<z.ZodString>
+		]>>;
+		path: z.ZodString;
+	}, z.core.$strict>>;
+}, z.core.$strict>;
+export type IntakeRule = z.infer<typeof intakeRuleSchema>;
 /** Entities per profile slug — what a run FOUND, not what it read. */
 export type SyncProfileCounts = Record<string, {
 	created: number;
@@ -36216,27 +36232,82 @@ export type SyncCounts = {
 	 */
 	skippedByRule?: Record<string, number>;
 };
-declare const intakeRuleSchema: z.ZodObject<{
-	description: z.ZodOptional<z.ZodString>;
-	key: z.ZodString;
-	label: z.ZodString;
-	when: z.ZodArray<z.ZodObject<{
-		any: z.ZodOptional<z.ZodString>;
-		contains: z.ZodOptional<z.ZodString>;
-		equals: z.ZodOptional<z.ZodString>;
-		matches: z.ZodOptional<z.ZodUnion<readonly [
-			z.ZodString,
-			z.ZodArray<z.ZodString>
-		]>>;
-		path: z.ZodString;
-	}, z.core.$strict>>;
-}, z.core.$strict>;
-export type IntakeRule = z.infer<typeof intakeRuleSchema>;
 /** One record of a dry run: its id in the provider and what it would become. */
 export interface IntakeTrialItem {
 	externalId: string | null;
 	outcome: "in" | "mapping" | "rule";
 	ruleKey?: string;
+}
+declare const SOURCE_FEED_OUTCOMES: readonly [
+	"created",
+	"updated",
+	"merged",
+	"waiting",
+	"skipped"
+];
+export type SourceFeedOutcome = (typeof SOURCE_FEED_OUTCOMES)[number];
+export interface FeedItem {
+	/** The provider the item is named in (`gmail`, `google`, `email`…). */
+	provider: string | null;
+	/** The item's id in that provider. */
+	externalId: string | null;
+	/** A door back to it in the provider, when the sync kept one. */
+	url: string | null;
+}
+export interface FeedLanding {
+	type: "channel" | "entity";
+	id: string;
+	title: string | null;
+	profileSlug: string | null;
+	workspaceId: string | null;
+	/** The record is no longer in the pod (deleted, or not visible to you). */
+	gone?: true;
+}
+export interface SourceFeedRow {
+	/** The event, proposal or sample id: with `at`, the row's place in the feed. */
+	id: string;
+	/** When it came in (ISO). */
+	at: string;
+	kind: string | null;
+	outcome: SourceFeedOutcome;
+	item: FeedItem;
+	landed: FeedLanding | null;
+	/**
+	 * How it came in: a sync run; the approved first import; a run held for
+	 * review; the reader that skipped it.
+	 */
+	via: "first_import" | "intake" | "review" | "sync";
+	/** `landed` is extracted from the item, whose own record is not in the pod. */
+	extractedFrom?: true;
+	/** skipped: the reason it is counted under (`intake_rule:<key>`, …). */
+	reason?: string;
+	/** waiting, first import: the proposal. */
+	proposalId?: string;
+	/** waiting: the items the proposal would create. */
+	waitingItems?: number;
+}
+export interface SourceFeedKindSummary {
+	kind: string;
+	phase: string | null;
+	lastRunAt: string | null;
+	error: string | null;
+	/** The import waiting for review, if any. */
+	proposalId: string | null;
+	/** The last run's skips, per reason (counts without rows). */
+	skippedBy: SyncSkipCounts;
+}
+export interface FeedTrailStep {
+	eventId: string;
+	at: string;
+	outcome: "created" | "merged" | "updated";
+	landed: FeedLanding;
+}
+export interface FeedTrailEdge {
+	eventId: string;
+	at: string;
+	relationType: string | null;
+	fromEntityId: string | null;
+	toEntityId: string | null;
 }
 export interface KindIntake {
 	kind: string;
@@ -50808,6 +50879,37 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				enabled: boolean;
 				ruleId?: string | undefined;
+			};
+		}>;
+		sourceFeed: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				connectionId: string;
+				cursor?: string | undefined;
+				kind?: string | undefined;
+				limit?: number | undefined;
+				outcome?: "created" | "merged" | "skipped" | "updated" | "waiting" | undefined;
+				since?: string | undefined;
+			};
+			meta: object;
+			output: {
+				kinds: SourceFeedKindSummary[];
+				nextCursor: string | null;
+				rows: SourceFeedRow[];
+				since: string;
+			};
+		}>;
+		sourceFeedTrail: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				at: string;
+				connectionId: string;
+				eventId: string;
+			};
+			meta: object;
+			output: {
+				edges: FeedTrailEdge[];
+				extracted: FeedTrailStep[];
+				record: FeedTrailStep;
+				truncated: boolean;
 			};
 		}>;
 		status: import("@trpc/server").TRPCQueryProcedure<{

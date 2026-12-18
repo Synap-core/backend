@@ -67,6 +67,7 @@ import {
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { withConnectionFacts } from "./sync-status-facts.js";
+import { mergeSkipSamples, type SkipSamples } from "./skip-samples.js";
 import { dispatchOwed, getBoss, oweEvent, type OwedEvent } from "@synap/events";
 import {
   humanizeToken,
@@ -261,6 +262,8 @@ class KindRun {
   failure: SyncFailure | undefined;
   /** The read stopped at `itemLimit` with records still unread. */
   truncated = false;
+  /** The newest skipped items per reason (the feed's samples), once this run skipped one. */
+  private skipSamples: SkipSamples | undefined;
   /**
    * Channel records read by a run that cannot write them (a proposal run):
    * they land on the first `auto` run (`recordsSince`).
@@ -275,6 +278,20 @@ class KindRun {
     this.counts = zeroCounts();
   }
 
+  /**
+   * Count a mapped page's skips and keep the items it skipped as samples
+   * (founder: 20 per rule), stored with the run's next state write.
+   */
+  tallyMapped(mapped: ReturnType<SyncKindHandler["mapItems"]>): void {
+    tallySkipped(this.counts, mapped);
+    if (!mapped.skippedItems?.length) return;
+    this.skipSamples = mergeSkipSamples(
+      this.skipSamples ?? this.state.skipSamples,
+      mapped.skippedItems,
+      new Date().toISOString()
+    );
+  }
+
   /** Persist state and emit a progress event when the phase changes. */
   async advance(phase: SyncPhase, patch: KindSyncState = {}): Promise<void> {
     const changed = phase !== this.phase;
@@ -284,6 +301,7 @@ class KindRun {
       phase,
       counts: this.counts,
       runId: this.ctx.runId ?? null,
+      ...(this.skipSamples ? { skipSamples: this.skipSamples } : {}),
     });
     if (changed) await emitProgress(this);
   }
@@ -525,7 +543,7 @@ async function readAll(
     fetched += items.length;
     run.counts.fetched += items.length;
     const mapped = run.handler.mapItems(items, run.ctx);
-    tallySkipped(run.counts, mapped);
+    run.tallyMapped(mapped);
     mergeSyncGraph(graph, mapped.graph);
     pageToken = page.nextPageToken;
     if (pageToken && fetched < limit) await run.renew();
@@ -1250,7 +1268,7 @@ async function runAuto(run: KindRun): Promise<void> {
     fetched += items.length;
     run.counts.fetched += items.length;
     const mapped = run.handler.mapItems(items, run.ctx);
-    tallySkipped(run.counts, mapped);
+    run.tallyMapped(mapped);
     await run.advance("mapping");
     const landed = await upsertSyncGraph(
       mapped.graph,

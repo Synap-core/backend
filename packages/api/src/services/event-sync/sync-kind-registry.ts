@@ -29,6 +29,7 @@ import {
 import type { SyncGraph, SyncGraphEntity } from "./sync-graph.js";
 import type { db } from "@synap/database";
 import type { SyncSkipCounts } from "./sync-skips.js";
+import type { SkippedItem } from "./skip-samples.js";
 
 /**
  * The transaction ONE sync write runs in (an upserted record, its refresh, or
@@ -158,7 +159,9 @@ export interface SyncKindHandler {
    * not name is counted as `nothing_to_write`); `skippedByRule` = the intake
    * rules' skips, by rule key. `ctx` is the run's context (a declared mapping
    * and the connection's intake rules are
-   * read from its tool row).
+   * read from its tool row). `skippedItems` = each whole item skipped, with
+   * the reason it is counted under (a mapping reader names them; the run
+   * keeps the newest per reason as the feed's samples, `skip-samples.ts`).
    */
   mapItems(
     items: unknown[],
@@ -168,6 +171,7 @@ export interface SyncKindHandler {
     skipped: number;
     skippedBy?: SyncSkipCounts;
     skippedByRule?: Record<string, number>;
+    skippedItems?: SkippedItem[];
   };
   /**
    * Kind-specific cross-source dedup, consulted when no external link exists

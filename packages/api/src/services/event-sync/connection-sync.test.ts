@@ -2651,6 +2651,43 @@ describe("intake rules act before the write (Sources S3)", () => {
     });
   });
 
+  it("the run keeps the skipped item as a sample under its rule: identity and when, never its content (Sources S4)", async () => {
+    h.state["email.thread"] = {
+      phase: "synced",
+      cursor: "2026-09-10T00:00:00.000Z",
+      // An earlier run's sample of another rule stays.
+      skipSamples: {
+        "intake_rule:social": [
+          { externalId: "t-old", at: "2026-09-09T00:00:00.000Z" },
+        ],
+      },
+    };
+    h.decision.mockResolvedValue({
+      verdict: "auto",
+      source: "rule",
+      ruleId: "r1",
+    });
+    await runConnectionSync({ provider: "google" });
+    await runConnectionSync({ provider: "google" });
+
+    const samples = h.state["email.thread"]!.skipSamples as Record<
+      string,
+      Array<Record<string, unknown>>
+    >;
+    // Skipped by both runs: kept once, at the newer run's time.
+    expect(samples["intake_rule:promotions"]).toHaveLength(1);
+    expect(samples["intake_rule:promotions"]![0]).toEqual({
+      externalId: "t-promo",
+      at: expect.any(String),
+    });
+    expect(samples["intake_rule:social"]).toEqual([
+      { externalId: "t-old", at: "2026-09-09T00:00:00.000Z" },
+    ]);
+    // Nothing of the mail itself is written to the shared tool row.
+    expect(JSON.stringify(samples)).not.toContain("shop.example");
+    expect(JSON.stringify(samples)).not.toContain("Deals");
+  });
+
   it("another connection's rules are not this connection's", async () => {
     h.sync.kinds["email.thread"] = {
       intake: { "conn-2": { exclude: [PROMOTIONS] } },

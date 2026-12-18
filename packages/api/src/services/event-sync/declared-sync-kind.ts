@@ -52,6 +52,7 @@ import {
   tallySkip,
   type SyncSkipCounts,
 } from "./sync-skips.js";
+import { skippedItem, type SkippedItem } from "./skip-samples.js";
 
 /**
  * What this context runs: the mapping declared on its row (else the built-in)
@@ -331,21 +332,33 @@ export function mapDeclaredItems(
   const graph = emptySyncGraph();
   const counts = { skipped: 0, skippedBy: {} as SyncSkipCounts };
   const skippedByRule: Record<string, number> = {};
+  // Each whole item skipped, under the reason it is counted by: the run
+  // keeps the newest of them per reason (`mergeSkipSamples`).
+  const skippedItems: SkippedItem[] = [];
   for (const item of items) {
     const result = intakeOutcome(mapping, item, provider, exclude);
     if (result.outcome === "in") {
       mergeSyncGraph(graph, result.graph);
-    } else if (result.outcome === "mapping") {
-      tallySkip(counts, result.skip);
-    } else {
-      tallySkip(counts, intakeRuleReason(result.rule.key));
+      continue;
+    }
+    const reason =
+      result.outcome === "mapping"
+        ? result.skip
+        : intakeRuleReason(result.rule.key);
+    tallySkip(counts, reason);
+    const sample = skippedItem(mapping, item, reason);
+    if (sample) skippedItems.push(sample);
+    if (result.outcome === "rule") {
       skippedByRule[result.rule.key] =
         (skippedByRule[result.rule.key] ?? 0) + 1;
     }
   }
-  return Object.keys(skippedByRule).length > 0
-    ? { graph, ...counts, skippedByRule }
-    : { graph, ...counts };
+  return {
+    graph,
+    ...counts,
+    ...(Object.keys(skippedByRule).length > 0 ? { skippedByRule } : {}),
+    ...(skippedItems.length > 0 ? { skippedItems } : {}),
+  };
 }
 
 /** One record of a dry run: its id in the provider and what it would become. */
