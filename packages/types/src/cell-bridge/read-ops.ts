@@ -198,14 +198,25 @@ export const CELL_BRIDGE_READ_OPS = {
   // `engine.map` on a project: one map of its spaces
   // (`CELL_BRIDGE_PROJECT_MERGED_OPS`).
   "kinds.map": [],
-  "data.map": ["kind", "limit", "offset"],
+  // `space` (frame contract 40): narrows a pod-wide frame's read to ONE space
+  // the caller reads (`CELL_BRIDGE_SPACE_NARROW_OPS`), never another lens.
+  "data.map": ["kind", "limit", "offset", "space"],
   "engine.map": [],
   // What the pod holds, BY KIND (frame contract 19): each kind's count and
   // how the things of two kinds link, with how many links
   // (`graph.getSystemMapOverview`, folded by `dataKindsAnswer`). In the
   // host's space when it names one, else the viewer's whole floor; on a
   // project, what is filed in it (`CELL_BRIDGE_PROJECT_MERGED_OPS`).
-  "data.kinds": [],
+  "data.kinds": ["space"],
+  // What the pod holds BY SPACE (frame contract 40, the Data map's bubbles,
+  // founder 17 Dec 2026): every space the caller reads (the empty ones too)
+  // with its kinds and their counts, and how many links join the things of
+  // two spaces (`graph-maps.ts`, `dataSpacesAnswer`). In the host's space
+  // when it names one (that space alone), else the caller's whole floor (a
+  // key granted some spaces: those, no pod-wide things); on a project, what
+  // is filed in it in the project's spaces the caller reads, read once
+  // (`CELL_BRIDGE_PROJECT_MERGED_OPS`).
+  "data.spaces": [],
   // The WHOLE GRAPH (frame contract 20, decision 2329f2e0): every thing the
   // viewer reads in the lens as a columnar skeleton (id, kind, title cut
   // short) and the relations between two of them (`graph-skeleton.ts`), up
@@ -445,6 +456,9 @@ export const CELL_BRIDGE_PROJECT_SPACE_OPS: ReadonlySet<CellBridgeReadOp> =
 export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
   new Set<CellBridgeReadOp>([
     "data.kinds",
+    // The Data map's bubbles of a project (frame contract 40): the project's
+    // spaces the caller reads, what is filed in the project, read once.
+    "data.spaces",
     "entities.count",
     "engine.map",
     "graph.skeleton",
@@ -505,6 +519,23 @@ export function frameAsksPodLens(op: unknown, params: unknown): boolean {
       CELL_BRIDGE_POD_LENS_VALUE
   );
 }
+
+/**
+ * The reads a frame may NARROW to one space with the param `space` (frame
+ * contract 40, the Data map's bubbles: a space opened in place on the
+ * pod-wide map reads its kinds and its records). Only from a pod-wide lens,
+ * and only to a space the CALLER reads (the key's binding and grant, then
+ * the person's membership): a narrowing, never a widening. The door refuses
+ * it with a project lens or filter, and in a host-named space other than
+ * the one it names (`FRAME_SPACE_NARROW_REFUSED`); a space the caller cannot
+ * read is `FRAME_SPACE_FORBIDDEN`. In the host's own space it changes
+ * nothing.
+ */
+export const CELL_BRIDGE_SPACE_NARROW_OPS: ReadonlySet<CellBridgeReadOp> =
+  new Set<CellBridgeReadOp>(["data.kinds", "data.map"]);
+
+/** The param a frame narrows a read of `CELL_BRIDGE_SPACE_NARROW_OPS` with. */
+export const CELL_BRIDGE_SPACE_NARROW_PARAM = "space" as const;
 
 /** The most spaces one project read runs in; the rest are counted in `omitted`. */
 export const CELL_BRIDGE_PROJECT_MAX_SPACES = 20;
@@ -590,6 +621,9 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // What the pod holds by kind (frame contract 19): the same whole-pod or
   // whole-space overview, not proven to narrow to a project.
   "data.kinds": "refused",
+  // What the pod holds by space (frame contract 40): a space's own bubble is
+  // its `data.kinds`; under a filter it is not proven to narrow.
+  "data.spaces": "refused",
   // The whole graph (frame contract 20): the space's things narrowed to the
   // ones filed in the project (the System Map's project narrow, ANDed with
   // the space's floor), the relations kept only between two of them.

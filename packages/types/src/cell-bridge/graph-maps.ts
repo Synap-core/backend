@@ -1274,6 +1274,217 @@ export function dataKindsDrawn(
   };
 }
 
+// ── data.spaces (frame contract 40) ────────────────────────────────────────
+
+/** The most spaces a `data.spaces` answer carries. */
+export const DATA_SPACES_MAX_SPACES = 200;
+/** The most kinds one space of a `data.spaces` answer carries. */
+export const DATA_SPACES_MAX_KINDS = 100;
+/** The most space-to-space links a `data.spaces` answer carries. */
+export const DATA_SPACES_MAX_LINKS = 1000;
+
+export interface DataSpacesSpace {
+  /** The space's id; null = the things filed in no space (pod-wide). */
+  id: string | null;
+  /**
+   * The space's name, read on the viewer's floor; null for the pod-wide
+   * things, and for a space the viewer does not read whose things they read
+   * through a role they wear there (the frame words both).
+   */
+  name: string | null;
+  /** The space is archived. */
+  archived: boolean;
+  /** How many things filed in it the viewer reads. */
+  count: number;
+  /** Its kinds, most things first. */
+  kinds: DataKindsKind[];
+}
+
+export interface DataSpacesLink {
+  /** A space id of `spaces` (null = the pod-wide things); `source` sorts first. */
+  source: string | null;
+  target: string | null;
+  /** How many links (relations and fields that name a thing) join a thing of one to a thing of the other. */
+  count: number;
+}
+
+export interface DataSpacesAnswer {
+  /** Every space the viewer reads, the empty ones too, most things first. */
+  spaces: DataSpacesSpace[];
+  /** How the things of two spaces link, most links first; never a space to itself. */
+  links: DataSpacesLink[];
+  /** How many things the viewer reads in all. */
+  total: number;
+  /** True when a cap dropped spaces, kinds or links, or the links read was cut. */
+  cut: boolean;
+}
+
+/** One `(space, kind, count)` row as the server counted it (already floored). */
+export interface DataSpacesCountRow {
+  workspaceId: string | null;
+  kind: string;
+  count: number;
+}
+
+/** One space as the server read it. */
+export interface DataSpacesSpaceRow {
+  id: string;
+  name: string | null;
+  archived: boolean;
+}
+
+/** The home spaces of a link's two ends (both floored things), and how many links share them (default 1). */
+export interface DataSpacesPairRow {
+  source: string | null;
+  target: string | null;
+  count?: number;
+}
+
+export interface DataSpacesParts {
+  /** The things the viewer reads, counted by home space and kind. */
+  counts: readonly DataSpacesCountRow[];
+  /** The spaces the viewer reads (named), the empty ones too. */
+  spaces: readonly DataSpacesSpaceRow[];
+  /** The home spaces of the links' two ends, counted. */
+  pairs: readonly DataSpacesPairRow[];
+  /** The links were not all read (a ceiling). */
+  pairsCut?: boolean;
+}
+
+const spaceKey = (id: string | null): string => id ?? "";
+
+/**
+ * The `data.spaces` answer (frame contract 40, the Data map's bubbles,
+ * founder 17 Dec 2026): what the pod holds BY SPACE, each space with its
+ * kinds, and how many links join the things of two spaces. Pure: the server
+ * hands in counts and pairs it read on the viewer's floor. A space the viewer
+ * reads with nothing in it is kept (count 0); a home space they do not read
+ * (a thing they read through a role it wears elsewhere) is kept unnamed. A
+ * pair inside one space is no link between spaces: dropped.
+ */
+export function dataSpacesAnswer(parts: DataSpacesParts): DataSpacesAnswer {
+  const counts = listOf(parts.counts, "The counts").map(recordOf);
+  const named = listOf(parts.spaces, "The spaces").map(recordOf);
+  const pairs = listOf(parts.pairs, "The links between spaces").map(recordOf);
+  const byKey = new Map<string, DataSpacesSpace>();
+  for (const s of named) {
+    const id = textOrNull(s.id, 64);
+    if (!id || byKey.has(id)) continue;
+    byKey.set(id, {
+      id,
+      name: textOrNull(s.name, 200),
+      archived: s.archived === true,
+      count: 0,
+      kinds: [],
+    });
+  }
+  let total = 0;
+  for (const c of counts) {
+    const kind = textOrNull(c.kind, 100);
+    const n = countOrNull(c.count) ?? 0;
+    if (!kind || n <= 0) continue;
+    const id = c.workspaceId == null ? null : textOrNull(c.workspaceId, 64);
+    const key = spaceKey(id);
+    let space = byKey.get(key);
+    if (!space) {
+      space = { id, name: null, archived: false, count: 0, kinds: [] };
+      byKey.set(key, space);
+    }
+    space.count += n;
+    total += n;
+    const had = space.kinds.find((k) => k.kind === kind);
+    if (had) had.count += n;
+    else space.kinds.push({ kind, count: n });
+  }
+  let cut = parts.pairsCut === true;
+  const all = [...byKey.values()].sort(
+    (a, b) =>
+      b.count - a.count ||
+      (a.name ?? "").localeCompare(b.name ?? "") ||
+      spaceKey(a.id).localeCompare(spaceKey(b.id))
+  );
+  if (all.length > DATA_SPACES_MAX_SPACES) cut = true;
+  const spaces = all.slice(0, DATA_SPACES_MAX_SPACES).map((s) => {
+    const kinds = s.kinds.sort(
+      (a, b) => b.count - a.count || a.kind.localeCompare(b.kind)
+    );
+    if (kinds.length > DATA_SPACES_MAX_KINDS) cut = true;
+    return { ...s, kinds: kinds.slice(0, DATA_SPACES_MAX_KINDS) };
+  });
+  const kept = new Set(spaces.map((s) => spaceKey(s.id)));
+  const linkCounts = new Map<
+    string,
+    { source: string | null; target: string | null; count: number }
+  >();
+  for (const p of pairs) {
+    const a = p.source == null ? null : textOrNull(p.source, 64);
+    const b = p.target == null ? null : textOrNull(p.target, 64);
+    const ka = spaceKey(a);
+    const kb = spaceKey(b);
+    if (ka === kb || !kept.has(ka) || !kept.has(kb)) continue;
+    const [source, target] = ka < kb ? [a, b] : [b, a];
+    const key = `${spaceKey(source)}|${spaceKey(target)}`;
+    const n = p.count === undefined ? 1 : (countOrNull(p.count) ?? 0);
+    if (n <= 0) continue;
+    const had = linkCounts.get(key);
+    if (had) had.count += n;
+    else linkCounts.set(key, { source, target, count: n });
+  }
+  const links = [...linkCounts.values()].sort(
+    (a, b) =>
+      b.count - a.count ||
+      spaceKey(a.source).localeCompare(spaceKey(b.source)) ||
+      spaceKey(a.target).localeCompare(spaceKey(b.target))
+  );
+  if (links.length > DATA_SPACES_MAX_LINKS) cut = true;
+  return {
+    spaces,
+    links: links.slice(0, DATA_SPACES_MAX_LINKS),
+    total,
+    cut,
+  };
+}
+
+/**
+ * A `data.spaces` answer as a frame reads it. One that is not one (a part
+ * that is not a list, a space with no count) THROWS: the frame says the read
+ * failed, never draws an empty pod.
+ */
+export function parseDataSpaces(answer: unknown): DataSpacesAnswer {
+  const read = recordOf(answer);
+  const spaces = listOf(read.spaces, "The spaces").map((raw) => {
+    const s = recordOf(raw);
+    const count = countOrNull(s.count);
+    if (count === null) throw new Error("The spaces could not be read.");
+    return {
+      id: s.id == null ? null : textOrNull(s.id, 64),
+      name: textOrNull(s.name, 200),
+      archived: s.archived === true,
+      count,
+      kinds: listOf(s.kinds, "A space's kinds")
+        .map(recordOf)
+        .filter((k) => typeof k.kind === "string" && k.kind.length > 0)
+        .map((k) => ({
+          kind: String(k.kind).slice(0, 100),
+          count: countOrNull(k.count) ?? 0,
+        })),
+    };
+  });
+  const links = listOf(read.links, "The links between spaces")
+    .map(recordOf)
+    .map((l) => ({
+      source: l.source == null ? null : textOrNull(l.source, 64),
+      target: l.target == null ? null : textOrNull(l.target, 64),
+      count: countOrNull(l.count) ?? 0,
+    }));
+  return {
+    spaces,
+    links,
+    total: countOrNull(read.total) ?? spaces.reduce((n, s) => n + s.count, 0),
+    cut: read.cut === true,
+  };
+}
+
 // ── The selected node of a map (frame → host) ──────────────────────────────
 
 /**
@@ -1297,7 +1508,8 @@ export const MAP_SELECTION_META_KEY = "mapSelection" as const;
 /**
  * What a map node is: a kind of the data map, a part of the engine (an
  * event from frame contract 25: `when:<key>`, `engineMapEventId`), a thing
- * of the whole graph (`graph.skeleton`, its entity id), or ONE STEP of the
+ * of the whole graph (`graph.skeleton`, its entity id), a space of the data
+ * map's bubbles (`data.spaces`, frame contract 40: its id), or ONE STEP of the
  * engine object a flow frame draws (a process page, an automation page:
  * founder, 9 Dec 2026). A step is named inside its object, which the host
  * already knows (the page's own): a process's step by its stage `key`, an
@@ -1305,6 +1517,8 @@ export const MAP_SELECTION_META_KEY = "mapSelection" as const;
  */
 export const MAP_SELECTION_TYPES = [
   "kind",
+  // A space of the data map's bubbles (frame contract 40): its id.
+  "space",
   "event",
   "playbook",
   "automation",
@@ -1318,7 +1532,7 @@ export interface MapSelection {
   type: MapSelectionType;
   /**
    * A kind's slug, the engine part's id as `engine.map` names it, a thing's
-   * id, or a step's name inside the page's object (a stage `key`, a flow
+   * id, a space's id, or a step's name inside the page's object (a stage `key`, a flow
    * node `id`).
    */
   id: string;
