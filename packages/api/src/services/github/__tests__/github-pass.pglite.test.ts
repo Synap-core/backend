@@ -14,9 +14,9 @@
  *     a pod-signed `github` call naming the run's person;
  *   - a pod with no enrolled key asking the Control Plane at all (and a
  *     legacy credential ever being asked for);
- *   - a pass served again from the Hub idempotency cache: the REAL mount's
- *     skip list is used, and a replayed Idempotency-Key runs the fence again
- *     (a fenced run gets no token from the cache);
+ *   - a pass served again by the Hub write wrapper: the REAL wrapper and its
+ *     secret paths are used, and a replayed Idempotency-Key runs the fence
+ *     again (a fenced run gets no token from a kept answer);
  *   - more than GITHUB_PASSES_PER_RUN_WINDOW passes per (session, epoch) in
  *     the window; a pass across two owners.
  *
@@ -90,10 +90,7 @@ import {
   GITHUB_PASSES_PER_RUN_WINDOW,
   setAgentGithubPush,
 } from "../github-pass.js";
-import {
-  HUB_IDEMPOTENCY_SKIP_PATHS,
-  idempotencyMiddleware,
-} from "../../../routers/hub-protocol/_middleware/idempotency.js";
+import { guardHubWrites } from "../../../routers/hub-protocol/_middleware/guarded-write.js";
 
 const OWNER = randomUUID();
 const MACHINE = randomUUID();
@@ -153,8 +150,8 @@ function door(agent: string = AGENT) {
     c.set("agentUserId" as never, agent as never);
     await next();
   });
-  // The Hub mount's own idempotency middleware and skip list.
-  a.use("*", idempotencyMiddleware({ skipPaths: HUB_IDEMPOTENCY_SKIP_PATHS }));
+  // The Hub mount's own write wrapper and its secret paths.
+  guardHubWrites(a);
   registerFocusSessionsRoutes(a as never);
   return (
     s: string,
