@@ -228,12 +228,14 @@ beforeAll(async () => {
     );
   }
   await q(
-    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints)
-     values ($1,'note','Note','kind','system','workspace',true,'{}'::jsonb),
-            ($2,'quote','Quote','kind','system','workspace',true,'{}'::jsonb),
-            ($3,'person','Person','kind','system','pod',true,'{}'::jsonb),
-            ($4,'contract','Contract','kind','system','workspace',true,'{}'::jsonb),
-            ($5,'lead','Lead','role','system','workspace',true,'{}'::jsonb)`,
+    // origin 'core', as a pod's rows: the real column is NOT NULL DEFAULT
+    // 'unknown' and the slug lookup refuses NULL (PGlite has no defaults here).
+    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints, origin)
+     values ($1,'note','Note','kind','system','workspace',true,'{}'::jsonb,'core'),
+            ($2,'quote','Quote','kind','system','workspace',true,'{}'::jsonb,'core'),
+            ($3,'person','Person','kind','system','pod',true,'{}'::jsonb,'core'),
+            ($4,'contract','Contract','kind','system','workspace',true,'{}'::jsonb,'core'),
+            ($5,'lead','Lead','role','system','workspace',true,'{}'::jsonb,'core')`,
     [NOTE, QUOTE, PERSON, CONTRACT, LEAD]
   );
   await q(
