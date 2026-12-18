@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 182 event types its doors emit or log. 93 reach reactions and webhooks, 88 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 184 event types its doors emit or log. 95 reach reactions and webhooks, 90 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -259,6 +259,13 @@ The pod's fact catalog: the 182 event types its doors emit or log. 93 reach reac
 | `apiKey.create.failed`      | Key request failed   | A request for a key could not be completed.                              | `apiKey`: the key request       | log                 | no       |             |
 | `apiKey.delete.completed`   | Key deleted          | An API key was deleted.                                                  | `apiKey`: the key               | log                 | no       |             |
 | `api_keys.revoke.completed` | App access revoked   | An app's client access was revoked.                                      | `api_keys`: the app's client id | log                 | no       |             |
+
+### Observations
+
+| Event type | Name             | Description                                                                                                       | Subject                                                                      | Reach   | Waitable | Filter keys                                            |
+| ---------- | ---------------- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ------- | -------- | ------------------------------------------------------ |
+| `dev.*`    | Development fact | A development tool reported something that happened: one type per fact (dev.commit, dev.deployed...).             | `observation`: what the producer named (`data.subjectRef`), hashed to a uuid | fan-out | yes      | `sessionId`, `sessionIds`, `subjectRef`, `workspaceId` |
+| `ci.*`     | CI fact          | A continuous integration system reported something that happened: one type per fact (ci.started, ci.finished...). | `observation`: what the producer named (`data.subjectRef`), hashed to a uuid | fan-out | yes      | `sessionId`, `sessionIds`, `subjectRef`, `workspaceId` |
 
 ### Agents
 

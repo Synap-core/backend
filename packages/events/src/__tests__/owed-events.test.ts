@@ -11,7 +11,10 @@
  *    out nothing and stays owed;
  *  - a retry skips what an earlier attempt delivered; a park is said loudly;
  *  - a fact naming its type outright (`message.sent`, W-b) is owed, judged and
- *    appended under it; the message writers' door owes through here.
+ *    appended under it; the message writers' door owes through here;
+ *  - an OBSERVATION (plan c9b5b7ac D5a) is one fact of a catalogued family
+ *    (`dev.*`, `ci.*`): owed under its own type with its producer's context,
+ *    appended with its correlation id, fanned out as an observation.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { databaseMock } from "@synap/database/testing";
@@ -144,11 +147,14 @@ import {
   deliveryMismatch,
   dispatchDueOwedEvents,
   dispatchOwed,
+  isObservationFactType,
   oweEvent,
   oweEvents,
   owedEventType,
   uncataloguedFactRefusal,
 } from "../owed-events.js";
+import { OperationalEventTypes } from "../event-types.js";
+import { OBSERVATION_NAMESPACES } from "@synap-core/types/events";
 import { oweMessageEvent } from "@synap/database";
 
 const SESSION = "11111111-1111-4111-8111-111111111111";
@@ -863,5 +869,146 @@ describe("SIGNAL delivery: merged per subject per minute, no events row", () => 
     // Every reactor: a signal is not a shadow.
     expect(h.fanned[0]!.skip).toEqual([]);
     expect(h.settled[0]).toMatchObject({ complete: true, eventId: null });
+  });
+});
+
+// ── plan c9b5b7ac D5a: an observation is one fact of a catalogued family ──────
+describe("an observation (a catalogued family: dev.*, ci.*)", () => {
+  const SUBJECT = "44444444-4444-4544-8444-444444444444";
+  const GRANT = {
+    scopes: [{ permissions: ["event.create"] }],
+    clientId: "app-1",
+  };
+  const CORRELATION = "55555555-5555-4555-8555-555555555555";
+
+  it("the families are the observation namespaces, derived from the catalog", () => {
+    const families = Object.values(
+      OperationalEventTypes as Record<string, { type: string; source: string }>
+    )
+      .filter((e) => e.type.endsWith(".*"))
+      .map((e) => [e.type, e.source]);
+    // Non-vacuous: one family per registered namespace, each the door's.
+    expect(families.sort()).toEqual(
+      [...OBSERVATION_NAMESPACES]
+        .map((ns) => [`${ns}.*`, `observation:${ns}`])
+        .sort()
+    );
+    for (const ns of OBSERVATION_NAMESPACES) {
+      expect(isObservationFactType(`${ns}.anything_reported`), ns).toBe(true);
+      expect(uncataloguedFactRefusal(`${ns}.anything_reported`), ns).toBeNull();
+    }
+    // A neighbouring word, a bare prefix, a first-party type: not a family's.
+    for (const t of [
+      "devious.commit",
+      "dev.",
+      "cix.run",
+      "entity.create.completed",
+    ])
+      expect(isObservationFactType(t), t).toBe(false);
+    expect(uncataloguedFactRefusal("devious.commit")).toMatch(
+      /not in the fact catalog/
+    );
+    // A family fact fans out: owed full, never log.
+    expect(deliveryMismatch("ci.finished", "full")).toBeNull();
+    expect(deliveryMismatch("ci.finished", "log")).toMatch(/fan-out fact/);
+  });
+
+  it("is owed under its own type, with its producer's context on the row", async () => {
+    const owed = await oweEvent({} as never, {
+      type: "dev.pr_merged",
+      subjectType: "observation",
+      action: "observed",
+      subjectId: SUBJECT,
+      userId: "person-1",
+      workspaceId: "ws-1",
+      data: { repo: "Synap-core/backend", number: 12 },
+      correlationId: CORRELATION,
+      grant: GRANT,
+      triggerProducerUserId: "owner-1",
+      waitRef: "pr:synap-core/backend#12",
+      at: AT,
+      delivery: "full",
+    });
+    expect(owed.type).toBe("dev.pr_merged");
+    expect(h.inserted[0]).toMatchObject({
+      type: "dev.pr_merged",
+      subjectKey: `observation:${SUBJECT}`,
+      createdAt: AT,
+      payload: {
+        action: "observed",
+        delivery: "full",
+        correlationId: CORRELATION,
+        grant: GRANT,
+        triggerProducerUserId: "owner-1",
+        waitRef: "pr:synap-core/backend#12",
+      },
+    });
+    // A type under no family is refused whole, before anything is written.
+    h.inserted.length = 0;
+    await expect(
+      oweEvent({} as never, {
+        type: "devious.commit",
+        subjectType: "observation",
+        action: "observed",
+        subjectId: SUBJECT,
+        userId: "person-1",
+        data: {},
+        delivery: "full",
+      })
+    ).rejects.toThrow(/"devious\.commit" is not in the fact catalog/);
+    expect(h.inserted).toEqual([]);
+  });
+
+  it("is appended with its correlation id and fanned out AS an observation; a first-party fact is not", async () => {
+    h.rows.set(
+      "fact-1",
+      stored({
+        type: "ci.finished",
+        subjectKey: `observation:${SUBJECT}`,
+        payload: {
+          subjectType: "observation",
+          subjectId: SUBJECT,
+          action: "observed",
+          data: { repo: "Synap-core/backend", status: "success" },
+          sessionId: null,
+          delivery: "full",
+          agentUserId: "agent-1",
+          correlationId: CORRELATION,
+          grant: GRANT,
+          triggerProducerUserId: "owner-1",
+          waitRef: "job:devbox-1",
+        },
+      })
+    );
+    await dispatchOwed("fact-1");
+    expect(h.appended[0]).toMatchObject({
+      id: "fact-1",
+      type: "ci.finished",
+      correlationId: CORRELATION,
+      agentUserId: "agent-1",
+    });
+    expect(h.fanned[0].payload).toMatchObject({
+      observationType: "ci.finished",
+      observationContext: {
+        agentUserId: "agent-1",
+        triggerProducerUserId: "owner-1",
+        grant: GRANT,
+        waitRef: "job:devbox-1",
+      },
+      eventId: "fact-1",
+      durable: true,
+    });
+
+    h.rows.clear();
+    h.appended.length = 0;
+    h.fanned.length = 0;
+    h.rows.set(
+      "fact-2",
+      stored({ id: "fact-2", payload: { delivery: "full" } })
+    );
+    await dispatchOwed("fact-2");
+    expect(h.appended[0]).not.toHaveProperty("correlationId");
+    expect(h.fanned[0].payload).not.toHaveProperty("observationType");
+    expect(h.fanned[0].payload).not.toHaveProperty("observationContext");
   });
 });

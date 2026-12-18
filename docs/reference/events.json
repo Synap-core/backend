@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 182,
+  "eventCount": 184,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -3326,6 +3326,64 @@
       "waitable": false,
       "filterKeys": [],
       "payloadSchema": { "type": "object", "properties": {} }
+    },
+    {
+      "key": "OBSERVATION_DEV",
+      "type": "dev.*",
+      "label": "Development fact",
+      "domain": "Observations",
+      "description": "A development tool reported something that happened: one type per fact (dev.commit, dev.deployed...).",
+      "subject": {
+        "type": "observation",
+        "id": "what the producer named (`data.subjectRef`), hashed to a uuid"
+      },
+      "source": "observation:dev",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": ["sessionId", "sessionIds", "subjectRef", "workspaceId"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "subjectRef": { "type": "string" },
+          "ingestedAt": { "type": "string" },
+          "workspaceId": { "type": "string" },
+          "sessionId": { "type": "string" },
+          "sessionIds": { "type": "array", "items": { "type": "string" } }
+        },
+        "required": ["subjectRef"],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "OBSERVATION_CI",
+      "type": "ci.*",
+      "label": "CI fact",
+      "domain": "Observations",
+      "description": "A continuous integration system reported something that happened: one type per fact (ci.started, ci.finished...).",
+      "subject": {
+        "type": "observation",
+        "id": "what the producer named (`data.subjectRef`), hashed to a uuid"
+      },
+      "source": "observation:ci",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": ["sessionId", "sessionIds", "subjectRef", "workspaceId"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "subjectRef": { "type": "string" },
+          "ingestedAt": { "type": "string" },
+          "workspaceId": { "type": "string" },
+          "sessionId": { "type": "string" },
+          "sessionIds": { "type": "array", "items": { "type": "string" } }
+        },
+        "required": ["subjectRef"],
+        "additionalProperties": {}
+      }
     },
     {
       "key": "AGENT_RUN_RECORDED",

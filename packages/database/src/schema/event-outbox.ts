@@ -84,6 +84,21 @@ export interface OwedEventPayload {
    */
   probe?: boolean;
   automationRun?: boolean;
+  /** The `events.correlation_id` its producer named (an observation's). */
+  correlationId?: string | null;
+  /**
+   * An OBSERVATION's producer context (`dev.*` / `ci.*`, plan c9b5b7ac D5a),
+   * recorded at owe time for the same reason as the acting context above:
+   * its follow-up reactors run after the request is gone. `grant`: the
+   * posting key's grant, re-entered around the sweep it starts.
+   * `triggerProducerUserId`: who the automation trigger names as the
+   * causal-chain producer when it is not the acting agent (an automation
+   * step names its owner). `waitRef`: the Wait key the fact answers, in the
+   * one `until_ref` spelling. Absent on every other fact.
+   */
+  grant?: { scopes: unknown[]; clientId: string | null } | null;
+  triggerProducerUserId?: string | null;
+  waitRef?: string | null;
 }
 
 export const eventOutbox = pgTable(

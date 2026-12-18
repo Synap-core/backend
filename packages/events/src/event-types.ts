@@ -1631,6 +1631,50 @@ const EmittedEventTypes = {
     reach: "fan-out",
     waitable: false,
   },
+
+  // ── Observations (plan c9b5b7ac D5a) ───────────────────────────────────────
+  // FAMILIES, not types: the observation door (`recordObservation`, api
+  // services/observations) records any `<namespace>.<what>` of a registered
+  // namespace (`OBSERVATION_NAMESPACES`), one type per fact, owed FULL. The
+  // owe door takes a type under a family entry (`isObservationFactType`);
+  // its fan-out reaches only the reactors that opt in to observations. The
+  // automation pickers offer the family as a wildcard trigger.
+  OBSERVATION_DEV: {
+    type: "dev.*",
+    label: "Development fact",
+    domain: "Observations",
+    description:
+      "A development tool reported something that happened: one type per fact (dev.commit, dev.deployed...).",
+    // `data` keys a trigger can narrow on (not `ingestedAt`: the trigger
+    // leaves it out, so a filter on it never matches).
+    filterKeys: ["sessionId", "sessionIds", "subjectRef", "workspaceId"],
+    subject: {
+      type: "observation",
+      id: "what the producer named (`data.subjectRef`), hashed to a uuid",
+    },
+    payload: P.ObservationPayload,
+    source: "observation:dev",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  OBSERVATION_CI: {
+    type: "ci.*",
+    label: "CI fact",
+    domain: "Observations",
+    description:
+      "A continuous integration system reported something that happened: one type per fact (ci.started, ci.finished...).",
+    filterKeys: ["sessionId", "sessionIds", "subjectRef", "workspaceId"],
+    subject: {
+      type: "observation",
+      id: "what the producer named (`data.subjectRef`), hashed to a uuid",
+    },
+    payload: P.ObservationPayload,
+    source: "observation:ci",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
 } as const satisfies Record<string, EventDefinition>;
 
 /**

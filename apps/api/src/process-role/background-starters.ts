@@ -472,6 +472,10 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // A proposal's move that leaves an import run with every proposal
       // declined closes that run at once (`import-run-declined-reactor.ts`).
       api.registerImportRunDeclinedReactor();
+      // An observation (`dev.*`, `ci.*`) owed by its door: its automation
+      // trigger (rate-limited) and the pod's own sweep of what it acts on.
+      // Only reactors that opt in hear an observation (plan c9b5b7ac D5a).
+      api.registerObservationReactors();
       // The reactors @synap/jobs owns: they only enqueue (the worker runs
       // their jobs), and they must see the moves the API makes. Last, as
       // when the pg-boss workers starter registered them, so `all` keeps its

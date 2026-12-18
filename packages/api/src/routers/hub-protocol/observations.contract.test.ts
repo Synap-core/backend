@@ -21,44 +21,39 @@ const WS_VISIBLE = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const WS_FOREIGN = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
 // The event store is stubbed so these run without a database. What matters is
-// what the door BUILDS and hands to `append` — the schema-level tests below
-// cannot see that, and a review found the door was in fact broken there.
-const appended: any[] = [];
+// what the door BUILDS and what its delivery appends — the schema-level tests
+// below cannot see that, and a review found the door was in fact broken there.
+// The door OWES the fact (plan c9b5b7ac D5a): the REAL owe and delivery
+// (@synap/events) run on an in-memory outbox, so `appended` is the `events`
+// row each delivery writes.
+const { appended, triggerSends } = vi.hoisted(() => ({
+  appended: [] as any[],
+  /**
+   * The UNIFIED TRIGGER HOP. An observation's delivery reaches only the
+   * reactors that opt in (`registerObservationReactors`): the trigger hop and
+   * the pod's own sweep enqueue through pg-boss (the global fake below), and
+   * the trigger is gated by its budget, so nothing here observed a send until
+   * these were captured. The provenance field below is asserted on the real
+   * send.
+   */
+  triggerSends: [] as Array<[string, any]>,
+}));
+(globalThis as Record<string, unknown>).__synap_pg_boss__ = {
+  send: async (queue: string, payload: any) => {
+    triggerSends.push([queue, payload]);
+    return null;
+  },
+};
 // PARTIAL mock via importOriginal. A whole-module factory nulls every sibling
 // export, and this module graph pulls in far more of @synap/database than the
 // event repository — the suite then fails to collect with "No X export is
 // defined on the mock", which reads as a broken test rather than a broken mock.
-/**
- * The UNIFIED TRIGGER HOP. `observations.ts` enqueues `automation-trigger-match`
- * itself (deliberately NOT through `emitSideEffects`), and that send is wrapped
- * in a try/catch so a boss failure never flips a RECORDED fact to `ok:false` —
- * which also means nothing here observed it until now. Captured so the
- * provenance field below is asserted on the real send.
- */
-const triggerSends: Array<[string, any]> = [];
-vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    getBoss: () => ({
-      send: async (queue: string, payload: any) => {
-        triggerSends.push([queue, payload]);
-        return null;
-      },
-    }),
-  };
-});
-
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
+  const { memoryOutbox } = await import("../../__tests__/memory-outbox.js");
   return {
     ...actual,
-    getEventRepository: () => ({
-      append: async (e: any) => {
-        appended.push(e);
-        return { id: `row-${appended.length}` };
-      },
-    }),
+    ...memoryOutbox((e) => appended.push(e)),
     // The fact keys live beside the event store (0372), so they are stubbed
     // with it: every call owns its fact. One fact, one event is
     // record-observation-from-automation.test.ts's to prove; here each test
@@ -132,6 +127,9 @@ vi.mock("../../middleware/api-key-auth.js", async () => {
 
 const { observationsRouter, OBSERVATION_NAMESPACES } =
   await import("./observations.js");
+const { registerObservationReactors } =
+  await import("../../services/observations/record-observation.js");
+registerObservationReactors();
 
 const appendInput = () =>
   (observationsRouter as any)._def.procedures.append._def.inputs[0];
@@ -414,9 +412,9 @@ describe("observations.append — workspace tagging is clamped, never trusted", 
     // would read back null (confirmed against a live pod).
     expect(appended[0].data.ingestedAt).toBeDefined();
     expect(
-      appended[0].metadata,
+      appended[0].metadata ?? {},
       "do not write metadata the store discards — it reads back null"
-    ).toBeUndefined();
+    ).toEqual({});
   });
 });
 
@@ -439,9 +437,11 @@ describe("observations.append — the trigger hop names the event it recorded", 
     const hop = triggerSends.find(([q]) => q === "automation-trigger-match");
     expect(hop, "the unified trigger hop did not fire").toBeDefined();
 
-    // The stub returns `row-<n>` from `append`, so this ties the enqueued id to
-    // the row that was actually recorded rather than to a constant.
-    expect(hop![1].eventId).toBe("row-1");
+    // The fact's id is the `events` row's id (the delivery appends it under
+    // that id), so this ties the enqueued id to the row actually recorded
+    // rather than to a constant.
+    expect(appended).toHaveLength(1);
+    expect(hop![1].eventId).toBe(appended[0].id);
   });
 
   it("never puts it inside `data` — that would disable the dedupe claim", async () => {
@@ -528,7 +528,7 @@ describe("observations.append — the dev-loop contract (plan v5 T2)", () => {
       eventType: "dev.pr_merged",
       userId: "user-1",
       producerAgentUserId: "agent-1",
-      eventId: "row-1",
+      eventId: appended[0].id,
     });
     expect(job![1].data).toMatchObject({
       repo: "Synap-core/backend",
