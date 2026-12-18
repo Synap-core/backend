@@ -558,6 +558,17 @@ export interface PacketWorkUnitItem extends PacketKindIdentity {
   prState?: PacketPullRequestState;
 }
 
+/**
+ * A work unit's recorded change state, named generically for a reader that
+ * shows a unit's state without knowing what kind of change it is (the session
+ * room's result card, `changeState`). Absent when none was recorded. The one
+ * place a generic reader learns which field holds it: a new reader calls this,
+ * never the field (tripwire `agnostic-backend`).
+ */
+export function workUnitChangeState(unit: PacketWorkUnitItem) {
+  return unit.prState;
+}
+
 /** A capture clarification question still waiting for the user's answer. */
 export interface PacketQuestionItem {
   /** The question message id. */
@@ -2167,7 +2178,7 @@ export async function withPullRequestStatesFor(
       { err },
       "continuation packet: the pull request states could not be read"
     );
-    const prState: PacketPullRequestState = {
+    const unreadable: PacketPullRequestState = {
       status: "unavailable",
       reason:
         "What the pod recorded about this pull request could not be read.",
@@ -2177,7 +2188,7 @@ export async function withPullRequestStatesFor(
         ? {
             ...units,
             items: units.items.map((item, i) =>
-              refsOf[s]!.has(i) ? { ...item, prState } : item
+              refsOf[s]!.has(i) ? { ...item, prState: unreadable } : item
             ),
           }
         : units

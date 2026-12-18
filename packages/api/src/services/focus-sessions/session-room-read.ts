@@ -50,6 +50,7 @@ import {
   inArray,
   isNull,
   links,
+  liveLinkWhere,
   messages,
   proposals,
   ProposalStatus,
@@ -81,7 +82,11 @@ import { AccessContext, scopedDb } from "../../access/index.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { buildProposalGraph } from "../../routers/proposals/display.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
-import { readAllWorkUnits } from "./continuation-packet.js";
+import { proposalNameDataSql } from "../proposals/proposal-name-sql.js";
+import {
+  readAllWorkUnits,
+  workUnitChangeState,
+} from "./continuation-packet.js";
 import { readSessionHolders } from "./session-holder.js";
 import { readSessionOutcomesSection } from "./session-outputs.js";
 import { loadSessionRunnersFor } from "./session-runners.js";
@@ -198,13 +203,16 @@ export async function readSessionRoom(
         s.status === "ok"
           ? {
               status: "ok",
-              items: s.items.map((u) => ({
-                key: u.key,
-                label: u.label,
-                url: u.url,
-                state: u.state,
-                ...(u.prState ? { changeState: u.prState } : {}),
-              })),
+              items: s.items.map((u) => {
+                const changeState = workUnitChangeState(u);
+                return {
+                  key: u.key,
+                  label: u.label,
+                  url: u.url,
+                  state: u.state,
+                  ...(changeState ? { changeState } : {}),
+                };
+              }),
             }
           : { status: "unavailable", reason: s.reason }
       )
@@ -230,7 +238,10 @@ export async function readSessionRoom(
  * The pending proposals filed on the session, oldest first, each named by
  * the ONE title reader (imperative) and, when it is a graph, with its review
  * graph (a plan's steps). A graph that cannot be drawn is no plan: the card
- * stays a proposal card, never a broken plan.
+ * stays a proposal card, never a broken plan. A list read never selects the
+ * whole `data` (rule read-performance, `proposal-data-whole`): it projects
+ * the keys the name reads (`proposalNameDataSql`) and the ops the graph
+ * draws (`data -> 'operations'`, all `buildProposalGraph` reads).
  */
 async function readRoomProposals(
   database: typeof db,
@@ -241,7 +252,8 @@ async function readRoomProposals(
       id: proposals.id,
       proposalType: proposals.proposalType,
       targetType: proposals.targetType,
-      data: proposals.data,
+      nameData: proposalNameDataSql(),
+      operations: drizzleSql<unknown>`${proposals.data} -> 'operations'`,
       createdAt: proposals.createdAt,
     })
     .from(proposals)
@@ -257,7 +269,10 @@ async function readRoomProposals(
     status: "ok",
     items: rows.map((r) => {
       let graph: RoomProposalFacts["graph"] = null;
-      const data = r.data as StoredProposalData | null | undefined;
+      const data =
+        r.operations == null
+          ? null
+          : ({ operations: r.operations } as StoredProposalData);
       if (isCompositeProposalData(data)) {
         try {
           graph = buildProposalGraph(data);
@@ -273,7 +288,7 @@ async function readRoomProposals(
         title: buildObjectActionTitle({
           action: r.proposalType,
           objectKind: r.targetType,
-          objectName: extractProposalName(r.data) ?? null,
+          objectName: extractProposalName(r.nameData) ?? null,
           mood: "imperative",
         }),
         proposalType: r.proposalType,
@@ -326,6 +341,7 @@ async function readRoomChildren(
         eq(links.toType, "session"),
         eq(links.linkType, "spawned_from"),
         eq(links.toId, sessionId),
+        liveLinkWhere(),
         sessionReadableWhere(reader)
       )
     )

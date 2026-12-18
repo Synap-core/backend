@@ -158,7 +158,12 @@ describe("focusSessions.room: the cards of the session a room belongs to", () =>
     const proposal = answer.cards.items.find((i) => i.kind === "proposal");
     expect(proposal).toMatchObject({
       kind: "proposal",
-      proposal: { proposalId: PROPOSAL, proposalType: "create" },
+      proposal: {
+        proposalId: PROPOSAL,
+        proposalType: "create",
+        // Named from the projected name keys, never the whole `data`.
+        title: expect.stringContaining("Pricing note"),
+      },
     });
   });
 
