@@ -53,10 +53,10 @@ const projPart = `Projects (companies/initiatives): ${Array.from(
 describe("MCP instructions budget", () => {
   it("the static reflexes are the real reflexes.md, not the fallback (non-vacuity)", () => {
     // The fallback is one sentence; the real file carries the numbered reflexes
-    // and ends on the concepts-glossary pointer (W1: it replaced lenses).
+    // and ends on the guides pointer (R5 P3: `catalog` lists them).
     expect(SYNAP_INSTRUCTIONS).toMatch(/1\. \*\*Recall first/);
-    expect(SYNAP_INSTRUCTIONS).toContain("system/synap/concepts");
-    expect(bytes(SYNAP_INSTRUCTIONS)).toBeGreaterThan(600);
+    expect(SYNAP_INSTRUCTIONS).toContain("`catalog`");
+    expect(bytes(SYNAP_INSTRUCTIONS)).toBeGreaterThan(400);
   });
 
   it(`reflexes alone fit in ${INSTRUCTIONS_BUDGET_BYTES} bytes with room left for grounding`, () => {
@@ -104,5 +104,15 @@ describe("MCP instructions budget", () => {
   it("an over-budget grounding is DROPPED, never truncated into the field", () => {
     const huge = "x".repeat(INSTRUCTIONS_BUDGET_BYTES);
     expect(composeInstructions(huge)).toBe(SYNAP_INSTRUCTIONS);
+  });
+
+  // R5 P3 (founder 17 Dec 2026): four lines. The cut is the point: the
+  // instructions are paid on every turn by every AI.
+  it("the reflexes are four lines: purpose, recall, proposed, the next move", () => {
+    const numbered = SYNAP_INSTRUCTIONS.split("\n").filter((l) =>
+      /^\d+\. /.test(l)
+    );
+    expect(numbered).toHaveLength(3);
+    expect(bytes(SYNAP_INSTRUCTIONS)).toBeLessThanOrEqual(900);
   });
 });
