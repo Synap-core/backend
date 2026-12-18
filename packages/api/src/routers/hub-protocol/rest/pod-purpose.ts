@@ -8,9 +8,9 @@
  * (its "## THIS POD" section), the CLI (`synap init`'s scoped files) and the
  * control plane's mirror.
  *
- * Any authenticated key may read it, scoped keys included (grant-safe: it
- * reads no row a grant bounds, only the pod's own setting): an AI must know
- * where it stands before it reads anything else.
+ * Any key with `hub-protocol.read` may read it, grant-scoped keys included
+ * (grant-safe: it reads no row a grant bounds, only the pod's own setting):
+ * an AI must know where it stands before it reads anything else.
  */
 
 import { z } from "@hono/zod-openapi";
@@ -18,7 +18,12 @@ import { POD_PURPOSE_KINDS } from "@synap-core/types/pod-purpose";
 import { readPodPurposeState } from "../../../services/pod-purpose/pod-purpose.js";
 import { ErrorSchema } from "./_codecs/_openapi.js";
 import { registerOpenApi } from "./_codecs/_register.js";
-import { logger, type HubHono } from "./_shared.js";
+import {
+  hasScope,
+  httpStatusForTrpcError,
+  logger,
+  type HubHono,
+} from "./_shared.js";
 
 const PodPurposeSchema = z.object({
   kind: z.enum(["personal", "team", "unset"]),
@@ -47,12 +52,19 @@ export function registerPodPurposeRoutes(app: HubHono): void {
     responses: {
       200: { description: "The pod's purpose", schema: PodPurposeSchema },
       401: { description: "Unauthorized", schema: ErrorSchema },
+      403: { description: "Forbidden", schema: ErrorSchema },
       500: { description: "Internal error", schema: ErrorSchema },
     },
   });
 
   app.get("/pod/purpose", async (c) => {
     if (!c.get("userId")) return c.json({ error: "Unauthorized" }, 401);
+    if (!hasScope(c.get("scopes") as string[], "hub-protocol.read")) {
+      return c.json(
+        { error: "Insufficient scope: hub-protocol.read required" },
+        403
+      );
+    }
     try {
       const state = await readPodPurposeState();
       return c.json({
@@ -66,7 +78,10 @@ export function registerPodPurposeRoutes(app: HubHono): void {
     } catch (err) {
       // A failed read is said as such, never as "unset".
       logger.error({ err }, "GET /pod/purpose failed");
-      return c.json({ error: "The pod's purpose could not be read." }, 500);
+      return c.json(
+        { error: "The pod's purpose could not be read." },
+        httpStatusForTrpcError(err)
+      );
     }
   });
 }

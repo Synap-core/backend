@@ -6,6 +6,8 @@ The user's Synap pod: source of truth. Tool names below are stems; your door may
 
 1. **Recall first.** `get_*` a known id, else `ask`, before you create.
 2. **`proposed` is success**: go on, never retry; hand over `reviewSetUrl`.
-3. **Multi-step work: `start_session`** (a lasting goal: `trackId`); its reply (`workLoop`) teaches the rest. At a refusal or a limit, the reply names your next move.
+3. **Multi-step work: `start_session`**; for a goal (TRACK): `list_tracks`, else `start_track`, then `start_session` + `trackId`. Its reply (`workLoop`) teaches the rest. At a refusal or a limit, the reply names your next move.
 
-More tools and guides: `load_skill` (`tools:<group>`, `catalog`).
+**One space per domain**; projects filter it (`file_into_project`, `project_use_workspace`).
+
+More tools and guides: `load_skill` (`tools:<group>`, `catalog`); the words: `system/synap/concepts`.

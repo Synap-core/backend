@@ -22,6 +22,6 @@ export const SESSION_WORK_LOOP: readonly string[] = [
   "Talk in the room: post progress, questions and results with `post_message` to `session.channelId`; your own chat may repeat them, a question as `Q-<id8>`.",
   "Only the person can do it: add an outcome with `owner:'human'`, a `blockedReason` and an `ask` (confirm, choose with one `recommended`, form, act or provide), then `wait_for_answer`.",
   "The person answered in your own chat: `relay_answer` with their words verbatim.",
-  "A pull request is an outcome `pr-<repo>-<n>` with its `ref.url`.",
+  "Work that lives elsewhere is an outcome with its `ref.url`; key a code change `pr-<repo>-<n>`.",
   "To finish: `capture` what you learned, grade with `evaluate_session` (`tools:sessions`), close open asks, then `complete_session`.",
 ];

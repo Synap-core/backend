@@ -94,11 +94,16 @@ describe("entry-key MCP instructions", () => {
     expect(outside).toEqual(["synap_remember_fact", "synap_evaluate_session"]);
   });
 
-  it("the full reflexes name only entry tools too, since the cut (R5 P3)", async () => {
+  it("the full reflexes keep the one-space rule's tools, which an entry key is not told", async () => {
+    // The pinned one-space reflex (one-space-per-domain.tripwire.test.ts)
+    // names `file_into_project`: a full key lists it, an entry key does not,
+    // so only the full text carries the line.
     const entry = new Set<string>(entryToolNames());
-    const named = await toolsNamedIn(SYNAP_INSTRUCTIONS);
-    expect(named).toContain("synap_start_session");
-    expect(named.filter((n) => !entry.has(n))).toEqual([]);
+    const outside = (await toolsNamedIn(SYNAP_INSTRUCTIONS)).filter(
+      (n) => !entry.has(n)
+    );
+    expect(outside).toContain("synap_file_into_project");
+    expect(liveInstructions("entry")).not.toContain("**One space per domain**");
   });
 
   it("teach the way to the rest: every live group as a tools: ref", () => {
