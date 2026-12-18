@@ -217,6 +217,7 @@ beforeAll(async () => {
     "0389_session_runners_model.sql",
     "0497_session_runners_run_end.sql",
     "0510_session_runners_fence.sql",
+    "0537_session_runners_verdict_reason.sql",
     "0538_session_runners_fence_actor.sql",
   ])
     await client.exec(migration(f));
