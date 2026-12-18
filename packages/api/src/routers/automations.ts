@@ -861,7 +861,8 @@ async function assertKeyMayActAsFlowOwner(ctx: {
 async function proposeAgentActivation(
   userId: Parameters<typeof checkPermissionOrPropose>[0]["userId"],
   automation: { id: string; workspaceId: string | null },
-  update?: Record<string, unknown>
+  update?: Record<string, unknown>,
+  reasoning?: string
 ): Promise<{ status: "proposed"; proposalId: string; message: string } | null> {
   const agentUserId = getActingAgentUserId();
   if (!agentUserId) return null;
@@ -871,6 +872,7 @@ async function proposeAgentActivation(
     workspaceId: automation.workspaceId ?? null,
     subjectType: "automation",
     action: "activate",
+    ...(reasoning ? { reasoning } : {}),
     data: { automationId: automation.id, ...(update ? { update } : {}) },
   });
   if ("denied" in perm && perm.denied) {
@@ -924,7 +926,9 @@ async function gateAgentAutomationChange(
   },
   automation: { id: string; workspaceId: string | null },
   action: "update" | "delete" | "archive",
-  update?: Record<string, unknown>
+  update?: Record<string, unknown>,
+  /** WHY, in the agent's words: shown to the person reviewing the change. */
+  reasoning?: string
 ): Promise<{ status: "proposed"; proposalId: string; message: string } | null> {
   const agentUserId = await actingAgentUserId(ctx);
   if (!agentUserId) return null;
@@ -934,6 +938,7 @@ async function gateAgentAutomationChange(
     workspaceId: automation.workspaceId ?? null,
     subjectType: "automation",
     action,
+    ...(reasoning ? { reasoning } : {}),
     data: { automationId: automation.id, ...(update ? { update } : {}) },
   });
   if ("denied" in perm && perm.denied) {
@@ -2735,6 +2740,8 @@ export const automationsRouter = router({
         status: z.enum(["draft", "active", "paused", "error"]).optional(),
         metadata: z.record(z.string(), z.unknown()).optional(),
         state: z.record(z.string(), z.unknown()).optional(),
+        /** WHY — shown to the reviewer when an agent's edit is proposed. */
+        reasoning: z.string().max(2000).optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -2742,6 +2749,10 @@ export const automationsRouter = router({
       await assertKeyMayActAsFlowOwner(ctx);
       // Server-owned keys never come from the caller — nor reach a proposal.
       input.metadata = withoutServerOwnedAutomationMetadata(input.metadata);
+      // The reason rides beside the change, never inside it: a replayed
+      // proposal's update carries only the definition. A shallow copy, so the
+      // flow normalized below is the same object in both.
+      const { reasoning, ...change } = input;
 
       // Load by id ALONE, then gate on the row's real workspace — never the
       // request-supplied workspaceId (that gates nothing).
@@ -2779,11 +2790,12 @@ export const automationsRouter = router({
 
       // An agent moving an automation to `active` proposes the whole update.
       if (input.status === "active" && existing.status !== "active") {
-        const { workspaceId: _ws, ...update } = input;
+        const { workspaceId: _ws, ...update } = change;
         const proposed = await proposeAgentActivation(
           ctx.userId,
           existing,
-          update
+          update,
+          reasoning
         );
         if (proposed) return proposed;
       }
@@ -2959,12 +2971,13 @@ export const automationsRouter = router({
         (ctx as { governedByParentWrite?: string }).governedByParentWrite !==
         "rule.update"
       ) {
-        const { workspaceId: _ws, ...requested } = input;
+        const { workspaceId: _ws, ...requested } = change;
         const proposed = await gateAgentAutomationChange(
           ctx,
           existing,
           "update",
-          requested
+          requested,
+          reasoning
         );
         if (proposed) return proposed;
       }
@@ -3550,6 +3563,15 @@ export const automationsRouter = router({
 
   // ── AI: Generate flow ───────────────────────────────────────────────────────
 
+  /**
+   * @deprecated for a person's or an agent's words: the text→automation door
+   * is `skills.parseRule` (Hub `POST /rules/parse`), which answers a sentence
+   * that reads back, names what it could not resolve, and is compiled against
+   * the runtime before anything is saved (plan f051d7d0, "one text-to-flow
+   * path"). Its only caller is the retired Studio app. What it returns is now
+   * held to the SAME node contract the create and update doors enforce, so it
+   * can never hand back steps those doors would refuse.
+   */
   generateFlow: protectedProcedure
     .input(
       z.object({
@@ -3582,11 +3604,25 @@ export const automationsRouter = router({
         });
       }
 
-      return response.json() as Promise<{
+      const generated = (await response.json()) as {
         flowDefinition: { nodes: unknown[]; edges: unknown[] };
         name: string;
         explanation: string;
-      }>;
+      };
+      // The executor's own node contract, as `automations.create` / `.update`
+      // run it: a generated flow that would be refused there is refused here,
+      // not handed to an editor as if it could run.
+      const flow: unknown = generated?.flowDefinition;
+      const flowError = !flow
+        ? "no steps were generated"
+        : (flowValidationErrorMessage(flow) ?? unfilteredAiFanoutError(flow));
+      if (flowError) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `The generated steps cannot run: ${flowError}`,
+        });
+      }
+      return generated;
     }),
 
   // ── Manual trigger ──────────────────────────────────────────────────────────

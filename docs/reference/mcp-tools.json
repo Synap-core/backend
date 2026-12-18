@@ -8,7 +8,7 @@
     "group": "Which listing group the tool belongs to: 'entry' tools are listed to every key; other groups are listed to an entry-profile key once unlocked with synap_load_skill('tools:<group>'). A group narrows listing only and is not a permission.",
     "scopes": "Tool definitions declare no required API key scopes. Scope checks (mcp.read / mcp.write) run inside the handlers when a tool is called."
   },
-  "toolCount": 138,
+  "toolCount": 139,
   "entryTools": [
     "synap_ask",
     "synap_orient",
@@ -163,7 +163,8 @@
       "synap_create_verb",
       "synap_list_automations",
       "synap_trigger_automation",
-      "synap_create_automation"
+      "synap_create_automation",
+      "synap_update_automation"
     ]
   },
   "tools": [
@@ -14879,6 +14880,142 @@
           }
         },
         "required": ["name", "triggerType", "flowDefinition", "metadata"]
+      }
+    },
+    {
+      "name": "synap_update_automation",
+      "title": "Edit rule flow (advanced)",
+      "group": "capabilities",
+      "annotations": {
+        "title": "Edit rule flow (advanced)",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "Edit an existing automation: its steps (flowDefinition), trigger, name, description, status or metadata. Send only what changes; an omitted field is kept. Governed like synap_create_automation: an agent's edit returns status='proposed' for review, after its new steps pass the same validator (every capability step's verb must exist). Read the automation first (synap_list_automations detail:'full') and send its WHOLE flowDefinition back with your change: a step you leave out is removed. Keep each step's id so its run history and its place on the map stay. A status change is reviewed like any edit; send status 'active' on its own (with it, the request goes to review before steps are checked). A refused change returns status='invalid' naming what to fix; an unknown id returns 'not_found'.",
+      "parameters": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "UUID of the automation to edit."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": false,
+          "description": "New display name."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "required": false,
+          "description": "New description."
+        },
+        {
+          "name": "triggerType",
+          "type": "enum",
+          "required": false,
+          "description": "New WHEN type; send triggerConfig with it.",
+          "enum": ["event", "cron", "webhook", "manual"]
+        },
+        {
+          "name": "triggerConfig",
+          "type": "object",
+          "required": false,
+          "description": "The WHOLE new trigger settings (same grammar as synap_create_automation's): replaces the stored ones."
+        },
+        {
+          "name": "flowDefinition",
+          "type": "object",
+          "required": false,
+          "description": "The WHOLE new steps { nodes, edges, precondition? }: replaces the stored ones."
+        },
+        {
+          "name": "status",
+          "type": "enum",
+          "required": false,
+          "description": "'paused' or 'active': whether it runs (reviewed).",
+          "enum": ["draft", "active", "paused", "error"]
+        },
+        {
+          "name": "metadata",
+          "type": "object",
+          "required": false,
+          "description": "Keys to merge into its metadata (an AI-authored automation keeps a valid dataContract)."
+        },
+        {
+          "name": "workspaceId",
+          "type": "string",
+          "required": false,
+          "description": "Optional workspace lens; the automation's own space governs the edit."
+        },
+        {
+          "name": "reasoning",
+          "type": "string",
+          "required": false,
+          "description": "Why, shown to the reviewer."
+        },
+        {
+          "name": "sessionId",
+          "type": "string",
+          "required": false,
+          "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error."
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "UUID of the automation to edit."
+          },
+          "name": { "description": "New display name.", "type": "string" },
+          "description": {
+            "description": "New description.",
+            "type": "string"
+          },
+          "triggerType": {
+            "description": "New WHEN type; send triggerConfig with it.",
+            "type": "string",
+            "enum": ["event", "cron", "webhook", "manual"]
+          },
+          "triggerConfig": {
+            "description": "The WHOLE new trigger settings (same grammar as synap_create_automation's): replaces the stored ones.",
+            "type": "object"
+          },
+          "flowDefinition": {
+            "description": "The WHOLE new steps { nodes, edges, precondition? }: replaces the stored ones.",
+            "type": "object",
+            "properties": {
+              "nodes": { "type": "array", "items": { "type": "object" } },
+              "edges": { "type": "array", "items": { "type": "object" } }
+            },
+            "required": ["nodes", "edges"]
+          },
+          "status": {
+            "description": "'paused' or 'active': whether it runs (reviewed).",
+            "type": "string",
+            "enum": ["draft", "active", "paused", "error"]
+          },
+          "metadata": {
+            "description": "Keys to merge into its metadata (an AI-authored automation keeps a valid dataContract).",
+            "type": "object"
+          },
+          "workspaceId": {
+            "description": "Optional workspace lens; the automation's own space governs the edit.",
+            "type": "string"
+          },
+          "reasoning": {
+            "description": "Why, shown to the reviewer.",
+            "type": "string"
+          },
+          "sessionId": {
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "type": "string"
+          }
+        },
+        "required": ["id"]
       }
     },
     {

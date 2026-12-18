@@ -21,6 +21,7 @@ export const FlowDefinitionSchema = z
   .object({
     nodes: z.array(z.record(z.string(), z.unknown())),
     edges: z.array(z.record(z.string(), z.unknown())),
+    precondition: z.string().optional(),
   })
   .openapi("FlowDefinition");
 
@@ -91,6 +92,13 @@ export const UpdateAutomationRequestSchema = z
     flowDefinition: FlowDefinitionSchema.optional(),
     status: AutomationStatusSchema.optional(),
     metadata: z.record(z.string(), z.unknown()).optional(),
+    reasoning: z
+      .string()
+      .max(2000)
+      .optional()
+      .describe(
+        "Why — shown to the person reviewing the change when an agent's edit is proposed."
+      ),
   })
   .openapi("UpdateAutomationRequest");
 

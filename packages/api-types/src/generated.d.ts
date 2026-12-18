@@ -12983,6 +12983,35 @@ export type ActionType = "call_webhook" | "create_entity" | "notify" | "post_mes
 export interface SentenceAction {
 	type: ActionType | null;
 	config: Record<string, unknown>;
+	/**
+	 * The stored step this action was READ from (`flowToSentenceActions`). Absent
+	 * on an action the editor added. `toFlowDefinition(actions, base)` uses it to
+	 * save a step in its place: an unchanged step is kept byte for byte, a
+	 * changed one keeps its id and position.
+	 */
+	nodeId?: string;
+	/**
+	 * Set when the stored step is one the sentence cannot show (a guard, a
+	 * query, a branch...). The action is a placeholder, `config` is empty, and
+	 * `toFlowDefinition(actions, base)` writes the stored step back untouched.
+	 * See {@link sentenceFit}.
+	 */
+	beyond?: SentenceBeyond;
+}
+/** Why a stored step is not a line of the sentence (see {@link sentenceFit}). */
+export type SentenceBeyondReason = 
+/** A step the sentence has no words for: a guard, a query, a delay... */
+"step_type"
+/** The line splits here: a yes/no or case exit, or more than one next step. */
+ | "branch"
+/** The step is reached from more than one step, or never from the trigger. */
+ | "join"
+/** A sentence step carrying stored fields the sentence would not keep. */
+ | "unread_data";
+/** A stored step the sentence cannot show, as an action carries it. */
+export interface SentenceBeyond {
+	nodeType: string;
+	reason: SentenceBeyondReason;
 }
 declare const TRIGGER_SUBJECT_CATEGORIES: readonly [
 	"entity",
@@ -45257,6 +45286,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				id: string;
 				metadata?: Record<string, unknown> | undefined;
 				name?: string | undefined;
+				reasoning?: string | undefined;
 				state?: Record<string, unknown> | undefined;
 				status?: "active" | "draft" | "error" | "paused" | undefined;
 				triggerConfig?: Record<string, unknown> | undefined;

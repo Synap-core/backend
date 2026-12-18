@@ -9571,6 +9571,83 @@
       }
     },
     {
+      "name": "synap_update_automation",
+      "annotations": {
+        "title": "Edit rule flow (advanced)",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "Edit an existing automation: its steps (flowDefinition), trigger, name, description, status or metadata. Send only what changes; an omitted field is kept. Governed like synap_create_automation: an agent's edit returns status='proposed' for review, after its new steps pass the same validator (every capability step's verb must exist). Read the automation first (synap_list_automations detail:'full') and send its WHOLE flowDefinition back with your change: a step you leave out is removed. Keep each step's id so its run history and its place on the map stay. A status change is reviewed like any edit; send status 'active' on its own (with it, the request goes to review before steps are checked). A refused change returns status='invalid' naming what to fix; an unknown id returns 'not_found'.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "UUID of the automation to edit."
+          },
+          "name": {
+            "description": "New display name.",
+            "type": "string"
+          },
+          "description": {
+            "description": "New description.",
+            "type": "string"
+          },
+          "triggerType": {
+            "description": "New WHEN type; send triggerConfig with it.",
+            "type": "string",
+            "enum": ["event", "cron", "webhook", "manual"]
+          },
+          "triggerConfig": {
+            "description": "The WHOLE new trigger settings (same grammar as synap_create_automation's): replaces the stored ones.",
+            "type": "object"
+          },
+          "flowDefinition": {
+            "description": "The WHOLE new steps { nodes, edges, precondition? }: replaces the stored ones.",
+            "type": "object",
+            "properties": {
+              "nodes": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "edges": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              }
+            },
+            "required": ["nodes", "edges"]
+          },
+          "status": {
+            "description": "'paused' or 'active': whether it runs (reviewed).",
+            "type": "string",
+            "enum": ["draft", "active", "paused", "error"]
+          },
+          "metadata": {
+            "description": "Keys to merge into its metadata (an AI-authored automation keeps a valid dataContract).",
+            "type": "object"
+          },
+          "workspaceId": {
+            "description": "Optional workspace lens; the automation's own space governs the edit.",
+            "type": "string"
+          },
+          "reasoning": {
+            "description": "Why, shown to the reviewer.",
+            "type": "string"
+          },
+          "sessionId": {
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "type": "string"
+          }
+        },
+        "required": ["id"]
+      }
+    },
+    {
       "name": "synap_create_rule",
       "annotations": {
         "title": "Create rule",
@@ -10890,6 +10967,9 @@
       "group": "capabilities"
     },
     "synap_create_automation": {
+      "group": "capabilities"
+    },
+    "synap_update_automation": {
       "group": "capabilities"
     },
     "synap_create_rule": {

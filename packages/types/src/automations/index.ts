@@ -194,6 +194,12 @@ export {
   triggerToSentence,
   flowToSentenceAction,
   flowToSentenceActions,
+  // Option A: which stored steps the sentence can show (the rest are marked
+  // `beyond` by the reader and kept as stored by `toFlowDefinition(a, base)`).
+  sentenceFit,
+  SentenceFitError,
+  SENTENCE_STEP_TYPES,
+  SENTENCE_TRIGGER_TYPES,
   isActionConfigured,
   conditionToFilterValue,
   UNEVALUABLE_CONDITION_OPERATORS,
@@ -237,6 +243,10 @@ export type {
   RuleFlowDefinition,
   BackendTrigger,
   SentenceActionOption,
+  SentenceFit,
+  SentenceFitStep,
+  SentenceBeyond,
+  SentenceBeyondReason,
 } from "./sentence.js";
 
 // ── Typed text → rule pieces, and rule sentence → words (shared composers) ──

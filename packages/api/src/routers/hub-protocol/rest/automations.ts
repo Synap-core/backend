@@ -461,11 +461,15 @@ export function registerAutomationsRoutes(app: HubHono): void {
           | {
               nodes: Record<string, unknown>[];
               edges: Record<string, unknown>[];
+              precondition?: string;
             }
           | undefined,
         status: body.status as
           "draft" | "active" | "paused" | "error" | undefined,
         metadata: body.metadata as Record<string, unknown> | undefined,
+        ...(typeof body.reasoning === "string" && body.reasoning
+          ? { reasoning: body.reasoning }
+          : {}),
       });
       return jsonGoverned(c, result);
     } catch (err) {
