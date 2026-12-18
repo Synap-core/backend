@@ -325,6 +325,11 @@ const eventRecord = z
     id: z.string().min(1),
     idProperty: z.string().min(1).optional(),
     title: z.string().optional(),
+    /**
+     * Who organises the event, read only to name an event the person's rules
+     * skipped (its skip sample, shown to the connection's owner).
+     */
+    organizer: z.string().optional(),
     url: z.string().optional(),
     skipWhen: z.array(condition).default([]),
     start: z.string().min(1),

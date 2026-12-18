@@ -78,6 +78,7 @@ export const en = {
   "feed.byRule": "by {rule}",
   "feed.anItem": "An item",
   "feed.itemId": "Its id in {service}: {id}",
+  "feed.from": "from {sender}",
   "feed.extracted": "taken from an item not kept",
   "feed.gone": "no longer in the pod",
   // The trail (rail).
@@ -200,6 +201,7 @@ export const fr: Catalog<typeof en> = {
   "feed.byRule": "par {rule}",
   "feed.anItem": "Un élément",
   "feed.itemId": "Son identifiant dans {service} : {id}",
+  "feed.from": "de {sender}",
   "feed.extracted": "tiré d’un élément non gardé",
   "feed.gone": "n’est plus dans le serveur",
   "trail.title": "Son parcours",

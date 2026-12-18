@@ -69,6 +69,7 @@ import {
   rulesOffered,
   skipParts,
   skipReasonLabel,
+  skippedItemLabel,
   sourceState,
   type FeedRowInput,
   type KindIntakeInput,
@@ -595,6 +596,10 @@ function IntakeSection({
 
 function feedRowTitle(row: FeedRowInput, t: T): string {
   if (row.landed?.title) return row.landed.title;
+  if (row.outcome === "skipped") {
+    const named = skippedItemLabel(row.item).title;
+    if (named) return named;
+  }
   if (row.outcome === "waiting" && row.waitingItems != null) {
     return t("feed.waitingItems", { n: row.waitingItems });
   }
@@ -750,23 +755,28 @@ function FeedRowLine({
   const t = useT(SOURCE_CATALOGS);
   const when = formatRelative(row.at);
   if (row.outcome === "skipped") {
+    const label = skippedItemLabel(row.item);
     return (
       <span>
         {row.reason
           ? `${t("feed.byRule", { rule: skipReason(row.reason) })} · `
           : ""}
-        {row.item.externalId && (
-          <code
-            title={t("feed.itemId", {
-              service: resolveServiceName(row.item.provider),
-              id: row.item.externalId,
-            })}
-            className="rounded bg-foreground/[0.06] px-1 font-mono text-[11px]"
-          >
-            {row.item.externalId.slice(0, 10)}
-          </code>
+        {label.from && `${t("feed.from", { sender: label.from })} · `}
+        {label.id && (
+          <>
+            <code
+              title={t("feed.itemId", {
+                service: resolveServiceName(row.item.provider),
+                id: label.id,
+              })}
+              className="rounded bg-foreground/[0.06] px-1 font-mono text-[11px]"
+            >
+              {label.id.slice(0, 10)}
+            </code>
+            {" · "}
+          </>
         )}
-        {` · ${when}`}
+        {when}
       </span>
     );
   }

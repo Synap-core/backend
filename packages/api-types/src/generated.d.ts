@@ -36342,6 +36342,14 @@ export interface FeedItem {
 	externalId: string | null;
 	/** A door back to it in the provider, when the sync kept one. */
 	url: string | null;
+	/**
+	 * skipped: what names it, kept with its sample (a thread's subject, an
+	 * event's title, a contact's name). Absent on a sample stored before
+	 * samples carried it: the row is then named by `externalId`.
+	 */
+	title?: string;
+	/** skipped: who it is from (a thread's first sender, an event's organiser). */
+	from?: string;
 }
 export interface FeedLanding {
 	type: "channel" | "entity";
