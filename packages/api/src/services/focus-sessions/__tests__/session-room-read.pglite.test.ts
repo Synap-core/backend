@@ -52,6 +52,7 @@ const SESSION = randomUUID();
 const ROOM = randomUUID();
 const CHILD = randomUUID();
 const CHILD_ROOM = randomUUID();
+const RELEASED_CHILD = randomUUID();
 const PLAIN = randomUUID();
 const FORGED = randomUUID();
 const PROPOSAL = randomUUID();
@@ -120,10 +121,21 @@ beforeAll(async () => {
             ($7, $8, 'thread', 'focus_session', $3, now(), now())`,
     [ROOM, OWNER, SESSION, CHILD_ROOM, CHILD, PLAIN, FORGED, STRANGER]
   );
+  // A second child whose link was released (`releaseLinks`): no longer a
+  // child of the session, so the room shows no card for it.
   await q(
-    `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, created_at)
-     values ($1, 'session', $2, 'session', $3, 'spawned_from', '{}'::jsonb, now())`,
-    [randomUUID(), CHILD, SESSION]
+    `insert into focus_sessions (id, user_id, title, goal, status, expected_outputs, metadata, created_at, updated_at, started_at)
+     values ($1, $2, 'Old attempt', 'Try it', 'active', '[]'::jsonb, '{}'::jsonb, now(), now(), now())`,
+    [RELEASED_CHILD, OWNER]
+  );
+  // `state` as the database writes it: the column is NOT NULL DEFAULT
+  // 'active' (migration 0495), and the tables here are built from the drizzle
+  // schema without defaults, so the row states it.
+  await q(
+    `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, state, created_at)
+     values ($1, 'session', $2, 'session', $3, 'spawned_from', '{}'::jsonb, 'active', now()),
+            ($4, 'session', $5, 'session', $3, 'spawned_from', '{}'::jsonb, 'released', now())`,
+    [randomUUID(), CHILD, SESSION, randomUUID(), RELEASED_CHILD]
   );
   await q(
     `insert into messages (id, channel_id, user_id, role, author_type, content, timestamp, ephemeral)
@@ -144,6 +156,7 @@ describe("focusSessions.room: the cards of the session a room belongs to", () =>
     // Every section read on the real schema: none failed.
     expect(answer.cards.unavailable).toEqual([]);
     const kinds = answer.cards.items.map((i) => i.kind).sort();
+    // One child: the released link's session is not one (`liveLinkWhere`).
     expect(kinds).toEqual(["child", "proposal"]);
     const child = answer.cards.items.find((i) => i.kind === "child");
     expect(child).toMatchObject({
