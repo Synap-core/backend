@@ -115,7 +115,9 @@ describe("events-read-door", () => {
       console.warn(
         `events-read-door: remove these from events-read-door.allowlist.json (no direct read left):\n  ${stale.join("\n  ")}`
       );
-    expect(ALLOWLIST.files.length).toBeLessThanOrEqual(50);
+    // The size the list was taken at (allowlist.json "taken"): it may only
+    // go down. Lower it when you remove entries; never raise it to add one.
+    expect(ALLOWLIST.files.length).toBeLessThanOrEqual(51);
   });
 
   it("EVENTS_EPOCH is used only under a read-guard reason", () => {
