@@ -529,6 +529,86 @@ describe("POST /links — blocked_by goes through the session blocker floor", ()
     expect(calls.createLink).not.toHaveBeenCalled();
   });
 
+  it("carries a PR release (`metadata.releaseOn`) to the session door and the governed data, in its one spelling", async () => {
+    const res = await postLinks(buildTestApp(), {
+      fromType: "session",
+      fromId: MY_SESSION,
+      toType: "session",
+      toId: MY_OTHER_SESSION,
+      linkType: "blocked_by",
+      metadata: { releaseOn: "pr:Synap-core/Backend#12" },
+    });
+
+    expect(res.status).toBe(200);
+    const calls = await writeCalls();
+    expect(calls.checkPermissionOrPropose).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          metadata: { releaseOn: "pr:synap-core/backend#12" },
+        }),
+      })
+    );
+    expect(calls.addSessionBlocker).toHaveBeenCalledWith({
+      sessionId: MY_SESSION,
+      blockerSessionId: MY_OTHER_SESSION,
+      userId: USER_ID,
+      releaseOn: "pr:synap-core/backend#12",
+    });
+  });
+
+  it("refuses a PR release that differs from an existing link's with 409 and its reason, before governance (the floor is asked with the PR)", async () => {
+    const { validateSessionBlocker } =
+      await import("../../../services/focus-sessions/session-blocked-by.js");
+    vi.mocked(validateSessionBlocker).mockResolvedValueOnce({
+      ok: false,
+      reason: "release_differs",
+    });
+    const res = await postLinks(buildTestApp(), {
+      fromType: "session",
+      fromId: MY_SESSION,
+      toType: "session",
+      toId: MY_OTHER_SESSION,
+      linkType: "blocked_by",
+      metadata: { releaseOn: "pr:Synap-core/backend#13" },
+    });
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: expect.stringContaining("already waits on that session"),
+    });
+    expect(vi.mocked(validateSessionBlocker)).toHaveBeenCalledWith(
+      expect.objectContaining({ releaseOn: "pr:synap-core/backend#13" })
+    );
+    const calls = await writeCalls();
+    expect(calls.checkPermissionOrPropose).not.toHaveBeenCalled();
+    expect(calls.addSessionBlocker).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ releaseOn: "backend#12" }],
+    [{ releaseOn: "pr:Synap-core/backend#0" }],
+    [{ releaseOn: "main:Synap-core/backend" }],
+    [{ releaseOn: "pr:Synap-core/backend#12", note: "x" }],
+    [{ note: "x" }],
+  ])(
+    "refuses a malformed PR release, or any other metadata, with 400 before governance: %j",
+    async (metadata) => {
+      const res = await postLinks(buildTestApp(), {
+        fromType: "session",
+        fromId: MY_SESSION,
+        toType: "session",
+        toId: MY_OTHER_SESSION,
+        linkType: "blocked_by",
+        metadata,
+      });
+
+      expect(res.status).toBe(400);
+      const calls = await writeCalls();
+      expect(calls.checkPermissionOrPropose).not.toHaveBeenCalled();
+      expect(calls.addSessionBlocker).not.toHaveBeenCalled();
+    }
+  );
+
   it("reports an already-existing edge with inserted: 0", async () => {
     existingEdges.add(`${MY_SESSION}::${MY_OTHER_SESSION}`);
 
