@@ -130,13 +130,18 @@ import { findNewestSlotThreadSeed } from "./slot-thread.js";
 import { triggerAutoRespond } from "../../utils/trigger-auto-respond.js";
 import { readRunTurns, runTurnForAnswer } from "../runs/run-turn-end.js";
 import { runWorkerOf } from "../runs/run-holder.js";
+import { newestRunOf } from "../runs/newest-run.js";
 import { resolveAgentReach } from "../agent-dispatch/agent-binding.js";
 import { agentsOperatedBy } from "../agent-presence.js";
 import { wakeExternalAgent } from "../agent-dispatch/wake-external-agent.js";
 import { normalizeExpectedLabel } from "./expected-label.js";
 import { isTerminalSessionStatus } from "./session-statuses.js";
 import { MESSAGE_WAKE_META_KEY } from "./session-metadata.js";
-import { takeAnswerWakes } from "./session-wake-waits.js";
+import {
+  endAnswerWakes,
+  takeAnswerWakes,
+  type AnswerWakeTake,
+} from "./session-wake-waits.js";
 import {
   attestExpectedOutput,
   criterionMetBy,
@@ -675,34 +680,66 @@ export async function wake(p: {
 /**
  * The answer door's inline wake, ONCE (plan "One wake door", D4a): a run that
  * ended blocked on this question left a Wait to wake its agent on the answer
- * (`session-wake-waits.ts`). With someone to reach at once, the door takes
- * that Wait first (`takeAnswerWakes`), so the agent is woken by the door or by
- * the Wait, never both: one already being run (or fired since the answer)
- * wakes it, and the door does not. With nobody to reach, the door wakes
- * nothing and the Wait wakes the agent. A failed take is logged and the door
- * wakes as before: a second wake is better than none.
+ * (`session-wake-waits.ts`). With someone to reach at once, the door CLAIMS
+ * that Wait first (`takeAnswerWakes`), wakes, and ends it only once its wake
+ * went out: the agent is woken by the door or by the Wait, never both. A Wait
+ * already being run (or fired since the answer) wakes it, and the door does
+ * not; a wake that failed leaves the claim to run out, and the Wait wakes the
+ * agent then. With nobody to reach, the door wakes nothing and the Wait wakes
+ * the agent. A failed take is logged and the door wakes as before: a second
+ * wake is better than none.
  */
 async function wakeOnAnswer(
   p: Parameters<typeof wake>[0] & { answeredAt: Date }
 ): Promise<boolean> {
   const { answeredAt, ...input } = p;
-  if (input.target && input.slotLabel) {
-    try {
-      const taken = await takeAnswerWakes(
-        input.sessionId,
-        input.slotLabel,
-        answeredAt
-      );
-      if (taken === "waking") return true;
-    } catch (err) {
-      logger.warn(
-        { err, sessionId: input.sessionId },
-        "answer: taking the blocked run's wake failed — the door wakes the agent itself"
-      );
-      return wake(input);
-    }
+  if (!input.target || !input.slotLabel) return wake(input);
+  let take: AnswerWakeTake;
+  try {
+    take = await takeAnswerWakes(input.sessionId, input.slotLabel, answeredAt);
+  } catch (err) {
+    logger.warn(
+      { err, sessionId: input.sessionId },
+      "answer: taking the blocked run's wake failed — the door wakes the agent itself"
+    );
+    return wake(input);
   }
-  return wake(input);
+  const woke = take.waking || (await wake(input));
+  if (!woke) return false;
+  try {
+    await endAnswerWakes(take.claimed, "answer_woke");
+  } catch (err) {
+    logger.warn(
+      { err, sessionId: input.sessionId },
+      "answer: ending the blocked run's wake failed — its claim runs out and it wakes the agent once more"
+    );
+    return true;
+  }
+  return true;
+}
+
+/**
+ * The agent already has the answer without a wake from this door (the room
+ * send starts its own turn; a relaying agent carried it): the slot's answer
+ * wake Waits are taken and ended with `outcomeCode`, so none wakes it again.
+ * Best-effort: the answer stands either way.
+ */
+async function endAnswerWakesWithoutWake(
+  sessionId: string,
+  slotLabel: string,
+  answeredAt: Date,
+  outcomeCode: "answer_turn" | "answer_relayed"
+): Promise<void> {
+  try {
+    const take = await takeAnswerWakes(sessionId, slotLabel, answeredAt);
+    await endAnswerWakes(take.claimed, outcomeCode);
+    // empty-ok: the answer is recorded; an untaken Wait wakes the agent once more at worst
+  } catch (err) {
+    logger.warn(
+      { err, sessionId },
+      "answer: ending the blocked run's wake failed — it may wake the agent once more"
+    );
+  }
 }
 
 /**
@@ -825,22 +862,7 @@ export async function liveRunWakeTarget(
   sessionId: string,
   metadata: unknown
 ): Promise<RunWakeTarget | null> {
-  const [run] = await db
-    .select({
-      id: playbookRuns.id,
-      executor: playbookRuns.executor,
-      holder: playbookRuns.holder,
-      runOn: playbookRuns.runOn,
-    })
-    .from(playbookRuns)
-    .where(
-      and(
-        eq(playbookRuns.sessionId, sessionId),
-        liveRunStatusWhere(playbookRuns.status)
-      )
-    )
-    .orderBy(desc(playbookRuns.startedAt))
-    .limit(1);
+  const run = await newestRunOf(sessionId, { live: true });
   if (!run) return null;
   const worker = runWorkerOf(run);
   if (worker.kind === "none") return null;
@@ -1162,12 +1184,23 @@ export async function recordOwnerRoomReply(p: {
         }
       : null;
     // Only an answered slot met a blocked run's Wait: a reply kept owed
-    // takes nothing.
-    const woke = !wakeInput
-      ? false
-      : slot === "answered"
-        ? await wakeOnAnswer({ ...wakeInput, answeredAt })
-        : await wake(wakeInput);
+    // takes nothing. With `wake: false` the send starts its own turn, which
+    // is the agent's wake: the Wait is taken so it does not start a second.
+    let woke = false;
+    if (slot === "answered" && question.slotLabel) {
+      if (wakeInput) {
+        woke = await wakeOnAnswer({ ...wakeInput, answeredAt });
+      } else {
+        await endAnswerWakesWithoutWake(
+          session.id,
+          question.slotLabel,
+          answeredAt,
+          "answer_turn"
+        );
+      }
+    } else if (wakeInput) {
+      woke = await wake(wakeInput);
+    }
     if (woke) await openWakeWindowAfterAnswer(session.id);
 
     return {
@@ -1789,7 +1822,9 @@ export async function attestSessionSlot(p: {
         session: { id: attested.session.id, ownerId: p.userId },
       });
       wokeAgentType = wakeTargetLabel(target);
-      triggered = await wake({
+      // "I did this" answers an act ask (`answerWaitMet`): one wake.
+      triggered = await wakeOnAnswer({
+        answeredAt: new Date(attested.attestedAt),
         channelId,
         messageId,
         content,
@@ -2621,6 +2656,14 @@ export async function relaySessionAnswer(p: {
   // never sends; should it appear, the slot is no longer open to a relay.
   if (answered.status === "no_pending_relay") return { status: "not_open" };
   if (answered.status !== "answered") return answered;
+  // The relaying agent has the answer: a blocked run's Wait on it is taken,
+  // so it does not wake the agent again for words it carried itself.
+  await endAnswerWakesWithoutWake(
+    session.id,
+    answered.expectedLabel,
+    new Date(answered.answer.answeredAt),
+    "answer_relayed"
+  );
   let questionId: string | null = null;
   if (question) {
     const claimed = await claimQuestionAnswered(question.id, {

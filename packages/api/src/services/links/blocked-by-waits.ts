@@ -319,7 +319,13 @@ export const releaseLinkWaitEffect: WaitEffectInTransaction = {
     // No lapse is declared; a lapse would never release.
     if (!met) return { status: "lost", outcomeCode: "no_lapse" };
     const release = async (
-      link: { id: string; fromType: string; fromId: string; toType: string },
+      link: {
+        id: string;
+        fromType: string;
+        fromId: string;
+        toType: string;
+        toId: string;
+      },
       reason: string
     ): Promise<WaitEffectResult> => {
       const write = await releaseLinks(
