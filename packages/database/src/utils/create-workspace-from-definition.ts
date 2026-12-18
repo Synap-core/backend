@@ -25,6 +25,10 @@ import { resolveProfileForApply } from "./resolve-profile-for-apply.js";
 import { SYSTEM_PROFILE_SLUGS } from "./ensure-system-profiles.js";
 import { resolvePropertyTargetProfiles } from "./resolve-property-target-profiles.js";
 import { resolvePropertyRelationDefs } from "./resolve-property-relation-defs.js";
+import {
+  applyTemplatePropertyRoles,
+  emptyTemplatePropertyRolesReport,
+} from "./apply-template-property-roles.js";
 import { normalizeProfileScope } from "./normalize-profile-scope.js";
 import {
   declareLifecycle,
@@ -981,6 +985,7 @@ export async function createWorkspaceFromDefinition(
           inputType: pd.uiHints?.inputType,
           placeholder: pd.uiHints?.placeholder,
           enumValues: pd.constraints?.enum,
+          role: pd.role,
           constraints: pd.constraints,
         }));
       // The lifecycle's options are authored ONCE, on the profile; fold them
@@ -1284,6 +1289,34 @@ export async function createWorkspaceFromDefinition(
             new LifecycleDeclarationError(declared.reason)
           );
         }
+      }
+      // The fields' ROLES (founder decision D1), after the lifecycle so a
+      // `status` field is already it. Fill-only on a reused profile; a
+      // refusal is logged, never fatal (the reconcile reports it).
+      const roles = emptyTemplatePropertyRolesReport();
+      try {
+        await applyTemplatePropertyRoles(
+          dbConn,
+          {
+            profileId: created!.id,
+            profileSlug: profile.slug,
+            properties: resolvedProperties ?? [],
+            lifecycleProperty: profile.lifecycle?.property ?? null,
+            keepExisting: profileIsReused,
+          },
+          roles
+        );
+      } catch (err) {
+        logger.warn(
+          { slug: profile.slug, err },
+          "Property roles not applied — reconcile will retry"
+        );
+      }
+      if (roles.refused.length > 0 || roles.kept.length > 0) {
+        logger.warn(
+          { slug: profile.slug, refused: roles.refused, kept: roles.kept },
+          "Some template property roles were not applied"
+        );
       }
     }
     completedSteps.push("profiles");

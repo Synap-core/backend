@@ -36,6 +36,7 @@ import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../schema/index.js";
 import { isUuid } from "@synap-core/types/property-render";
 import type { TemporalRole } from "../utils/temporal-role.js";
+import type { SemanticRole } from "../utils/property-role.js";
 
 export interface EffectiveProperty extends PropertyDef {
   required: boolean;
@@ -55,6 +56,13 @@ export interface EffectiveProperty extends PropertyDef {
    * compiling; `getEffectiveProperties` always sets it.
    */
   temporalRole?: TemporalRole | null;
+  /**
+   * The property role's semantic half (`amount | reference | title |
+   * identifier`, 0551, `utils/property-role.ts`), from the link that declares
+   * it — the NEAREST profile wins, as above. Null = none. Read the ONE role a
+   * property holds with `propertyRoleOf` (lifecycle, temporal, semantic).
+   */
+  semanticRole?: SemanticRole | null;
 }
 
 /**
@@ -832,6 +840,7 @@ export class ProfileResolutionService {
             displayOrder: profileProperty.displayOrder,
             isLifecycle: propertyDef.slug === lifecycleSlug,
             temporalRole: profileProperty.temporalRole ?? null,
+            semanticRole: profileProperty.semanticRole ?? null,
           });
         } else {
           // Child overrides: required can only go up; child default + order take precedence
@@ -846,6 +855,7 @@ export class ProfileResolutionService {
             displayOrder: profileProperty.displayOrder,
             // Nearest declaration wins (leaf over ancestor), as the lifecycle.
             temporalRole: profileProperty.temporalRole ?? existing.temporalRole,
+            semanticRole: profileProperty.semanticRole ?? existing.semanticRole,
           });
         }
       }

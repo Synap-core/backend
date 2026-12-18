@@ -3129,6 +3129,21 @@
                   "type": ["string", "null"],
                   "enum": ["at", "start", "end", "due", null],
                   "description": "Existing date field: when records happen; null clears."
+                },
+                "role": {
+                  "type": ["string", "null"],
+                  "enum": [
+                    "at",
+                    "start",
+                    "end",
+                    "due",
+                    "amount",
+                    "reference",
+                    "title",
+                    "identifier",
+                    null
+                  ],
+                  "description": "Existing field: what it means for the kind (a date role, amount, reference, title, identifier), one field per role; null clears. Status is the lifecycle."
                 }
               },
               "required": ["slug", "valueType"]

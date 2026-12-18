@@ -32,6 +32,8 @@ import { z } from "@hono/zod-openapi";
 import {
   getDb,
   isTemporalRole,
+  PROPERTY_ROLES,
+  propertyRoleOf,
   resolvePropertyLabel,
   resolvePropertyOptions,
   TEMPORAL_ROLES,
@@ -103,6 +105,12 @@ const DiscoverPropertySchema = z.object({
     .describe(
       "When this DATE property says the kind's records happen: `at`, `start`, `end` or `due` (the nearest declaration in the kind's hierarchy wins). Absent = no temporal role."
     ),
+  role: z
+    .enum(PROPERTY_ROLES)
+    .optional()
+    .describe(
+      "What this property MEANS for the kind, declared once per kind (founder decision D1): `at` / `start` / `end` / `due` (= `temporalRole`), `status` (= `isLifecycle`), `amount`, `reference`, `title` or `identifier`. At most one property per role per kind; the nearest declaration in the kind's hierarchy wins. Read a record by its roles; never guess from property names. Absent = no role."
+    ),
   fill: z
     .object({
       filled: z
@@ -160,6 +168,11 @@ export function toDiscoverProperty(
       ? (d.uiHints as Record<string, unknown>)
       : undefined;
   const options = resolvePropertyOptions(d);
+  const role = propertyRoleOf({
+    isLifecycle: d.isLifecycle === true,
+    temporalRole: typeof d.temporalRole === "string" ? d.temporalRole : null,
+    semanticRole: typeof d.semanticRole === "string" ? d.semanticRole : null,
+  });
   return {
     slug: String(d.slug),
     displayName: resolvePropertyLabel(d),
@@ -192,6 +205,9 @@ export function toDiscoverProperty(
     // and its dates from here instead of guessing from names.
     isLifecycle: d.isLifecycle === true,
     ...(isTemporalRole(d.temporalRole) ? { temporalRole: d.temporalRole } : {}),
+    // The ONE role the property holds, from its three stores (lifecycle,
+    // temporal role, semantic role: `utils/property-role.ts`).
+    ...(role ? { role } : {}),
     ...(fill ? { fill } : {}),
   };
 }

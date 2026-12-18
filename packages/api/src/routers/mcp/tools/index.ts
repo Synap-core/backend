@@ -2612,6 +2612,22 @@ export function toolDefinitions() {
                 .describe(
                   "Existing date field: when records happen; null clears."
                 ),
+              role: z
+                .enum([
+                  "at",
+                  "start",
+                  "end",
+                  "due",
+                  "amount",
+                  "reference",
+                  "title",
+                  "identifier",
+                ])
+                .nullable()
+                .optional()
+                .describe(
+                  "Existing field: what it means for the kind (a date role, amount, reference, title, identifier), one field per role; null clears. Status is the lifecycle."
+                ),
             })
           )
           .optional()

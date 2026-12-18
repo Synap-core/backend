@@ -2152,6 +2152,18 @@ export interface HubPropertyDef {
 
 // ─── Discover ────────────────────────────────────────────────────────────────
 
+/** A property's role on its kind (`GET /discover`, `properties[].role`). */
+export type HubPropertyRole =
+  | "at"
+  | "start"
+  | "end"
+  | "due"
+  | "status"
+  | "amount"
+  | "reference"
+  | "title"
+  | "identifier";
+
 export interface HubDiscoverProperty {
   slug: string;
   displayName: string;
@@ -2192,6 +2204,14 @@ export interface HubDiscoverProperty {
    * `end`, `due`). Absent = no temporal role.
    */
   temporalRole?: "at" | "start" | "end" | "due";
+  /**
+   * What this property MEANS for the kind, declared once per kind: the date
+   * roles (= `temporalRole`), `status` (= `isLifecycle`), `amount`,
+   * `reference`, `title`, `identifier`. At most one property per role per
+   * kind. Absent = no role (or a pod older than the property role). Read a
+   * record by its roles; never guess from property names.
+   */
+  role?: HubPropertyRole;
   /**
    * How often this property is actually populated, when the caller asked for
    * it (`HubDiscoverOptions.fill`).
