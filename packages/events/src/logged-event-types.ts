@@ -1140,6 +1140,11 @@ export const LoggedEventTypes = {
     waitable: false,
   },
   // ── Waits (`database/src/services/waits/waits-service.ts`, one door) ─────
+  // Owed `delivery: "log"` by the Wait door through `WAIT_FACT_DOOR` (events
+  // `owed-events.ts`), in the transaction of the Wait's row. Logged only: the
+  // type predates the naming grammar, and a fan-out builds
+  // `<subjectType>.<action>.completed` (`wait.fired.completed`), a name no
+  // entry catalogues and no webhook opt-in (plan W7) covers.
   WAIT_CREATED: {
     type: "wait.created",
     label: "Wait created",

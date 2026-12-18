@@ -34,7 +34,6 @@ import {
   engineRiverFoldCopies,
   engineRiverMembers,
   engineRiverModel,
-  engineRiverPickHoldsPerson,
   parseEngineRiverPick,
   type EngineRiverPick,
   type DataKindsAnswer,
@@ -281,11 +280,11 @@ export function engineDetail(
 export const RIVER_ROWS_CAP = 8;
 
 /**
- * A box, a band or the person's ribbon of the Engine's river (founder, 17
- * Dec 2026, direction C): the automations it holds, copies of one read as
- * one line (the in-error first, then the busiest), how many need a look,
- * and the processes a person starts when the pick holds them. Read from the
- * same answer and the same model the frame draws (`engineRiverModel`).
+ * A box or a band of the Engine's river (founder, 17 Dec 2026, direction C;
+ * automations only, 18 Dec 2026): the automations it holds, copies of one
+ * read as one line (the in-error first, then the busiest), and how many need
+ * a look. Read from the same answer and the same model the frame draws
+ * (`engineRiverModel`).
  */
 export interface RiverDetail {
   type: "river";
@@ -295,8 +294,6 @@ export interface RiverDetail {
   rows: Array<{ lead: EngineMapNode; copies: number }>;
   errors: number;
   warnings: number;
-  /** Processes a person starts, when the pick holds them; else 0. */
-  person: number;
   /** The kinds its automations create, read from every one of them (copies too), as the frame reads them. */
   created: string[];
 }
@@ -310,8 +307,7 @@ export function riverDetail(
   if (!pick) return null;
   const model = engineRiverModel(answer);
   const members = engineRiverMembers(model, pick);
-  const person = engineRiverPickHoldsPerson(pick) ? model.skip : 0;
-  if (members.length === 0 && person === 0) return null;
+  if (members.length === 0) return null;
   return {
     type: "river",
     pick,
@@ -319,7 +315,6 @@ export function riverDetail(
     rows: engineRiverFoldCopies(members),
     errors: members.filter((n) => engineAttentionOf(n) === "error").length,
     warnings: members.filter((n) => engineAttentionOf(n) === "warning").length,
-    person,
     created: engineRiverCreatedKinds(members),
   };
 }

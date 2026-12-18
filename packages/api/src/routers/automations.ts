@@ -146,6 +146,10 @@ import {
 import { TRPCError } from "@trpc/server";
 import { isCronTimezone, nextCronRunAtFor } from "@synap/shared-utils";
 import {
+  automationReachesOutside,
+  outwardAutomationReason,
+} from "../services/automations/outward-flow.js";
+import {
   decodeDefinitionCursor,
   encodeDefinitionCursor,
 } from "../utils/keyset-cursor.js";
@@ -852,6 +856,57 @@ async function assertKeyMayActAsFlowOwner(ctx: {
   });
 }
 
+/** What an automation's runs act on: its definition and its owner's approval. */
+type AutomationDefinitionRow = {
+  id: string;
+  workspaceId: string | null;
+  createdBy: string;
+  flowDefinition: unknown;
+  triggerType: string;
+  triggerConfig: unknown;
+  approvedByUserId: string | null;
+  approvedDefinitionHash: string | null;
+};
+
+/** Does this patch change what runs (flow or trigger)? */
+function changesDefinition(update?: Record<string, unknown>): boolean {
+  return (
+    !!update &&
+    (update.flowDefinition !== undefined ||
+      update.triggerType !== undefined ||
+      update.triggerConfig !== undefined)
+  );
+}
+
+/**
+ * The force an AGENT's switch-on or flow edit carries when the automation's
+ * flow (as it will be) reaches outside the pod (`automationReachesOutside`,
+ * finding a959d0a3): ONE proposal in every pod mode. A definition its owner
+ * approved and the patch leaves untouched (`automationApprovalHolds`) asks nothing
+ * more: its runs act on that approval.
+ */
+async function outwardAgentForce(
+  row: AutomationDefinitionRow,
+  update?: Record<string, unknown>
+): Promise<{ forcePropose?: true; forcedForMemberReason?: string }> {
+  if (!changesDefinition(update) && automationApprovalHolds(row)) return {};
+  const flow =
+    update?.flowDefinition !== undefined
+      ? update.flowDefinition
+      : row.flowDefinition;
+  // Read in the lens of the person it runs for (its owner), in its space.
+  const reach = await automationReachesOutside(flow, {
+    userId: row.createdBy,
+    workspaceId: row.workspaceId,
+  });
+  return reach.outward
+    ? {
+        forcePropose: true,
+        forcedForMemberReason: outwardAutomationReason(reach),
+      }
+    : {};
+}
+
 /**
  * D2 (rung 2.09): an AGENT switching an automation on — `activate`, or `update`
  * to `active` — always proposes. The agent is read from the request's
@@ -862,7 +917,7 @@ async function assertKeyMayActAsFlowOwner(ctx: {
  */
 async function proposeAgentActivation(
   userId: Parameters<typeof checkPermissionOrPropose>[0]["userId"],
-  automation: { id: string; workspaceId: string | null },
+  automation: AutomationDefinitionRow,
   update?: Record<string, unknown>,
   reasoning?: string
 ): Promise<{ status: "proposed"; proposalId: string; message: string } | null> {
@@ -875,6 +930,7 @@ async function proposeAgentActivation(
     subjectType: "automation",
     action: "activate",
     ...(reasoning ? { reasoning } : {}),
+    ...(await outwardAgentForce(automation, update)),
     data: { automationId: automation.id, ...(update ? { update } : {}) },
   });
   if ("denied" in perm && perm.denied) {
@@ -926,7 +982,10 @@ async function gateAgentAutomationChange(
     userId: Parameters<typeof checkPermissionOrPropose>[0]["userId"];
     agentUserId?: string | null;
   },
-  automation: { id: string; workspaceId: string | null },
+  automation: {
+    id: string;
+    workspaceId: string | null;
+  } & Partial<AutomationDefinitionRow>,
   action: "update" | "delete" | "archive",
   update?: Record<string, unknown>,
   /** WHY, in the agent's words: shown to the person reviewing the change. */
@@ -941,6 +1000,10 @@ async function gateAgentAutomationChange(
     subjectType: "automation",
     action,
     ...(reasoning ? { reasoning } : {}),
+    // An edit of what runs, on a flow that reaches outside: asks once.
+    ...(action === "update" && changesDefinition(update)
+      ? await outwardAgentForce(automation as AutomationDefinitionRow, update)
+      : {}),
     data: { automationId: automation.id, ...(update ? { update } : {}) },
   });
   if ("denied" in perm && perm.denied) {
@@ -2721,12 +2784,26 @@ export const automationsRouter = router({
         workspaceId: input.workspaceId ?? null,
       });
       if (agentUserId) {
+        // A flow that reaches outside asks ONCE, here, in every pod mode
+        // (finding a959d0a3): an Optimistic pod applied it as a silent draft
+        // nobody was asked about, and its runs could only be blocked. The
+        // person's approval of this definition is what its runs act on.
+        const reach = await automationReachesOutside(input.flowDefinition, {
+          userId: ctx.userId!,
+          workspaceId: input.workspaceId ?? null,
+        });
         const perm = await checkPermissionOrPropose({
           userId: ctx.userId,
           agentUserId,
           workspaceId: input.workspaceId ?? null,
           subjectType: "automation",
           action: "create",
+          ...(reach.outward
+            ? {
+                forcePropose: true,
+                forcedForMemberReason: outwardAutomationReason(reach),
+              }
+            : {}),
           // input.source accepts "user"/"ai"/"agent" (business-provenance values
           // for the `createdVia` metadata below) but those are not valid
           // EventSources — normalize via the canonical guard before this reaches

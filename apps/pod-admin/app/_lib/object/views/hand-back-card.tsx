@@ -48,7 +48,14 @@ export function useSessionHandBack(sessionId: string, enabled: boolean) {
   return { signals, handBack: sessionHandBack(sessionAskRows(read)) };
 }
 
-export function HandBackCard({ sessionId }: { sessionId: string }) {
+export function HandBackCard({
+  sessionId,
+  channelId = null,
+}: {
+  sessionId: string;
+  /** The session's room: the question's conversation door opens it beside. */
+  channelId?: string | null;
+}) {
   const t = objectViewsT();
   const { signals, handBack } = useSessionHandBack(sessionId, true);
   // Answered here: gone until a read newer than the answer says otherwise.
@@ -100,6 +107,7 @@ export function HandBackCard({ sessionId }: { sessionId: string }) {
         onSettled={settle}
         onClose={settle}
         sessionDoor={false}
+        roomId={channelId}
       />
       {unblocks && (
         <p

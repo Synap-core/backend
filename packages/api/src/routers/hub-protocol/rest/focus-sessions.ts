@@ -285,6 +285,7 @@ import {
   readSessionDeploys,
   SESSION_READ_DETAIL_ERROR,
 } from "../../../services/focus-sessions/session-lean.js";
+import { readSessionBrief } from "../../../services/focus-sessions/session-brief.js";
 
 /**
  * The computer an agent runs on (its host, or itself for a `machine` agent),
@@ -2363,8 +2364,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         });
       }
 
-      // `?detail=` (C8), the same three values as MCP `synap_get_session`:
-      // `full` (default) · `lean` (a wake's read) · `deploys` (by `commitSha`).
+      // `?detail=` (C8), the same values as MCP `synap_get_session`:
+      // `full` (default) · `lean` (a wake's read) · `deploys` (by `commitSha`)
+      // · `brief` (what a fresh conversation starts from, capped).
       const detail = parseSessionReadDetail(c.req.query("detail"));
       if (detail === null) {
         return c.json(
@@ -2379,6 +2381,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
             commitSha: c.req.query("commitSha") || undefined,
           })
         );
+      }
+      if (detail === "brief") {
+        return c.json(await readSessionBrief(row, { userId: acting.userId }));
       }
       if (detail === "lean") {
         const lean = await readLeanSession(row, { userId: acting.userId });

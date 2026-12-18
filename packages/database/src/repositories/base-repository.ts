@@ -50,6 +50,20 @@ export interface EchoReceipt {
   agentUserId?: string | null;
   correlationId?: string | null;
   appId?: string | null;
+  /**
+   * The governance columns the door's own log row carried before its echo
+   * became the fact's one row (durable events E-gamma, the entity doors):
+   * the proposal the write went through (0231) and the agent flag. A door
+   * that names them knows its write's governance; the echo alone never
+   * claims `is_agent` (see `emitCompleted`).
+   */
+  proposalId?: string | null;
+  isAgent?: boolean;
+  /**
+   * The keys the door's log row carried beside the record (`profileSlug`,
+   * `global`...), kept on the one row. The record's own fields win.
+   */
+  data?: Record<string, unknown>;
 }
 
 export abstract class BaseRepository<TEntity, TCreateInput, TUpdateInput> {
@@ -97,6 +111,14 @@ export abstract class BaseRepository<TEntity, TCreateInput, TUpdateInput> {
       if (echo.sessionId) synapEvent.sessionId = echo.sessionId;
       if (echo.correlationId) synapEvent.correlationId = echo.correlationId;
       if (echo.appId) synapEvent.appId = echo.appId;
+      if (echo.proposalId) synapEvent.proposalId = echo.proposalId;
+      if (echo.isAgent !== undefined) synapEvent.isAgent = echo.isAgent;
+      if (echo.data) {
+        synapEvent.data = {
+          ...echo.data,
+          ...(synapEvent.data as Record<string, unknown>),
+        };
+      }
     }
 
     // WHO wrote it. Inside an agent key's request (`runWithActingAgent`, the
@@ -106,9 +128,12 @@ export abstract class BaseRepository<TEntity, TCreateInput, TUpdateInput> {
     // beside its attributed log row, so no record of its own ever qualified
     // (dogfood ea47d64e). A person's request enters no agent scope, so a
     // person's edit still emits an unnamed echo and still counts as a touch.
-    // `agentUserId` only, never `isAgent`: `is_agent AND proposal_id IS NULL`
-    // is the "ungoverned AI write" the daily ceiling counts, and this echo
-    // cannot know the proposal its write went through.
+    // On its own the echo sets `agentUserId` only, never `isAgent`:
+    // `is_agent AND proposal_id IS NULL` is the "ungoverned AI write" the
+    // daily ceiling counts, and a bare echo cannot know the proposal its
+    // write went through. A door's receipt (above) that names the agent,
+    // the agent flag AND the proposal knows its governance, so the one row
+    // carries all three.
     const actingAgentUserId = echo?.agentUserId || getActingAgentUserId();
     if (actingAgentUserId) synapEvent.agentUserId = actingAgentUserId;
 

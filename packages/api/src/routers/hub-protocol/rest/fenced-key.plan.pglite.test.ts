@@ -261,7 +261,11 @@ vi.mock("../../../services/external-user-mapping.js", () => ({
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
-import { ProfileResolutionService, db } from "@synap/database";
+import {
+  ProfileResolutionService,
+  db,
+  findUserDefaultWorkspaceId,
+} from "@synap/database";
 // Registers the grant read provider the database floors call (as the API does
 // at load) — otherwise a scoped grant reads deny-all, not narrowed.
 import "../../../access/grant-read.js";
@@ -337,6 +341,20 @@ const KEYS = {
   },
   /** "Full access" ticked in CRM: a `*` pinned to one space is still fenced. */
   crmStar: { id: randomUUID(), permissions: ["*"], workspaceIds: [CRM] },
+  /**
+   * A connected AI's key: limited by its verbs, not to a space (the AI
+   * preset's shape). Fenced all the same: it files nothing pod-wide.
+   */
+  verbsOnly: {
+    id: randomUUID(),
+    permissions: [
+      "entity.*.read",
+      "entity.*.create",
+      "relation.create",
+      "document.create",
+    ],
+    workspaceIds: null,
+  },
 } satisfies Record<string, Key>;
 type KeyName = keyof typeof KEYS;
 
@@ -405,7 +423,7 @@ beforeAll(async () => {
         AGENT,
         OWNER,
         `{${k.permissions.join(",")}}`,
-        `{${k.workspaceIds.join(",")}}`,
+        k.workspaceIds ? `{${k.workspaceIds.join(",")}}` : null,
       ]
     );
   }
@@ -544,6 +562,30 @@ describe("a key limited to CRM files a whole plan inside CRM", () => {
     ]);
     expect(plan.materializedIds!.call!.op).toBe("create_session");
     expect(plan.materializedIds!.notes!.op).toBe("create_document");
+  });
+});
+
+describe("a graph no space was named or inferred for (finding 86b0b2c3)", () => {
+  it("from a fenced key lands in the person's default space, said on the receipt, never refused", async () => {
+    // Before: 403 "A key limited to spaces captures into one of its spaces"
+    // on every linked capture, even on a pod with one space to file into.
+    const fallback = await findUserDefaultWorkspaceId(db, OWNER);
+    expect(fallback).not.toBeNull();
+    const res = await post("verbsOnly", {
+      entities: [
+        { ref: "ada", profileSlug: "person", title: "Ada Lovelace" },
+        { ref: "bob", profileSlug: "person", title: "Bob Byron" },
+      ],
+    });
+    const body = await json(res);
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(h.filed).toHaveLength(1);
+    expect(h.filed[0]!.workspaceId).toBe(fallback);
+    for (const op of opsOf(h.filed[0]).filter((o) => o.op === "create_entity"))
+      expect(op.targetWorkspaceId).toBe(fallback);
+    expect((body.placement as { workspaceId?: string }).workspaceId).toBe(
+      fallback
+    );
   });
 });
 

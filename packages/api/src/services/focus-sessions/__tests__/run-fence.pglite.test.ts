@@ -215,6 +215,7 @@ beforeAll(async () => {
   client = new PGlite();
   for (const t of allSchemaTables()) {
     if (t === (schema.sessionRunners as unknown)) continue;
+    if (t === (schema.eventOutbox as unknown)) continue;
     await client.exec(pgliteTableDdl(t));
   }
   // The real table: its primary key is what the claim and the stamps upsert on.
@@ -227,6 +228,8 @@ beforeAll(async () => {
     "0510_session_runners_fence.sql",
     "0537_session_runners_verdict_reason.sql",
     "0538_session_runners_fence_actor.sql",
+    // The outbox as shipped (its dedupe index): a run's end owes its fact.
+    "0502_event_outbox.sql",
   ])
     await client.exec(migration(f));
   // The derived DDL carries no index: the roster enrolment's
@@ -551,6 +554,13 @@ describe("a replaced run stays replaced", () => {
       expect(r.verdict).toBeNull();
       expect(r.verdict_reason).toBeNull();
     }
+    // Nor does it reach the event chain: a replaced run owes no run_ended.
+    expect(
+      await q(
+        `select id from event_outbox where subject_key = $1 and type = 'focus_session.run_ended.completed'`,
+        [`focus_session:${s}`]
+      )
+    ).toEqual([]);
   });
 
   it("the poll reply names the caller's replaced runs, never another key's", async () => {

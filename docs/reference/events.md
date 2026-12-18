@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 183 event types its doors emit or log. 93 reach reactions and webhooks, 88 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 185 event types its doors emit or log. 95 reach reactions and webhooks, 90 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -43,6 +43,8 @@ The pod's fact catalog: the 183 event types its doors emit or log. 93 reach reac
 | `focus_session.promoted_playbook.completed`   | Session became a playbook       | A session was turned into a playbook.                                                                                | `focus_session`: the session      | fan-out | no       | `goal`, `playbookId`, `playbookName`, `renamedFrom`, `reused`, `sessionId`, `userId`, `workspaceId`                                          |
 | `focus_session.conversion_reverted.completed` | Conversion undone               | A session's conversion into a project or a playbook was undone inside its window.                                    | `focus_session`: the session      | fan-out | no       |                                                                                                                                              |
 | `focus_session.grant_capability.completed`    | Capability granted to a session | A capability was granted to a session.                                                                               | `focus_session`: the session      | fan-out | no       | `capabilityId`, `capabilityKind`                                                                                                             |
+| `focus_session.agent_handed.completed`        | Handed to an agent              | A session was handed to an agent: put on its agents, or handed again in another role.                                | `focus_session`: the session      | fan-out | yes      | `agentUserId`, `handedAt`, `rehanded`, `role`, `sessionId`, `viaProposalId`                                                                  |
+| `focus_session.run_ended.completed`           | Run ended                       | A worker's run on a session ended and said how: its verdict, its reason and its exit.                                | `focus_session`: the session      | fan-out | yes      | `agentUserId`, `endedAt`, `exitCode`, `launchedBy`, `personAskOpen`, `reason`, `sessionId`, `verdict`                                        |
 | `focus_session.update.completed`              | Session updated                 | A session's fields changed (title, goal, outputs…).                                                                  | `focus_session`: the session      | log     | no       | `fields`                                                                                                                                     |
 | `github.pass_minted`                          | GitHub pass handed to a run     | A live run of a session got a GitHub token narrowed to the repositories its person allowed (never the token itself). | `focus_session`: the session      | log     | no       | `agentUserId`, `epoch`, `expiresAt`, `process`, `repositories`                                                                               |
 

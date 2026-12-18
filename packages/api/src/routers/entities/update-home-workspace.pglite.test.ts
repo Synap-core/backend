@@ -27,6 +27,8 @@ import { randomUUID } from "node:crypto";
 const holder = vi.hoisted(() => ({
   db: undefined as unknown,
   perm: undefined as unknown as import("vitest").Mock,
+  /** The facts the door OWES (durable events E-gamma). */
+  facts: [] as Array<{ action: string; data: object }>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -44,11 +46,17 @@ vi.mock("@synap/database", async (importOriginal) => {
   });
   return mocked;
 });
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
-  getBoss: () => ({ send: async () => null }),
-}));
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { captureOwedFacts } = await import("../../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...captureOwedFacts(actual, (f) => holder.facts.push(f)),
+    emitSideEffects: vi.fn(async () => undefined),
+    getBoss: () => ({ send: async () => null }),
+    dispatchOwed: async () => 0,
+  };
+});
 vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   checkPermissionOrPropose: (...a: unknown[]) => holder.perm(...a),
@@ -104,7 +112,6 @@ import {
 // load): without it a scoped grant reads deny-all, not narrowed.
 import "../../access/grant-read.js";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
-import { recordDomainMutation } from "../../utils/domain-mutation.js";
 import { computeEntityUpdateDiff } from "../../utils/entity-property-diff.js";
 
 const USER = randomUUID();
@@ -233,7 +240,7 @@ const granted = () => vi.fn(async () => ({ granted: true }));
 
 beforeEach(async () => {
   await freshDb();
-  vi.mocked(recordDomainMutation).mockClear();
+  holder.facts = [];
 });
 
 describe("entities.update — the home of a pod-wide record", () => {
@@ -259,11 +266,8 @@ describe("entities.update — the home of a pod-wide record", () => {
       action: "update",
       data: { id, homeWorkspaceId: CRM },
     });
-    // The normal update event, saying what changed.
-    const emitted = vi
-      .mocked(recordDomainMutation)
-      .mock.calls.map((c) => c[0] as { action: string; data: object })
-      .find((c) => c.action === "update");
+    // The normal update fact (owed with the write), saying what changed.
+    const emitted = holder.facts.find((c) => c.action === "update");
     expect(emitted?.data).toMatchObject({
       homeWorkspaceId: CRM,
       "previous.homeWorkspaceId": null,
