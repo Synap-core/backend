@@ -45,3 +45,15 @@ a `var()` of anything but `--synap-*`/`--pa-*`, files over 32 KiB, and any palet
 `lib/theme-file.ts` parses the file, merges it over the token mirror, derives the HeroUI palette with the SAME
 `heroUIColors` the build uses, and emits `:root:root / :root.light / :root.dark` rules (`--heroui-*` triplets, radii,
 fonts, your tokens). `app/layout.tsx` injects that one `<style>`. The file's own text is never served.
+
+## Keeping the console themeable
+
+A theme only reaches what is tokenised, so `__tripwires__/theme-bypass-ratchet.test.ts` counts, per file, the literals
+that ignore it: arbitrary radius (`rounded-[..]`, `border-radius: 8px`), colour (`#hex`, `rgb()`, `hsl()`), motion
+(`cubic-bezier(`, `duration-[`, a raw `200ms` in `transition:`) and `shadow-[`. A file's count may never rise and a new
+file starts at 0. The fixed `rounded-sm…3xl` and `rounded-small|medium|large` are themed and not counted.
+
+- It fails: swap the literal for a token (`bg-primary`, `rounded-md`, `var(--pa-ease)`, `var(--synap-*)`).
+- You removed some: lock it in with `UPDATE_RATCHET=1 node_modules/.bin/vitest run __tripwires__/theme-bypass-ratchet.test.ts`
+  (it only lowers `__tripwires__/theme-bypass-baseline.json`, never raises). Please do.
+- Never raise the baseline to make a test pass; add the missing token instead.
