@@ -160,6 +160,11 @@ import {
   stampGoals,
 } from "../services/signals/signal-goals.js";
 import {
+  heroRefOf,
+  readHeroMedia,
+  stampHeroes,
+} from "../services/signals/signal-heroes.js";
+import {
   inContainerLens,
   resolveNotificationContainers,
   sessionsWithOwedSlot,
@@ -881,17 +886,27 @@ function blockingSignals(a: Attention): Signal[] {
 }
 
 /**
- * The rows with the goal each one's session serves (plan 25a50ba4 L2), read
- * ONCE for the rows given (a page, never the scan): one `IN (...)` read. A
- * failed read throws like any other half of the needs-you read.
+ * The rows with the goal each one's session serves and the picture each ask
+ * shows (plan 25a50ba4 L2), read ONCE for the rows given (a page, never the
+ * scan): bounded `IN (...)` reads, run together. A failed read throws like
+ * any other half of the needs-you read.
  */
 async function withGoals(signals: Signal[]): Promise<Signal[]> {
   const ids = signals.flatMap((s) => {
     const id = sessionIdOfSignal(s);
     return id ? [id] : [];
   });
-  if (ids.length === 0) return signals;
-  return stampGoals(signals, await readSessionGoals(ids));
+  const heroes = signals.flatMap((s) => {
+    const ref = heroRefOf(s);
+    return ref ? [ref] : [];
+  });
+  if (ids.length === 0 && heroes.length === 0) return signals;
+  // The goal and the picture: independent reads, together.
+  const [goals, media] = await Promise.all([
+    ids.length ? readSessionGoals(ids) : new Map(),
+    heroes.length ? readHeroMedia(heroes) : new Map(),
+  ]);
+  return stampHeroes(stampGoals(signals, goals), media);
 }
 
 function proposedSignals(a: Attention): Signal[] {

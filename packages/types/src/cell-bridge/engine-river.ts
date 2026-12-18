@@ -11,8 +11,11 @@
  *                         summary, a message, data in or out, a new record,
  *                         a record changed,
  *
- * with the processes a person starts (no automation in between) as one
- * ribbon from "A person starts it" to "A process run".
+ * It draws and counts ONLY automations (founder, 18 Dec 2026: "Automations
+ * only + one line"): "A process run" holds the processes an automation
+ * starts, and the processes a person starts with no automation in between
+ * are one counted line under the river (`personStarted`), a door to the
+ * Processes page, never a box or a band.
  *
  * ONE RULE, on the server: `classifyEngineFlow` reads an automation's STORED
  * flow (its trigger type and its steps), never a label a person gave it, and
@@ -221,14 +224,13 @@ export function classifyEngineFlow(
 
 // ── The When column ─────────────────────────────────────────────────────────
 
-/** What wakes an automation, as the river groups it; `person` holds the processes a person starts. */
+/** What wakes an automation, as the river groups it. */
 export const ENGINE_RIVER_WHEN = [
   "schedule",
   "created",
   "changes",
   "outside",
   "hand",
-  "person",
 ] as const;
 export type EngineRiverWhen = (typeof ENGINE_RIVER_WHEN)[number];
 
@@ -246,7 +248,7 @@ const CREATED_EVENTS = new Set([
  */
 export function engineRiverWhenOf(
   trigger: EngineMapTrigger | null
-): Exclude<EngineRiverWhen, "person"> {
+): EngineRiverWhen {
   if (!trigger) return "changes";
   switch (trigger.type) {
     case "schedule":
@@ -304,10 +306,8 @@ export type EngineRiverColumn = 0 | 1 | 2;
 export interface EngineRiverBox {
   column: EngineRiverColumn;
   key: string;
-  /** Automations in it; `process` also counts the processes a person starts (`person`). */
+  /** Automations in it. */
   count: number;
-  /** Of `count`, processes a person starts (the When box `person`, the box `process`). */
-  person: number;
   errors: number;
   warnings: number;
 }
@@ -324,8 +324,11 @@ export interface EngineRiverModel {
   /** The three columns, each in the river's order, empty boxes left out. */
   columns: [EngineRiverBox[], EngineRiverBox[], EngineRiverBox[]];
   bands: EngineRiverBand[];
-  /** The processes a person starts with no automation in between: When `person` → `process`. */
-  skip: number;
+  /**
+   * The processes a person starts with no automation in between: never drawn
+   * nor counted in a box, said in one line under the river.
+   */
+  personStarted: number;
   /** The live, classified automations it counts (archived ones left out); one that produces nothing sits in When and how far alone only. */
   automations: EngineMapNode[];
   /** Live automations the answer did not classify (a pod before frame contract 42): no river for them. */
@@ -351,7 +354,8 @@ export function engineRiverKeyOf(
 
 /**
  * The river of an `engine.map` answer: its live, classified automations
- * counted per box and per band, and the processes a person starts.
+ * counted per box and per band (automations only), and apart from them the
+ * processes a person starts.
  */
 export function engineRiverModel(answer: EngineMapAnswer): EngineRiverModel {
   const live = answer.nodes.filter(
@@ -360,7 +364,7 @@ export function engineRiverModel(answer: EngineMapAnswer): EngineRiverModel {
   const automations = live.filter(
     (n) => autonomyOf(n) !== null && producesOf(n) !== null
   );
-  const person = answer.nodes.filter(
+  const personStarted = answer.nodes.filter(
     (n) => n.type === "playbook" && n.startedBy === "person"
   ).length;
   const order: [readonly string[], readonly string[], readonly string[]] = [
@@ -375,16 +379,10 @@ export function engineRiverModel(answer: EngineMapAnswer): EngineRiverModel {
         const of = automations.filter(
           (n) => engineRiverKeyOf(n, column) === key
         );
-        const extra =
-          (column === 0 && key === "person") ||
-          (column === 2 && key === "process")
-            ? person
-            : 0;
         return {
           column,
           key,
-          count: of.length + extra,
-          person: extra,
+          count: of.length,
           errors: of.filter((n) => engineAttentionOf(n) === "error").length,
           warnings: of.filter((n) => engineAttentionOf(n) === "warning").length,
         };
@@ -406,7 +404,7 @@ export function engineRiverModel(answer: EngineMapAnswer): EngineRiverModel {
   return {
     columns,
     bands,
-    skip: person,
+    personStarted,
     automations,
     unclassified: live.length - automations.length,
     nothing: automations.filter((n) => producesOf(n) === "nothing").length,
@@ -415,27 +413,23 @@ export function engineRiverModel(answer: EngineMapAnswer): EngineRiverModel {
 
 // ── What a person selects in the river ──────────────────────────────────────
 
-/** One box, one band, or the person's ribbon, as a map selection's id (`type: "river"`). */
+/** One box or one band, as a map selection's id (`type: "river"`). */
 export type EngineRiverPick =
   | { kind: "box"; column: EngineRiverColumn; key: string }
-  | { kind: "band"; column: 0 | 1; source: string; target: string }
-  | { kind: "skip" };
+  | { kind: "band"; column: 0 | 1; source: string; target: string };
 
-/** A pick as a selection id: `box:<column>:<key>`, `band:<column>:<source>:<target>`, `skip`. */
+/** A pick as a selection id: `box:<column>:<key>`, `band:<column>:<source>:<target>`. */
 export function engineRiverPickId(pick: EngineRiverPick): string {
   switch (pick.kind) {
     case "box":
       return `box:${pick.column}:${pick.key}`;
     case "band":
       return `band:${pick.column}:${pick.source}:${pick.target}`;
-    case "skip":
-      return "skip";
   }
 }
 
 /** A selection id → the pick it names; null for one that names none. */
 export function parseEngineRiverPick(id: string): EngineRiverPick | null {
-  if (id === "skip") return { kind: "skip" };
   const p = id.split(":");
   const column = Number(p[1]);
   if (p[0] === "box" && p.length === 3 && [0, 1, 2].includes(column) && p[2])
@@ -451,15 +445,13 @@ export function parseEngineRiverPick(id: string): EngineRiverPick | null {
   return null;
 }
 
-/** The automations a pick holds, from the river (the person's processes are `model.skip`, not automations). */
+/** The automations a pick holds, from the river. */
 export function engineRiverMembers(
   model: EngineRiverModel,
   pick: EngineRiverPick
 ): EngineMapNode[] {
   const drawn = model.automations;
   switch (pick.kind) {
-    case "skip":
-      return [];
     case "box":
       return drawn.filter((n) => engineRiverKeyOf(n, pick.column) === pick.key);
     case "band":
@@ -470,16 +462,6 @@ export function engineRiverMembers(
             pick.target
       );
   }
-}
-
-/** Whether a pick holds the processes a person starts. */
-export function engineRiverPickHoldsPerson(pick: EngineRiverPick): boolean {
-  return (
-    pick.kind === "skip" ||
-    (pick.kind === "box" &&
-      ((pick.column === 0 && pick.key === "person") ||
-        (pick.column === 2 && pick.key === "process")))
-  );
 }
 
 /**
@@ -540,10 +522,6 @@ const BOX_WORDS: Record<Locale, Record<string, Words>> = {
       sub: "A webhook, GitHub or a message",
     },
     "0:hand": { name: "Run by hand", sub: "Someone presses Run" },
-    "0:person": {
-      name: "A person starts it",
-      sub: "A process, no automation in between",
-    },
     "1:run": {
       name: "Waits for you",
       sub: "Runs only when someone presses Run",
@@ -602,10 +580,6 @@ const BOX_WORDS: Record<Locale, Record<string, Words>> = {
       sub: "Un webhook, GitHub ou un message",
     },
     "0:hand": { name: "Lancée à la main", sub: "Quelqu’un appuie sur Lancer" },
-    "0:person": {
-      name: "Une personne le lance",
-      sub: "Un processus, sans automatisation entre les deux",
-    },
     "1:run": {
       name: "Vous attend",
       sub: "Ne tourne que quand quelqu’un appuie sur Lancer",

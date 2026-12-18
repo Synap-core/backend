@@ -1053,6 +1053,10 @@ export function nextUtcMonth(now: Date): Date {
  * budget resets at the first instant of the UTC month, 9h earlier than the
  * start of that day in Tokyo, 8h later in Los Angeles). One millisecond
  * keeps the instant an instant.
+ *
+ * INTERIM: this relies on the readers' rule "midnight UTC = a whole day"
+ * (`wholeDayOf`). Drop it once legacy whole-day holds are normalised to bare
+ * dates and only a bare `YYYY-MM-DD` reads as a whole day (PR follow-up).
  */
 export function aiRetryInstant(at: Date): Date {
   return at.getTime() % (24 * 3600_000) === 0 ? new Date(at.getTime() + 1) : at;

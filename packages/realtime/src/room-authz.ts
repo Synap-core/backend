@@ -40,7 +40,8 @@ export type RealtimePrincipal =
       userId: string;
       /**
        * Admitted on a presence ticket (0488, pod admin): its own
-       * `user:<userId>` room and nothing else (`presence-auth.ts`).
+       * `user:<userId>` room, and a channel's room the door admits it to
+       * (frame contract 46), nothing else (`presence-auth.ts`).
        */
       selfRoomOnly?: true;
     }
@@ -81,17 +82,33 @@ export async function canPrincipalJoinRoom(
 }
 
 /**
+ * The one room a presence ticket's socket may join beyond its own: a
+ * CHANNEL's (`channel:<id>`), so pod admin can relay the room its page shows
+ * into the room cell's frame (frame contract 46, `room-events.ts`; room wave
+ * lane R2, plan 6491f645). Its readers only: the door decides, as for any
+ * person's socket, and the presence sweep re-checks it while it stays open.
+ */
+const TICKET_DOOR_ROOM_PREFIX = "channel:";
+
+/**
  * A presence ticket's principal (0488, `selfRoomOnly`) may be in its own
- * `user:<userId>` room and no other, whoever asks the gate: decided here,
- * before any read, so no caller of the gate can skip it. null = not such a
- * principal (the door decides).
+ * `user:<userId>` room, a channel room the door admits it to
+ * (`TICKET_DOOR_ROOM_PREFIX`), and no other, whoever asks the gate: decided
+ * here, before any read, so no caller of the gate can skip it. null = the
+ * door decides (not such a principal, or a channel room).
  */
 function selfRoomOnlyVerdict(
   roomId: string,
   principal: RealtimePrincipal
 ): boolean | null {
   if (principal.kind !== "user" || !principal.selfRoomOnly) return null;
-  return roomId === `user:${principal.userId}`;
+  if (roomId === `user:${principal.userId}`) return true;
+  if (
+    roomId.startsWith(TICKET_DOOR_ROOM_PREFIX) &&
+    roomId.length > TICKET_DOOR_ROOM_PREFIX.length
+  )
+    return null;
+  return false;
 }
 
 /**

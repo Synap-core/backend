@@ -16,6 +16,10 @@ const h = vi.hoisted(() => ({
   asks: [] as Array<Record<string, unknown>>,
   redispatched: [] as Array<{ runId: string; executor: string }>,
   cancelled: [] as Array<Record<string, unknown>>,
+  /** The next dispatch lands, then a passing fault hits (a lost connection). */
+  faultAfterDispatch: false,
+  /** The next dispatch's reads (before the take-back) hit a passing fault. */
+  faultOnPlan: false,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -33,12 +37,27 @@ vi.mock("../run-ask.js", () => ({
     return true;
   },
 }));
-vi.mock("../../agent-dispatch/redispatch-on-choice.js", () => ({
-  redispatchRun: async (run: { id: string }, executor: string) => {
-    h.redispatched.push({ runId: run.id, executor });
-    return "queued";
-  },
-}));
+vi.mock(
+  "../../agent-dispatch/redispatch-on-choice.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    planRedispatch: async (_run: { id: string }, executor: string) => {
+      if (h.faultOnPlan) {
+        h.faultOnPlan = false;
+        throw new Error("Connection terminated unexpectedly");
+      }
+      return { executor, ctx: null, error: "captured" };
+    },
+    dispatchPlanned: async (runId: string, plan: { executor: string }) => {
+      h.redispatched.push({ runId, executor: plan.executor });
+      if (h.faultAfterDispatch) {
+        h.faultAfterDispatch = false;
+        throw new Error("Connection terminated unexpectedly");
+      }
+      return "queued";
+    },
+  })
+);
 vi.mock("../../agent-dispatch/agents-for-handoff.js", () => ({
   readAgentsForHandoff: async () => ({
     agents: [
@@ -90,6 +109,7 @@ import {
   applyBlockedRunAnswer,
   askAboutBlockedRun,
   offeredBlockedRunChoice,
+  runBlockedQuestion,
 } from "../run-blocked-ask.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
@@ -192,6 +212,8 @@ beforeEach(async () => {
   h.asks.length = 0;
   h.redispatched.length = 0;
   h.cancelled.length = 0;
+  h.faultAfterDispatch = false;
+  h.faultOnPlan = false;
 });
 
 describe("a blocked run asks its person, with the reason", () => {
@@ -425,5 +447,59 @@ describe("the person's answer", () => {
     ).toEqual(["waiting", "waiting"]);
     expect((await runOf(b.runId)).status).toBe("queued");
     expect((await runOf(other.runId)).status).toBe("blocked");
+  });
+
+  it("SAFE TWICE: a passing fault after the dispatch, and the answer router's retry, take back and dispatch the run once", async () => {
+    // The answer router retries the WHOLE answer on a passing fault
+    // (`answer-router.ts`): the kind runs again on the same answer.
+    const { sessionId, runId } = await blockedRun("synap_ai");
+    const answered = {
+      sessionId,
+      expectedLabel: RUN_BLOCKED_SLOT_LABEL,
+      kind: "decision",
+      value: { type: "confirm", confirmed: true },
+      answeredBy: "u1",
+      answeredAt: "2026-12-18T09:00:00.000Z",
+    };
+    h.faultAfterDispatch = true;
+    await expect(runBlockedQuestion.answer!(answered)).rejects.toThrow(
+      "Connection terminated unexpectedly"
+    );
+    // The retry: the run is no longer `blocked`, so nothing is taken back
+    // or dispatched again.
+    expect(await runBlockedQuestion.answer!(answered)).toBe(false);
+    expect(h.redispatched).toEqual([{ runId, executor: "is-agent" }]);
+    expect((await runOf(runId)).status).toBe("queued");
+    const moves = (
+      await q<{ n: number }>(
+        `select count(*)::int as n from lifecycle_transition_outbox
+          where transition->>'subjectId' = $1 and transition->>'to' = 'queued'`,
+        [runId]
+      )
+    ).rows[0]!.n;
+    expect(moves).toBe(1);
+  });
+  it("SAFE TWICE: a passing fault in the dispatch's reads leaves the run blocked; the answer router's retry takes it back and dispatches it once", async () => {
+    // The reads come BEFORE the take-back (`planRedispatch`): a fault there
+    // moves nothing, so the retry still finds the run `blocked`.
+    const { sessionId, runId } = await blockedRun("synap_ai");
+    const answered = {
+      sessionId,
+      expectedLabel: RUN_BLOCKED_SLOT_LABEL,
+      kind: "decision",
+      value: { type: "confirm", confirmed: true },
+      answeredBy: "u1",
+      answeredAt: "2026-12-18T09:00:00.000Z",
+    };
+    h.faultOnPlan = true;
+    await expect(runBlockedQuestion.answer!(answered)).rejects.toThrow(
+      "Connection terminated unexpectedly"
+    );
+    expect((await runOf(runId)).status).toBe("blocked");
+    expect(h.redispatched).toEqual([]);
+    // The retry: taken back and dispatched, once.
+    expect(await runBlockedQuestion.answer!(answered)).toBe(true);
+    expect(h.redispatched).toEqual([{ runId, executor: "is-agent" }]);
+    expect((await runOf(runId)).status).toBe("queued");
   });
 });

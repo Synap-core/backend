@@ -34,6 +34,19 @@ Only custom properties, only these two families:
 | `--pa-ease-spring`, `--pa-dur-base/slow`, `--pa-press-scale` | declared for components to adopt                                                                       | nothing reads them yet                                                                                                                                                       |
 | `--pa-glass-blur/saturate`                                   | the backdrop of `.pa-glass` surfaces                                                                   | blur + saturate only: a surface keeps its own translucent fill and ring. Today the receiver card (sign-in, connect, consent) carries it; add the class to adopt it elsewhere |
 
+## Versions: telling an admin their theme is older
+
+A bundled example starts with a marker, its FIRST comment: `/* @theme <id> @version <n> */` (id: lower-case letters, digits,
+dashes; n: a positive integer). `lib/theme-marker.ts` reads it from the raw text; the compiler strips comments, so a marker
+is never needed to compile. When the theme in Settings › Appearance carries a marker for a bundled id with a lower version,
+the page offers "Update to the latest <name>", which only LOADS the example into the editor (the admin still presses Check and
+Apply). No marker or an unknown id: nothing is said. A Menteo stored before markers (first comment starts "Menteo, as a pod-admin
+theme file") counts as `menteo` version 1.
+
+**Rule:** when you change an example in a way an admin should pick up, bump its `@version`. `lib/theme-marker.test.ts` keeps a
+hash of each example's text (marker line excluded) next to its version and fails when the text changed and the numbers did not:
+bump the version in the file, then update both numbers in `SHIPPED`.
+
 ## What is refused (whole file, with the reasons in the server log; the default look stays)
 
 At-rules, selectors other than the three blocks, `url()` and image functions, `;`/`{}`/`\`/`!` inside a value,
@@ -45,3 +58,15 @@ a `var()` of anything but `--synap-*`/`--pa-*`, files over 32 KiB, and any palet
 `lib/theme-file.ts` parses the file, merges it over the token mirror, derives the HeroUI palette with the SAME
 `heroUIColors` the build uses, and emits `:root:root / :root.light / :root.dark` rules (`--heroui-*` triplets, radii,
 fonts, your tokens). `app/layout.tsx` injects that one `<style>`. The file's own text is never served.
+
+## Keeping the console themeable
+
+A theme only reaches what is tokenised, so `__tripwires__/theme-bypass-ratchet.test.ts` counts, per file, the literals
+that ignore it: arbitrary radius (`rounded-[..]`, `border-radius: 8px`), colour (`#hex`, `rgb()`, `hsl()`), motion
+(`cubic-bezier(`, `duration-[`, a raw `200ms` in `transition:`) and `shadow-[`. A file's count may never rise and a new
+file starts at 0. The fixed `rounded-sm…3xl` and `rounded-small|medium|large` are themed and not counted.
+
+- It fails: swap the literal for a token (`bg-primary`, `rounded-md`, `var(--pa-ease)`, `var(--synap-*)`).
+- You removed some: lock it in with `UPDATE_RATCHET=1 node_modules/.bin/vitest run __tripwires__/theme-bypass-ratchet.test.ts`
+  (it only lowers `__tripwires__/theme-bypass-baseline.json`, never raises). Please do.
+- Never raise the baseline to make a test pass; add the missing token instead.

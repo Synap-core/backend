@@ -20,7 +20,7 @@ export const en = {
   // Built-in roles: name and one line of what each allows.
   "role.preset.agent-read-propose.name": "Standard",
   "role.preset.agent-read-propose.line":
-    "Reads everything and changes things. Never deletes or approves.",
+    "Reads everything and changes things, deletes with Undo. Never purges or approves.",
   "role.preset.read-only-site.name": "Read-only site",
   "role.preset.read-only-site.line":
     "Sees records, documents and views. Changes nothing.",
@@ -79,7 +79,7 @@ export const en = {
 export const fr: Catalog<typeof en> = {
   "role.preset.agent-read-propose.name": "Standard",
   "role.preset.agent-read-propose.line":
-    "Lit tout et modifie. Ne supprime ni n’approuve jamais.",
+    "Lit tout et modifie, supprime avec annulation. Ne purge ni n’approuve jamais.",
   "role.preset.read-only-site.name": "Site en lecture seule",
   "role.preset.read-only-site.line":
     "Voit les fiches, les documents et les vues. Ne modifie rien.",

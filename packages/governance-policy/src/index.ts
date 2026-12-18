@@ -648,6 +648,14 @@ export const ADMIN_ACTIONS_LIVE: readonly GateEventKey[] = [
   // principal the ability to read a secret's plaintext — a SCOPE CHANGE over a
   // credential, so no rule / autoApproveFor entry may lift it for an agent.
   "vault.grant",
+  // RBAC roles. Real gate: `routers/roles.ts` passes `role` + create /
+  // update. A role IS the permission table (which actions each member of a
+  // space may take), so writing one is a SCOPE CHANGE over every member that
+  // holds it: an admin act that asks in every pod mode (founder, 17 Dec 2026).
+  // Before, its reach read `schema`, so the optimistic pod's `@internal` row
+  // would have applied an agent's role write with no person asked.
+  "role.create",
+  "role.update",
 ];
 
 /**
@@ -2850,9 +2858,9 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "relation/expose": "disruptive", // scope (ADMIN)
   "relation/update": "reversible",
   "relation_def/create": "disruptive", // schema
-  "role/create": "disruptive", // schema
+  "role/create": "disruptive", // scope (ADMIN): the RBAC permission table
   "role/delete": "disruptive", // destroy
-  "role/update": "disruptive", // schema
+  "role/update": "disruptive", // scope (ADMIN)
   "rule/create": "disruptive", // gov: a standing instruction to agents
   "rule/update": "disruptive", // gov
   "share/create": "disruptive", // scope (ADMIN)
@@ -3061,9 +3069,12 @@ export const GATE_DOOR_REACH = {
   "relation/expose": "scope",
   "relation/update": "internal",
   "relation_def/create": "schema",
-  "role/create": "schema",
+  // `routers/roles.ts`: the RBAC roles, who may do what. An admin act
+  // (founder, 17 Dec 2026: admin asks in every mode), never the schema reach
+  // `@internal` opens; floored at rung 2 (ADMIN_ACTIONS_LIVE).
+  "role/create": "scope",
   "role/delete": "destroy-hard",
-  "role/update": "schema",
+  "role/update": "scope",
   "rule/create": "gov",
   "rule/update": "gov",
   "share/create": "scope",
