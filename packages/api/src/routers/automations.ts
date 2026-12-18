@@ -882,14 +882,14 @@ function changesDefinition(update?: Record<string, unknown>): boolean {
  * The force an AGENT's switch-on or flow edit carries when the automation's
  * flow (as it will be) reaches outside the pod (`automationReachesOutside`,
  * finding a959d0a3): ONE proposal in every pod mode. A definition its owner
- * approved and the patch leaves untouched (`approvalHolds`) asks nothing
+ * approved and the patch leaves untouched (`automationApprovalHolds`) asks nothing
  * more: its runs act on that approval.
  */
 async function outwardAgentForce(
   row: AutomationDefinitionRow,
   update?: Record<string, unknown>
 ): Promise<{ forcePropose?: true; forcedForMemberReason?: string }> {
-  if (!changesDefinition(update) && approvalHolds(row)) return {};
+  if (!changesDefinition(update) && automationApprovalHolds(row)) return {};
   const flow =
     update?.flowDefinition !== undefined
       ? update.flowDefinition
