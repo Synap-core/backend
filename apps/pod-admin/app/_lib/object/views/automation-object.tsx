@@ -225,7 +225,15 @@ export function AutomationObject({
                 <div className="min-w-0 flex-1">
                   <SentenceSection
                     id={id}
-                    automation={rule}
+                    automation={{
+                      triggerType: rule.triggerType,
+                      triggerConfig: rule.triggerConfig as Record<
+                        string,
+                        unknown
+                      > | null,
+                      flowDefinition: rule.flowDefinition,
+                      description: rule.description,
+                    }}
                     editable={editInPlace}
                   />
                 </div>

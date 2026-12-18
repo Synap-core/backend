@@ -103,10 +103,10 @@ export const SCHEDULE_FREQUENCIES = [
 ] as const satisfies readonly Exclude<CronFrequency, "custom">[];
 
 function flowOf(source: AutomationSentenceSource): RuleFlowDefinition {
-  const flow = source.flowDefinition as Partial<RuleFlowDefinition> | null;
+  const flow = (source.flowDefinition ?? {}) as Partial<RuleFlowDefinition>;
   return {
-    nodes: Array.isArray(flow?.nodes) ? flow.nodes : [],
-    edges: Array.isArray(flow?.edges) ? flow.edges : [],
+    nodes: Array.isArray(flow.nodes) ? flow.nodes : [],
+    edges: Array.isArray(flow.edges) ? flow.edges : [],
   };
 }
 
