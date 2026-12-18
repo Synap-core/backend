@@ -1268,7 +1268,7 @@ Every write returns a `status` field:
 "denied"    → not done. If it carries `request` (or says "Filed a request"), give the person its link in one line and go on; if it names a permission, ask for it with synap_request_access. Never tell the person to change settings or to give full access
 ```
 
-**`DENIED_BY_RULE` is a person's "Never".** A refusal whose reason opens with `DENIED_BY_RULE` (a write's `reason`, a run's `reasonCode`) means the person said never for this agent and this kind of act. It was not done. Do not retry it or do it another way, and file no access request for it; ask the person if it is needed. Only a pod admin can take that back.
+**`DENIED_BY_RULE` is a person's "Never".** A refusal whose reason opens with `DENIED_BY_RULE` (a write's `reason`, a run's `reasonCode`) means the person said never for this agent and this kind of act. It was not done. Do not retry it or do it another way; ask the person if it is needed. File no access request for it. Only a pod admin can take that back.
 
 **`"proposed"` is not an error.** It's the governance system queueing your change. When you get it:
 
