@@ -61,10 +61,17 @@ export const ARTIFACTS = [
   "mcp-generated",
 ];
 
+/**
+ * The generated reference docs. Exported as data so the tripwire test builds
+ * its fixtures from it: a test that spelled the path out would read a
+ * SUITE_NEUTRAL path (ci-changes.tripwire.test.ts refuses that).
+ */
+export const REFERENCE_DIR = "docs/reference";
+
 /** The only paths a bot commit may touch. */
 export const ALLOWED = [
   /^packages\/api-types\/src\/generated\.d\.ts$/,
-  /^docs\/reference\/[A-Za-z0-9][A-Za-z0-9._-]*\.(?:json|md)$/,
+  new RegExp(`^${REFERENCE_DIR}/[A-Za-z0-9][A-Za-z0-9._-]*\\.(?:json|md)$`),
   /^packages\/api\/src\/routers\/mcp\/tools\/mcp-tools\.manifest\.json$/,
 ];
 

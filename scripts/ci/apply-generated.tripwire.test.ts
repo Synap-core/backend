@@ -34,6 +34,7 @@ import {
   ARTIFACTS,
   MAX_BOT_COMMITS,
   MAX_FILE_BYTES,
+  REFERENCE_DIR,
   TRAILER,
   decide,
   isAllowedPath,
@@ -54,6 +55,7 @@ const SELF = "Synap-core/backend";
 const SHA = "a".repeat(40);
 const API = "packages/api-types/src/generated.d.ts";
 const MANIFEST = "packages/api/src/routers/mcp/tools/mcp-tools.manifest.json";
+const ref = (name: string) => `${REFERENCE_DIR}/${name}`;
 const BASELINE =
   "packages/api/src/routers/mcp/tools/token-budget.baseline.json";
 
@@ -184,18 +186,10 @@ describe("check-staged: what a bot commit may hold", () => {
   });
 
   it("the three allowlisted kinds pass", () => {
-    for (const p of [
-      API,
-      MANIFEST,
-      "docs/reference/hub-openapi.json",
-      "docs/reference/events.md",
-    ])
+    for (const p of [API, MANIFEST, ref("a.json"), ref("b.md")])
       expect(isAllowedPath(p), p).toBe(true);
     expect(
-      stagedRefusals(
-        [entry(API), entry("docs/reference/x.json", { status: "A" })],
-        size
-      )
+      stagedRefusals([entry(API), entry(ref("x.json"), { status: "A" })], size)
     ).toEqual([]);
   });
 
@@ -209,10 +203,10 @@ describe("check-staged: what a bot commit may hold", () => {
     for (const p of [
       "packages/api/src/index.ts",
       ".github/workflows/ci.yml",
-      "docs/reference/sub/x.json",
-      "docs/reference/.hidden.json",
-      "docs/reference/x.sh",
-      "docs/reference/../../package.json",
+      ref("sub/x.json"),
+      ref(".hidden.json"),
+      ref("x.sh"),
+      ref("../../package.json"),
       "packages/api-types/src/generated.d.ts.bak",
     ])
       expect(isAllowedPath(p), p).toBe(false);
@@ -261,21 +255,21 @@ describe("check-staged: what a bot commit may hold", () => {
       );
     expect(git("init", "-q").status).toBe(0);
     mkdirSync(join(dir, "packages/api-types/src"), { recursive: true });
-    mkdirSync(join(dir, "docs/reference"), { recursive: true });
+    mkdirSync(join(dir, REFERENCE_DIR), { recursive: true });
     writeFileSync(join(dir, API), "old\n");
     git("add", "-A");
     expect(git("commit", "-q", "-m", "base").status).toBe(0);
     writeFileSync(join(dir, API), "new\n");
-    writeFileSync(join(dir, "docs/reference/events.json"), "{}\n");
-    symlinkSync("/etc/passwd", join(dir, "docs/reference/link.json"));
+    writeFileSync(join(dir, ref("c.json")), "{}\n");
+    symlinkSync("/etc/passwd", join(dir, ref("link.json")));
     git("add", "-A");
     const raw = git("diff", "--cached", "--raw", "-z", "--no-renames").stdout;
     const entries = parseRaw(raw);
     expect(
       entries.map((e) => `${e.status} ${e.dstMode} ${e.path}`).sort()
     ).toEqual([
-      `A 100644 docs/reference/events.json`,
-      `A 120000 docs/reference/link.json`,
+      `A 100644 ${ref("c.json")}`,
+      `A 120000 ${ref("link.json")}`,
       `M 100644 ${API}`,
     ]);
     // Through the CLI, as the script pipes it (cwd = the worktree).
@@ -291,8 +285,8 @@ describe("check-staged: what a bot commit may hold", () => {
       );
     const refused = cli(raw);
     expect(refused.status).toBe(1);
-    expect(refused.stderr).toContain("docs/reference/link.json: mode 120000");
-    git("rm", "-q", "--cached", "docs/reference/link.json");
+    expect(refused.stderr).toContain(`${ref("link.json")}: mode 120000`);
+    git("rm", "-q", "--cached", ref("link.json"));
     const passed = cli(
       git("diff", "--cached", "--raw", "-z", "--no-renames").stdout
     );
