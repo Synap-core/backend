@@ -85,6 +85,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   events,
   focusSessions,
+  eventOutbox,
   lifecycleTransitionOutbox,
   projectTracks,
   projects,
@@ -210,6 +211,8 @@ beforeAll(async () => {
     events,
     focusSessions,
     lifecycleTransitionOutbox,
+    // The outbox a Wait change owes its fact into (`WAIT_FACT_DOOR`).
+    eventOutbox,
     projects,
     projectTracks,
     proposals,

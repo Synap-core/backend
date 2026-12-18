@@ -20138,6 +20138,28 @@ declare const OperationalEventTypes: {
 		readonly type: "file.sent";
 		readonly waitable: false;
 	};
+	readonly FOCUS_SESSION_AGENT_HANDED: {
+		readonly class: "fact";
+		readonly description: "A session was handed to an agent: put on its agents, or handed again in another role.";
+		readonly domain: "Focus sessions";
+		readonly label: "Handed to an agent";
+		readonly payload: import("zod").ZodObject<{
+			agentUserId: import("zod").ZodString;
+			handedAt: import("zod").ZodString;
+			rehanded: import("zod").ZodBoolean;
+			role: import("zod").ZodNullable<import("zod").ZodString>;
+			sessionId: import("zod").ZodString;
+			viaProposalId: import("zod").ZodNullable<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.agent_handed.completed";
+		readonly waitable: true;
+	};
 	readonly FOCUS_SESSION_CAPABILITY_GRANTED: {
 		readonly class: "fact";
 		readonly description: "A capability was granted to a session.";
@@ -20271,6 +20293,30 @@ declare const OperationalEventTypes: {
 		readonly type: "focus_session.relay_corrected.completed";
 		readonly waitable: true;
 		readonly webhookOptIn: true;
+	};
+	readonly FOCUS_SESSION_RUN_ENDED: {
+		readonly class: "fact";
+		readonly description: "A worker's run on a session ended and said how: its verdict, its reason and its exit.";
+		readonly domain: "Focus sessions";
+		readonly label: "Run ended";
+		readonly payload: import("zod").ZodObject<{
+			agentUserId: import("zod").ZodNullable<import("zod").ZodString>;
+			endedAt: import("zod").ZodString;
+			exitCode: import("zod").ZodNullable<import("zod").ZodString>;
+			launchedBy: import("zod").ZodNullable<import("zod").ZodString>;
+			personAskOpen: import("zod").ZodBoolean;
+			reason: import("zod").ZodNullable<import("zod").ZodString>;
+			sessionId: import("zod").ZodString;
+			verdict: import("zod").ZodNullable<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the session";
+			readonly type: "focus_session";
+		};
+		readonly type: "focus_session.run_ended.completed";
+		readonly waitable: true;
 	};
 	readonly FOCUS_SESSION_SIGNALED: {
 		readonly class: "fact";

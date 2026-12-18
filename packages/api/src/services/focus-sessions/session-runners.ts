@@ -69,6 +69,16 @@
  * left the live window long before. Parsed once in `request-write-context.ts`
  * (`parseRunReport`).
  *
+ * A RUN'S END IS A FACT (`focus_session.run_ended`): an end report that says
+ * its verdict or exit, for a session the key's person owns, owes ONE fact in
+ * the transaction of the runner rows' end write ({@link reportRunnerState}),
+ * keyed on the run and what it said, so a repeated report owes nothing new.
+ * It carries the verdict, the exit, the launcher, the reason, redacted
+ * (`redactSecrets`), and whether the session still owes its person an ask
+ * (`personAskOpen`, THE owed-slot rule): never a header, a key, a process or
+ * a conversation id.
+ * A lead, a reaction or a Wait acts on it instead of polling the runners.
+ *
  * A WORKER'S RUN HOLDS THE SESSION until it is replaced (0510, the run fence,
  * `run-fence.ts`): its rows carry its `run_epoch` (its claim, else the lazy
  * claim {@link reportRunnerState} makes on its first call naming the session)
@@ -104,11 +114,13 @@ import {
   lt,
   lte,
   or,
+  owedSlotWhere,
   RUNNER_STATES,
   runnerLiveSql,
   type RunnerState,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import {
   loadInstalledAgentTemplates,
   type InstalledAgentTemplate,
@@ -125,6 +137,11 @@ import {
 } from "@synap-core/types/units";
 
 import { stampTemplateTriedOnRunEnd } from "../agent-templates/tried.js";
+import { redactSecrets } from "../../utils/redact-secrets.js";
+import {
+  FOCUS_SESSION_RUN_END_ACTION,
+  FOCUS_SESSION_SUBJECT_TYPE,
+} from "./lifecycle-events.js";
 import {
   computerOf,
   lazyClaimRun,
@@ -133,6 +150,77 @@ import {
 } from "./run-fence.js";
 
 const logger = createLogger({ module: "session-runners" });
+
+/** What the runner rows' state write runs on: the pool, or the end's transaction. */
+type RunnerExecutor = Pick<typeof db, "update">;
+/** The transaction a run's end is written and owed in. */
+type RunnerTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * Owe a run's end (`focus_session.run_ended`), in the transaction of the
+ * runner rows' end write. Only for a session the key's person owns (read in
+ * that transaction): another person's session gets no fact. Keyed on the
+ * run (its session, client key and process) and what it said (verdict,
+ * exit), so a repeated end report owes nothing new. The reason is the run's
+ * own words, already bounded and stripped of control characters by the
+ * request parser, and redacted here: a fact reaches reactions, never a
+ * token. Returns null when nothing was owed.
+ */
+async function oweRunEnded(
+  tx: RunnerTx,
+  p: {
+    sessionId: string;
+    personId: string;
+    agentUserId: string | null;
+    clientKey: string;
+    processKey: string;
+    run: NonNullable<ReturnType<typeof getRequestRunReport>>;
+    at: Date;
+  }
+): Promise<OwedEvent | null> {
+  const [session] = await tx
+    .select({
+      workspaceId: focusSessions.workspaceId,
+      // THE owed-slot rule: the session owes its person a slot (an ask
+      // they must answer), read on the same row in the same transaction.
+      personAskOpen: owedSlotWhere(),
+    })
+    .from(focusSessions)
+    .where(
+      and(
+        eq(focusSessions.id, p.sessionId),
+        eq(focusSessions.userId, p.personId)
+      )
+    )
+    .limit(1);
+  if (!session) return null;
+  const verdict = p.run.verdict ?? null;
+  const exitCode = p.run.exitCode ?? null;
+  return oweEvent(tx, {
+    subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+    action: FOCUS_SESSION_RUN_END_ACTION,
+    subjectId: p.sessionId,
+    userId: p.personId,
+    workspaceId: session.workspaceId ?? null,
+    sessionId: p.sessionId,
+    agentUserId: p.agentUserId,
+    source: "api",
+    at: p.at,
+    dedupeKey: `run_ended:${p.sessionId}:${p.clientKey}:${p.processKey}:${verdict ?? ""}:${exitCode ?? ""}`,
+    data: {
+      sessionId: p.sessionId,
+      agentUserId: p.agentUserId,
+      verdict,
+      // Why, with the verdict (0537): never without one.
+      reason: verdict && p.run.reason ? redactSecrets(p.run.reason) : null,
+      exitCode,
+      launchedBy: p.run.launchedBy ?? null,
+      personAskOpen: session.personAskOpen === true,
+      endedAt: p.at.toISOString(),
+    },
+    delivery: "full",
+  });
+}
 
 /** The most often a runner row is written (per session × client key). */
 export const RUNNER_STAMP_INTERVAL_SECONDS = 60;
@@ -531,46 +619,69 @@ export async function reportRunnerState(
       return 0;
     }
     rememberReport(debounceKey, report.state, nowMs);
-    const moved = await (opts.database ?? db)
-      .update(sessionRunners)
-      .set({
-        state: report.state,
-        stateSince: drizzleSql`CASE WHEN ${sessionRunners.state} IS DISTINCT FROM ${report.state}::text THEN ${report.reportedAt.toISOString()}::timestamptz ELSE ${sessionRunners.stateSince} END`,
-        stateReportedAt: report.reportedAt,
-        ...(ended && run?.exitCode ? { exitCode: run.exitCode } : {}),
-        ...(ended && run?.verdict
-          ? { verdict: run.verdict, verdictReason: run.reason ?? null }
-          : {}),
-        // Which program launched it, when this call says (0497).
-        ...(run?.launchedBy ? { launchedBy: run.launchedBy } : {}),
-      })
-      .where(
-        and(
-          // An END that names its process ends EVERY row of that run on this
-          // key (0510): its claim's row (`key:<id>`, written before the run
-          // had a conversation) is the same run, and left live it would hold
-          // the session (RUN_HELD) for the next claim, a resume right after.
-          ended && processKey
-            ? or(
-                eq(sessionRunners.clientKey, clientKey),
-                eq(sessionRunners.apiKeyId, runner.parsed.apiKeyId)
-              )
-            : eq(sessionRunners.clientKey, clientKey),
-          eq(sessionRunners.processKey, processKey),
-          // A live row moves (THE runner rule); an END is recorded however
-          // long the run was quiet (0497): its row left the window, its end
-          // is still news.
-          ended ? undefined : runnerLiveSql(),
-          ended && endSaid
-            ? drizzleSql`(${sessionRunners.state} IS DISTINCT FROM ${report.state}::text OR ${sessionRunners.exitCode} IS DISTINCT FROM ${run?.exitCode ?? null}::text OR ${sessionRunners.verdict} IS DISTINCT FROM ${run?.verdict ?? null}::text${run?.verdict ? drizzleSql` OR ${sessionRunners.verdictReason} IS DISTINCT FROM ${run.reason ?? null}::text` : drizzleSql``})`
-            : drizzleSql`${sessionRunners.state} IS DISTINCT FROM ${report.state}`,
-          or(
-            isNull(sessionRunners.stateReportedAt),
-            lt(sessionRunners.stateReportedAt, report.reportedAt)
+    const database = opts.database ?? db;
+    const writeState = (executor: RunnerExecutor) =>
+      executor
+        .update(sessionRunners)
+        .set({
+          state: report.state,
+          stateSince: drizzleSql`CASE WHEN ${sessionRunners.state} IS DISTINCT FROM ${report.state}::text THEN ${report.reportedAt.toISOString()}::timestamptz ELSE ${sessionRunners.stateSince} END`,
+          stateReportedAt: report.reportedAt,
+          ...(ended && run?.exitCode ? { exitCode: run.exitCode } : {}),
+          ...(ended && run?.verdict
+            ? { verdict: run.verdict, verdictReason: run.reason ?? null }
+            : {}),
+          // Which program launched it, when this call says (0497).
+          ...(run?.launchedBy ? { launchedBy: run.launchedBy } : {}),
+        })
+        .where(
+          and(
+            // An END that names its process ends EVERY row of that run on this
+            // key (0510): its claim's row (`key:<id>`, written before the run
+            // had a conversation) is the same run, and left live it would hold
+            // the session (RUN_HELD) for the next claim, a resume right after.
+            ended && processKey
+              ? or(
+                  eq(sessionRunners.clientKey, clientKey),
+                  eq(sessionRunners.apiKeyId, runner.parsed.apiKeyId)
+                )
+              : eq(sessionRunners.clientKey, clientKey),
+            eq(sessionRunners.processKey, processKey),
+            // A live row moves (THE runner rule); an END is recorded however
+            // long the run was quiet (0497): its row left the window, its end
+            // is still news.
+            ended ? undefined : runnerLiveSql(),
+            ended && endSaid
+              ? drizzleSql`(${sessionRunners.state} IS DISTINCT FROM ${report.state}::text OR ${sessionRunners.exitCode} IS DISTINCT FROM ${run?.exitCode ?? null}::text OR ${sessionRunners.verdict} IS DISTINCT FROM ${run?.verdict ?? null}::text${run?.verdict ? drizzleSql` OR ${sessionRunners.verdictReason} IS DISTINCT FROM ${run.reason ?? null}::text` : drizzleSql``})`
+              : drizzleSql`${sessionRunners.state} IS DISTINCT FROM ${report.state}`,
+            or(
+              isNull(sessionRunners.stateReportedAt),
+              lt(sessionRunners.stateReportedAt, report.reportedAt)
+            )
           )
         )
-      )
-      .returning({ sessionId: sessionRunners.sessionId });
+        .returning({ sessionId: sessionRunners.sessionId });
+    // A run's end that says how it ended, on a session the key's person
+    // owns: its fact is owed in the SAME transaction as the end write.
+    const runEnd =
+      ended && endSaid && run?.sessionId && opts.personId
+        ? { sessionId: run.sessionId, personId: opts.personId, run }
+        : null;
+    let owed: OwedEvent | null = null;
+    const moved = runEnd
+      ? await database.transaction(async (tx) => {
+          const rows = await writeState(tx);
+          owed = await oweRunEnded(tx, {
+            ...runEnd,
+            agentUserId: opts.agentUserId ?? null,
+            clientKey,
+            processKey,
+            at: report.reportedAt,
+          });
+          return rows;
+        })
+      : await writeState(database);
+    if (owed) await dispatchOwed(owed);
     // A run that ended `done` proves its template's wake and run on this pod;
     // the stamp reads the ledger row, so it holds only for an owned session.
     if (ended && run?.verdict === "done") {

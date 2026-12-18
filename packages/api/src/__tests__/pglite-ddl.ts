@@ -89,21 +89,29 @@ const OWING_TABLES: readonly PgTable[] = [
 ];
 
 /**
- * The tables whose insert door OWES its fact in the same transaction, in the
- * event outbox (W-b): a channel message (`oweMessageEvent`,
- * `message.sent` / `message.received`). A fixture that stands `messages` up
- * gets `event_outbox` with it, so a message insert does not fail on a missing
- * outbox (and roll back).
+ * The tables whose door OWES its fact in the same transaction, in the event
+ * outbox (W-b): a channel message (`oweMessageEvent`, `message.sent` /
+ * `message.received`), a Wait change (`WAIT_FACT_DOOR`, `wait.*`), a
+ * session handed to an agent or a run's end on it (`attachSessionAgent`,
+ * `reportRunnerState`: `focus_session.agent_handed` / `.run_ended`). A
+ * fixture that stands one of them up gets `event_outbox` with it, so the
+ * write does not fail on a missing outbox (and roll back).
  */
-const EVENT_OWING_TABLES: readonly PgTable[] = [schema.messages];
+const EVENT_OWING_TABLES: readonly PgTable[] = [
+  schema.messages,
+  schema.waits,
+  schema.focusSessions,
+];
 
 /**
  * What a question's slot write also writes (plan b4e8769a A6/A7): every
  * question the person owes binds its Wait in the slot door's transaction
- * (`bindAskWaits`, from `oweSlotTransitions`), and each Wait change appends a
- * `wait.*` row to `events`. A fixture with `focus_sessions` gets both, so the
- * next door that files a question does not break it again (24 suites went red
- * that way on #1889).
+ * (`bindAskWaits`, from `oweSlotTransitions`), and each Wait change records a
+ * `wait.*` fact: owed into `event_outbox` (`WAIT_FACT_DOOR`, registered when
+ * @synap/events loads; {@link EVENT_OWING_TABLES}), else appended to
+ * `events`. A fixture with `focus_sessions` gets them, so the next door that
+ * files a question does not break it again (24 suites went red that way on
+ * #1889).
  */
 const WAIT_TABLES: readonly PgTable[] = [schema.waits, schema.events];
 
@@ -174,14 +182,15 @@ export function pgliteSchemaDdl(tables: readonly PgTable[]): string {
 }
 
 /**
- * The `waits` and `events` tables, and the `proposals` a question's door
- * reads, each only if it is not there yet, for a suite that builds its own
- * tables and writes a question's slot (see {@link WAIT_TABLES},
- * {@link ASK_READ_TABLES}). Run it AFTER the suite's own tables: a suite that
- * creates `events` or `proposals` itself keeps its own.
+ * The `waits`, `events` and `event_outbox` tables, and the `proposals` a
+ * question's door reads, each only if it is not there yet, for a suite that
+ * builds its own tables and writes a question's slot (see
+ * {@link WAIT_TABLES}, {@link EVENT_OWING_TABLES}, {@link ASK_READ_TABLES}).
+ * Run it AFTER the suite's own tables: a suite that creates `events` or
+ * `proposals` itself keeps its own.
  */
 export function pgliteWaitsDdl(): string {
-  return [...WAIT_TABLES, ...ASK_READ_TABLES]
+  return [...WAIT_TABLES, schema.eventOutbox, ...ASK_READ_TABLES]
     .map((t) =>
       tableWithIndexDdl(
         t,
