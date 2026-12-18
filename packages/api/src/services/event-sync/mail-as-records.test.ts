@@ -254,10 +254,15 @@ describe("a page costs one full-content read per thread let in, only on a run th
   });
 
   it("one thread's failed read skips that thread, counted under the mapping's rule", async () => {
-    h.executeCapability.mockImplementation(async ({ verbId }: { verbId: string }) =>
-      verbId === "gmail_list_threads"
-        ? run({ threads: [listed("t1")], nextPageToken: null })
-        : { kind: "error", message: "Gmail answered 404", errorClass: "provider" }
+    h.executeCapability.mockImplementation(
+      async ({ verbId }: { verbId: string }) =>
+        verbId === "gmail_list_threads"
+          ? run({ threads: [listed("t1")], nextPageToken: null })
+          : {
+              kind: "error",
+              message: "Gmail answered 404",
+              errorClass: "provider",
+            }
     );
     const page = await threadHandler().fetchPage(ctx(), {
       ...STEADY,
@@ -269,10 +274,11 @@ describe("a page costs one full-content read per thread let in, only on a run th
   });
 
   it("a read no thread would escape (the verb not allowed) fails the kind where the person sees it", async () => {
-    h.executeCapability.mockImplementation(async ({ verbId }: { verbId: string }) =>
-      verbId === "gmail_list_threads"
-        ? run({ threads: [listed("t1")], nextPageToken: null })
-        : { kind: "deny", reason: "pack not enabled" }
+    h.executeCapability.mockImplementation(
+      async ({ verbId }: { verbId: string }) =>
+        verbId === "gmail_list_threads"
+          ? run({ threads: [listed("t1")], nextPageToken: null })
+          : { kind: "deny", reason: "pack not enabled" }
     );
     const err = await threadHandler()
       .fetchPage(ctx(), { ...STEADY, records: true })

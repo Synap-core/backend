@@ -19,7 +19,15 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -57,7 +65,10 @@ vi.mock("../channels/channel-origin.js", () => ({
 import { registerMessageFactDoor } from "@synap/database";
 import { MESSAGE_FACT_DOOR } from "@synap/events";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
-import { bindChannelRecord, landChannelRecord } from "./land-channel-records.js";
+import {
+  bindChannelRecord,
+  landChannelRecord,
+} from "./land-channel-records.js";
 import type { SyncChannelRecord } from "./sync-graph.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -252,7 +263,9 @@ describe("a synced thread lands as ONE channel with its messages", () => {
   it("a conversation with one person is bound to them, and a bound channel is never moved", async () => {
     const landed = await landChannelRecord(thread("t4"), CTX, stamp);
     expect(
-      await bindChannelRecord(landed.channelId!, ANA, OWNER, { source: "gmail" })
+      await bindChannelRecord(landed.channelId!, ANA, OWNER, {
+        source: "gmail",
+      })
     ).toBe(true);
     expect((await channelOf("t4"))[0]!.context_object_id).toBe(ANA);
     expect(

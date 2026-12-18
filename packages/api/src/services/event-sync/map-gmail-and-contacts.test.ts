@@ -113,7 +113,10 @@ describe("mapGmailThreadToGraph", () => {
     ]);
     expect(mapGmailThreadToGraph({ id: "x", error: "403" })).toBeNull();
     expect(
-      mapGmailThreadToGraph({ ...thread, detail: { error: "Gmail answered 500" } })
+      mapGmailThreadToGraph({
+        ...thread,
+        detail: { error: "Gmail answered 500" },
+      })
     ).toBeNull();
   });
 });

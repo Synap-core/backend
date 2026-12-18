@@ -112,7 +112,10 @@ import {
   type SyncGraphEntity,
   type SyncItemKey,
 } from "./sync-graph.js";
-import { bindChannelRecord, landChannelRecord } from "./land-channel-records.js";
+import {
+  bindChannelRecord,
+  landChannelRecord,
+} from "./land-channel-records.js";
 import {
   getSyncKinds,
   getSyncProviders,

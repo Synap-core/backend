@@ -59,7 +59,9 @@ const h = vi.hoisted(() => ({
 // what it does with the facts it owed.
 vi.mock("./land-channel-records.js", () => ({
   landChannelRecord: (...a: unknown[]) => {
-    h.steps.push(`record-thread:${(a[0] as { externalId: string }).externalId}`);
+    h.steps.push(
+      `record-thread:${(a[0] as { externalId: string }).externalId}`
+    );
     return h.landRecord(...a);
   },
   bindChannelRecord: (...a: unknown[]) => h.bindRecord(...a),
@@ -443,7 +445,9 @@ beforeEach(() => {
       return {
         channelId: `ch:${rec.externalId}`,
         bound: false,
-        factIds: new Map(stored.map((m) => [m.externalId, `fact:${m.externalId}`])),
+        factIds: new Map(
+          stored.map((m) => [m.externalId, `fact:${m.externalId}`])
+        ),
         recorded: stored.length,
       };
     }
@@ -2729,9 +2733,9 @@ describe("mail records: nothing lands before the person says yes, then everythin
     const since = Number(
       String(callsOf("gmail_list_threads")[0]!.query).slice("after:".length)
     );
-    expect(Math.abs(since * 1000 - (Date.now() - 90 * 86_400_000))).toBeLessThan(
-      60_000
-    );
+    expect(
+      Math.abs(since * 1000 - (Date.now() - 90 * 86_400_000))
+    ).toBeLessThan(60_000);
     // Truncated: the window it reads is kept for the next page.
     const state = h.state["email.thread"] as {
       recordsSince?: string;
