@@ -369,9 +369,10 @@ describe("rules act before the shape writer", () => {
         },
       })
     );
-    // The notification thread is not skipped by a rule (not accepted); its
-    // automated sender is dropped by the writer's own rule, the owner's address
-    // never counts: only Ana comes in from the plain thread.
+    // The notification thread is not skipped by a rule (not accepted): it
+    // lands as its own record, but its automated sender is dropped by the
+    // writer's own rule and the owner's address never counts: only Ana comes
+    // in, from the plain thread.
     expect(emailsOf(graph)).toEqual(["person:ana@acme-corp.io"]);
     expect(graph.entities.some((e) => e.ref.includes("shop.example"))).toBe(
       false
@@ -379,7 +380,12 @@ describe("rules act before the shape writer", () => {
     expect(graph.entities.some((e) => e.ref.includes("letters.example"))).toBe(
       false
     );
-    expect(skipped).toBe(3);
+    // A skipped thread is not even a record.
+    expect(graph.records?.map((r) => r.externalId)).toEqual([
+      "t-notif",
+      "t-plain",
+    ]);
+    expect(skipped).toBe(2);
     expect(skippedByRule).toEqual({ promotions: 1, newsletters: 1 });
   });
 

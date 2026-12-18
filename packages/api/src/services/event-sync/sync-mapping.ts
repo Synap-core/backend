@@ -8,10 +8,12 @@
  * ONE key, `mapping` (never a second format):
  *
  *   - `shape` + `form`: the canonical shape and how the record presents it
- *     (`event/record`, `person/contact`, `person/correspondents`); the shape's
- *     writer (`shape-writers.ts`) owns the rules every tool shares.
+ *     (`event/record`, `person/contact`, `person/correspondents`,
+ *     `channel/thread`); the shape's writer (`shape-writers.ts`) owns the
+ *     rules every tool shares.
  *   - `read`: the ONE read verb, its result collection, its page max, and its
- *     params with `{variables}` (the first-import window, the steady watermark).
+ *     params with `{variables}` (the first-import window, the steady watermark);
+ *     for a channel, `read.detail`: the per-record full-content read.
  *   - `record`: field paths from the provider record into the shape.
  *   - `changeToken`: reserved for the provider's change token (W4).
  *
@@ -285,18 +287,35 @@ export function skippingRule(
 
 const paramValue = z.union([z.string(), z.number(), z.boolean()]);
 
-const readDecl = z
+const readFields = {
+  verb: z.string().min(1),
+  /** The result field holding the page's records. */
+  collection: z.string().min(1),
+  /** The result field holding the next page token. */
+  nextPageToken: z.string().min(1).default("nextPageToken"),
+  /** The verb's max page size; `{pageSize}` is clamped to [1, pageMax]. */
+  pageMax: z.number().int().positive(),
+  params: z.record(z.string(), paramValue).default({}),
+  /** Applied on a steady run, per param, when every variable it names has a value. */
+  steadyParams: z.record(z.string(), paramValue).default({}),
+};
+
+const readDecl = z.object(readFields).strict();
+
+/**
+ * The per-record full-content read (a channel's message bodies): ONE verb call
+ * per record that the mapping's `skipWhen` and the person's intake rules let
+ * in, made only by a run that writes the records. `{id}` in `params` is the
+ * record's id; the verb's result is set on the record under `into`, or
+ * `{ error }` when that one record's read failed.
+ */
+const detailDecl = z
   .object({
     verb: z.string().min(1),
-    /** The result field holding the page's records. */
-    collection: z.string().min(1),
-    /** The result field holding the next page token. */
-    nextPageToken: z.string().min(1).default("nextPageToken"),
-    /** The verb's max page size; `{pageSize}` is clamped to [1, pageMax]. */
-    pageMax: z.number().int().positive(),
     params: z.record(z.string(), paramValue).default({}),
-    /** Applied on a steady run, per param, when every variable it names has a value. */
-    steadyParams: z.record(z.string(), paramValue).default({}),
+    into: z
+      .string()
+      .regex(/^[A-Za-z][A-Za-z0-9_]*$/, "`into` is one plain field name"),
   })
   .strict();
 
@@ -361,6 +380,48 @@ const correspondentsRecord = z
   })
   .strict();
 
+/**
+ * A conversation (a mail thread) that lands as a CHANNEL with its messages
+ * (decision D1 of plan 8b0929c2: the messaging model, one for mail, LinkedIn,
+ * Slack). Its correspondents are extracted by the same rules as
+ * `person/correspondents`, from the threads the owner wrote in.
+ */
+const threadRecord = z
+  .object({
+    id: z.string().min(1),
+    /** The channel's provider tag (`channels.external_source`), e.g. `gmail`. */
+    source: z.string().min(1),
+    skipWhen: z.array(condition).default([]),
+    messages: z.string().min(1),
+    message: z
+      .object({
+        /** The provider's message id: the message's dedup key. */
+        id: z.string().min(1),
+        /** Epoch milliseconds, or a date string. */
+        time: z.string().optional(),
+        /** A message the connection's owner wrote: outbound. */
+        fromSelf: condition,
+        from: z.string().min(1),
+        /** Every address list of a message, in reading order. */
+        addresses: z.array(z.string().min(1)).min(1),
+        /** The thread's title is its first message's subject. */
+        subject: z.string().optional(),
+      })
+      .strict(),
+    /**
+     * Where the full-content read put each message's body: the list at
+     * `list` (on the record), joined to `messages` by `id`, the body at `text`.
+     */
+    bodies: z
+      .object({
+        list: z.string().min(1),
+        id: z.string().min(1),
+        text: z.string().min(1),
+      })
+      .strict(),
+  })
+  .strict();
+
 const common = {
   version: z.literal(1),
   read: readDecl,
@@ -393,6 +454,16 @@ export const syncKindMappingSchema = z.discriminatedUnion("form", [
       record: correspondentsRecord,
     })
     .strict(),
+  z
+    .object({
+      ...common,
+      // A channel's bodies come from a full-content read, per record.
+      read: z.object({ ...readFields, detail: detailDecl }).strict(),
+      shape: z.literal("channel"),
+      form: z.literal("thread"),
+      record: threadRecord,
+    })
+    .strict(),
 ]);
 
 /** A mapping as authored (defaults optional). */
@@ -405,6 +476,7 @@ export type CorrespondentsMapping = Extract<
   SyncKindMapping,
   { form: "correspondents" }
 >;
+export type ThreadMapping = Extract<SyncKindMapping, { form: "thread" }>;
 
 // ── Built-in mappings (the old metadata.sync shape) ─────────────────────────────
 

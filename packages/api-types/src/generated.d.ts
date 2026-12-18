@@ -36194,6 +36194,14 @@ export type SyncCounts = {
 	created: number;
 	fetched: number;
 	merged: number;
+	/**
+	 * The items' own channel records this run wrote (`writesRecords` kinds):
+	 * the channels touched and the messages newly stored. Absent when none.
+	 */
+	records?: {
+		channels: number;
+		messages: number;
+	};
 	skipped: number;
 	/**
 	 * `skipped` per reason: the mapping's rule or the cause (`SKIP_REASONS`, or
