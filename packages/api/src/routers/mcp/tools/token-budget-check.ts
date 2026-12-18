@@ -68,12 +68,20 @@ export function missingRows(
   };
 }
 
-/** The entry total over its cap (rows' sum + slack), or null. */
+/**
+ * The entry total over its cap (rows' sum + slack), or null. `grew` names each
+ * tool whose entry size is above its own row (a tool with no row counts from
+ * 0), so a red says which tool to look at, not just the total.
+ */
 export function entryOverCap(
   now: Measured,
   rows: BudgetRows
-): { now: number; cap: number } | null {
+): { now: number; cap: number; grew: string[] } | null {
   const cap = baselineEntryTotal(rows) + ENTRY_SLACK_CHARS;
   const n = sumEntry(now.entry);
-  return n > cap ? { now: n, cap } : null;
+  if (n <= cap) return null;
+  const grew = Object.entries(now.entry)
+    .filter(([name, c]) => c > (rows[name]?.entry ?? 0))
+    .map(([name, c]) => `${name}: ${rows[name]?.entry ?? 0} -> ${c} chars`);
+  return { now: n, cap, grew };
 }

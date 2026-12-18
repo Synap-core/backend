@@ -34,6 +34,13 @@ import {
  * target is lowered over time (founder, 7 Nov 2026); a tool above it passes as
  * long as it does not grow. A NEW tool must come in under the target.
  *
+ * THE FILE: one row per tool, `{"chars": whole definition, "entry": size an
+ * entry key is sent}` (`entry` only on entry tools). A PR that touches tool X
+ * edits X's row and no other line; the entry total is the sum of the rows, never
+ * stored. REVIEWER: every row the PR does not mean to change must equal main's
+ * (`git diff origin/main -- token-budget.baseline.json` shows only the touched
+ * tools), and a baseline that was regenerated wholesale is a red flag.
+ *
  * Tokens = chars / 4 (an estimate; compact JSON usually tokenizes denser).
  *
  * A tool got smaller and you want the ratchet to follow:
@@ -119,7 +126,7 @@ describe("tool definition token budget (ratchet)", () => {
   it("the entry profile (the sum of the rows' entry sizes) did not grow past its cap", () => {
     expect(
       entryOverCap(now, baseline.tools),
-      `entry profile over the sum of the rows plus ${ENTRY_SLACK_CHARS} chars. Top: ${top(now.tools)}`
+      `entry profile over the sum of the rows plus ${ENTRY_SLACK_CHARS} chars. Grew (entry chars): ${(entryOverCap(now, baseline.tools)?.grew ?? []).join("; ")}. Top: ${top(now.tools)}`
     ).toBeNull();
   });
 
@@ -158,12 +165,20 @@ describe("tool definition token budget (ratchet)", () => {
         ...same,
         entry: { a: 400, b: 500 + ENTRY_SLACK_CHARS + 1 },
       };
-      expect(entryOverCap(over, rows)).toEqual({ now: 1301, cap: 1300 });
+      expect(entryOverCap(over, rows)).toEqual({
+        now: 1301,
+        cap: 1300,
+        grew: ["b: 500 -> 901 chars"],
+      });
       // A row that shrank lowers the cap by itself.
       const shrunk = { ...rows, a: { chars: 1000, entry: 100 } };
       const grew = { ...same, entry: { a: 400, b: 700 } };
       expect(entryOverCap(grew, rows)).toBeNull();
-      expect(entryOverCap(grew, shrunk)).toEqual({ now: 1100, cap: 1000 });
+      expect(entryOverCap(grew, shrunk)).toEqual({
+        now: 1100,
+        cap: 1000,
+        grew: ["a: 100 -> 400 chars", "b: 500 -> 700 chars"],
+      });
     });
     it("names a new tool and a removed one", () => {
       expect(missingRows({ tools: { a: 1, z: 1 }, entry: {} }, rows)).toEqual({
