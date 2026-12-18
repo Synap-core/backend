@@ -276,6 +276,7 @@ export function NeedsYouSection({
                 onSettled={() => settle(row.key)}
                 onClose={() => settle(row.key)}
                 sessionDoor={false}
+                roomId={channelId}
               />
             ) : (
               <OwedRow
@@ -735,7 +736,7 @@ function CriterionVerdict({
  * conversation, beside the page first, else its own page in pod admin. Its
  * structured answer (`capture.answerFollowUp`) is not drawn here yet.
  */
-function RoomDoor({ channelId }: { channelId: string | null }) {
+export function RoomDoor({ channelId }: { channelId: string | null }) {
   const t = objectViewsT();
   const href = channelId ? objectPage("channel", channelId) : null;
   return (

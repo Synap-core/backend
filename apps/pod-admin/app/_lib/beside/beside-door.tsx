@@ -5,7 +5,8 @@
  * a door that opens an object which reads beside a page (a conversation)
  * asks the beside door FIRST (`useBeside().open`), and opens the object's
  * page only when it answers false (the person switched it off, a window
- * under 1024 px, no beside host on this page).
+ * under 640 px, no beside host on this page). From 640 to 1024 px the panel
+ * lies over the page (founder, 18 Dec 2026: side panel by default, always).
  *
  * A door stays a real link to the page (`href`): a copied link, a middle
  * click, ⌘/Ctrl-click or Shift-click open the page as any link does; only a
