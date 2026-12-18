@@ -231,33 +231,43 @@ export async function endBlockedByWaits(
 
 /**
  * THE READ of a PR release that ended without one: each edge with a
- * `releaseOn` whose Wait ended `lost` with {@link CLOSED_UNMERGED} comes
- * back marked `releaseClosed` (the rule then reads it dropped). One read, for
- * the PR-released edges only (none: no read). A failed read THROWS, like
- * every dependency read.
+ * `releaseOn` whose OWN Wait (the newest `blocked_by` Wait on that link row)
+ * ended `lost` with {@link CLOSED_UNMERGED} comes back marked
+ * `releaseClosed` (the rule then reads it dropped). One read, for the
+ * PR-released edges only (none: no read), on `idx_waits_subject`
+ * (subject_type, subject_id): a link has one Wait per bind, so the read is
+ * bounded by the edges asked. A failed read THROWS, like every dependency
+ * read.
  */
 export async function markClosedReleases<
   E extends DependencyEdge & { id: string },
 >(edges: readonly E[], executor: DependencyReader): Promise<E[]> {
   const ids = edges.filter((e) => e.releaseOn).map((e) => e.id);
   if (ids.length === 0) return [...edges];
-  const closed = new Set(
-    (
-      await executor
-        .select({ id: waits.subjectId })
-        .from(waits)
-        .where(
-          and(
-            eq(waits.subjectType, "link"),
-            inArray(waits.subjectId, ids),
-            eq(waits.origin, BLOCKED_BY_WAIT_ORIGIN),
-            eq(waits.outcomeCode, CLOSED_UNMERGED)
-          )
-        )
-    ).map((r) => r.id)
-  );
+  const rows = await executor
+    .select({
+      linkId: waits.subjectId,
+      outcomeCode: waits.outcomeCode,
+      createdAt: waits.createdAt,
+    })
+    .from(waits)
+    .where(
+      and(
+        eq(waits.subjectType, "link"),
+        inArray(waits.subjectId, ids),
+        eq(waits.origin, BLOCKED_BY_WAIT_ORIGIN)
+      )
+    );
+  // The edge's own Wait: the newest bound on that link row.
+  const own = new Map<string, (typeof rows)[number]>();
+  for (const r of rows) {
+    const seen = own.get(r.linkId);
+    if (!seen || r.createdAt > seen.createdAt) own.set(r.linkId, r);
+  }
   return edges.map((e) =>
-    closed.has(e.id) ? { ...e, releaseClosed: true } : e
+    own.get(e.id)?.outcomeCode === CLOSED_UNMERGED
+      ? { ...e, releaseClosed: true }
+      : e
   );
 }
 
@@ -336,6 +346,11 @@ export const releaseLinkWaitEffect: WaitEffectInTransaction = {
     if (releaseOnOf(row.metadata)) {
       // Its PR settled: merged releases it; closed unmerged keeps it held
       // and says so (the Wait's outcome); checks red waits on for the merge.
+      // CLOSED IS TERMINAL: `lost` ends this Wait for good, so a PR reopened
+      // and merged later does NOT release the link (nothing waits on it any
+      // more). The dependent re-plans: drop the link, or drop and add it
+      // again with the PR (a new link, a new Wait). Pinned by
+      // blocked-by-release.pglite.test.ts.
       const end = met.by === "fact" ? met.settled.by : null;
       if (end === "closed") {
         return { status: "lost", outcomeCode: CLOSED_UNMERGED };

@@ -2,7 +2,10 @@ import { TRPCError } from "@trpc/server";
 import { db, getDb, proposals, eq, transitionProposal } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { auditLog } from "../../../utils/audit-log.js";
-import { addSessionBlocker } from "../../../services/focus-sessions/session-blocked-by.js";
+import {
+  addSessionBlocker,
+  RELEASE_DIFFERS_ERROR,
+} from "../../../services/focus-sessions/session-blocked-by.js";
 import { applyApprovedDependencyLink } from "../../../services/links/dependency-links.js";
 import {
   parseReleaseOn,
@@ -215,7 +218,9 @@ async function applyApprovedBlockedBy(
         ? "a session cannot block itself."
         : result.reason === "cycle"
           ? "the blocker now waits, directly or through others, on the session it would block — approving it would make them wait on each other."
-          : "both sessions must still exist and belong to the proposal's owner. One was deleted or is not theirs. Retry once that is true."
+          : result.reason === "release_differs"
+            ? RELEASE_DIFFERS_ERROR
+            : "both sessions must still exist and belong to the proposal's owner. One was deleted or is not theirs. Retry once that is true."
     );
   }
 

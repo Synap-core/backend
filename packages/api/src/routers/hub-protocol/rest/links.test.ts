@@ -556,6 +556,34 @@ describe("POST /links — blocked_by goes through the session blocker floor", ()
     });
   });
 
+  it("refuses a PR release that differs from an existing link's with 409 and its reason, before governance (the floor is asked with the PR)", async () => {
+    const { validateSessionBlocker } =
+      await import("../../../services/focus-sessions/session-blocked-by.js");
+    vi.mocked(validateSessionBlocker).mockResolvedValueOnce({
+      ok: false,
+      reason: "release_differs",
+    });
+    const res = await postLinks(buildTestApp(), {
+      fromType: "session",
+      fromId: MY_SESSION,
+      toType: "session",
+      toId: MY_OTHER_SESSION,
+      linkType: "blocked_by",
+      metadata: { releaseOn: "pr:Synap-core/backend#13" },
+    });
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: expect.stringContaining("already waits on that session"),
+    });
+    expect(vi.mocked(validateSessionBlocker)).toHaveBeenCalledWith(
+      expect.objectContaining({ releaseOn: "pr:synap-core/backend#13" })
+    );
+    const calls = await writeCalls();
+    expect(calls.checkPermissionOrPropose).not.toHaveBeenCalled();
+    expect(calls.addSessionBlocker).not.toHaveBeenCalled();
+  });
+
   it.each([
     [{ releaseOn: "backend#12" }],
     [{ releaseOn: "pr:Synap-core/backend#0" }],

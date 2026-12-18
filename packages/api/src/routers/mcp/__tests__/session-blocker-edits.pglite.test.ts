@@ -394,6 +394,53 @@ describe("synap_update_session — blockers on a running session", () => {
     ]);
   });
 
+  it("an existing link keeps its release: the same PR again is idempotent; another PR, or a PR on a plain link, is refused with its reason", async () => {
+    const work = await seedSession(USER);
+    const owner = await seedSession(USER);
+    const plain = await seedSession(USER);
+    const pr = (n: number) => `${owner}:pr:Synap-core/backend#${n}`;
+    await call({ sessionId: work, addBlockedBySessionIds: [pr(12)] });
+    await call({ sessionId: work, addBlockedBySessionIds: [plain] });
+
+    const again = await call({
+      sessionId: work,
+      addBlockedBySessionIds: [pr(12), owner],
+    });
+    expect(again.blockerLinks).toEqual([
+      { blockerSessionId: owner, status: "linked", inserted: 0 },
+      { blockerSessionId: owner, status: "linked", inserted: 0 },
+    ]);
+    const other = await call({
+      sessionId: work,
+      addBlockedBySessionIds: [pr(13), `${plain}:pr:Synap-core/backend#14`],
+    });
+    expect(other.blockerLinks).toEqual([
+      {
+        blockerSessionId: owner,
+        status: "failed",
+        reason: "release_differs",
+        message: expect.stringContaining("already waits on that session"),
+      },
+      {
+        blockerSessionId: plain,
+        status: "failed",
+        reason: "release_differs",
+        message: expect.stringContaining("already waits on that session"),
+      },
+    ]);
+    // Nothing was rewritten: each link keeps the release it was made with.
+    const rows = await q<{ to_id: string; metadata: unknown }>(
+      `select to_id, metadata from links where link_type = 'blocked_by' and state = 'active' and from_id = $1`,
+      [work]
+    );
+    expect(
+      Object.fromEntries(rows.rows.map((r) => [r.to_id, r.metadata]))
+    ).toEqual({
+      [owner]: { releaseOn: "pr:synap-core/backend#12" },
+      [plain]: {},
+    });
+  });
+
   it("refuses a malformed PR release at the door, whole — NOTHING WAS CHANGED", async () => {
     const work = await seedSession(USER);
     const owner = await seedSession(USER);

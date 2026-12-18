@@ -419,7 +419,7 @@ describe("a blocked_by link released by its PR's merge (releaseOn, D6a)", () => 
       actor: { kind: "human", userId: USER },
     });
   /** A dev fact the link's owner recorded (what the bridge posts). */
-  const devFact = (type: string, number: number) =>
+  const devFact = (type: string, number: number, laterMs = 1_000) =>
     q(
       `insert into events (id, type, user_id, subject_id, subject_type, data, timestamp)
          values ($1, $2, $3, $4, 'observation', $5::jsonb, $6)`,
@@ -434,7 +434,7 @@ describe("a blocked_by link released by its PR's merge (releaseOn, D6a)", () => 
           url: `https://github.com/${REPO}/pull/${number}`,
           intoDefault: true,
         }),
-        new Date(Date.now() + 1_000),
+        new Date(Date.now() + laterMs),
       ]
     );
   const openBlockersOf = (sessionId: string) =>
@@ -546,6 +546,89 @@ describe("a blocked_by link released by its PR's merge (releaseOn, D6a)", () => 
       reason: "The PR was abandoned",
     });
     expect(await blocked(a)).toBe(false);
+  });
+
+  it("closed is terminal: the PR reopened and merged later does NOT release the link; the re-plan does", async () => {
+    const { a, b, linkId, pr } = await linkedOnPr();
+    const [wait] = await waitsOf(linkId);
+    await devFact("dev.pr_closed", pr);
+    expect(await evaluate(wait!.id)).toBe("superseded");
+    await devFact("dev.pr_opened", pr, 2_000);
+    await devFact("dev.pr_merged", pr, 3_000);
+    // The ended Wait is not judged again: nothing releases the link.
+    expect(await evaluate(wait!.id)).not.toBe("fired");
+    expect(await rowsOf(a, b)).toEqual([
+      expect.objectContaining({ id: linkId, state: "active" }),
+    ]);
+    expect(await waitsOf(linkId)).toMatchObject([
+      { state: "superseded", outcome_code: "closed_unmerged" },
+    ]);
+    expect(await openBlockersOf(a)).toEqual([
+      expect.objectContaining({ id: b, dropped: true, releaseOn: prRef(pr) }),
+    ]);
+    // The re-plan: drop it and link it again on the PR; the new link's own
+    // Wait reads the merge and releases it.
+    await removeSessionBlocker({
+      sessionId: a,
+      blockerSessionId: b,
+      userId: USER,
+      reason: "Re-linked on the reopened PR",
+    });
+    await addSessionBlocker({
+      sessionId: a,
+      blockerSessionId: b,
+      userId: USER,
+      releaseOn: prRef(pr),
+    });
+    const again = (await rowsOf(a, b)).find((r) => r.state === "active")!;
+    const [fresh] = await waitsOf(again.id);
+    expect(await evaluate(fresh!.id)).toBe("fired");
+    expect(await blocked(a)).toBe(false);
+  });
+
+  it("a PR already merged before the link is made: its first evaluation releases it", async () => {
+    const [a, b] = [await session(), await session()];
+    const pr = ++lastPr;
+    await devFact("dev.pr_merged", pr, -60_000);
+    await addSessionBlocker({
+      sessionId: a,
+      blockerSessionId: b,
+      userId: USER,
+      releaseOn: prRef(pr),
+    });
+    const [row] = await rowsOf(a, b);
+    const [wait] = await waitsOf(row!.id);
+    expect(await evaluate(wait!.id)).toBe("fired");
+    expect(await rowsOf(a, b)).toEqual([
+      expect.objectContaining({
+        state: "released",
+        release_reason: "dependency merged",
+      }),
+    ]);
+    expect(await blocked(a)).toBe(false);
+  });
+
+  it("the producer refuses another PR on an existing link (the approval path's door), and takes the same PR again", async () => {
+    const { a, b, pr } = await linkedOnPr();
+    await expect(
+      addSessionBlocker({
+        sessionId: a,
+        blockerSessionId: b,
+        userId: USER,
+        releaseOn: prRef(pr + 1000),
+      })
+    ).resolves.toEqual({ linked: false, reason: "release_differs" });
+    await expect(
+      addSessionBlocker({
+        sessionId: a,
+        blockerSessionId: b,
+        userId: USER,
+        releaseOn: prRef(pr),
+      })
+    ).resolves.toMatchObject({ linked: true, inserted: 0 });
+    expect(await openBlockersOf(a)).toEqual([
+      expect.objectContaining({ id: b, releaseOn: prRef(pr) }),
+    ]);
   });
 
   it("a link without releaseOn reads as before: no PR named, released by its blocker delivering", async () => {

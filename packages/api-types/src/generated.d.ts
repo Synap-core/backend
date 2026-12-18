@@ -37495,7 +37495,7 @@ export type BlockerEdgeResult = {
 	linked: true;
 } | {
 	linked: false;
-	reason: "cycle" | "not_found" | "self_blocker";
+	reason: "cycle" | "not_found" | "release_differs" | "self_blocker";
 };
 export type RemoveBlockerResult = {
 	removed: true;
@@ -37519,7 +37519,7 @@ export type CreateTimeBlockerReport = {
 } | {
 	blockerSessionId: string;
 	message?: string;
-	reason: "cycle" | "denied" | "error" | "not_found" | "self_blocker";
+	reason: "cycle" | "denied" | "error" | "not_found" | "release_differs" | "self_blocker";
 	status: "failed";
 };
 /** Both directions of the dependency edge for one session. */

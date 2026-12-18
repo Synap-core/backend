@@ -120,6 +120,7 @@ import {
   endBlockedByWaits,
   markClosedReleases,
 } from "./blocked-by-waits.js";
+import { wakeWaits } from "@synap/jobs/workers/waits-wake.js";
 import { stampAutoApprovedCreate } from "../proposals/stamp-materialized.js";
 import { linkProposalTitle } from "./link-proposal-title.js";
 import { ARM_NOT_A_DECISION, armOptionProblem } from "./arm-option.js";
@@ -182,6 +183,14 @@ export async function insertDependencyEdge(input: {
   if (!linkId) {
     await restampPrimaryMark(edge, input.metadata);
     await restampArmOption(edge, input.metadata);
+  } else if (releaseOnOf(input.metadata)) {
+    // Its BIRTH CHECK: a PR that merged (or closed) before the link was
+    // made is judged now, not at the 10-minute safety net (best-effort,
+    // never throws: the net finds it anyway).
+    await wakeWaits(
+      { subjects: [{ subjectType: "link", subjectId: linkId }] },
+      { eventId: null }
+    );
   }
   return { inserted: written.rows.length, ...(linkId ? { linkId } : {}) };
 }

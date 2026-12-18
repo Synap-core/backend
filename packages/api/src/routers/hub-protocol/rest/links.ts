@@ -31,6 +31,7 @@ import {
 } from "../../../services/links/links-service.js";
 import {
   addSessionBlocker,
+  RELEASE_DIFFERS_ERROR,
   validateSessionBlocker,
 } from "../../../services/focus-sessions/session-blocked-by.js";
 import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
@@ -209,6 +210,7 @@ const BLOCKER_REFUSALS = {
   self_blocker: { status: 400, error: "A session cannot be blocked by itself" },
   not_found: { status: 404, error: "Session not found" },
   cycle: { status: 400, error: DEPENDENCY_CYCLE_ERROR },
+  release_differs: { status: 409, error: RELEASE_DIFFERS_ERROR },
 } as const;
 
 const CreateLinkRequestSchema = z.object({
@@ -410,6 +412,7 @@ export function registerLinksRoutes(app: HubHono): void {
         sessionId: parsed.data.fromId,
         blockerSessionId: parsed.data.toId,
         userId,
+        ...(releaseOn ? { releaseOn } : {}),
       });
       if (!valid.ok) {
         const refusal = BLOCKER_REFUSALS[valid.reason];
