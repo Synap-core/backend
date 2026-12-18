@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 183 event types its doors emit or log. 93 reach reactions and webhooks, 88 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 185 event types its doors emit or log. 95 reach reactions and webhooks, 90 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -43,6 +43,8 @@ The pod's fact catalog: the 183 event types its doors emit or log. 93 reach reac
 | `focus_session.promoted_playbook.completed`   | Session became a playbook       | A session was turned into a playbook.                                                                                | `focus_session`: the session      | fan-out | no       | `goal`, `playbookId`, `playbookName`, `renamedFrom`, `reused`, `sessionId`, `userId`, `workspaceId`                                          |
 | `focus_session.conversion_reverted.completed` | Conversion undone               | A session's conversion into a project or a playbook was undone inside its window.                                    | `focus_session`: the session      | fan-out | no       |                                                                                                                                              |
 | `focus_session.grant_capability.completed`    | Capability granted to a session | A capability was granted to a session.                                                                               | `focus_session`: the session      | fan-out | no       | `capabilityId`, `capabilityKind`                                                                                                             |
+| `focus_session.agent_handed.completed`        | Handed to an agent              | A session was handed to an agent: put on its agents, or handed again in another role.                                | `focus_session`: the session      | fan-out | yes      | `agentUserId`, `handedAt`, `rehanded`, `role`, `sessionId`, `viaProposalId`                                                                  |
+| `focus_session.run_ended.completed`           | Run ended                       | A worker's run on a session ended and said how: its verdict, its reason and its exit.                                | `focus_session`: the session      | fan-out | yes      | `agentUserId`, `endedAt`, `exitCode`, `launchedBy`, `personAskOpen`, `reason`, `sessionId`, `verdict`                                        |
 | `focus_session.update.completed`              | Session updated                 | A session's fields changed (title, goal, outputs…).                                                                  | `focus_session`: the session      | log     | no       | `fields`                                                                                                                                     |
 | `github.pass_minted`                          | GitHub pass handed to a run     | A live run of a session got a GitHub token narrowed to the repositories its person allowed (never the token itself). | `focus_session`: the session      | log     | no       | `agentUserId`, `epoch`, `expiresAt`, `process`, `repositories`                                                                               |
 
@@ -111,9 +113,9 @@ The pod's fact catalog: the 183 event types its doors emit or log. 93 reach reac
 
 ### Commands
 
-| Event type                  | Name             | Description                               | Subject                                                     | Reach   | Waitable | Filter keys |
-| --------------------------- | ---------------- | ----------------------------------------- | ----------------------------------------------------------- | ------- | -------- | ----------- |
-| `command.execute.completed` | Command executed | Fires after a command finishes execution. | `command`: the command run (`cmd-<time>` when it has no id) | fan-out | yes      | `command`   |
+| Event type                  | Name             | Description                               | Subject                                                        | Reach   | Waitable | Filter keys |
+| --------------------------- | ---------------- | ----------------------------------------- | -------------------------------------------------------------- | ------- | -------- | ----------- |
+| `command.execute.completed` | Command executed | Fires after a command finishes execution. | `command`: the command run (a fresh id, a UUID, per execution) | fan-out | yes      | `command`   |
 
 ### Connectors
 
@@ -124,11 +126,11 @@ The pod's fact catalog: the 183 event types its doors emit or log. 93 reach reac
 
 ### Intelligence
 
-| Event type                                    | Name                   | Description                                                         | Subject                                                | Reach   | Waitable | Filter keys     |
-| --------------------------------------------- | ---------------------- | ------------------------------------------------------------------- | ------------------------------------------------------ | ------- | -------- | --------------- |
-| `proactive.post.completed`                    | Proactive post         | The proactive AI posted a message into your channel.                | `proactive`: the posted message                        | fan-out | no       | `proactiveType` |
-| `ai.nudge.posted`                             | AI nudge posted        | The intelligence service posted a nudge through the proactive door. | `ai`: the nudge                                        | log     | no       |                 |
-| `ai_confirmation.accept_suggestion.completed` | AI suggestion accepted | A person accepted an AI suggestion on a thing.                      | `ai_confirmation`: the entity the suggestion was about | log     | no       |                 |
+| Event type                                    | Name                   | Description                                                                                                                                                                                                                                                                                                   | Subject                                                                                                   | Reach   | Waitable | Filter keys     |
+| --------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------- | -------- | --------------- |
+| `proactive.post.completed`                    | Proactive post         | The proactive AI posted a message into your channel.                                                                                                                                                                                                                                                          | `proactive`: the posted message                                                                           | fan-out | no       | `proactiveType` |
+| `ai.nudge.posted`                             | AI nudge posted        | The intelligence service posted a nudge through the proactive door. Owed in the transaction of the message it wrote (feed or chat); a nudge delivered only to a notification or an outside connector has no message: its fact is owed alone after the send, about that notification or send, with no channel. | `message`: the message the nudge posted (the notification, or the outside send, when it wrote no message) | log     | no       |                 |
+| `ai_confirmation.accept_suggestion.completed` | AI suggestion accepted | A person accepted an AI suggestion on a thing.                                                                                                                                                                                                                                                                | `ai_confirmation`: the entity the suggestion was about                                                    | log     | no       |                 |
 
 ### Notifications
 

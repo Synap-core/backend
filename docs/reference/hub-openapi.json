@@ -7961,6 +7961,29 @@
           "unreadable"
         ]
       },
+      "ComputerWakesWait": {
+        "allOf": [
+          { "$ref": "#/components/schemas/ComputerWakes" },
+          {
+            "type": "object",
+            "properties": {
+              "wait": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": ["changed", "timeout"]
+                  },
+                  "nextSince": { "type": "string" },
+                  "waitedSeconds": { "type": "integer" }
+                },
+                "required": ["status", "nextSince", "waitedSeconds"]
+              }
+            },
+            "required": ["wait"]
+          }
+        ]
+      },
       "DeviceReportAck": {
         "type": "object",
         "properties": {
@@ -63887,6 +63910,78 @@
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/ComputerWakes" }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Not this computer's own key, or no hub-protocol.read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "426": {
+            "description": "Its Synap CLI is older than this pod takes: run `synap update` on it",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CliOutdated" }
+              }
+            }
+          },
+          "503": {
+            "description": "The agents could not be read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/computers/me/wakes/wait": {
+      "get": {
+        "tags": ["Computers"],
+        "summary": "Wait until this computer's waker has news",
+        "description": "The long-poll of `GET /computers/me/wakes`: the same caller (a connected computer's own key only), the same lease, the same list. Answers as soon as there is news for the waker after `since` (new input or a new hand on a session nobody runs, an event the wake rule rings for its agent, the list itself changing, the \"Wakes agents\" switch turned), else after `waitSeconds` (1-90, default 50). The lease is renewed while it waits; `wait.nextSince` is the next `since`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "integer", "minimum": 1, "maximum": 90 },
+            "required": false,
+            "name": "waitSeconds",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string" },
+            "required": false,
+            "name": "since",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The agents to start, and how the wait ended",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ComputerWakesWait" }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
               }
             }
           },

@@ -1,0 +1,519 @@
+"use client";
+
+/**
+ * The automation as a sentence, edited in place: the left of its Overview
+ * (founder, 18 Dec 2026, decision proposal 010b4e32; plan f051d7d0, option A).
+ *
+ * At rest every clause is a line, and a line the person may change is itself
+ * the door to change it (ui-composition §12: the current choice and ONE door).
+ * One edit is open at a time; it folds back to its line on Save or Cancel.
+ * Saving goes through the governed door (`automations.update`): a person's
+ * change applies at once and says what changed (the way to act "do it and
+ * show me"); an agent's key gets "proposed", said as sent for review.
+ *
+ * What the sentence cannot show is never hidden: ONE line says so, with a door
+ * to the Map tab (`?tab=map`).
+ */
+
+import {
+  addToast,
+  Button,
+  Input,
+  Select,
+  SelectItem,
+  Textarea,
+} from "@heroui/react";
+import { GitBranch, Pencil } from "lucide-react";
+import Link from "next/link";
+import { usePathname, useSearchParams } from "next/navigation";
+import { useMemo, useState, type ReactNode } from "react";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
+import { trpc } from "../../../../lib/trpc";
+import { ErrorNote } from "../../copy-button";
+import { OBJECT_TAB_PARAM } from "../object-page";
+import { CATALOGS } from "./copy";
+import {
+  SCHEDULE_FREQUENCIES,
+  readAutomationSentence,
+  scheduleIsValid,
+  scheduleSave,
+  scheduleWords,
+  stepsSave,
+  withField,
+  withoutStep,
+  type AutomationSentenceSource,
+  type ScheduleChoice,
+  type SentenceSave,
+  type ThenLine,
+} from "./sentence-model";
+
+/** The tab key of the full map, the door the partial line opens. */
+export const MAP_TAB = "map";
+
+type Open = { kind: "when" } | { kind: "step"; nodeId: string } | null;
+
+export function SentenceSection({
+  id,
+  automation,
+  editable,
+}: {
+  id: string;
+  automation: AutomationSentenceSource;
+  /** The console's own page: the person may change it in place. */
+  editable: boolean;
+}) {
+  const t = useT(CATALOGS);
+  const sentence = useMemo(
+    () => readAutomationSentence(automation),
+    [automation]
+  );
+  const [open, setOpen] = useState<Open>(null);
+  const timezone =
+    typeof automation.triggerConfig?.timezone === "string"
+      ? automation.triggerConfig.timezone
+      : null;
+
+  return (
+    <section
+      aria-labelledby="automation-sentence"
+      className="flex flex-col gap-3"
+    >
+      <h2
+        id="automation-sentence"
+        className="text-[13px] font-semibold text-foreground/80"
+      >
+        {t("sentence.label")}
+      </h2>
+      <div className="flex flex-col divide-y divide-foreground/[0.06] rounded-medium ring-1 ring-inset ring-foreground/[0.08]">
+        <Clause word={t("sentence.when")}>
+          {open?.kind === "when" && sentence.when.schedule ? (
+            <ScheduleEdit
+              id={id}
+              automation={automation}
+              initial={sentence.when.schedule}
+              timezone={timezone}
+              onDone={() => setOpen(null)}
+            />
+          ) : (
+            <Line
+              words={sentence.when.words}
+              onChange={
+                editable && sentence.when.schedule && open === null
+                  ? () => setOpen({ kind: "when" })
+                  : undefined
+              }
+            />
+          )}
+        </Clause>
+        {sentence.onlyIf.length > 0 && (
+          <Clause word={t("sentence.if")}>
+            <p className="text-[13.5px] text-foreground/85">
+              {sentence.onlyIf.join(" · ")}
+            </p>
+          </Clause>
+        )}
+        <Clause word={t("sentence.then")}>
+          <div className="flex flex-col gap-2">
+            {sentence.then.length === 0 && !sentence.partial && (
+              <p className="text-[13px] text-foreground/65">
+                {t("sentence.thenNone")}
+              </p>
+            )}
+            {sentence.then.map((line) =>
+              open?.kind === "step" && open.nodeId === line.nodeId ? (
+                <StepEdit
+                  key={line.nodeId}
+                  id={id}
+                  automation={automation}
+                  line={line}
+                  canRemove={
+                    sentence.canRemoveSteps && sentence.then.length > 1
+                  }
+                  actions={sentence.actions}
+                  onDone={() => setOpen(null)}
+                />
+              ) : (
+                <Line
+                  key={line.nodeId}
+                  words={line.words}
+                  onChange={
+                    editable && open === null && stepIsEditable(line, sentence)
+                      ? () => setOpen({ kind: "step", nodeId: line.nodeId })
+                      : undefined
+                  }
+                />
+              )
+            )}
+            {sentence.partial && <PartialLine partial={sentence.partial} />}
+          </div>
+        </Clause>
+      </div>
+    </section>
+  );
+}
+
+function stepIsEditable(
+  line: ThenLine,
+  sentence: { canRemoveSteps: boolean; then: ThenLine[] }
+): boolean {
+  return (
+    line.fields.length > 0 ||
+    (sentence.canRemoveSteps && sentence.then.length > 1)
+  );
+}
+
+function Clause({ word, children }: { word: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1.5 px-4 py-3 sm:flex-row sm:gap-4">
+      <span className="w-12 shrink-0 pt-0.5 text-[12px] font-semibold uppercase tracking-wide text-foreground/55">
+        {word}
+      </span>
+      <div className="min-w-0 flex-1">{children}</div>
+    </div>
+  );
+}
+
+/** A clause's words; the door to change it when the person may. */
+function Line({ words, onChange }: { words: string; onChange?: () => void }) {
+  const t = useT(CATALOGS);
+  if (!onChange) {
+    return <p className="text-[13.5px] text-foreground">{words}</p>;
+  }
+  return (
+    <button
+      type="button"
+      onClick={onChange}
+      aria-label={t("sentence.change", { what: words })}
+      className="group -mx-1.5 flex w-[calc(100%+0.75rem)] items-start gap-2 rounded-small px-1.5 py-0.5 text-left text-[13.5px] text-foreground outline-none hover:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-primary"
+    >
+      <span className="min-w-0 flex-1 underline decoration-foreground/25 decoration-dotted underline-offset-4">
+        {words}
+      </span>
+      <Pencil
+        aria-hidden
+        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-foreground/40 group-hover:text-foreground/70"
+      />
+    </button>
+  );
+}
+
+/** The one line that says the rest is on the map, and its door. */
+function PartialLine({ partial }: { partial: "branches" | "steps" }) {
+  const t = useT(CATALOGS);
+  const pathname = usePathname();
+  const search = useSearchParams();
+  const href = useMemo(() => {
+    const params = new URLSearchParams(search?.toString() ?? "");
+    params.set(OBJECT_TAB_PARAM, MAP_TAB);
+    return `${pathname}?${params.toString()}`;
+  }, [pathname, search]);
+  return (
+    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-foreground/70">
+      <GitBranch
+        aria-hidden
+        className="h-3.5 w-3.5 shrink-0 text-foreground/50"
+      />
+      <span>
+        {t(partial === "branches" ? "partial.branches" : "partial.steps")}
+      </span>
+      <Link
+        href={href}
+        replace
+        scroll={false}
+        className="font-medium text-primary underline-offset-4 hover:underline"
+      >
+        {t("partial.open")}
+      </Link>
+    </p>
+  );
+}
+
+/** Saves one sentence change through the governed door; says what happened. */
+function useSentenceSave(onDone: () => void) {
+  const t = useT(CATALOGS);
+  const utils = trpc.useUtils();
+  const [failure, setFailure] = useState<string | null>(null);
+  const update = trpc.automations.update.useMutation();
+  const save = async (built: SentenceSave, savedTitle: string) => {
+    setFailure(null);
+    if (!built.ok) {
+      if (built.reason === "unchanged") onDone();
+      else setFailure(t("save.notSentence"));
+      return;
+    }
+    try {
+      const result = (await update.mutateAsync(built.input)) as {
+        status?: string;
+      };
+      addToast({
+        title: result?.status === "proposed" ? t("saved.proposed") : savedTitle,
+        color: "default",
+      });
+      await Promise.all([
+        utils.automations.invalidate(),
+        utils.runs.groups.invalidate(),
+      ]);
+      onDone();
+    } catch (err) {
+      const code = (err as { data?: { code?: string } })?.data?.code;
+      const message = err instanceof Error ? err.message : "";
+      setFailure(
+        code === "FORBIDDEN"
+          ? t("save.refused")
+          : code === "UNAUTHORIZED"
+            ? t("save.signedOut")
+            : code === "BAD_REQUEST" && message
+              ? t("save.invalid", { detail: message })
+              : t("save.failed")
+      );
+    }
+  };
+  return { save, failure, pending: update.isPending };
+}
+
+function EditActions({
+  pending,
+  canSave,
+  onCancel,
+  onSave,
+  extra,
+}: {
+  pending: boolean;
+  canSave: boolean;
+  onCancel: () => void;
+  onSave: () => void;
+  extra?: ReactNode;
+}) {
+  const t = useT(CATALOGS);
+  return (
+    <div className="flex flex-wrap items-center gap-2 pt-1">
+      {extra}
+      <span className="flex-1" />
+      <Button
+        size="sm"
+        radius="md"
+        variant="light"
+        onPress={onCancel}
+        isDisabled={pending}
+      >
+        {t("edit.cancel")}
+      </Button>
+      <Button
+        size="sm"
+        radius="md"
+        color="primary"
+        onPress={onSave}
+        isLoading={pending}
+        isDisabled={!canSave}
+      >
+        {t("edit.save")}
+      </Button>
+    </div>
+  );
+}
+
+/** Weekday names in the console's language, Sunday first (cron's 0). */
+function useWeekdays(): string[] {
+  const locale = useConsoleLocale();
+  return useMemo(() => {
+    const format = new Intl.DateTimeFormat(locale, { weekday: "long" });
+    // 1 Jan 2023 was a Sunday.
+    return Array.from({ length: 7 }, (_, d) =>
+      format.format(new Date(Date.UTC(2023, 0, 1 + d, 12)))
+    );
+  }, [locale]);
+}
+
+function ScheduleEdit({
+  id,
+  automation,
+  initial,
+  timezone,
+  onDone,
+}: {
+  id: string;
+  automation: AutomationSentenceSource;
+  initial: ScheduleChoice;
+  timezone: string | null;
+  onDone: () => void;
+}) {
+  const t = useT(CATALOGS);
+  const weekdays = useWeekdays();
+  const [choice, setChoice] = useState<ScheduleChoice>(initial);
+  const { save, failure, pending } = useSentenceSave(onDone);
+  const valid = scheduleIsValid(choice);
+  // Each frequency is named by the schedule it makes, through `cronWords`.
+  const frequencyWords = (f: ScheduleChoice["frequency"]) =>
+    scheduleWords({ ...choice, frequency: f }, timezone);
+  return (
+    <div className="flex flex-col gap-3">
+      <Select
+        size="sm"
+        label={t("edit.frequency")}
+        selectedKeys={[choice.frequency]}
+        disallowEmptySelection
+        onSelectionChange={(keys) => {
+          const f = Array.from(keys as Set<string>)[0];
+          if (f)
+            setChoice({
+              ...choice,
+              frequency: f as ScheduleChoice["frequency"],
+            });
+        }}
+      >
+        {SCHEDULE_FREQUENCIES.map((f) => (
+          <SelectItem key={f}>{frequencyWords(f)}</SelectItem>
+        ))}
+      </Select>
+      {choice.frequency !== "hourly" && (
+        <div className="flex flex-col gap-3 sm:flex-row">
+          <Input
+            size="sm"
+            type="time"
+            label={t("edit.time")}
+            value={choice.time}
+            onValueChange={(time) => setChoice({ ...choice, time })}
+            className="sm:max-w-[10rem]"
+          />
+          {choice.frequency === "weekly" && (
+            <Select
+              size="sm"
+              label={t("edit.days")}
+              selectionMode="multiple"
+              selectedKeys={choice.days.map(String)}
+              onSelectionChange={(keys) =>
+                setChoice({
+                  ...choice,
+                  days: Array.from(keys as Set<string>).map(Number),
+                })
+              }
+            >
+              {weekdays.map((name, d) => (
+                <SelectItem key={String(d)}>{name}</SelectItem>
+              ))}
+            </Select>
+          )}
+          {choice.frequency === "monthly" && (
+            <Input
+              size="sm"
+              type="number"
+              min={1}
+              max={28}
+              label={t("edit.dayOfMonth")}
+              value={String(choice.dayOfMonth)}
+              onValueChange={(v) =>
+                setChoice({
+                  ...choice,
+                  dayOfMonth: Number.parseInt(v, 10) || 0,
+                })
+              }
+              className="sm:max-w-[10rem]"
+            />
+          )}
+        </div>
+      )}
+      {!valid && (
+        <p className="text-[12.5px] text-danger">{t("edit.invalid")}</p>
+      )}
+      {failure && <ErrorNote message={failure} />}
+      <EditActions
+        pending={pending}
+        canSave={valid}
+        onCancel={onDone}
+        onSave={() =>
+          void save(
+            scheduleSave(id, automation, choice),
+            t("saved.when", { words: scheduleWords(choice, timezone) })
+          )
+        }
+      />
+    </div>
+  );
+}
+
+function StepEdit({
+  id,
+  automation,
+  line,
+  actions,
+  canRemove,
+  onDone,
+}: {
+  id: string;
+  automation: AutomationSentenceSource;
+  line: ThenLine;
+  actions: ReturnType<typeof readAutomationSentence>["actions"];
+  canRemove: boolean;
+  onDone: () => void;
+}) {
+  const t = useT(CATALOGS);
+  const [values, setValues] = useState<Record<string, string>>(() =>
+    Object.fromEntries(line.fields.map((f) => [f.key, f.value]))
+  );
+  const { save, failure, pending } = useSentenceSave(onDone);
+  const edited = () =>
+    line.fields.reduce(
+      (acc, f) => withField(acc, line.nodeId, f.key, values[f.key] ?? f.value),
+      actions
+    );
+  return (
+    <div className="flex flex-col gap-3 rounded-medium bg-foreground/[0.03] p-3">
+      <p className="text-[13.5px] font-medium text-foreground">{line.words}</p>
+      {line.fields.length === 0 && (
+        <p className="text-[12.5px] text-foreground/65">{t("edit.noFields")}</p>
+      )}
+      {line.fields.map((field) =>
+        field.multiline ? (
+          <Textarea
+            key={field.key}
+            size="sm"
+            label={field.label}
+            value={values[field.key] ?? ""}
+            onValueChange={(v) => setValues({ ...values, [field.key]: v })}
+            minRows={2}
+            maxRows={8}
+          />
+        ) : (
+          <Input
+            key={field.key}
+            size="sm"
+            label={field.label}
+            value={values[field.key] ?? ""}
+            onValueChange={(v) => setValues({ ...values, [field.key]: v })}
+          />
+        )
+      )}
+      {failure && <ErrorNote message={failure} />}
+      <EditActions
+        pending={pending}
+        canSave={line.fields.length > 0}
+        onCancel={onDone}
+        onSave={() =>
+          void save(
+            stepsSave(id, automation, edited()),
+            t("saved.step", { step: line.words })
+          )
+        }
+        extra={
+          canRemove ? (
+            <Button
+              size="sm"
+              radius="md"
+              variant="light"
+              color="danger"
+              isDisabled={pending}
+              onPress={() =>
+                void save(
+                  stepsSave(id, automation, withoutStep(actions, line.nodeId)),
+                  t("saved.removed", { step: line.words })
+                )
+              }
+            >
+              {t("edit.removeStep")}
+            </Button>
+          ) : undefined
+        }
+      />
+    </div>
+  );
+}

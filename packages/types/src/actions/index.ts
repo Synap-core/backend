@@ -45,6 +45,8 @@ import {
   type EmbedProposalRead,
 } from "../proposals/card.js";
 import type { CellBridgeErrorCode } from "../cell-bridge/error-codes.js";
+import { sessionStatusCategory } from "../focus-sessions/statuses.js";
+import type { RoomChildCard } from "../session-room/index.js";
 import {
   pickBridgeFields,
   type CellBridgeFieldRule,
@@ -95,6 +97,14 @@ export type BlockActionResult = (typeof BLOCK_ACTION_RESULTS)[number];
  *   reject-proposal → `proposals.reject`, on a proposal: an optional
  *     `reason` (the person's words). Its door refuses a decided request
  *     (stale) and re-checks the same ladder.
+ *   stop-session → `focusSessions.detachAgent` with `removeAs: "stop"`, on
+ *     a session (a child card of a session's room, frame contract 49): the
+ *     agent that holds it (`agentId`, bound by the card's read, never picked
+ *     by the person) is taken off and its run ends now, fenced with the
+ *     cause `stop` and the person named (the orchestration wave's child acts,
+ *     #2040). The fingerprint is that agent: a run handed to another agent
+ *     meanwhile is refused (stale), never stopped unseen. Asks to be
+ *     confirmed: it ends work in flight.
  */
 export const BLOCK_ACTIONS = {
   "answer-ask": {
@@ -134,6 +144,13 @@ export const BLOCK_ACTIONS = {
     input: { reason: "text" },
     confirm: false,
     destructive: false,
+  },
+  "stop-session": {
+    door: "focusSessions.detachAgent",
+    subjectKind: "session",
+    input: { agentId: "string!" },
+    confirm: true,
+    destructive: true,
   },
 } as const satisfies Readonly<
   Record<
@@ -194,10 +211,14 @@ export interface BlockAction {
   fingerprint: string;
 }
 
-/** A block's read, by kind: an ask card, a proposal card. */
+/**
+ * A block's read, by kind: an ask card, a proposal card, a child card of a
+ * session's room (`roomCards`, frame read `sessions.room`).
+ */
 export type BlockRead =
   | { kind: "ask"; read: EmbedAskRead }
-  | { kind: "proposal"; read: EmbedProposalRead };
+  | { kind: "proposal"; read: EmbedProposalRead }
+  | { kind: "child"; read: RoomChildCard };
 
 /** What the host says of the viewer. `readOnly`: a public page, a review. */
 export interface BlockViewer {
@@ -215,6 +236,7 @@ export function blockActions(
 ): BlockAction[] {
   if (block.kind === "proposal")
     return proposalBlockActions(block.read, viewer);
+  if (block.kind === "child") return childBlockActions(block.read, viewer);
   const r = block.read;
   if (r.state !== "open") return [];
   const spec = BLOCK_ACTIONS["answer-ask"];
@@ -264,6 +286,35 @@ function proposalBlockActions(
       fingerprint,
     };
   });
+}
+
+/**
+ * A child card's actions: Stop, only while the child has not ended and an
+ * agent holds it (`agentUserId`, the agent the card shows), bound to that
+ * agent. `canAct` is the host's `readOnly` alone: only the session's owner
+ * may stop its run, and the door re-checks it (a person's act, signed in).
+ */
+function childBlockActions(
+  child: RoomChildCard,
+  viewer: BlockViewer
+): BlockAction[] {
+  const category = sessionStatusCategory(child.status);
+  const ended = category === "done" || category === "lost";
+  if (ended || !child.agentUserId) return [];
+  const spec = BLOCK_ACTIONS["stop-session"];
+  return [
+    {
+      action: "stop-session",
+      subject: { kind: spec.subjectKind, id: child.sessionId },
+      door: spec.door,
+      input: spec.input,
+      bound: { agentId: child.agentUserId },
+      confirm: spec.confirm,
+      destructive: spec.destructive,
+      canAct: viewer.readOnly !== true,
+      fingerprint: child.agentUserId,
+    },
+  ];
 }
 
 /** The `act` payload for one action and what the person gave. */

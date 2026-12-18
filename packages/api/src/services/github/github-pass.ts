@@ -40,11 +40,10 @@ import {
   db,
   drizzleSql,
   eq,
-  events,
-  gte,
   podCpAuthHeaders,
   readPodEnrollment,
 } from "@synap/database";
+import { readEvents } from "@synap/database/read-events";
 import { userPreferences } from "@synap/database/schema";
 import { dispatchOwed, oweEvent } from "@synap/events";
 
@@ -294,20 +293,23 @@ export async function mintGithubPass(
     );
   }
 
-  // The run's passes in the window, from the trail (bounded by time: events
-  // is a hypertable).
+  // The run's passes in the window, from the trail, through the event-log
+  // read door (bounded by time: events is a hypertable).
   const since = new Date(Date.now() - GITHUB_PASS_WINDOW_MS);
-  const [recent] = await database
-    .select({ n: count() })
-    .from(events)
-    .where(
-      and(
-        gte(events.timestamp, since),
-        eq(events.type, GITHUB_PASS_MINTED_EVENT_TYPE),
-        eq(events.sessionId, p.sessionId),
-        drizzleSql`(${events.data} ->> 'epoch') = ${String(p.epoch)}`
-      )
-    );
+  const [recent] = await readEvents(
+    { since, types: [GITHUB_PASS_MINTED_EVENT_TYPE] },
+    (ev) =>
+      database
+        .select({ n: count() })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            eq(ev.c.sessionId, p.sessionId),
+            drizzleSql`(${ev.c.data} ->> 'epoch') = ${String(p.epoch)}`
+          )
+        )
+  );
   if (Number(recent?.n ?? 0) >= GITHUB_PASSES_PER_RUN_WINDOW) {
     throw new GithubPassError(
       429,

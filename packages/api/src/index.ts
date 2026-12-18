@@ -608,6 +608,8 @@ export { registerImportRunDeclinedReactor } from "./services/import/import-run-d
 // Exported for @synap/jobs' `registerHoldResumeFollowUp` IoC slot (W4): what
 // a goal's or a session's hold resume owes after the move.
 export { holdResumeFollowUp } from "./services/lifecycle/hold-resume-follow-up.js";
+// THE wake door as a Wait's effect (`wake_session`), registered at boot.
+export { wakeSessionWaitEffect } from "./services/focus-sessions/wake-session-wait.js";
 // A decision's timeout as a Wait's effect (W5c), registered at boot.
 export { decisionTimeoutWaitEffect } from "./services/decisions/decision-timeout.js";
 // Exported for @synap/jobs' `registerAiHeldGateRegrader` IoC slot: a check

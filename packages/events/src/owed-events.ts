@@ -48,7 +48,9 @@
  * owed in its write's transaction like any fact, its delivery appends the ONE
  * `events` row, retried, and reaches NO reactor. The message facts
  * (`message.received` / `message.sent`) are owed by @synap/database's
- * message writers through `MESSAGE_FACT_DOOR` below, registered at load.
+ * message writers through `MESSAGE_FACT_DOOR` below, and a Wait's history
+ * (`wait.*`) by the Wait door through `WAIT_FACT_DOOR`, both registered at
+ * load.
  *
  * SIGNAL (plan decision E2): a `projection-signal` (sync progress) is owed
  * `delivery: "signal"`: no `events` row, the fan-out only, MERGED per subject
@@ -91,13 +93,20 @@ import {
   owedEventLogged,
   pruneOwedEvents,
   registerMessageFactDoor,
+  registerWaitFactDoor,
   settleOwedEvent,
   type EventOutboxRow,
   type MessageFactDoor,
+  type OwedEventColumns,
   type OwedEventPayload,
+  type WaitFactDoor,
 } from "@synap/database";
 import { createLogger, EVENT_SOURCES } from "@synap-core/core";
 import type { TransitionCause } from "@synap-core/types/lifecycle";
+import {
+  WAIT_EVENT_SUBJECT_TYPE,
+  WAIT_EVENT_TYPES,
+} from "@synap-core/types/waits";
 import { randomUUID } from "node:crypto";
 import { OperationalEventTypes } from "./event-types.js";
 import { getReactors } from "./reactors.js";
@@ -150,6 +159,12 @@ export interface OwedFact {
    * Absent = the whole subject.
    */
   signalPart?: string | null;
+  /**
+   * The `events` row's first-class columns beyond the fact's own: an agent
+   * run's telemetry and its request chain (`POST /agent-runs`). Stored on the
+   * owed row, so the ONE row its delivery appends carries them.
+   */
+  columns?: OwedEventColumns;
   /** See SHADOW above. Named by every caller: no default either way. */
   delivery: OwedEventPayload["delivery"];
 }
@@ -303,6 +318,7 @@ export async function oweEvents(
         source: fact.source ?? null,
         delivery: fact.delivery,
         ...(fact.origin ? { origin: fact.origin } : {}),
+        ...(fact.columns ? { columns: fact.columns } : {}),
         ...(isProbeWriteContext() ? { probe: true } : {}),
         ...(isInsideAutomationRun() ? { automationRun: true } : {}),
       },
@@ -477,6 +493,8 @@ export async function emitOwedEvent(
         agentUserId: p.agentUserId ?? undefined,
         sessionId: p.sessionId ?? undefined,
         source: eventSource(p.source),
+        // An agent run's telemetry columns, as its door recorded them.
+        ...(p.columns ?? {}),
         // When it was OWED, so the door that logged the fact under this id
         // (or an earlier attempt) collides on (id, timestamp) and wins.
         timestamp: row.createdAt,
@@ -666,6 +684,46 @@ export const MESSAGE_FACT_DOOR: MessageFactDoor = {
 };
 
 registerMessageFactDoor(MESSAGE_FACT_DOOR);
+
+/**
+ * THE WAIT FACT DOOR: the one write door of `waits` (@synap/database
+ * `services/waits/waits-service.ts`) owes each Wait change here, in the
+ * transaction of the Wait's row, `delivery: "log"` (the catalog keeps
+ * `wait.*` logged: the type predates the naming grammar, so a fan-out would
+ * reach reactors as `wait.<change>.completed`, a name nothing catalogues).
+ * The type is named outright, one constant per change; the id is the one the
+ * Wait door hands back as `eventId`. Not dispatched inline: the Wait door
+ * often runs inside its caller's still-open transaction, so the sweeper
+ * delivers it. Registered at module load below.
+ */
+export const WAIT_FACT_DOOR: WaitFactDoor = {
+  owe: (tx, w) =>
+    oweEvent(tx, {
+      id: w.id,
+      type:
+        w.change === "created"
+          ? WAIT_EVENT_TYPES.created
+          : w.change === "fired"
+            ? WAIT_EVENT_TYPES.fired
+            : w.change === "lapsed"
+              ? WAIT_EVENT_TYPES.lapsed
+              : w.change === "cancelled"
+                ? WAIT_EVENT_TYPES.cancelled
+                : WAIT_EVENT_TYPES.superseded,
+      subjectType: WAIT_EVENT_SUBJECT_TYPE,
+      subjectId: w.waitId,
+      action: w.change,
+      userId: w.userId,
+      workspaceId: w.workspaceId,
+      data: w.data,
+      cause: w.cause,
+      source: "system",
+      at: w.at,
+      delivery: "log",
+    }),
+};
+
+registerWaitFactDoor(WAIT_FACT_DOOR);
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);

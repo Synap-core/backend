@@ -52,6 +52,10 @@ vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
+  // `entities.update` owes its fact in the write's transaction (E-gamma):
+  // the row is owed for real (`event_outbox`, below); its delivery is not
+  // under test here.
+  dispatchOwed: vi.fn(async () => 0),
 }));
 
 /** The destructive floor's sentence, as the real ladder would report it. */
@@ -212,7 +216,9 @@ import {
   propertyDefs,
   type db as DatabaseHandle,
   lifecycleTransitionOutbox,
+  eventOutbox,
 } from "@synap/database";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import type { Context } from "../../../context.js";
 import { updateEntities } from "../update-entities.js";
 import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
@@ -268,6 +274,9 @@ async function freshDb() {
   ]) {
     await client.exec(ddlFor(table as unknown as PgTable));
   }
+  // The outbox an entity door owes its fact in (E-gamma), as the shared
+  // fixture builds it.
+  await client.exec(pgliteTableDdl(eventOutbox as unknown as PgTable));
   await client.exec(
     `insert into users (id, email) values ('${USER}', '${USER}@example.test')`
   );

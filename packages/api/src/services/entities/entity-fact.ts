@@ -1,0 +1,123 @@
+/**
+ * THE ENTITY DOORS OWE THEIR FACTS (durable events E-gamma, plan W-c).
+ *
+ * `entities.create`, `update`, `delete` and `restore` write their row and
+ * OWE its fact (`oweEvent`, `delivery: "full"`) in ONE transaction, then
+ * deliver it after the commit (`dispatchOwed`); the outbox sweeper delivers
+ * what that misses. Before, the row committed first and its fact followed
+ * fire-and-forget (`recordDomainMutation`): a crash or a queue outage lost
+ * the fact, and the automations, webhooks and search index never heard of
+ * the write.
+ *
+ * ONE `events` ROW PER FACT. A create or an update went through
+ * `EntityRepository`, whose echo (`emitCompleted`) appended an
+ * `entity.<action>.completed` row on the shared repository (the SSE,
+ * Socket.IO and peer-sync push) BESIDE the door's audit row of the same
+ * type: two rows of one fact. The echo is now appended under the owed
+ * fact's id and time (`entityFactReceipt`), so the delivery adopts it and
+ * appends nothing more, and it carries what the audit row carried: the
+ * space, the session, the acting agent, the agent flag, the proposal the
+ * write went through, the correlation, the app, and the audit row's own
+ * data keys (`profileSlug`, `global`). It stays the push the open pages
+ * live on: the echo is the only producer of `entity:created` /
+ * `entity:updated` (as #2032 found for the config doors).
+ *
+ * A delete or a restore has no repository echo: its audit row is written
+ * under the owed id after the commit, as before, and the delivery adopts it.
+ *
+ * A ROLLBACK OWES AND ECHOES NOTHING: the echo is held (`holdEchoes`) and the
+ * repository's other notices too (`holdNoticesUntilCommit`: the role
+ * attach's fan-out), released only after the commit (`commitEntityWrite`).
+ */
+import {
+  eventRepository,
+  getRequestGrant,
+  holdEchoes,
+  holdNoticesUntilCommit,
+  type EchoReceipt,
+  type EventRepository,
+} from "@synap/database";
+import { createLogger } from "@synap-core/core";
+import { randomUUID } from "node:crypto";
+
+const logger = createLogger({ module: "entity-fact" });
+
+/** Who and what an entity fact names, as its door's audit row did. */
+export interface EntityFactActor {
+  /** The governance lens: the `workspace_id` column of the fact's row. */
+  workspaceId?: string | null;
+  sessionId?: string | null;
+  agentUserId?: string | null;
+  proposalId?: string | null;
+  correlationId?: string | null;
+  /** The keys the audit row carried beside the record (`profileSlug`...). */
+  data?: Record<string, unknown>;
+}
+
+/**
+ * The receipt of one entity fact: the repository echo is appended under it,
+ * and the owed fact takes its id and time (`owedOfReceipt`), so the echo IS
+ * the fact's one `events` row.
+ */
+export function entityFactReceipt(actor: EntityFactActor): EchoReceipt {
+  return {
+    id: randomUUID(),
+    at: new Date(),
+    workspaceId: actor.workspaceId ?? null,
+    sessionId: actor.sessionId ?? null,
+    agentUserId: actor.agentUserId ?? null,
+    correlationId: actor.correlationId ?? null,
+    appId: getRequestGrant()?.clientId ?? null,
+    proposalId: actor.proposalId ?? null,
+    // As the audit row it replaces (`auditLog`): an agent's write is flagged
+    // an agent's, so the daily write ceiling still counts it.
+    ...(actor.agentUserId ? { isAgent: true } : {}),
+    ...(actor.data ? { data: actor.data } : {}),
+  };
+}
+
+/** The owed fact's own columns, from the same receipt as its echo. */
+export function owedOfReceipt(receipt: EchoReceipt): {
+  id: string;
+  at: Date;
+  agentUserId: string | null;
+  sessionId: string | null;
+} {
+  return {
+    id: receipt.id,
+    at: receipt.at,
+    agentUserId: receipt.agentUserId ?? null,
+    sessionId: receipt.sessionId ?? null,
+  };
+}
+
+/**
+ * Run an entity write in ONE transaction whose repository echoes and
+ * notices wait for its commit. `write` gets the transaction and the event
+ * repository to build every repository on. Call `afterCommit()` once the
+ * call returned (the write committed), BEFORE `dispatchOwed`: the held echo
+ * is then appended first and the delivery adopts it. A throw rolls the
+ * write and its owed fact back, and nothing held is ever appended or sent.
+ */
+export async function commitEntityWrite<Tx, T>(
+  database: { transaction<R>(fn: (tx: Tx) => Promise<R>): Promise<R> },
+  write: (tx: Tx, events: EventRepository) => Promise<T>
+): Promise<{ result: T; afterCommit: () => Promise<void> }> {
+  const echoes = holdEchoes(eventRepository);
+  const { result, release } = await holdNoticesUntilCommit(() =>
+    database.transaction((tx) => write(tx, echoes.repo))
+  );
+  return {
+    result,
+    afterCommit: async () => {
+      // The notices first: a repository's echo queued as a notice lands in
+      // the held echoes, which the flush then appends.
+      try {
+        await release();
+      } catch (err) {
+        logger.warn({ err }, "a held entity notice failed after the commit");
+      }
+      await echoes.flush();
+    },
+  };
+}

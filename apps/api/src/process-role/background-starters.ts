@@ -900,6 +900,12 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // its reason. A blocker that ended without delivering keeps holding
         // until the dependent re-plans. Unfilled, the Wait stays waiting.
         registerWaitEffect("release_link", api.releaseLinkWaitEffect);
+        // THE wake door as a Wait's effect (plan "One wake door"): a Wait
+        // whose `then` is `wake_session` (a hold's `wake`, bound with the
+        // pause) wakes the session's holder through `wakeSessionHolder`,
+        // outside a transaction under the Wait's claim, so a crash after the
+        // resume no longer loses it. Unfilled, the Wait stays waiting.
+        registerWaitEffect("wake_session", api.wakeSessionWaitEffect);
         // A question's Wait (A7) closes it through THE slot door, in the
         // Wait's own transaction: its `resolvesWhen` happened (retired
         // `resolved`, never an answer written), or it lapsed back to the

@@ -82,7 +82,12 @@ import { humanizeBytes, readableError } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { REQUEST_CATALOGS } from "../../../_lib/request/copy";
 import { openIn, type Exit } from "../../../../lib/open-in";
-import { ExitLink, externalProps } from "../../../../lib/exit-link";
+import {
+  ExitLink,
+  PRIMARY_CLASS,
+  externalProps,
+} from "../../../../lib/exit-link";
+import { BesideFirstLink } from "../../../_lib/beside/beside-door";
 import { kindIcon } from "../../../_lib/object/kind-icon";
 import { toneMarkClass, toneTextClass } from "../../../_lib/tone";
 import { chipColor } from "../../../apps/_lib/app-view";
@@ -196,6 +201,14 @@ export interface AskAnswerProps {
    */
   showTalk?: boolean;
   /**
+   * The session's room (its channel id), where the page knows it: the
+   * conversation door then opens the room BESIDE the page first, else its
+   * page (`BesideFirstLink`; founder, 18 Dec 2026: on a session page a room
+   * opens in the side panel, full screen on request). Absent: the door leads
+   * to the asker's session, whose page holds the room.
+   */
+  roomId?: string | null;
+  /**
    * The request's story (Review's detail): the ask is drawn inside it, its
    * asker in the story's head. Absent (a session's own page): the ask alone.
    */
@@ -240,6 +253,7 @@ export function AskAnswer({
   showContext = true,
   quietReceipt = false,
   showTalk = true,
+  roomId = null,
   story,
   barClassName = "",
 }: AskAnswerProps) {
@@ -398,7 +412,7 @@ export function AskAnswer({
   const secretSheet =
     secretSheetRead?.kind === "secret" ? secretSheetRead : null;
 
-  const roomExit = openIn({
+  const sessionExit = openIn({
     kind: "object",
     objectKind: "session",
     id: seen.sessionId,
@@ -651,10 +665,15 @@ export function AskAnswer({
   // The asker's conversation is its session's room: its door sits under
   // More. Once "Ask what for" has gone there, the receipt says so in plain
   // view, with the door; its live region is mounted from the start.
+  const conversationLink = (
+    <ConversationDoor
+      roomId={roomId}
+      sessionExit={sessionExit}
+      label={rt("ask.openConversation")}
+    />
+  );
   const conversationDoor = showTalk ? (
-    <div data-ask-conversation="">
-      <ExitLink exit={roomExit} label={rt("ask.openConversation")} />
-    </div>
+    <div data-ask-conversation="">{conversationLink}</div>
   ) : null;
   const askedReceipt = (
     <div role="status" className="empty:hidden">
@@ -663,7 +682,7 @@ export function AskAnswer({
           <p className="text-[13px] text-foreground/80">
             {rt("ask.messageSent")}
           </p>
-          <ExitLink exit={roomExit} label={rt("ask.openConversation")} />
+          {conversationLink}
         </div>
       )}
     </div>
@@ -2000,5 +2019,33 @@ function FileProvide({
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * The door to the asker's conversation. With the room known (`roomId`): the
+ * room, beside the page on a plain click, its page otherwise (a modified
+ * click, beside switched off, a narrow window, no beside host). Without it:
+ * the asker's session page.
+ */
+export function ConversationDoor({
+  roomId,
+  sessionExit,
+  label,
+}: {
+  roomId: string | null;
+  sessionExit: Exit;
+  label: string;
+}) {
+  if (!roomId) return <ExitLink exit={sessionExit} label={label} />;
+  return (
+    <BesideFirstLink
+      kind="channel"
+      id={roomId}
+      href={openIn({ kind: "object", objectKind: "channel", id: roomId }).href}
+      className={PRIMARY_CLASS}
+    >
+      {label}
+    </BesideFirstLink>
   );
 }
