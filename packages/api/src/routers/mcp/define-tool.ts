@@ -33,6 +33,7 @@ import { z } from "zod";
 import { toolDefinitions } from "./tools/index.js";
 import { toolError } from "./tool-errors.js";
 import { inputGroup, wireInputSchema } from "./tool-input.js";
+import { CALL_TOOL_NAME } from "./call-tool-name.js";
 import type { McpToolDoor } from "../../access/grant-door-fence.js";
 
 /** Where a tool is listed: the entry surface, or the group that unlocks it. */
@@ -128,21 +129,21 @@ export interface ToolDefinition<
    */
   untimed?: Untimed | ((args: Record<string, unknown>) => Untimed | null);
   /**
-   * Why an identical repeat of this write is a NEW intent, never deduped by
-   * its content (`write-receipt.ts`): a rerun, a trigger, an upload URL, a
+   * Why an identical repeat of this write is a NEW intent, never collapsed by
+   * its content (`write-requests.ts`): a rerun, a trigger, an upload URL, a
    * post that asks the AI. A function for a tool only some of whose calls
    * are (post_message's triggerAI), given the call's arguments. An explicit
    * `idempotencyKey` is honoured either way.
    */
   repeatable?: string | ((args: Record<string, unknown>) => boolean);
   /**
-   * This write runs under the guarded-write wrapper
+   * EVERY write tool runs under the guarded-write wrapper
    * (`services/write-receipts/write-requests.ts`, plan 7684aee5 A): an
    * identical call collapses only while the first runs or its answer was never
    * delivered, and a call past its request's budget answers `pending` with an
-   * `operationId`. `"external"`: its effect leaves the pod, so a failed lookup
-   * refuses it instead of running it. Every other write tool is allowlisted
-   * in `__tripwires__/write-request-doors.allowlist.json` until it moves here.
+   * `operationId` ({@link toolGuardedWrite}). Declare `"external"` when its
+   * effect leaves the pod: a failed lookup then refuses it instead of running
+   * it. Omitted: `"internal"`.
    */
   guardedWrite?: "internal" | "external";
 }
@@ -674,11 +675,17 @@ const answering = (name: string) =>
   reg().aliases.get(name) ?? reg().byName.get(name);
 
 /**
- * A tool's `guardedWrite` (its old name's included), or null: it is not under
- * the guarded-write wrapper.
+ * How a tool runs under the guarded-write wrapper (its old name's included),
+ * or null when it does not: every write tool does (its `guardedWrite`, else
+ * `"internal"`), never a read-only tool, an unknown name, or
+ * `synap_call_tool`, the dispatcher whose inner tool is guarded in its own
+ * name (allowlisted `dispatcher`, `__tripwires__/write-request-doors`).
  */
 export function toolGuardedWrite(name: string): "internal" | "external" | null {
-  return toolDefinition(canonicalToolName(name))?.guardedWrite ?? null;
+  const def = toolDefinition(canonicalToolName(name));
+  if (!def || def.name === CALL_TOOL_NAME) return null;
+  if (def.annotations?.readOnlyHint === true) return null;
+  return def.guardedWrite ?? "internal";
 }
 
 /** Is this a pod tool name (a tool or an alias)? */

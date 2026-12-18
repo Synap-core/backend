@@ -116,6 +116,7 @@ export function SessionRunSection({
   view,
   owner,
   onRetry,
+  quiet = false,
 }: {
   sessionId: string;
   /** Its work protocol (the session read's `work`, what its playbook declares): who else may take it. */
@@ -125,6 +126,11 @@ export function SessionRunSection({
   /** The owner acts; a member reads (decision C). */
   owner: boolean;
   onRetry: () => void;
+  /**
+   * Another section holds the page's ONE filled button (an agent's hand-back,
+   * answered above): this section's acts are drawn flat.
+   */
+  quiet?: boolean;
 }) {
   const t = objectViewsT();
   const locale = useConsoleLocale();
@@ -182,6 +188,7 @@ export function SessionRunSection({
           work={work}
           view={view}
           locale={locale}
+          quiet={quiet}
         />
       ) : (
         <div className="flex flex-col gap-2" data-run="not-running">
@@ -413,11 +420,13 @@ function NotRunning({
   work,
   view,
   locale,
+  quiet,
 }: {
   sessionId: string;
   work: WorkProtocol;
   view: Extract<SessionRunView, { kind: "not_running" }>;
   locale: Locale;
+  quiet: boolean;
 }) {
   const t = objectViewsT();
   const utils = trpc.useUtils();
@@ -649,7 +658,7 @@ function NotRunning({
           size="sm"
           radius="md"
           color="primary"
-          variant="solid"
+          variant={quiet ? "flat" : "solid"}
         >
           {to.kind === "takes"
             ? t("run.door.takes", { computer: to.computerName })
@@ -667,7 +676,7 @@ function NotRunning({
       </p>
       {refusalNode}
       <div className="flex flex-wrap items-center gap-2">
-        {act(acts.primary, true)}
+        {act(acts.primary, !quiet)}
         {acts.secondary && act(acts.secondary, false)}
       </div>
     </div>

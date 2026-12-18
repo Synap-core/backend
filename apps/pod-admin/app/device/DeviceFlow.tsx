@@ -36,6 +36,9 @@ import {
   type DeviceRequest,
 } from "./device-model";
 import { usePresence } from "../_lib/presence/presence-provider";
+import { useWaysIn } from "../_lib/presence/ways-in/use-ways-in";
+import { approvalNeedsFirstWay } from "../_lib/presence/ways-in/ways-in-model";
+import { FirstWayPasskeyStep } from "../_lib/passkeys/first-way-step";
 import type { ProvePresence } from "../_lib/presence/presence-model";
 import {
   sendDeviceDecision,
@@ -112,6 +115,10 @@ export function DeviceFlow({
 }) {
   const router = useRouter();
   const { prove } = usePresence();
+  // The approval asks for a proof the person cannot give yet: the passkey
+  // step comes first, on this page (`approvalNeedsFirstWay`).
+  const ways = useWaysIn();
+  const needsFirstWay = approvalNeedsFirstWay(ways.state);
   const [code, setCode] = useState<string | null>(
     initialDeviceCode(initialCode)
   );
@@ -224,6 +231,14 @@ export function DeviceFlow({
           dutyPicker={(slot) => <DutyPicker {...slot} />}
           busy={busy}
           error={error}
+          firstWay={
+            needsFirstWay ? (
+              <FirstWayPasskeyStep
+                returnTo={`/device?code=${formatCode(code)}`}
+                onAdded={ways.retry}
+              />
+            ) : null
+          }
           onApprove={() => void decide("approve")}
           onDeny={() => void decide("deny")}
           ago={ago}

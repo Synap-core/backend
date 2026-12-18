@@ -170,7 +170,7 @@ function hub(grant: unknown, agentUserId?: string) {
 
 const OWNER_WIDE = {
   code: "FORBIDDEN",
-  message: expect.stringMatching(/unrestricted full access/),
+  message: expect.stringMatching(/acts on everything you own/),
 };
 
 beforeAll(async () => {

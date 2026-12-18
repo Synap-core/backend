@@ -61,7 +61,7 @@ describe("named-rule-only writes (the outward floor)", () => {
     ).toEqual({ verdict: "execute", governanceRuleId: "rule-exact-grant" });
   });
 
-  it("an agent automation's outward step (webhook, external post) needs a rule naming it (H2)", () => {
+  it("an agent automation's outward step (webhook, external post) never sends on its own (H2, then act types)", () => {
     for (const [subjectType, action] of [
       ["webhook", "send"],
       ["channel_message", "send"],
@@ -83,22 +83,27 @@ describe("named-rule-only writes (the outward floor)", () => {
           .verdict,
         key
       ).toBe("propose");
-      // …a rule naming it does.
+      // …nor, since act types (rung 2.52), does a rule naming it: a send
+      // outside is irreversible, so it always waits for a person.
       expect(
         decideAgentPolicy({
           subjectType,
           action,
           governanceRuleVerdict: "auto",
           governanceRuleNamesWrite: true,
-        }).verdict,
+        }),
         key
-      ).toBe("execute");
+      ).toMatchObject({ verdict: "propose", reasonCode: "IRREVERSIBLE_ACT" });
     }
   });
 
-  it("a rule on the exact key can still be stored: no floor refuses it", () => {
+  it("a rule on the exact key can be stored only where it can fire: the tool grant", () => {
+    // The grant stays widenable by a rule naming it; the three sends are
+    // irreversible (act type send_outside), so a rule there could never fire.
     for (const key of NAMED_RULE_ONLY_EVENT_KEYS) {
-      expect(nonWidenableFloorFor(key), key).toBeNull();
+      expect(nonWidenableFloorFor(key), key).toBe(
+        key === "focus_session.grant_capability" ? null : "IRREVERSIBLE_ACT"
+      );
     }
   });
 

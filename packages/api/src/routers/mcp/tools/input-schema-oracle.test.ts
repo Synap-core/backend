@@ -86,6 +86,9 @@ const ALIAS_PARENT_FORMAT =
 const ALIAS_INTENT_MAX =
   "start_session bounds suspendedIntent at 400 chars; main's run_playbook handler refused one over 400 too";
 
+const HAND_BACK =
+  "an ask carries the hand-back (decision 79eb0b7b, D1): `did`, what the agent did, and `show`, 1-3 refs to look at, the first the picture; after the manifest was frozen";
+
 const RESOLVES_WHEN =
   "a question's resolvesWhen (A7 PR2): the event that closes it on its own, after the manifest was frozen";
 
@@ -232,6 +235,8 @@ const ACCEPTED: Record<string, string> = {
     "a kind's near-twin posture rides the kind-settings door (decision a74280cf, backend#1993): aiPosture.nearTwin, after the manifest was frozen",
   "synap_set_start_page.properties.viewId":
     "one Home door (lane H3, founder 8 Dec 2026): a space's Home may be a view, finding 963f50e9",
+  "synap_move_entities.properties.automationIds":
+    "one move door for automations (plan B1, report d492b66a): synap_move_entities takes automation ids, after the manifest was frozen",
   ...Object.fromEntries(
     [
       "properties.playbooks.description",
@@ -291,6 +296,8 @@ const ACCEPTED: Record<string, string> = {
     ].flatMap((ask) => [
       [`${ask}.properties.presentation`, ASK_PRESENTATION],
       [`${ask}.properties.urgency.enum`, ASK_URGENCY_NOW],
+      [`${ask}.properties.did`, HAND_BACK],
+      [`${ask}.properties.show`, HAND_BACK],
     ])
   ),
   "synap_ask_person.properties.urgency.enum": ASK_URGENCY_NOW,

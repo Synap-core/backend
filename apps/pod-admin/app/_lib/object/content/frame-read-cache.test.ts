@@ -27,9 +27,10 @@ const input = (
 });
 
 describe("the frame reads the console keeps", () => {
-  it("the three maps, a few minutes", () => {
+  it("the maps, a few minutes", () => {
     expect([...FRAME_CACHED_OPS].sort()).toEqual([
       "data.kinds",
+      "data.spaces",
       "engine.map",
       "graph.skeleton",
     ]);

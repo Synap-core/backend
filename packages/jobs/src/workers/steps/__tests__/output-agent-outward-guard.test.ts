@@ -13,7 +13,8 @@ import { databaseMock } from "@synap/database/testing";
  *   - no rule → held, nothing sent;
  *   - a BROAD auto rule ("Everything, always") → still held (the discriminating
  *     row: a guard that merely honoured the agent's ladder would send here);
- *   - a rule NAMING the send → sent;
+ *   - a rule NAMING the send → still held: a send outside is an irreversible
+ *     act type, floored at rung 2.52 (act types, plan f051d7d0);
  *   - a person's run (no governed agent) → sent, the ladder never read;
  *   - a post into a pod channel → posted (internal, unchanged).
  */
@@ -194,10 +195,10 @@ describe("webhook step of an agent's automation", () => {
     expect(safePublicFetchMock).not.toHaveBeenCalled();
   });
 
-  it("a rule naming webhook.send → sent", async () => {
+  it("a rule naming webhook.send → still held (a send outside always asks)", async () => {
     state.rule = { verdict: "auto", namesWrite: true };
-    await expect(webhook(AGENT)).resolves.toMatchObject({ status: "sent" });
-    expect(safePublicFetchMock).toHaveBeenCalledTimes(1);
+    await expect(webhook(AGENT)).rejects.toThrow(/webhook not sent/);
+    expect(safePublicFetchMock).not.toHaveBeenCalled();
   });
 
   it("control: a person's run (no governed agent) sends, the ladder never read", async () => {
@@ -226,11 +227,11 @@ describe("channel_message step of an agent's automation", () => {
     expect(insertChannelMessageMock).not.toHaveBeenCalled();
   });
 
-  it("into an external channel with a rule naming channel_message.send → posted", async () => {
+  it("into an external channel with a rule naming channel_message.send → still held", async () => {
     state.destinationType = "external";
     state.rule = { verdict: "auto", namesWrite: true };
-    await expect(post(AGENT)).resolves.toMatchObject({ status: "sent" });
-    expect(insertChannelMessageMock).toHaveBeenCalledTimes(1);
+    await expect(post(AGENT)).rejects.toThrow(/channel_message not posted/);
+    expect(insertChannelMessageMock).not.toHaveBeenCalled();
   });
 
   it("control: into a pod channel → posted, unchanged", async () => {

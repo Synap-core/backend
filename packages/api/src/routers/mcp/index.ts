@@ -55,6 +55,7 @@ import {
 } from "./ui-tools.js";
 import { SYNAP_MCP_ICONS, SYNAP_WEBSITE_URL } from "../../brand-icons.js";
 import { parseTenantPodHost } from "@synap-core/types/tenancy";
+import { POD_SCOPE_UNSET_LINE } from "@synap-core/types/pod-purpose";
 
 const logger: any = createLogger({ module: "mcp-server" });
 
@@ -144,29 +145,55 @@ function reflexProseFor(profile: InstructionsProfile): string {
 }
 
 /**
- * Bytes left for grounding once the reflexes are placed. Defaults to the FULL
- * reflexes — the longer text — so a grounding fitted to it fits either one.
+ * The reflexes with this pod's purpose line first (R4, `podScopeText`): the
+ * line replaces the reflexes' first sentence (`POD_SCOPE_UNSET_LINE`, today's
+ * words), so what the pod is for is the first thing every client keeps. No
+ * line (unset purpose, a static copy) = the reflexes as written.
+ */
+export function reflexProseWithScope(
+  profile: InstructionsProfile,
+  scopeLine?: string
+): string {
+  const prose = reflexProseFor(profile);
+  if (!scopeLine || scopeLine === POD_SCOPE_UNSET_LINE) return prose;
+  return prose.startsWith(POD_SCOPE_UNSET_LINE)
+    ? `${scopeLine}${prose.slice(POD_SCOPE_UNSET_LINE.length)}`
+    : `${scopeLine} ${prose}`;
+}
+
+/**
+ * Bytes left for grounding once the reflexes (and the pod's purpose line)
+ * are placed. With no profile, against the LONGER of the two texts, so a
+ * grounding fitted to it fits either one (the HTTP door fits grounding
+ * before it reads the key's profile).
  */
 export function groundingBudgetBytes(
-  profile: InstructionsProfile = "full"
+  profile?: InstructionsProfile,
+  scopeLine?: string
 ): number {
+  const prose = (["full", "entry"] as const)
+    .filter((p) => profile === undefined || p === profile)
+    .map((p) => Buffer.byteLength(reflexProseWithScope(p, scopeLine)))
+    .reduce((a, b) => Math.max(a, b), 0);
   return Math.max(
     0,
-    INSTRUCTIONS_BUDGET_BYTES -
-      Buffer.byteLength(reflexProseFor(profile)) -
-      Buffer.byteLength(SEPARATOR)
+    INSTRUCTIONS_BUDGET_BYTES - prose - Buffer.byteLength(SEPARATOR)
   );
 }
 
-/** Reflexes first (most important), then the live grounding when it fits. */
+/**
+ * The pod's purpose line first, then the reflexes (most important first),
+ * then the live grounding when it fits.
+ */
 export function composeInstructions(
   grounding?: string,
-  profile: InstructionsProfile = "full"
+  profile: InstructionsProfile = "full",
+  scopeLine?: string
 ): string {
-  const prose = reflexProseFor(profile);
+  const prose = reflexProseWithScope(profile, scopeLine);
   if (
     grounding &&
-    Buffer.byteLength(grounding) <= groundingBudgetBytes(profile)
+    Buffer.byteLength(grounding) <= groundingBudgetBytes(profile, scopeLine)
   ) {
     return `${prose}${SEPARATOR}${grounding}`;
   }
@@ -232,7 +259,13 @@ export function createMCPServer(
    * below, whatever shape the HTTP body had. Undefined only where no key
    * exists (stdio/dev, the unauthenticated GET/SSE branch).
    */
-  callPrincipal?: McpCallPrincipal
+  callPrincipal?: McpCallPrincipal,
+  /**
+   * This pod's purpose line (`podScopeText(...).line`), read by the HTTP door
+   * at `initialize`. It leads the `instructions`. Undefined = the reflexes'
+   * own first sentence (an unset purpose reads the same).
+   */
+  scopeLine?: string
 ) {
   // Who is asking, for the renderer ladder (user → workspace → pod). The
   // workspace is the URL lens — the same one `tools/list` is built for.
@@ -260,7 +293,11 @@ export function createMCPServer(
       // Auto-grounding: the static reflexes + (when the HTTP handler resolved the
       // authed user) a live one-line snapshot of their pod, so the model is
       // grounded without having to call anything first.
-      instructions: composeInstructions(grounding, instructionsProfile),
+      instructions: composeInstructions(
+        grounding,
+        instructionsProfile,
+        scopeLine
+      ),
     }
   );
 

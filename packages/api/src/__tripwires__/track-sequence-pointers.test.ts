@@ -15,8 +15,9 @@
  * reflex never names them, and wherever a skill does, the same paragraph says
  * "legacy" — and a track is never advanced (`advance_track`) without the user.
  *
- * Scanned: reflexes.md (the MCP `instructions` SSOT — its WORK reflex, line
- * "4. "), concepts.md (the one glossary, always-on in the IS), from-intent.md
+ * Scanned: reflexes.md (the MCP `instructions` SSOT — its WORK reflex, the
+ * numbered line that names `start_session`: "4. " until R5 P3, 17 Dec 2026,
+ * cut the reflexes to three numbered lines), concepts.md (the one glossary, always-on in the IS), from-intent.md
  * (the "pursue a goal" pointer). Tool names are compared as STEMS, so the
  * `synap_` prefix from-intent uses and the bare stems the others use both count.
  *
@@ -35,13 +36,14 @@ const SKILLS = join(__dirname, "../../../../skills/synap");
 const read = (f: string): string =>
   readFileSync(join(SKILLS, f), "utf8").replace(/synap_/g, "");
 
+/** The WORK reflex: the numbered reflexes.md line that names `start_session`. */
+const isWorkReflex = (l: string): boolean =>
+  /^\d+\. /.test(l) && l.includes("`start_session`");
+
 const SOURCES: Array<[string, () => string]> = [
   [
     "reflexes.md — the WORK reflex",
-    () =>
-      read("reflexes.md")
-        .split("\n")
-        .find((l) => l.startsWith("4. ")) ?? "",
+    () => read("reflexes.md").split("\n").find(isWorkReflex) ?? "",
   ],
   ["concepts.md", () => read("concepts.md")],
   ["from-intent.md", () => read("from-intent.md")],

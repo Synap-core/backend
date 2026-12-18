@@ -1,64 +1,23 @@
 /**
- * Hub Protocol Idempotency Middleware
+ * The body-keyed idempotency store, and the secret-body pattern.
  *
- * Adds opt-in HTTP `Idempotency-Key` semantics to all `/api/hub/*` write
- * operations (POST/PUT/PATCH/DELETE).
+ * The opt-in Hub `Idempotency-Key` MIDDLEWARE that lived here is retired
+ * (plan 7684aee5 A, PR 3; finding 31a0529b): it claimed a receipt around
+ * `next()` and read `c.res` afterwards, so when the request guard answered
+ * 503 first it took that 503 for the handler's answer and released its claim,
+ * and a timed-out keyed write ran again on retry. Every Hub write route now
+ * runs under the one write wrapper (`guarded-write.ts`,
+ * `services/write-receipts/write-requests.ts`), which reads the
+ * `Idempotency-Key` header itself and holds the handler's own answer.
  *
- * Contract:
- *   - The header is opt-in. Requests without `Idempotency-Key` pass through
- *     unchanged. Read-only methods (GET/HEAD/OPTIONS) are always passed through.
- *   - Cache key is `(userId[, device], idempotencyKey, sha256(body))` (a
- *     Synap app's device token adds its device). Bodies that differ
- *     under the same key produce different cache entries, so a buggy retry with
- *     a mutated body is NOT served a stale 200.
- *   - The request is CLAIMED before the handler runs (the durable
- *     `write_receipts` table, `services/write-receipts/write-receipts.ts`), so
- *     a retry sent WHILE the first request still runs is answered 409
- *     `IN_PROGRESS` (with `Retry-After: 5`, after waiting up to 10 s for the
- *     first to finish) instead of running the write a second time.
- *   - TTL is 24h. Only 2xx responses are stored. 4xx/5xx are intentionally
- *     never stored (the claim is deleted, so a client can recover after a
- *     server-side fix or a transient 5xx).
- *   - Replays return the stored response with `X-Idempotent-Replay: true`.
- *   - The middleware fails OPEN: if the receipt store errors, the request is
- *     processed normally. Idempotency is a safety net, never a hard dependency.
- *
- * Secret-leak hardening (E1.1):
- *   - `skipPaths` lets the mount point exclude endpoints that either issue
- *     secrets (e.g. `/setup/agent` returns a one-shot `hubApiKey`) or are
- *     authed out-of-band so `c.userId` would otherwise fall back to
- *     "anonymous" — which would let two operators sharing an Idempotency-Key
- *     value receive each other's response. These endpoints MUST be skipped.
- *   - As belt-and-suspenders, the response body is matched against
- *     `secretBodyPattern` before caching. If common secret field names appear
- *     in the body text, the response is sent to the original caller but never
- *     stored in the cache.
- *
- * Storage backend (findings 6e63ad4a, 71358e8e, 3cbfd0fa, d2f8e2bf, 7c00a6d3,
- * 26aa479c): the answer used to live in an in-memory per-process LRU, stored
- * only AFTER the first request finished. A redeploy lost every entry, and a
- * client that timed out (its timeout shorter than a slow door, or the pod's
- * request timeout answering 503 after the handler wrote) retried into a store
- * that did not know the first request yet: the write ran twice. The durable
- * receipt survives a restart and is claimed before the write.
- *
- * The bounded in-memory LRU below remains ONLY for the body-keyed door store
- * (`recallIdempotentResult` / `rememberIdempotentResult`, `entities.updateMany`).
+ * What remains:
+ *  - {@link DEFAULT_SECRET_BODY_PATTERN}: a response body that looks like it
+ *    carries a secret is never kept for a replay (`guarded-write.ts`).
+ *  - The bounded in-memory LRU for a door whose key rides in the request BODY
+ *    (`recallIdempotentResult` / `rememberIdempotentResult`,
+ *    `entities.updateMany`): a per-door dedup, removed with the others in PR 4.
  */
 
-import type { MiddlewareHandler } from "hono";
-import { isPublicDoorPath } from "../../../public-doors.js";
-import { hubRelativePath } from "../../../middleware/hub-request-guard.js";
-import { guardedHubWriteRoute } from "../../../services/write-receipts/write-requests.js";
-import {
-  claimWriteReceipt,
-  completeWriteReceipt,
-  hashWriteRequest,
-  releaseWriteReceipt,
-  WRITE_RECEIPT_EXPLICIT_WINDOW_SECONDS,
-} from "../../../services/write-receipts/write-receipts.js";
-
-const IDEMPOTENT_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const TTL_MS = 24 * 60 * 60 * 1000; // 24h
 
 /**
@@ -92,27 +51,6 @@ const MAX_ENTRIES = 5_000;
  */
 export const DEFAULT_SECRET_BODY_PATTERN =
   /\b(hubApiKey|subToken|apiKey|provisioningToken|sessionToken|secret|privateKey|kratosSecret)\b/i;
-
-export interface IdempotencyOptions {
-  /**
-   * Paths that should never be subject to idempotency caching.
-   * Match is suffix-based (same shape as the auth middleware's
-   * HUB_AUTH_SKIP_PATHS) so we work with the mount path being `/api/hub`.
-   * Endpoints that issue secrets (`/setup/agent`) or are authed
-   * out-of-band (`/entity-share/deliver`) MUST be in this list.
-   */
-  skipPaths?: string[];
-  /**
-   * Regex tested against response body text. Matches → never cached.
-   * Default: a regex covering common secret field names.
-   */
-  secretBodyPattern?: RegExp;
-  /**
-   * How long a retry waits for a first request that is still running before
-   * it is answered 409 IN_PROGRESS. Default 10 s (`WRITE_RECEIPT_IN_FLIGHT_WAIT_MS`).
-   */
-  inFlightWaitMs?: number;
-}
 
 interface CachedResponse {
   status: number;
@@ -214,195 +152,4 @@ export function __idempotencyStoreSizeForTests(): number {
  */
 export function __resetIdempotencyStoreForTests(): void {
   store.clear();
-}
-
-/**
- * Re-attach a consumed body to the Hono request so downstream handlers can
- * still call `c.req.text()` / `c.req.json()` / etc.
- *
- * In Hono 4.x, `bodyCache` stores Promises, not plain strings. The internal
- * `#cachedBody(key)` method checks `bodyCache[key]` and calls `.then()` on
- * whatever it finds. Setting `bodyCache.text = string` (not a Promise) causes
- * `c.req.json()` → `#cachedBody("text").then(JSON.parse)` to throw
- * "TypeError: .then is not a function", which Hono's validator catches and
- * re-throws as HTTPException(400, "Malformed JSON in request body").
- *
- * Fix: store `Promise.resolve(bodyText)` — a real thenable — so the cache hit
- * path works correctly across all body accessors (text, json, arrayBuffer).
- */
-function reattachBody(
-  c: { req: { raw: Request; bodyCache: Record<string, unknown> } },
-  bodyText: string
-): void {
-  (c.req.bodyCache as Record<string, unknown>).text = Promise.resolve(bodyText);
-}
-
-/**
- * Hub Protocol idempotency middleware. Mount once on the hub app, AFTER the
- * auth middleware (we need `userId` from context) and BEFORE the route slices.
- */
-export function idempotencyMiddleware(
-  opts: IdempotencyOptions = {}
-): MiddlewareHandler {
-  const skipPaths = opts.skipPaths ?? [];
-  const secretPattern = opts.secretBodyPattern ?? DEFAULT_SECRET_BODY_PATTERN;
-
-  return async (c, next) => {
-    const method = c.req.method.toUpperCase();
-    const key =
-      c.req.header("idempotency-key") ?? c.req.header("Idempotency-Key");
-
-    // Pass-through for read-only methods OR when the header is absent.
-    if (!IDEMPOTENT_METHODS.has(method) || !key) {
-      return next();
-    }
-
-    // A guarded write route claims its own record (`guarded-write.ts`, which
-    // reads this header too): one claim per request.
-    if (guardedHubWriteRoute(method, hubRelativePath(c.req.path))) {
-      return next();
-    }
-
-    // Skip-path bypass — endpoints that issue secrets or are authed
-    // out-of-band MUST be excluded so two callers sharing a key never
-    // see each other's response. Suffix match mirrors the auth middleware
-    // (we don't know the mount-path prefix at module load).
-    const reqPath = c.req.path;
-    if (skipPaths.some((p) => reqPath === p || reqPath.endsWith(p))) {
-      return next();
-    }
-
-    // NO PRINCIPAL ⇒ NEVER CACHE (Sites W3). The cache key is partitioned by
-    // `userId`; without one every caller would share the `"anonymous"`
-    // partition, so two strangers sending the same Idempotency-Key + body would
-    // be served each other's 2xx. That covers the credentialless public doors
-    // (also skipped by the ONE predicate, explicitly) AND every other
-    // unauthenticated door — including the `/setup/agent/pending/*` review
-    // POSTs, which used to be cached under "anonymous". Safe direction: a skip
-    // only ever re-runs a handler, it never serves a stale body.
-    const principal = c.get("userId") as string | undefined;
-    if (!principal || isPublicDoorPath(reqPath)) {
-      return next();
-    }
-
-    // Reject obvious garbage early. UUIDs (36) + ULIDs (26) + short opaque
-    // tokens fit in [8, 256].
-    if (key.length < 8 || key.length > 256) {
-      return c.json({ error: "Idempotency-Key must be 8-256 chars" }, 400);
-    }
-
-    // Buffer the request body so we can hash it AND replay it to the handler.
-    let bodyText = "";
-    try {
-      bodyText = await c.req.text();
-    } catch {
-      bodyText = "";
-    }
-    const bodyHash = hashWriteRequest(bodyText);
-
-    // A Synap app's device token partitions by DEVICE too: another device of
-    // the same person (or one whose step-up has gone stale since) never gets
-    // an answer this device's request earned, e.g. a credential route's.
-    const deviceId = c.get("personDeviceId" as never) as string | undefined;
-    const partition = deviceId ? `${principal}#device:${deviceId}` : principal;
-
-    // CLAIM before the handler runs: a retry of a request still running is
-    // told so instead of running the write a second time. Fails OPEN
-    // (`unguarded`): the request is processed normally.
-    const claim = await claimWriteReceipt(
-      {
-        principal: partition,
-        door: `hub:${method} ${reqPath}`,
-        key,
-        requestHash: bodyHash,
-        windowSeconds: WRITE_RECEIPT_EXPLICIT_WINDOW_SECONDS,
-      },
-      { inFlightWaitMs: opts.inFlightWaitMs }
-    );
-
-    if (claim.kind === "replay") {
-      const { answer } = claim;
-      // A first answer too large to keep: the write is done, say so rather
-      // than run it again.
-      const body =
-        answer.body ??
-        JSON.stringify({
-          outcome: "duplicate-ignored",
-          idempotencyKey: key,
-          message:
-            "The first request with this Idempotency-Key already succeeded; its response was too large to keep.",
-        });
-      return new Response(body, {
-        status: answer.status,
-        headers: {
-          "Content-Type":
-            answer.body !== null && answer.contentType
-              ? answer.contentType
-              : "application/json",
-          "X-Idempotent-Replay": "true",
-        },
-      });
-    }
-
-    if (claim.kind === "in_progress") {
-      return new Response(
-        JSON.stringify({
-          error: "IN_PROGRESS",
-          outcome: "in_progress",
-          idempotencyKey: key,
-          message:
-            "The first request with this Idempotency-Key is still running; ask again with the same key.",
-        }),
-        {
-          status: 409,
-          headers: { "Content-Type": "application/json", "Retry-After": "5" },
-        }
-      );
-    }
-
-    const claimId = claim.kind === "won" ? claim.id : null;
-
-    // Re-attach the body before invoking downstream handlers.
-    reattachBody(c, bodyText);
-
-    try {
-      await next();
-    } catch (err) {
-      if (claimId) await releaseWriteReceipt(claimId);
-      throw err;
-    }
-    if (!claimId) return;
-
-    // Only store 2xx. Storing 4xx prevents recovery after a fix; storing 5xx
-    // turns a transient blip into a permanent failure. The claim is deleted so
-    // a retry runs again.
-    const status = c.res.status;
-    if (status < 200 || status >= 300) {
-      await releaseWriteReceipt(claimId);
-      return;
-    }
-    try {
-      const clone = c.res.clone();
-      const text = await clone.text();
-      const contentType =
-        clone.headers.get("content-type") ?? "application/json";
-
-      // Belt-and-suspenders: never store a response whose body looks like it
-      // carries a secret. Even if a path slips past skipPaths, the pattern
-      // check stops the secret from being served on replay. The response
-      // itself still flows back to the original caller.
-      if (secretPattern.test(text)) {
-        console.warn(
-          `[hub-idempotency] response body matched secretBodyPattern at ${reqPath} — not stored`
-        );
-        await releaseWriteReceipt(claimId);
-        return;
-      }
-
-      await completeWriteReceipt(claimId, { status, body: text, contentType });
-    } catch (err) {
-      console.warn("[hub-idempotency] storing the response failed", err);
-      await releaseWriteReceipt(claimId);
-    }
-  };
 }

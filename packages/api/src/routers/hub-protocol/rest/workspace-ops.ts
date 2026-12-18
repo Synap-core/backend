@@ -5,6 +5,7 @@
  *   POST  /workspaces/:workspaceId/restore   { reasoning? }
  *   PATCH /workspaces/:workspaceId           { name?, description? }
  *   POST  /entities/move                     { entityIds[], workspaceId, reason? }
+ *   POST  /automations/:automationId/move    { workspaceId, reasoning? }
  *   POST  /profiles/grant-access             { profileId, targetWorkspaceId, workspaceId?, reasoning? }
  *   POST  /projects/:projectId/file          { entityIds[], remove?, reasoning? }
  *   POST  /workspaces/:workspaceId/retire-into { dryRun?, reasoning? }
@@ -16,17 +17,21 @@
  */
 
 import { z } from "zod";
+import { z as oz } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import {
   archiveWorkspaceDoor,
   fileIntoProjectDoor,
   grantProfileAccessDoor,
   moveEntitiesDoor,
+  moveObjectDoor,
   renameWorkspaceDoor,
   type WorkspaceOpsActor,
 } from "../../../services/workspace-ops-doors.js";
 import { retireIntoGoverned } from "../../../services/workspace-retire-into.js";
 import { jsonGoverned } from "../proposal-response.js";
+import { ErrorSchema } from "./_codecs/_openapi.js";
+import { registerOpenApi } from "./_codecs/_register.js";
 import {
   hasScope,
   httpStatusForTrpcError,
@@ -216,6 +221,88 @@ export function registerWorkspaceOpsRoutes(app: HubHono): void {
       return c.json(result, 200);
     } catch (err) {
       return failure(c, err, "entity move");
+    }
+  });
+
+  // Move one automation into another space (`moveObjectDoor` → `moveToSpace`,
+  // the one move door, shared with MCP `synap_move_entities automationIds` and
+  // tRPC `automations.move`). Refused (412) when its webhook source or its
+  // trigger's project, record or channel is not in that space, naming each.
+  const moveBody = oz.object({
+    workspaceId: oz.string().uuid(),
+    reasoning: oz.string().max(2000).optional(),
+  });
+  registerOpenApi(app, {
+    method: "post",
+    path: "/automations/{automationId}/move",
+    tags: ["Automations"],
+    summary: "Move an automation to another space",
+    description:
+      'Moves the automation into the destination space. Refused, naming each, when its webhook source is not in that space or its trigger watches a project, record or channel kept in another space. An agent key gets 202 `{status: "proposed"}`. `warnings` says what lapsed (an owner\'s approval that covered the old space).',
+    request: {
+      params: oz.object({ automationId: oz.string().uuid() }),
+      body: moveBody,
+    },
+    responses: {
+      200: {
+        description: "Moved (or already there)",
+        schema: oz.object({
+          status: oz.enum(["moved", "unchanged"]),
+          objectType: oz.literal("automation"),
+          objectId: oz.string(),
+          workspaceId: oz.string(),
+          carriedAutomationIds: oz.array(oz.string()),
+          warnings: oz.array(oz.string()),
+        }),
+      },
+      202: {
+        description: "Proposed: waits for a person's approval",
+        schema: oz.object({
+          status: oz.literal("proposed"),
+          proposalId: oz.string(),
+          reviewUrl: oz.string().optional(),
+        }),
+      },
+      400: { description: "Bad request", schema: ErrorSchema },
+      403: { description: "Forbidden", schema: ErrorSchema },
+      404: { description: "Automation not found", schema: ErrorSchema },
+      409: {
+        description: "The space has one by that name",
+        schema: ErrorSchema,
+      },
+      412: {
+        description: "The move would break something",
+        schema: ErrorSchema,
+      },
+      500: { description: "Internal error", schema: ErrorSchema },
+    },
+  });
+  app.post("/automations/:automationId/move", async (c) => {
+    const a = await actorFor(c);
+    if (!a.ok) return a.res;
+    const automationId = c.req.param("automationId") ?? "";
+    if (!isUuid(automationId)) {
+      return c.json({ error: "automationId must be a UUID" }, 400);
+    }
+    const read = await readJsonBody(c);
+    if (!read.ok) return read.res;
+    const parsed = moveBody.safeParse(read.body);
+    if (!parsed.success) {
+      return c.json(
+        { error: "Invalid body", details: parsed.error.issues },
+        400
+      );
+    }
+    try {
+      const result = await moveObjectDoor(a.actor, {
+        objectType: "automation",
+        objectId: automationId,
+        workspaceId: parsed.data.workspaceId,
+        reasoning: parsed.data.reasoning,
+      });
+      return jsonGoverned(c, result);
+    } catch (err) {
+      return failure(c, err, "automation move");
     }
   });
 

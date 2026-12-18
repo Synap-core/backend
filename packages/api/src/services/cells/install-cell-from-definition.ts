@@ -113,6 +113,13 @@ export interface PackageCellDefinition {
    * omit-is-silence in `defineCell` (insert-only there, like `defaultSize`).
    */
   minSize?: { w: number; h: number };
+  /**
+   * The reads the cell's frame declares (`CellBridgeDeclaredReads`, checked
+   * by `defineCell` against the ceiling: a bad entry refuses the install).
+   * Absent ⇒ `defineCell` stores the read ops the code names (finding
+   * e8258461: a cell that declares nothing reads nothing).
+   */
+  reads?: CellBridgeDeclaredReads;
 }
 
 export interface InstallCellFromDefinitionInput {
@@ -155,9 +162,10 @@ export interface InstallCellFromDefinitionInput {
    */
   tx?: DbOrTx;
   /**
-   * Renderer bundles only (`installRendererBundle`): the reads the cell's
-   * frame declares (`[]` = none allowed; the frame read door refuses an
-   * undeclared op). Absent: left as stored (omit-is-silence).
+   * The reads the cell's frame declares (`[]` = none allowed; the frame read
+   * door refuses an undeclared op), set by a renderer bundle
+   * (`installRendererBundle`). Absent: the package's own `definition.reads`,
+   * else `defineCell` keeps what is stored and adds the ops the code names.
    */
   reads?: CellBridgeDeclaredReads;
   /**
@@ -245,7 +253,11 @@ export async function installCellFromDefinition(
     // directly (`resolveViewTrust`).
     trustLevel: "installed",
     tx: input.tx,
-    ...(input.reads !== undefined ? { reads: input.reads } : {}),
+    ...(input.reads !== undefined
+      ? { reads: input.reads }
+      : Array.isArray(definition.reads)
+        ? { reads: definition.reads }
+        : {}),
     ...(input.writes !== undefined ? { writes: input.writes } : {}),
     ...(input.liveRoomAllowed ? { liveRoomAllowed: true as const } : {}),
     ...(input.defaultConfig !== undefined

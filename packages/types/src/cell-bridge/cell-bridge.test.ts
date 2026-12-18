@@ -32,6 +32,7 @@ import {
   automationGetAnswer,
   automationRunAnswer,
   playbookGetAnswer,
+  sessionGetAnswer,
   capabilityGetAnswer,
   AUTOMATION_FRAME_MAX_NODES,
   playbooksListAnswer,
@@ -522,6 +523,7 @@ describe("the read allowlist", () => {
         "data.map",
         "engine.map",
         "data.kinds",
+        "data.spaces",
         "graph.skeleton",
         "work.graph",
         "find.things",
@@ -1199,6 +1201,23 @@ describe("one object of the machinery: lean answers (the per-object engine reads
     expect(() => automationGetAnswer({}, [])).toThrow();
     expect(() => automationRunAnswer({ run: {} })).toThrow();
     expect(() => capabilityGetAnswer({ capability: {} })).toThrow();
+  });
+
+  it("a run (sessions.get, contract 43) keeps its lean read and carries its process, or says it could not read it", () => {
+    const lean = {
+      continuation: { session: { id: "s1", currentStage: "draft" } },
+      outcomes: { status: "ok" },
+      cost: null,
+    };
+    const stage = { key: "draft", name: "Draft", tools: ["t"], goal: "g" };
+    const read = sessionGetAnswer(lean, { playbookId: "pb", stages: [stage] });
+    expect(read.continuation).toBe(lean.continuation);
+    expect(read.process).toMatchObject({ status: "ok", playbookId: "pb" });
+    expect(read.process.status === "ok" && read.process.stages).toEqual(
+      playbookGetAnswer({ id: "pb", name: "P", stages: [stage] }).stages
+    );
+    expect(sessionGetAnswer(lean, null).process.status).toBe("unavailable");
+    expect(() => sessionGetAnswer({ outcomes: {} }, null)).toThrow();
   });
 
   it("a condition keeps its field and operator and drops its value, and a step keeps only labels", () => {

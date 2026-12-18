@@ -94,6 +94,7 @@ import type {
 } from "../../../services/focus-sessions/update-session.js";
 import type { AskLifeNote } from "../../../services/focus-sessions/ask-resolves-when.js";
 import { attachSessionKind } from "../../../services/focus-sessions/session-kind.js";
+import { SESSION_WORK_LOOP } from "../session-work-loop.js";
 import {
   ok,
   untrusted,
@@ -758,6 +759,9 @@ export const sessionHandlers = {
         sessionId: result.session.id,
         title: result.session.title,
         candidates: result.candidates,
+        // Continuing it is the same loop (R5 P3: the instructions no longer
+        // carry it).
+        workLoop: SESSION_WORK_LOOP,
       });
     }
     // This start already handed back the ranked playbooks — record the offer so
@@ -829,6 +833,9 @@ export const sessionHandlers = {
               howToRead:
                 "Related captures and notes are looked up in the background and posted in the session room; read them with synap_get_session (field `recall`).",
             },
+            // How to work in it, at the moment it starts (R5 P3: moved out of
+            // the always-on instructions, `session-work-loop.ts`).
+            workLoop: SESSION_WORK_LOOP,
           }
         : {}),
     });
@@ -2103,6 +2110,9 @@ export const sessionHandlers = {
           ...(result.criteriaChange
             ? { criteriaChange: result.criteriaChange }
             : {}),
+          // A hand-off proposal: the work type the agent will be handed, so
+          // a code hand-off that reads work-folder adds its PR outcome.
+          ...(result.work ? { work: result.work } : {}),
           ...((result.warnings?.length ?? 0) +
             outcomeWarnings.length +
             askLifeWarnings.length >

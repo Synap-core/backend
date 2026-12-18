@@ -4983,7 +4983,6 @@ export function toolDefinitions() {
       name: "synap_capture",
       group: "entry",
       access: fence.WRITE,
-      guardedWrite: "internal",
       supersedes: { method: "POST", route: "/capture/graph" },
       brief: {
         governance: null, // capture pipeline gates upstream, not per-entity checkPermissionOrPropose
@@ -6635,13 +6634,14 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Move entities into another Space (workspace; e.g. a mis-routed lead), or playbooks (`playbookIds`: each takes its automations; refused when something left behind uses it). You must be able to write both spaces. Returns { moved, proposed, errors } per item — a proposed move is success.",
+        "Move entities, playbooks (`playbookIds`, with their automations) or automations (`automationIds`) into another Space (workspace); refused, naming what would break. You must write both spaces. Returns { moved, proposed, errors, warnings } per item; proposed is success.",
       input: z.object({
         entityIds: z
           .array(z.string())
           .optional()
           .describe("Entity UUIDs to move (1-500)."),
         playbookIds: z.array(z.string()).optional(),
+        automationIds: z.array(z.string()).optional(),
         workspaceId: z.string().describe("Destination workspace UUID."),
         reasoning: z
           .string()
@@ -7993,6 +7993,67 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe("Optional workspace to scope to (default pod-wide)."),
+      }),
+    }),
+    defineTool({
+      name: "synap_update_automation",
+      group: "capabilities",
+      access: fence.WRITE,
+      brief: {
+        governance: { subjectType: "automation", action: "update" },
+        postureSlug: "automation",
+      },
+      annotations: {
+        title: "Edit rule flow (advanced)",
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
+      description:
+        "Edit an existing automation: its steps (flowDefinition), trigger, name, description, status or metadata. Send only what changes; an omitted field is kept. Governed like synap_create_automation: an agent's edit returns status='proposed' for review, after its new steps pass the same validator (every capability step's verb must exist). Read the automation first (synap_list_automations detail:'full') and send its WHOLE flowDefinition back with your change: a step you leave out is removed. Keep each step's id so its run history and its place on the map stay. A status change is reviewed like any edit; send status 'active' on its own (with it, the request goes to review before steps are checked). A refused change returns status='invalid' naming what to fix; an unknown id returns 'not_found'.",
+      input: z.object({
+        id: z.string().describe("UUID of the automation to edit."),
+        name: z.string().optional().describe("New display name."),
+        description: z.string().optional().describe("New description."),
+        triggerType: z
+          .enum(["event", "cron", "webhook", "manual"])
+          .optional()
+          .describe("New WHEN type; send triggerConfig with it."),
+        triggerConfig: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe(
+            "The WHOLE new trigger settings (same grammar as synap_create_automation's): replaces the stored ones."
+          ),
+        flowDefinition: z
+          .looseObject({
+            nodes: z.array(z.record(z.string(), z.unknown())),
+            edges: z.array(z.record(z.string(), z.unknown())),
+          })
+          .optional()
+          .describe(
+            "The WHOLE new steps { nodes, edges, precondition? }: replaces the stored ones."
+          ),
+        status: z
+          .enum(["draft", "active", "paused", "error"])
+          .optional()
+          .describe("'paused' or 'active': whether it runs (reviewed)."),
+        metadata: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe(
+            "Keys to merge into its metadata (an AI-authored automation keeps a valid dataContract)."
+          ),
+        workspaceId: z
+          .string()
+          .optional()
+          .describe(
+            "Optional workspace lens; the automation's own space governs the edit."
+          ),
+        reasoning: z
+          .string()
+          .optional()
+          .describe("Why, shown to the reviewer."),
       }),
     }),
     defineTool({

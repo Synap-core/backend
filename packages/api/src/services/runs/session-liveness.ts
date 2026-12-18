@@ -232,9 +232,10 @@ export function declaredOutputsState(
 
 /**
  * An ended run as a door prints it, with the KEY of its words (status
- * `run_<result>`): the reader resolves it in its own language
- * (`resolveStatusLabel`, en and fr), so no door hands English text and no
- * reader re-derives the words. null stays null.
+ * `run_<result>`) and the run's own `reason`: the reader resolves them in its
+ * own language (`resolveRunEndLabel`, en and fr: "Ended: blocked (<reason>)",
+ * or `resolveStatusLabel(labelKey)` without one), so no door hands English
+ * text and no reader re-derives the words. null stays null.
  */
 export function endedWithLabelKey(
   end: SessionLiveEnd | null
@@ -247,6 +248,8 @@ interface RunnerRow {
   sessionId: string;
   state: string | null;
   verdict: string | null;
+  /** Why, with the verdict (0537). */
+  verdictReason: string | null;
   exitCode: string | null;
   stateSince: Date | string | null;
   fencedAt: Date | string | null;
@@ -272,6 +275,7 @@ function runnerFactsOf(
     ended: {
       at: at === null ? null : new Date(at),
       verdict: row.verdict ?? null,
+      reason: row.verdictReason ?? null,
       exitCode: row.exitCode ?? null,
       outputs: declaredOutputsState(session.expectedOutputs),
     },
@@ -476,6 +480,7 @@ export async function loadSessionLiveness(
           sessionId: sessionRunners.sessionId,
           state: sessionRunners.state,
           verdict: sessionRunners.verdict,
+          verdictReason: sessionRunners.verdictReason,
           exitCode: sessionRunners.exitCode,
           stateSince: sessionRunners.stateSince,
           fencedAt: sessionRunners.fencedAt,

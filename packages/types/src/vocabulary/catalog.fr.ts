@@ -623,9 +623,9 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "status.moving": "En mouvement",
   "status.unvalidated_bet": "Non validé",
   "status.validated": "Validé",
-  "status.run_delivered": "Terminé : livré",
-  "status.run_blocked": "Terminé : bloqué",
-  "status.run_no_result": "Terminé : sans résultat",
+  "status.run_delivered": "Terminé\u00a0: livré",
+  "status.run_blocked": "Terminé\u00a0: bloqué",
+  "status.run_no_result": "Terminé\u00a0: sans résultat",
   // ── Runner states: `runner.<state>` (what a session's agent says it does) ──
   "runner.busy": "Au travail",
   "runner.idle": "Inactif",
@@ -897,6 +897,10 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
     "Les membres {objG, select, f {{objV, select, yes {de l’{obj}} other {de la {obj}}}} m {{objV, select, yes {de l’{obj}} other {du {obj}}}} other {de l’élément {Obj}}} décident",
   "vocabulary.membersDecide.unnamed": "Ses membres décident",
   "vocabulary.handedTo": "Confié à {name}",
+  "vocabulary.runEnded.delivered.reason": "Terminé\u00a0: livré ({reason})",
+  "vocabulary.runEnded.blocked.reason": "Terminé\u00a0: bloqué ({reason})",
+  "vocabulary.runEnded.no_result.reason":
+    "Terminé\u00a0: sans résultat ({reason})",
   "vocabulary.childAct.stopped": "Arrêté par {name}",
   "vocabulary.childAct.takenOver": "Repris par {name}",
   "vocabulary.childAct.someone": "quelqu’un",

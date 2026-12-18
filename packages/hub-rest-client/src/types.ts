@@ -1216,6 +1216,17 @@ export type HubSlotAsk = (
    */
   lookedAt?: HubSlotAskLookedAt[];
   /**
+   * The hand-back (decision 79eb0b7b): one line, what the agent did. Rides
+   * beside the question; never part of it.
+   */
+  did?: string;
+  /**
+   * The hand-back: 1-3 objects the PERSON should look at before answering,
+   * the first is the picture. Named by the pod on the owed read, like
+   * `lookedAt`.
+   */
+  show?: HubSlotAskLookedAt[];
+  /**
    * What answering commits the person to. `commitment` (deploy, spend,
    * publish, delete) makes a relayed answer wait for their tap. Absent =
    * `routine`; the pod can only raise it.
