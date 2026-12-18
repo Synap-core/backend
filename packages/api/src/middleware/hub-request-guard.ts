@@ -251,6 +251,10 @@ export const HUB_REST_EXEMPT_ROUTES: readonly ExemptRoute[] = [
   // long_poll — bounded wait for the person's answer, up to 90 s
   // (services/focus-sessions/wait-for-answers.ts WAIT_MAX_SECONDS)
   exempt("GET", "/focus-sessions/:id/answers/wait", "long_poll"),
+  // long_poll — a computer's waker (computer-wakes.ts): with `waitSeconds`
+  // it holds up to 90 s (the same WAIT_MAX_SECONDS); its plain poll is one
+  // read per computer key
+  exempt("GET", "/computers/me/wakes", "long_poll"),
   // upload — bytes in the body (entities.ts, capture.ts, box-runs.ts) and the
   // bulk import surface (the edge's `import` class)
   exempt("POST", "/files", "upload"),

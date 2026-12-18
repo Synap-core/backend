@@ -43,7 +43,9 @@
  * `stage_moved` / `owner_message` events — when a caller asks for `events`;
  * without them the doors call this answer-only wait, unchanged. Both stamp the
  * calling conversation's runner row (`session-runners.ts`) when its client
- * named one (`X-Synap-Conversation`).
+ * named one (`X-Synap-Conversation`). Its scopes: one session, a conversation
+ * ({@link waitForConversationChanges}), and a computer
+ * ({@link waitForComputerWakes}, a computer's waker).
  */
 
 import { createLogger } from "@synap-core/core";
@@ -61,8 +63,11 @@ import {
 import { stampSessionRunner } from "./session-runners.js";
 import {
   listConversationChanges,
+  listSessionSetChanges,
+  readSessionSetRows,
   type ConversationChangesPage,
 } from "./conversation-changes.js";
+import { WAKING_SESSION_CHANGE_KINDS } from "@synap-core/types/focus-sessions";
 import { stampSessionMessagesRead } from "./session-inbox.js";
 import { stampOwnerMessagesSeen } from "./owner-message-seen.js";
 
@@ -84,6 +89,13 @@ export const WAIT_FALLBACK_POLL_MS = 5_000;
  * every new wait reads at once.
  */
 export const CONVERSATION_FALLBACK_POLL_MS = 15_000;
+/**
+ * The computer wait's floor poll: the waker's poll interval before it
+ * long-polled (synap-cli `WAKER_INTERVAL_MS`). One read is the whole wake
+ * list plus the set's changes, so a held wait reads no more often than the
+ * polls it replaces; a NOTIFY on an offered session still wakes it at once.
+ */
+export const COMPUTER_FALLBACK_POLL_MS = 30_000;
 
 export type WaitForAnswersResult =
   | ({ status: "answered" } & SessionAnswersPage)
@@ -551,5 +563,166 @@ export async function waitForConversationChanges(
     nextSince: page.nextSince,
     notCovered: page.notCovered,
     waitedSeconds: out.waitedSeconds,
+  };
+}
+
+/** A session a computer's waker is offered, as the wait reads it. */
+export interface ComputerWakeSession {
+  id: string;
+  /** The agent it is handed to on this computer: the `wake` verdict's viewer. */
+  agentUserId: string;
+  /** A run of that agent is on it now: its own writes wake nothing here. */
+  running: boolean;
+  handedAt?: string;
+  signalAt?: string | null;
+}
+
+/** One read of the wake list: the answer, or the refusal to return as is. */
+export type ComputerWakeRead<L, F> =
+  | {
+      ok: true;
+      list: L;
+      wakesAgents: boolean;
+      sessions: readonly ComputerWakeSession[];
+    }
+  | { ok: false; failure: F };
+
+export type WaitForComputerWakesResult<L, F> =
+  | {
+      status: "changed" | "timeout";
+      list: L;
+      /** The exclusive cursor to pass back as `since` (pod clock). */
+      nextSince: string;
+      waitedSeconds: number;
+    }
+  | { status: "failed"; failure: F };
+
+/** The ISO instant of a pod-clock time, null when it names none. */
+function isoOf(t: string | null | undefined): string | null {
+  if (!t) return null;
+  const ms = Date.parse(t);
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+}
+
+/**
+ * The COMPUTER change feed wait (plan c9b5b7ac D2a): the change-feed
+ * long-poll over the sessions a computer's waker is offered
+ * (`GET /computers/me/wakes?waitSeconds=`, the route owns who may call it and
+ * builds the list; `read` is that list). It returns the list the moment it
+ * has news for the waker, else the last list at the timeout. News, after the
+ * exclusive cursor (`since`, else the wait's start):
+ *   - a session's `signalAt` (new input for its agent) or `handedAt` (handed
+ *     again) moved;
+ *   - an event THE wake rule rings for that session's agent
+ *     (`isWakeWorthy`, through the set feed: a PR merged, checks finished, a
+ *     blocker ended, a pause the pod resumed...);
+ *   - during this wait, the offer itself changed (a session handed or taken
+ *     away, a run started or ended on one, the "Wakes agents" switch).
+ * `nextSince` moves only to a time it saw (the newest of those marks and
+ * events), as the feed's cursor does: a change recorded late is never
+ * skipped. A failed read is returned at once (`failed`), never a timeout.
+ *
+ * Only the offered sessions nobody runs now carry news (a run on one hears
+ * its own changes); it wakes on their NOTIFY, else on the floor poll
+ * ({@link COMPUTER_FALLBACK_POLL_MS}): a session handed while it waits is
+ * seen at the next floor read. Always a peek: it stamps no receipt.
+ */
+export async function waitForComputerWakes<L, F>(
+  p: {
+    /** The computer's person: the owner floor of the set's reads. */
+    userId: string;
+    since?: Date | null;
+    timeoutSeconds?: number;
+    signal?: AbortSignal;
+    read: () => Promise<ComputerWakeRead<L, F>>;
+  },
+  deps: Pick<WaitForAnswersDeps, "subscribe" | "pollMs" | "now"> & {
+    rows?: typeof readSessionSetRows;
+    changes?: typeof listSessionSetChanges;
+  } = {}
+): Promise<WaitForComputerWakesResult<L, F>> {
+  const rowsOf = deps.rows ?? readSessionSetRows;
+  const changes = deps.changes ?? listSessionSetChanges;
+  const now = deps.now ?? Date.now;
+  const kinds = new Set(WAKING_SESSION_CHANGE_KINDS);
+  let began = 0;
+  let cursor: string | null = p.since ? p.since.toISOString() : null;
+  let offered: string | null = null;
+  type Page = {
+    read: ComputerWakeRead<L, F>;
+    news: boolean;
+    next: string;
+  };
+  const out = await waitLoop<Page>(
+    { ...p, sessionId: "" },
+    { ...deps, pollMs: deps.pollMs ?? COMPUTER_FALLBACK_POLL_MS },
+    async (startedAt, watch) => {
+      began = startedAt;
+      const from = (cursor ??= new Date(startedAt).toISOString());
+      const read = await p.read();
+      if (!read.ok) return { read, news: true, next: from };
+      // A session a run is on now is that run's to hear: only the others
+      // carry news. Subscribed before their changes are read, so a write
+      // landing during the read still wakes the wait.
+      const idle = read.sessions.filter((s) => !s.running);
+      watch(idle.map((s) => s.id));
+      const offer = JSON.stringify([
+        read.wakesAgents,
+        read.sessions
+          .map((s) => `${s.agentUserId}/${s.id}/${s.running}`)
+          .sort(),
+      ]);
+      let news = offered !== null && offer !== offered;
+      offered ??= offer;
+      let next = from;
+      const seen = (at: string | null) => {
+        if (at && at > from) {
+          news = true;
+          if (at > next) next = at;
+        }
+      };
+      // The agent each session is handed to reads its events (the first
+      // agent, when two on this computer hold one session).
+      const viewer = new Map<string, string>();
+      for (const s of idle) {
+        seen(isoOf(s.signalAt));
+        seen(isoOf(s.handedAt));
+        if (!viewer.has(s.id)) viewer.set(s.id, s.agentUserId);
+      }
+      const rows = await rowsOf({ userId: p.userId, ids: [...viewer.keys()] });
+      const page = await changes({
+        sessions: rows,
+        userId: p.userId,
+        kinds,
+        since: new Date(from),
+        viewerOf: (id) => viewer.get(id) ?? null,
+      });
+      let rang = false;
+      for (const e of page.events) {
+        if (!e.wake) continue;
+        rang = true;
+        seen(e.at);
+      }
+      // A full page that rang nothing: step the cursor over it, or a run of
+      // quiet events would hide a ringing one behind it on every read.
+      if (!rang && page.hasMore && page.nextSince) {
+        news = true;
+        if (page.nextSince > next) next = page.nextSince;
+      }
+      return { read, news, next };
+    },
+    (page) => page.news,
+    async () => {},
+    []
+  );
+  // `read` never answers null (a refusal is a page).
+  if (!out) throw new Error("computer wake wait: no page");
+  const { read, next } = out.page;
+  if (!read.ok) return { status: "failed", failure: read.failure };
+  return {
+    status: out.kind === "hit" ? "changed" : "timeout",
+    list: read.list,
+    nextSince: next,
+    waitedSeconds: Math.round((now() - began) / 1000),
   };
 }
