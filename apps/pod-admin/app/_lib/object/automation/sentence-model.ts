@@ -161,14 +161,34 @@ function fieldsOf(action: SentenceAction): ThenField[] {
   return fields;
 }
 
-/** A step's words: the one THEN wording rule, its stored label as the prose. */
+/** A raw token (`notification`, `entity_create`): a stored label that is not words. */
+const MACHINE_TOKEN = /^[a-z][a-z0-9]*([_.:-][a-z0-9]+)*$/;
+
+/**
+ * A step's words: the one THEN wording rule (`ruleThenWords`), its stored
+ * label as the prose only when the label is words (a step written by the
+ * sentence is labelled with its raw output type), and the title it gives
+ * what it makes, when it gives one ("Notification “Your morning digest”").
+ */
 function thenWordsOf(node: {
   type: string;
   data: Record<string, unknown>;
 }): string {
   const label =
     typeof node.data?.label === "string" ? node.data.label.trim() : "";
-  return ruleThenWords({ nodes: [node] }, new Map(), label || null).text;
+  const words = ruleThenWords(
+    { nodes: [node] },
+    new Map(),
+    label && !MACHINE_TOKEN.test(label) ? label : null
+  );
+  const config = node.data?.config;
+  const title =
+    config && typeof config === "object" && !Array.isArray(config)
+      ? (config as Record<string, unknown>).title
+      : undefined;
+  return words.kind === "other" && typeof title === "string" && title.trim()
+    ? `${words.text} “${title.trim()}”`
+    : words.text;
 }
 
 /** The automation as the sentence shows it. */

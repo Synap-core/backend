@@ -35,6 +35,9 @@ describe("an automation the sentence shows whole", () => {
   it("shows each Then step in line order, with its text fields labelled by the vocabulary", () => {
     expect(read.then.map((l) => l.nodeId)).toEqual(["action-1", "action-2"]);
     expect(read.then[1]!.words).toBe("Create a report");
+    // A stored label that is a raw token is never shown as the step's words.
+    expect(read.then[0]!.words).not.toMatch(/^notification$/);
+    expect(read.then[0]!.words).toMatch(/^[A-Z].*“Your morning digest”$/);
     const fields = read.then[0]!.fields;
     expect(fields.map((f) => f.key)).toEqual(["title", "message"]);
     expect(
