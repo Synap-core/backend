@@ -925,28 +925,6 @@ interface LandedEntity {
 type ItemChain = string | null | ((tx: SyncWriteTx) => Promise<string>);
 
 /**
- * The match fact of an item's record, as `landSyncEntity` owes it, but its
- * type: every owe site names `subjectType` and `action` as literals, so the
- * fact catalog scan reads the type it owes (`emitted-types-catalogued`).
- */
-function matchFactBody(
-  ctx: SyncKindContext,
-  e: SyncGraphEntity,
-  entityId: string,
-  sync: Record<string, unknown>
-) {
-  return {
-    subjectId: entityId,
-    userId: ctx.owner,
-    workspaceId: ctx.workspaceId,
-    source: "sync",
-    origin: "sync",
-    data: { profileSlug: e.profileSlug, source: ctx.provider, sync },
-    delivery: "log",
-  } as const;
-}
-
-/**
  * A matched record's refresh, in the landing's transaction. It WRITES the
  * entity, so it needs the rule's update verdict.
  */
@@ -1116,7 +1094,15 @@ async function landSyncEntity(
       const owed = await oweEvent(tx, {
         subjectType: "entity",
         action: "match",
-        ...matchFactBody(ctx, e, entityId, data.sync),
+        subjectId: entityId,
+        userId: ctx.owner,
+        workspaceId: ctx.workspaceId,
+        source: "sync",
+        origin: "sync",
+        // profileSlug is the catalog's declared filter key for entity facts.
+        data: { ...data, profileSlug: e.profileSlug },
+        // Logged only: a match changes no field, so nothing reacts to it.
+        delivery: "log",
       });
       return {
         entityId,
@@ -1198,12 +1184,22 @@ export async function upsertSyncGraph(
       head.owed ??= await oweEvent(tx, {
         subjectType: "entity",
         action: "match",
-        ...matchFactBody(
-          ctx,
-          head.e,
-          head.entityId,
-          syncWriteSource(ctx, { identity: head.e.identity, match: "link" })
-        ),
+        subjectId: head.entityId,
+        userId: ctx.owner,
+        workspaceId: ctx.workspaceId,
+        source: "sync",
+        origin: "sync",
+        data: {
+          source: ctx.provider,
+          sync: syncWriteSource(ctx, {
+            identity: head.e.identity,
+            match: "link",
+          }),
+          // profileSlug is the catalog's declared filter key for entity facts.
+          profileSlug: head.e.profileSlug,
+        },
+        // Logged only, as the landing's own match fact: nothing reacts to it.
+        delivery: "log",
       });
       return head.owed.id;
     };
