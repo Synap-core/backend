@@ -14,6 +14,7 @@ import {
   reviewExtractedRecord,
   sourceText,
   type KindShape,
+  type SourceText,
 } from "../extracted-records.js";
 
 const kind = (
@@ -407,5 +408,82 @@ describe("the pod's kinds carry their options", () => {
       },
       { slug: "tr_sources", valueType: "array" },
     ]);
+  });
+});
+
+describe("a product with a homepage is a product, not a company (finding 6dfcf36d, round 19)", () => {
+  const asCompany = (title: string, website: string, source: SourceText) =>
+    reviewExtractedRecord(
+      { slug: "company", title, properties: { website } },
+      source,
+      SLUGS,
+      { kinds: KINDS }
+    );
+
+  it("AppWrite, named in a table of backend services, becomes the product kind", () => {
+    const v = asCompany("AppWrite", "https://appwrite.io/", BACK_END);
+    expect(v).toMatchObject({
+      keep: true,
+      slug: "market-product",
+      retypedFrom: "company",
+    });
+    // The product kind declares a website: the homepage rides along.
+    expect(v.properties.website).toBe("https://appwrite.io/");
+    expect(
+      hasOrganisationEvidence(
+        "AppWrite",
+        "AppWrite",
+        { website: "https://appwrite.io/" },
+        BACK_END
+      )
+    ).toBe(false);
+  });
+
+  it("a table's header row alone says what its rows name", () => {
+    const table = sourceText(
+      [
+        "| Name | Self-Hosted | API |",
+        "| ---- | ----------- | --- |",
+        "| [AppWrite](https://appwrite.io/) | ✅ | ✅ |",
+      ].join("\n")
+    );
+    expect(asCompany("AppWrite", "https://appwrite.io/", table).slug).toBe(
+      "market-product"
+    );
+  });
+
+  it("the heading a line sits under alone says it too ('open source' is one word)", () => {
+    const list = sourceText(
+      [
+        "## Open source alternatives",
+        "- [Supabase](https://supabase.com/)",
+      ].join("\n")
+    );
+    expect(asCompany("Supabase", "https://supabase.com/", list).slug).toBe(
+      "market-product"
+    );
+  });
+
+  it("a company with a homepage, named where nothing calls it a product, stays a company", () => {
+    const clients = sourceText(
+      ["## Clients", "- Brindlewood (https://brindlewood.example)"].join("\n")
+    );
+    expect(
+      asCompany("Brindlewood", "https://brindlewood.example", clients)
+    ).toMatchObject({ keep: true, slug: "company" });
+  });
+
+  it("a heading or header row is read only for the lines under it", () => {
+    const two = sourceText(
+      [
+        "## Clients",
+        "- Brindlewood (https://brindlewood.example)",
+        "## Backend services",
+        "- Firebase",
+      ].join("\n")
+    );
+    expect(
+      asCompany("Brindlewood", "https://brindlewood.example", two).slug
+    ).toBe("company");
   });
 });
