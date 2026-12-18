@@ -924,16 +924,18 @@ interface LandedEntity {
  */
 type ItemChain = string | null | ((tx: SyncWriteTx) => Promise<string>);
 
-/** The match fact of an item's record, as `landSyncEntity` owes it. */
-function matchFact(
+/**
+ * The match fact of an item's record, as `landSyncEntity` owes it, but its
+ * type: every owe site names `subjectType` and `action` as literals, so the
+ * fact catalog scan reads the type it owes (`emitted-types-catalogued`).
+ */
+function matchFactBody(
   ctx: SyncKindContext,
   e: SyncGraphEntity,
   entityId: string,
   sync: Record<string, unknown>
 ) {
   return {
-    subjectType: "entity",
-    action: "match",
     subjectId: entityId,
     userId: ctx.owner,
     workspaceId: ctx.workspaceId,
@@ -1111,7 +1113,11 @@ async function landSyncEntity(
           chainId: chain.chainId,
         };
       }
-      const owed = await oweEvent(tx, matchFact(ctx, e, entityId, data.sync));
+      const owed = await oweEvent(tx, {
+        subjectType: "entity",
+        action: "match",
+        ...matchFactBody(ctx, e, entityId, data.sync),
+      });
       return {
         entityId,
         outcome: "merged" as const,
@@ -1189,15 +1195,16 @@ export async function upsertSyncGraph(
     const head = lazyHeads.get(key);
     if (!head) return null;
     return async (tx) => {
-      head.owed ??= await oweEvent(
-        tx,
-        matchFact(
+      head.owed ??= await oweEvent(tx, {
+        subjectType: "entity",
+        action: "match",
+        ...matchFactBody(
           ctx,
           head.e,
           head.entityId,
           syncWriteSource(ctx, { identity: head.e.identity, match: "link" })
-        )
-      );
+        ),
+      });
       return head.owed.id;
     };
   };

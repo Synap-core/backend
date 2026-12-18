@@ -44,6 +44,7 @@ import {
 import {
   capabilities,
   links,
+  liveLinkWhere,
   secrets,
   tools,
   workspaces,
@@ -1714,7 +1715,9 @@ export const connectorsRouter = router({
             eq(links.fromType, "tool"),
             eq(links.toType, "capability"),
             eq(links.linkType, "member_of"),
-            inArray(links.toId, capabilityIds)
+            inArray(links.toId, capabilityIds),
+            // A membership that no longer holds names no tool of it.
+            liveLinkWhere()
           )
         );
       for (const t of memberTools) {
