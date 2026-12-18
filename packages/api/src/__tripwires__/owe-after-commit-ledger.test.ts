@@ -325,6 +325,10 @@ const OWE_ONLY_TRANSACTIONS: Record<string, { count: number; why: string }> = {
     count: 1,
     why: "a nudge that wrote no message (notification or outside connector): a record of an outside action, owed after the send",
   },
+  "packages/api/src/services/github/github-pass.ts": {
+    count: 1,
+    why: "the GitHub pass's trail: it writes nothing else to the pod, so its fact is the record",
+  },
   "packages/api/src/services/event-sync/connection-sync.ts": {
     count: 1,
     why: "a projection signal: a progress hint with no row behind it",

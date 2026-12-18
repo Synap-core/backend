@@ -111,9 +111,9 @@ The pod's fact catalog: the 183 event types its doors emit or log. 93 reach reac
 
 ### Commands
 
-| Event type                  | Name             | Description                               | Subject                                                     | Reach   | Waitable | Filter keys |
-| --------------------------- | ---------------- | ----------------------------------------- | ----------------------------------------------------------- | ------- | -------- | ----------- |
-| `command.execute.completed` | Command executed | Fires after a command finishes execution. | `command`: the command run (`cmd-<time>` when it has no id) | fan-out | yes      | `command`   |
+| Event type                  | Name             | Description                               | Subject                                                        | Reach   | Waitable | Filter keys |
+| --------------------------- | ---------------- | ----------------------------------------- | -------------------------------------------------------------- | ------- | -------- | ----------- |
+| `command.execute.completed` | Command executed | Fires after a command finishes execution. | `command`: the command run (a fresh id, a UUID, per execution) | fan-out | yes      | `command`   |
 
 ### Connectors
 
@@ -124,11 +124,11 @@ The pod's fact catalog: the 183 event types its doors emit or log. 93 reach reac
 
 ### Intelligence
 
-| Event type                                    | Name                   | Description                                                         | Subject                                                | Reach   | Waitable | Filter keys     |
-| --------------------------------------------- | ---------------------- | ------------------------------------------------------------------- | ------------------------------------------------------ | ------- | -------- | --------------- |
-| `proactive.post.completed`                    | Proactive post         | The proactive AI posted a message into your channel.                | `proactive`: the posted message                        | fan-out | no       | `proactiveType` |
-| `ai.nudge.posted`                             | AI nudge posted        | The intelligence service posted a nudge through the proactive door. | `ai`: the nudge                                        | log     | no       |                 |
-| `ai_confirmation.accept_suggestion.completed` | AI suggestion accepted | A person accepted an AI suggestion on a thing.                      | `ai_confirmation`: the entity the suggestion was about | log     | no       |                 |
+| Event type                                    | Name                   | Description                                                                                                                                                                                                                                            | Subject                                                | Reach   | Waitable | Filter keys     |
+| --------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------ | ------- | -------- | --------------- |
+| `proactive.post.completed`                    | Proactive post         | The proactive AI posted a message into your channel.                                                                                                                                                                                                   | `proactive`: the posted message                        | fan-out | no       | `proactiveType` |
+| `ai.nudge.posted`                             | AI nudge posted        | The intelligence service posted a nudge through the proactive door. Owed in the transaction of the message it wrote (feed or chat); a nudge delivered only to a notification or an outside connector has no message, and owes it alone after the send. | `message`: the message the nudge posted                | log     | no       |                 |
+| `ai_confirmation.accept_suggestion.completed` | AI suggestion accepted | A person accepted an AI suggestion on a thing.                                                                                                                                                                                                         | `ai_confirmation`: the entity the suggestion was about | log     | no       |                 |
 
 ### Notifications
 
