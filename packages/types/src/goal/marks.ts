@@ -39,6 +39,7 @@ import {
 import {
   LIFECYCLE_CATEGORY_TONE,
   holdDevRefLabel,
+  holdResumesAt,
   parseHoldDevRef,
   parseHoldMovesRef,
   parseHoldWaitRef,
@@ -380,11 +381,14 @@ function devHoldResumes(
  * long, and what resumes it — "Review slot frees up · for 3h · resumes
  * tomorrow", "for 2h · resumes when backend#539 merges". `null` when the hold
  * says none of it. The status words come from the vocabulary; the times from
- * the one value format.
+ * the one value format. A dated hold resumes when the sweep resumes it
+ * (`holdResumesAt`: the start of its day in the owner's zone `timeZone`, the
+ * sweep's default zone when none is known), never at midnight UTC.
  */
 export function holdLine(
   hold: Pick<RecordedHold, "since" | "until" | "reason"> | null | undefined,
-  now: number = Date.now()
+  now: number = Date.now(),
+  timeZone?: string | null
 ): string | null {
   if (!hold) return null;
   const parts: string[] = [];
@@ -394,7 +398,8 @@ export function holdLine(
   if (held) parts.push(`for ${held}`);
   const until = hold.until;
   if (until && "date" in until) {
-    const when = formatUntil(until.date, now);
+    const at = holdResumesAt({ until }, timeZone);
+    const when = at ? formatUntil(at, now) : "";
     if (when) parts.push(`resumes ${when}`);
   } else if (until && "moves" in until) {
     const dev = devHoldResumes(until.moves, until.to);
