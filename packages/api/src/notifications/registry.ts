@@ -2105,10 +2105,9 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     label: "Criterion needs your call",
     icon: "user-check",
     priority: "high",
-    messageSyntax: "icu",
-    titleTemplate: "Needs your call: {sessionTitle}",
+    titleTemplate: "Needs your call: {{sessionTitle}}",
     bodyTemplate:
-      "{spentBy, select, clipped {{criterionStatement} — the AI judge could see only part of the work, so it needs your call. Mark it pass or fail.} other {{criterionStatement} — checked {attempts} times and still not passing. Mark it pass or fail.}}",
+      "{{criterionStatement}} — checked {{attempts}} times and still not passing. Mark it pass or fail.",
     defaultChannels: ["in_app", "os"],
     ttl: 0,
     groupBy: "sessionId",
