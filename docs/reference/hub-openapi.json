@@ -24409,7 +24409,7 @@
             }
           },
           "424": {
-            "description": "Failed dependency — a client-actionable connection failure (auth expired/absent, or a missing target). Body carries errorClass + providerRef so the caller can offer a reconnect path.",
+            "description": "Failed dependency — a client-actionable connection failure (auth expired/absent, or a missing target), or a provider-side setup (`code: PROVIDER_SETUP`, the provider's own `setupUrl` when it named one). Body carries errorClass + providerRef so the caller can offer a reconnect path.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -24417,7 +24417,7 @@
             }
           },
           "429": {
-            "description": "A pod app asked for an outward intent too often (30 per hour per key and intent): `retryAfter` seconds.",
+            "description": "A pod app asked for an outward intent too often (30 per hour per key and intent): `retryAfter` seconds. Or the provider asked to wait (`code: RATE_LIMITED`, `retryAt` when it named a time).",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
