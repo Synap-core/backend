@@ -101,7 +101,9 @@ function scannedPath(path: string): boolean {
 const matcher: Matcher = {
   scannedPath,
   countForms,
-  prefilter: ["create table", "ddlFor"],
+  // Per line, as the regex's `\s+` reads it (a tab or two spaces too).
+  prefilter: ["create[[:space:]]+table", "ddlFor"],
+  regex: true,
   ignoreCase: true,
 };
 
@@ -134,13 +136,25 @@ describe("hand-built PGlite DDL in tests only goes down (use pglite-ddl.ts)", ()
         "await client.exec(`CREATE TABLE IF NOT EXISTS x (id int)`);",
         "function ddlFor(table) { return ''; }",
         "const ddlForSkills = () => '';",
+        "let ddlForLater = () => '';",
+        "await client.exec(`create   \ttable spaced (id int)`);",
         "import { ddlFor } from './pglite-ddl';",
         "await client.exec(ddlFor(table));",
       ].join("\n"),
       "ts"
     );
-    expect(countForms(code)).toEqual({ "create table": 2, "ddlFor copy": 2 });
-    expect(total(countForms(code))).toBe(4);
+    expect(countForms(code)).toEqual({ "create table": 3, "ddlFor copy": 3 });
+    expect(total(countForms(code))).toBe(6);
+    // Every counted line holds the git prefilter's pattern (as the regex
+    // reads it), so the git route cannot miss a line the disk route counts.
+    const prefilter = new RegExp(
+      matcher.prefilter.map((p) => p.replace("[[:space:]]", "\\s")).join("|"),
+      "i"
+    );
+    for (const line of code.split("\n")) {
+      if (total(countForms(line)) === 0) continue;
+      expect(prefilter.test(line), line).toBe(true);
+    }
   });
 
   it("the path rule keeps tests and leaves the shared helper out (non-vacuous)", () => {

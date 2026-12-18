@@ -1,6 +1,13 @@
 import { describe, it, expect, afterAll } from "vitest";
-import { execFileSync } from "child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "fs";
+import { execFileSync, spawn } from "child_process";
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import {
@@ -11,9 +18,11 @@ import {
   perFile,
   readBase,
   remapCeiling,
+  run,
   scanCommit,
   scanDisk,
   whenBaseUnreadable,
+  withLock,
   type Matcher,
 } from "./ratchet-base.js";
 
@@ -227,5 +236,111 @@ describe("readBase in a shallow CI clone", () => {
       deepenSteps: [1],
     });
     expect("error" in base && base.error).toMatch(/cap reached/);
+  });
+
+  it("a second resolve reuses the first without fetching, and agrees", () => {
+    const { clone, c2 } = shallowClone();
+    const first = readBase(gitIn(clone), matcher, { env: { CI: "true" } });
+    const g = gitIn(clone);
+    const calls: string[][] = [];
+    const second = readBase(
+      (args, input, ms) => {
+        calls.push(args);
+        return g(args, input, ms);
+      },
+      matcher,
+      { env: { CI: "true" } }
+    );
+    if ("error" in first || "error" in second) throw new Error("no base");
+    expect(first.ref).toBe(c2);
+    expect(second.ref).toBe(c2);
+    expect(calls.filter((a) => a[0] === "fetch")).toEqual([]);
+  });
+
+  it("a fetch that fails says why (git's own message), not only that it failed", () => {
+    const { clone } = shallowClone();
+    raw(clone, ["remote", "set-url", "origin", "file:///nonexistent-ratchet"]);
+    const base = readBase(gitIn(clone), matcher, {
+      env: { CI: "true" },
+      pause: () => {},
+    });
+    expect("error" in base && base.error).toMatch(
+      /cannot fetch origin\/main: .*nonexistent-ratchet/
+    );
+  });
+});
+
+describe("the lock and the retry", () => {
+  it("waits for a held lock, then runs and releases", () => {
+    const lock = join(dir("lock"), "l");
+    mkdirSync(lock, { recursive: true });
+    spawn(
+      process.execPath,
+      [
+        "-e",
+        `setTimeout(() => require("fs").rmdirSync(${JSON.stringify(lock)}), 400)`,
+      ],
+      { stdio: "ignore" }
+    ).unref();
+    const t = Date.now();
+    expect(withLock(lock, () => "ran", { waitMs: 10_000 })).toBe("ran");
+    expect(Date.now() - t).toBeGreaterThanOrEqual(300);
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("breaks a stale lock at once, and gives up on a fresh one", () => {
+    const lock = join(dir("lock"), "l");
+    mkdirSync(lock, { recursive: true });
+    const old = new Date(Date.now() - 3_600_000);
+    utimesSync(lock, old, old);
+    expect(withLock(lock, () => "ran", { staleMs: 1000 })).toBe("ran");
+    mkdirSync(lock);
+    expect(() => withLock(lock, () => "ran", { waitMs: 200 })).toThrow(
+      /waited/
+    );
+    rmSync(lock, { recursive: true });
+  });
+
+  it("releases the lock when the work throws", () => {
+    const lock = join(dir("lock"), "l");
+    mkdirSync(dirname(lock));
+    expect(() =>
+      withLock(lock, () => {
+        throw new Error("boom");
+      })
+    ).toThrow("boom");
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("retries a transient git failure, not a permanent one, and keeps stderr", () => {
+    const lockErr = () => {
+      throw Object.assign(new Error("x"), {
+        stderr: Buffer.from(
+          "fatal: Unable to create '.git/shallow.lock': File exists."
+        ),
+      });
+    };
+    let n = 0;
+    const flaky = () => {
+      if (n++ < 2) lockErr();
+      return Buffer.from("");
+    };
+    expect(run(flaky, ["fetch"], undefined, 3, () => {})).toEqual({ ok: true });
+    expect(n).toBe(3);
+    let m = 0;
+    const permanent = () => {
+      m++;
+      throw Object.assign(new Error("x"), {
+        stderr: Buffer.from("fatal: bad object"),
+      });
+    };
+    expect(run(permanent, ["fetch"], undefined, 3, () => {})).toEqual({
+      ok: false,
+      err: "fatal: bad object",
+    });
+    expect(m).toBe(1);
+    const stuck = () => lockErr();
+    const r = run(stuck, ["fetch"], undefined, 2, () => {});
+    expect(!r.ok && r.err).toMatch(/shallow\.lock/);
   });
 });

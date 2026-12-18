@@ -1,5 +1,13 @@
 import { execFileSync } from "child_process";
-import { existsSync, readFileSync, readdirSync, statSync } from "fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "fs";
 import { join, relative } from "path";
 import { stripComments } from "../../../../scripts/strip-comments.mjs";
 
@@ -27,6 +35,12 @@ import { stripComments } from "../../../../scripts/strip-comments.mjs";
  *     history deepened step by step until a merge base exists; at the cap it
  *     FAILS saying so (it never falls back to main's tip, which would be a
  *     ceiling the PR may not have been cut from);
+ *   - the whole resolve (refresh, deepen, merge base) runs under one `mkdir`
+ *     lock in the git dir, and its answer is cached there for 10 minutes by
+ *     HEAD's sha: two ratchets (or workers) in one run never race for git's
+ *     `shallow.lock`, and the second reads the first's answer. Each fetch
+ *     retries a transient failure (a lock, the network), never prompts, and
+ *     reports git's own stderr when it fails;
  *   - a file renamed since the merge base (`git diff -M`) inherits its old
  *     path's ceiling, so a `git mv` is not a new file.
  */
@@ -42,8 +56,14 @@ export interface Matcher {
   scannedPath(path: string): boolean;
   /** One stripped source: each form's count. */
   countForms(code: string): Record<string, number>;
-  /** Fixed strings every counted form contains (`git grep` keeps the rest). */
+  /**
+   * What every counted form contains, per LINE (`git grep` keeps the other
+   * files): fixed strings, or POSIX extended patterns with `regex`. A form
+   * split across lines is counted on disk but never by the git side, which
+   * can only make a PR's count higher than main's, never hide one.
+   */
   prefilter: readonly string[];
+  regex?: boolean;
   ignoreCase?: boolean;
 }
 export type Git = (
@@ -64,6 +84,12 @@ export const gitIn =
     execFileSync("git", args, {
       cwd,
       input,
+      // Never prompt, never block on a credential or a host key.
+      env: {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? "ssh -o BatchMode=yes",
+      },
       stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
       timeout: timeoutMs,
       maxBuffer: 512 * 1024 * 1024,
@@ -122,7 +148,7 @@ export function scanCommit(git: Git, ref: string, m: Matcher): Scan {
       "grep",
       "-l",
       ...(m.ignoreCase ? ["-i"] : []),
-      "-F",
+      m.regex ? "-E" : "-F",
       ...m.prefilter.flatMap((p) => ["-e", p]),
       ref,
       "--",
@@ -236,14 +262,90 @@ export function whenBaseUnreadable(env: NodeJS.ProcessEnv): "fail" | "skip" {
 /** Commits to deepen by, in turn, until HEAD and origin/main meet. */
 export const DEEPEN_STEPS = [50, 200, 800, 3200];
 
-const tryGit = (git: Git, args: string[], timeoutMs?: number): boolean => {
-  try {
-    git(args, undefined, timeoutMs);
-    return true;
-  } catch {
-    return false;
-  }
+export const LOCK_WAIT_MS = 120_000;
+export const LOCK_STALE_MS = 5 * 60_000;
+export const CACHE_TTL_MS = 10 * 60_000;
+const RENAME_LIMIT = 20_000;
+
+export const sleepSync = (ms: number) =>
+  void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+const errText = (e: unknown): string => {
+  const x = e as { stderr?: Buffer | string; message?: string };
+  const text = (x.stderr ? x.stderr.toString() : "").trim();
+  return (text || String(x.message ?? e)).replace(/\s+/g, " ").slice(0, 300);
 };
+
+/** A lock held by another git, or the network: worth one more try. */
+const TRANSIENT =
+  /\.lock|Unable to create|File exists|Could not resolve|Connection (?:reset|refused|timed out)|timed out|ETIMEDOUT|early EOF|RPC failed|unable to access|Temporary failure|\b50[234]\b/i;
+
+type Ran = { ok: true } | { ok: false; err: string };
+
+/** Runs git; a transient failure (a lock, the network) is retried with backoff. */
+export function run(
+  git: Git,
+  args: string[],
+  timeoutMs?: number,
+  attempts = 3,
+  pause: (ms: number) => void = sleepSync
+): Ran {
+  let err = "";
+  for (let i = 0; i < attempts; i++) {
+    try {
+      git(args, undefined, timeoutMs);
+      return { ok: true };
+    } catch (e) {
+      err = errText(e);
+      if (!TRANSIENT.test(err) || i === attempts - 1) break;
+      pause(500 * 2 ** i);
+    }
+  }
+  return { ok: false, err };
+}
+
+/**
+ * Runs `fn` while holding an atomic cross-process lock (`mkdir`): two vitest
+ * workers resolving the base in one clone would otherwise race for git's own
+ * `shallow.lock`. Waits with backoff, breaks a lock older than `staleMs`,
+ * always releases.
+ */
+export function withLock<T>(
+  lockDir: string,
+  fn: () => T,
+  o: { waitMs?: number; staleMs?: number } = {}
+): T {
+  const waitMs = o.waitMs ?? LOCK_WAIT_MS;
+  const staleMs = o.staleMs ?? LOCK_STALE_MS;
+  const start = Date.now();
+  let pause = 50;
+  for (;;) {
+    try {
+      mkdirSync(lockDir);
+      break;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      try {
+        if (Date.now() - statSync(lockDir).mtimeMs > staleMs) {
+          rmSync(lockDir, { recursive: true, force: true });
+          continue;
+        }
+      } catch {
+        continue; // released between the mkdir and the stat
+      }
+      if (Date.now() - start > waitMs) {
+        throw new Error(`waited ${waitMs}ms for the lock ${lockDir}`);
+      }
+      sleepSync(pause);
+      pause = Math.min(pause * 2, 1000);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    rmSync(lockDir, { recursive: true, force: true });
+  }
+}
 
 export interface Base {
   ref: string;
@@ -257,6 +359,94 @@ export interface BaseOptions {
   remote?: string;
   branch?: string;
   deepenSteps?: readonly number[];
+  lock?: { waitMs?: number; staleMs?: number };
+  /** Test seam: the retry pause. */
+  pause?: (ms: number) => void;
+}
+
+interface Resolve {
+  remote: string;
+  branch: string;
+  ci: boolean;
+  steps: readonly number[];
+  pause: (ms: number) => void;
+}
+
+/** The merge base of HEAD and the remote's main, fetched and deepened as needed. */
+function resolveRef(git: Git, o: Resolve): string | { error: string } {
+  const tracking = `${o.remote}/${o.branch}`;
+  const refspec = `+${o.branch}:refs/remotes/${tracking}`;
+  const text = (args: string[]) => git(args).toString("utf8").trim();
+  const mergeBase = (): string | { error: string } => {
+    try {
+      return text(["merge-base", "HEAD", tracking]);
+    } catch (e) {
+      return { error: errText(e) };
+    }
+  };
+  const fetchMain = (extra: string[], ms: number) =>
+    run(
+      git,
+      ["fetch", "-q", "--no-tags", ...extra, o.remote, refspec],
+      ms,
+      3,
+      o.pause
+    );
+  const stale = (why: string) =>
+    console.warn(
+      `ratchet-base: could not refresh ${tracking} (${why}); the ceiling it gives may be stale`
+    );
+
+  let shallow = false;
+  try {
+    shallow = text(["rev-parse", "--is-shallow-repository"]) === "true";
+  } catch {
+    // an old git: treat as a full clone
+  }
+
+  if (!shallow) {
+    // Refresh, so a stale tracking ref is never the ceiling. Offline: say so.
+    const r = fetchMain([], 60_000);
+    if (!r.ok) stale(r.err);
+    const found = mergeBase();
+    return typeof found === "string"
+      ? found
+      : { error: `no merge base with ${tracking}: ${found.error}` };
+  }
+
+  // A shallow clone: main's tip, then deepen until HEAD and main meet.
+  const fresh = fetchMain(["--depth=1"], 120_000);
+  if (!fresh.ok) {
+    if (o.ci) return { error: `cannot fetch ${tracking}: ${fresh.err}` };
+    stale(fresh.err);
+  }
+  const head = text(["rev-parse", "HEAD"]);
+  let found = mergeBase();
+  let headErr = "";
+  let deepened = 0;
+  for (const n of o.steps) {
+    if (typeof found === "string") break;
+    const deepen = ["fetch", "-q", "--no-tags", `--deepen=${n}`, o.remote];
+    // Main and HEAD each deepen on their own: a boundary only moves when its
+    // own commit is named, and one refused fetch must not stop the other.
+    const m = fetchMain([`--deepen=${n}`], 300_000);
+    if (!m.ok) {
+      return { error: `cannot deepen ${tracking} by ${n} commits: ${m.err}` };
+    }
+    const h = run(git, [...deepen, head], 300_000, 3, o.pause);
+    if (!h.ok) headErr = h.err;
+    deepened += n;
+    found = mergeBase();
+  }
+  if (typeof found === "string") return found;
+  return {
+    error:
+      `no merge base with ${tracking} after deepening by ${deepened} commits (cap reached)` +
+      (headErr
+        ? `; deepening HEAD ${head.slice(0, 10)} failed: ${headErr}`
+        : "") +
+      `: ${found.error}`,
+  };
 }
 
 /** Main's tree at the merge base with origin/main (see the header). */
@@ -269,69 +459,89 @@ export function readBase(
   const remote = opts.remote ?? "origin";
   const branch = opts.branch ?? "main";
   const tracking = `${remote}/${branch}`;
-  const refspec = `+${branch}:refs/remotes/${tracking}`;
-  const ci = whenBaseUnreadable(env) === "fail";
-  const text = (args: string[]) => git(args).toString("utf8").trim();
-  const shallow =
-    tryGit(git, ["rev-parse", "--is-shallow-repository"]) &&
-    text(["rev-parse", "--is-shallow-repository"]) === "true";
-
-  // A full clone: refresh the tracking ref, so a stale one is never the
-  // ceiling. Best effort (offline, the ref it has is used).
-  if (!shallow) {
-    tryGit(git, ["fetch", "-q", "--no-tags", remote, refspec], 60_000);
-  }
-
-  const mergeBase = (): string | { error: string } => {
-    try {
-      return text(["merge-base", "HEAD", tracking]);
-    } catch (e) {
-      return { error: String(e) };
-    }
+  const pause = opts.pause ?? sleepSync;
+  const o: Resolve = {
+    remote,
+    branch,
+    ci: whenBaseUnreadable(env) === "fail",
+    steps: opts.deepenSteps ?? DEEPEN_STEPS,
+    pause,
   };
-  let found = mergeBase();
-  if (typeof found !== "string") {
-    if (!ci) {
-      return { error: `no merge base with ${tracking}: ${found.error}` };
-    }
-    // CI: main's tip, then deepen until HEAD and main meet.
-    if (
-      !tryGit(
-        git,
-        ["fetch", "-q", "--no-tags", "--depth=1", remote, refspec],
-        120_000
-      )
-    ) {
-      return { error: `cannot fetch ${tracking}` };
-    }
-    const head = text(["rev-parse", "HEAD"]);
-    const steps = opts.deepenSteps ?? DEEPEN_STEPS;
-    let deepened = 0;
-    for (const n of steps) {
-      const deepen = ["fetch", "-q", "--no-tags", `--deepen=${n}`, remote];
-      // Main and HEAD each deepen on their own: a boundary only moves when
-      // its own commit is named, and one refused fetch must not stop the other.
-      const mainOk = tryGit(git, [...deepen, refspec], 300_000);
-      tryGit(git, [...deepen, head], 300_000);
-      if (!mainOk)
-        return { error: `cannot deepen ${tracking} by ${n} commits` };
-      deepened += n;
-      found = mergeBase();
-      if (typeof found === "string") break;
-    }
-    if (typeof found !== "string") {
-      return {
-        error: `no merge base with ${tracking} after deepening by ${deepened} commits (cap reached): ${found.error}`,
-      };
-    }
+  const has = (spec: string) =>
+    run(git, ["cat-file", "-e", spec], undefined, 1).ok;
+
+  let dir: string | null = null;
+  try {
+    dir = git(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+      .toString("utf8")
+      .trim();
+  } catch {
+    // no common dir to lock in: resolve unlocked
   }
+  let head = "";
+  try {
+    head = git(["rev-parse", "HEAD"]).toString("utf8").trim();
+  } catch (e) {
+    return { error: `no HEAD: ${errText(e)}` };
+  }
+
+  // One resolve at a time per clone, and its answer shared: the second
+  // ratchet of a run (or another worker) reuses it without fetching.
+  const cachePath = dir ? join(dir, "ratchet-base.cache.json") : null;
+  const resolve = (): string | { error: string } => {
+    if (cachePath && existsSync(cachePath)) {
+      try {
+        const c = JSON.parse(readFileSync(cachePath, "utf8")) as {
+          head: string;
+          tracking: string;
+          ref: string;
+          at: number;
+        };
+        if (
+          c.head === head &&
+          c.tracking === tracking &&
+          Date.now() - c.at < CACHE_TTL_MS &&
+          has(`${c.ref}^{tree}`)
+        ) {
+          return c.ref;
+        }
+      } catch {
+        // unreadable cache: resolve again
+      }
+    }
+    const r = resolveRef(git, o);
+    if (typeof r === "string" && cachePath) {
+      try {
+        writeFileSync(
+          cachePath,
+          JSON.stringify({ head, tracking, ref: r, at: Date.now() })
+        );
+      } catch {
+        // a read-only git dir: no cache, still correct
+      }
+    }
+    return r;
+  };
+  let found: string | { error: string };
+  try {
+    found = dir
+      ? withLock(join(dir, "ratchet-base.lock"), resolve, opts.lock)
+      : resolve();
+  } catch (e) {
+    return { error: `ratchet base: ${errText(e)}` };
+  }
+  if (typeof found !== "string") return found;
   const ref = found;
 
-  const has = (spec: string) => tryGit(git, ["cat-file", "-e", spec]);
   if (!has(`${ref}^{tree}`)) {
-    if (!tryGit(git, ["fetch", "-q", "--no-tags", "--depth=1", remote, ref])) {
-      return { error: `cannot fetch ${ref}` };
-    }
+    const f = run(
+      git,
+      ["fetch", "-q", "--no-tags", "--depth=1", remote, ref],
+      undefined,
+      3,
+      pause
+    );
+    if (!f.ok) return { error: `cannot fetch ${ref}: ${f.err}` };
     if (!has(`${ref}^{tree}`)) {
       return { error: `${ref} is not in this clone, even after fetching it` };
     }
@@ -339,6 +549,8 @@ export function readBase(
   try {
     const renames = parseRenames(
       git([
+        "-c",
+        `diff.renameLimit=${RENAME_LIMIT}`,
         "diff",
         "-M",
         "--name-status",
@@ -351,6 +563,6 @@ export function readBase(
     );
     return { ref, scan: scanCommit(git, ref, m), renames };
   } catch (scanError) {
-    return { error: `cannot scan ${ref}: ${scanError}` };
+    return { error: `cannot scan ${ref}: ${errText(scanError)}` };
   }
 }
