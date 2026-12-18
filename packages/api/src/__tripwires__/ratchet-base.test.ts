@@ -25,7 +25,7 @@ import {
 
 const matcher: Matcher = {
   scannedPath: (p) => p.startsWith("packages/") && p.endsWith(".ts"),
-  countForms: (code) => {
+  countForms: (code): Record<string, number> => {
     const n = [...code.matchAll(/\bMARKER\(/g)].length;
     return n > 0 ? { marker: n } : {};
   },
