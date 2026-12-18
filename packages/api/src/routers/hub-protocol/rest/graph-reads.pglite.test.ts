@@ -231,10 +231,13 @@ beforeAll(async () => {
       [randomUUID(), ws, owner]
     );
   }
+  // `origin` set as on a pod (NOT NULL, default 'unknown'; this DDL carries
+  // no defaults): the slug resolver skips probe kinds with
+  // `origin <> 'probe'`, which a NULL origin never passes.
   await q(
-    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints)
-     values ($1,'note','Note','kind','system','workspace',true,'{}'::jsonb),
-            ($2,'person','Person','kind','system','pod',true,'{}'::jsonb)`,
+    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints, origin)
+     values ($1,'note','Note','kind','system','workspace',true,'{}'::jsonb,'core'),
+            ($2,'person','Person','kind','system','pod',true,'{}'::jsonb,'core')`,
     [NOTE, PERSON]
   );
   // `note`'s schema: a lifecycle select, a due date, a plain text.
