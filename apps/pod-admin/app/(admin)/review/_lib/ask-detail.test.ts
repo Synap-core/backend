@@ -294,9 +294,12 @@ describe("askView — one control per mode", () => {
   });
 
   it("form: a control per field, constraints kept, credential fields dropped", () => {
-    const c = askView(slot(form)).control;
+    const view = askView(slot(form));
+    const c = view.control;
     if (c.mode !== "form") throw new Error("form");
-    expect(c.title).toBe("Billing details");
+    // The form's title is the card's heading, said once (plan 25a50ba4 L2).
+    expect(view.heading).toBe("Billing details");
+    expect(c).not.toHaveProperty("title");
     expect(c.fields.map((f) => [f.key, f.control, f.inputType])).toEqual([
       ["email", "text", "email"],
       ["seats", "number", "text"],

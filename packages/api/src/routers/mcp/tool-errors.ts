@@ -21,6 +21,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
+import { limitEnhanceOfError } from "../../services/access-requests/limit-enhance.js";
 
 const logger: any = createLogger({ module: "mcp-tool-errors" });
 
@@ -216,5 +217,16 @@ export function toSafeToolError(
   // carry actionable prose. `.message` never contains a stack trace.
   const message = err instanceof Error ? err.message : String(err);
   logger.warn({ err, toolName }, "MCP tool error");
+  // A LIMIT (no such kind or capability here) carries the marketplace offer,
+  // the same `enhance` block Hub REST adds to its body: its suggestion leads
+  // (so a long message cannot cut it off), then the block as JSON the model
+  // can read field by field (`limit-enhance.ts`).
+  const enhance = limitEnhanceOfError(err);
+  if (enhance) {
+    const text = message.includes(enhance.suggestion)
+      ? message.slice(0, 1200)
+      : `${message.slice(0, 500)} ${enhance.suggestion}`;
+    return toolError(`${text}\nenhance: ${JSON.stringify(enhance)}`);
+  }
   return toolError(message.slice(0, 500));
 }

@@ -626,6 +626,120 @@ describe("M6: an agent may only PROPOSE withdrawing a slot handed to the person"
     ]);
   });
 
+  it("its OWN question withdrawn closes its room question and its pointer, and is recorded (live 17 Dec 2026)", async () => {
+    const channelId = randomUUID();
+    const roomQuestion = async (
+      slotLabel: string,
+      o: { by?: string; answer?: Record<string, unknown> } = {}
+    ) => {
+      const id = randomUUID();
+      await q(
+        `insert into messages (id, channel_id, content, author_type, metadata, routed_teammate_id, timestamp)
+         values ($1, $2, 'Call it Aurora?', 'ai_agent', $3::jsonb, $4, now())`,
+        [
+          id,
+          channelId,
+          JSON.stringify({
+            roomPost: {
+              kind: "question",
+              slotLabel,
+              ...(o.answer ? { answer: o.answer } : {}),
+            },
+          }),
+          o.by ?? AGENT,
+        ]
+      );
+      return id;
+    };
+    // Filed on the slot in other case (the post door keeps what was passed).
+    const onSlot = await roomQuestion("pick the release NAME");
+    // CONTROL: a question on another slot stays open.
+    const other = await roomQuestion("Something else");
+    // CONTROL: the same slot, but the person already ANSWERED it: the answer
+    // got there first and stands (never re-stamped withdrawn).
+    const answered = await roomQuestion("Pick the release name", {
+      answer: { text: "Aurora", answeredAt: "2026-12-17T10:00:00.000Z" },
+    });
+    // CONTROL: the same slot, asked by ANOTHER agent: not this agent's to
+    // withdraw.
+    const othersOnSlot = await roomQuestion("Pick the release name", {
+      by: randomUUID(),
+    });
+    const sessionId = await seedQuestion({ askedBy: AGENT }, channelId);
+    await q(
+      `insert into notifications (id, user_id, type, category, priority, title, body, source_type, source_id, actions, status, created_at)
+       values ($1, $2, 'session.needs_you', 'inbox', 'high', 'Needs you', '', 'session', $3, '[]'::jsonb, 'unread', now())`,
+      [randomUUID(), USER, sessionId]
+    );
+    const disposition = async (id: string) =>
+      (
+        await q<{ closed: { reason?: string; by?: string } | null }>(
+          `select metadata -> 'roomPost' -> 'closed' as closed from messages where id = $1`,
+          [id]
+        )
+      ).rows[0]!.closed;
+    const pointer = async () =>
+      (
+        await q<{ status: string }>(
+          `select status from notifications where source_id = $1 and type = 'session.needs_you'`,
+          [sessionId]
+        )
+      ).rows[0]!.status;
+
+    const res = await retire(sessionId);
+    expect(
+      (res as { retireOutput?: { result: string } }).retireOutput?.result
+    ).toBe("retired");
+    // The room question on that slot is closed WITHDRAWN, by the agent.
+    expect(await disposition(onSlot)).toMatchObject({
+      reason: "withdrawn",
+      by: AGENT,
+    });
+    // The other question still waits, so the session still waits on the
+    // person: its pointer stays.
+    expect(await disposition(other)).toBeNull();
+    expect(await disposition(answered)).toBeNull();
+    expect(await disposition(othersOnSlot)).toBeNull();
+    expect(await pointer()).toBe("unread");
+    // The withdrawal is OWED to the session's history, naming the question.
+    // Read from the outbox: this suite's event log is a no-op (the
+    // `eventRepository` mock), so the delivered `events` row never lands.
+    const facts = (
+      await q<{ data: Record<string, unknown> }>(
+        `select payload -> 'data' as data from event_outbox where type = 'focus_session.question_withdrawn.completed' and subject_key = $1`,
+        [`focus_session:${sessionId}`]
+      )
+    ).rows;
+    expect(facts.map((f) => f.data)).toEqual([
+      expect.objectContaining({
+        expectedLabel: QUESTION.label,
+        questionId: onSlot,
+        // Every question it closed, and only those (the answered one and
+        // the other agent's stay out).
+        questionIds: [onSlot],
+        withdrawnBy: AGENT,
+        handedBack: false,
+      }),
+    ]);
+
+    // Once nothing waits on the person, the pointer leaves the bell.
+    const second = await seedQuestion({ askedBy: AGENT }, randomUUID());
+    await q(
+      `insert into notifications (id, user_id, type, category, priority, title, body, source_type, source_id, actions, status, created_at)
+       values ($1, $2, 'session.needs_you', 'inbox', 'high', 'Needs you', '', 'session', $3, '[]'::jsonb, 'unread', now())`,
+      [randomUUID(), USER, second]
+    );
+    await retire(second);
+    expect(
+      (
+        await q<{ status: string }>(
+          `select status from notifications where source_id = $1 and type = 'session.needs_you'`,
+          [second]
+        )
+      ).rows[0]!.status
+    ).toBe("actioned");
+  });
+
   it("the pod-posed gate (no asker) proposes, named for what it is", async () => {
     const sessionId = await seedWithSlots();
     const res = await updateFocusSession({

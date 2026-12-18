@@ -11,6 +11,8 @@ export default defineConfig({
     "scripts/backfill-app-access": "src/scripts/backfill-app-access-cli.ts",
     "scripts/backfill-fal-bookmarks":
       "src/scripts/backfill-fal-bookmarks-cli.ts",
+    "scripts/enqueue-entity-embeddings":
+      "src/scripts/enqueue-entity-embeddings-cli.ts",
   },
   format: ["esm"],
   sourcemap: true,

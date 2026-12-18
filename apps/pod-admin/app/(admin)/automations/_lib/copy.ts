@@ -52,6 +52,19 @@ export const en = {
   "obj.moves": "Its moves",
   "obj.turnOn.body":
     "From now on the pod applies it, for everyone in this pod, each time its trigger happens.",
+  "move.menu": "More for {name}",
+  "move.item": "Move to a space…",
+  "move.title": "Move “{name}” to another space?",
+  "move.body":
+    "It runs from the space you pick. If that space lacks its webhook source, or its trigger watches a project, record or channel kept elsewhere, nothing moves and the pod says what is missing.",
+  "move.to": "Space",
+  "move.confirm": "Move",
+  "move.none": "There is no other space to move it to.",
+  "move.done": "Moved “{name}” to {space}",
+  "move.doneLapsed":
+    "Moved “{name}” to {space}. It now runs under its agent’s rules until its owner saves it again.",
+  "move.proposed": "Sent the move of “{name}” for review",
+  "move.failed": "That didn’t work.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -100,6 +113,19 @@ export const fr: Catalog<typeof en> = {
   "obj.moves": "Ses mouvements",
   "obj.turnOn.body":
     "Dès maintenant, le pod l’applique, pour tout le monde dans ce pod, à chaque fois que son déclencheur se produit.",
+  "move.menu": "Plus pour {name}",
+  "move.item": "Déplacer vers un espace…",
+  "move.title": "Déplacer « {name} » vers un autre espace ?",
+  "move.body":
+    "Elle s’exécute depuis l’espace que vous choisissez. Si cet espace n’a pas sa source webhook, ou si son déclencheur surveille un projet, un enregistrement ou un canal gardé ailleurs, rien n’est déplacé et le pod dit ce qui manque.",
+  "move.to": "Espace",
+  "move.confirm": "Déplacer",
+  "move.none": "Il n’y a pas d’autre espace où la déplacer.",
+  "move.done": "« {name} » déplacée vers {space}",
+  "move.doneLapsed":
+    "« {name} » déplacée vers {space}. Elle suit désormais les règles de son agent jusqu’à ce que la personne à qui elle appartient l’enregistre à nouveau.",
+  "move.proposed": "Le déplacement de « {name} » a été envoyé pour examen",
+  "move.failed": "Cela n’a pas fonctionné.",
 };
 
 /** The automations' translator, in the ambient catalog locale. */

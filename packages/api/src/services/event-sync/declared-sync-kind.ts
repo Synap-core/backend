@@ -43,13 +43,16 @@ import {
   shapeProfiles,
   skipWhenReason,
   writeShape,
+  writesChannelRecords,
 } from "./shape-writers.js";
+import type { FailureErrorClass } from "@synap-core/types/failures";
 import {
   SKIP_REASONS,
   intakeRuleReason,
   tallySkip,
   type SyncSkipCounts,
 } from "./sync-skips.js";
+import { skippedItem, type SkippedItem } from "./skip-samples.js";
 
 /**
  * What this context runs: the mapping declared on its row (else the built-in)
@@ -60,7 +63,7 @@ import {
 export function kindReadFor(
   ctx: Pick<
     SyncKindContext,
-    "provider" | "kind" | "toolMetadata" | "connectionId"
+    "provider" | "kind" | "toolMetadata" | "connectionSync"
   >,
   builtIn: SyncKindMapping
 ): { mapping: SyncKindMapping; exclude: IntakeRule[] } {
@@ -68,7 +71,7 @@ export function kindReadFor(
     ctx.provider,
     ctx.kind,
     ctx.toolMetadata,
-    ctx.connectionId
+    ctx.connectionSync?.intake
   );
   if (read.status === "invalid") {
     throw new SyncReadError(read.message, read.verb, {
@@ -84,7 +87,7 @@ export function kindReadFor(
 export function mappingFor(
   ctx: Pick<
     SyncKindContext,
-    "provider" | "kind" | "toolMetadata" | "connectionId"
+    "provider" | "kind" | "toolMetadata" | "connectionSync"
   >,
   builtIn: SyncKindMapping
 ): SyncKindMapping {
@@ -143,7 +146,92 @@ export function mappingParams(
   return params;
 }
 
+/**
+ * A full-content read that failed for a reason no other record would escape
+ * (the verb is not there or not allowed, the connection is gone, the provider
+ * asks to wait): the kind fails where the person sees it, and the run's page
+ * is read again next time. Any other failure is that one record's.
+ */
+const DETAIL_FAILS_THE_KIND = new Set<FailureErrorClass>([
+  "auth",
+  "no_connection",
+  "not_connected",
+  "permission",
+  "target_missing",
+  "kind_missing",
+  "transient",
+]);
+
+/** How many full-content reads run at once (the list verb's expand uses 5). */
+const DETAIL_CONCURRENCY = 5;
+
+/**
+ * Each record's full-content read (`read.detail`), for the records the
+ * mapping's `skipWhen` and the person's intake rules let in: a skipped record
+ * costs no read. Returns the page's records with the result set under
+ * `detail.into` (`{ error }` for a record whose own read failed).
+ */
+export async function readRecordDetails(
+  ctx: SyncKindContext,
+  mapping: SyncKindMapping,
+  items: unknown[],
+  exclude: readonly IntakeRule[]
+): Promise<unknown[]> {
+  if (mapping.form !== "thread") return items;
+  const detail = mapping.read.detail;
+  const out = [...items];
+  const todo: number[] = [];
+  items.forEach((item, i) => {
+    if (intakeSkip(mapping, item, exclude)) return;
+    if (readText(item, mapping.record.id)) todo.push(i);
+  });
+  let next = 0;
+  const worker = async () => {
+    while (next < todo.length) {
+      const i = todo[next++]!;
+      const item = items[i] as Record<string, unknown>;
+      const id = readText(item, mapping.record.id)!;
+      let result: unknown;
+      try {
+        result = await readVerbPage(
+          ctx,
+          detail.verb,
+          fillParams(detail.params, { id })
+        );
+      } catch (err) {
+        if (
+          !(err instanceof SyncReadError) ||
+          DETAIL_FAILS_THE_KIND.has(err.failure.errorClass)
+        ) {
+          throw err;
+        }
+        result = { error: err.message };
+      }
+      out[i] = { ...item, [detail.into]: result };
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(DETAIL_CONCURRENCY, todo.length) }, worker)
+  );
+  return out;
+}
+
 export async function fetchDeclaredPage(
+  ctx: SyncKindContext,
+  req: SyncFetchRequest,
+  mapping: SyncKindMapping,
+  exclude: readonly IntakeRule[] = []
+): Promise<SyncFetchPage> {
+  const page = await fetchListPage(ctx, req, mapping);
+  // The bodies are read only by a run that writes the records.
+  if (!req.records || !writesChannelRecords(mapping)) return page;
+  return {
+    ...page,
+    items: await readRecordDetails(ctx, mapping, page.items, exclude),
+  };
+}
+
+async function fetchListPage(
   ctx: SyncKindContext,
   req: SyncFetchRequest,
   mapping: SyncKindMapping
@@ -209,16 +297,30 @@ export function intakeOutcome(
   provider: string,
   exclude: readonly IntakeRule[]
 ): IntakeOutcome {
+  const skipped = intakeSkip(mapping, item, exclude);
+  if (skipped) return skipped;
+  const written = writeShape(mapping, item, provider);
+  if (isShapeSkip(written)) return { outcome: "mapping", skip: written.skip };
+  if (
+    written.graph.entities.length === 0 &&
+    !(written.graph.records?.length ?? 0)
+  ) {
+    return { outcome: "mapping", skip: SKIP_REASONS.nothingToWrite };
+  }
+  return { outcome: "in", graph: written.graph };
+}
+
+/** The first two steps of `intakeOutcome`: the author's `skipWhen`, then the person's rules. */
+function intakeSkip(
+  mapping: SyncKindMapping,
+  item: unknown,
+  exclude: readonly IntakeRule[]
+): Exclude<IntakeOutcome, { outcome: "in" }> | null {
   const authored = mapping.record.skipWhen.find((c) => conditionHolds(item, c));
   if (authored) return { outcome: "mapping", skip: skipWhenReason(authored) };
   const rule = skippingRule(exclude, item);
   if (rule) return { outcome: "rule", rule };
-  const written = writeShape(mapping, item, provider);
-  if (isShapeSkip(written)) return { outcome: "mapping", skip: written.skip };
-  if (written.graph.entities.length === 0) {
-    return { outcome: "mapping", skip: SKIP_REASONS.nothingToWrite };
-  }
-  return { outcome: "in", graph: written.graph };
+  return null;
 }
 
 export function mapDeclaredItems(
@@ -230,21 +332,33 @@ export function mapDeclaredItems(
   const graph = emptySyncGraph();
   const counts = { skipped: 0, skippedBy: {} as SyncSkipCounts };
   const skippedByRule: Record<string, number> = {};
+  // Each whole item skipped, under the reason it is counted by: the run
+  // keeps the newest of them per reason (`mergeSkipSamples`).
+  const skippedItems: SkippedItem[] = [];
   for (const item of items) {
     const result = intakeOutcome(mapping, item, provider, exclude);
     if (result.outcome === "in") {
       mergeSyncGraph(graph, result.graph);
-    } else if (result.outcome === "mapping") {
-      tallySkip(counts, result.skip);
-    } else {
-      tallySkip(counts, intakeRuleReason(result.rule.key));
+      continue;
+    }
+    const reason =
+      result.outcome === "mapping"
+        ? result.skip
+        : intakeRuleReason(result.rule.key);
+    tallySkip(counts, reason);
+    const sample = skippedItem(mapping, item, reason);
+    if (sample) skippedItems.push(sample);
+    if (result.outcome === "rule") {
       skippedByRule[result.rule.key] =
         (skippedByRule[result.rule.key] ?? 0) + 1;
     }
   }
-  return Object.keys(skippedByRule).length > 0
-    ? { graph, ...counts, skippedByRule }
-    : { graph, ...counts };
+  return {
+    graph,
+    ...counts,
+    ...(Object.keys(skippedByRule).length > 0 ? { skippedByRule } : {}),
+    ...(skippedItems.length > 0 ? { skippedItems } : {}),
+  };
 }
 
 /** One record of a dry run: its id in the provider and what it would become. */
@@ -329,13 +443,17 @@ export function registerDeclaredSyncKind(
     kind: decl.kind,
     defaults: decl.defaults,
     ...shapeProfiles(builtIn),
+    // A declared mapping keeps the built-in's form, so this holds for the row.
+    ...(writesChannelRecords(builtIn) ? { writesRecords: true } : {}),
     ...(decl.findExisting ? { findExisting: decl.findExisting } : {}),
     ...(decl.refreshExisting ? { refreshExisting: decl.refreshExisting } : {}),
     ...(decl.brokered !== undefined ? { brokered: decl.brokered } : {}),
     ...(decl.scheduled !== undefined ? { scheduled: decl.scheduled } : {}),
     // async: an invalid declaration rejects the page, as a failed read does.
-    fetchPage: async (ctx, req) =>
-      fetchDeclaredPage(ctx, req, mappingFor(ctx, builtIn)),
+    fetchPage: async (ctx, req) => {
+      const { mapping, exclude } = kindReadFor(ctx, builtIn);
+      return fetchDeclaredPage(ctx, req, mapping, exclude);
+    },
     mapItems: (items, ctx) => {
       const { mapping, exclude } = ctx
         ? kindReadFor(ctx, builtIn)

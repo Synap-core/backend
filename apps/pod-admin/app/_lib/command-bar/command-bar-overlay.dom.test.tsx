@@ -90,7 +90,10 @@ vi.mock("../object/content/use-host-modules", () => ({
 vi.mock("next-themes", () => ({
   useTheme: () => ({ resolvedTheme: "light" }),
 }));
-vi.mock("../../../lib/i18n/locale-provider", () => ({
+vi.mock("../../../lib/i18n/locale-provider", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../../lib/i18n/locale-provider")
+  >()),
   useConsoleLocale: () => "en",
 }));
 vi.mock("../object/content/module-frame", async (importOriginal) => {
@@ -133,7 +136,9 @@ import {
   FRAME_COMMAND_BAR_DISMISS_TYPE,
   FRAME_COMMAND_BAR_TYPE,
   type CommandBarContext,
+  type CommandBarPage,
 } from "@synap-core/types/cell-bridge";
+import { routeAccess } from "../../../lib/route-policy";
 import {
   CommandBarProvider,
   useCommandBar,
@@ -206,23 +211,27 @@ function withProbeFrame(
     set: ((s: CommandBarFrameState) => void) | null;
     mounts: number;
     context: CommandBarContext | null;
+    pages: readonly CommandBarPage[] | undefined;
     controls: CommandBarControls | null;
     resolve: (slot: CommandBarSlot) => void;
   } = {
     set: null,
     mounts: 0,
     context: null,
+    pages: undefined,
     controls: null,
     resolve: () => {},
   };
   function ProbeFrame(props: {
     open: boolean;
     query?: string;
+    pages?: readonly CommandBarPage[];
     context: CommandBarContext;
     onState: (s: CommandBarFrameState) => void;
   }) {
     report.set = (s) => act(() => props.onState(s));
     report.context = props.context;
+    report.pages = props.pages;
     useEffect(() => {
       report.mounts += 1;
     }, []);
@@ -325,6 +334,22 @@ describe("the resolved bar in the provider", () => {
     );
     expect(q("[data-probe-frame]")?.getAttribute("data-query")).toBe("");
     expect(q("[data-builtin]")?.getAttribute("data-builtin")).toBe("closed");
+  });
+
+  it("the cell is handed pod admin's pages the viewer may open, from the page's scope (frame contract 41)", () => {
+    const space = "0b7e8c1a-1111-4a5b-9c3d-000000000001";
+    const frame = withProbeFrame(
+      { kind: "cell", cellKey: KEY },
+      { workspaceId: space, projectId: null, anchor: null }
+    );
+    const pages = frame.pages ?? [];
+    expect(pages.length).toBeGreaterThan(0);
+    // The provider's role is a member's: no page the route policy keeps
+    // for admins, and the space's own Home first, as a member opens it.
+    for (const p of pages)
+      expect(routeAccess(p.path.split("?")[0]!), p.path).not.toBe("admin");
+    expect(pages[0]?.path).toBe(`/open/workspace/${space}`);
+    expect(pages.map((p) => p.path)).toContain("/home");
   });
 
   it("words handed over before the cell is ready open pod admin's bar ON them", () => {
@@ -546,6 +571,60 @@ describe("the real overlay frame", () => {
     });
     act(() => root!.render(draw(false, undefined, CONTEXT, "crm")));
     expect(shows().at(-1)).not.toHaveProperty("query");
+  });
+
+  it("tells the cell the host's pages on a show, never on a hide (frame contract 41)", () => {
+    h.cell = {
+      data: {
+        rendererType: "frame",
+        rendererSource: "export default function Bar() { return null; }",
+      },
+      error: null,
+    };
+    h.modules = {
+      state: "ready",
+      setSha256: "a",
+      modules: MODULES,
+      kitExports: [],
+    };
+    const pages = [
+      { id: "page:members", title: "Members", path: "/members" },
+      { id: "page:home", title: "Home", path: "/home", keywords: ["start"] },
+    ];
+    const drawPages = (open: boolean) => (
+      <CommandBarFrame
+        cellKey={KEY}
+        open={open}
+        pages={pages}
+        context={CONTEXT}
+        onClose={() => undefined}
+        onState={() => undefined}
+      />
+    );
+    mount(drawPages(false));
+    const win = (q("iframe") as HTMLIFrameElement).contentWindow!;
+    const mounted = new MessageEvent("message", {
+      data: { type: "synap:mounted" },
+      origin: "null",
+    });
+    Object.defineProperty(mounted, "source", { value: win });
+    act(() => {
+      window.dispatchEvent(mounted);
+    });
+    const shows = () =>
+      h.posted.filter(
+        (m) => (m as { type?: unknown }).type === FRAME_COMMAND_BAR_TYPE
+      );
+    expect(shows().at(-1)).not.toHaveProperty("pages");
+    act(() => root!.render(drawPages(true)));
+    expect(shows().at(-1)).toEqual({
+      type: FRAME_COMMAND_BAR_TYPE,
+      open: true,
+      context: CONTEXT,
+      pages,
+    });
+    act(() => root!.render(drawPages(false)));
+    expect(shows().at(-1)).not.toHaveProperty("pages");
   });
 
   it("a cell whose read fails is a failed boot, with no frame", () => {

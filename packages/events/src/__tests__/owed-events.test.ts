@@ -2,7 +2,8 @@
  * The durable event door (durable-events plan E2): what `oweEvent` stores,
  * and what `dispatchOwed` / the sweeper deliver.
  *  - a fact is owed with its derived type, its subject key and its delivery;
- *    an uncatalogued type is owed AND said (refused only from P2b);
+ *    an uncatalogued type is REFUSED before anything is written (P2b), with
+ *    a message naming the type and how to catalogue it;
  *  - SHADOW: the fan-out reaches the automation matcher alone, carrying the
  *    fact's id as a durable `eventId`; FULL: every reactor;
  *  - the events row is the fact's (id, owed time); a row the door already
@@ -144,7 +145,9 @@ import {
   dispatchDueOwedEvents,
   dispatchOwed,
   oweEvent,
+  oweEvents,
   owedEventType,
+  uncataloguedFactRefusal,
 } from "../owed-events.js";
 import { oweMessageEvent } from "@synap/database";
 
@@ -245,7 +248,7 @@ describe("oweEvent", () => {
     expect(h.warn).not.toHaveBeenCalled();
   });
 
-  it("an uncatalogued type is owed AND said, never refused (until P2b)", async () => {
+  it("P2b: an uncatalogued type is REFUSED before anything is written, naming the type and how to catalogue it", async () => {
     const fact = {
       subjectType: "focus_session",
       action: "no_such_fact_e2",
@@ -254,13 +257,40 @@ describe("oweEvent", () => {
       data: {},
       delivery: "full" as const,
     };
-    expect(owedEventType(fact)).toBe("focus_session.no_such_fact_e2.completed");
-    await oweEvent({} as never, fact);
-    expect(h.inserted).toHaveLength(1);
-    expect(h.warn).toHaveBeenCalledTimes(1);
-    expect(h.warn.mock.calls[0][0]).toEqual({
-      type: "focus_session.no_such_fact_e2.completed",
-    });
+    const type = "focus_session.no_such_fact_e2.completed";
+    expect(owedEventType(fact)).toBe(type);
+    await expect(oweEvent({} as never, fact)).rejects.toThrow(
+      `oweEvent refused: "${type}" is not in the fact catalog`
+    );
+    await expect(oweEvent({} as never, fact)).rejects.toThrow(
+      /OperationalEventTypes \(packages\/events\/src\/event-types\.ts/
+    );
+    expect(h.inserted).toEqual([]);
+    // One uncatalogued fact refuses the whole batch: nothing is half-owed.
+    await expect(
+      oweEvents({} as never, [
+        { ...fact, action: "closed", delivery: "shadow" as const },
+        fact,
+      ])
+    ).rejects.toThrow(/not in the fact catalog/);
+    expect(h.inserted).toEqual([]);
+    // An explicit type is judged the same way.
+    await expect(
+      oweEvent({} as never, { ...fact, type: "message.nobody_knows" })
+    ).rejects.toThrow(/"message\.nobody_knows" is not in the fact catalog/);
+  });
+
+  it("P2b: the refusal judges the catalog, not a list (non-vacuous)", () => {
+    expect(
+      uncataloguedFactRefusal("focus_session.closed.completed")
+    ).toBeNull();
+    expect(uncataloguedFactRefusal("message.sent")).toBeNull();
+    expect(
+      uncataloguedFactRefusal("focus_session.update.completed")
+    ).toBeNull();
+    expect(uncataloguedFactRefusal("nobody.knows.completed")).toMatch(
+      /^"nobody\.knows\.completed" is not in the fact catalog/
+    );
   });
 });
 
@@ -522,7 +552,7 @@ describe("the catalog decides the delivery (W-b)", () => {
     expect(deliveryMismatch(SIGNAL, "full")).toMatch(/projection signal/);
     expect(deliveryMismatch(FACT, "log")).toMatch(/fan-out fact/);
     expect(deliveryMismatch(FACT, "signal")).toMatch(/fan-out fact/);
-    // Uncatalogued: not judged here (refused whole from P2b).
+    // Uncatalogued: not judged here (the door refuses it whole first, P2b).
     expect(deliveryMismatch("nobody.knows.completed", "log")).toBeNull();
   });
 

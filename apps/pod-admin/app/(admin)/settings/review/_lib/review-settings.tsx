@@ -61,6 +61,7 @@ import { RequestRules } from "./request-rules";
 import { useCreateGovernanceRule } from "../../../../_lib/presence/use-sensitive-actions";
 import { PodDefaults } from "./pod-defaults";
 import { PodModeCard } from "./pod-mode";
+import { PodPurposeCard } from "./pod-purpose-card";
 import { AppearanceSetting } from "./appearance";
 import { useConsoleRole } from "../../../components/side-nav-role";
 
@@ -140,6 +141,7 @@ export function ReviewSettings() {
           </ul>
         </SectionCard>
 
+        <PodPurposeCard />
         <PodModeCard />
         <PodDefaults />
         {isAdmin && <HandOffRules />}

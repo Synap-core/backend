@@ -202,7 +202,10 @@ export function skillReach(row: SkillReachRow): ProposalPartReach | null {
  *   - `http.get_json`: the host of its `url` when written out (the run then
  *     refuses it unless the host is on the pod's allow-list); a URL built
  *     while it runs is counted as unread, never "nothing";
- *   - `web.read`: any public page (`ANY_PUBLIC_HOST`), whatever its `url`.
+ *   - `web.read`: any public page (`ANY_PUBLIC_HOST`), whatever its `url`;
+ *   - `messaging.send`: the messaging tool it writes through (`provider`, a
+ *     person's connection) when written out; one built while it runs is
+ *     counted as unread (finding a959d0a3: it was read as "nothing").
  * Shared by the review's reach and the allow-list's "what uses it"
  * (`routers/gov-config.ts`), so the two never read a step differently.
  */
@@ -219,6 +222,16 @@ export function builtinStepReach(
     }
     case "web.read":
       return { hosts: [ANY_PUBLIC_HOST], connections: [], unreadSteps: 0 };
+    case "messaging.send": {
+      const provider = str(bag(args)?.provider);
+      return provider && !provider.includes("{{")
+        ? {
+            hosts: [],
+            connections: [resolveServiceName(provider)],
+            unreadSteps: 0,
+          }
+        : { hosts: [], connections: [], unreadSteps: 1 };
+    }
     default:
       return { hosts: [], connections: [], unreadSteps: 0 };
   }
@@ -393,46 +406,87 @@ export async function readStepSkillLookups(
   }
   const lookups = new Map<string | null, StepSkillLookup>();
   for (const [workspaceId, { verbs, ids }] of wanted) {
-    const found = await db
-      .select({
-        id: skills.id,
-        name: skills.name,
-        kind: skills.kind,
-        metadata: skills.metadata,
-        providerSpec: skills.providerSpec,
-        code: skills.code,
-      })
-      .from(skills)
-      .where(
-        and(
-          answeringSkillsWhere(userId, workspaceId),
-          or(
-            verbs.size ? inArray(skills.name, [...verbs]) : undefined,
-            ids.size ? inArray(skills.id, [...ids]) : undefined
-          )
-        )
-      )
-      .orderBy(...answeringSkillOrder());
-    const required = await readRequiredToolNames(
-      userId,
-      found.map((row) => row.id)
+    lookups.set(
+      workspaceId,
+      await lookupForWorkspace(userId, workspaceId, verbs, ids)
     );
-    const byName = new Map<string, SkillReachRow>();
-    const byId = new Map<string, SkillReachRow>();
-    for (const skillRow of found) {
-      const row = { ...skillRow, requiredTools: required.get(skillRow.id) };
-      // Ordered: the first of a name is the one the run door would pick.
-      if (!byName.has(row.name)) byName.set(row.name, row);
-      byId.set(row.id, row);
-    }
-    lookups.set(workspaceId, {
-      byVerb: (verbId) => byName.get(verbId),
-      byId: (skillId) => byId.get(skillId),
-    });
   }
   const none: StepSkillLookup = {
     byVerb: () => undefined,
     byId: () => undefined,
   };
   return (workspaceId) => lookups.get(workspaceId) ?? none;
+}
+
+/**
+ * The skills `userId` would run for these verbs and skill ids in one
+ * workspace, through the run door's rule (`answeringSkillsWhere`, ordered as
+ * it picks). A failed read throws.
+ */
+async function lookupForWorkspace(
+  userId: string,
+  workspaceId: string | null,
+  verbs: ReadonlySet<string>,
+  ids: ReadonlySet<string>
+): Promise<StepSkillLookup> {
+  if (verbs.size === 0 && ids.size === 0)
+    return { byVerb: () => undefined, byId: () => undefined };
+  const found = await db
+    .select({
+      id: skills.id,
+      name: skills.name,
+      kind: skills.kind,
+      metadata: skills.metadata,
+      providerSpec: skills.providerSpec,
+      code: skills.code,
+    })
+    .from(skills)
+    .where(
+      and(
+        answeringSkillsWhere(userId, workspaceId),
+        or(
+          verbs.size ? inArray(skills.name, [...verbs]) : undefined,
+          ids.size ? inArray(skills.id, [...ids]) : undefined
+        )
+      )
+    )
+    .orderBy(...answeringSkillOrder());
+  const required = await readRequiredToolNames(
+    userId,
+    found.map((row) => row.id)
+  );
+  const byName = new Map<string, SkillReachRow>();
+  const byId = new Map<string, SkillReachRow>();
+  for (const skillRow of found) {
+    const row = { ...skillRow, requiredTools: required.get(skillRow.id) };
+    // Ordered: the first of a name is the one the run door would pick.
+    if (!byName.has(row.name)) byName.set(row.name, row);
+    byId.set(row.id, row);
+  }
+  return {
+    byVerb: (verbId) => byName.get(verbId),
+    byId: (skillId) => byId.get(skillId),
+  };
+}
+
+/**
+ * The lookup for ONE flow about to be stored (an automation create, edit or
+ * switch-on): the same read as a review's, for the person it runs for in its
+ * space.
+ */
+export async function readFlowStepSkillLookup(
+  flow: unknown,
+  userId: string,
+  workspaceId: string | null
+): Promise<StepSkillLookup> {
+  const verbs = new Set<string>();
+  const ids = new Set<string>();
+  for (const node of flowNodes(flow)) {
+    const d = bag(node.data) ?? {};
+    const verbId = node.type === "capability" ? str(d.verbId) : null;
+    const skillId = node.type === "skill" ? str(d.skillId) : null;
+    if (verbId) verbs.add(verbId);
+    if (skillId && isLikelyUUID(skillId)) ids.add(skillId);
+  }
+  return lookupForWorkspace(userId, workspaceId, verbs, ids);
 }

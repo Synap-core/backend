@@ -69,15 +69,18 @@ function callLiterals(src: string, callee: string): string[] {
 }
 
 const DOORS = [
+  // The entity doors OWE their fact in the write's transaction (durable
+  // events E-gamma): the origin is resolved before it (`resolveFanOutOrigin`)
+  // and rides the owed fact (pinned by the owe case below).
   {
     file: "routers/entities/create.ts",
-    callee: "recordDomainMutation",
+    callee: "resolveFanOutOrigin",
     minCalls: 1,
   },
   {
     file: "routers/entities/mutate.ts",
-    callee: "recordDomainMutation",
-    minCalls: 2,
+    callee: "resolveFanOutOrigin",
+    minCalls: 3,
   },
   { file: "routers/relations.ts", callee: "recordDomainMutation", minCalls: 3 },
   // update + detach. ATTACH moved to the facet door (R1): its fan-out is the
@@ -131,16 +134,53 @@ describe("entity + relation + facet doors pass origin and the authorizing propos
     });
 
     it(`every ${callee} call in ${file} names the authorizing proposal`, () => {
-      const calls = callLiterals(read(file), callee);
+      const src = read(file);
+      const calls = callLiterals(src, callee);
       expect(calls.length).toBeGreaterThanOrEqual(minCalls);
+      // A door that names its proposal once (`factProposalId`, for the
+      // resolve AND the fact's row) binds it to the ctx's here.
+      const boundToCtx =
+        /const factProposalId =[\s\S]{0,160}?\bctx\.governanceProposalId\b/.test(
+          src
+        );
       for (const call of calls) {
+        const named =
+          /\bproposalId:[\s\S]{0,160}?\bctx\.governanceProposalId\b/.test(
+            call
+          ) ||
+          (boundToCtx && /\bproposalId:\s*factProposalId\b/.test(call));
         expect(
-          call,
+          named,
           `a ${callee} call in ${file} drops ctx.governanceProposalId — origin cannot be derived for an approved sync import`
-        ).toMatch(/\bproposalId:[\s\S]{0,160}?\bctx\.governanceProposalId\b/);
+        ).toBe(true);
       }
     });
   }
+
+  it("every entity fact the entity doors owe carries the resolved origin", () => {
+    for (const [file, min] of [
+      ["routers/entities/create.ts", 1],
+      ["routers/entities/mutate.ts", 3],
+    ] as const) {
+      const src = read(file);
+      const owes = [...src.matchAll(/\boweEvent\(tx, \{/g)].map((m) => {
+        const start = m.index! + m[0].length - 1;
+        let depth = 0;
+        for (let i = start; i < src.length; i++) {
+          if (src[i] === "{") depth++;
+          else if (src[i] === "}" && --depth === 0)
+            return src.slice(start, i + 1);
+        }
+        return "";
+      });
+      expect(owes.length, file).toBeGreaterThanOrEqual(min);
+      for (const owe of owes) {
+        expect(owe, `an entity owe in ${file} drops the origin`).toMatch(
+          /\borigin:\s*\w+Origin\b/
+        );
+      }
+    }
+  });
 
   // R1: a role attach is announced by the facet DOOR (every path), through
   // the emitter `registerFacetAttachEmitter` wires at boot. The router and the

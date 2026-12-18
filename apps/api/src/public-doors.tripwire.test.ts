@@ -662,10 +662,9 @@ describe("public doors — no layer keeps its own list", () => {
       BACKEND,
       "packages/api/src/routers/hub-protocol/_middleware/auth-skip.ts"
     ),
-    path.join(
-      BACKEND,
-      "packages/api/src/routers/hub-protocol/_middleware/idempotency.ts"
-    ),
+    // (The retired Idempotency-Key middleware was a consumer; the write
+    // wrapper that replaced it, `guarded-write.ts`, leaves public doors out
+    // through `hubAuthSkipped` in auth-skip.ts, the consumer above.)
     path.join(HERE, "middleware/rate-limit-classes.ts"),
     path.join(HERE, "pod-edge-cors.ts"),
     path.join(HERE, "public-door-transport.ts"),

@@ -450,7 +450,7 @@ const foldKeyOf = (o: { foldedInto?: unknown }): string | null => {
  * while an EARLIER question folded under the same head is (the earliest
  * becomes the head when the head closes: one card at a time, never auto-
  * answered). Reads only the session's own slots; the SQL twin is
- * `FOLDED_HIDDEN_SQL` (@synap/database).
+ * `foldedHiddenSql` (@synap/database `needs-you-predicate.ts`).
  */
 export function isFoldedHidden(
   slot: {

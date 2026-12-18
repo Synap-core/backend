@@ -4,6 +4,7 @@ import {
   readEmbed,
   rewriteAskDefinitions,
   scanAskDefinitions,
+  unchangedAskBlocks,
   serializeEmbed,
   ASK_DEFINITION_UNMATERIALIZED,
 } from "./embeds.js";
@@ -43,13 +44,57 @@ describe("scanAskDefinitions", () => {
     expect(scanAskDefinitions(ref)).toEqual({ definitions: [], problems: [] });
   });
 
-  it("a half reference (one attribute) is left alone", () => {
+  it("a half or empty reference is no definition, and a problem: it names no question", () => {
     const md = `:::synap-ask{slot="x"}\n\`\`\`json\n${ASK}\n\`\`\`\n:::`;
-    expect(scanAskDefinitions(md).definitions).toEqual([]);
+    const half = scanAskDefinitions(md);
+    expect(half.definitions).toEqual([]);
+    expect(half.problems[0]?.message).toMatch(/both `sessionId` and `slot`/);
+    const empty = scanAskDefinitions(
+      ':::synap-ask{sessionId="" slot=""}\nQ?\n:::'
+    );
+    expect(empty.problems[0]?.message).toMatch(/both `sessionId` and `slot`/);
   });
 
-  it("no props block: left alone (the reader says it names nothing)", () => {
-    expect(scanAskDefinitions(":::synap-ask\nJust prose.\n:::")).toEqual({
+  it("no props block and no reference: a problem (it names nothing), never a definition", () => {
+    const prose = scanAskDefinitions(":::synap-ask\nJust prose.\n:::");
+    expect(prose.definitions).toEqual([]);
+    expect(prose.problems).toEqual([
+      {
+        line: 1,
+        message: expect.stringMatching(/names no question/),
+        text: ":::synap-ask\nJust prose.\n:::",
+      },
+    ]);
+    expect(scanAskDefinitions(":::synap-ask\n:::").problems).toHaveLength(1);
+  });
+
+  it("its JSON written bare (no ```json fence, document 7684aee5's shape): a problem naming the fence", () => {
+    const md = [
+      "### Decisions for you",
+      ":::synap-ask",
+      '{"mode":"choose","prompt":"A1: where?","options":[{"label":"Nowhere","value":"none","recommended":true},{"label":"Everywhere","value":"all"}]}',
+      ":::",
+      ":::synap-ask",
+      '{"mode":"choose","prompt":"Scope?","options":[{"label":"Small","value":"s"}]}',
+      ":::",
+    ].join("\n");
+    const scan = scanAskDefinitions(md);
+    expect(scan.definitions).toEqual([]);
+    expect(scan.problems.map((p) => p.line)).toEqual([2, 5]);
+    expect(scan.problems[0]!.message).toMatch(/not in a ```json block/);
+    // The reader agrees it draws nothing: the scanner and the reader see the same block.
+    expect(embedOf(md).diagnostics.map((d) => d.code)).toContain("missing-ref");
+  });
+
+  it("a prose-only ask the renderer does not read (a 4-space code block, an HTML comment) is left alone; one indented 1-3 spaces is read, so held", () => {
+    expect(scanAskDefinitions("    :::synap-ask\n    prose\n    :::")).toEqual({
+      definitions: [],
+      problems: [],
+    });
+    expect(
+      scanAskDefinitions("  :::synap-ask\n  prose\n  :::").problems
+    ).toHaveLength(1);
+    expect(scanAskDefinitions("<!--\n:::synap-ask\n{}\n:::\n-->")).toEqual({
       definitions: [],
       problems: [],
     });
@@ -112,9 +157,12 @@ describe("scanAskDefinitions", () => {
   });
 
   it("only a first info word `json` is the props block (what readEmbed reads): ```json-x is not", () => {
-    expect(
-      scanAskDefinitions(definition().replace("```json", "```json-x"))
-    ).toEqual({ definitions: [], problems: [] });
+    const notJson = scanAskDefinitions(
+      definition().replace("```json", "```json-x")
+    );
+    expect(notJson.definitions).toEqual([]);
+    // …and with no props block and no reference, the block names nothing.
+    expect(notJson.problems[0]?.message).toMatch(/names no question/);
     // `json` followed by more info words is still the renderer's props block.
     expect(
       scanAskDefinitions(definition().replace("```json", "```json title=x"))
@@ -122,10 +170,11 @@ describe("scanAskDefinitions", () => {
     ).toHaveLength(1);
   });
 
-  it("a definition inside an HTML comment is a problem (the renderer hides it, this scanner would not)", () => {
-    const scan = scanAskDefinitions(`<!--\n${definition()}\n-->`);
-    expect(scan.definitions).toEqual([]);
-    expect(scan.problems[0]?.message).toMatch(/HTML comment/);
+  it("a definition inside an HTML comment is not an ask: the reader draws nothing there, so it is neither filed nor refused", () => {
+    expect(scanAskDefinitions(`<!--\n${definition()}\n-->`)).toEqual({
+      definitions: [],
+      problems: [],
+    });
     // …and after the comment closes it is a definition again.
     expect(
       scanAskDefinitions(`<!-- note -->\n${definition()}`).definitions
@@ -240,5 +289,163 @@ describe("readEmbed on an unmaterialized definition", () => {
     expect(
       e.diagnostics.find((x) => x.code === "missing-ref")?.message
     ).toMatch(/sessionId and slot/);
+  });
+});
+
+describe("scanAskDefinitions: what a reader would draw decides what is an ask (one line pass)", () => {
+  const BARE = ':::synap-ask\n{"mode":"confirm","prompt":"Go?"}\n:::';
+
+  it("a `<!--` in a code span or a code fence before a bare ask does not hide it", () => {
+    for (const before of [
+      "Write `<!--` to open a comment.",
+      "```html\n<!-- an example -->\n<!--\n```",
+    ]) {
+      const scan = scanAskDefinitions(`${before}\n\n${BARE}\n`);
+      expect(scan.problems, before).toHaveLength(1);
+      expect(scan.problems[0]!.message).toMatch(/not in a ```json block/);
+    }
+  });
+
+  it("an ask in a quote or a list item is a problem: the reader draws it, and no question is filed there", () => {
+    const quoted = scanAskDefinitions(
+      `> ${definition().split("\n").join("\n> ")}`
+    );
+    expect(quoted.definitions).toEqual([]);
+    expect(quoted.problems[0]?.message).toMatch(/inside a quote or a list/);
+    const listed = scanAskDefinitions(
+      `- item\n\n  ${definition().split("\n").join("\n  ")}`
+    );
+    expect(listed.definitions).toEqual([]);
+    expect(listed.problems[0]?.message).toMatch(/inside a quote or a list/);
+  });
+
+  it("a leaf or inline synap-ask is a problem (it draws nothing)", () => {
+    expect(
+      scanAskDefinitions('::synap-ask{mode="confirm"}').problems[0]?.message
+    ).toMatch(/not a leaf or inline/);
+    expect(
+      scanAskDefinitions("Answer :synap-ask[this] please.").problems[0]?.message
+    ).toMatch(/not a leaf or inline/);
+  });
+
+  it("a reference with both attributes filled is neither, in a quote too", () => {
+    const ref = `:::synap-ask{sessionId="${SESSION}" slot="x"}\nQ?\n:::`;
+    expect(scanAskDefinitions(`> ${ref.split("\n").join("\n> ")}`)).toEqual({
+      definitions: [],
+      problems: [],
+    });
+  });
+
+  it("`unchanged` leaves alone a block carried back byte-identical, and judges one added or changed", () => {
+    const stored = `# Plan\n\n${BARE}\n\nText.`;
+    const edited = stored.replace("Text.", "Text, edited.");
+    const keep = unchangedAskBlocks(stored, edited);
+    expect(scanAskDefinitions(edited, { unchanged: keep })).toEqual({
+      definitions: [],
+      problems: [],
+    });
+    // A second copy of the same block is ADDED: judged.
+    const twice = `${edited}\n\n${BARE}\n`;
+    expect(
+      scanAskDefinitions(twice, {
+        unchanged: unchangedAskBlocks(stored, twice),
+      }).problems
+    ).toHaveLength(2);
+    // A changed block is judged.
+    const changed = stored.replace("Go?", "Go now?");
+    expect(
+      scanAskDefinitions(changed, {
+        unchanged: unchangedAskBlocks(stored, changed),
+      }).problems
+    ).toHaveLength(1);
+    // An unchanged DEFINITION is not filed again either.
+    const withDef = `${stored}\n\n${definition()}\n`;
+    expect(
+      scanAskDefinitions(withDef, {
+        unchanged: unchangedAskBlocks(withDef, withDef),
+      }).definitions
+    ).toEqual([]);
+  });
+
+  // The best of five runs, in ms, floored at 5 ms: a ratio of two times is
+  // read on inputs large enough that a scheduler blip cannot dominate it.
+  const timed = (run: () => void) => {
+    let best = Infinity;
+    for (let i = 0; i < 5; i++) {
+      const t0 = performance.now();
+      run();
+      best = Math.min(best, performance.now() - t0);
+    }
+    return Math.max(best, 5);
+  };
+
+  it("scans in linear time: 4x the body (and its asks) costs well under 9x (quadratic is 16x)", () => {
+    const body = (asks: number) => {
+      const filler = "Some prose that goes on for a while. ".repeat(70);
+      const parts: string[] = [];
+      for (let i = 0; i < asks; i++)
+        parts.push(filler, i % 2 ? BARE : definition());
+      return parts.join("\n\n");
+    };
+    const small = body(400);
+    const big = body(1_600);
+    expect(big.length).toBeGreaterThan(4_000_000);
+    const scan = scanAskDefinitions(big);
+    expect(scan.definitions).toHaveLength(800);
+    expect(scan.problems).toHaveLength(800);
+    const ratio =
+      timed(() => scanAskDefinitions(big)) /
+      timed(() => scanAskDefinitions(small));
+    expect(ratio).toBeLessThan(9);
+  });
+
+  it('one long line of `:synap-ask{a="` mentions reads in linear time (each mention is bounded)', () => {
+    const line = (n: number) => ':synap-ask{a="'.repeat(n);
+    const small = line(2_500);
+    const big = line(10_000);
+    // Each attribute block is invalid (its quoted value runs into the next
+    // mention): plain text to micromark, so nothing is held.
+    expect(scanAskDefinitions(big).problems).toEqual([]);
+    const ratio =
+      timed(() => scanAskDefinitions(big)) /
+      timed(() => scanAskDefinitions(small));
+    expect(ratio).toBeLessThan(9);
+  });
+
+  it("prose that only MENTIONS an ask is plain text to the reader: never a problem", () => {
+    for (const prose of [
+      "See the :::synap-ask block below.",
+      ":::synap-ask blocks are how a question is asked.",
+      "::synap-ask is a leaf, which draws nothing.",
+      "An escaped \\:synap-ask stays text.",
+      "Two colons ::synap-ask mid-line.",
+      "| syntax |\n| --- |\n| :::synap-ask |",
+    ]) {
+      expect(scanAskDefinitions(prose), prose).toEqual({
+        definitions: [],
+        problems: [],
+      });
+    }
+    // One colon after a word is still a text directive (micromark 4).
+    expect(scanAskDefinitions("x:synap-ask").problems).toHaveLength(1);
+  });
+
+  it("a code fence left open in a list item ends with the item: a root definition after it is judged", () => {
+    const md = `- item\n  \`\`\`js\n  code\n\n${definition()}\n`;
+    const scan = scanAskDefinitions(md);
+    expect(scan.definitions).toEqual([]);
+    expect(scan.problems[0]?.message).toMatch(/block left open above it/);
+  });
+
+  it("an unclosed ask is bounded to its opener: an edit below it leaves it unchanged", () => {
+    const open = BARE.replace(/\n:::$/, "");
+    const stored = `Intro.\n\n${open}\n\nWe ship on Friday.`;
+    expect(scanAskDefinitions(stored).problems).toHaveLength(1);
+    const edited = stored.replace("Friday", "Monday");
+    expect(
+      scanAskDefinitions(edited, {
+        unchanged: unchangedAskBlocks(stored, edited),
+      }).problems
+    ).toEqual([]);
   });
 });

@@ -8,7 +8,7 @@
     "group": "Which listing group the tool belongs to: 'entry' tools are listed to every key; other groups are listed to an entry-profile key once unlocked with synap_load_skill('tools:<group>'). A group narrows listing only and is not a permission.",
     "scopes": "Tool definitions declare no required API key scopes. Scope checks (mcp.read / mcp.write) run inside the handlers when a tool is called."
   },
-  "toolCount": 138,
+  "toolCount": 139,
   "entryTools": [
     "synap_ask",
     "synap_orient",
@@ -163,7 +163,8 @@
       "synap_create_verb",
       "synap_list_automations",
       "synap_trigger_automation",
-      "synap_create_automation"
+      "synap_create_automation",
+      "synap_update_automation"
     ]
   },
   "tools": [
@@ -3772,7 +3773,9 @@
                       "description": "[{kind, id}], up to 8",
                       "type": "array",
                       "items": { "type": "object" }
-                    }
+                    },
+                    "did": { "type": "string" },
+                    "show": { "type": "array", "items": { "type": "object" } }
                   },
                   "required": ["mode"],
                   "description": "HOW the person answers (shapes: synap_load_skill(\"system/synap/asks\")). mode: confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}."
@@ -4069,7 +4072,7 @@
           "name": "addBlockedBySessionIds",
           "type": "array<string>",
           "required": false,
-          "description": "Sessions (yours) it now waits on; a cycle is refused."
+          "description": "Sessions (yours) it now waits on; a cycle is refused; <id>:pr:<owner/name>#<n> = until that PR merges."
         },
         {
           "name": "removeBlockedBySessionIds",
@@ -4351,7 +4354,9 @@
                       "description": "[{kind, id}], up to 8",
                       "type": "array",
                       "items": { "type": "object" }
-                    }
+                    },
+                    "did": { "type": "string" },
+                    "show": { "type": "array", "items": { "type": "object" } }
                   },
                   "required": ["mode"],
                   "description": "HOW the person answers (shapes: synap_load_skill(\"system/synap/asks\")). mode: confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}."
@@ -4450,7 +4455,7 @@
             "items": { "type": "string", "format": "uuid" }
           },
           "addBlockedBySessionIds": {
-            "description": "Sessions (yours) it now waits on; a cycle is refused.",
+            "description": "Sessions (yours) it now waits on; a cycle is refused; <id>:pr:<owner/name>#<n> = until that PR merges.",
             "type": "array",
             "items": { "type": "string" }
           },
@@ -4892,7 +4897,7 @@
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "Re-find a focus session — read-only. `outcomes` is what it must yield and needs: `outcomes.outcomes[]` (key, label, verify, met + metBy, state, evidence) and `outcomes.inputs[]` (what the person must give, each pointing at the outcome it blocks); `status:'unavailable'` means the read failed, not empty. To CONTINUE a session, read `continuation` first: it is the continuation packet (userMustDecide = owed slots + pending proposals, aiCanDo = open agent deliverables, blockers, outputs, goal = the goal it serves with end state, criteria marks and KPI, siblings = the goal's (else project's) other sessions running in parallel / done before / next, workUnits = the PRs and branches it recorded (prState = open/merged/closed + checks + deployed, from the dev events the pod recorded; absent = none recorded), precedents = your earlier successful runs of this playbook and its scorecard, run manifest, rerun, lastCompletion, nextMove). A section with status 'unavailable' failed to load — it is NOT empty. Pass sessionId for a specific session. Omit sessionId only when you have exactly one open session (ambient). If multiple sessions are open, returns multiSession:true + openSessions[] — pass sessionId explicitly (ambient attach is disabled to prevent mis-attribution). Always yours: sessions are scoped to the calling user. `detail`: 'full' (default) is everything above, ~10k tokens; 'lean' (use it on a wake, ~2-3k tokens) is the outcomes (key, label, kind, met, state) and the inputs they wait on, `continuation.nextMove`, what is asked of the person (`userMustDecide`, `openRoomQuestions`), `workUnits`, `room` (the last 3 messages and the `unread` posts other sessions addressed to this one) and `gates` with only THIS session's deploys; 'deploys' reads the deploys a person approved on ANY of your sessions (`deploys[]`, newest first), optionally only those whose commit starts with `commitSha` — the answer to \"is commit X approved to ship?\" that lean leaves out.",
+      "description": "Re-find a focus session — read-only. `outcomes` is what it must yield and needs: `outcomes.outcomes[]` (key, label, verify, met + metBy, state, evidence) and `outcomes.inputs[]` (what the person must give, each pointing at the outcome it blocks); `status:'unavailable'` means the read failed, not empty. To CONTINUE a session, read `continuation` first: it is the continuation packet (userMustDecide = owed slots + pending proposals, aiCanDo = open agent deliverables, blockers, outputs, goal = the goal it serves with end state, criteria marks and KPI, siblings = the goal's (else project's) other sessions running in parallel / done before / next, workUnits = the PRs and branches it recorded (prState = open/merged/closed + checks + deployed, from the dev events the pod recorded; absent = none recorded), precedents = your earlier successful runs of this playbook and its scorecard, run manifest, rerun, lastCompletion, nextMove). A section with status 'unavailable' failed to load — it is NOT empty. Pass sessionId for a specific session. Omit sessionId only when you have exactly one open session (ambient). If multiple sessions are open, returns multiSession:true + openSessions[] — pass sessionId explicitly (ambient attach is disabled to prevent mis-attribution). Always yours: sessions are scoped to the calling user. `detail`: 'full' (default) is everything above, ~10k tokens; 'lean' (use it on a wake, ~2-3k tokens) is the outcomes (key, label, kind, met, state) and the inputs they wait on, `continuation.nextMove`, what is asked of the person (`userMustDecide`, `openRoomQuestions`), `workUnits`, `room` (the last 3 messages and the `unread` posts other sessions addressed to this one) and `gates` with only THIS session's deploys; 'deploys' reads the deploys a person approved on ANY of your sessions (`deploys[]`, newest first), optionally only those whose commit starts with `commitSha` — the answer to \"is commit X approved to ship?\" that lean leaves out; 'brief' = ≤6k chars to resume from in a fresh conversation.",
       "parameters": [
         {
           "name": "sessionId",
@@ -4904,8 +4909,8 @@
           "name": "detail",
           "type": "enum",
           "required": false,
-          "description": "How much to read. full (default) = the whole session. lean = outcomes, next move, asks, work units, room (last 3 + unread), own gates: a fraction of the size, for a wake. deploys = the deploys approved on any of your sessions, filtered by `commitSha`.",
-          "enum": ["full", "lean", "deploys"]
+          "description": "How much to read: full (default), lean (a wake), deploys (by `commitSha`) or brief (a fresh conversation). The description says what each returns.",
+          "enum": ["full", "lean", "deploys", "brief"]
         },
         {
           "name": "commitSha",
@@ -4922,9 +4927,9 @@
             "type": "string"
           },
           "detail": {
-            "description": "How much to read. full (default) = the whole session. lean = outcomes, next move, asks, work units, room (last 3 + unread), own gates: a fraction of the size, for a wake. deploys = the deploys approved on any of your sessions, filtered by `commitSha`.",
+            "description": "How much to read: full (default), lean (a wake), deploys (by `commitSha`) or brief (a fresh conversation). The description says what each returns.",
             "type": "string",
-            "enum": ["full", "lean", "deploys"]
+            "enum": ["full", "lean", "deploys", "brief"]
           },
           "commitSha": {
             "description": "With detail:'deploys': only the deploys whose commit starts with this sha.",
@@ -5331,7 +5336,9 @@
                 "description": "[{kind, id}], up to 8",
                 "type": "array",
                 "items": { "type": "object" }
-              }
+              },
+              "did": { "type": "string" },
+              "show": { "type": "array", "items": { "type": "object" } }
             },
             "required": ["mode"],
             "description": "HOW the person answers (shapes: synap_load_skill(\"system/synap/asks\")). mode: confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}."
@@ -7415,6 +7422,11 @@
                             "description": "[{kind, id}], up to 8",
                             "type": "array",
                             "items": { "type": "object" }
+                          },
+                          "did": { "type": "string" },
+                          "show": {
+                            "type": "array",
+                            "items": { "type": "object" }
                           }
                         },
                         "required": ["mode"],
@@ -7651,7 +7663,9 @@
                       "description": "[{kind, id}], up to 8",
                       "type": "array",
                       "items": { "type": "object" }
-                    }
+                    },
+                    "did": { "type": "string" },
+                    "show": { "type": "array", "items": { "type": "object" } }
                   },
                   "required": ["mode"],
                   "description": "HOW the person answers (shapes: synap_load_skill(\"system/synap/asks\")). mode: confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}."
@@ -8079,6 +8093,11 @@
                             "description": "[{kind, id}], up to 8",
                             "type": "array",
                             "items": { "type": "object" }
+                          },
+                          "did": { "type": "string" },
+                          "show": {
+                            "type": "array",
+                            "items": { "type": "object" }
                           }
                         },
                         "required": ["mode"],
@@ -8369,7 +8388,9 @@
                       "description": "[{kind, id}], up to 8",
                       "type": "array",
                       "items": { "type": "object" }
-                    }
+                    },
+                    "did": { "type": "string" },
+                    "show": { "type": "array", "items": { "type": "object" } }
                   },
                   "required": ["mode"],
                   "description": "HOW the person answers (shapes: synap_load_skill(\"system/synap/asks\")). mode: confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}."
@@ -12004,7 +12025,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Move entities into another Space (workspace; e.g. a mis-routed lead), or playbooks (`playbookIds`: each takes its automations; refused when something left behind uses it). You must be able to write both spaces. Returns { moved, proposed, errors } per item — a proposed move is success.",
+      "description": "Move entities, playbooks (`playbookIds`, with their automations) or automations (`automationIds`) into another Space (workspace); refused, naming what would break. You must write both spaces. Returns { moved, proposed, errors, warnings } per item; proposed is success.",
       "parameters": [
         {
           "name": "entityIds",
@@ -12013,6 +12034,7 @@
           "description": "Entity UUIDs to move (1-500)."
         },
         { "name": "playbookIds", "type": "array<string>", "required": false },
+        { "name": "automationIds", "type": "array<string>", "required": false },
         {
           "name": "workspaceId",
           "type": "string",
@@ -12041,6 +12063,7 @@
             "items": { "type": "string" }
           },
           "playbookIds": { "type": "array", "items": { "type": "string" } },
+          "automationIds": { "type": "array", "items": { "type": "string" } },
           "workspaceId": {
             "type": "string",
             "description": "Destination workspace UUID."
@@ -13379,7 +13402,9 @@
                 "description": "[{kind, id}], up to 8",
                 "type": "array",
                 "items": { "type": "object" }
-              }
+              },
+              "did": { "type": "string" },
+              "show": { "type": "array", "items": { "type": "object" } }
             },
             "required": ["mode"],
             "description": "HOW the person answers (shapes: synap_load_skill(\"system/synap/asks\")). mode: confirm {prompt, yes?, no?} | choose {options 1-8, at most one recommended} | form {form:{fields}} | act {steps, url?} | provide {provide:{kind: connection|file|secret}}."
@@ -14879,6 +14904,142 @@
           }
         },
         "required": ["name", "triggerType", "flowDefinition", "metadata"]
+      }
+    },
+    {
+      "name": "synap_update_automation",
+      "title": "Edit rule flow (advanced)",
+      "group": "capabilities",
+      "annotations": {
+        "title": "Edit rule flow (advanced)",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "Edit an existing automation: its steps (flowDefinition), trigger, name, description, status or metadata. Send only what changes; an omitted field is kept. Governed like synap_create_automation: an agent's edit returns status='proposed' for review, after its new steps pass the same validator (every capability step's verb must exist). Read the automation first (synap_list_automations detail:'full') and send its WHOLE flowDefinition back with your change: a step you leave out is removed. Keep each step's id so its run history and its place on the map stay. A status change is reviewed like any edit; send status 'active' on its own (with it, the request goes to review before steps are checked). A refused change returns status='invalid' naming what to fix; an unknown id returns 'not_found'.",
+      "parameters": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "UUID of the automation to edit."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": false,
+          "description": "New display name."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "required": false,
+          "description": "New description."
+        },
+        {
+          "name": "triggerType",
+          "type": "enum",
+          "required": false,
+          "description": "New WHEN type; send triggerConfig with it.",
+          "enum": ["event", "cron", "webhook", "manual"]
+        },
+        {
+          "name": "triggerConfig",
+          "type": "object",
+          "required": false,
+          "description": "The WHOLE new trigger settings (same grammar as synap_create_automation's): replaces the stored ones."
+        },
+        {
+          "name": "flowDefinition",
+          "type": "object",
+          "required": false,
+          "description": "The WHOLE new steps { nodes, edges, precondition? }: replaces the stored ones."
+        },
+        {
+          "name": "status",
+          "type": "enum",
+          "required": false,
+          "description": "'paused' or 'active': whether it runs (reviewed).",
+          "enum": ["draft", "active", "paused", "error"]
+        },
+        {
+          "name": "metadata",
+          "type": "object",
+          "required": false,
+          "description": "Keys to merge into its metadata (an AI-authored automation keeps a valid dataContract)."
+        },
+        {
+          "name": "workspaceId",
+          "type": "string",
+          "required": false,
+          "description": "Optional workspace lens; the automation's own space governs the edit."
+        },
+        {
+          "name": "reasoning",
+          "type": "string",
+          "required": false,
+          "description": "Why, shown to the reviewer."
+        },
+        {
+          "name": "sessionId",
+          "type": "string",
+          "required": false,
+          "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error."
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "UUID of the automation to edit."
+          },
+          "name": { "description": "New display name.", "type": "string" },
+          "description": {
+            "description": "New description.",
+            "type": "string"
+          },
+          "triggerType": {
+            "description": "New WHEN type; send triggerConfig with it.",
+            "type": "string",
+            "enum": ["event", "cron", "webhook", "manual"]
+          },
+          "triggerConfig": {
+            "description": "The WHOLE new trigger settings (same grammar as synap_create_automation's): replaces the stored ones.",
+            "type": "object"
+          },
+          "flowDefinition": {
+            "description": "The WHOLE new steps { nodes, edges, precondition? }: replaces the stored ones.",
+            "type": "object",
+            "properties": {
+              "nodes": { "type": "array", "items": { "type": "object" } },
+              "edges": { "type": "array", "items": { "type": "object" } }
+            },
+            "required": ["nodes", "edges"]
+          },
+          "status": {
+            "description": "'paused' or 'active': whether it runs (reviewed).",
+            "type": "string",
+            "enum": ["draft", "active", "paused", "error"]
+          },
+          "metadata": {
+            "description": "Keys to merge into its metadata (an AI-authored automation keeps a valid dataContract).",
+            "type": "object"
+          },
+          "workspaceId": {
+            "description": "Optional workspace lens; the automation's own space governs the edit.",
+            "type": "string"
+          },
+          "reasoning": {
+            "description": "Why, shown to the reviewer.",
+            "type": "string"
+          },
+          "sessionId": {
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "type": "string"
+          }
+        },
+        "required": ["id"]
       }
     },
     {

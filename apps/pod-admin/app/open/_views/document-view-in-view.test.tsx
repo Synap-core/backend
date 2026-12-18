@@ -171,6 +171,20 @@ vi.mock("../../../lib/trpc", async () => ({
       repair: { useMutation: () => ({ mutate() {}, isPending: false }) },
     },
     documents: {
+      // The header's release mark (versions plan b24e4f1a): none read here.
+      versions: {
+        list: {
+          useQuery: () => ({ data: undefined, isError: false, refetch() {} }),
+          useInfiniteQuery: () => ({
+            data: undefined,
+            isError: false,
+            refetch() {},
+            hasNextPage: false,
+            isFetchingNextPage: false,
+            fetchNextPage() {},
+          }),
+        },
+      },
       get: { useQuery: () => loaded(state.document) },
       // The header's Share → Download a copy (not under test here).
       exportStatus: { useQuery: () => loaded({ pdfEngine: "off" }) },

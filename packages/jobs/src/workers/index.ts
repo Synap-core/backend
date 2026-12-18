@@ -8,6 +8,7 @@
  * We destructure to get a single job since we process one at a time.
  */
 
+import type PgBoss from "pg-boss";
 import { getBoss } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import { collectionService } from "@synap/search";
@@ -984,8 +985,18 @@ export async function registerAllWorkers(): Promise<void> {
 
   // Reactions: every move some rule listens to queues one job; the job applies
   // the matching rules through their targets' doors. Its reactor: as above.
-  await boss.work(REACTIONS_QUEUE, async ([job]: any[]) =>
-    handleReactions((job?.data ?? {}) as ReactionsJobData)
+  // With its metadata: an effect that must act on its LAST try (the answer
+  // router) reads which try this is off pg-boss's own job row.
+  await boss.work(
+    REACTIONS_QUEUE,
+    { includeMetadata: true },
+    async ([job]: PgBoss.JobWithMetadata<ReactionsJobData>[]) =>
+      handleReactions(
+        (job?.data ?? {}) as ReactionsJobData,
+        job
+          ? { retryCount: job.retryCount, retryLimit: job.retryLimit }
+          : undefined
+      )
   );
   logger.info("Registered worker: reactions");
 

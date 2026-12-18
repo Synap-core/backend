@@ -77,6 +77,11 @@ describe("an update of an existing record", () => {
       before: OLD_TEXT,
       beforeTruncated: false,
     });
+    // Read and empty: said so (proposal d9eade6c), never left unsaid.
+    expect(card!.fields.find((f) => f.key === "folder")).toMatchObject({
+      beforeEmpty: true,
+    });
+    expect(content.beforeEmpty).toBeUndefined();
     // Nothing is said as a JSON object of the patch.
     for (const f of card!.fields) {
       expect(f.value.startsWith("{")).toBe(false);
@@ -97,5 +102,14 @@ describe("an update of an existing record", () => {
       ["c0_src78-fill", null],
       ["c0_src78~text", null],
     ]);
+  });
+});
+
+describe("an update the pod could not read", () => {
+  it("says nothing of what it held (never 'was empty' for a value not read)", () => {
+    const fields = buildProposalGraph(graph(), undefined, undefined, () => ({
+      name: "Hashguard",
+    })).updates![0]!.fields;
+    for (const f of fields) expect(f.beforeEmpty).toBeUndefined();
   });
 });

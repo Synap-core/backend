@@ -100,11 +100,24 @@ describe("mapGmailThreadToGraph", () => {
     expect(g.lastMessageMs).toBe(1784000500000);
   });
 
-  it("skips a thread the user never wrote in, or whose detail failed", () => {
-    expect(
-      mapGmailThreadToGraph({ ...thread, messages: [thread.messages![0]!] })
-    ).toBeNull();
+  it("a thread the user never wrote in is a record with no one extracted; a failed read is skipped", () => {
+    const received = mapGmailThreadToGraph({
+      ...thread,
+      messages: [thread.messages![0]!],
+    })!;
+    expect(received.graph.entities).toEqual([]);
+    expect(received.record.externalId).toBe("18f2a1b3c4d5e6f7");
+    // Who it is with: its sender, never an automated one.
+    expect(received.record.counterparts).toEqual([
+      { email: "jelle@acme-corp.io", name: "Bets, Jelle" },
+    ]);
     expect(mapGmailThreadToGraph({ id: "x", error: "403" })).toBeNull();
+    expect(
+      mapGmailThreadToGraph({
+        ...thread,
+        detail: { error: "Gmail answered 500" },
+      })
+    ).toBeNull();
   });
 });
 

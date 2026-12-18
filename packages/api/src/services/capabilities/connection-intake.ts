@@ -2,11 +2,14 @@
  * Intake rules of ONE of the person's connections — the doors behind
  * `connectors.intakeRules`, `connectors.setIntakeRules` and
  * `connectors.intakeDryRun` (Sources design be766def §2, slice S3; founder
- * decision "Where intake rules live": on the source, per kind, per connection).
+ * decision "Where intake rules live": on the source, per kind, per connection)
+ * — and its feed of what came in, `connectors.sourceFeed` and
+ * `connectors.sourceFeedTrail` (§3, slice S4: `event-sync/source-feed.ts`).
  *
  * A rule says which records of a kind this connection does NOT take. It is data
- * on the provider tool row (`metadata.sync.kinds.<kind>.intake.<connectionId>`),
- * written in the condition grammar of the mapping's `skipWhen`, and applied by
+ * on the connection's private record (`connection_sync_state.intake`, never the
+ * provider tool row, which every member reads: finding b2c546a4), written in
+ * the condition grammar of the mapping's `skipWhen`, and applied by
  * the ONE mapping reader before anything is written (`readKindMapping`,
  * `intakeOutcome`): a skipped record creates nothing and emits nothing; the run
  * counts it under the rule's key. The tool's author may suggest rules in its
@@ -23,7 +26,18 @@
  * cannot probe another user's ids.
  */
 
-import { db, secrets, eq } from "@synap/database";
+import {
+  db,
+  secrets,
+  eq,
+  events,
+  proposals,
+  entities,
+  channels,
+  and,
+  listableEntityWhere,
+} from "@synap/database";
+import { scopedDb, type AccessContext } from "../../access/index.js";
 import {
   getSyncKinds,
   resolveKindConfig,
@@ -39,10 +53,22 @@ import {
   readSuggestedRules,
   type IntakeRule,
 } from "../event-sync/sync-mapping.js";
-import { setKindIntake } from "../event-sync/sync-state-store.js";
+import {
+  readConnectionSync,
+  setKindIntake,
+} from "../event-sync/sync-state-store.js";
 import type { SyncKindContext } from "../event-sync/sync-kind-registry.js";
 import { resolveRowSyncProvider } from "./capability-nango-sync.js";
 import { DAY_MS } from "@synap-core/types/time";
+import {
+  readSourceFeed,
+  readSourceFeedTrail,
+  type FeedConnection,
+  type FeedVisibility,
+  type SourceFeedOutcome,
+  type SourceFeedOutcomeResult,
+  type SourceFeedTrailResult,
+} from "../event-sync/source-feed.js";
 
 /** The most records a dry run reads (one provider page). */
 export const INTAKE_DRY_RUN_MAX = 50;
@@ -90,7 +116,10 @@ async function ownedSyncConnection(userId: string, connectionId: string) {
     connectionId: row.id,
     provider: synced.provider,
     tool: synced.tool,
+    /** The tool row's metadata: the kinds' config, shared by every member. */
     metadata: (synced.tool.metadata ?? {}) as Record<string, unknown>,
+    /** This connection's private record per kind: run state and rules. */
+    records: await readConnectionSync(synced.tool.id, row.id),
   };
 }
 
@@ -131,7 +160,7 @@ export async function readConnectionIntake(input: {
       owned.provider,
       kind,
       owned.metadata,
-      owned.connectionId
+      owned.records.get(kind)?.intake
     );
     const suggested = readSuggestedRules(owned.metadata, kind);
     return {
@@ -214,7 +243,7 @@ export async function dryRunConnectionIntake(input: {
   const handler = getSyncKinds(owned.provider).find(
     (h) => h.kind === input.kind
   );
-  // The kind's mapping alone (no connection named: no stored rule is read).
+  // The kind's mapping alone (no stored rules given: none is read).
   const kindMapping = handler
     ? readKindMapping(owned.provider, input.kind, owned.metadata)
     : ({ status: "none" } as const);
@@ -239,7 +268,7 @@ export async function dryRunConnectionIntake(input: {
       owned.provider,
       input.kind,
       owned.metadata,
-      owned.connectionId
+      owned.records.get(input.kind)?.intake
     );
     if (stored.status === "invalid") {
       return { ok: false, reason: "invalid", error: stored.message };
@@ -279,4 +308,87 @@ export async function dryRunConnectionIntake(input: {
     kind: input.kind,
     ...trialIntake(kindMapping.mapping, items, owned.provider, exclude),
   };
+}
+
+/**
+ * The caller's visibility over the tables the feed reads (the access layer's
+ * predicates), ANDed onto each of its reads. The feed LISTS the records a sync
+ * landed, so its page reads them under the listing rule too
+ * (`listedEntities`: no probe-key or sample row, FB1020); one row's trail
+ * opens that item, a by-id read, under the access floor alone (`entities`).
+ */
+export function feedVisibility(access: AccessContext): FeedVisibility {
+  const scoped = scopedDb(access);
+  const entityFloor = scoped.predicate(entities);
+  return {
+    events: scoped.predicate(events),
+    proposals: scoped.predicate(proposals),
+    entities: entityFloor,
+    listedEntities: and(entityFloor, listableEntityWhere()),
+    channels: scoped.predicate(channels),
+  };
+}
+
+/** The caller's connection as the feed reads it; null = not theirs (`not_found`). */
+async function feedConnection(
+  userId: string,
+  connectionId: string
+): Promise<FeedConnection | null> {
+  const owned = await ownedSyncConnection(userId, connectionId);
+  if (!owned) return null;
+  return {
+    connectionId: owned.connectionId,
+    userId,
+    provider: owned.provider,
+    states: new Map(
+      [...owned.records].map(([kind, record]) => [kind, record.state] as const)
+    ),
+    kinds: getSyncKinds(owned.provider).map((h) => h.kind),
+  };
+}
+
+/**
+ * The feed of one of the caller's connections: one row per incoming item and
+ * what it became (`readSourceFeed`). Another user's or a deleted row is
+ * `not_found`, the same answer as for an id that does not exist.
+ */
+export async function readConnectionFeed(input: {
+  userId: string;
+  connectionId: string;
+  kind?: string;
+  outcome?: SourceFeedOutcome;
+  since?: Date;
+  cursor?: string;
+  limit?: number;
+  visible: FeedVisibility;
+}): Promise<SourceFeedOutcomeResult | typeof NOT_FOUND> {
+  const conn = await feedConnection(input.userId, input.connectionId);
+  if (!conn) return NOT_FOUND;
+  return readSourceFeed({
+    conn,
+    visible: input.visible,
+    ...(input.kind !== undefined ? { kind: input.kind } : {}),
+    ...(input.outcome !== undefined ? { outcome: input.outcome } : {}),
+    ...(input.since !== undefined ? { since: input.since } : {}),
+    ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
+    ...(input.limit !== undefined ? { limit: input.limit } : {}),
+  });
+}
+
+/** The trail of one feed row of the caller's connection (`readSourceFeedTrail`). */
+export async function readConnectionFeedTrail(input: {
+  userId: string;
+  connectionId: string;
+  eventId: string;
+  at: Date;
+  visible: FeedVisibility;
+}): Promise<SourceFeedTrailResult | typeof NOT_FOUND> {
+  const conn = await feedConnection(input.userId, input.connectionId);
+  if (!conn) return NOT_FOUND;
+  return readSourceFeedTrail({
+    conn,
+    eventId: input.eventId,
+    at: input.at,
+    visible: input.visible,
+  });
 }

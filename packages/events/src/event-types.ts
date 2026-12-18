@@ -696,7 +696,7 @@ const EmittedEventTypes = {
     filterKeys: ["command"],
     subject: {
       type: "command",
-      id: "the command run (`cmd-<time>` when it has no id)",
+      id: "the command run (a fresh id, a UUID, per execution)",
     },
     payload: P.CommandExecutedPayload,
     source: "pod",
@@ -1149,6 +1149,36 @@ const EmittedEventTypes = {
     class: "fact",
     reach: "fan-out",
     waitable: false,
+  },
+  // Owed FULL by the one append door of a session's agents
+  // (`attach-session-agent.ts`), in its locked transaction.
+  FOCUS_SESSION_AGENT_HANDED: {
+    type: "focus_session.agent_handed.completed",
+    label: "Handed to an agent",
+    domain: "Focus sessions",
+    description:
+      "A session was handed to an agent: put on its agents, or handed again in another role.",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.AgentHandedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  // Owed FULL with the runner rows' end write (`session-runners.ts`
+  // `reportRunnerState`), once per run end (its dedupe key).
+  FOCUS_SESSION_RUN_ENDED: {
+    type: "focus_session.run_ended.completed",
+    label: "Run ended",
+    domain: "Focus sessions",
+    description:
+      "A worker's run on a session ended and said how: its verdict, its reason and its exit.",
+    subject: { type: "focus_session", id: "the session" },
+    payload: P.RunEndedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
   },
 
   // ── Tracks (goals) ───────────────────────────────────────────────────────
@@ -1665,9 +1695,16 @@ export type OperationalEventType =
  * The chat producer's types a webhook receives only by LISTING them. They
  * are not catalog facts: `@synap/api`'s `emitChatEvent` sends them to
  * webhooks as `chat.v1` (`utils/chat-realtime-broadcast.ts`). `chat:message`
- * is a message someone wrote in a channel (decision 712468b1).
+ * is a message someone wrote in a channel (decision 712468b1); `chat:stream`
+ * (the answer as it is typed, chunk by chunk) and `ai:step` (the tool and
+ * thinking steps) carry the same words and the agent's working, so they too
+ * leave the pod only for a subscription that names them (founder, 18 Dec).
  */
-export const CHAT_WEBHOOK_OPT_IN_TYPES = ["chat:message"] as const;
+export const CHAT_WEBHOOK_OPT_IN_TYPES = [
+  "chat:message",
+  "chat:stream",
+  "ai:step",
+] as const;
 
 /**
  * The types a webhook receives only by LISTING them (`webhookOptIn`): never

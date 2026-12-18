@@ -1,0 +1,118 @@
+/**
+ * How an automation is doing, from its latest runs (`runs-model.ts`): what the
+ * Overview's right column leads with, and which failures it lists.
+ */
+import { describe, expect, it } from "vitest";
+import {
+  FAILURES_SHOWN,
+  failureReason,
+  runsSummary,
+  type RunRow,
+} from "./runs-model";
+
+const NOW = new Date("2026-12-18T12:00:00Z");
+const at = (hoursAgo: number) => new Date(NOW.getTime() - hoursAgo * 3_600_000);
+const run = (
+  id: string,
+  status: string,
+  hoursAgo: number,
+  errorMessage?: string
+): RunRow => ({
+  id,
+  status,
+  startedAt: at(hoursAgo),
+  errorMessage: errorMessage ?? null,
+});
+const ACTIVE = {
+  status: "active",
+  errorMessage: null,
+  runCount: 10,
+  failureCount: 0,
+};
+
+describe("runsSummary", () => {
+  it("never ran: says so, lists nothing", () => {
+    const s = runsSummary(ACTIVE, [], NOW);
+    expect(s.focus).toEqual({ kind: "never_ran" });
+    expect(s.shown).toBe(0);
+    expect(s.failures).toEqual([]);
+  });
+
+  it("the newest settled run failed: leads with it and its reason, a running one above it does not hide it", () => {
+    const runs = [
+      run("r-running", "running", 0.1),
+      run("r-failed", "failed", 1, "Webhook answered 500\nstack…"),
+      run("r-ok", "completed", 2),
+    ];
+    const s = runsSummary(ACTIVE, runs, NOW);
+    expect(s.focus).toMatchObject({
+      kind: "latest_failed",
+      reason: "Webhook answered 500",
+    });
+    expect(s.focus.kind === "latest_failed" && s.focus.run.id).toBe("r-failed");
+    expect(s.latest?.id).toBe("r-running");
+    expect([s.shown, s.wentThrough, s.failed]).toEqual([3, 1, 1]);
+  });
+
+  it("an older failure does not make the latest read as failed; it is still listed", () => {
+    const s = runsSummary(
+      ACTIVE,
+      [run("a", "completed", 1), run("b", "failed", 3, "Boom")],
+      NOW
+    );
+    expect(s.focus).toEqual({ kind: "clear" });
+    expect(s.failures.map((r) => r.id)).toEqual(["b"]);
+  });
+
+  it("a skipped run went through; a cancelled one is neither a success nor a failure to fix", () => {
+    const s = runsSummary(
+      ACTIVE,
+      [
+        run("a", "skipped", 1),
+        run("b", "cancelled", 2),
+        run("c", "completed", 3),
+      ],
+      NOW
+    );
+    expect([s.wentThrough, s.failed]).toEqual([2, 0]);
+    expect(s.focus).toEqual({ kind: "clear" });
+  });
+
+  it("turned off by the pod: leads with its own error, whatever the runs say", () => {
+    const s = runsSummary(
+      { ...ACTIVE, status: "error", errorMessage: "Failed 5 times in a row" },
+      [run("a", "completed", 1)],
+      NOW
+    );
+    expect(s.focus).toEqual({
+      kind: "stopped",
+      reason: "Failed 5 times in a row",
+    });
+  });
+
+  it("lists at most the latest failures, newest first, whatever order they come in", () => {
+    const runs = [5, 1, 4, 2, 3].map((h) => run(`f${h}`, "failed", h, `E${h}`));
+    const s = runsSummary(ACTIVE, runs, NOW);
+    expect(s.failures.map((r) => r.id)).toEqual(
+      ["f1", "f2", "f3"].slice(0, FAILURES_SHOWN)
+    );
+  });
+
+  it("a rule that runs hourly and has been quiet for two days is silent; a paused one never is", () => {
+    const hourly = Array.from({ length: 6 }, (_, i) =>
+      run(`h${i}`, "completed", 48 + i)
+    );
+    expect(runsSummary(ACTIVE, hourly, NOW).focus.kind).toBe("silent");
+    expect(
+      runsSummary({ ...ACTIVE, status: "paused" }, hourly, NOW).focus.kind
+    ).toBe("clear");
+  });
+});
+
+describe("failureReason", () => {
+  it("one line, cut long; nothing when the run left none", () => {
+    expect(failureReason({ errorMessage: "  \n" })).toBeNull();
+    expect(failureReason({ errorMessage: null })).toBeNull();
+    expect(failureReason({ errorMessage: "x".repeat(300) })).toHaveLength(200);
+  });
+});

@@ -17,8 +17,12 @@
  *    "executed directly";
  *  - the same write with no agent on the request stays DENIED — rules out the
  *    exception reaching a person's limited key;
- *  - a fresh install (`workspace.create`) by the same key stays DENIED —
- *    rules out the exception reaching beyond template updates;
+ *  - a fresh install (`workspace.create`) by a key whose grant leaves it out
+ *    stays DENIED — rules out the exception reaching beyond template updates;
+ *  - the AI preset key (which holds `workspace.create`: the inside class) on
+ *    an OPTIMISTIC pod files a fresh install as ONE pending proposal — rules
+ *    out a space-pack install applying with no one asked (founder, 17 Dec
+ *    2026: "Space-pack installs keep approval");
  *  - the agent credential cannot approve it (`refuseAgentProposalApprover`);
  *    the person's approval runs the template update and marks it approved;
  *  - an APP's key holding the named permission `package.install` (pinned to
@@ -41,7 +45,7 @@
  * Faked (their own suites pin them): layer-1 reconcile and preflight, layer 2
  * (`applyPackagePostWorkspace`), the catalog resolve, delivery side effects.
  */
-import { describe, it, expect, beforeAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 
 // The acting person owns the pod: a template install is a pod admin's
 // (finding e5d12f7d). Under test here is the apply, not who may run it.
@@ -188,6 +192,7 @@ import {
   grantOfScope,
   runWithActingAgent,
   runWithGrant,
+  setPodGovernanceMode,
 } from "@synap/database";
 import {
   AI_READ_PROPOSE_ROLE_ID,
@@ -330,13 +335,20 @@ describe("a template update beyond the key's grant is filed for the person's app
     });
   });
 
-  it("a fresh install (workspace.create) by the same key is still refused", async () => {
-    const filed = await asKey(AGENT, () =>
-      proposeTemplateApply({
-        userId: OWNER,
-        agentUserId: AGENT,
-        body: body("not-installed-yet"),
-      })
+  it("a fresh install (workspace.create) by a key that leaves it out is still refused", async () => {
+    const narrowed = grantOfScope({
+      permissions: AI_PRESET.scopes[0]!.permissions.filter(
+        (p) => p !== "workspace.create"
+      ),
+    });
+    const filed = await runWithGrant(narrowed, () =>
+      runWithActingAgent(AGENT, () =>
+        proposeTemplateApply({
+          userId: OWNER,
+          agentUserId: AGENT,
+          body: body("not-installed-yet"),
+        })
+      )
     );
     expect(filed).toEqual({
       kind: "denied",
@@ -590,5 +602,43 @@ describe("only the decided doors ask to propose beyond the grant", () => {
       // is a proposal, never a denial (founder rule; the real-gate test pins it).
       "services/whiteboards/place-on-board.ts",
     ]);
+  });
+});
+
+describe("an agent's space-pack install asks on an optimistic pod", () => {
+  afterAll(async () => {
+    await setPodGovernanceMode((await h.init()) as never, {
+      mode: "careful",
+      userId: OWNER,
+    });
+  });
+
+  it("the AI preset key's fresh install is ONE pending workspace/create proposal, never granted", async () => {
+    // The key holds workspace.create (the inside class) and the optimistic
+    // pod yields rung 2.09 and opens workspace.create at 2.8: without the
+    // install's own force, this fresh install would come back `granted`.
+    expect(AI_PRESET.scopes[0]!.permissions.includes("workspace.create")).toBe(
+      true
+    );
+    const mode = await setPodGovernanceMode((await h.init()) as never, {
+      mode: "optimistic",
+      userId: OWNER,
+    });
+    expect(mode.mode).toBe("optimistic");
+    const filed = await asKey(AGENT, () =>
+      proposeTemplateApply({
+        userId: OWNER,
+        agentUserId: AGENT,
+        body: body("fresh-pack-on-optimistic"),
+      })
+    );
+    expect(filed.kind).toBe("proposed");
+    const row = await proposalRow((filed as { proposalId: string }).proposalId);
+    expect(row).toMatchObject({
+      status: "pending",
+      agent_user_id: AGENT,
+      target_type: "workspace",
+      proposal_type: "create",
+    });
   });
 });

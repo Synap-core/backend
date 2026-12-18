@@ -178,6 +178,7 @@ const NOT_READERS: Record<string, string> = {
   MIN_COLUMN_WIDTH: "data",
   MAX_COLUMN_WIDTH: "data",
   readColumnWidth: "attribute grammar",
+  parseAttributeBlock: "attribute grammar (one `{…}` block)",
   formatColumnWidth: "writer (an attribute value)",
   columnWeights: "arithmetic over widths",
   readColumns: "reads a parsed node, not markdown",
@@ -187,7 +188,8 @@ const NOT_READERS: Record<string, string> = {
   readEmbed: "reads a node, not markdown",
   serializeEmbed: "writer",
   scanAskDefinitions:
-    "line scan of SOURCE for a question definition (reads its props block; prose is returned as a slice)",
+    "line scan of SOURCE for a question definition and the asks a reader would draw (props and prose are returned as slices)",
+  unchangedAskBlocks: "set of ask block SOURCE slices (no prose output)",
   rewriteAskDefinitions:
     "writer (source line splice, the prose kept as a slice)",
   ASK_DEFINITION_UNMATERIALIZED: "data (a diagnostic sentence)",

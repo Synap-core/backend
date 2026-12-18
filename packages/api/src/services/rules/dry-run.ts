@@ -77,6 +77,7 @@ import {
   actorsOfSamePerson,
   type AutomationTriggerConfig,
 } from "@synap/database";
+import type { automations } from "@synap/database";
 import { readAutomationAudience } from "@synap-core/types/automations";
 import type { SQL } from "drizzle-orm";
 // Deep worker import, exactly like `automation-run-reaper.js` already is
@@ -93,7 +94,22 @@ import {
   matchRuleScopeFilters,
   deriveEventScopeEntityId,
   resolveEventProjectIds,
+  // THE origin skip list (a sync's bulk mirror starts no automation unless it
+  // opted in), the matcher's trigger reading and its run payload builder.
+  shouldSkipOrigin,
+  matchingTriggerView,
+  resolveEventSampleProjectIds,
+  eventTriggerPayload,
 } from "@synap/jobs/workers/automation-trigger-matcher.js";
+// THE dispatcher (reactions plan R2) and THE executor in its dry mode: the
+// automation dry run decides and walks through them, never a copy.
+import { decideDispatch } from "@synap/jobs/utils/reactions.js";
+import { deriveEventSubjectEntityId } from "@synap/jobs/utils/run-subject.js";
+import { previewAutomationRun } from "@synap/jobs/workers/automation-executor.js";
+import type {
+  DryRunReport,
+  DryRunStepPreview,
+} from "@synap/jobs/workers/automation-dry-run.js";
 // The label SSOT. NEVER hand-write a noun/verb map for a domain token here:
 // `resolveObjectNoun`/`resolveActionLabel` both fall through to `humanizeToken`,
 // so an event type this module has never seen still renders as words.
@@ -103,6 +119,7 @@ import {
   humanizeToken,
 } from "@synap-core/types/vocabulary";
 import { EVENT_PHASES } from "@synap-core/types";
+import { DAY_MS } from "@synap-core/types/time";
 
 /** Hard ceiling on rows read per dry run. A hit is reported, never hidden. */
 export const DRY_RUN_SCAN_LIMIT = 5000;
@@ -151,6 +168,29 @@ export interface StoredEventRow {
   subjectId: string;
   data: Record<string, unknown> | null;
   timestamp: Date;
+  /**
+   * Where the write came from (`events.source`). `sync` = a connection's bulk
+   * mirror: such an event starts no automation unless it opted in
+   * (`includeSyncOrigin`, the matcher's `AUTOMATION_ORIGIN_OPT_INS`).
+   */
+  source?: string | null;
+  /** The person whose event it is (the run's actor when it fires). */
+  userId?: string;
+  /** The agent that made it, when one did (the run's producer). */
+  agentUserId?: string | null;
+  workspaceId?: string | null;
+}
+
+/**
+ * The fan-out `origin` a stored row had, as the matcher received it. Only
+ * `sync` is recorded on the row (`events.source`, written by every sync
+ * write, `connection-sync.ts`); a merge's re-announcement leaves no mark, so
+ * it reads as a plain event here.
+ */
+export function originOfStoredRow(row: {
+  source?: string | null;
+}): "sync" | undefined {
+  return row.source === "sync" ? "sync" : undefined;
 }
 
 /** A stored row reshaped into what the live matcher would have seen. */
@@ -294,14 +334,30 @@ export async function matchStoredRows<
     type: string;
     data: Record<string, unknown> | null;
     subjectId?: string | null;
+    source?: string | null;
   },
 >(
   rows: readonly R[],
   config: AutomationTriggerConfig,
   resolveProjectIds: ProjectIdsResolver = resolveEventProjectIds
-): Promise<{ matched: R[]; unreadableCount: number }> {
+): Promise<{
+  matched: R[];
+  unreadableCount: number;
+  /** Rows that match but came from a sync the rule did not opt in to. */
+  originSkippedCount: number;
+}> {
   const matched: R[] = [];
   let unreadableCount = 0;
+  let originSkippedCount = 0;
+  // The matcher's FIRST gate: an origin the rule did not opt in to fires
+  // nothing. Counted apart so a caller can say so, never as a match.
+  const admit = (row: R): void => {
+    if (shouldSkipOrigin(originOfStoredRow(row), config)) {
+      originSkippedCount += 1;
+      return;
+    }
+    matched.push(row);
+  };
   const cache = new Map<string, Promise<ReadonlySet<string> | null>>();
   const projectScoped = typeof config.projectId === "string";
   const withoutProject: AutomationTriggerConfig = projectScoped
@@ -313,7 +369,7 @@ export async function matchStoredRows<
     if (TWINNED_PHYSICAL_MESSAGE_TYPES.has(row.type)) continue;
     if (!eventMatchesTrigger(row, withoutProject)) continue;
     if (!projectScoped) {
-      matched.push(row);
+      admit(row);
       continue;
     }
     const physical = toPhysicalEvent(row);
@@ -340,9 +396,9 @@ export async function matchStoredRows<
       unreadableCount += 1;
       continue;
     }
-    if (eventMatchesTrigger(row, config, projectIds)) matched.push(row);
+    if (eventMatchesTrigger(row, config, projectIds)) admit(row);
   }
-  return { matched, unreadableCount };
+  return { matched, unreadableCount, originSkippedCount };
 }
 
 /**
@@ -453,6 +509,14 @@ export function scopeReplayCaveats(
     );
   }
   return caveats;
+}
+
+/** Matching events a sync wrote, which this rule would not start on. */
+export function originReplayCaveats(originSkippedCount: number): string[] {
+  if (originSkippedCount === 0) return [];
+  return [
+    `${originSkippedCount} more event${originSkippedCount === 1 ? "" : "s"} match but came from a sync, and records from a sync start no automation unless it opts in to them.`,
+  ];
 }
 
 /**
@@ -570,6 +634,56 @@ export interface RuleDryRunInput {
 }
 
 /**
+ * THE replay read: the caller's person's stored events (theirs and their
+ * agents', `actorsOfSamePerson`) since `since`, narrowed by a supplied
+ * workspace (never widened), prefiltered by type, newest first, bounded by
+ * {@link DRY_RUN_SCAN_LIMIT}. Shared by the rule dry run and the automation
+ * dry run, so both count the same history. See {@link runRuleDryRun} for the
+ * scoping reasoning.
+ */
+export async function readReplayRows(input: {
+  userId: string;
+  eventPattern: string;
+  since: Date;
+  workspaceId?: string | null;
+}): Promise<StoredEventRow[]> {
+  const personActorIds = await actorsOfSamePerson(db, input.userId);
+  const conditions: SQL[] = [
+    inArray(events.userId, personActorIds),
+    gte(events.timestamp, input.since),
+  ];
+  const prefilter = eventTypePrefilter(input.eventPattern);
+  if (prefilter) conditions.push(prefilter);
+  if (input.workspaceId) {
+    // Pod-wide rows (NULL workspace) are the caller's own too and are visible
+    // in every lens — the same `nullWorkspaceMeans: "podGlobalConfig"` stance
+    // the access registry takes for workspace-scoped tables.
+    const wsFilter = or(
+      eq(events.workspaceId, input.workspaceId),
+      isNull(events.workspaceId)
+    );
+    if (wsFilter) conditions.push(wsFilter);
+  }
+
+  return (await db
+    .select({
+      id: events.id,
+      type: events.type,
+      subjectId: events.subjectId,
+      data: events.data,
+      timestamp: events.timestamp,
+      source: events.source,
+      userId: events.userId,
+      agentUserId: events.agentUserId,
+      workspaceId: events.workspaceId,
+    })
+    .from(events)
+    .where(and(...conditions))
+    .orderBy(desc(events.timestamp))
+    .limit(DRY_RUN_SCAN_LIMIT)) as StoredEventRow[];
+}
+
+/**
  * Replay `triggerConfig` over the caller's own persisted events.
  *
  * SCOPING: `events` has no `VisibilityRule` in `access/registry.ts`, so
@@ -601,42 +715,15 @@ export async function runRuleDryRun(
   }
 
   const since = new Date(Date.now() - input.windowDays * 86_400_000);
+  const rows = await readReplayRows({
+    userId: input.userId,
+    eventPattern,
+    since,
+    workspaceId: input.workspaceId,
+  });
 
-  const personActorIds = await actorsOfSamePerson(db, input.userId);
-  const conditions: SQL[] = [
-    inArray(events.userId, personActorIds),
-    gte(events.timestamp, since),
-  ];
-  const prefilter = eventTypePrefilter(eventPattern);
-  if (prefilter) conditions.push(prefilter);
-  if (input.workspaceId) {
-    // Pod-wide rows (NULL workspace) are the caller's own too and are visible
-    // in every lens — the same `nullWorkspaceMeans: "podGlobalConfig"` stance
-    // the access registry takes for workspace-scoped tables.
-    const wsFilter = or(
-      eq(events.workspaceId, input.workspaceId),
-      isNull(events.workspaceId)
-    );
-    if (wsFilter) conditions.push(wsFilter);
-  }
-
-  const rows = (await db
-    .select({
-      id: events.id,
-      type: events.type,
-      subjectId: events.subjectId,
-      data: events.data,
-      timestamp: events.timestamp,
-    })
-    .from(events)
-    .where(and(...conditions))
-    .orderBy(desc(events.timestamp))
-    .limit(DRY_RUN_SCAN_LIMIT)) as StoredEventRow[];
-
-  const { matched, unreadableCount } = await matchStoredRows(
-    rows,
-    input.triggerConfig
-  );
+  const { matched, unreadableCount, originSkippedCount } =
+    await matchStoredRows(rows, input.triggerConfig);
   let matchingEventCount = 0;
   const samples: RuleDryRunMatch["samples"] = [];
   for (const row of matched) {
@@ -666,6 +753,7 @@ export async function runRuleDryRun(
       ...triggerReplayCaveats(input.triggerConfig),
       ...scopeReplayCaveats(input.triggerConfig, unreadableCount),
       ...audienceReplayCaveats(input.triggerConfig),
+      ...originReplayCaveats(originSkippedCount),
     ],
   };
 
@@ -683,4 +771,329 @@ export async function runRuleDryRun(
   }
 
   return result;
+}
+
+// ── AUTOMATION DRY RUN: what each step WOULD do on real past events ────────
+
+/** Events previewed when the caller names no count (the editor's "5 latest"). */
+export const AUTOMATION_DRY_RUN_DEFAULT_EVENTS = 5;
+/** The most events one dry run walks: each one is a full walk of the steps. */
+export const AUTOMATION_DRY_RUN_MAX_EVENTS = 20;
+/** How far back the automation dry run looks for matching events by default. */
+export const AUTOMATION_DRY_RUN_DEFAULT_WINDOW_DAYS = 30;
+
+type AutomationRow = typeof automations.$inferSelect;
+
+/** One previewed run: the trigger it would start on, and what it would do. */
+export interface AutomationDryRunRun {
+  /** The stored event (event trigger); null for a scheduled or manual run. */
+  eventId: string | null;
+  /** Human, past mood: what happened (or "A scheduled run now"). */
+  label: string;
+  /** The raw stored type, for audit; never render it. */
+  storedType: string | null;
+  /** The physical type the trigger matched. */
+  matchedAs: string | null;
+  timestamp: string;
+  /** How the real run would end. */
+  outcome: DryRunReport["outcome"] | "not_started";
+  reason?: string;
+  steps: DryRunStepPreview[];
+}
+
+export type AutomationDryRunResult =
+  | {
+      status: "ok";
+      triggerType: "event" | "cron" | "manual";
+      /** Event trigger only: the replayed pattern and window. */
+      eventPattern?: string;
+      windowDays?: number;
+      since?: string;
+      /** Matching events in the window (a floor when `truncated`). */
+      matchingEventCount?: number;
+      scannedEventCount?: number;
+      truncated?: boolean;
+      /** Matching events from a sync this automation did not opt in to. */
+      originSkippedCount?: number;
+      /** The previewed runs, newest event first. */
+      runs: AutomationDryRunRun[];
+      /** Nothing was written and nothing outside the pod was called. */
+      wroteNothing: true;
+      caveats: string[];
+    }
+  | { status: "not_replayable"; reason: string };
+
+export interface AutomationDryRunInput {
+  /** The FLOOR: the caller, who must be the automation's owner. */
+  userId: string;
+  /** A stored row, or an unsaved definition shaped as one. */
+  automation: AutomationRow;
+  /** How many of the latest matching events to walk (1..20, default 5). */
+  eventCount?: number;
+  windowDays?: number;
+  /** Narrows the caller's own events; never widens them. */
+  workspaceId?: string | null;
+}
+
+/** Caveats every automation dry run carries, whatever it found. */
+const AUTOMATION_DRY_RUN_CAVEATS = [
+  "Nothing was written and nothing outside the pod was called: a step that would call a service says which one instead.",
+  "Records are read as they are now, not as they were when each event happened.",
+  "The run's chain limits, daily cap and AI budget are not replayed: a past event an automation caused is previewed as if a person caused it.",
+  "Each event is previewed on its own: what one run would remember is not carried into the next.",
+];
+
+/** A sync's role attaches are not marked in history (only their fan-out is). */
+function roleOriginCaveats(eventPattern: string): string[] {
+  return eventPattern.startsWith("entity_facet.") ||
+    eventPattern.startsWith("*")
+    ? [
+        "A role a sync attached is not marked as such in history, so it may be previewed here although it would not start this automation.",
+      ]
+    : [];
+}
+
+const DRY_RUN_UNKNOWN_ACT =
+  "The act type of each step is not classified yet; it shows as unknown.";
+
+/**
+ * Preview an automation on its N latest real matching events: per event,
+ * per step, what the run WOULD do, through the SAME dispatcher
+ * (`decideDispatch` + `matchingTriggerView`, origin first) and the SAME
+ * executor walk in its dry mode (`previewAutomationRun`). Writes nothing and
+ * calls nothing outside the pod.
+ *
+ * Event selection is the rule dry run's own read ({@link readReplayRows} +
+ * {@link matchStoredRows}): the caller's person's events, newest first, a
+ * sync's records left out unless the automation opts in.
+ *
+ * A scheduled or manual automation has no history to match: it is previewed
+ * once, as a run started now, with the payload its scheduler or its "Run now"
+ * door hands it. A webhook automation is not replayable here.
+ */
+export async function runAutomationDryRun(
+  input: AutomationDryRunInput
+): Promise<AutomationDryRunResult> {
+  const { automation } = input;
+  const config = (automation.triggerConfig ?? {}) as AutomationTriggerConfig;
+  const eventCount = Math.min(
+    Math.max(input.eventCount ?? AUTOMATION_DRY_RUN_DEFAULT_EVENTS, 1),
+    AUTOMATION_DRY_RUN_MAX_EVENTS
+  );
+  const windowDays = input.windowDays ?? AUTOMATION_DRY_RUN_DEFAULT_WINDOW_DAYS;
+
+  if (
+    automation.triggerType === "cron" ||
+    automation.triggerType === "manual"
+  ) {
+    const workspaceId = automation.workspaceId ?? input.workspaceId ?? null;
+    const now = new Date().toISOString();
+    if (!workspaceId) {
+      return {
+        status: "not_replayable",
+        reason:
+          "This automation belongs to no space, so a run has nowhere to happen.",
+      };
+    }
+    const triggerPayload: Record<string, unknown> =
+      automation.triggerType === "cron"
+        ? {
+            type: "cron",
+            expression: (config as { expression?: unknown }).expression,
+            scheduledAt: now,
+          }
+        : { type: "manual", triggeredBy: input.userId, timestamp: now };
+    const report = await previewAutomationRun({
+      automation,
+      workspaceId,
+      triggerPayload,
+      subjectEntityId: null,
+      triggeredBy: automation.triggerType === "cron" ? null : input.userId,
+    });
+    return {
+      status: "ok",
+      triggerType: automation.triggerType,
+      runs: [
+        {
+          eventId: null,
+          label:
+            automation.triggerType === "cron"
+              ? "A scheduled run, now"
+              : "A run started by you, now",
+          storedType: null,
+          matchedAs: null,
+          timestamp: now,
+          ...reportFields(report),
+        },
+      ],
+      wroteNothing: true,
+      caveats: [...AUTOMATION_DRY_RUN_CAVEATS, DRY_RUN_UNKNOWN_ACT],
+    };
+  }
+
+  const eventPattern = config.eventPattern;
+  if (automation.triggerType !== "event" || !eventPattern) {
+    return {
+      status: "not_replayable",
+      reason:
+        automation.triggerType === "webhook"
+          ? "This automation starts on a call from outside the pod, and past calls are not replayed here."
+          : "This automation has no event trigger, so there is no history to replay it against.",
+    };
+  }
+
+  const since = new Date(Date.now() - windowDays * DAY_MS);
+  // A space's automation answers only its space's events and pod-wide ones
+  // (the matcher's workspace match): read those. A lens elsewhere reads none.
+  if (
+    automation.workspaceId &&
+    input.workspaceId &&
+    input.workspaceId !== automation.workspaceId
+  ) {
+    return {
+      status: "not_replayable",
+      reason:
+        "This automation belongs to another space: events of this space never start it.",
+    };
+  }
+  const rows = await readReplayRows({
+    userId: input.userId,
+    eventPattern,
+    since,
+    workspaceId: automation.workspaceId ?? input.workspaceId,
+  });
+  const { matched, unreadableCount, originSkippedCount } =
+    await matchStoredRows(rows, config);
+
+  const projectScoped = typeof config.projectId === "string";
+  const runs: AutomationDryRunRun[] = [];
+  for (const row of matched.slice(0, eventCount)) {
+    const physical = toPhysicalEvent(row);
+    const messageEnvelope = deriveMessageEnvelope(
+      physical.eventType,
+      physical.data
+    );
+    const base = {
+      eventId: row.id,
+      storedType: row.type,
+      matchedAs: physical.eventType,
+      label: describeEventType(physical.eventType),
+      timestamp: row.timestamp.toISOString(),
+    };
+    // The event's scope facts, read as the matcher reads them (project
+    // membership as it is today; a demo record's sample projects).
+    const scopeEntityId = scopeEntityIdOf(row, physical);
+    const scopeFacts = {
+      entityId: scopeEntityId,
+      projectIds: projectScoped
+        ? await resolveEventProjectIds({
+            eventType: physical.eventType,
+            subjectId: row.subjectId,
+            data: physical.data,
+            entityId: scopeEntityId,
+          })
+        : null,
+      sampleProjectIds: await resolveEventSampleProjectIds(
+        physical.eventType,
+        scopeEntityId
+      ),
+    };
+    // THE dispatcher, with the event's origin: history carries no chain
+    // cause (the events row keeps none), so only the trigger gate decides.
+    const decided = decideDispatch({
+      cause: null,
+      automations: [
+        {
+          id: automation.id,
+          match: () =>
+            matchingTriggerView({
+              eventType: physical.eventType,
+              data: physical.data,
+              config,
+              messageEnvelope,
+              scopeFacts,
+              origin: originOfStoredRow(row),
+            }),
+        },
+      ],
+    });
+    const view = decided.runs[0]?.view;
+    if (!view) {
+      runs.push({
+        ...base,
+        outcome: "not_started",
+        reason:
+          "The trigger does not start on this event as the pod reads it now (for example, a demo record).",
+        steps: [],
+      });
+      continue;
+    }
+    // Where the matcher runs it: the event's space, else the automation's.
+    const workspaceId = row.workspaceId ?? automation.workspaceId ?? null;
+    if (!workspaceId) {
+      runs.push({
+        ...base,
+        outcome: "not_started",
+        reason:
+          "Neither the event nor the automation belongs to a space, so the run would not start.",
+        steps: [],
+      });
+      continue;
+    }
+    const report = await previewAutomationRun({
+      automation,
+      workspaceId,
+      triggerPayload: eventTriggerPayload({
+        view,
+        subjectId: row.subjectId,
+        userId: row.userId ?? input.userId,
+        messageEnvelope,
+        timestamp: row.timestamp.toISOString(),
+      }),
+      subjectEntityId:
+        deriveEventSubjectEntityId({
+          eventType: physical.eventType,
+          subjectId: row.subjectId,
+          data: physical.data,
+        }) ?? null,
+      triggeredBy: row.userId ?? input.userId,
+      // The event's actor, as the matcher passes it: the governance resolver
+      // reads whether it is an agent (a person's id changes nothing).
+      producerAgentUserId: row.userId ?? null,
+    });
+    runs.push({ ...base, ...reportFields(report) });
+  }
+
+  return {
+    status: "ok",
+    triggerType: "event",
+    eventPattern,
+    windowDays,
+    since: since.toISOString(),
+    matchingEventCount: matched.length,
+    scannedEventCount: rows.length,
+    truncated: rows.length >= DRY_RUN_SCAN_LIMIT,
+    originSkippedCount,
+    runs,
+    wroteNothing: true,
+    caveats: [
+      ...AUTOMATION_DRY_RUN_CAVEATS,
+      DRY_RUN_UNKNOWN_ACT,
+      ...triggerReplayCaveats(config),
+      ...scopeReplayCaveats(config, unreadableCount),
+      ...audienceReplayCaveats(config),
+      ...originReplayCaveats(originSkippedCount),
+      ...roleOriginCaveats(eventPattern),
+    ],
+  };
+}
+
+function reportFields(
+  report: DryRunReport
+): Pick<AutomationDryRunRun, "outcome" | "reason" | "steps"> {
+  return {
+    outcome: report.outcome,
+    ...(report.reason ? { reason: report.reason } : {}),
+    steps: report.steps,
+  };
 }

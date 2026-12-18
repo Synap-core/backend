@@ -16,7 +16,10 @@ const h = vi.hoisted(() => ({
   renameCalls: [] as Array<Record<string, unknown>>,
 }));
 
-vi.mock("../../../services/workspace-ops-doors.js", () => ({
+vi.mock("../../../services/workspace-ops-doors.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../../services/workspace-ops-doors.js")
+  >()),
   fileIntoProjectDoor: vi.fn(async () => ({ status: "filed" })),
   archiveWorkspaceDoor: vi.fn(
     async (_a: unknown, input: Record<string, unknown>) => {
