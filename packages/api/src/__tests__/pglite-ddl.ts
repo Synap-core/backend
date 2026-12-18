@@ -145,6 +145,29 @@ export function waitsUniqueIndexDdl(): string {
   return m[0];
 }
 
+const LINKS_UNIQUE_EDGE_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0535_links_unique_edge_active.sql"
+);
+
+/**
+ * The migration's `idx_links_unique_edge` statement (one ACTIVE edge per
+ * from, to and type), as written there: a link door whose insert names it in
+ * its ON CONFLICT needs it. Throws when the migration no longer has it.
+ */
+export function linksUniqueEdgeDdl(): string {
+  const sql = readFileSync(LINKS_UNIQUE_EDGE_MIGRATION, "utf8");
+  const m = sql.match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "idx_links_unique_edge"[\s\S]*?;/
+  );
+  if (!m) {
+    throw new Error(
+      `pglite-ddl: ${LINKS_UNIQUE_EDGE_MIGRATION} has no idx_links_unique_edge index statement.`
+    );
+  }
+  return m[0];
+}
+
 /** A table's DDL, plus its index when the fixture must carry one (`waits`). */
 function tableWithIndexDdl(table: PgTable, ddl: string): string {
   return table === schema.waits ? `${ddl}\n${waitsUniqueIndexDdl()}` : ddl;

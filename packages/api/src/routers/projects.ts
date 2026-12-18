@@ -839,7 +839,7 @@ export const projectsRouter = router({
       // audited but invisible to the event spine, so nothing downstream
       // (feeds, detectors, cache invalidation) could see an automation join
       // or leave a container. `update` owes it; this door must too.
-      const { result, owed } = await db.transaction(async (tx) => {
+      const out = await db.transaction(async (tx) => {
         const set = await setProjectAutomationMembership({
           db: tx,
           projectId: input.projectId,
@@ -850,9 +850,9 @@ export const projectsRouter = router({
           member: input.member,
           actingUserId: ctx.userId,
         });
-        if (!set.ok) return { result: set, owed: null };
+        if (!set.ok) return set;
         return {
-          result: set,
+          ok: true as const,
           owed: await oweEvent(tx, {
             subjectType: "project",
             action: "update",
@@ -866,12 +866,10 @@ export const projectsRouter = router({
           }),
         };
       });
-      if (!result.ok || !owed) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: result.ok ? "Project not found" : result.reason,
-        });
+      if (!out.ok) {
+        throw new TRPCError({ code: "NOT_FOUND", message: out.reason });
       }
+      const { owed } = out;
 
       // The audit row IS the fact's one events row (same type, the owed id).
       await auditLog({

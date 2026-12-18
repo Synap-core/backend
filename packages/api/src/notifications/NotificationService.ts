@@ -31,6 +31,7 @@ import {
   isNull,
   drizzleSql,
   isUniqueViolation,
+  CANONICAL_UUID_RE,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { emitChatEvent } from "../utils/chat-realtime-broadcast.js";
@@ -82,10 +83,6 @@ import type {
   NotificationCategory,
   NotificationPriority,
 } from "@synap/database";
-
-/** A uuid, as the event outbox's `workspace_id` column takes it. */
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const logger = createLogger({ module: "notification-service" });
 
@@ -769,7 +766,7 @@ export const NotificationService = {
       // transaction the refresh and the owe run in. Before, the fact was a
       // fire-and-forget emit beside a second, bare `notification.created`
       // events row; the delivery now appends the ONE row.
-      const { row, owed } = await db.transaction(async (tx) => {
+      const created = await db.transaction(async (tx) => {
         let written: { id: string } | undefined;
         try {
           [written] = await tx.transaction((sp) =>
@@ -819,7 +816,7 @@ export const NotificationService = {
             );
           }
         }
-        if (!written) return { row: undefined, owed: null };
+        if (!written) return null;
         return {
           row: written,
           owed: await oweEvent(tx, {
@@ -827,10 +824,11 @@ export const NotificationService = {
             action: "created",
             subjectId: written.id,
             userId: input.userId,
-            // The outbox keys a space by uuid: anything else is no space,
-            // never a reason to lose the notification (the emit took any).
+            // The outbox keys a space by uuid (the canonical text, as the
+            // review fact's `uuidFromTextSql` reads it): anything else is no
+            // space, never a reason to lose the notification.
             workspaceId:
-              input.workspaceId && UUID_RE.test(input.workspaceId)
+              input.workspaceId && CANONICAL_UUID_RE.test(input.workspaceId)
                 ? input.workspaceId
                 : null,
             data: {
@@ -844,7 +842,8 @@ export const NotificationService = {
         };
       });
 
-      if (!row || !owed) return undefined;
+      if (!created) return undefined;
+      const { row, owed } = created;
 
       // The automation fan-out and the fact's ONE events row (audit trail,
       // cross-pod sync): the owed fact's delivery (never throws).
