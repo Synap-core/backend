@@ -27,6 +27,9 @@
  *   main     every push runs everything, in the full mode on the committed
  *            MAIN_SHARDS plan (8 shards, scripts/ci/shard-plan-8.json;
  *            test-ratchet-shards.mjs); nobody waits on it but a release.
+ *            Since 2026-12-18 a push to main takes the Full suite from the
+ *            merge queue's all-green run of the same commit, with a safety
+ *            net (scripts/ci/queue-verdict.mjs); every other check runs.
  *   release  a pod updates only to a main commit whose post-merge run was
  *            all green (scripts/ci/release-gate-wait.mjs).
  * A required check whose suite this tier does not run still RUNS and passes
@@ -199,6 +202,7 @@ import { isTripwire } from "./tripwire-discovery.mjs";
 import { failingFiles } from "./ci/culprit-finder.mjs";
 import { finishedMainRuns } from "./ci/merge-bot.mjs";
 import { CI_WORKFLOW } from "./ci/release-gate-wait.mjs";
+import { queueVerdict as readQueueVerdict } from "./ci/queue-verdict.mjs";
 // THE test-file pattern (the import graph's): the selection, everyTest and
 // the negctl tests agree on what a test file is.
 import { TEST_FILE } from "./ci/import-graph.mjs";
@@ -525,6 +529,7 @@ export function decide({
   siblingTests,
   tier = null,
   queue = null,
+  queueVerdict = null,
 }) {
   const all = {
     gate: true,
@@ -565,13 +570,21 @@ export function decide({
       reason: `merge queue: tree ${reuse.testedTree.slice(0, 9)} is the tree #${queue.pr}'s run ${reuse.runId} tested (commit ${String(reuse.testedCommit).slice(0, 9)}, ${reuse.testedScope === "full" ? "the full suite" : "no suite: docs only"}), where all ${QUEUE_REUSE_CHECKS.length} required checks passed; nothing re-runs`,
     };
   // A push (main, develop, release/**) runs the full mode on MAIN_SHARDS
-  // shards (shardMatrix `mainPlan`); nothing else here changes with it.
-  if (event !== "pull_request" && event !== "merge_group")
+  // shards (shardMatrix `mainPlan`), unless a push to main takes the Full
+  // suite from the merge queue's green run of the same commit
+  // (scripts/ci/queue-verdict.mjs; `queueVerdict` = { runId } or { why }):
+  // then no shard runs and the judge names that run. Every other check runs.
+  if (event !== "pull_request" && event !== "merge_group") {
+    const taken = event === "push" ? (queueVerdict?.runId ?? null) : null;
     return {
       ...all,
       mainPlan: event === "push",
-      reason: `${event}: every check runs (tier 2: main)`,
+      ...(taken ? { suites: false, scope: "none", queueVerdict: taken } : {}),
+      reason: taken
+        ? `push: the Full suite is the merge queue's (run ${taken}: all ${QUEUE_REUSE_CHECKS.length} required checks green on this exact commit); every other check runs (tier 2: main)`
+        : `${event}: every check runs (tier 2: main)${queueVerdict?.why ? `; Full suite: ${queueVerdict.why}` : ""}`,
     };
+  }
   if (!files)
     return {
       ...all,
@@ -763,11 +776,13 @@ export function summary(d, files) {
         ? `red (${d.hold}: suites not run)`
         : d.reuse
           ? "reused"
-          : d.scope === "full"
-            ? `runs: everything${d.selection ? ` (${d.selection.tests.length} test files in ${d.selection.shards} cost-sized shard(s))` : ` (${shardMatrix(d).length} shards)`}`
-            : d.scope === "selected"
-              ? `runs: ${d.selection?.tests.length ?? "?"} selected test file(s) (every tripwire included) in ${d.selection?.shards ?? "?"} shard(s)`
-              : "not affected",
+          : d.queueVerdict
+            ? `taken from merge-queue run ${d.queueVerdict} (same commit, all green)`
+            : d.scope === "full"
+              ? `runs: everything${d.selection ? ` (${d.selection.tests.length} test files in ${d.selection.shards} cost-sized shard(s))` : ` (${shardMatrix(d).length} shards)`}`
+              : d.scope === "selected"
+                ? `runs: ${d.selection?.tests.length ?? "?"} selected test file(s) (every tripwire included) in ${d.selection?.shards ?? "?"} shard(s)`
+                : "not affected",
     ],
     [
       "API e2e",
@@ -1203,6 +1218,25 @@ export function shardMatrix(d) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const event = process.env.EVENT;
   const queue = event === "merge_group" ? await queueEvidence() : null;
+  // A push to main may take the queue's Full suite (scripts/ci/queue-verdict.mjs);
+  // ci.yml's QUEUE_VERDICT is the kill switch ("off": every push runs it).
+  const queueVerdict =
+    event === "push" &&
+    process.env.GITHUB_REF === "refs/heads/main" &&
+    process.env.QUEUE_VERDICT === "on"
+      ? await readQueueVerdict(githubGet(), {
+          sha: process.env.GITHUB_SHA,
+          runId: process.env.GITHUB_RUN_ID,
+          required: QUEUE_REUSE_CHECKS,
+          workflow: CI_WORKFLOW,
+        })
+      : null;
+  if (queueVerdict)
+    console.log(
+      queueVerdict.runId
+        ? `queue verdict: the Full suite is merge-queue run ${queueVerdict.runId} (${queueVerdict.url})`
+        : `queue verdict not taken: ${queueVerdict.why}`
+    );
   const files =
     event === "merge_group"
       ? changedFiles(process.env.QUEUE_BASE_SHA, process.env.QUEUE_HEAD_SHA)
@@ -1223,6 +1257,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         : process.env.HEAD_SHA
     ),
     queue,
+    queueVerdict,
   });
   // A selection reaches the shards and the judge as one file (ci.yml uploads
   // it); without it they fail, they never run something else.
@@ -1260,6 +1295,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     `dependents=${d.dependents}`,
     `cp_parity=${d.cpParity}`,
     `reuse=${d.reuse === true}`,
+    `queue_verdict=${d.queueVerdict ?? ""}`,
     `reason=${d.reason}`,
   ];
   console.log(out.join("\n"));

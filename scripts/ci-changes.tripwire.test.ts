@@ -905,6 +905,48 @@ describe("ci-changes: the PR tier on the real graph", () => {
     // Only a push: the fail-safe and a COMMITTED_PLAN change keep 4.
     expect(shardMatrix({ ...pushed, mainPlan: false })).toEqual([1, 2, 3, 4]);
   });
+
+  // THE QUEUE VERDICT (founder, 2026-12-18; scripts/ci/queue-verdict.mjs):
+  // a push to main whose sha has an all-green queue run skips only the Full
+  // suite's shards; every other check runs, and no answer runs it in full.
+  it("a push takes the Full suite from the queue only with a queue run id", () => {
+    const push = (queueVerdict: object | null, event = "push") =>
+      decide({
+        event,
+        files: ["package.json"],
+        siblingTests: none,
+        tier,
+        queueVerdict,
+      });
+    const taken = push({ runId: 900, url: "u" });
+    expect([taken.suites, taken.scope, taken.queueVerdict]).toEqual([
+      false,
+      "none",
+      900,
+    ]);
+    expect([taken.gate, taken.image, taken.e2e, taken.hold]).toEqual([
+      true,
+      true,
+      true,
+      "",
+    ]);
+    expect(taken.reason).toContain("merge queue's (run 900");
+    expect(summary(taken, ["package.json"])).toContain(
+      "taken from merge-queue run 900"
+    );
+    for (const v of [null, { why: "no green merge-queue run" }]) {
+      const d = push(v);
+      expect([d.suites, d.scope, d.queueVerdict], JSON.stringify(v)).toEqual([
+        true,
+        "full",
+        undefined,
+      ]);
+    }
+    expect(push({ why: "x" }).reason).toContain("Full suite: x");
+    // Never for a queue entry or a pull request, whatever is passed.
+    for (const event of ["merge_group", "pull_request"])
+      expect(push({ runId: 900 }, event).queueVerdict, event).toBeUndefined();
+  });
 });
 
 // Finding 606c00e3 (27 Oct) and the main reds of 28-29 Oct: each test file
