@@ -94,6 +94,7 @@ import {
   settleOwedEvent,
   type EventOutboxRow,
   type MessageFactDoor,
+  type OwedEventColumns,
   type OwedEventPayload,
 } from "@synap/database";
 import { createLogger, EVENT_SOURCES } from "@synap-core/core";
@@ -150,6 +151,12 @@ export interface OwedFact {
    * Absent = the whole subject.
    */
   signalPart?: string | null;
+  /**
+   * The `events` row's first-class columns beyond the fact's own: an agent
+   * run's telemetry and its request chain (`POST /agent-runs`). Stored on the
+   * owed row, so the ONE row its delivery appends carries them.
+   */
+  columns?: OwedEventColumns;
   /** See SHADOW above. Named by every caller: no default either way. */
   delivery: OwedEventPayload["delivery"];
 }
@@ -303,6 +310,7 @@ export async function oweEvents(
         source: fact.source ?? null,
         delivery: fact.delivery,
         ...(fact.origin ? { origin: fact.origin } : {}),
+        ...(fact.columns ? { columns: fact.columns } : {}),
         ...(isProbeWriteContext() ? { probe: true } : {}),
         ...(isInsideAutomationRun() ? { automationRun: true } : {}),
       },
@@ -477,6 +485,8 @@ export async function emitOwedEvent(
         agentUserId: p.agentUserId ?? undefined,
         sessionId: p.sessionId ?? undefined,
         source: eventSource(p.source),
+        // An agent run's telemetry columns, as its door recorded them.
+        ...(p.columns ?? {}),
         // When it was OWED, so the door that logged the fact under this id
         // (or an earlier attempt) collides on (id, timestamp) and wins.
         timestamp: row.createdAt,

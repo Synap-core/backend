@@ -9,7 +9,7 @@ import { randomUUID } from "crypto";
 import { z } from "@hono/zod-openapi";
 import { streamSSE } from "hono/streaming";
 
-import { createSynapEvent } from "@synap-core/core";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import {
   eventRepository,
   db,
@@ -78,6 +78,11 @@ const AgentRunBodySchema = z.object({
   finishReason: z.string().optional(),
   errorMessage: z.string().optional(),
   summary: z.string().optional(),
+  /**
+   * The sender's key for this run (or the `Idempotency-Key` header): a retry
+   * with the same key records the run once and answers its ids.
+   */
+  idempotencyKey: z.string().min(1).max(256).optional(),
 });
 
 export function registerEventsRoutes(app: HubHono): void {
@@ -510,9 +515,11 @@ export function registerEventsRoutes(app: HubHono): void {
    *
    * Records a completed agent run as an `agentRun.create.completed` event with
    * first-class telemetry columns (cost / tokens / latency / tool count /
-   * authorship). Persisted via the HOOKED eventRepository.append() so it both
-   * lands in the event log AND broadcasts to the realtime bus (Socket.IO
-   * `agent_run:updated` + SSE) for the live agent-watch surface.
+   * authorship). OWED (`oweEvent`, keyed on the sender's key), then
+   * delivered through the HOOKED eventRepository.append(), so it both lands
+   * in the event log AND broadcasts to the realtime bus (Socket.IO
+   * `agent_run:updated` + SSE) for the live agent-watch surface. A retry
+   * with the same key answers the first run (`duplicate: true`).
    *
    * Static route — declared before any future `/:id` dynamic route.
    */
@@ -541,42 +548,71 @@ export function registerEventsRoutes(app: HubHono): void {
     }
     const b = parsed.data;
 
+    // THE SENDER'S KEY (E-δ1): a satellite that retries a run report (a
+    // timeout, a restart) sends the same key, and the run is owed ONCE: the
+    // retry answers the first run's ids and notifies nobody again. Body
+    // `idempotencyKey`, else the `Idempotency-Key` header (whose HTTP replay,
+    // `idempotency.ts`, fails open; this key is the durable floor under it).
+    // Scoped to the bearer's user. No key: every call is a run of its own.
+    const senderKey =
+      b.idempotencyKey ??
+      c.req.header("idempotency-key") ??
+      c.req.header("Idempotency-Key") ??
+      null;
     const runId = randomUUID();
 
     try {
-      const event = createSynapEvent({
-        type: "agentRun.create.completed",
-        subjectId: runId,
-        subjectType: "agentRun",
-        userId,
-        // Workspace + non-telemetry context lives in data so realtime targeting
-        // (event.data.workspaceId) and downstream consumers can read it.
-        data: {
-          workspaceId: b.workspaceId,
-          threadId: b.threadId,
-          sessionId: b.sessionId,
-          toolsUsed: b.toolsUsed,
-          summary: b.summary,
-          errorMessage: b.errorMessage,
-        },
-        correlationId: b.correlationId,
-        // First-class telemetry → real columns on events.
-        isAgent: true,
-        agentUserId: b.agentUserId,
-        agentType: b.agentType,
-        model: b.model,
-        provider: b.provider,
-        costUsd: b.costUsd ?? null,
-        tokensIn: b.tokensIn,
-        tokensOut: b.tokensOut,
-        tokensTotal: b.tokensTotal,
-        latencyMs: b.latencyMs,
-        toolCount: b.toolCount,
-        runStatus: b.runStatus,
-        finishReason: b.finishReason,
-      });
-
-      const record = await eventRepository.append(event);
+      // OWED, not appended beside (durable events E-δ1): the run's ONE
+      // `events` row is appended by its delivery, through the hooked
+      // repository (so realtime still sees it), retried until it lands.
+      // `agentRun.create.completed` is catalogued `reach: "log"`: one row,
+      // no reactor, as before.
+      const owed = await db.transaction((tx) =>
+        oweEvent(tx, {
+          id: runId,
+          subjectType: "agentRun",
+          subjectId: runId,
+          action: "create",
+          userId,
+          workspaceId: b.workspaceId ?? null,
+          // Workspace + non-telemetry context lives in data so realtime
+          // targeting (event.data.workspaceId) and downstream consumers can
+          // read it.
+          data: {
+            workspaceId: b.workspaceId,
+            threadId: b.threadId,
+            sessionId: b.sessionId,
+            toolsUsed: b.toolsUsed,
+            summary: b.summary,
+            errorMessage: b.errorMessage,
+          },
+          agentUserId: b.agentUserId,
+          source: "api",
+          dedupeKey: senderKey ? `agent-run:${userId}:${senderKey}` : null,
+          delivery: "log",
+          // First-class telemetry → real columns on events.
+          columns: {
+            isAgent: true,
+            agentType: b.agentType,
+            model: b.model,
+            provider: b.provider,
+            costUsd: b.costUsd ?? null,
+            tokensIn: b.tokensIn,
+            tokensOut: b.tokensOut,
+            tokensTotal: b.tokensTotal,
+            latencyMs: b.latencyMs,
+            toolCount: b.toolCount,
+            runStatus: b.runStatus,
+            finishReason: b.finishReason,
+            correlationId: b.correlationId,
+          },
+        })
+      );
+      // A retry of a run already owed: the first run's ids, nothing new.
+      if (owed.duplicate) {
+        return c.json({ eventId: owed.id, runId: owed.id, duplicate: true });
+      }
+      await dispatchOwed(owed);
 
       // Producer (B2): a FAILED agent run pushes agent.task_failed to every
       // workspace member (fan-out) — previously the type was declared but never
@@ -672,7 +708,7 @@ export function registerEventsRoutes(app: HubHono): void {
         }
       }
 
-      return c.json({ eventId: record.id, runId });
+      return c.json({ eventId: owed.id, runId });
     } catch (err) {
       logger.error({ err, userId, runId }, "POST /agent-runs failed");
       return c.json(
