@@ -1,0 +1,222 @@
+{
+  "$what": "THE table gate-plan.mjs reads: for each gated repo, how a changed path is classed and which devbox gates (~/wt/gate.sh ids) each class needs. Regexes are JavaScript, matched against repo-relative paths. Read by gate-plan.mjs only; a change to this file plans WIDE (F2: the code that plans the gates cannot vouch for a change to itself).",
+  "$rules": "F1 unknown path = wide · F2 config/lockfile/planner = wide · F3 planner error = wide · F4 Gate-Also only adds · F5 tripwires whenever the repo's code changed · F6 typecheck of the changed packages and their dependents, cross-repo included · F7 never empty, never a gate that would only print skipped. Design: Synap pod plan 'run only the checks a change needs' (plan-affected), phase 1 = shadow.",
+  "version": 1,
+  "repos": {
+    "synap-app": {
+      "$engine": "app-packages: the port of ~/wt/app-affected.py (pnpm workspace graph under packages/, a changed package + its workspace: dependents; a changed test file alone; apps/** and neutral paths select nothing; anything else is wide).",
+      "engine": "app-packages",
+      "fileGate": "app-file",
+      "ids": [
+        "app-tsc",
+        "app-tsc-headless",
+        "app-tsc-hooks",
+        "app-tsc-web",
+        "app-file",
+        "app-arch",
+        "app-design",
+        "app-flows",
+        "app-sb-tripwires",
+        "app-touched",
+        "app-affected",
+        "app-stories",
+        "app-full"
+      ],
+      "test": "\\.(test|spec)\\.[cm]?[jt]sx?$",
+      "neutral": ["(^|/)[^/]+\\.md$", "^\\.github/"],
+      "full": [
+        "(^|/)pnpm-lock\\.yaml$",
+        "^pnpm-workspace\\.yaml$",
+        "^\\.npmrc$",
+        "^package\\.json$",
+        "^tsconfig[^/]*\\.json$",
+        "^vitest[^/]*\\.config\\.[cm]?[jt]s$",
+        "^turbo\\.json$",
+        "(^|/)package\\.json$"
+      ],
+      "tsc": {
+        "packages/headless": "app-tsc-headless",
+        "packages/hooks": "app-tsc-hooks",
+        "packages/web": "app-tsc-web"
+      },
+      "codeAlways": ["app-arch"],
+      "apps": [{ "path": "^apps/storybook/", "gates": ["app-sb-tripwires"] }],
+      "stories": "^apps/storybook/stories/.*\\.stories\\.tsx?$",
+      "tripwireScope": "^packages/",
+      "minimum": ["app-tsc-headless"],
+      "wide": [
+        "app-full",
+        "app-tsc-headless",
+        "app-tsc-hooks",
+        "app-tsc-web",
+        "app-arch"
+      ],
+      "lightMax": 200
+    },
+    "browser": {
+      "$engine": "repo: one package, no file graph yet (phase 3). A changed test runs itself; any code change runs the typecheck and every tripwire.",
+      "engine": "repo",
+      "fileGate": "browser-file",
+      "ids": [
+        "browser-file",
+        "browser-tsc",
+        "browser-tripwires",
+        "browser-touched",
+        "browser-full",
+        "browser-build",
+        "browser-lint"
+      ],
+      "test": "\\.test\\.[cm]?[jt]sx?$",
+      "neutral": ["(^|/)[^/]+\\.md$", "^\\.github/"],
+      "full": [
+        "^package\\.json$",
+        "^monorepo\\.json$",
+        "(^|/)[^/]*pnpm-lock\\.yaml$",
+        "^\\.npmrc$",
+        "^tsconfig[^/]*\\.json$",
+        "^vitest[^/]*\\.config\\.[cm]?[jt]s$",
+        "^electron\\.vite\\.config\\.[cm]?[jt]s$"
+      ],
+      "code": [
+        "^electron/",
+        "^scripts/",
+        "^tests/",
+        "^e2e/",
+        "^build/",
+        "^[^/]+\\.[cm]?[jt]s$",
+        "^typecheck-baseline\\.json$",
+        "^electron-builder\\.yml$"
+      ],
+      "codeGates": ["browser-tsc", "browser-tripwires"],
+      "minimum": ["browser-tsc"],
+      "wide": ["browser-full", "browser-tsc"]
+    },
+    "relay-app": {
+      "$engine": "repo: as browser. monorepo.json pins the siblings relay compiles against: a change to it is wide.",
+      "engine": "repo",
+      "fileGate": "relay-file",
+      "ids": [
+        "relay-file",
+        "relay-tsc",
+        "relay-tripwires",
+        "relay-touched",
+        "relay-full"
+      ],
+      "test": "\\.test\\.[cm]?[jt]sx?$",
+      "neutral": ["(^|/)[^/]+\\.md$", "^\\.github/"],
+      "full": [
+        "(^|/)package\\.json$",
+        "^monorepo\\.json$",
+        "(^|/)[^/]*pnpm-lock\\.yaml$",
+        "^\\.npmrc$",
+        "^tsconfig[^/]*\\.json$",
+        "^vitest[^/]*\\.config\\.[cm]?[jt]s$"
+      ],
+      "code": [
+        "^src/",
+        "^test/",
+        "^app/",
+        "^scripts/",
+        "^targets/",
+        "^modules/",
+        "^assets/",
+        "^public/",
+        "^[^/]+\\.[cm]?[jt]s$",
+        "^app\\.json$",
+        "^eas\\.json$"
+      ],
+      "codeGates": ["relay-tsc", "relay-tripwires"],
+      "minimum": ["relay-tsc"],
+      "wide": ["relay-full", "relay-tsc", "relay-tripwires"]
+    },
+    "synap-backend": {
+      "$engine": "backend: scripts/ci/affected.mjs selectTier classes every path (full / selected) for backend's OWN suite, which GitHub CI runs (the PR tier; main runs everything). The devbox part of the plan is the sibling repos the change reaches (consumers below).",
+      "engine": "backend",
+      "fileGate": "be-file",
+      "ids": [
+        "be-file",
+        "be-touched",
+        "be-types",
+        "be-jobs-tsc",
+        "be-app-tsc",
+        "be-app-file",
+        "be-app-touched",
+        "be-app-tripwires"
+      ],
+      "self": [
+        "^scripts/ci/gate-plan[^/]*\\.mjs$",
+        "^scripts/ci/gate-map\\.json$",
+        "^scripts/ci/(affected|import-graph)\\.mjs$",
+        "^scripts/strip-comments\\.mjs$"
+      ],
+      "elsewhere": "github-ci",
+      "minimum": [],
+      "wide": []
+    }
+  },
+  "consumers": {
+    "$what": "Which sibling gates a provider package reaches. <provider>: the packages the consumer COMPILES (tsconfig paths / link: deps / workspace aliases, read 2026-12-13 from browser/tsconfig.json + electron.vite.config.ts, relay-app/tsconfig.json, synap-app/package.json): a change in one, or in any workspace package it depends on (closed at the gated commit), adds `gates`. reads.<provider>: packages whose files the consumer's tests read by path or alias (browser tripwires read packages/api source, vitest aliases packages/playbooks): a change in exactly that package adds `readGates`. gate-plan.mjs also reads the consumer's tsconfig*.json and package.json when its checkout is beside the provider (--root) and only ever ADDS what they name.",
+    "synap-app": {
+      "synap-backend": [
+        "packages/types",
+        "packages/api-types",
+        "packages/markdown-core"
+      ],
+      "gates": ["app-tsc-headless", "app-tsc-hooks", "app-tsc-web"]
+    },
+    "browser": {
+      "synap-backend": ["packages/types", "packages/api-types"],
+      "synap-app": [
+        "packages/design-tokens",
+        "packages/headless",
+        "packages/hooks",
+        "packages/native",
+        "packages/react",
+        "packages/sdk",
+        "packages/web",
+        "packages/workspace-templates"
+      ],
+      "gates": ["browser-tsc", "browser-tripwires"],
+      "reads": { "synap-backend": ["packages/api", "packages/playbooks"] },
+      "readGates": ["browser-tripwires"]
+    },
+    "relay-app": {
+      "synap-backend": [
+        "packages/types",
+        "packages/api-types",
+        "packages/auth-bootstrap",
+        "packages/core",
+        "packages/external-connect-client",
+        "packages/field-crypto",
+        "packages/hub-protocol",
+        "packages/hub-rest-client",
+        "packages/markdown-core"
+      ],
+      "synap-app": [
+        "packages/react",
+        "packages/sdk",
+        "packages/sdk-realtime",
+        "packages/workspace-templates"
+      ],
+      "gates": ["relay-tsc", "relay-tripwires"]
+    }
+  },
+  "covers": {
+    "$what": "An asked gate that answers a planned one (PLAN-vs-ASK). 'files' = it runs every *-file test of that repo; 'changed' = it runs the changed test files (the *-touched gates).",
+    "app-tsc": ["app-tsc-headless", "app-tsc-hooks", "app-tsc-web"],
+    "ab-tsc": ["app-tsc-headless", "app-tsc-hooks", "app-tsc-web"],
+    "app-full": ["app-affected", "app-file:files", "app-touched"],
+    "ab-test": ["app-full", "app-affected", "app-file:files", "app-touched"],
+    "app-touched": ["app-file:changed"],
+    "browser-full": [
+      "browser-file:files",
+      "browser-touched",
+      "browser-tripwires"
+    ],
+    "browser-touched": ["browser-file:changed"],
+    "relay-full": ["relay-file:files", "relay-touched"],
+    "rc-test": ["relay-full", "relay-file:files", "relay-touched"],
+    "rc-tsc": ["relay-tsc"],
+    "relay-touched": ["relay-file:changed"]
+  }
+}

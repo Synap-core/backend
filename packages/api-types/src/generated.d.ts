@@ -71,6 +71,11 @@ export interface SessionRunEnd {
 	at: Date | string | null;
 	/** `RUN_VERDICTS` (done | blocked | failed); null = it said none. */
 	verdict: string | null;
+	/**
+	 * Why, with the verdict (0537, `X-Synap-Run-Reason`): the run's own
+	 * one-line reason, as it wrote it. null or absent = it said none.
+	 */
+	reason?: string | null;
 	/** Its process's exit code (text, a signal name fits); null = none said. */
 	exitCode: string | null;
 	/**
@@ -104,6 +109,12 @@ export interface SessionLiveEnd {
 	result: RunEndResult;
 	/** `RUN_VERDICTS`; null = the run said none. */
 	verdict: string | null;
+	/**
+	 * Why, with the verdict (0537): the run's own one-line reason, content as
+	 * it wrote it (never translated); its words: `resolveRunEndLabel`
+	 * ("Ended: blocked (<reason>)"). null = it said none.
+	 */
+	reason: string | null;
 	/** Its process's exit code; null = none said. */
 	exitCode: string | null;
 	/** When it ended (ISO); null = not recorded. */
@@ -8114,11 +8125,15 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "connections.list": readonly [
 	];
 	readonly "data.kinds": readonly [
+		"space"
 	];
 	readonly "data.map": readonly [
 		"kind",
 		"limit",
-		"offset"
+		"offset",
+		"space"
+	];
+	readonly "data.spaces": readonly [
 	];
 	readonly "documents.get": readonly [
 		"documentId",
@@ -8632,6 +8647,41 @@ export type WidgetTrustLevel = "generated" | "installed" | "trusted";
  *   - "panel"           → side or floating panel surface
  */
 export type WidgetRole = "entity-renderer" | "panel" | "view-renderer" | "widget";
+declare const POD_PURPOSE_KINDS: readonly [
+	"personal",
+	"team"
+];
+export type PodPurposeKind = (typeof POD_PURPOSE_KINDS)[number];
+declare const POD_PURPOSE_SOURCES: readonly [
+	"admin",
+	"onboarding"
+];
+export type PodPurposeSource = (typeof POD_PURPOSE_SOURCES)[number];
+/** The stored setting, `pod_settings.settings.purpose`. */
+export interface PodPurpose {
+	kind: PodPurposeKind;
+	/**
+	 * Who the pod serves. Team: the company or project (required to say what
+	 * work belongs here). Personal: the person's name, optional.
+	 */
+	subject?: {
+		name: string;
+	};
+	/** User id of the pod admin who set it. */
+	setBy: string;
+	/** ISO time it was set. */
+	setAt: string;
+	source: PodPurposeSource;
+}
+export interface PodScopeText {
+	kind: PodPurposeKind | "unset";
+	/** Who it serves, cleaned; null when not named. */
+	subject: string | null;
+	/** The first line of the MCP instructions. */
+	line: string;
+	/** What goes here, what stays out, memory, skills, sessions: one rule each. */
+	block: string[];
+}
 export interface PodIntelligenceDefaults {
 	/**
 	 * The embedding model the IS runs on the pod's own provider that lists it
@@ -12979,6 +13029,35 @@ export type ActionType = "call_webhook" | "create_entity" | "notify" | "post_mes
 export interface SentenceAction {
 	type: ActionType | null;
 	config: Record<string, unknown>;
+	/**
+	 * The stored step this action was READ from (`flowToSentenceActions`). Absent
+	 * on an action the editor added. `toFlowDefinition(actions, base)` uses it to
+	 * save a step in its place: an unchanged step is kept byte for byte, a
+	 * changed one keeps its id and position.
+	 */
+	nodeId?: string;
+	/**
+	 * Set when the stored step is one the sentence cannot show (a guard, a
+	 * query, a branch...). The action is a placeholder, `config` is empty, and
+	 * `toFlowDefinition(actions, base)` writes the stored step back untouched.
+	 * See {@link sentenceFit}.
+	 */
+	beyond?: SentenceBeyond;
+}
+/** Why a stored step is not a line of the sentence (see {@link sentenceFit}). */
+export type SentenceBeyondReason = 
+/** A step the sentence has no words for: a guard, a query, a delay... */
+"step_type"
+/** The line splits here: a yes/no or case exit, or more than one next step. */
+ | "branch"
+/** The step is reached from more than one step, or never from the trigger. */
+ | "join"
+/** A sentence step carrying stored fields the sentence would not keep. */
+ | "unread_data";
+/** A stored step the sentence cannot show, as an action carries it. */
+export interface SentenceBeyond {
+	nodeType: string;
+	reason: SentenceBeyondReason;
 }
 declare const TRIGGER_SUBJECT_CATEGORIES: readonly [
 	"entity",
@@ -13818,6 +13897,11 @@ export interface ProposalReviewGraph {
 			 * not read, or empty now.
 			 */
 			before?: string;
+			/**
+			 * The pod read the field and it held nothing: the review says it was
+			 * empty, never only the new value as if nothing was read.
+			 */
+			beforeEmpty?: boolean;
 			beforeTruncated?: boolean;
 			key: string;
 			truncated: boolean;
@@ -20215,6 +20299,7 @@ declare const OperationalEventTypes: {
 			decisionId: import("zod").ZodOptional<import("zod").ZodString>;
 			expectedLabel: import("zod").ZodString;
 			kind: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			repose: import("zod").ZodOptional<import("zod").ZodLiteral<true>>;
 			sessionId: import("zod").ZodString;
 			why: import("zod").ZodNullable<import("zod").ZodString>;
 		}, import("zod/v4/core").$loose>;
@@ -29133,6 +29218,12 @@ export interface SessionRunner {
 	exitCode?: string | null;
 	verdict?: string | null;
 	/**
+	 * Why, with the verdict (0537, `X-Synap-Run-Reason`): the run's one-line
+	 * reason, at most 300 characters. `null` = it said none, or no verdict;
+	 * absent on a row not built by the loader.
+	 */
+	verdictReason?: string | null;
+	/**
 	 * Which run of the session this is (0510, the run fence): 1, 2, ... in
 	 * claim order; `null` = not a worker's run. Absent on a row not built by
 	 * the loader.
@@ -30330,6 +30421,217 @@ export type RelationReadRow = typeof relations.$inferSelect & {
 	legacyRelationId?: string | null;
 	storedAs?: "link";
 };
+/**
+ * Unresolved-reference diagnostics for the automation executor.
+ *
+ * WHY THIS EXISTS — `resolveTemplate` renders ANY unresolvable `{{path}}` as the
+ * EMPTY STRING. That is deliberate and load-bearing (the report flow's STEER
+ * block interpolates `{{trigger.payload.prompt}}` and reads "" as "no steer
+ * given"), but it also means a genuine wiring bug is INVISIBLE: on 2026-07-27 a
+ * whole-string-reference regex fault captured a junk path, every projection
+ * resolved to `undefined`, every step reported SUCCESS, and the run confidently
+ * concluded "the workspace contains no data" while the pod held 706 entities.
+ *
+ * So: record, never throw. An unresolved reference stays a "" — it just stops
+ * being silent. The diagnostics land on the step row so the run UI can show
+ * "this step read 4 references that resolved to nothing".
+ *
+ * WHY AsyncLocalStorage and not a parameter — the resolvers are pure exported
+ * functions called from ~40 sites (including inside array-pipe predicates,
+ * where the CORRECT context is a synthetic per-item context, not the step's).
+ * Threading a sink through every signature would ripple across the whole file
+ * and still mis-attribute the pipe sites. ALS keeps the resolvers' signatures
+ * and return types untouched, keeps the collector's LIFETIME at the step
+ * boundary (where it is created and drained), and — unlike a module-level
+ * mutable — cannot cross-contaminate two runs executing concurrently in the
+ * same worker process.
+ */
+/**
+ * Why a reference produced nothing.
+ *  - `missing` — the path could not be walked: some segment does not exist on
+ *    the context (a typo, a step that never ran, a junk path). Almost always a
+ *    bug.
+ *  - `null`    — every segment existed and the final value is `null`/`undefined`
+ *    (the field is there, it just has no value). Often legitimate.
+ *
+ * These two are cheaply separable because the walker knows whether it stopped
+ * early. We deliberately do NOT report a resolved `""` — an empty string is a
+ * real value the author may have meant.
+ */
+export type UnresolvedReferenceReason = "missing" | "null";
+export interface UnresolvedReference {
+	/** The inner path exactly as written between the braces, trimmed. */
+	path: string;
+	reason: UnresolvedReferenceReason;
+	/** How many times this path resolved to nothing during the step. */
+	count: number;
+}
+/**
+ * Would the step need a person?
+ *   - `none`: no gate applies (a read, a notification to the owner, a cursor);
+ *   - `auto`: the gate it goes through would let it through;
+ *   - `needs_approval`: it would become a proposal a person reviews;
+ *   - `blocked`: governance would refuse it (the run stops there unless the
+ *     step continues on error);
+ *   - `unknown`: decided only when it runs (a capability's own gate, an AI
+ *     task's own writes).
+ */
+export type DryRunApproval = "auto" | "blocked" | "needs_approval" | "none" | "unknown";
+export interface DryRunWrite {
+	kind: "claim" | "create" | "message" | "notification" | "other" | "state" | "status_move" | "update";
+	/** What it writes: a record (`entity`), the automation's state, a channel… */
+	target: {
+		/** The node that would create this record in the same run (a placeholder). */
+		createdByNodeId?: string;
+		id?: string | null;
+		profileSlug?: string | null;
+		title?: string | null;
+		type: string;
+	};
+	/** The fields it changes, as they are now (an edit only; null = not readable). */
+	before?: Record<string, unknown> | null;
+	/** The same fields after the write. */
+	after?: Record<string, unknown> | null;
+}
+export interface DryRunStepPreview {
+	nodeId: string;
+	nodeType: string;
+	label: string | null;
+	/** `output` steps: which write (`entity_create`, `webhook`…). */
+	outputType?: string;
+	/**
+	 * - `ran`: a read or pure step, run for real (it writes nothing);
+	 * - `would_do`: a step that would write or call, previewed;
+	 * - `skipped`: on a branch the run would not take, or filtered out;
+	 * - `failed`: the real run would fail (or be blocked) here.
+	 */
+	status: "failed" | "ran" | "skipped" | "would_do";
+	/** One plain sentence: what this step would do. */
+	summary: string;
+	write?: DryRunWrite;
+	/** A call outside the pod it would make — never made in a dry run. */
+	outsideCall?: {
+		detail: string;
+		service: string;
+	};
+	approval: DryRunApproval;
+	approvalReason?: string;
+	/**
+	 * The act type (send outside, pay, delete, publish…). `"unknown"` until the
+	 * governance engine classifies acts (act-type lane); never guessed here.
+	 */
+	actType: "unknown";
+	/** It would start an AI task, counted against the run's AI budget. */
+	aiDispatch?: boolean;
+	/** A read or pure step's real output, capped ({@link capPreviewValue}). */
+	output?: unknown;
+	error?: string;
+	/** Inside a loop body: the item index. */
+	iteration?: number;
+	/** `{{…}}` references the step resolved to nothing. */
+	unresolvedRefs?: UnresolvedReference[];
+}
+/** What one dry run of one trigger came to. */
+export interface DryRunReport {
+	/**
+	 * How the real run would end: `completed`, `failed`, `blocked_by_policy`,
+	 * or `skipped` (its precondition is false, or its last act found nothing
+	 * to do).
+	 */
+	outcome: "blocked_by_policy" | "completed" | "failed" | "skipped";
+	/** Why it would be skipped or fail (the first failure), when it would. */
+	reason?: string;
+	steps: DryRunStepPreview[];
+	/** Placeholder id → the node that would create that record. */
+	placeholders: Record<string, string>;
+}
+/**
+ * ONE matched row, as evidence a human can actually read.
+ *
+ * Carries BOTH type strings on purpose. `storedType` is what is in the `events`
+ * row; `matchedAs` is the physical string the predicate was evaluated against,
+ * and for a message row they differ (see this module's header — that remap is
+ * the whole reason this module exists). Showing only the stored one next to a
+ * count computed from the physical one would make the evidence contradict the
+ * number it is evidence for.
+ */
+export interface RuleDryRunSample {
+	eventId: string;
+	/** The raw `events.type` as persisted. For audit; never render it directly. */
+	storedType: string;
+	/** The physical type the trigger predicate actually matched. */
+	matchedAs: string;
+	/** Human, past mood, derived from `matchedAs`. THIS is the renderable text. */
+	label: string;
+	timestamp: string;
+}
+export interface RuleDryRunMatch {
+	status: "ok";
+	/** The compiled pattern that was replayed — shown so the count is auditable. */
+	eventPattern: string;
+	windowDays: number;
+	/** Inclusive lower bound of the replayed window, ISO-8601 UTC. */
+	since: string;
+	/**
+	 * Stored events in the window that MATCH the compiled trigger.
+	 *
+	 * A MATCH IS NOT A RUN. See this module's header before renaming, rounding,
+	 * or re-labelling this in any surface.
+	 */
+	matchingEventCount: number;
+	/** How many rows were actually read (bounded by {@link DRY_RUN_SCAN_LIMIT}). */
+	scannedEventCount: number;
+	/** true ⇒ the scan hit its cap; `matchingEventCount` is a FLOOR, not a total. */
+	truncated: boolean;
+	/** Most recent matches, as evidence for the number. */
+	samples: RuleDryRunSample[];
+	/** What this replay provably cannot see. Render verbatim. */
+	caveats: string[];
+	/**
+	 * REAL firings recorded in `automation_runs` over the same window, for a rule
+	 * that ALREADY exists. Categorically different from `matchingEventCount`:
+	 * this one counts runs that happened. Absent when no existing rule was named.
+	 */
+	actualRunCount?: number;
+}
+/** One previewed run: the trigger it would start on, and what it would do. */
+export interface AutomationDryRunRun {
+	/** The stored event (event trigger); null for a scheduled or manual run. */
+	eventId: string | null;
+	/** Human, past mood: what happened (or "A scheduled run now"). */
+	label: string;
+	/** The raw stored type, for audit; never render it. */
+	storedType: string | null;
+	/** The physical type the trigger matched. */
+	matchedAs: string | null;
+	timestamp: string;
+	/** How the real run would end. */
+	outcome: DryRunReport["outcome"] | "not_started";
+	reason?: string;
+	steps: DryRunStepPreview[];
+}
+export type AutomationDryRunResult = {
+	caveats: string[];
+	/** Event trigger only: the replayed pattern and window. */
+	eventPattern?: string;
+	/** Matching events in the window (a floor when `truncated`). */
+	matchingEventCount?: number;
+	/** Matching events from a sync this automation did not opt in to. */
+	originSkippedCount?: number;
+	/** The previewed runs, newest event first. */
+	runs: AutomationDryRunRun[];
+	scannedEventCount?: number;
+	since?: string;
+	status: "ok";
+	triggerType: "cron" | "event" | "manual";
+	truncated?: boolean;
+	windowDays?: number;
+	/** Nothing was written and nothing outside the pod was called. */
+	wroteNothing: true;
+} | {
+	reason: string;
+	status: "not_replayable";
+};
 /** The kinds a session can be converted INTO. */
 export type ConversionKind = "playbook" | "project";
 /** The receipt every conversion verb returns. Frontend renders it verbatim. */
@@ -30356,6 +30658,12 @@ export interface StartHereUnavailable {
  * pending review FIRST.
  */
 export interface StartHere {
+	/**
+	 * What this pod is FOR (R4, `podScopeText`): personal, or a team pod for
+	 * one company. FIRST, because it decides what belongs here at all, and a
+	 * client that drops the MCP `instructions` reads it only here.
+	 */
+	pod: PodScopeText | StartHereUnavailable;
 	pendingReview: {
 		count: number;
 		/**
@@ -32056,55 +32364,6 @@ export interface ParseRuleTextResult {
 		failure: RuleCompileFailure;
 		ok: false;
 	} | null;
-}
-/**
- * ONE matched row, as evidence a human can actually read.
- *
- * Carries BOTH type strings on purpose. `storedType` is what is in the `events`
- * row; `matchedAs` is the physical string the predicate was evaluated against,
- * and for a message row they differ (see this module's header — that remap is
- * the whole reason this module exists). Showing only the stored one next to a
- * count computed from the physical one would make the evidence contradict the
- * number it is evidence for.
- */
-export interface RuleDryRunSample {
-	eventId: string;
-	/** The raw `events.type` as persisted. For audit; never render it directly. */
-	storedType: string;
-	/** The physical type the trigger predicate actually matched. */
-	matchedAs: string;
-	/** Human, past mood, derived from `matchedAs`. THIS is the renderable text. */
-	label: string;
-	timestamp: string;
-}
-export interface RuleDryRunMatch {
-	status: "ok";
-	/** The compiled pattern that was replayed — shown so the count is auditable. */
-	eventPattern: string;
-	windowDays: number;
-	/** Inclusive lower bound of the replayed window, ISO-8601 UTC. */
-	since: string;
-	/**
-	 * Stored events in the window that MATCH the compiled trigger.
-	 *
-	 * A MATCH IS NOT A RUN. See this module's header before renaming, rounding,
-	 * or re-labelling this in any surface.
-	 */
-	matchingEventCount: number;
-	/** How many rows were actually read (bounded by {@link DRY_RUN_SCAN_LIMIT}). */
-	scannedEventCount: number;
-	/** true ⇒ the scan hit its cap; `matchingEventCount` is a FLOOR, not a total. */
-	truncated: boolean;
-	/** Most recent matches, as evidence for the number. */
-	samples: RuleDryRunSample[];
-	/** What this replay provably cannot see. Render verbatim. */
-	caveats: string[];
-	/**
-	 * REAL firings recorded in `automation_runs` over the same window, for a rule
-	 * that ALREADY exists. Categorically different from `matchingEventCount`:
-	 * this one counts runs that happened. Absent when no existing rule was named.
-	 */
-	actualRunCount?: number;
 }
 /** WHEN: the move a reaction listens to. Empty `to` and `category` = any move. */
 export interface ReactionMoveWhen {
@@ -35965,31 +36224,6 @@ export interface EnrichmentResult {
  */
 /** Items skipped, per reason. */
 export type SyncSkipCounts = Record<string, number>;
-/** Entities per profile slug — what a run FOUND, not what it read. */
-export type SyncProfileCounts = Record<string, {
-	created: number;
-	merged: number;
-}>;
-export type SyncCounts = {
-	/** Absent on state written before it existed. */
-	byProfile?: SyncProfileCounts;
-	created: number;
-	fetched: number;
-	merged: number;
-	skipped: number;
-	/**
-	 * `skipped` per reason: the mapping's rule or the cause (`SKIP_REASONS`, or
-	 * `skip_when:<condition>` for an author's rule). Absent on state written
-	 * before it existed.
-	 */
-	skippedBy?: SyncSkipCounts;
-	/**
-	 * Of `skipped`, the records each intake rule skipped, by rule key (the
-	 * person's rules, applied before anything is written). Absent when no rule
-	 * skipped anything.
-	 */
-	skippedByRule?: Record<string, number>;
-};
 declare const intakeRuleSchema: z.ZodObject<{
 	description: z.ZodOptional<z.ZodString>;
 	key: z.ZodString;
@@ -36006,11 +36240,115 @@ declare const intakeRuleSchema: z.ZodObject<{
 	}, z.core.$strict>>;
 }, z.core.$strict>;
 export type IntakeRule = z.infer<typeof intakeRuleSchema>;
+/** Entities per profile slug — what a run FOUND, not what it read. */
+export type SyncProfileCounts = Record<string, {
+	created: number;
+	merged: number;
+}>;
+export type SyncCounts = {
+	/** Absent on state written before it existed. */
+	byProfile?: SyncProfileCounts;
+	created: number;
+	fetched: number;
+	merged: number;
+	/**
+	 * The items' own channel records this run wrote (`writesRecords` kinds):
+	 * the channels touched and the messages newly stored. Absent when none.
+	 */
+	records?: {
+		channels: number;
+		messages: number;
+	};
+	skipped: number;
+	/**
+	 * `skipped` per reason: the mapping's rule or the cause (`SKIP_REASONS`, or
+	 * `skip_when:<condition>` for an author's rule). Absent on state written
+	 * before it existed.
+	 */
+	skippedBy?: SyncSkipCounts;
+	/**
+	 * Of `skipped`, the records each intake rule skipped, by rule key (the
+	 * person's rules, applied before anything is written). Absent when no rule
+	 * skipped anything.
+	 */
+	skippedByRule?: Record<string, number>;
+};
 /** One record of a dry run: its id in the provider and what it would become. */
 export interface IntakeTrialItem {
 	externalId: string | null;
 	outcome: "in" | "mapping" | "rule";
 	ruleKey?: string;
+}
+declare const SOURCE_FEED_OUTCOMES: readonly [
+	"created",
+	"updated",
+	"merged",
+	"waiting",
+	"skipped"
+];
+export type SourceFeedOutcome = (typeof SOURCE_FEED_OUTCOMES)[number];
+export interface FeedItem {
+	/** The provider the item is named in (`gmail`, `google`, `email`…). */
+	provider: string | null;
+	/** The item's id in that provider. */
+	externalId: string | null;
+	/** A door back to it in the provider, when the sync kept one. */
+	url: string | null;
+}
+export interface FeedLanding {
+	type: "channel" | "entity";
+	id: string;
+	title: string | null;
+	profileSlug: string | null;
+	workspaceId: string | null;
+	/** The record is no longer in the pod (deleted, or not visible to you). */
+	gone?: true;
+}
+export interface SourceFeedRow {
+	/** The event, proposal or sample id: with `at`, the row's place in the feed. */
+	id: string;
+	/** When it came in (ISO). */
+	at: string;
+	kind: string | null;
+	outcome: SourceFeedOutcome;
+	item: FeedItem;
+	landed: FeedLanding | null;
+	/**
+	 * How it came in: a sync run; the approved first import; a run held for
+	 * review; the reader that skipped it.
+	 */
+	via: "first_import" | "intake" | "review" | "sync";
+	/** `landed` is extracted from the item, whose own record is not in the pod. */
+	extractedFrom?: true;
+	/** skipped: the reason it is counted under (`intake_rule:<key>`, …). */
+	reason?: string;
+	/** waiting, first import: the proposal. */
+	proposalId?: string;
+	/** waiting: the items the proposal would create. */
+	waitingItems?: number;
+}
+export interface SourceFeedKindSummary {
+	kind: string;
+	phase: string | null;
+	lastRunAt: string | null;
+	error: string | null;
+	/** The import waiting for review, if any. */
+	proposalId: string | null;
+	/** The last run's skips, per reason (counts without rows). */
+	skippedBy: SyncSkipCounts;
+}
+export interface FeedTrailStep {
+	eventId: string;
+	at: string;
+	outcome: "created" | "merged" | "updated";
+	landed: FeedLanding;
+}
+export interface FeedTrailEdge {
+	eventId: string;
+	at: string;
+	relationType: string | null;
+	fromEntityId: string | null;
+	toEntityId: string | null;
 }
 export interface KindIntake {
 	kind: string;
@@ -40287,6 +40625,13 @@ export interface Signal {
 	 */
 	source?: SignalSource;
 	/**
+	 * The GOAL (track) the row's session works toward (plan 25a50ba4 L2): what
+	 * the question is for. Read once per page (`readSessionGoals`) for the rows
+	 * a session holds; absent when the session serves no goal, or the row has
+	 * no session.
+	 */
+	goal?: SignalGoal;
+	/**
 	 * WHO asked — the ONE agent that filed it, as a door to the agent's page
 	 * ("from Claude Code"). On a `proposal-cluster` only when EVERY member
 	 * came from that agent (`ProposalCluster.agent`); several agents, or a
@@ -40421,6 +40766,11 @@ export interface SignalSource {
 	id: string;
 	label: string;
 }
+/** The goal (track) a row's session serves: its id and its name. */
+export interface SignalGoal {
+	id: string;
+	name: string;
+}
 /**
  * The minimum a notification row must expose to become a signal. Mirrors the
  * `notifications` columns the reader already selects — no DB dependency.
@@ -40549,6 +40899,15 @@ export interface PermissionSessionSignalInput {
 		agentName: string | null;
 		agentUserId: string;
 	};
+	/**
+	 * That agent's run FINISHED since it was handed (`finishedSinceHanded`):
+	 * nobody runs it because the work is done. The row reads ready to review,
+	 * never "Agent not running" (plan 25a50ba4 L2, finding 78c71db2).
+	 */
+	finished?: {
+		agentName: string | null;
+		agentUserId: string;
+	};
 	/** When its longest-waiting live runner began to wait. */
 	since: Date;
 	projectId?: string | null;
@@ -40654,6 +41013,13 @@ export interface StatusBanner {
 	occurredAt: Date;
 	/** Distinct issues, newest first. */
 	issues: StatusBannerIssue[];
+}
+/** The newest open agent question of one session's room. */
+export interface OpenSessionQuestion {
+	messageId: string;
+	/** Its words, at most `ASK_LIMITS.promptMaxChars` characters. */
+	text: string;
+	askedAt: Date;
 }
 export interface UnfinishedCapture {
 	sessionId: string;
@@ -42336,6 +42702,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null;
 				systemPromptPrefix: string | null;
 				tags: string[];
+				transcriptionModel: string | null;
 				updatedAt: Date;
 			}[];
 		}>;
@@ -42394,6 +42761,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				systemPromptPrefix?: string | undefined;
 				tags?: string[] | undefined;
+				transcriptionModel?: string | undefined;
 			};
 			meta: object;
 			output: {
@@ -42415,6 +42783,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null;
 				systemPromptPrefix: string | null;
 				tags: string[];
+				transcriptionModel: string | null;
 				updatedAt: Date;
 			};
 		}>;
@@ -44906,6 +45275,28 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				suggestions: string[];
 			};
 		}>;
+		dryRun: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				definition?: {
+					flowDefinition: {
+						edges: Record<string, unknown>[];
+						nodes: Record<string, unknown>[];
+					};
+					metadata?: Record<string, unknown> | undefined;
+					name?: string | undefined;
+					state?: Record<string, unknown> | undefined;
+					triggerConfig?: Record<string, unknown> | undefined;
+					triggerType: "cron" | "event" | "manual" | "webhook";
+					workspaceId?: string | null | undefined;
+				} | undefined;
+				eventCount?: number | undefined;
+				id?: string | undefined;
+				windowDays?: number | undefined;
+				workspaceId?: string | null | undefined;
+			};
+			meta: object;
+			output: AutomationDryRunResult;
+		}>;
 		feedTargets: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				workspaceId?: string | null | undefined;
@@ -45221,6 +45612,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				id: string;
 				metadata?: Record<string, unknown> | undefined;
 				name?: string | undefined;
+				reasoning?: string | undefined;
 				state?: Record<string, unknown> | undefined;
 				status?: "active" | "draft" | "error" | "paused" | undefined;
 				triggerConfig?: Record<string, unknown> | undefined;
@@ -50528,6 +50920,37 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				enabled: boolean;
 				ruleId?: string | undefined;
+			};
+		}>;
+		sourceFeed: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				connectionId: string;
+				cursor?: string | undefined;
+				kind?: string | undefined;
+				limit?: number | undefined;
+				outcome?: "created" | "merged" | "skipped" | "updated" | "waiting" | undefined;
+				since?: string | undefined;
+			};
+			meta: object;
+			output: {
+				kinds: SourceFeedKindSummary[];
+				nextCursor: string | null;
+				rows: SourceFeedRow[];
+				since: string;
+			};
+		}>;
+		sourceFeedTrail: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				at: string;
+				connectionId: string;
+				eventId: string;
+			};
+			meta: object;
+			output: {
+				edges: FeedTrailEdge[];
+				extracted: FeedTrailStep[];
+				record: FeedTrailStep;
+				truncated: boolean;
 			};
 		}>;
 		status: import("@trpc/server").TRPCQueryProcedure<{
@@ -66557,6 +66980,61 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: StorageUsage;
 		}>;
 	}>>;
+	podPurpose: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		get: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				canManage: boolean;
+				purpose: PodPurpose | null;
+				scope: PodScopeText;
+				suggested: PodPurposeKind | null;
+			};
+		}>;
+		set: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				kind: "personal" | "team";
+				source?: "admin" | "onboarding" | undefined;
+				subjectName?: string | null | undefined;
+			};
+			meta: object;
+			output: {
+				canManage: boolean;
+				purpose: PodPurpose | null;
+				scope: PodScopeText;
+				suggested: PodPurposeKind | null;
+			};
+		}>;
+	}>>;
 	preferences: import("@trpc/server").TRPCBuiltRouter<{
 		ctx: Context;
 		errorShape: {
@@ -72568,6 +73046,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					notificationsTruncated: boolean;
 					openPrSessionIds: Set<string> | undefined;
 					openQuestionSessionIds: Set<string> | undefined;
+					openQuestions: Map<string, OpenSessionQuestion>;
 					owed: (OwedSlotSignalInput & {
 						workspaceId: string | null;
 					})[];

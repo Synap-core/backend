@@ -93,6 +93,8 @@ export const ProviderUpsertSchema = z.object({
     .optional(),
   extraBody: z.record(z.string(), z.unknown()).optional(),
   systemPromptPrefix: z.string().optional(),
+  /** Speech-to-text model on this provider; blank: the IS default for the id. */
+  transcriptionModel: z.string().optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),
 });
 

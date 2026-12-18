@@ -3585,6 +3585,8 @@ export function reasonToRung(reason: string): string {
       return "agent-structure-write";
     case PROPOSE_REASON.DESTRUCTIVE_HARD_FLOOR:
       return "destructive-actions-hard-floor";
+    case PROPOSE_REASON.IRREVERSIBLE_ACT:
+      return "irreversible-act";
     case PROPOSE_REASON.USER_OBSERVATION_INFERENCE:
       return "user-observation-inference";
     case PROPOSE_REASON.CAPABILITY_PROPOSE:

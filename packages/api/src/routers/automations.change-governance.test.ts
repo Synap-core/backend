@@ -215,7 +215,7 @@ describe("a key that is not an agent is bounded by its grant", () => {
     // person's scoped key is refused before its grant is even read.
     await expect(
       runWithGrant(g, () => caller().update({ id: ID, name: "x" }))
-    ).rejects.toThrow(/unrestricted full access/);
+    ).rejects.toThrow(/acts on everything you own/);
     await expect(
       runWithGrant(g, () => caller().pause({ id: ID }))
     ).rejects.toThrow(/automation\.update/);
@@ -225,7 +225,7 @@ describe("a key that is not an agent is bounded by its grant", () => {
     h.automation.status = "draft";
     await expect(
       runWithGrant(g, () => caller().activate({ id: ID }))
-    ).rejects.toThrow(/unrestricted full access/);
+    ).rejects.toThrow(/acts on everything you own/);
     expect(h.updates).toEqual([]);
     expect(h.deletes).toBe(0);
   });
@@ -236,5 +236,34 @@ describe("a key that is not an agent is bounded by its grant", () => {
     await runWithGrant(g, () => caller().delete({ id: ID }));
     expect(h.updates).toHaveLength(1);
     expect(h.deletes).toBe(1);
+  });
+});
+
+describe("an agent's edit says why (synap_update_automation, Hub PATCH)", () => {
+  it("the reason reaches the gate and stays out of the replayed change", async () => {
+    h.gateResult = {
+      granted: false,
+      proposalId: "proposal-2",
+      proposalType: "automation.update",
+    };
+    const result = await runWithActingAgent(AGENT, () =>
+      caller().update({
+        id: ID,
+        name: "Renamed",
+        reasoning: "The founder asked for a shorter name.",
+      })
+    );
+    expect(result).toMatchObject({
+      status: "proposed",
+      proposalId: "proposal-2",
+    });
+    expect(h.gateCalls[0]).toMatchObject({
+      action: "update",
+      reasoning: "The founder asked for a shorter name.",
+    });
+    const replayed = (
+      h.gateCalls[0]!.data as { update: Record<string, unknown> }
+    ).update;
+    expect(replayed).toEqual({ id: ID, name: "Renamed" });
   });
 });

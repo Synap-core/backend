@@ -220,7 +220,6 @@ export type AskControlView =
     }
   | {
       mode: "form";
-      title: string | null;
       note: string | null;
       fields: FormFieldView[];
     }
@@ -332,7 +331,7 @@ function controlOf(ask: Ask | null, card: AskCardView): AskControlView {
     case "form":
       return {
         mode: "form",
-        title: ask.form.title?.trim() || null,
+        // Its title is the card's heading (`askCardView`), said once.
         note: ask.form.note?.trim() || null,
         // The parse already dropped credential fields; a form is never where a
         // secret is typed, so the console drops any that slipped through too.

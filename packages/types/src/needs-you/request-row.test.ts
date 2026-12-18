@@ -119,6 +119,51 @@ describe("requestRow — what · what it holds · who and where", () => {
     ]);
   });
 
+  it("line 3 names the goal the work serves, as a door; never on that goal's own page (plan 25a50ba4 L2)", () => {
+    const G = "22222222-2222-4222-8222-222222222222";
+    const row = rowOf(
+      owed({ goal: { id: G, name: "Mascotte Minerve en 3D" } })
+    );
+    expect(requestRow(row).who.at(-1)).toEqual({
+      kind: "door",
+      role: "goal",
+      label: "Mascotte Minerve en 3D",
+      door: { kind: "track", id: G },
+    });
+    // On the goal's page, or on a session filed in it, the goal is the scope.
+    for (const scope of [
+      { kind: "track" as const, trackId: G },
+      { kind: "session" as const, sessionId: "other", trackId: G },
+    ]) {
+      expect(
+        requestRow(row, { scope }).who.some(
+          (p) => p.kind === "door" && p.role === "goal"
+        )
+      ).toBe(false);
+    }
+    // No goal: no door.
+    expect(
+      requestRow(rowOf(owed())).who.some(
+        (p) => p.kind === "door" && p.role === "goal"
+      )
+    ).toBe(false);
+  });
+
+  it("a session card names its session's goal too", () => {
+    const G = "22222222-2222-4222-8222-222222222222";
+    const goal = { id: G, name: "Mascotte Minerve en 3D" };
+    const card = lensItemsOfClass(
+      [
+        owed({ goal }),
+        owed({ id: `slot:${S}:second`, title: "Second ask", goal }),
+      ],
+      "blocking"
+    );
+    const rows = card.map((c) => c.row);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((r) => r.goal?.id === G)).toBe(true);
+  });
+
   it("no part is a joined sentence", () => {
     const view = requestRow(
       rowOf(owed({ unblocks: "Merging the delivery PR" }))

@@ -21,6 +21,7 @@
  *             (`session-permission` with wait kind `agent_not_running`):
  *             why that agent can't start and the session page's own fix
  *             door (`NotRunningReason`), never "answer it in the terminal".
+ *             Its agent's run FINISHED (wait kind `try_it`): `move`.
  *   room      a capture that needs an answer to finish filing: its question
  *             is in the conversation, opened on its own page here.
  *   move      anything else about the work itself (a draft to accept, work
@@ -84,6 +85,9 @@ export function owedActOf(s: OwedActSignal, sessionId: string): OwedAct {
     return { kind: "reply" };
   }
   if (s.kind === "session-permission") {
+    // Its agent's run finished (wait kind `try_it`, "Ready to review"):
+    // work waiting for its review, the page's own next move.
+    if (s.waitKind === "try_it") return { kind: "move" };
     return s.waitKind === "agent_not_running" && s.notRunningAgent
       ? { kind: "start", agent: s.notRunningAgent }
       : { kind: "terminal" };

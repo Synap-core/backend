@@ -65,7 +65,11 @@ import {
   readSessionWorkShape,
   workMisfit,
 } from "../agent-dispatch/work-fit.js";
-import type { SessionWorkShape } from "@synap-core/types/agents";
+import {
+  sessionWorkProtocol,
+  type SessionWorkShape,
+  type WorkProtocol,
+} from "@synap-core/types/agents";
 import type { HandedRole } from "./hand-role.js";
 import { removalCause, type RemoveAs } from "./child-run-acts.js";
 import {
@@ -159,13 +163,15 @@ async function agentNameOf(agentId: string): Promise<string | null> {
  * own door (tRPC `attachAgent`, Hub `PATCH addAgentId`) and the AI's gate
  * ({@link gateAgentHandOff}) ask it before the append: one rule, not a
  * second check. `sessionId: null` = a GOAL hand-off: no session's work to
- * match.
+ * match. `session`: the shape the caller already read for `sessionId`
+ * (the AI's gate reads it once, to also say the work type it hands).
  */
 export async function sessionHandOffRefusal(p: {
   ownerId: string;
   sessionId: string | null;
   agentId: string;
   agentName?: string | null;
+  session?: SessionWorkShape | null;
   /**
    * Admit a `pod` agent anyway: a declared SLOT delegated with the session
    * (`delegateExpectedOutput`), whose turn the pod starts itself. Every other
@@ -175,7 +181,11 @@ export async function sessionHandOffRefusal(p: {
 }): Promise<{ reason: RouteRefusalReason; line: string } | null> {
   const [agentName, session] = await Promise.all([
     p.agentName !== undefined ? p.agentName : agentNameOf(p.agentId),
-    p.sessionId ? readSessionWorkShape(p.sessionId) : null,
+    !p.sessionId
+      ? null
+      : p.session !== undefined
+        ? p.session
+        : readSessionWorkShape(p.sessionId),
   ]);
   return handOffRefusalOf({
     ownerId: p.ownerId,
@@ -203,7 +213,12 @@ export function handedOffAgentIds(
 }
 
 export type AgentHandOffDecision =
-  | { status: "granted"; agentId: string }
+  | {
+      status: "granted";
+      agentId: string;
+      /** A session hand-off: the work type the agent is handed (below). */
+      work?: WorkProtocol;
+    }
   | { status: "denied"; agentId: string; reason: string }
   | {
       status: "proposed";
@@ -213,6 +228,13 @@ export type AgentHandOffDecision =
       summary?: string;
       reviewPath?: string;
       reviewUrl?: string;
+      /**
+       * A session hand-off: the work type the agent is handed
+       * (`sessionWorkProtocol`), so the hander sees what the agent's
+       * computer will run: an ad-hoc code hand-off that reads `work-folder`
+       * has not declared its pull request yet (decision 8c4193a7).
+       */
+      work?: WorkProtocol;
     };
 
 /**
@@ -282,22 +304,28 @@ export async function gateAgentHandOff(p: {
 }): Promise<AgentHandOffDecision> {
   // The reviewer approves a hand-off to a NAMED agent, never to a bare id.
   const replaces = p.track ? undefined : p.replacesAgentId?.trim() || undefined;
-  const [agentName, removedAgentName] = await Promise.all([
+  // A session hand-off is matched against the session's work; a goal's is
+  // not. The shape is read once: the refusal matches it, the reply says it.
+  const [agentName, removedAgentName, shape] = await Promise.all([
     agentNameOf(p.agentId),
     replaces ? agentNameOf(replaces) : Promise.resolve(null),
+    !p.track && p.sessionId
+      ? readSessionWorkShape(p.sessionId)
+      : Promise.resolve(null),
   ]);
-  // A session hand-off is matched against the session's work; a goal's is not.
   const refused = await sessionHandOffRefusal({
     ownerId: p.userId,
     sessionId: p.track ? null : p.sessionId,
     agentId: p.agentId,
     agentName,
+    session: shape,
     // A delegated slot's pod agent is started by the pod (`delegate-output`).
     admitPodAgent: !!p.slot,
   });
   if (refused) {
     return { status: "denied", agentId: p.agentId, reason: refused.line };
   }
+  const work = shape ? { work: sessionWorkProtocol(shape) } : {};
   // Only a session hand-off that is not a reassign (`replacesAgentId`, always
   // proposed) may be the orchestrator's.
   const orchestratorOf =
@@ -363,9 +391,10 @@ export async function gateAgentHandOff(p: {
       summary: perm.summary,
       reviewPath: perm.reviewPath,
       reviewUrl: perm.reviewUrl,
+      ...work,
     };
   }
-  return { status: "granted", agentId: p.agentId };
+  return { status: "granted", agentId: p.agentId, ...work };
 }
 
 /**

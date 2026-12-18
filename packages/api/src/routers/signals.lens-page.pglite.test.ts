@@ -125,6 +125,7 @@ import {
   automationStepRuns,
   automations,
   playbookRuns,
+  projectTracks,
 } from "@synap/database";
 import { needsYouFoldOf, needsYouRows } from "@synap-core/types/needs-you";
 import {
@@ -295,6 +296,8 @@ beforeAll(async () => {
     automations,
     // The needs-you rule's facts (agent evidence, proposal waits).
     playbookRuns,
+    // The goal a needs-you row's session serves (`readSessionGoals`).
+    projectTracks,
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }

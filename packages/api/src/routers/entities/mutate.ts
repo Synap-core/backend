@@ -28,6 +28,7 @@ import {
   assertNoUnfiledAskDefinition,
   getActingAgentUserId,
 } from "@synap/database";
+import { unchangedAskBlocks } from "@synap-core/markdown-core/embeds";
 import {
   moveStatus,
   statusMoveActorFor,
@@ -317,7 +318,14 @@ export const mutateProcs = {
             getActingAgentUserId() ??
             null,
           ctx.governanceProposalId ? "approval" : "write",
-          "body"
+          "body",
+          // An ask block the new body carries back unchanged is left alone.
+          {
+            unchanged: unchangedAskBlocks(
+              typeof storedBody === "string" ? storedBody : "",
+              inlineBody
+            ),
+          }
         );
       }
       // Repointing the body is validated BEFORE the permission check, so a

@@ -23,6 +23,7 @@ import {
   type StartState,
 } from "./_lib/start-model";
 import { StartIntentForm } from "./StartIntentForm";
+import { PodPurposeQuestion } from "./_lib/pod-purpose-question";
 
 export const dynamic = "force-dynamic";
 
@@ -70,6 +71,7 @@ export default async function StartPage({
       podHost={podHostOf(h)}
       identity={h.get("x-pod-admin-email") ?? undefined}
     >
+      <PodPurposeQuestion />
       <StartIntentForm model={model} />
     </StartIsland>
   );

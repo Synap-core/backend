@@ -208,6 +208,31 @@ describe("pending", () => {
       /role="alert"[^>]*>[\s\S]*That code doesn(&#x27;|')t match/
     );
   });
+
+  /** The Approve button's own opening tag. */
+  const approveTag = (html: string) => {
+    const tag = /<button[^>]*data-device-approve[^>]*>/.exec(html)?.[0];
+    expect(tag, "Approve is drawn").toBeDefined();
+    return tag!;
+  };
+
+  it("a step the approval needs first (no way to confirm it's you) shows on the page, before Approve, and Approve waits", () => {
+    const html = pending({
+      firstWay: <p>Add a passkey to approve</p>,
+    });
+    expect(html).toMatch(
+      /data-device-first-way[\s\S]*Add a passkey to approve[\s\S]*data-device-approve/
+    );
+    expect(approveTag(html)).toMatch(/\sdisabled(=""|\s|>)/);
+    // The way out stays.
+    expect(text(html)).toContain("This wasn't me");
+  });
+
+  it("without that step, Approve is live (rules out 'always disabled')", () => {
+    const html = pending();
+    expect(html).not.toContain("data-device-first-way");
+    expect(approveTag(html)).not.toMatch(/\sdisabled(=""|\s|>)/);
+  });
 });
 
 // ── 0395: agents inside a computer (plan 31470fd5 §10 test 7) ───────────────

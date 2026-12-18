@@ -14,6 +14,7 @@
 
 import { createRoute, z } from "@hono/zod-openapi";
 import { getWriteOperation } from "../../../services/write-receipts/write-requests.js";
+import { hubWritePrincipal } from "../_middleware/guarded-write.js";
 import { ErrorSchema, trpcErrorResponses } from "./_codecs/_openapi.js";
 import { type HubHono, uuidPathParam } from "./_shared.js";
 
@@ -72,11 +73,12 @@ export function registerOperationsRoutes(app: HubHono): void {
   });
 
   app.openapi(route, async (c) => {
-    const userId = c.get("userId");
     const { id } = c.req.valid("param");
     // The same principal the guarded write recorded (`guarded-write.ts`).
-    const deviceId = c.get("personDeviceId");
-    const principal = deviceId ? `${userId}#device:${deviceId}` : userId;
+    const principal = hubWritePrincipal(c);
+    if (!principal) {
+      return c.json({ error: "No such operation for this caller." }, 404);
+    }
     const op = await getWriteOperation(principal, id);
     if (op.status === "not_found") {
       return c.json({ error: "No such operation for this caller." }, 404);

@@ -4,7 +4,9 @@
  * (decision 6b4012f0), never inferred.
  *
  * Pinned:
- *   - no playbook on the session: code;
+ *   - no playbook on the session: general work (work-folder), unless the
+ *     session itself declares a code deliverable (pull_request, branch,
+ *     code): then code (founder, 17 Dec 2026: the default is not code);
  *   - a playbook run: the work its latest run was launched with
  *     (`definitionSnapshot.work`), so a run in flight keeps the version it
  *     was pinned to after the playbook changes;
@@ -97,11 +99,46 @@ beforeAll(async () => {
 }, 120_000);
 
 describe("a session's work type: what is declared for it", () => {
-  it("no playbook: code, whatever the session itself declares or names", async () => {
-    const id = await session(null, {
+  it("no playbook and no code deliverable: general work, never code", async () => {
+    const report = await session(null, {
       outputs: [{ kind: "document", label: "Report" }],
+      params: { repo: "Synap-core/backend" },
+    });
+    const bare = await session(null);
+    const read = await readSessionWorkProtocols([report, bare]);
+    expect(read.get(report)).toBe("work-folder");
+    expect(read.get(bare)).toBe("work-folder");
+  });
+
+  it("no playbook: code when the session declares a code deliverable (a design included: the worker runs it as code)", async () => {
+    for (const kind of ["pull_request", "branch", "code", "design"]) {
+      const id = await session(null, {
+        outputs: [
+          { kind: "document", label: "Notes" },
+          { kind, label: "The change" },
+        ],
+      });
+      expect(await readSessionWork(id), kind).toBe("code");
+      expect(await readSessionWorkShape(id)).toEqual({
+        playbookId: null,
+        playbookWork: null,
+        declaresCode: true,
+      });
+    }
+  });
+
+  it("a slot that names its kind as `type` (a template's slot, slotKindOf) declares it too", async () => {
+    const id = await session(null, {
+      outputs: [{ type: "pull_request", label: "PR" }],
     });
     expect(await readSessionWork(id)).toBe("code");
+  });
+
+  it("expected outputs that are not a list declare nothing", async () => {
+    const id = await session(null, {
+      outputs: { kind: "pull_request", label: "PR" },
+    });
+    expect(await readSessionWork(id)).toBe("work-folder");
   });
 
   it("a playbook run with no run yet: the playbook's declaration", async () => {
@@ -146,15 +183,22 @@ describe("a session's work type: what is declared for it", () => {
     expect(await readSessionWork(id)).toBe("work-folder");
   });
 
-  it("the playbook row is gone and no run kept a declaration: code, as with no playbook", async () => {
-    const pb = await playbook("work-folder");
+  it("the playbook row is gone and no run kept a declaration: as with no playbook", async () => {
+    const pb = await playbook("code");
     const id = await session(pb);
     await q(`delete from playbooks where id = $1`, [pb]);
     expect(await readSessionWorkShape(id)).toEqual({
       playbookId: null,
       playbookWork: null,
+      declaresCode: false,
     });
-    expect(await readSessionWork(id)).toBe("code");
+    expect(await readSessionWork(id)).toBe("work-folder");
+    const pr = await playbook("work-folder");
+    const withPr = await session(pr, {
+      outputs: [{ kind: "pull_request", label: "PR" }],
+    });
+    await q(`delete from playbooks where id = $1`, [pr]);
+    expect(await readSessionWork(withPr)).toBe("code");
   });
 
   it("a missing session is absent, never a default", async () => {
