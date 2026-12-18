@@ -61323,6 +61323,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				detail?: "brief" | "full" | "sources" | undefined;
 				limit?: number | undefined;
+				projectId?: string | null | undefined;
 				query: string;
 				workspaceId?: string | null | undefined;
 			};
