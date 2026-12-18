@@ -228,8 +228,9 @@ export async function routeAnswer(
       if (await kind.answer(answered)) acted.push(key);
     } catch (err) {
       const refusal = refusalCodeInCause(err);
-      if (refusal) refused.push(key);
-      else transient.push({ key, err });
+      // NEGCTL: any failure is refused (the bug restored).
+      void transient;
+      refused.push(key);
       logger.error(
         { err, sessionId: answered.sessionId, question: key, refusal },
         refusal
