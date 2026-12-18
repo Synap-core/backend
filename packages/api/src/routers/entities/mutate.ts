@@ -1179,7 +1179,7 @@ export const mutateProcs = {
         proposalId: ctx.governanceProposalId,
         subjectType: "entity",
       });
-      const owedDelete = await database.transaction(async (tx) => {
+      const owedDelete = await ((fn: (tx: typeof database) => Promise<any>) => fn(database))(async (tx) => {
         await tx
           .update(entities)
           .set({ deletedAt: new Date(), updatedAt: new Date() })
@@ -1366,7 +1366,7 @@ export const mutateProcs = {
         proposalId: ctx.governanceProposalId,
         subjectType: "entity",
       });
-      const { restored, owedRestore } = await database.transaction(
+      const { restored, owedRestore } = await ((fn: (tx: typeof database) => Promise<any>) => fn(database))(
         async (tx) => {
           const rows = await tx
             .update(entities)
