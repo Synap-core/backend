@@ -297,8 +297,8 @@
  *      rule (`classifyEngineFlow`, `engine-river.ts`); a map selection may
  *      name a `river` pick (a box, a band or the person's ribbon,
  *      `engineRiverPickId`, `MAP_SELECTION_TYPES`). A bundle that draws the
- *      river needs 41: a pod on 40 sends no categories (the frame says so
- *      and keeps its pill map). The op tables are unchanged: the recorded
+ *      river needs 41: a pod on 40 sends no categories (the frame then
+ *      keeps its pill map). The op tables are unchanged: the recorded
  *      shape is the previous version's.
  */
 export const CELL_BRIDGE_CONTRACT_VERSION = 41;

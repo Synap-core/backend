@@ -177,7 +177,7 @@ export async function readEngineMap(
         'outputType', step->'data'->>'outputType',
         'mode', step->'data'->>'mode',
         'execMode', step->'data'->>'execMode',
-        'handToAgentId', case when step->'data'->>'handToAgentId' is not null
+        'handToAgentId', case when nullif(step->'data'->>'handToAgentId', '') is not null
           then 'set' end,
         'config', jsonb_build_object(
           'profileSlug', step->'data'->'config'->>'profileSlug',

@@ -38,7 +38,7 @@ import {
   engineMapFamilyColor,
   engineMapWhenWords,
   engineRiverBoxWords,
-  engineRiverCreatedKinds,
+  engineRiverPickId,
   type EngineMapNode,
   type MapSelection,
 } from "@synap-core/types/cell-bridge";
@@ -1007,9 +1007,7 @@ function RiverPanel({
   const { pick } = detail;
   const kinds = (slugs: string[]) =>
     slugs.map((k) => resolveObjectNoun(k, locale) || humanizeToken(k));
-  const created = kinds(
-    engineRiverCreatedKinds(detail.rows.map((r) => r.lead))
-  );
+  const created = kinds(detail.created);
   const words =
     pick.kind === "box"
       ? engineRiverBoxWords(pick.column, pick.key, locale, created)
@@ -1240,6 +1238,7 @@ export function PanelSelected({
   if (detail.detail.type === "river")
     return (
       <RiverPanel
+        key={engineRiverPickId(detail.detail.pick)}
         detail={detail.detail}
         onSelect={onSelect}
         onClose={onClose}

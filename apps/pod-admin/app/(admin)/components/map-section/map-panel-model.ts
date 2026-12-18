@@ -30,6 +30,7 @@ import {
 import {
   dataKindsDrawn,
   engineAttentionOf,
+  engineRiverCreatedKinds,
   engineRiverFoldCopies,
   engineRiverMembers,
   engineRiverModel,
@@ -296,6 +297,8 @@ export interface RiverDetail {
   warnings: number;
   /** Processes a person starts, when the pick holds them; else 0. */
   person: number;
+  /** The kinds its automations create, read from every one of them (copies too), as the frame reads them. */
+  created: string[];
 }
 
 /** A river pick of the `engine.map` answer, or null when its id names none. */
@@ -317,6 +320,7 @@ export function riverDetail(
     errors: members.filter((n) => engineAttentionOf(n) === "error").length,
     warnings: members.filter((n) => engineAttentionOf(n) === "warning").length,
     person,
+    created: engineRiverCreatedKinds(members),
   };
 }
 

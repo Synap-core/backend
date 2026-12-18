@@ -650,7 +650,8 @@ describe("a pick of the Engine's river (frame contract 41)", () => {
     });
   const RIVER: EngineMapAnswer = {
     nodes: [
-      auto("r1", "Generate report", {}),
+      // A copy may create another kind: the panel reads every copy, as the frame does.
+      auto("r1", "Generate report", { creates: ["memo"] }),
       auto("r2", "Generate report", {
         runs: { total: 40, failed: 0, lastAt: null },
       }),
@@ -684,6 +685,7 @@ describe("a pick of the Engine's river (frame contract 41)", () => {
     ]);
     expect(d.errors).toBe(1);
     expect(d.person).toBe(0);
+    expect([...d.created].sort()).toEqual(["memo", "report"]);
   });
 
   it("a band holds what both its ends hold; a process run box and the ribbon hold the person's processes", () => {
