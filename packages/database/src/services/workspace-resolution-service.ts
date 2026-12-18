@@ -79,7 +79,6 @@ export {
 export const DOMAIN_INTO_NON_DOMAIN_HOME_MESSAGE =
   "Cannot file domain data into an admin/settings workspace; omit workspaceId for server placement or pick a domain app.";
 
-
 /**
  * Entity workspace-placement precedence (rung 6) — the ONE resolver for "where
  * does this entity land" on the create path. Pure (no DB/IO) so it runs
