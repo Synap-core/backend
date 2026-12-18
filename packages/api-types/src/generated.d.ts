@@ -19284,15 +19284,15 @@ declare const OperationalEventTypes: {
 	};
 	readonly AI_NUDGE_POSTED: {
 		readonly class: "fact";
-		readonly description: "The intelligence service posted a nudge through the proactive door.";
+		readonly description: "The intelligence service posted a nudge through the proactive door. Owed in the transaction of the message it wrote (feed or chat); a nudge delivered only to a notification or an outside connector has no message: its fact is owed alone after the send, about that notification or send, with no channel.";
 		readonly domain: "Intelligence";
 		readonly label: "AI nudge posted";
 		readonly payload: import("zod").ZodObject<{}, import("zod/v4/core").$loose>;
 		readonly reach: "log";
 		readonly source: "pod";
 		readonly subject: {
-			readonly id: "the nudge";
-			readonly type: "ai";
+			readonly id: "the message the nudge posted (the notification, or the outside send, when it wrote no message)";
+			readonly type: "message";
 		};
 		readonly type: "ai.nudge.posted";
 		readonly waitable: false;
@@ -19615,7 +19615,7 @@ declare const OperationalEventTypes: {
 		readonly reach: "fan-out";
 		readonly source: "pod";
 		readonly subject: {
-			readonly id: "the command run (`cmd-<time>` when it has no id)";
+			readonly id: "the command run (a fresh id, a UUID, per execution)";
 			readonly type: "command";
 		};
 		readonly type: "command.execute.completed";

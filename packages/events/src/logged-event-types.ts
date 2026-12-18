@@ -129,8 +129,11 @@ export const LoggedEventTypes = {
     label: "AI nudge posted",
     domain: "Intelligence",
     description:
-      "The intelligence service posted a nudge through the proactive door.",
-    subject: { type: "ai", id: "the nudge" },
+      "The intelligence service posted a nudge through the proactive door. Owed in the transaction of the message it wrote (feed or chat); a nudge delivered only to a notification or an outside connector has no message: its fact is owed alone after the send, about that notification or send, with no channel.",
+    subject: {
+      type: "message",
+      id: "the message the nudge posted (the notification, or the outside send, when it wrote no message)",
+    },
     payload: P.UnreadPayload,
     source: "pod",
     class: "fact",
