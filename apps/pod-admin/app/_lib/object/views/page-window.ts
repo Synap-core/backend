@@ -68,6 +68,11 @@ export function pageWindowControls(o: {
   canGoHome: boolean;
   /** The object opens beside a page (`besideTarget`): Side panel is offered. */
   besideable: boolean;
+  /**
+   * Full screen: a beside host holds the person's switch here, so More can
+   * turn it. Absent: true.
+   */
+  switchable?: boolean;
 }): PageWindowControls {
   if (o.placement === "side")
     return {
@@ -79,7 +84,9 @@ export function pageWindowControls(o: {
   const fits = o.fits ?? o.wide;
   const end: PageWindowEnd[] =
     fits && o.canGoHome && o.besideable
-      ? ["side-panel", "more", "share"]
+      ? o.switchable === false
+        ? ["side-panel", "share"]
+        : ["side-panel", "more", "share"]
       : ["share"];
   if (!o.wide) return { start: ["back"], end };
   return { start: [o.canGoHome ? "home" : "mark"], end };

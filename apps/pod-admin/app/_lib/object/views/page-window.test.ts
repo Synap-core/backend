@@ -64,6 +64,18 @@ describe("which window controls the host keeps", () => {
     ).toEqual({ start: ["home"], end: ["side-panel", "more", "share"] });
   });
 
+  it("full screen with no beside host to hold the switch: Side panel and Share, no More", () => {
+    expect(
+      pageWindowControls({
+        placement: "page",
+        wide: true,
+        canGoHome: true,
+        besideable: true,
+        switchable: false,
+      }).end
+    ).toEqual(["side-panel", "share"]);
+  });
+
   it("full screen for a visitor: the mark is no door and there is no side panel to go to", () => {
     expect(
       pageWindowControls({

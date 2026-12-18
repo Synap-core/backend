@@ -51,6 +51,7 @@ import {
   WindowControls,
 } from "../_lib/object/views/page-window-controls";
 import { besideTarget } from "../_lib/beside/beside-model";
+import { useBeside } from "../_lib/beside/beside-host";
 import { CATALOGS as BESIDE_CATALOGS } from "../_lib/beside/copy";
 import { useT } from "../../lib/i18n/locale-provider";
 import { LG_UP, SM_UP, useMediaQuery } from "../../lib/use-media-query";
@@ -72,6 +73,7 @@ export function PageReader({ kind, id, title, cell }: ObjectFramePage) {
   const { canGoHome } = useReceiverIdentity();
   const wide = useMediaQuery(LG_UP);
   const fits = useMediaQuery(SM_UP);
+  const beside = useBeside();
   const home = navHref("home");
   const controls = pageWindowControls({
     placement: "page",
@@ -79,6 +81,7 @@ export function PageReader({ kind, id, title, cell }: ObjectFramePage) {
     fits,
     canGoHome: canGoHome === true,
     besideable: besideTarget(kind, id) !== null,
+    switchable: beside !== null,
   });
   const place: PageCellPlace = {
     placement: "page",
