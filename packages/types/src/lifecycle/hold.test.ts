@@ -225,7 +225,8 @@ describe("decideMoveHold — review fixes", () => {
     });
     expect(d.ok && d.hold).toMatchObject({
       on: "external",
-      until: passed.until,
+      // A whole day (even spelled at midnight UTC) is stored as the day.
+      until: { date: "2026-10-20" },
     });
     // A malformed one is still refused.
     expect(
