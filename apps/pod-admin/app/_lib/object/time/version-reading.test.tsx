@@ -25,6 +25,14 @@ vi.mock("../../../../lib/i18n/locale-provider", async (importOriginal) => {
   };
 });
 
+// The markdown body loads lazily (`next/dynamic`), so a static render would
+// show its skeleton; draw the real view in its place, as the sibling tests
+// of the content renderer do (`proposed-changes.test.tsx`).
+vi.mock("next/dynamic", async () => {
+  const { default: MarkdownView } = await import("../content/markdown-view");
+  return { default: () => MarkdownView };
+});
+
 const page = {
   versions: [],
   nextCursor: null,
