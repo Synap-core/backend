@@ -54,8 +54,10 @@ type Widener = Omit<AgentPolicyInput, "subjectType" | "action">;
  * Every input that can make the engine execute a write, one at a time, each
  * with a CONTROL key it alone opens: the control proposes with no widener and
  * executes with it, so a "propose" on an irreversible key below is the floor,
- * not a widener that opens nothing. (A channel that lets an agent act is not
- * here: it only passes a write on to the default list, it opens none itself.)
+ * not a widener that opens nothing. Control keys are outside the default
+ * auto-approve list (which executes `entity.create` with no widener at all).
+ * (A channel that lets an agent act is not here: it only passes a write on to
+ * the default list, it opens none itself.)
  */
 const WIDENERS: Array<[string, Widener, string]> = [
   [
@@ -65,14 +67,10 @@ const WIDENERS: Array<[string, Widener, string]> = [
       governanceRuleNamesWrite: true,
       governanceRuleId: "rule-exact",
     },
-    "entity.create",
+    "view.update",
   ],
-  ["a broad auto rule", { governanceRuleVerdict: "auto" }, "entity.create"],
-  [
-    "the agent owns the space",
-    { isAgentOwnedWorkspace: true },
-    "entity.create",
-  ],
+  ["a broad auto rule", { governanceRuleVerdict: "auto" }, "view.update"],
+  ["the agent owns the space", { isAgentOwnedWorkspace: true }, "view.update"],
   [
     "the optimistic pod: its @internal row and every switch",
     {
@@ -98,7 +96,7 @@ const WIDENERS: Array<[string, Widener, string]> = [
   [
     "an explicit observation",
     { subjectProfileSlug: "user_observation", subjectUoValidated: true },
-    "entity.create",
+    "view.update",
   ],
 ];
 
