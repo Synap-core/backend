@@ -510,6 +510,7 @@ export {
   settleOwedEvent,
   listDueOwedEvents,
   orderOwedEvents,
+  listUndeliveredOwedOf,
   pruneOwedEvents,
   countParkedEvents,
   summarizeParkedEventTypes,
