@@ -399,7 +399,11 @@ const neighbours = (conns: Conn[]) => conns.map((c) => c.entityId).sort();
 describe("GET /entities/:id/connections?workspaceId=CRM — a pod-wide works_at edge reaches the app (CRM G17)", () => {
   it("the company wearing a role stamped in CRM: its person comes back, edge and record (the Attitude Sport case)", async () => {
     const conns = await graphOf("crm", ATTITUDE);
-    const jeanLuc = conns.find((c) => c.entityId === JEANLUC);
+    // D4: Jean-Luc also comes back through `related_to`; this row is the
+    // works_at one.
+    const jeanLuc = conns.find(
+      (c) => c.entityId === JEANLUC && c.relationType === "works_at"
+    );
     expect(jeanLuc).toMatchObject({
       relationType: "works_at",
       direction: "incoming",
@@ -418,7 +422,15 @@ describe("GET /entities/:id/connections?workspaceId=CRM — a pod-wide works_at 
 
   it("a company wearing a SHARED role granted to CRM (facet stored pod-wide): its person comes back", async () => {
     expect(neighbours(await graphOf("crm", PODCO))).toEqual([PAULINE]);
-    expect(neighbours(await graphOf("crm", PAULINE))).toEqual([PODCO]);
+    // D4: Pauline also knows Jean-Luc (both filed for CRM); the works_at
+    // edge to Podco is the one this row is about.
+    const pauline = await graphOf("crm", PAULINE);
+    expect(
+      pauline
+        .filter((c) => c.relationType === "works_at")
+        .map((c) => c.entityId)
+    ).toEqual([PODCO]);
+    expect(neighbours(pauline)).toEqual([PODCO, JEANLUC].sort());
   });
 });
 

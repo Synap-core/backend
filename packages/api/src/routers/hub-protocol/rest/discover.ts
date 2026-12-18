@@ -1027,21 +1027,21 @@ export function registerDiscoverRoutes(app: HubHono): void {
         const defs =
           rowSchema?.status === "resolved" ? rowSchema.effectiveProperties : [];
         const profileFill = fillByProfileId.get(p.id);
-        const properties = defs
-          .map((d) =>
-            toDiscoverProperty(
-              d,
-              profileFill
-                ? {
-                    // A key nobody has filled has no group in the lateral — read
-                    // as 0, which is only safe because sampleSize is independent.
-                    filled: profileFill.filledBySlug.get(String(d.slug)) ?? 0,
-                    sampleSize: profileFill.sampleSize,
-                  }
-                : undefined
-            )
+        const projected = defs.map((d) =>
+          toDiscoverProperty(
+            d,
+            profileFill
+              ? {
+                  // A key nobody has filled has no group in the lateral — read
+                  // as 0, which is only safe because sampleSize is independent.
+                  filled: profileFill.filledBySlug.get(String(d.slug)) ?? 0,
+                  sampleSize: profileFill.sampleSize,
+                }
+              : undefined
           )
-          .map(hideUnreadableTargets);
+        );
+        // Under a grant, never a slug of a kind it does not read (review S1).
+        const properties = projected.map(hideUnreadableTargets);
 
         const propExample =
           properties.length > 0

@@ -125,6 +125,7 @@ import {
 } from "@synap/governance-policy/grants";
 import { grantRequestKey } from "@synap/governance-policy";
 import {
+  accessScopeWhere,
   homeSpaceDocumentInSpacesWhere,
   homeSpaceInSpacesMemberWhere,
   podSharedDocumentInSpacesWhere,
@@ -138,7 +139,7 @@ import {
   sessionRoomInProjectsWhere,
 } from "./session-counted-spaces.js";
 import { proposalTargetInProjectsWhere } from "./proposal-target-place.js";
-import { entityReadVisibleWhere } from "./entity-read-floor.js";
+import { entityReadFloorArgs } from "./entity-read-floor-args.js";
 
 export interface GrantReadSpec {
   /** The grant subject (governance spelling): `entity`, `document`, … */
@@ -543,7 +544,9 @@ export function podWideLinkWhere(
       and(
         isNull(entities.deletedAt),
         grantReadClause(entities, scope),
-        entityReadVisibleWhere(userId)
+        // = entityReadVisibleWhere(userId), built without importing it (see
+        // entity-read-floor-args.ts).
+        accessScopeWhere(entityReadFloorArgs(userId))
       )
     );
   return and(

@@ -749,6 +749,8 @@ const MARK_RE =
 /** Files that build an entity floor for something that is not a listing. */
 const WITHHELD_FILES: Record<string, string> = {
   "access/entity-read-floor.ts": "defines the access floor (never filtered)",
+  "access/grant-read.ts":
+    "a pod-wide edge's two ends, by id, under the person's floor (podWideLinkWhere): which edges a grant reads, not a listing",
   "access/registry.ts": "the entities VisibilityRule: by-id + writes too",
   "connectors/external-dispatch.ts":
     "per_entity credential: the subject entity, by id",
@@ -817,6 +819,8 @@ const WITHHELD_FILES: Record<string, string> = {
     "a one-shot run's subject, by id: the one record its prompt reads",
   "services/playbooks/playbook-lifecycle.ts":
     "a run's name: the title of the one object a param names, by id",
+  "services/links/relation-ends.ts":
+    "names an edge's two ends by id, with the floor GET /entities/{id} reads (parity), not a listing",
   "services/postiz/record-postiz-published.ts": "match by external id",
   "services/projects/create-project.ts": "validates evidence ids",
   "services/proposals/landed-read.ts":
