@@ -510,7 +510,23 @@ export function readBase(
       }
     }
     const r = resolveRef(git, o);
-    if (typeof r === "string" && cachePath) {
+    if (typeof r !== "string") return r;
+    // A shallow clone can name a commit it does not hold: fetch it once. It
+    // writes `.git/shallow` too, so it stays under the lock.
+    if (!has(`${r}^{tree}`)) {
+      const f = run(
+        git,
+        ["fetch", "-q", "--no-tags", "--depth=1", remote, r],
+        undefined,
+        3,
+        pause
+      );
+      if (!f.ok) return { error: `cannot fetch ${r}: ${f.err}` };
+      if (!has(`${r}^{tree}`)) {
+        return { error: `${r} is not in this clone, even after fetching it` };
+      }
+    }
+    if (cachePath) {
       try {
         writeFileSync(
           cachePath,
@@ -533,19 +549,6 @@ export function readBase(
   if (typeof found !== "string") return found;
   const ref = found;
 
-  if (!has(`${ref}^{tree}`)) {
-    const f = run(
-      git,
-      ["fetch", "-q", "--no-tags", "--depth=1", remote, ref],
-      undefined,
-      3,
-      pause
-    );
-    if (!f.ok) return { error: `cannot fetch ${ref}: ${f.err}` };
-    if (!has(`${ref}^{tree}`)) {
-      return { error: `${ref} is not in this clone, even after fetching it` };
-    }
-  }
   try {
     const renames = parseRenames(
       git([

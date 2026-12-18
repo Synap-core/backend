@@ -10,6 +10,7 @@ import {
 } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
+import { fileURLToPath, pathToFileURL } from "url";
 import {
   aboveCeiling,
   belowCeiling,
@@ -256,6 +257,49 @@ describe("readBase in a shallow CI clone", () => {
     expect(second.ref).toBe(c2);
     expect(calls.filter((a) => a[0] === "fetch")).toEqual([]);
   });
+
+  /**
+   * The bug itself: both ratchets resolve the base at collection time, in
+   * separate processes of one run, and git takes `shallow.lock` for each
+   * fetch, so the loser died. Two REAL processes, three rounds. Without the
+   * lock around the resolve this goes red.
+   */
+  it("two processes resolving one shallow clone at once both succeed and agree", async () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const script = join(root, "resolve-child.mjs");
+    writeFileSync(
+      script,
+      `import { readBase, gitIn } from ${JSON.stringify(pathToFileURL(join(here, "ratchet-base.ts")).href)};
+const m = { scannedPath: (p) => p.endsWith(".ts"), countForms: () => ({}), prefilter: ["MARKER"] };
+const b = readBase(gitIn(process.argv[2]), m, { env: { CI: "true" } });
+console.log(JSON.stringify("error" in b ? { error: b.error } : { ref: b.ref }));
+`
+    );
+    const child = (clone: string) =>
+      new Promise<{ code: number | null; out: string; err: string }>((done) => {
+        const c = spawn(process.execPath, ["--import", "tsx", script, clone], {
+          cwd: here,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        let out = "";
+        let err = "";
+        c.stdout.on("data", (d) => (out += d));
+        c.stderr.on("data", (d) => (err += d));
+        c.on("close", (code) => done({ code, out, err }));
+      });
+    for (let round = 0; round < 3; round++) {
+      const { clone, c2 } = shallowClone();
+      const both = await Promise.all([child(clone), child(clone)]);
+      for (const r of both) {
+        expect(r.code, r.err).toBe(0);
+        expect(JSON.parse(r.out.trim().split("\n").pop()!)).toEqual({
+          ref: c2,
+        });
+      }
+      expect(existsSync(join(clone, ".git", "shallow.lock"))).toBe(false);
+      expect(existsSync(join(clone, ".git", "ratchet-base.lock"))).toBe(false);
+    }
+  }, 240_000);
 
   it("a fetch that fails says why (git's own message), not only that it failed", () => {
     const { clone } = shallowClone();
