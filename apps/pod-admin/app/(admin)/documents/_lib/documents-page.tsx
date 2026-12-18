@@ -7,8 +7,15 @@
  *
  * Collection template on a column: the header, ONE sticky row (search, the
  * Space and Type chips, the one filled act "New document"), then the rows
- * and "Load more" (an infinite list, page-grammar §1). Each row is ONE door
- * to the document's page (`/open/document/<id>`). The read is
+ * and "Load more" (an infinite list, page-grammar §1). Each row, or card, is
+ * ONE door to the document's page (`/open/document/<id>`).
+ *
+ * Grid or list (founder, 18 Dec 2026): the person's ONE gallery / list
+ * choice, the very switch and preference Display's lists use
+ * (`useDisplayLayout`, `DisplayLayoutSwitch`: `uiPreferences.viewModes`
+ * context `display`, so the choice follows the person); it sits in the
+ * sticky row, between the filters and the primary. A card shows the title,
+ * the type's mark and word, the space (a door to it) and when it changed. The read is
  * `documents.list`, the person's own floor (the documents of their spaces
  * and their own), never a pod-wide admin read, so a member opens it too
  * (founder, 17 Dec 2026, plan v4 D5); the Space chip lists the spaces they
@@ -57,7 +64,11 @@ import {
 } from "../../components/list-search-box";
 import { PageShell } from "../../components/page-header";
 import { en as hubEn, fr as hubFr } from "../../components/section-hub-copy";
+import { GALLERY_GRID, GalleryCard } from "../../components/gallery-card";
+import { DisplayLayoutSwitch } from "../../display/_lib/display-toolbar";
 import { FOCUS_OUTLINE } from "../../display/_lib/focus";
+import { useDisplayLayout } from "../../display/_lib/use-display-layout";
+import { objectMark } from "../../_lib/object/kind-icon";
 import { CATALOGS } from "./copy";
 import {
   DOCUMENT_TYPE_FILTERS,
@@ -95,6 +106,7 @@ export function DocumentsPage() {
   const params = useSearchParams();
   const replaceParams = useReplaceParams();
   const searchBox = useDebouncedQuery();
+  const { layout } = useDisplayLayout();
   const filters: DocumentsFilters = {
     search: searchBox.query,
     ...documentsFiltersFrom(params),
@@ -250,6 +262,7 @@ export function DocumentsPage() {
             />
           </>
         }
+        tabs={<DisplayLayoutSwitch />}
         primary={
           canCreate && (
             <Button
@@ -308,64 +321,120 @@ export function DocumentsPage() {
           onLoadMore: () => void list.fetchNextPage(),
         }}
       >
-        <div
-          aria-hidden
-          className="hidden grid-cols-[auto_2fr_1fr_7rem_7rem] gap-x-3 border-b border-foreground/[0.06] px-3 pb-2 pt-1 text-[10.5px] font-medium uppercase tracking-wider text-foreground/65 sm:grid"
-        >
-          <span className="w-3.5" />
-          <span>{t("col.title")}</span>
-          <span>{t("col.space")}</span>
-          <span>{t("col.type")}</span>
-          <span>{t("col.changed")}</span>
-        </div>
-        <ul className="flex flex-col" aria-label={title}>
-          {rows.map((row) => {
-            const where = spaceWord(row.workspaceId);
-            const type = resolveDocumentFormatLabel(row.type, locale);
-            const changed = formatRelative(row.updatedAt);
-            return (
-              <li key={row.id}>
-                <Link
-                  href={
-                    openIn({
-                      kind: "object",
-                      objectKind: "document",
-                      id: row.id,
-                    }).href
-                  }
-                  className={`grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-0.5 rounded-md px-3 py-2 hover:bg-content2/30 sm:grid-cols-[auto_2fr_1fr_7rem_7rem] ${FOCUS_OUTLINE}`}
-                >
-                  <FileText
-                    className="h-3.5 w-3.5 shrink-0 text-foreground/35"
-                    aria-hidden
+        {layout === "gallery" ? (
+          <ul className={GALLERY_GRID} aria-label={title}>
+            {rows.map((row) => {
+              const type = resolveDocumentFormatLabel(row.type, locale);
+              const mark = objectMark("document", { subtype: row.type });
+              const space = spaceWord(row.workspaceId);
+              const changed = t("row.changed", {
+                when: formatRelative(row.updatedAt),
+              });
+              // The space is a door only when it is a space the person can
+              // name; otherwise it is the plain word, never a dead link.
+              const spaceName =
+                row.workspaceId && spacesRead.state === "ready"
+                  ? spacesRead.names.get(row.workspaceId)
+                  : undefined;
+              return (
+                <li key={row.id} className="contents">
+                  <GalleryCard
+                    href={
+                      openIn({
+                        kind: "object",
+                        objectKind: "document",
+                        id: row.id,
+                      }).href
+                    }
+                    Icon={mark.Icon}
+                    color={mark.color}
+                    title={row.title?.trim() || t("row.untitled")}
+                    chip={type}
+                    foot={spaceName ? changed : [space, changed].join(" · ")}
+                    actions={
+                      row.workspaceId && spaceName ? (
+                        <Link
+                          href={
+                            openIn({
+                              kind: "object",
+                              objectKind: "workspace",
+                              id: row.workspaceId,
+                            }).href
+                          }
+                          prefetch={false}
+                          className={`block max-w-[10rem] truncate rounded-md bg-foreground/[0.06] px-2 py-0.5 text-[11px] text-foreground/75 hover:bg-foreground/10 ${FOCUS_OUTLINE}`}
+                        >
+                          {spaceName}
+                        </Link>
+                      ) : undefined
+                    }
                   />
-                  <span className="truncate text-[12.5px] text-foreground">
-                    {row.title?.trim() || (
-                      <span className="italic text-foreground/65">
-                        {t("row.untitled")}
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <>
+            <div
+              aria-hidden
+              className="hidden grid-cols-[auto_2fr_1fr_7rem_7rem] gap-x-3 border-b border-foreground/[0.06] px-3 pb-2 pt-1 text-[10.5px] font-medium uppercase tracking-wider text-foreground/65 sm:grid"
+            >
+              <span className="w-3.5" />
+              <span>{t("col.title")}</span>
+              <span>{t("col.space")}</span>
+              <span>{t("col.type")}</span>
+              <span>{t("col.changed")}</span>
+            </div>
+            <ul className="flex flex-col" aria-label={title}>
+              {rows.map((row) => {
+                const where = spaceWord(row.workspaceId);
+                const type = resolveDocumentFormatLabel(row.type, locale);
+                const changed = formatRelative(row.updatedAt);
+                return (
+                  <li key={row.id}>
+                    <Link
+                      href={
+                        openIn({
+                          kind: "object",
+                          objectKind: "document",
+                          id: row.id,
+                        }).href
+                      }
+                      className={`grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-0.5 rounded-md px-3 py-2 hover:bg-content2/30 sm:grid-cols-[auto_2fr_1fr_7rem_7rem] ${FOCUS_OUTLINE}`}
+                    >
+                      <FileText
+                        className="h-3.5 w-3.5 shrink-0 text-foreground/35"
+                        aria-hidden
+                      />
+                      <span className="truncate text-[12.5px] text-foreground">
+                        {row.title?.trim() || (
+                          <span className="italic text-foreground/65">
+                            {t("row.untitled")}
+                          </span>
+                        )}
                       </span>
-                    )}
-                  </span>
-                  {/* Phone: one quiet line under the title. */}
-                  <span className="col-start-2 truncate text-[11px] text-foreground/65 sm:hidden">
-                    {[where, type, t("row.changed", { when: changed })]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                  <span className="hidden truncate text-[11.5px] text-foreground/65 sm:block">
-                    {where}
-                  </span>
-                  <span className="hidden truncate text-[11.5px] text-foreground/65 sm:block">
-                    {type}
-                  </span>
-                  <span className="hidden truncate text-[11.5px] text-foreground/65 sm:block">
-                    {changed}
-                  </span>
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
+                      {/* Phone: one quiet line under the title. */}
+                      <span className="col-start-2 truncate text-[11px] text-foreground/65 sm:hidden">
+                        {[where, type, t("row.changed", { when: changed })]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                      <span className="hidden truncate text-[11.5px] text-foreground/65 sm:block">
+                        {where}
+                      </span>
+                      <span className="hidden truncate text-[11.5px] text-foreground/65 sm:block">
+                        {type}
+                      </span>
+                      <span className="hidden truncate text-[11.5px] text-foreground/65 sm:block">
+                        {changed}
+                      </span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
       </ListCard>
     </PageShell>
   );
