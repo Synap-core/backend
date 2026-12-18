@@ -25,8 +25,7 @@ type T = TFunction<typeof en>;
 
 /** What the release is made from, as the confirm says it. */
 export type ReleaseSource =
-  | { kind: "working"; savedWhen: string }
-  | { kind: "draft" };
+  { kind: "working"; savedWhen: string } | { kind: "draft" };
 
 /** The longest label the pod keeps (`RELEASE_LABEL_MAX`). */
 const LABEL_MAX = 200;
@@ -129,7 +128,9 @@ export function MakeRelease({
           </div>
         }
         // A refusal is the pod's answer: asking again changes nothing.
-        confirmLabel={failure && !refused ? t("release.retry") : t("release.make")}
+        confirmLabel={
+          failure && !refused ? t("release.retry") : t("release.make")
+        }
         confirmColor="primary"
         isPending={promote.isPending}
         isConfirmDisabled={refused}

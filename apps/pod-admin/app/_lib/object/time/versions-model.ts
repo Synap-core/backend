@@ -263,7 +263,11 @@ export function versionsModel(
     retry,
     lastSaved: newest ? { id: newest.id, at: iso(newest.createdAt) } : null,
     current: currentRow
-      ? { id: currentRow.id, number: currentRow.number, label: currentRow.label }
+      ? {
+          id: currentRow.id,
+          number: currentRow.number,
+          label: currentRow.label,
+        }
       : null,
     newerThanCurrent:
       currentRow !== null && newest !== null && newest.id !== currentRow.id,

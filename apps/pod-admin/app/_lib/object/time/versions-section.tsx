@@ -29,10 +29,7 @@ import {
 } from "@heroui/react";
 import { ChevronDown, ChevronRight, GitCompare, RotateCw } from "lucide-react";
 import type { Locale, TFunction } from "@synap-core/types/i18n";
-import {
-  formatDateTime,
-  formatRelative,
-} from "@synap-core/types/value-format";
+import { formatDateTime, formatRelative } from "@synap-core/types/value-format";
 import { Item } from "../../request/request-story-view";
 import type { en } from "./copy";
 import { MakeRelease } from "./make-release";
@@ -321,12 +318,7 @@ export function VersionsSection(props: VersionsSectionProps) {
       </div>
       <div id={revisionsId} hidden={!revisions}>
         {revisions && (
-          <Revisions
-            model={model}
-            props={props}
-            reading={reading}
-            now={now}
-          />
+          <Revisions model={model} props={props} reading={reading} now={now} />
         )}
       </div>
     </section>
@@ -390,8 +382,7 @@ function ReleaseRow({
           <DropdownMenu
             aria-label={t("versions.compare")}
             onAction={(key) => {
-              if (key === "working")
-                props.onOpen({ at: null, compare: r.id });
+              if (key === "working") props.onOpen({ at: null, compare: r.id });
               else if (key === "previous" && r.previousId)
                 props.onOpen({ at: r.id, compare: r.previousId });
             }}

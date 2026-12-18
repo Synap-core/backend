@@ -33,10 +33,7 @@ import {
 } from "@synap-core/types/proposals";
 import { proposalHeading } from "@synap-core/types/proposals/readings";
 import { trpc } from "../../../../lib/trpc";
-import {
-  useConsoleLocale,
-  useT,
-} from "../../../../lib/i18n/locale-provider";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { LG_UP, useMediaQuery } from "../../../../lib/use-media-query";
 import { useBeside } from "../../beside/beside-host";
 import { HISTORY_LINE_READ } from "../history/history-line-model";

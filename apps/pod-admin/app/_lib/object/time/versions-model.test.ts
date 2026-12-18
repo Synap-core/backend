@@ -84,7 +84,11 @@ describe("the versions model", () => {
       previousNumber: 1,
     });
     expect(m.releases[0]!.by).toMatchObject({ kind: "person", you: true });
-    expect(m.current).toEqual({ id: "r-2", number: 2, label: "Pricing agreed" });
+    expect(m.current).toEqual({
+      id: "r-2",
+      number: 2,
+      label: "Pricing agreed",
+    });
     expect(m.nextReleaseNumber).toBe(3);
   });
 

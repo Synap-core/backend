@@ -99,7 +99,8 @@ export const en = {
   "release.confirm.permanent":
     "A release stays: it can’t be changed or deleted later.",
   "release.label": "Label (optional)",
-  "release.label.hint": "Shown beside the number, for example “Pricing agreed”.",
+  "release.label.hint":
+    "Shown beside the number, for example “Pricing agreed”.",
   "release.cancel": "Cancel",
   "release.made": "Release {n} made",
   "release.refused": "You can’t make a release of this document.",
@@ -109,7 +110,8 @@ export const en = {
   "badge.released": "Released: {n}",
   "badge.newer": "newer revisions",
   "badge.title": "Read release {n}",
-  "badge.titleNewer": "Read release {n}. Newer revisions than release {n} exist.",
+  "badge.titleNewer":
+    "Read release {n}. Newer revisions than release {n} exist.",
   // Reading a past version on the document's page.
   "reading.label": "Version you are reading",
   "reading.release": "You are reading release {n}, not the latest.",
@@ -230,8 +232,7 @@ export const fr: Catalog<typeof en> = {
   "release.cancel": "Annuler",
   "release.made": "Jalon {n} posé",
   "release.refused": "Vous ne pouvez pas poser de jalon sur ce document.",
-  "release.failed":
-    "Le jalon n’a pas pu être posé. Aucun jalon n’a été créé.",
+  "release.failed": "Le jalon n’a pas pu être posé. Aucun jalon n’a été créé.",
   "release.retry": "Réessayer",
   "badge.released": "Jalon : {n}",
   "badge.newer": "révisions plus récentes",

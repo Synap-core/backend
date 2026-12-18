@@ -41,7 +41,8 @@ import type { VersionsModel } from "./versions-model";
 import { WORKING_COPY } from "./version-address";
 
 const t = createT("en", TIME_CATALOGS);
-const AGO = (mins: number) => new Date(Date.now() - mins * 60_000).toISOString();
+const AGO = (mins: number) =>
+  new Date(Date.now() - mins * 60_000).toISOString();
 const ME = { kind: "person", name: "Antoine", you: true } as const;
 
 const model: VersionsModel = {
@@ -121,7 +122,9 @@ describe("the Versions section", () => {
     const html = draw({ reading: { at: "r-2", compare: null } });
     expect(html).toContain('aria-label="Read release 2 (Pricing agreed)"');
     expect(html).toContain('aria-label="Read the working copy"');
-    expect(html).toMatch(/aria-label="Read release 2 \(Pricing agreed\)" aria-current="page"/);
+    expect(html).toMatch(
+      /aria-label="Read release 2 \(Pricing agreed\)" aria-current="page"/
+    );
     expect(html).toContain("data-release-compare");
   });
 
@@ -205,7 +208,8 @@ describe("a refused release", () => {
     expect(
       releaseFailure(
         {
-          message: "Only an owner or admin of this document's space can make a release.",
+          message:
+            "Only an owner or admin of this document's space can make a release.",
           data: { code: "FORBIDDEN" },
         },
         t
@@ -216,7 +220,10 @@ describe("a refused release", () => {
         "Only an owner or admin of this document's space can make a release.",
     });
     expect(
-      releaseFailure({ message: "boom", data: { code: "INTERNAL_SERVER_ERROR" } }, t)
+      releaseFailure(
+        { message: "boom", data: { code: "INTERNAL_SERVER_ERROR" } },
+        t
+      )
     ).toEqual({ headline: en["release.failed"], detail: null });
     expect(releaseFailure(null, t)).toBeNull();
   });

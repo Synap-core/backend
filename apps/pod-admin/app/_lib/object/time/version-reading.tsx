@@ -32,10 +32,7 @@ import { ArrowLeft, GitCompare, RotateCw } from "lucide-react";
 import { formatDateTime } from "@synap-core/types/value-format";
 import type { TFunction } from "@synap-core/types/i18n";
 import { trpc } from "../../../../lib/trpc";
-import {
-  useConsoleLocale,
-  useT,
-} from "../../../../lib/i18n/locale-provider";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { DocumentContentSection } from "../content/content-block";
 import { TextDiff } from "../content/document-changes";
 import {
@@ -43,10 +40,7 @@ import {
   lineDiff,
   textChanges,
 } from "../content/document-changes-model";
-import {
-  documentContent,
-  documentFormat,
-} from "../content/document-model";
+import { documentContent, documentFormat } from "../content/document-model";
 import { TIME_CATALOGS, type en } from "./copy";
 import { MakeRelease } from "./make-release";
 import { useDocumentVersions } from "./use-document-versions";
@@ -99,7 +93,10 @@ export function versionName(
   if (!at || at.isLatest) return t("name.working");
   if (at.release)
     return at.release.label
-      ? t("name.releaseLabel", { n: at.release.number, label: at.release.label })
+      ? t("name.releaseLabel", {
+          n: at.release.number,
+          label: at.release.label,
+        })
       : t("name.release", { n: at.release.number });
   return t("name.draft", {
     when: formatDateTime(at.createdAt ?? "", Date.now(), { locale }),
@@ -318,9 +315,7 @@ function VersionRead({
             radius="full"
             data-version-compare=""
             startContent={<GitCompare aria-hidden className="h-3.5 w-3.5" />}
-            onPress={() =>
-              go({ at: null, compare: answer.at.versionId ?? at })
-            }
+            onPress={() => go({ at: null, compare: answer.at.versionId ?? at })}
           >
             {t("reading.compare")}
           </Button>
@@ -385,7 +380,9 @@ function VersionCompare({
       x.at.isLatest
         ? Number.POSITIVE_INFINITY
         : Date.parse(String(x.at.createdAt ?? "")) || 0;
-    return time(a) <= time(b) ? { before: a, after: b } : { before: b, after: a };
+    return time(a) <= time(b)
+      ? { before: a, after: b }
+      : { before: b, after: a };
   }, [a, b]);
 
   const diff = useMemo(() => {

@@ -224,10 +224,7 @@ describe("the time panel, in every state", () => {
   it("every source failing is a failure with Try again, never an empty panel", () => {
     const failed = { status: "failed", retry: () => undefined } as const;
     const html = draw(
-      timeModel(
-        { waiting: failed, acts: failed, comments: failed },
-        null
-      )
+      timeModel({ waiting: failed, acts: failed, comments: failed }, null)
     );
     expect(html).toContain('data-time-panel="failed"');
     expect(html).toContain(en["failed.title"]);
