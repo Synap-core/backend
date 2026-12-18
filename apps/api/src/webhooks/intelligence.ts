@@ -87,7 +87,7 @@ intelligenceWebhookRouter.post("/callback", async (c) => {
         userId: inboxItem.userId,
         data: { requestId, analysis },
         source: "intelligence",
-        dedupeKey: `inbox_item.analyzed:${itemId}:${requestId}`,
+        dedupeKey: null, // NEGCTL: the request key dropped
         delivery: "full",
       })
     );
