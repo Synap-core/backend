@@ -1893,9 +1893,10 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
   },
   {
     /**
-     * An ANSWER was stored but nothing could act on it: the answer router
-     * (`services/reactions/answer-router.ts`) hit a passing fault on every
-     * try the reactions job had (pg-boss's retries), so it gave up. Without
+     * An ANSWER was stored but could not be fully acted on: the answer
+     * router (`services/reactions/answer-router.ts`) hit a passing fault on
+     * the reactions job's last try (pg-boss's own count), so it gave up. One
+     * kind may have acted and another not: the words say "fully". Without
      * this the answer would sit on its card with nothing done and nobody
      * told (effect-contract plan, D6). Producer: `routeAnswerEffect`, once
      * per answer (`groupKey`: the session and the answer's time). `sourceId`
@@ -1906,12 +1907,12 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      */
     type: "session.answer_not_acted",
     category: "system",
-    label: "Answer not acted on",
+    label: "Answer not fully acted on",
     icon: "alert-triangle",
     priority: "high",
-    titleTemplate: 'Your answer to "{{expectedLabel}}" was not acted on',
+    titleTemplate: 'Your answer to "{{expectedLabel}}" was not fully acted on',
     bodyTemplate:
-      "Your answer is saved, but Synap could not act on it after {{tries}} tries, so what waited on it has not moved. Open the session to see where it stands.",
+      "Your answer is saved, but Synap could not fully act on it after {{tries}} tries, so some of what waited on it may not have moved. Open the session to see where it stands.",
     defaultChannels: ["in_app"],
     ttl: 0,
     dedupeWindowMs: NOTIFICATION_REPEAT_WINDOW_MS,

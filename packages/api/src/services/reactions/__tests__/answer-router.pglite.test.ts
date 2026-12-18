@@ -547,6 +547,47 @@ describe("an answer reaches the one question kind its slot is", () => {
     });
   });
 
+  it("a passing fault in the STAND-CHECK is classified too: retried, and on the last try refused with one notice", async () => {
+    const notices = vi
+      .spyOn(NotificationService, "create")
+      .mockResolvedValue("notice-1");
+    const sessionId = await sessionAsking({
+      kind: "playbook_param",
+      label: CHOOSE_AGENT_SLOT_LABEL,
+    });
+    const eventId = await answer(sessionId, CHOOSE_AGENT_SLOT_LABEL);
+    // The stand-check's read of the session (`answerStillStands`) blinks.
+    const db = (await h.init()) as {
+      query: { focusSessions: { findFirst: (...a: unknown[]) => unknown } };
+    };
+    const read = vi
+      .spyOn(db.query.focusSessions, "findFirst")
+      .mockRejectedValue(new Error("Connection terminated unexpectedly"));
+    // Not the last try: thrown, so pg-boss tries again.
+    await expect(handleReactions({ eventId }, tryNo(0))).rejects.toBeInstanceOf(
+      AnswerNotActedYetError
+    );
+    expect(notices).not.toHaveBeenCalled();
+    // The last try: final, said, and the owner told once.
+    expect(
+      await handleReactions({ eventId }, tryNo(RETRY_LIMIT))
+    ).toMatchObject({ applied: 0, skipped: 1 });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(calledKinds()).toEqual([]);
+    expect(
+      (await logOf(ANSWER_ROUTER_REACTION_ID, eventId))
+        .map((l) => l.code)
+        .sort()
+    ).toEqual(["failed", "refused"]);
+    expect(notices).toHaveBeenCalledTimes(1);
+    expect(notices.mock.calls[0]![0]).toMatchObject({
+      type: ANSWER_NOT_ACTED_NOTIFICATION_TYPE,
+      userId: USER,
+      sourceId: sessionId,
+      data: { tries: RETRY_LIMIT + 1 },
+    });
+  });
+
   it("a REAL kind that acted before a passing fault is safe on the retry: the run is taken back once", async () => {
     // A blocked run of an agent: "yes" takes it back `queued` for the same
     // agent (no dispatch), a compare-and-set from `blocked`.
@@ -592,16 +633,18 @@ describe("an answer reaches the one question kind its slot is", () => {
     await expect(handleReactions({ eventId }, tryNo(0))).rejects.toBeInstanceOf(
       AnswerNotActedYetError
     );
-    // The retry runs the kind again: it finds nothing blocked to take, and
-    // logs the answer acted on (the first try did), so the rule's log does
-    // not end on "it will be tried again".
-    expect((await handleReactions({ eventId }, tryNo(1))).applied).toBe(1);
+    // The retry runs the kind again: it finds nothing blocked to take. It
+    // is `unchanged` (no row): nothing claims an act this try did not do, and
+    // the first try's `failed` row stands.
+    expect(await handleReactions({ eventId }, tryNo(1))).toEqual({
+      applied: 0,
+      proposed: 0,
+      skipped: 0,
+    });
     expect(results).toEqual([true, false]);
     expect(
-      (await logOf(ANSWER_ROUTER_REACTION_ID, eventId))
-        .map((l) => l.code)
-        .sort()
-    ).toEqual(["applied", "failed"]);
+      (await logOf(ANSWER_ROUTER_REACTION_ID, eventId)).map((l) => l.code)
+    ).toEqual(["failed"]);
     const [row] = (
       await q<{ status: string }>(
         `select status from playbook_runs where id = $1`,
