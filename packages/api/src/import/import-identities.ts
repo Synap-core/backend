@@ -38,6 +38,14 @@
  *      file (a record drawn out of another note under the same name, e.g. a
  *      `[[X]]` mention before file X): the earlier row folds into the file's,
  *      never the other way round. The file always keeps its body.
+ *   6. a pod entity with no file of its own (no `sourcePath`) is paired by
+ *      NAME with at most ONE file of this import: when several files of
+ *      this import name-match it, the one whose folder fits its `folder`
+ *      best (the most trailing folder names in common), else none. Every
+ *      other file is its own new record (`separate`). Two `Hashguard.md`
+ *      files, a project's folder note and another folder's note, both
+ *      matched one older pod note and its one update mixed the two files:
+ *      the folder note's body was lost (finding 16497771, 18 Dec 2026).
  * Paths compare in Unicode NFC (a macOS file name is often NFD).
  * A pod link also fills what the row knows and the existing entity lacks (an
  * empty property only — never overwrites) through a visible `update_entity` op.
@@ -192,6 +200,78 @@ function baselineForLinked(
   };
 }
 
+/** The folder names of a path, NFC, without empty segments. */
+const folderNames = (path: string): string[] =>
+  path
+    .normalize("NFC")
+    .split("/")
+    .filter((s) => s.length > 0);
+
+/**
+ * How well a file's folder fits a pod entity's `folder`: the number of
+ * trailing folder names they share ("Projects/Hashguard" and "5. Projects/
+ * Started/Hashguard" share one). 0 when the entity has no folder. Pure.
+ */
+function folderFit(file: string, podFolder: unknown): number {
+  if (typeof podFolder !== "string" || !podFolder.trim()) return 0;
+  const ours = folderNames(file).slice(0, -1);
+  const theirs = folderNames(podFolder);
+  let n = 0;
+  while (
+    n < ours.length &&
+    n < theirs.length &&
+    ours[ours.length - 1 - n] === theirs[theirs.length - 1 - n]
+  )
+    n++;
+  return n;
+}
+
+/**
+ * Rule 6: for each pod entity with no file of its own that two or more
+ * files of this import would match by name, the one file it may be paired
+ * with (the best folder fit, when one file fits best), or `undefined` for
+ * none. An entity one file matches is not listed: it links as before. Pure.
+ */
+function filePairsByName(args: {
+  operations: ReadonlyArray<CompositeProposalOperation>;
+  podCandidates: ReadonlyMap<string, PodIdentityCandidate[]>;
+  signalHits: ReadonlyMap<string, PodIdentityCandidate>;
+  sourceByRef?: ReadonlyMap<string, string>;
+}): Map<string, string | undefined> {
+  const claims = new Map<
+    string,
+    { pod: PodIdentityCandidate; files: Array<{ ref: string; file: string }> }
+  >();
+  for (const op of args.operations) {
+    if (op.op !== "create_entity" || !op.title || !op.ref) continue;
+    if (op.existingEntityId || args.signalHits.has(op.ref)) continue;
+    const file = args.sourceByRef?.get(op.ref)?.normalize("NFC");
+    if (file === undefined) continue;
+    const signals = identitySignalsOf(op.properties, op.profileSlug);
+    for (const pod of args.podCandidates.get(key(op.profileSlug, op.title)) ??
+      []) {
+      if (podSourcePath(pod.properties) !== undefined) continue;
+      const verdict = compare(
+        signals,
+        identitySignalsOf(pod.properties, pod.type)
+      );
+      if (verdict !== "compatible") continue;
+      const entry = claims.get(pod.id) ?? { pod, files: [] };
+      entry.files.push({ ref: op.ref, file });
+      claims.set(pod.id, entry);
+    }
+  }
+  const pairs = new Map<string, string | undefined>();
+  for (const [id, { pod, files }] of claims) {
+    if (files.length < 2) continue;
+    const fits = files.map((f) => folderFit(f.file, pod.properties.folder));
+    const best = Math.max(...fits);
+    const atBest = files.filter((_, i) => fits[i] === best);
+    pairs.set(id, best > 0 && atBest.length === 1 ? atBest[0]!.ref : undefined);
+  }
+  return pairs;
+}
+
 export function planImportIdentities(args: {
   operations: CompositeProposalOperation[];
   /** key(kind, title) → visible same-kind same-name pod entities, oldest first. */
@@ -228,6 +308,7 @@ export function planImportIdentities(args: {
         source: string | undefined;
       };
   const earlier = new Map<string, Earlier[]>();
+  const pairedFile = filePairsByName(args);
   const remember = (k: string, e: Earlier) => {
     const list = earlier.get(k) ?? [];
     list.push(e);
@@ -348,8 +429,15 @@ export function planImportIdentities(args: {
       // `sourcePath`, set by the stable import key).
       const theirs =
         "rowIndex" in e ? e.source : podSourcePath(e.pod.properties);
+      // Rule 6: a pod entity several files match pairs with one file at most.
+      const pairedElsewhere =
+        "pod" in e &&
+        source !== undefined &&
+        pairedFile.has(e.pod.id) &&
+        pairedFile.get(e.pod.id) !== op.ref;
       const otherSource =
-        source !== undefined && theirs !== undefined && theirs !== source;
+        pairedElsewhere ||
+        (source !== undefined && theirs !== undefined && theirs !== source);
       return {
         e,
         verdict:
