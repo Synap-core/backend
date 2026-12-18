@@ -18,39 +18,44 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const WS = "3f0c2b9e-8f1a-4c7d-9b2e-5a6d7e8f9a0b";
 
-const h = vi.hoisted(() => ({
-  log: [] as string[],
-  started: false,
-  stopped: undefined as undefined | "store_unavailable",
-  failWith: null as null | Error,
-}));
+const h = vi.hoisted(() => {
+  const state = {
+    log: [] as string[],
+    started: false,
+    stopped: undefined as undefined | "store_unavailable",
+    failWith: null as null | Error,
+  };
+  return {
+    ...state,
+    // pg-boss 10 Manager.createJob before start(): db.executeSql returns
+    // undefined and `const { rows } = ...` throws this. Kept out of the
+    // `vi.mock` factory below: a quote inside a string in a factory makes the
+    // total-mock scanner lose the keys after it (a false gap, still red).
+    send: async (): Promise<string> => {
+      if (!h.started) {
+        throw new TypeError(
+          "Cannot destructure property 'rows' of '(intermediate value)' as it is undefined."
+        );
+      }
+      return "job-id";
+    },
+  };
+});
 
 // `dotenv` is a dependency of the api deploy (apps/api), not of packages/api.
 vi.mock("dotenv/config", () => ({}));
 
-vi.mock("@synap/events", () => {
-  const send = async () => {
-    if (!h.started) {
-      // pg-boss 10 Manager.createJob before start(): db.executeSql returns
-      // undefined and `const { rows } = …` throws this.
-      throw new TypeError(
-        "Cannot destructure property 'rows' of '(intermediate value)' as it is undefined."
-      );
-    }
-    return "job-id";
-  };
-  return {
-    startBoss: async () => {
-      h.started = true;
-      h.log.push("startBoss");
-    },
-    stopBoss: async () => {
-      h.started = false;
-      h.log.push("stopBoss");
-    },
-    getBoss: () => ({ send }),
-  };
-});
+vi.mock("@synap/events", () => ({
+  startBoss: async () => {
+    h.started = true;
+    h.log.push("startBoss");
+  },
+  stopBoss: async () => {
+    h.started = false;
+    h.log.push("stopBoss");
+  },
+  getBoss: () => ({ send: h.send }),
+}));
 
 vi.mock("../services/media-copy/backfill-fal-bookmark-media.js", () => ({
   FAL_BOOKMARK_BACKFILL_RUN_CEILING: 2000,
