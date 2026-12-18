@@ -2094,15 +2094,21 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      * ONE per session, not one per criterion — `dedupeWindowMs` on a
      * session-keyed groupKey. A second criterion escalating in the same run is
      * the same news and must not be a second push.
+     *
+     * `spentBy` (from `criterionAttempts`) chooses the words: `clipped` = the
+     * AI judge saw only part of the work each time, which is not a failed
+     * check (finding d294ec18); any other value, or none, = the attempts were
+     * spent and it still does not pass.
      */
     type: "session.criterion_escalated",
     category: "ai",
     label: "Criterion needs your call",
     icon: "user-check",
     priority: "high",
-    titleTemplate: "Needs your call: {{sessionTitle}}",
+    messageSyntax: "icu",
+    titleTemplate: "Needs your call: {sessionTitle}",
     bodyTemplate:
-      "{{criterionStatement}} — checked {{attempts}} times and still not passing. Mark it pass or fail.",
+      "{spentBy, select, clipped {{criterionStatement} — the AI judge could see only part of the work, so it needs your call. Mark it pass or fail.} other {{criterionStatement} — checked {attempts} times and still not passing. Mark it pass or fail.}}",
     defaultChannels: ["in_app", "os"],
     ttl: 0,
     groupBy: "sessionId",

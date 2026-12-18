@@ -133,6 +133,7 @@ import {
   recordSessionEvaluation,
   escalateFailingCriteria,
   criterionEscalationGroupKey,
+  CLIPPED_MATERIAL_EVIDENCE,
   CRITERION_ESCALATED_NOTIFICATION_TYPE,
 } from "../../services/focus-sessions/evaluations/record.js";
 import { completeFocusSession } from "../../services/focus-sessions/complete-session.js";
@@ -355,6 +356,43 @@ describe("session attention notifications", () => {
     // Both declared channels actually fired.
     expect(h.pushes).toHaveLength(1);
     expect(h.sockets).toHaveLength(1);
+  });
+
+  it("escalation spent by CLIPPED judge verdicts: the push says the judge saw only part of the work, never 'still not passing'", async () => {
+    // Finding d294ec18 / review of backend#2050: the judge did not fail this
+    // criterion, it could not see enough of the work. The push used to read
+    // "checked 2 times and still not passing" all the same.
+    const id = await seed({
+      title: "Write the report",
+      criteria: [
+        { key: "docs", statement: "Docs updated", check: { kind: "judge" } },
+      ],
+    });
+    for (let i = 0; i < 2; i++) {
+      const r = await recordSessionEvaluation({
+        sessionId: id,
+        userId: USER,
+        agentUserId: AGENT,
+        criterionKey: "docs",
+        verdict: "unmeasured",
+        evaluatorKind: "judge",
+        evaluatorId: "judge-model",
+        evidence: { ...CLIPPED_MATERIAL_EVIDENCE },
+      });
+      expect(r.status).toBe("recorded");
+    }
+    expect(
+      await escalateFailingCriteria({ sessionId: id, userId: USER })
+    ).toEqual(["docs"]);
+
+    const rows = await notifs(CRITERION_ESCALATED_NOTIFICATION_TYPE);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.title).toBe("Needs your call: Write the report");
+    expect(rows[0]!.body).toBe(
+      "Docs updated — the AI judge could see only part of the work, so it needs your call. Mark it pass or fail."
+    );
+    expect(rows[0]!.body).not.toContain("still not passing");
+    expect(h.pushes).toHaveLength(1);
   });
 
   it("escalation: the FIRST failed attempt escalates nothing (the ladder is real, not a constant)", async () => {

@@ -401,8 +401,11 @@ export async function escalateFailingCriteria(params: {
   const latest = new Map(
     latestEvaluationPerCriterion(rows).map((r) => [r.criterionKey, r.verdict])
   );
-  const escalated: Array<{ criterion: SessionCriterion; attempts: number }> =
-    [];
+  const escalated: Array<{
+    criterion: SessionCriterion;
+    attempts: number;
+    spentBy: "attempts" | "clipped";
+  }> = [];
   for (const criterion of criteria) {
     const mine = rows.filter((r) => r.criterionKey === criterion.key);
     if (mine.some((r) => r.evaluatorKind === "human")) continue;
@@ -417,9 +420,8 @@ export async function escalateFailingCriteria(params: {
         criterionSlotWhy(criterion, spentBy)
       )
     ) {
-      // Every check it had, clipped ones included: the notification says
-      // "checked N times".
-      escalated.push({ criterion, attempts: attempts + clipped });
+      // Every check it had, clipped ones included.
+      escalated.push({ criterion, attempts: attempts + clipped, spentBy });
     }
   }
   const [first] = escalated;
@@ -440,6 +442,10 @@ export async function escalateFailingCriteria(params: {
         criterionStatement: first.criterion.statement,
         // What the founder is told they were checked.
         attempts: first.attempts,
+        // Which bound was reached: the registry's body says "still not
+        // passing" only for `attempts`; `clipped` means the judge saw only
+        // part of the work, not that it failed.
+        spentBy: first.spentBy,
       },
     });
   }
