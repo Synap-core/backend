@@ -98,7 +98,7 @@ export const GOVERNANCE_REASON_SHORT_LABELS: Readonly<
   POSSIBLE_DUPLICATE: "Possible duplicate",
   DESTRUCTIVE_HARD_FLOOR: "Removes something",
   // An act type the pod cannot take back (`@synap-core/types/act-types`).
-  IRREVERSIBLE_ACT: "Can't be undone",
+  IRREVERSIBLE_ACT: "Can't be taken back",
   GOVERNANCE_RULE: null,
   // Particular to THIS write: the agent's own setting would have let it act;
   // its computer's did not. The card names the computer beside the mark.
