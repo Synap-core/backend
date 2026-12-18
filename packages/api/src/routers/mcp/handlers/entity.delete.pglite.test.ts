@@ -63,7 +63,8 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
   };
 });
 vi.mock("../../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
-vi.mock("../../../utils/domain-mutation.js", () => ({
+vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   recordDomainMutation: vi.fn(async () => undefined),
 }));
 vi.mock("../../../utils/split-brain-service.js", () => ({
