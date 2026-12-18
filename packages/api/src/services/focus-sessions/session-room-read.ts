@@ -50,7 +50,6 @@ import {
   inArray,
   isNull,
   links,
-  liveLinkWhere,
   messages,
   proposals,
   ProposalStatus,
@@ -341,7 +340,6 @@ async function readRoomChildren(
         eq(links.toType, "session"),
         eq(links.linkType, "spawned_from"),
         eq(links.toId, sessionId),
-        liveLinkWhere(),
         sessionReadableWhere(reader)
       )
     )
