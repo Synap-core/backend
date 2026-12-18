@@ -46,3 +46,6 @@ describe("brand icons on the pod host", () => {
     }
   });
 });
+
+// negctl
+export const NEG_DDL = "CREATE TABLE neg_ctl (id int)";
