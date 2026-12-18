@@ -21,7 +21,7 @@
  * quietly become a test of its own fiction.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -98,6 +98,13 @@ const RELAY_OBJECT_NAV = join(
   dirname(fileURLToPath(import.meta.url)),
   "../../../../../../relay-app/src/lib/object-nav.ts"
 );
+/**
+ * The PINs read relay's source, a sibling checkout: the devbox and a local
+ * tree have it, GitHub CI lays out only synap-app and the control plane
+ * (monorepo-setup), where they would fail on ENOENT, not on drift. Without
+ * the sibling they are skipped, named as such; with it they pin.
+ */
+const pinRelay = it.skipIf(!existsSync(RELAY_OBJECT_NAV));
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const WORKSPACE = "33333333-3333-4333-8333-333333333333";
@@ -283,39 +290,45 @@ describe("push tap target — the payload carries {kind,id}", () => {
     expect(pushTarget(def, {})).toBeUndefined();
   });
 
-  it("(h) PIN: the restated ROUTE_TABLE above matches relay's own source", () => {
-    // What makes this file's restatement honest rather than a test of its own
-    // fiction. If relay renames or removes one of these routes, this goes red.
-    const relayObjectNav = readFileSync(RELAY_OBJECT_NAV, "utf8");
-    // Non-vacuity: the file must be the one we think it is.
-    expect(relayObjectNav).toContain("export function objectRouteFor");
-    expect(Object.keys(ROUTE_TABLE).length).toBeGreaterThanOrEqual(3);
-    for (const kind of Object.keys(ROUTE_TABLE)) {
-      expect(
-        new RegExp(`^\\s*${kind}: \\(id\\) =>`, "m").test(relayObjectNav),
-        `relay's object-nav has no route for kind "${kind}"`
-      ).toBe(true);
+  pinRelay(
+    "(h) PIN: the restated ROUTE_TABLE above matches relay's own source",
+    () => {
+      // What makes this file's restatement honest rather than a test of its own
+      // fiction. If relay renames or removes one of these routes, this goes red.
+      const relayObjectNav = readFileSync(RELAY_OBJECT_NAV, "utf8");
+      // Non-vacuity: the file must be the one we think it is.
+      expect(relayObjectNav).toContain("export function objectRouteFor");
+      expect(Object.keys(ROUTE_TABLE).length).toBeGreaterThanOrEqual(3);
+      for (const kind of Object.keys(ROUTE_TABLE)) {
+        expect(
+          new RegExp(`^\\s*${kind}: \\(id\\) =>`, "m").test(relayObjectNav),
+          `relay's object-nav has no route for kind "${kind}"`
+        ).toBe(true);
+      }
     }
-  });
+  );
 
-  it("(i) PIN: both new session types name a kind relay can actually open", () => {
-    const relayObjectNav = readFileSync(RELAY_OBJECT_NAV, "utf8");
-    const newTypes = [
-      "session.criterion_escalated",
-      "session.closed.criteria_unmet",
-    ];
-    for (const type of newTypes) {
-      const target = pushTarget(getNotificationDef(type)!, {
-        sourceId: SESSION,
-      });
-      expect(target, `${type} must name a tap target`).toBeTruthy();
-      expect(
-        new RegExp(`^\\s*${target!.kind}: \\(id\\) =>`, "m").test(
-          relayObjectNav
-        )
-      ).toBe(true);
+  pinRelay(
+    "(i) PIN: both new session types name a kind relay can actually open",
+    () => {
+      const relayObjectNav = readFileSync(RELAY_OBJECT_NAV, "utf8");
+      const newTypes = [
+        "session.criterion_escalated",
+        "session.closed.criteria_unmet",
+      ];
+      for (const type of newTypes) {
+        const target = pushTarget(getNotificationDef(type)!, {
+          sourceId: SESSION,
+        });
+        expect(target, `${type} must name a tap target`).toBeTruthy();
+        expect(
+          new RegExp(`^\\s*${target!.kind}: \\(id\\) =>`, "m").test(
+            relayObjectNav
+          )
+        ).toBe(true);
+      }
     }
-  });
+  );
 
   /**
    * MEASURED LIMIT, stated rather than implied. This file pins the kinds the
@@ -329,9 +342,12 @@ describe("push tap target — the payload carries {kind,id}", () => {
    * therefore be red on arrival for a reason that is not a defect, and a guard
    * that is red for a non-defect is a guard that gets deleted.
    */
-  it("(j) the known gap is real and unchanged: `channel` is routable nowhere on relay", () => {
-    const relayObjectNav = readFileSync(RELAY_OBJECT_NAV, "utf8");
-    expect(/^\s*channel: \(id\) =>/m.test(relayObjectNav)).toBe(false);
-    expect(routeForPushData({ kind: "channel", id: "c1" })).toBeNull();
-  });
+  pinRelay(
+    "(j) the known gap is real and unchanged: `channel` is routable nowhere on relay",
+    () => {
+      const relayObjectNav = readFileSync(RELAY_OBJECT_NAV, "utf8");
+      expect(/^\s*channel: \(id\) =>/m.test(relayObjectNav)).toBe(false);
+      expect(routeForPushData({ kind: "channel", id: "c1" })).toBeNull();
+    }
+  );
 });
