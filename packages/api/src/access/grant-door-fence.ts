@@ -665,6 +665,10 @@ export const GRANT_SAFE_REST_READS: readonly RegExp[] = [
   // grant (`withinGrantSearchHits`, services/retrieval/). `filters` are
   // ANDed inside that floor (only narrow); `includeWorkspace` names only the
   // spaces of the rows returned (entities.filters-space-names.pglite.test.ts).
+  // `includeRelations` reads each row's edges through `scopedDb(relations)`
+  // and names the other end only through the `GET /entities/{id}` floor,
+  // both with the grant ANDed (services/links/relation-ends.ts;
+  // graph-reads.pglite.test.ts).
   /^\/entities\/?$/,
   // The count door (`entities.countEntities` → `entities.count`): the SAME
   // WHERE as the list (`entityListConditions`: the seamed floor, the grant
@@ -696,6 +700,10 @@ export const GRANT_SAFE_REST_READS: readonly RegExp[] = [
   // reads the entity through `scopedDb` (grant ANDed), then only the document
   // that entity's OWNER owns — no row beyond the granted entity is reached.
   route("/files/:id/url"),
+  // `relations.list` (`scopedDb(relations)` + `readDependencyRelations`);
+  // `sourceIds` / `targetIds` only narrow it, and `includeEnds` names an end
+  // only through the `GET /entities/{id}` floor, the grant ANDed
+  // (services/links/relation-ends.ts).
   /^\/relations\/?$/,
   route("/projects/:id/outputs"),
   /^\/tracks\/?$/,
