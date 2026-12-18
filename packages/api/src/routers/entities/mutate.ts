@@ -773,10 +773,15 @@ export const mutateProcs = {
         proposalId: factProposalId,
         subjectType: "entity",
       });
+      // The agent behind the write, resolved as entities.create does: the
+      // fact and its one row name it (and flag it, `isAgent`), so an
+      // agent key's update counts toward the daily write ceiling.
+      const actingAgentUserId =
+        input.agentUserId ?? ctx.agentUserId ?? getActingAgentUserId();
       const fact = entityFactReceipt({
         workspaceId: governanceWorkspaceId,
         sessionId: ctx.sessionId ?? null,
-        agentUserId: input.agentUserId,
+        agentUserId: actingAgentUserId,
         proposalId: factProposalId,
         correlationId,
       });
@@ -808,7 +813,7 @@ export const mutateProcs = {
       };
 
       const {
-        result: { written, owedUpdate },
+        result: { written, writtenHome, owedUpdate },
         afterCommit: updatedEcho,
       } = await commitEntityWrite(database, async (tx, events) => {
         const row = await new EntityRepository(
@@ -829,6 +834,44 @@ export const mutateProcs = {
           ctx.userId,
           fact
         );
+
+        // 3a. The home (finding a70f910f), checked above: a pod-wide row
+        // only. The `workspace_id IS NULL` guard holds it if the row moved
+        // meanwhile. In the write's transaction, BEFORE the owe: a CONFLICT
+        // rolls the update and its fact (which names the home) back.
+        let home: { homeWorkspaceId?: string | null } = {};
+        if (input.homeWorkspaceId !== undefined) {
+          const [homed] = await tx
+            .update(entities)
+            .set({ homeWorkspaceId: input.homeWorkspaceId })
+            .where(and(eq(entities.id, input.id), isNull(entities.workspaceId)))
+            .returning({ homeWorkspaceId: entities.homeWorkspaceId });
+          if (!homed) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message:
+                "This record moved into a space while the home was being set; nothing about its home was written.",
+            });
+          }
+          home = { homeWorkspaceId: homed.homeWorkspaceId ?? null };
+        }
+
+        // 3b. Persist explicit global placement changes after the
+        // content/property update, in the same transaction. `targetWorkspaceId`
+        // is a validation/overlay lens for legacy callers, not an entity move
+        // operation. Moving between workspaces should stay explicit.
+        if (input.global === true && existing.workspaceId !== null) {
+          await tx
+            .update(entities)
+            .set({
+              workspaceId: placementWorkspaceId,
+              // Moving OUT to pod-wide: the space it leaves becomes its home
+              // (0355), so that space's members keep reading it.
+              homeWorkspaceId: existing.workspaceId,
+            })
+            .where(eq(entities.id, input.id));
+        }
+
         const owed = await oweEvent(tx, {
           ...owedOfReceipt(fact),
           subjectType: "entity",
@@ -843,32 +886,13 @@ export const mutateProcs = {
           },
           delivery: "full",
         });
-        return { written: row, owedUpdate: owed };
+        return { written: row, writtenHome: home, owedUpdate: owed };
       });
       // Committed: the held echo (the fact's one `events` row, and the
       // Socket.IO / SSE / peer-sync push) goes out now.
       await updatedEcho();
 
       const unmodeled = unmodeledOfPatch(written.unmodeled, input.properties);
-
-      // 3a. The home (finding a70f910f), checked above: a pod-wide row only.
-      // The `workspace_id IS NULL` guard holds it if the row moved meanwhile.
-      let writtenHome: { homeWorkspaceId?: string | null } = {};
-      if (input.homeWorkspaceId !== undefined) {
-        const [homed] = await database
-          .update(entities)
-          .set({ homeWorkspaceId: input.homeWorkspaceId })
-          .where(and(eq(entities.id, input.id), isNull(entities.workspaceId)))
-          .returning({ homeWorkspaceId: entities.homeWorkspaceId });
-        if (!homed) {
-          throw new TRPCError({
-            code: "CONFLICT",
-            message:
-              "This record moved into a space while the home was being set; nothing about its home was written.",
-          });
-        }
-        writtenHome = { homeWorkspaceId: homed.homeWorkspaceId ?? null };
-      }
 
       if (receiptId && undoBefore) {
         // Best-effort: the write is committed; a failed stamp leaves the
@@ -887,21 +911,6 @@ export const mutateProcs = {
             "[entities.update] undo record NOT stamped on the auto-approve receipt — this write cannot be undone"
           );
         }
-      }
-
-      // 3b. Persist explicit global placement changes after the content/property update.
-      // `targetWorkspaceId` is a validation/overlay lens for legacy callers, not an
-      // entity move operation. Moving between workspaces should stay explicit.
-      if (input.global === true && existing.workspaceId !== null) {
-        await database
-          .update(entities)
-          .set({
-            workspaceId: placementWorkspaceId,
-            // Moving OUT to pod-wide: the space it leaves becomes its home
-            // (0355), so that space's members keep reading it.
-            homeWorkspaceId: existing.workspaceId,
-          })
-          .where(eq(entities.id, input.id));
       }
 
       // 3c. Auto-sync entity_id properties → relations (non-blocking)
@@ -1179,6 +1188,10 @@ export const mutateProcs = {
         proposalId: ctx.governanceProposalId,
         subjectType: "entity",
       });
+      // The agent, resolved as entities.create does (the fact and its row
+      // name it; the row flags it for the daily write ceiling).
+      const deleteAgentUserId =
+        input.agentUserId ?? ctx.agentUserId ?? getActingAgentUserId();
       const owedDelete = await database.transaction(async (tx) => {
         await tx
           .update(entities)
@@ -1190,7 +1203,7 @@ export const mutateProcs = {
           subjectId: input.id,
           userId: ctx.userId,
           workspaceId: governanceWorkspaceId ?? null,
-          agentUserId: input.agentUserId ?? null,
+          agentUserId: deleteAgentUserId ?? null,
           sessionId: ctx.sessionId ?? null,
           ...(deleteOrigin ? { origin: deleteOrigin } : {}),
           data: { profileSlug: deletedEntityRow?.type ?? undefined },
@@ -1207,7 +1220,7 @@ export const mutateProcs = {
         phase: "completed",
         subjectId: input.id,
         userId: ctx.userId,
-        agentUserId: input.agentUserId,
+        agentUserId: deleteAgentUserId ?? undefined,
         workspaceId: governanceWorkspaceId,
         correlationId,
         sessionId: ctx.sessionId ?? null,
@@ -1366,6 +1379,9 @@ export const mutateProcs = {
         proposalId: ctx.governanceProposalId,
         subjectType: "entity",
       });
+      // The agent, resolved as entities.create does (as delete).
+      const restoreAgentUserId =
+        input.agentUserId ?? ctx.agentUserId ?? getActingAgentUserId();
       const { restored, owedRestore } = await database.transaction(
         async (tx) => {
           const rows = await tx
@@ -1384,7 +1400,7 @@ export const mutateProcs = {
             subjectId: input.id,
             userId: ctx.userId,
             workspaceId: governanceWorkspaceId ?? null,
-            agentUserId: input.agentUserId ?? null,
+            agentUserId: restoreAgentUserId ?? null,
             sessionId: ctx.sessionId ?? null,
             ...(restoreOrigin ? { origin: restoreOrigin } : {}),
             data: { profileSlug: existing.type ?? undefined },
@@ -1409,7 +1425,7 @@ export const mutateProcs = {
         phase: "completed",
         subjectId: input.id,
         userId: ctx.userId,
-        agentUserId: input.agentUserId,
+        agentUserId: restoreAgentUserId ?? undefined,
         workspaceId: governanceWorkspaceId,
         correlationId,
         sessionId: ctx.sessionId ?? null,

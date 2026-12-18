@@ -128,9 +128,12 @@ export abstract class BaseRepository<TEntity, TCreateInput, TUpdateInput> {
     // beside its attributed log row, so no record of its own ever qualified
     // (dogfood ea47d64e). A person's request enters no agent scope, so a
     // person's edit still emits an unnamed echo and still counts as a touch.
-    // `agentUserId` only, never `isAgent`: `is_agent AND proposal_id IS NULL`
-    // is the "ungoverned AI write" the daily ceiling counts, and this echo
-    // cannot know the proposal its write went through.
+    // On its own the echo sets `agentUserId` only, never `isAgent`:
+    // `is_agent AND proposal_id IS NULL` is the "ungoverned AI write" the
+    // daily ceiling counts, and a bare echo cannot know the proposal its
+    // write went through. A door's receipt (above) that names the agent,
+    // the agent flag AND the proposal knows its governance, so the one row
+    // carries all three.
     const actingAgentUserId = echo?.agentUserId || getActingAgentUserId();
     if (actingAgentUserId) synapEvent.agentUserId = actingAgentUserId;
 

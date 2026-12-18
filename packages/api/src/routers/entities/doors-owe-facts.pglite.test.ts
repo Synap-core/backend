@@ -34,6 +34,9 @@ interface Echo {
   timestamp?: Date;
   proposalId?: string;
   isAgent?: boolean;
+  agentUserId?: string;
+  sessionId?: string;
+  workspaceId?: string;
   data?: Record<string, unknown>;
 }
 
@@ -48,6 +51,11 @@ const h = vi.hoisted(() => ({
   echoes: [] as Echo[],
   /** Every audit row the doors wrote. */
   audits: [] as Array<Record<string, unknown>>,
+  /**
+   * Runs as the door resolves its fact's origin, just BEFORE the write's
+   * transaction opens: a test moves the row here (a concurrent write).
+   */
+  beforeWrite: null as null | (() => Promise<void>),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -95,6 +103,20 @@ vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
     return null;
   },
 }));
+vi.mock("../../utils/domain-mutation.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const resolve = actual.resolveFanOutOrigin as (
+    ...a: unknown[]
+  ) => Promise<unknown>;
+  return {
+    ...actual,
+    resolveFanOutOrigin: async (...a: unknown[]) => {
+      const origin = await resolve(...a);
+      await h.beforeWrite?.();
+      return origin;
+    },
+  };
+});
 vi.mock("../../utils/split-brain-service.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodReadOnly: async () => false,
@@ -114,16 +136,20 @@ const M0502 = readFileSync(
 );
 
 const USER = "11111111-1111-4111-8111-111111111111";
+const AGENT = "22222222-2222-4222-8222-222222222222";
+const SPACE = "33333333-3333-4333-8333-333333333333";
+const HOME = "44444444-4444-4444-8444-444444444444";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params).then((r) => r.rows);
 
-const caller = () =>
+const caller = (extra: Record<string, unknown> = {}) =>
   entitiesRouter.createCaller({
     db: undefined,
     authenticated: true,
     userId: USER,
     workspaceId: null,
+    ...extra,
   } as never);
 
 /** The owed rows of one subject: `{ id, type }`. */
@@ -143,15 +169,18 @@ const completedAudits = (action: string) =>
       a.phase === "completed"
   );
 
-async function seedEntity(deleted = false): Promise<string> {
+async function seedEntity(
+  deleted = false,
+  home: string | null = null
+): Promise<string> {
   const [profile] = await q<{ id: string }>(
     `select id from profiles where slug = 'note'`
   );
   const id = randomUUID();
   await q(
-    `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, deleted_at)
-     values ($1, $2, null, $3, 'note', 'Seeded', '{}'::jsonb, $4)`,
-    [id, USER, profile!.id, deleted ? new Date() : null]
+    `insert into entities (id, user_id, workspace_id, home_workspace_id, profile_id, type, title, properties, deleted_at)
+     values ($1, $2, null, $3, $4, 'note', 'Seeded', '{}'::jsonb, $5)`,
+    [id, USER, home, profile!.id, deleted ? new Date() : null]
   );
   return id;
 }
@@ -161,6 +190,17 @@ beforeAll(async () => {
   await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
   await h.client!.exec(M0502);
   await q(`insert into users (id, email) values ($1, 'owner@x.test')`, [USER]);
+  await q(`insert into users (id, email) values ($1, 'agent@x.test')`, [AGENT]);
+  for (const ws of [SPACE, HOME]) {
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,$2,$3,'{}'::jsonb)`,
+      [ws, ws.slice(0, 8), USER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), ws, USER]
+    );
+  }
   await q(
     `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints)
      values (gen_random_uuid(),'note','Note','kind','system','pod',null,true,'{}'::jsonb)`
@@ -171,6 +211,7 @@ beforeEach(() => {
   h.failOwe = null;
   h.echoes = [];
   h.audits = [];
+  h.beforeWrite = null;
 });
 
 describe("entities.create owes its fact in the create's transaction", () => {
@@ -192,6 +233,30 @@ describe("entities.create owes its fact in the create's transaction", () => {
     expect(echoes[0]!.data).toMatchObject({ profileSlug: "note", title });
     // No second row of the fact.
     expect(completedAudits("create")).toEqual([]);
+  });
+
+  it("an agent's create in a session: the one row names the agent, flags it, and carries the session, the proposal and the space", async () => {
+    const title = `Agent ${randomUUID()}`;
+    const sessionId = randomUUID();
+    const proposalId = randomUUID();
+    const res = (await caller({
+      workspaceId: SPACE,
+      sessionId,
+      agentUserId: AGENT,
+      governanceProposalId: proposalId,
+    }).create({ profileSlug: "note", title } as never)) as { id: string };
+    const owed = await owedOf(res.id);
+    expect(owed.map((o) => o.type)).toEqual(["entity.create.completed"]);
+    const echoes = echoesOf("entity.create.completed");
+    expect(echoes).toHaveLength(1);
+    expect(echoes[0]).toMatchObject({
+      id: owed[0]!.id,
+      agentUserId: AGENT,
+      isAgent: true,
+      sessionId,
+      proposalId,
+      workspaceId: SPACE,
+    });
   });
 
   it("a failed owe rolls the create back: no row, nothing owed, NO echo", async () => {
@@ -234,6 +299,52 @@ describe("entities.update owes its fact in the update's transaction", () => {
     expect(row!.title).toBe("Seeded");
     expect(await owedOf(id)).toEqual([]);
     expect(h.echoes).toEqual([]);
+  });
+});
+
+describe("entities.update: the home is written in the fact's transaction", () => {
+  it("a CONFLICT on the home write rolls the update back: no owed row, no change, NO echo", async () => {
+    const id = await seedEntity(false, HOME);
+    // The row moves into a space after the door's check, before its write.
+    h.beforeWrite = async () => {
+      await q(`update entities set workspace_id = $1 where id = $2`, [
+        SPACE,
+        id,
+      ]);
+    };
+    await expect(
+      caller().update({
+        id,
+        title: "Never",
+        homeWorkspaceId: null,
+      } as never)
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    const [row] = await q<{ title: string; home_workspace_id: string | null }>(
+      `select title, home_workspace_id from entities where id = $1`,
+      [id]
+    );
+    expect(row).toEqual({ title: "Seeded", home_workspace_id: HOME });
+    expect(await owedOf(id)).toEqual([]);
+    expect(h.echoes).toEqual([]);
+  });
+
+  it("a home change owes ONE fact naming the home, written with it", async () => {
+    const id = await seedEntity(false, HOME);
+    await caller().update({ id, homeWorkspaceId: null } as never);
+    const [row] = await q<{ home_workspace_id: string | null }>(
+      `select home_workspace_id from entities where id = $1`,
+      [id]
+    );
+    expect(row!.home_workspace_id).toBeNull();
+    const owed = await q<{ data: Record<string, unknown> }>(
+      `select payload->'data' as data from event_outbox where subject_key = $1`,
+      [`entity:${id}`]
+    );
+    expect(owed).toHaveLength(1);
+    expect(owed[0]!.data).toMatchObject({
+      homeWorkspaceId: null,
+      "previous.homeWorkspaceId": HOME,
+    });
   });
 });
 

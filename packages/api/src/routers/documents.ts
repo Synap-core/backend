@@ -807,6 +807,8 @@ export const documentsRouter = router({
         phase: "completed",
         subjectId: input.documentId,
         userId,
+        // The fact's space (the owe names it): the one row says the same.
+        workspaceId: document.workspaceId ?? null,
         sessionId: ctx.sessionId ?? null,
         data: {
           id: input.documentId,
