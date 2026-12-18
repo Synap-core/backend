@@ -15,7 +15,13 @@
  * grants, an app's key: none equals the previous default, so none moves. A
  * grant moves through the append-only door (`GrantRepository.attachMany`:
  * the old row revoked, the new one written with the same holder, end,
- * label, client and role).
+ * label, client and role), and every holder that moved is then re-clipped
+ * (`clipHostedAgentGrants`, after ALL moves so a computer and the agents it
+ * hosts move in any order): an agent never exceeds its computer.
+ *
+ * An app's own agent user (`notAnAppAgent`) is never an AI on the preset: its
+ * reach is what its app declared, governed on the app's page, so its list
+ * never moves even when it happens to equal the previous preset.
  *
  * No marker: a moved row no longer equals the previous preset, so a second
  * pass finds nothing (idempotent by construction, never a stamp it did not
@@ -28,6 +34,8 @@ import {
   drizzleSql,
   users,
   GrantRepository,
+  and,
+  notAnAppAgent,
 } from "@synap/database";
 import { grants as grantRows } from "@synap/database/schema";
 import {
@@ -35,12 +43,32 @@ import {
   agentKeyGrantPermissions,
   aiDefaultCapabilities,
   normalizeGrantPermissions,
+  spacesOfScopeRows,
 } from "@synap-core/types/grants";
+import { clipHostedAgentGrants } from "./key-grant.js";
 
 /** The AI preset as minted before the inside class joined it (to v1.2.11). */
 export function previousAiPreset(): string[] {
   const added = new Set(normalizeGrantPermissions([...AI_INSIDE_VERBS]));
   return aiDefaultCapabilities().filter((p) => !added.has(p));
+}
+
+/**
+ * A grant with no space, project or object limit (the one parse,
+ * `spacesOfScopeRows`: "anywhere"). A malformed list (an empty space list)
+ * is not untouched: it stays as it is.
+ */
+function unlimited(row: {
+  permissions: readonly string[];
+  workspaceIds: readonly string[] | null;
+  projectIds: readonly string[] | null;
+  entityIds: readonly string[] | null;
+}): boolean {
+  try {
+    return spacesOfScopeRows(row) === "anywhere";
+  } catch {
+    return false;
+  }
 }
 
 function sameSet(a: readonly string[], b: readonly string[]): boolean {
@@ -66,7 +94,7 @@ export async function upgradeUntouchedAiPreset(): Promise<AiPresetUpgradeResult>
   const agentRows = await db
     .select({ id: users.id, agentMetadata: users.agentMetadata })
     .from(users)
-    .where(eq(users.userType, "agent"));
+    .where(and(eq(users.userType, "agent"), notAnAppAgent(users.id)));
   for (const row of agentRows) {
     const caps = (row.agentMetadata as { capabilities?: unknown } | null)
       ?.capabilities;
@@ -84,6 +112,7 @@ export async function upgradeUntouchedAiPreset(): Promise<AiPresetUpgradeResult>
   }
 
   let keys = 0;
+  const moved = new Map<string, string>(); // holder -> on behalf of
   const live = await db
     .select()
     .from(grantRows)
@@ -97,7 +126,7 @@ export async function upgradeUntouchedAiPreset(): Promise<AiPresetUpgradeResult>
   for (const [apiKeyId, rows] of byKey) {
     if (rows.length !== 1) continue;
     const row = rows[0]!;
-    if (row.workspaceIds || row.projectIds || row.entityIds) continue;
+    if (!unlimited(row)) continue;
     const next = sameSet(row.permissions, previous)
       ? current
       : sameSet(row.permissions, previousKey)
@@ -120,7 +149,10 @@ export async function upgradeUntouchedAiPreset(): Promise<AiPresetUpgradeResult>
         createdBy: row.onBehalfOf,
       },
     ]);
+    moved.set(row.principalUserId, row.onBehalfOf);
     keys++;
   }
+  for (const [principalUserId, by] of moved)
+    await clipHostedAgentGrants(principalUserId, by);
   return { agents, keys };
 }
