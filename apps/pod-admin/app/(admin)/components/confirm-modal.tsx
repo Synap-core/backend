@@ -28,8 +28,9 @@ import {
   ModalContent,
   ModalFooter,
   ModalHeader,
+  Spinner,
 } from "@heroui/react";
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 interface ConfirmModalProps {
   isOpen: boolean;
@@ -90,6 +91,19 @@ export function ConfirmModal({
   children,
   cancelLabel = "Cancel",
 }: ConfirmModalProps) {
+  // The keyboard keeps its place (dogfood, 18 Dec 2026, Make release): the
+  // pressed confirm stays focusable while the request runs (HeroUI's
+  // `isLoading` disables it, and a disabled button under the focus drops it
+  // to the page, where Esc no longer reaches the dialog). When the answer
+  // closes the confirm (a refusal), Cancel takes the focus.
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!isConfirmDisabled) return;
+    const active = document.activeElement;
+    if (active === confirmRef.current || active === document.body)
+      cancelRef.current?.focus();
+  }, [isConfirmDisabled]);
   return (
     /* Not dismissable while the mutation is in flight: the modal now stays up
        until the request resolves, so letting it be closed mid-flight would put
@@ -128,6 +142,7 @@ export function ConfirmModal({
               running. Blocking Esc and the backdrop but not the button left
               the hole exactly where a user would click. */}
           <Button
+            ref={cancelRef}
             variant="flat"
             radius="md"
             size="sm"
@@ -137,13 +152,21 @@ export function ConfirmModal({
             {cancelLabel}
           </Button>
           <Button
+            ref={confirmRef}
             color={confirmColor}
             variant="solid"
             radius="md"
             size="sm"
-            isLoading={isPending}
-            isDisabled={isPending || isConfirmDisabled}
-            onPress={onConfirm}
+            data-confirm=""
+            aria-busy={isPending || undefined}
+            startContent={
+              isPending ? <Spinner size="sm" color="current" /> : undefined
+            }
+            isDisabled={isConfirmDisabled}
+            // Busy, not disabled (see above): a press while it runs is ignored.
+            onPress={() => {
+              if (!isPending) onConfirm();
+            }}
           >
             {confirmLabel}
           </Button>
