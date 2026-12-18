@@ -33,14 +33,22 @@
  *     bot's update-branch runs CI as the same app, and the merge of main it
  *     makes can need the files regenerated;
  *   - at least one known artifact, not expired.
- * stagedRefusals (after the copy, before the commit; the script pipes
- * `git diff --cached --raw -z` into `check-staged`):
- *   - only ALLOWED paths: the API types, docs/reference/<file>.{json,md} and
- *     the MCP manifest. NEVER the token-budget baseline: budget growth is
- *     fixed at its cause, never baked in by a bot (founder);
- *   - only an added or modified regular file (mode 100644): no symlink, no
- *     submodule, no executable, no deletion;
- *   - at most MAX_FILE_BYTES each.
+ * stage (scripts/ci/apply-ci-artifacts.sh): NOTHING from the artifact is ever
+ * written into a working tree, because a PR branch can commit a symlink (a
+ * directory or a file) that a checkout recreates and a copy writes through,
+ * onto the very scripts this job then runs with the push token. Instead:
+ *   - the artifact is validated as data first (no symlink or special file, no
+ *     odd name) and every file is mapped onto an ALLOWED destination, else the
+ *     whole run is refused;
+ *   - the destination is read from the branch's git TREE (`git ls-tree`):
+ *     every parent is a tree (040000), the file is missing or a regular blob
+ *     (100644, never 120000);
+ *   - the files go in by plumbing only (`hash-object -w`, `update-index
+ *     --cacheinfo` on a throwaway index, `write-tree`); the diff against the
+ *     judged head is checked once more (stagedRefusals): only an added or
+ *     modified regular file, only ALLOWED paths, never the token-budget
+ *     baseline (founder), at most MAX_FILE_BYTES each.
+ * This script itself is main's copy, read before the artifact is touched.
  * The artifact is data produced by a PR's own code: nothing from it is ever
  * run, only copied, and only onto the allowlisted paths.
  *
@@ -48,10 +56,20 @@
  *   node scripts/ci/apply-generated.mjs decide        (the workflow; reads
  *        GITHUB_EVENT_PATH, GITHUB_REPOSITORY, GH_TOKEN; writes
  *        apply/pr/sha/run_id/reason to GITHUB_OUTPUT)
- *   git diff --cached --raw -z --no-renames | node scripts/ci/apply-generated.mjs check-staged
+ *   node scripts/ci/apply-generated.mjs stage <sha> <artifact>=<dir>...
+ *        (prints the new tree's sha, or UNCHANGED; refusals on stderr, exit 1)
  */
 import { execFileSync } from "node:child_process";
-import { appendFileSync, lstatSync, readFileSync } from "node:fs";
+import {
+  appendFileSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 /** The artifacts ci.yml hands back on a red (names as uploaded). */
@@ -122,6 +140,9 @@ export function decide({ run, repo, pr, messages = [], artifacts = [] }) {
   else {
     if (pr.number !== prs[0]?.number) reasons.push("PR number mismatch");
     if (pr.state !== "open") reasons.push(`PR ${pr.state}`);
+    // Agents work on drafts and push often: a bot commit there would break
+    // their next push. The author applies by hand, or marks it ready.
+    if (pr.draft === true) reasons.push("draft PR (never touched by the bot)");
     if (pr.base?.ref !== "main") reasons.push(`base ${pr.base?.ref}, not main`);
     if (pr.head?.repo?.full_name !== repo) reasons.push("PR head from a fork");
     if (pr.head?.ref !== branch) reasons.push("PR branch mismatch");
@@ -250,30 +271,177 @@ function mainDecide() {
   });
 }
 
-function mainCheckStaged() {
-  const entries = parseRaw(readFileSync(0, "utf8"));
-  const sizeOf = (p) => {
-    try {
-      const s = lstatSync(p);
-      return s.isFile() ? s.size : null;
-    } catch {
-      return null;
+const MANIFEST = "packages/api/src/routers/mcp/tools/mcp-tools.manifest.json";
+const API_TYPES = "packages/api-types/src/generated.d.ts";
+
+const git = (args, opts = {}) =>
+  execFileSync("git", args, {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    ...opts,
+  });
+
+/**
+ * Every file of an artifact directory, by lstat: [{ rel, abs, size }] and the
+ * reasons to refuse it (a symlink, a special file, a name that is not plain).
+ */
+export function walkArtifact(root) {
+  const files = [];
+  const refusals = [];
+  const walk = (abs, rel) => {
+    for (const d of readdirSync(abs, { withFileTypes: true })) {
+      const name = d.name;
+      const r = rel ? `${rel}/${name}` : name;
+      if (name === "." || name === ".." || /[\\\0]/.test(name)) {
+        refusals.push(`${r}: not a plain file name`);
+        continue;
+      }
+      const a = join(abs, name);
+      const st = lstatSync(a);
+      if (st.isSymbolicLink()) refusals.push(`${r}: a symlink in the artifact`);
+      else if (st.isDirectory()) walk(a, r);
+      else if (st.isFile()) files.push({ rel: r, abs: a, size: st.size });
+      else refusals.push(`${r}: not a regular file`);
     }
   };
-  const r = stagedRefusals(entries, sizeOf);
-  if (r.length) {
-    console.error(`apply-generated: refusing the commit:\n  ${r.join("\n  ")}`);
+  walk(root, "");
+  return { files: files.sort((x, y) => (x.rel < y.rel ? -1 : 1)), refusals };
+}
+
+/**
+ * The destinations one artifact maps to: [{ dest, abs, size }], and refusals.
+ * reference-docs: every file, onto REFERENCE_DIR (so a nested or odd name
+ * fails the allowlist and refuses the whole run). generated-api-types: the
+ * one generated.d.ts. mcp-generated: the manifest at its root; the rest it
+ * carries (the budget baseline) is never mapped.
+ */
+export function mapArtifact(name, files) {
+  const out = [];
+  const refusals = [];
+  const pick = (f, dest) => out.push({ dest, abs: f.abs, size: f.size });
+  if (name === "reference-docs")
+    for (const f of files) pick(f, `${REFERENCE_DIR}/${f.rel}`);
+  else if (name === "generated-api-types") {
+    const f = files.find((x) => x.rel.split("/").pop() === "generated.d.ts");
+    if (f) pick(f, API_TYPES);
+  } else if (name === "mcp-generated") {
+    const f = files.find((x) => x.rel === "mcp-tools.manifest.json");
+    if (f) pick(f, MANIFEST);
+  } else refusals.push(`${name}: not a known artifact`);
+  for (const o of out)
+    if (!isAllowedPath(o.dest)) refusals.push(`${o.dest}: not an allowed path`);
+  return { out, refusals };
+}
+
+/** The mode of `path` in the tree of `sha` (null: absent). Never the disk. */
+export function modeInTree(sha, path) {
+  const r = git(["ls-tree", "-z", sha, "--", path]);
+  const entry = r.split("\0")[0];
+  if (!entry) return null;
+  const [meta, p] = [
+    entry.slice(0, entry.indexOf("\t")),
+    entry.slice(entry.indexOf("\t") + 1),
+  ];
+  return p === path ? meta.split(" ")[0] : null;
+}
+
+/** Why `dest` cannot be written in the tree of `sha` ([] = it can). */
+export function destinationRefusals(sha, dest) {
+  const parts = dest.split("/");
+  for (let i = 1; i < parts.length; i++) {
+    const dir = parts.slice(0, i).join("/");
+    const m = modeInTree(sha, dir);
+    if (m === null) return []; // nothing there, nothing below it either
+    if (m !== "040000")
+      return [`${dir}: mode ${m} in the branch, a directory is required`];
+  }
+  const m = modeInTree(sha, dest);
+  if (m !== null && m !== "100644")
+    return [`${dest}: mode ${m} in the branch, only a regular file (100644)`];
+  return [];
+}
+
+/**
+ * Build the tree of `sha` with the artifacts' files, by plumbing only.
+ * Returns { tree } (the sha, or null when nothing changes) or { refusals }.
+ */
+export function stage(sha, artifacts) {
+  const refusals = [];
+  const dests = new Map();
+  for (const [name, dir] of artifacts) {
+    const w = walkArtifact(dir);
+    refusals.push(...w.refusals.map((r) => `${name}/${r}`));
+    const m = mapArtifact(name, w.files);
+    refusals.push(...m.refusals);
+    for (const o of m.out) {
+      if (dests.has(o.dest)) refusals.push(`${o.dest}: twice`);
+      dests.set(o.dest, o);
+    }
+  }
+  for (const o of dests.values())
+    refusals.push(...destinationRefusals(sha, o.dest));
+  if (refusals.length) return { refusals };
+  const tmp = mkdtempSync(join(tmpdir(), "apply-generated-index-"));
+  try {
+    const env = { ...process.env, GIT_INDEX_FILE: join(tmp, "index") };
+    git(["read-tree", sha], { env });
+    for (const o of dests.values()) {
+      const blob = git(["hash-object", "-w", "--no-filters", "--", o.abs], {
+        env,
+      }).trim();
+      git(
+        ["update-index", "--add", "--cacheinfo", `100644,${blob},${o.dest}`],
+        {
+          env,
+        }
+      );
+    }
+    const tree = git(["write-tree"], { env }).trim();
+    if (tree === git(["rev-parse", `${sha}^{tree}`]).trim())
+      return { tree: null };
+    const raw = git([
+      "diff-tree",
+      "-r",
+      "-z",
+      "--raw",
+      "--no-renames",
+      sha,
+      tree,
+    ]);
+    const sizes = new Map([...dests.values()].map((o) => [o.dest, o.size]));
+    const bad = stagedRefusals(parseRaw(raw), (p) => sizes.get(p) ?? null);
+    return bad.length ? { refusals: bad } : { tree };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+function mainStage() {
+  const [, , , sha, ...specs] = process.argv;
+  if (!/^[0-9a-f]{40}$/.test(String(sha)) || specs.length === 0) {
+    console.error("usage: apply-generated.mjs stage <sha> <artifact>=<dir>...");
+    process.exit(2);
+  }
+  const artifacts = specs.map((s) => {
+    const i = s.indexOf("=");
+    return [s.slice(0, i), s.slice(i + 1)];
+  });
+  const r = stage(sha, artifacts);
+  if (r.refusals) {
+    console.error(
+      `apply-generated: refusing the run:\n  ${r.refusals.join("\n  ")}`
+    );
     process.exit(1);
   }
-  console.log(`apply-generated: ${entries.length} allowed file(s) staged`);
+  console.log(r.tree ?? "UNCHANGED");
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const cmd = process.argv[2];
   if (cmd === "decide") mainDecide();
-  else if (cmd === "check-staged") mainCheckStaged();
+  else if (cmd === "stage") mainStage();
   else {
-    console.error("usage: apply-generated.mjs decide | check-staged");
+    console.error("usage: apply-generated.mjs decide | stage");
     process.exit(2);
   }
 }

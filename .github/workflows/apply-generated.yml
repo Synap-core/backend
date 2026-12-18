@@ -8,7 +8,7 @@ name: Apply generated files
 # It runs scripts/ci/apply-ci-artifacts.sh, the same script a person runs.
 # The guards (scripts/ci/apply-generated.mjs; tripwire:
 # scripts/ci/apply-generated.tripwire.test.ts):
-#   - only a red `pull_request` run, never a fork, never main, never a
+#   - only a red `pull_request` run of a non-draft PR, never a fork, never main, never a
 #     negctl/* branch, never a merge-queue branch, only a PR based on main;
 #   - only the allowlisted paths (the API types, docs/reference/*, the MCP
 #     manifest), as regular files under a size cap; NEVER the token-budget
@@ -24,9 +24,11 @@ name: Apply generated files
 # not), which the merge bot then judges as usual.
 #
 # workflow_run runs the DEFAULT BRANCH's copy of this file and of the scripts.
-# The job never runs the PR's code: it fetches the PR branch into a sparse
-# worktree holding only the generated paths, copies files from the artifact
-# (data produced by the PR's code, never executed) and commits them.
+# The job never runs the PR's code and never writes an artifact file into a
+# working tree (a PR can commit a symlink a copy would write through, onto the
+# scripts run with the token): it fetches the branch's objects, validates the
+# artifact as data, builds the new git tree by plumbing from the branch's own
+# tree and commits that. Only a non-draft PR.
 # Identity: the app's secrets live ONLY in environment `ci-bots` (deployment
 # branch policy: main), as in merge-bot.yml. Without them the job decides and
 # logs, and writes nothing.
@@ -119,11 +121,9 @@ jobs:
           APPLIED_BY_BOT: "1"
         run: |
           [[ "$PR" =~ ^[0-9]+$ && "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$CI_RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::bad decide outputs"; exit 1; }
-          auth=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
-          export GIT_CONFIG_COUNT=1
-          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
-          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          # PUSH_TOKEN stays in this step's env only for the script, which
+          # takes it out before anything else runs and hands it to git fetch
+          # and git push alone.
           export GIT_AUTHOR_NAME="${APP_SLUG:-synap-merge-bot}[bot]"
           export GIT_AUTHOR_EMAIL="${APP_SLUG:-synap-merge-bot}[bot]@users.noreply.github.com"
           export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"

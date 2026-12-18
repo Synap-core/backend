@@ -5,9 +5,12 @@
  *      main, whose head is still the sha CI judged; never a fork, main, a
  *      negctl/* or merge-queue branch; never on the bot's own commit, at most
  *      MAX_BOT_COMMITS per PR; only when a known artifact was handed back;
- *   2. check-staged: only the allowlisted paths, never the token-budget
- *      baseline, only added/modified regular files under the size cap, read
- *      from REAL `git diff --cached --raw -z` output;
+ *   2. stage, run for REAL (the script, a local bare repo as origin, a fake
+ *      `gh`): an artifact file never reaches a working tree, so a branch
+ *      symlink (a destination file or directory) or a symlink in the
+ *      artifact cannot write through; only allowlisted paths, never the
+ *      token-budget baseline, a lease rejection is a quiet exit 5, the push
+ *      token reaches git fetch and git push only; a draft PR is skipped;
  *   3. the wiring, read from the workflow and the script text: the trailer
  *      the loop guard reads is the one the script writes, the push is a
  *      compare-and-swap on the judged sha, the allowlist check runs before
@@ -18,11 +21,12 @@
  * red PR.
  * Named `*.tripwire.test.ts` so `pnpm tripwires` (CI) runs it.
  */
-import { spawnSync } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -39,7 +43,6 @@ import {
   decide,
   isAllowedPath,
   isBotCommit,
-  parseRaw,
   stagedRefusals,
 } from "./apply-generated.mjs";
 
@@ -176,7 +179,7 @@ describe("decide: when the bot applies a run's artifacts", () => {
   });
 });
 
-describe("check-staged: what a bot commit may hold", () => {
+describe("stagedRefusals: what a bot commit may hold", () => {
   const size = () => 10;
   const entry = (path: string, over: Obj = {}) => ({
     path,
@@ -232,66 +235,263 @@ describe("check-staged: what a bot commit may hold", () => {
     );
     expect(stagedRefusals([], size)).toEqual(["nothing staged"]);
   });
+});
 
-  it("reads REAL `git diff --cached --raw -z` output (and refuses a symlink)", () => {
-    const dir = mkdtempSync(join(tmpdir(), "apply-generated-"));
-    const git = (...a: string[]) =>
-      spawnSync(
-        "git",
-        [
-          "-C",
-          dir,
-          "-c",
-          "user.name=t",
-          "-c",
-          "user.email=t@t",
-          "-c",
-          "commit.gpgsign=false",
-          ...a,
-        ],
-        {
-          encoding: "utf8",
+// The real script, run end to end against a local bare repo as origin, a fake
+// `gh` on PATH (the PR, the run, the artifacts), and a clone that holds NO
+// working tree: what is checked is what reached origin.
+describe("stage: the real script, a symlink never writes through", () => {
+  const SCRIPT = join(REPO, "scripts/ci/apply-ci-artifacts.sh");
+  const IDENT = [
+    "-c",
+    "user.name=t",
+    "-c",
+    "user.email=t@t",
+    "-c",
+    "commit.gpgsign=false",
+  ];
+  const git = (cwd: string, ...a: string[]) =>
+    spawnSync("git", ["-C", cwd, ...IDENT, ...a], { encoding: "utf8" });
+  const FAKE_GH = `#!/usr/bin/env bash
+env >> "$FAKE_ENV_LOG"
+case "$1 $2" in
+  "pr view") echo "feat/x $FAKE_SHA" ;;
+  "run view") echo completed ;;
+  "run download")
+    while [ $# -gt 0 ]; do case "$1" in -n) name="$2";; -D) dir="$2";; esac; shift; done
+    cp -PR "$FAKE_ART_ROOT/$name/." "$dir"
+    if [ -n "\${FAKE_ON_DOWNLOAD:-}" ]; then eval "$FAKE_ON_DOWNLOAD"; fi ;;
+  api*) printf '%s\\n' $FAKE_ARTS ;;
+  *) echo "fake gh: unexpected $*" >&2; exit 9 ;;
+esac
+`;
+
+  type World = {
+    base: string;
+    origin: string;
+    seed: string;
+    root: string;
+    sha: string;
+    tip: () => string;
+    show: (path: string) => string;
+    art: (name: string, files: Record<string, string | null>) => string;
+    runScript: (
+      arts: string[],
+      env?: Record<string, string>
+    ) => SpawnSyncReturns<string>;
+  };
+
+  /** A branch feat/x on origin whose seed content `prep` writes. */
+  const world = (prep: (seed: string) => void = () => {}): World => {
+    const base = mkdtempSync(join(tmpdir(), "apply-generated-w-"));
+    const origin = join(base, "origin.git");
+    const seed = join(base, "seed");
+    const root = join(base, "root");
+    mkdirSync(join(base, "bin"));
+    writeFileSync(join(base, "bin/gh"), FAKE_GH, { mode: 0o755 });
+    expect(spawnSync("git", ["init", "-q", "--bare", origin]).status).toBe(0);
+    mkdirSync(seed);
+    git(seed, "init", "-q");
+    git(seed, "checkout", "-q", "-b", "feat/x");
+    mkdirSync(join(seed, "packages/api-types/src"), { recursive: true });
+    mkdirSync(join(seed, "scripts/ci"), { recursive: true });
+    writeFileSync(join(seed, "scripts/ci/canary.txt"), "intact\n");
+    writeFileSync(join(seed, API), "old\n");
+    prep(seed);
+    git(seed, "add", "-A");
+    expect(git(seed, "commit", "-q", "-m", "base").status).toBe(0);
+    git(seed, "remote", "add", "origin", origin);
+    expect(git(seed, "push", "-q", "origin", "feat/x").status).toBe(0);
+    mkdirSync(root);
+    git(root, "init", "-q");
+    git(root, "remote", "add", "origin", origin);
+    const sha = git(seed, "rev-parse", "HEAD").stdout.trim();
+    const tip = () =>
+      git(origin, "rev-parse", "refs/heads/feat/x").stdout.trim();
+    return {
+      base,
+      origin,
+      seed,
+      root,
+      sha,
+      tip,
+      show: (p) => git(origin, "show", `feat/x:${p}`).stdout,
+      art: (name, files) => {
+        const d = join(base, "art", name);
+        mkdirSync(d, { recursive: true });
+        for (const [f, body] of Object.entries(files)) {
+          mkdirSync(join(d, f, ".."), { recursive: true });
+          if (body === null) symlinkSync("/etc/passwd", join(d, f));
+          else writeFileSync(join(d, f), body);
         }
-      );
-    expect(git("init", "-q").status).toBe(0);
-    mkdirSync(join(dir, "packages/api-types/src"), { recursive: true });
-    mkdirSync(join(dir, REFERENCE_DIR), { recursive: true });
-    writeFileSync(join(dir, API), "old\n");
-    git("add", "-A");
-    expect(git("commit", "-q", "-m", "base").status).toBe(0);
-    writeFileSync(join(dir, API), "new\n");
-    writeFileSync(join(dir, ref("c.json")), "{}\n");
-    symlinkSync("/etc/passwd", join(dir, ref("link.json")));
-    git("add", "-A");
-    const raw = git("diff", "--cached", "--raw", "-z", "--no-renames").stdout;
-    const entries = parseRaw(raw);
-    expect(
-      entries.map((e) => `${e.status} ${e.dstMode} ${e.path}`).sort()
-    ).toEqual([
-      `A 100644 ${ref("c.json")}`,
-      `A 120000 ${ref("link.json")}`,
-      `M 100644 ${API}`,
+        return d;
+      },
+      runScript: (arts, env = {}) =>
+        spawnSync("bash", [SCRIPT, "42"], {
+          cwd: root,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: `${join(base, "bin")}:${process.env.PATH}`,
+            FAKE_SHA: sha,
+            FAKE_ARTS: arts.join(" "),
+            FAKE_ART_ROOT: join(base, "art"),
+            FAKE_ENV_LOG: join(base, "env.log"),
+            FAKE_SEED: seed,
+            EXPECTED_SHA: sha,
+            CI_RUN_ID: "77",
+            APPLIED_BY_BOT: "1",
+            REPO: "x/y",
+            GIT_AUTHOR_NAME: "bot",
+            GIT_AUTHOR_EMAIL: "bot@t",
+            GIT_COMMITTER_NAME: "bot",
+            GIT_COMMITTER_EMAIL: "bot@t",
+            ...env,
+          },
+        }),
+    };
+  };
+
+  it("a regular destination: ONE commit on the judged head, the baseline never, no working tree written", () => {
+    const w = world((s) => {
+      mkdirSync(join(s, REFERENCE_DIR), { recursive: true });
+      writeFileSync(join(s, ref("a.json")), "old\n");
+    });
+    w.art("reference-docs", { "a.json": "new\n", "b.md": "# b\n" });
+    w.art("generated-api-types", { "out/generated.d.ts": "new types\n" });
+    w.art("mcp-generated", {
+      "mcp-tools.manifest.json": "{}\n",
+      "token-budget.baseline.json": '{"grown":true}\n',
+    });
+    const r = w.runScript([
+      "reference-docs",
+      "generated-api-types",
+      "mcp-generated",
     ]);
-    // Through the CLI, as the script pipes it (cwd = the worktree).
-    const cli = (input: string) =>
-      spawnSync(
-        "node",
-        [join(REPO, "scripts/ci/apply-generated.mjs"), "check-staged"],
-        {
-          cwd: dir,
-          input,
-          encoding: "utf8",
-        }
-      );
-    const refused = cli(raw);
-    expect(refused.status).toBe(1);
-    expect(refused.stderr).toContain(`${ref("link.json")}: mode 120000`);
-    git("rm", "-q", "--cached", ref("link.json"));
-    const passed = cli(
-      git("diff", "--cached", "--raw", "-z", "--no-renames").stdout
+    expect(r.stderr, String(r.stdout)).toBe("");
+    expect(r.status).toBe(0);
+    expect(w.tip()).not.toBe(w.sha);
+    expect(git(w.origin, "rev-parse", "feat/x^").stdout.trim()).toBe(w.sha);
+    expect(w.show(ref("a.json"))).toBe("new\n");
+    expect(w.show(ref("b.md"))).toBe("# b\n");
+    expect(w.show(API)).toBe("new types\n");
+    expect(w.show(MANIFEST)).toBe("{}\n");
+    expect(w.show(BASELINE)).toBe("");
+    expect(
+      git(w.origin, "log", "-1", "--format=%B", "feat/x").stdout
+    ).toContain(TRAILER);
+    // Nothing from the artifact was written into the working tree.
+    expect(readdirSync(w.root)).toEqual([".git"]);
+  });
+
+  it("an artifact that changes nothing pushes nothing", () => {
+    const w = world();
+    w.art("generated-api-types", { "generated.d.ts": "old\n" });
+    const r = w.runScript(["generated-api-types"]);
+    expect(r.status, String(r.stderr)).toBe(0);
+    expect(r.stdout).toContain("change nothing");
+    expect(w.tip()).toBe(w.sha);
+  });
+
+  it("a destination file that is a SYMLINK in the branch: refused, origin untouched", () => {
+    const w = world((s) => {
+      mkdirSync(join(s, REFERENCE_DIR), { recursive: true });
+      symlinkSync("../../scripts/ci/canary.txt", join(s, ref("a.json")));
+    });
+    w.art("reference-docs", { "a.json": "owned\n" });
+    const r = w.runScript(["reference-docs"]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("mode 120000");
+    expect(w.tip()).toBe(w.sha);
+    expect(w.show("scripts/ci/canary.txt")).toBe("intact\n");
+  });
+
+  it("a destination DIRECTORY that is a symlink in the branch: refused, origin untouched", () => {
+    const w = world((s) => {
+      mkdirSync(join(s, "docs"), { recursive: true });
+      symlinkSync("../scripts/ci", join(s, REFERENCE_DIR));
+    });
+    w.art("reference-docs", { "apply-generated.json": "owned\n" });
+    const r = w.runScript(["reference-docs"]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("a directory is required");
+    expect(w.tip()).toBe(w.sha);
+  });
+
+  it("a symlink INSIDE the artifact: refused", () => {
+    for (const [name, files] of [
+      ["reference-docs", { "a.json": "ok\n", "link.json": null }],
+      ["generated-api-types", { "generated.d.ts": null }],
+    ] as const) {
+      const w = world();
+      w.art(name, files);
+      const r = w.runScript([name]);
+      expect(r.status, name).toBe(1);
+      expect(r.stderr).toContain("a symlink in the artifact");
+      expect(w.tip()).toBe(w.sha);
+    }
+  });
+
+  it("an off-allowlist or nested path refuses the WHOLE run, the good files too", () => {
+    for (const bad of ["x.sh", "sub/y.json", ".hidden.json"]) {
+      const w = world();
+      w.art("reference-docs", { "a.json": "ok\n", [bad]: "bad\n" });
+      const r = w.runScript(["reference-docs"]);
+      expect(r.status, bad).toBe(1);
+      expect(r.stderr).toContain("not an allowed path");
+      expect(w.tip(), bad).toBe(w.sha);
+    }
+  });
+
+  it("only the three known artifacts are fetched", () => {
+    const w = world();
+    w.art("generated-api-types", { "generated.d.ts": "new\n" });
+    const r = w.runScript(["generated-api-types", "shard-timings"]);
+    // shard-timings is not fetched at all; the known one is applied.
+    expect(r.status, String(r.stderr)).toBe(0);
+    expect(w.show(API)).toBe("new\n");
+  });
+
+  it("the author pushes while the bot works: the lease rejects, exit 5, the author's commit stays", () => {
+    const w = world();
+    w.art("generated-api-types", { "generated.d.ts": "new\n" });
+    const author =
+      `git -C "$FAKE_SEED" ${IDENT.join(" ")} commit --allow-empty -q -m author` +
+      ` && git -C "$FAKE_SEED" push -q origin feat/x`;
+    const r = w.runScript(["generated-api-types"], {
+      FAKE_ON_DOWNLOAD: author,
+    });
+    expect(r.status, String(r.stderr)).toBe(5);
+    expect(r.stdout).toContain("nothing pushed");
+    expect(w.tip()).toBe(git(w.seed, "rev-parse", "HEAD").stdout.trim());
+    expect(git(w.origin, "log", "-1", "--format=%s", "feat/x").stdout).toBe(
+      "author\n"
     );
-    expect(passed.stderr).toBe("");
-    expect(passed.status).toBe(0);
+  });
+
+  it("the push token reaches no command but git fetch and git push", () => {
+    const w = world();
+    w.art("generated-api-types", { "generated.d.ts": "new\n" });
+    const r = w.runScript(["generated-api-types"], {
+      PUSH_TOKEN: "s3cr3t-push-token-value",
+    });
+    expect(r.status, String(r.stderr)).toBe(0);
+    const log = readFileSync(join(w.base, "env.log"), "utf8");
+    expect(log).toContain("FAKE_SHA="); // gh ran, and its env was recorded
+    expect(log).not.toContain("s3cr3t-push-token-value");
+    expect(log).not.toContain("PUSH_TOKEN");
+    expect(log).not.toContain(
+      Buffer.from("x-access-token:s3cr3t-push-token-value").toString("base64")
+    );
+  });
+});
+
+describe("decide: a draft PR is left alone", () => {
+  it("a draft: no apply (agents push to drafts; a bot commit breaks their next push)", () => {
+    const d = ok({ pr: pr({ draft: true }) });
+    expect(d.apply).toBe(false);
+    expect(d.reasons.join()).toMatch(/draft/);
+    expect(ok({ pr: pr({ draft: false }) }).apply).toBe(true);
   });
 });
 
@@ -312,10 +512,26 @@ describe("the wiring (apply-generated.yml and apply-ci-artifacts.sh)", () => {
       /EXPECTED_SHA:-\}" \] && \[ "\$SHA" != "\$EXPECTED_SHA" \]/
     );
     expect(SH).toContain('[ "$(git rev-parse FETCH_HEAD)" = "$SHA" ]');
-    const check = SH.indexOf('apply-generated.mjs" check-staged');
-    const commit = SH.indexOf("commit -q -m");
+    const check = SH.indexOf('node "$GUARD" stage');
+    const commit = SH.indexOf("commit-tree");
     expect(check).toBeGreaterThan(0);
     expect(check).toBeLessThan(commit);
+    // Main's copy of the guard, and nothing written into a working tree.
+    expect(SH).toContain(
+      'GUARD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)'
+    );
+    const code = SH.split("\n")
+      .filter((l) => !/^\s*#/.test(l))
+      .join("\n");
+    expect(code).not.toMatch(
+      /\bcp -|git (checkout|worktree|add|apply)\b|sparse-checkout/
+    );
+    // The token is taken out of the environment before anything else runs.
+    expect(code.indexOf("unset PUSH_TOKEN")).toBeGreaterThan(0);
+    expect(code.indexOf("unset PUSH_TOKEN")).toBeLessThan(
+      code.indexOf("gh pr view")
+    );
+    expect(WF).not.toContain("GIT_CONFIG_VALUE");
     expect(SH).toContain(
       'push -q --force-with-lease="refs/heads/$BRANCH:$SHA"'
     );
