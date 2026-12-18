@@ -119,6 +119,7 @@ import {
 } from "./use-frame-context";
 import { useFrameRoom, type FrameRoomTarget } from "./use-frame-room";
 import { useFrameTurn, type FrameTurnTarget } from "./use-frame-turn";
+import { useFrameRoomEvents } from "./use-frame-room-events";
 import { usePresence } from "../../presence/presence-provider";
 import type { ProvePresence } from "../../presence/presence-model";
 import type { FrameRoomRelayEnd } from "./frame-room-relay";
@@ -1238,6 +1239,16 @@ export function ModuleFrame({
   });
   const turnGateRef = useRef(liveTurn.gate);
   turnGateRef.current = liveTurn.gate;
+  // What others do in that channel (a message, an agent answering, a branch,
+  // a route), relayed to the frame as it happens (`use-frame-room-events`,
+  // frame contract 46). A frame in review hears nothing; a read-only one
+  // still hears the room it shows.
+  useFrameRoomEvents({
+    channelId: review ? null : (turn?.channelId ?? null),
+    frame: () => frameRef.current?.contentWindow ?? null,
+    active: live,
+    run,
+  });
   useEffect(() => {
     if (!live) return;
     const frameIdentity = JSON.parse(hostIdentityKey) as ModuleFrameIdentity;

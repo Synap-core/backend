@@ -36,6 +36,8 @@
  *                                @synap-core/types; mirrored here as literals so
  *                                the fs-based tripwire can read them — see the
  *                                drift guard at the bottom of this file).
+ * - chat:message:changed       → routers/channels/messaging.ts (edit, delete,
+ *                                reaction, pin) via utils/chat-message-changed.ts.
  * - chat:stream:error          → routers/channels.ts (streaming failure paths).
  * - ai:step                    → routers/channels.ts (tool/thinking steps).
  * - branch_decision            → routers/channels.ts (orchestrator auto-dispatch).
@@ -67,6 +69,12 @@ export const SERVER_CONVERSATION_EVENTS = {
   CHAT_STREAM: "chat:stream",
   /** A persisted chat message was created (channel:<id> room). */
   CHAT_MESSAGE: "chat:message",
+  /**
+   * A message was edited, deleted, reacted to or (un)pinned —
+   * `{channelId, messageId, change}` to the channel's readers
+   * (`utils/chat-message-changed.ts`).
+   */
+  CHAT_MESSAGE_CHANGED: "chat:message:changed",
   /** Streaming failed; `fallback` flag distinguishes soft vs hard failure. */
   CHAT_STREAM_ERROR: "chat:stream:error",
   /** An AI tool-call / thinking step during a stream turn. */

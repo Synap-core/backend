@@ -35,8 +35,10 @@
  * needs-you badge and pages refresh when what they count changes
  * (`notification:new`, `focus_session:updated`, a pod-wide
  * `proposal:reviewed`) instead of polling every minute. No input: it names no
- * room, the `/presence` gate admits it to its person's own room and refuses
- * every other (`packages/realtime/src/presence-auth.ts`). Same ticket rules:
+ * room, the `/presence` gate admits it to its person's own room and, on
+ * `join-room`, to a channel's room the person may read (pod admin relays the
+ * room its page shows into the room cell's frame, frame contract 46), and
+ * refuses every other (`packages/realtime/src/presence-auth.ts`). Same ticket rules:
  * 60 s, one use, bound to this Kratos session (the ticket sweep drops the
  * socket when it expires or the person loses the pod); its own budget of 60
  * a minute (one per connect or reconnect). Refused like the room ticket:
