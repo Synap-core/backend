@@ -18,7 +18,6 @@
 import type { RecordedHold } from "@synap-core/types/lifecycle";
 import { holdEndedNote, type HoldEnded } from "@synap-core/types";
 import { createLogger } from "@synap-core/core";
-import { proposalWaitOutcomeLine } from "./proposal-wait-outcome.js";
 import { refreshGoalJudgements } from "../tracks/goal-review-notice.js";
 import { reviveStaleRuns } from "../focus-sessions/revive-stale-session.js";
 import {
@@ -113,15 +112,11 @@ export async function wakeHolderOnResume(p: {
   const note = p.ended ? holdEndedNote(p.ended) : null;
   let result: WakeSessionHolderResult;
   try {
-    // A wait on a proposal: how the person decided, and what approving
-    // landed (a space pack's new space), so the agent goes on in it.
-    const decided = await proposalWaitOutcomeLine(p.hold);
     result = await wakeSessionHolder({
       sessionId: p.sessionId,
       reason: [
         `This session resumed. ${p.reason?.trim() || "What it waited on is over."}`,
         note?.line,
-        decided,
       ]
         .filter(Boolean)
         .join(" "),
