@@ -71876,6 +71876,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				limit?: number | undefined;
 				offset?: number | undefined;
 				sourceIds?: string[] | undefined;
+				targetIds?: string[] | undefined;
 				type?: string | undefined;
 				workspaceId?: string | null | undefined;
 			};
