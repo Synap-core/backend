@@ -112,6 +112,7 @@ import {
 } from "@synap/playbooks";
 import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
+import { DAY_MS } from "@synap-core/types/time";
 import { isDeclinedValue } from "@synap-core/types/ask";
 import { isTerminalSessionStatus } from "@synap-core/types/focus-sessions";
 import type { IsFailureEnvelope } from "@synap-core/types";
@@ -1059,7 +1060,7 @@ export function nextUtcMonth(now: Date): Date {
  * dates and only a bare `YYYY-MM-DD` reads as a whole day (PR follow-up).
  */
 export function aiRetryInstant(at: Date): Date {
-  return at.getTime() % (24 * 3600_000) === 0 ? new Date(at.getTime() + 1) : at;
+  return at.getTime() % DAY_MS === 0 ? new Date(at.getTime() + 1) : at;
 }
 
 /**

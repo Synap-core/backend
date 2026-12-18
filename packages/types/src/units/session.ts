@@ -51,7 +51,7 @@ import {
   type SessionClosedAs,
 } from "../focus-sessions/statuses.js";
 import { classifyDependencyBlocker } from "../connections/dependency.js";
-import { dueAtIn } from "../time/zone.js";
+import { addCalendarDays, dueAtIn } from "../time/zone.js";
 import {
   isSessionWorkingNow,
   sessionRunEnded,
@@ -531,10 +531,15 @@ export function stepDueAt(
 ): string | null {
   if (!isStepDate(dueBy)) return null;
   const month = MONTH.exec(dueBy);
+  // A month's last day: the day before the next month's first (the time
+  // home's calendar arithmetic, never a hand cut of a date).
   const last = month
-    ? new Date(Date.UTC(Number(month[1]), Number(month[2]), 0))
-        .toISOString()
-        .slice(0, 10)
+    ? addCalendarDays(
+        Number(month[2]) === 12
+          ? `${Number(month[1]) + 1}-01-01`
+          : `${month[1]}-${String(Number(month[2]) + 1).padStart(2, "0")}-01`,
+        -1
+      )
     : dueBy;
   const at = dueAtIn(last, tz || undefined);
   return at === null ? null : new Date(at).toISOString();
