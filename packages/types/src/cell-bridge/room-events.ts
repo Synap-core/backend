@@ -338,6 +338,8 @@ export function frameRoomEventOf(
           : { kind, messageId, routing: body };
       break;
     }
+    default:
+      return null;
   }
   return {
     type: FRAME_ROOM_EVENT_TYPE,
@@ -372,6 +374,12 @@ function payloadField(
       violation: `${what} is too large (${size} characters; at most ${FRAME_ROOM_EVENT_MAX_PAYLOAD_CHARS}).`,
     };
   return { ok: true, value: raw as FrameRoomEventJson };
+}
+
+/** An id, or null; undefined when it is neither (absent included: the frame's side is strict). */
+function idOrNull(v: unknown): string | null | undefined {
+  if (v === null) return null;
+  return isId(v) ? v : undefined;
 }
 
 function parseEvent(
@@ -421,20 +429,22 @@ function parseEvent(
     case "answering": {
       if (!isId(raw.teammateId))
         return bad(`${where} must name its teammateId.`);
-      if (raw.triggerMessageId !== null && !isId(raw.triggerMessageId))
+      const trigger = idOrNull(raw.triggerMessageId);
+      if (trigger === undefined)
         return bad(`${where}'s triggerMessageId must be an id or null.`);
       return {
         ok: true,
         event: {
           kind: "answering",
           teammateId: raw.teammateId,
-          triggerMessageId: raw.triggerMessageId,
+          triggerMessageId: trigger,
         },
       };
     }
     case "branch":
     case "route": {
-      if (raw.messageId !== null && !isId(raw.messageId))
+      const messageId = idOrNull(raw.messageId);
+      if (messageId === undefined)
         return bad(`${where}'s messageId must be an id or null.`);
       const key = raw.kind === "branch" ? "decision" : "routing";
       const body = payloadField(raw[key], `${where}'s ${key}`);
@@ -443,8 +453,8 @@ function parseEvent(
         ok: true,
         event:
           raw.kind === "branch"
-            ? { kind: "branch", messageId: raw.messageId, decision: body.value }
-            : { kind: "route", messageId: raw.messageId, routing: body.value },
+            ? { kind: "branch", messageId, decision: body.value }
+            : { kind: "route", messageId, routing: body.value },
       };
     }
     case "resync":
