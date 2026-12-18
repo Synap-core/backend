@@ -445,7 +445,6 @@ export async function escalateFailingCriteria(params: {
         // Which bound was reached: the registry's body says "still not
         // passing" only for `attempts`; `clipped` means the judge saw only
         // part of the work, not that it failed.
-        spentBy: first.spentBy,
       },
     });
   }
