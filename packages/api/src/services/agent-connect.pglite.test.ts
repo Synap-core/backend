@@ -619,7 +619,8 @@ describe('a NEW agent from /setup/agent starts with "AI — read & propose"', ()
       expect(rung(subject, action), `${subject}.${action}`).toBe(true);
     }
     for (const [subject, action] of [
-      ["entity", "delete"],
+      // A hard delete (destroy-hard reach): outside the inside class.
+      ["automation", "delete"],
       ["proposal", "approve"],
       ["vault", "grant"],
     ] as const) {
