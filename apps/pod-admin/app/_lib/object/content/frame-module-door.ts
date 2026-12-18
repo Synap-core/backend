@@ -9,7 +9,10 @@
  * layers (`host-module-fetch.ts`, decision a2e3315c: the module at its
  * immutable URL, kept by the browser). The first layer asked this way is `kit:fences`, the
  * diagram and math engines a document frame loads only when a diagram or an
- * equation is on the page (founder, 5 Dec 2026; decision b5617e73).
+ * equation is on the page (founder, 5 Dec 2026; decision b5617e73). From
+ * frame contract 48 a frame that carries no kit (the document, the room) may
+ * also ask for the base kit (`kit`) to draw a saved view or a catalog cell
+ * embedded in its text.
  *
  * When the caller knows the set the frame runs on (`setSha256`), an answer
  * from another set (the bundle was replaced meanwhile) is an error, never a
@@ -139,7 +142,11 @@ export function handleFrameModuleRequest(
  * Answers this frame's module requests while `live`. The set is not pinned
  * here (the frame does not hold its sha): a layer asked on demand imports
  * nothing of the set (`kit:fences` is self-contained), so a layer of a newer
- * build cannot mix two Reacts or two kits.
+ * build cannot mix two Reacts or two kits. The base kit (contract 48) imports
+ * only the React modules, from the frame's own import map, so it runs on the
+ * frame's one React; it is asked only by a frame that carries no kit. Its
+ * limit: a pack replaced between the frame's start and the ask hands the
+ * newer kit to the older frame (same React unless the pack moved React).
  */
 export function useFrameModuleDoor(
   frameRef: RefObject<HTMLIFrameElement | null>,
