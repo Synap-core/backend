@@ -70,12 +70,7 @@ function draw(automation: typeof DAILY_DIGEST, editable: boolean) {
   act(() => {
     root = createRoot(host);
     root.render(
-      <SentenceSection
-        id={ID}
-        automation={automation}
-        workspaceId={null}
-        editable={editable}
-      />
+      <SentenceSection id={ID} automation={automation} editable={editable} />
     );
   });
 }

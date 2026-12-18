@@ -27,12 +27,6 @@ export const en = {
   "edit.time": "At",
   "edit.days": "On",
   "edit.dayOfMonth": "Day of the month",
-  "edit.event": "When this happens",
-  "edit.eventsLoading": "Reading the events it can listen to…",
-  "edit.eventsFailed": "The events it can listen to couldn’t be loaded.",
-  "edit.noMatch": "No event matches.",
-  "edit.clearsIf":
-    "Its “If” conditions were written for this event: a new event clears them.",
   "edit.invalid": "Pick a time, and at least one day for a weekly schedule.",
   "edit.noFields":
     "This step has no text to change here. Its other settings are on the map.",
@@ -90,13 +84,6 @@ export const fr: Catalog<typeof en> = {
   "edit.time": "À",
   "edit.days": "Le",
   "edit.dayOfMonth": "Jour du mois",
-  "edit.event": "Quand ceci se produit",
-  "edit.eventsLoading": "Lecture des événements qu’elle peut écouter…",
-  "edit.eventsFailed":
-    "Les événements qu’elle peut écouter n’ont pas pu être chargés.",
-  "edit.noMatch": "Aucun événement ne correspond.",
-  "edit.clearsIf":
-    "Ses conditions « Si » ont été écrites pour cet événement : un nouvel événement les efface.",
   "edit.invalid":
     "Choisissez une heure, et au moins un jour pour un rythme hebdomadaire.",
   "edit.noFields":

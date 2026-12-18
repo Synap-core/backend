@@ -8,20 +8,20 @@
  *
  * Every save the Overview can make is driven through the real reader and the
  * real writer (`readAutomationSentence` → `withField` / `withoutStep` →
- * `stepsSave` / `scheduleSave` / `eventSave`), never a hand-built flow:
+ * `stepsSave` / `scheduleSave`), never a hand-built flow:
  *   - the steps the sentence does not show come back byte-identical, edges too;
  *   - an edit round-trips: sentence → flow → sentence shows the change, and
  *     nothing else moved;
  *   - an edit the sentence cannot make without touching a branch is refused,
  *     never written;
  *   - a When change sends no steps at all.
+ *
+ * Not covered here: an edit that moves a step's position or label (the
+ * sentence edits neither).
  */
 import { describe, expect, it } from "vitest";
 import { PR_MOVES_ITS_CHANGE_FLOW } from "../step-panel/pr-moves-its-change.fixture";
 import {
-  eventOptionKey,
-  eventSave,
-  eventTrigger,
   readAutomationSentence,
   scheduleSave,
   stepsSave,
@@ -185,82 +185,5 @@ describe("A pull request moves its change: the sentence never loses a branch", (
       "triggerConfig",
       "triggerType",
     ]);
-  });
-});
-
-describe("eventSave: another event as the When", () => {
-  const LEAD_CREATED: AutomationSentenceSource = {
-    triggerType: "event",
-    triggerConfig: {
-      eventPattern: "entity.create.completed",
-      filters: { profileSlug: "lead", status: "new" },
-    },
-    flowDefinition: { nodes: [], edges: [] },
-  };
-
-  it("reads the stored event as the catalog option it is", () => {
-    expect(readAutomationSentence(LEAD_CREATED).when.event).toEqual({
-      pattern: "entity.create.completed",
-      profileSlug: "lead",
-    });
-  });
-
-  it("the same option changes nothing", () => {
-    expect(
-      eventSave(ID, LEAD_CREATED, {
-        pattern: "entity.create.completed",
-        label: "A lead is created",
-        profileSlug: "lead",
-      })
-    ).toEqual({ ok: false, reason: "unchanged" });
-  });
-
-  it("another option is written through the rule grammar, the old event's conditions not carried over", () => {
-    const save = eventSave(ID, LEAD_CREATED, {
-      pattern: "entity.update.completed",
-      label: "A company is updated",
-      profileSlug: "company",
-    });
-    expect(save).toEqual({
-      ok: true,
-      input: {
-        id: ID,
-        triggerType: "event",
-        triggerConfig: {
-          eventPattern: "entity.update.completed",
-          filters: { profileSlug: "company" },
-        },
-      },
-    });
-  });
-
-  it("an event the grammar cannot spell back is never offered, nor saved", () => {
-    expect(eventTrigger({ pattern: "dev.commit" })).toBeNull();
-    expect(
-      eventSave(ID, LEAD_CREATED, {
-        pattern: "dev.commit",
-        label: "A commit is recorded",
-      })
-    ).toMatchObject({ ok: false, reason: "not_a_sentence_edit" });
-    expect(
-      readAutomationSentence({
-        ...LEAD_CREATED,
-        triggerConfig: { eventPattern: "dev.commit" },
-      }).when.event
-    ).toBeNull();
-  });
-
-  it("one key per option: the same event for two kinds are two options", () => {
-    expect(
-      eventOptionKey({
-        pattern: "entity.create.completed",
-        profileSlug: "lead",
-      })
-    ).not.toBe(
-      eventOptionKey({
-        pattern: "entity.create.completed",
-        profileSlug: "deal",
-      })
-    );
   });
 });
