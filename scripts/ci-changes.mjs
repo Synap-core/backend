@@ -666,9 +666,7 @@ export function decide({
   }
 
   if (headRef?.startsWith("negctl/")) {
-    const tests = new Set(files.filter((f) => TEST_FILE.test(f)));
-    for (const f of files)
-      if (!TEST_FILE.test(f)) for (const t of siblingTests(f)) tests.add(t);
+    const tests = targetedTests(files, siblingTests);
     // A negctl branch never merges. Its skipped Release gate, suites and
     // Reference docs would read as PASSED required checks (a job skipped by its
     // `if:` reports success), so a negctl PR to main could merge on green
@@ -677,9 +675,9 @@ export function decide({
     return {
       ...nothing,
       negctl: true,
-      negctlTests: [...tests].sort(),
+      negctlTests: tests,
       hold: "negctl",
-      reason: `negctl branch: only its ${tests.size} test file(s) run; every required check reports red (a negctl branch never merges)`,
+      reason: `negctl branch: only its ${tests.length} test file(s) run; every required check reports red (a negctl branch never merges)`,
     };
   }
 
@@ -728,6 +726,21 @@ export function decide({
       .filter(Boolean)
       .join("; "),
   };
+}
+
+/**
+ * The test files a change runs on their own ("Targeted tests"): each changed
+ * test file, and the test files beside each changed source file
+ * (`siblingTests(path)`). ONE selection: a negctl branch (decide() above) and
+ * a draft PR labelled `run-tests` (.github/workflows/draft-tests.yml,
+ * scripts/ci/draft-tests.mjs) both read it, so the two lists cannot drift.
+ * Pure; sorted, no duplicates.
+ */
+export function targetedTests(files, siblingTests) {
+  const tests = new Set(files.filter((f) => TEST_FILE.test(f)));
+  for (const f of files)
+    if (!TEST_FILE.test(f)) for (const t of siblingTests(f)) tests.add(t);
+  return [...tests].sort();
 }
 
 /** One line for a tier: what the Full suite and API e2e run, and why. */
@@ -915,8 +928,9 @@ export function sidesOf(base, head, cwd = undefined) {
     mb ? [showAt(mb, path, cwd), showAt(head, path, cwd)] : [null, null];
 }
 
-// `src/x/foo.ts` → `src/x/foo.test.ts`, `src/x/foo.*.test.ts` that exist.
-function siblingTests(path) {
+// `src/x/foo.ts` → `src/x/foo.test.ts`, `src/x/foo.*.test.ts` that exist
+// (paths relative to the working directory: the repository root).
+export function siblingTests(path) {
   const dir = dirname(path);
   const stem = basename(path).replace(/\.(ts|tsx|mts|mjs|js)$/, "");
   if (!existsSync(dir)) return [];
