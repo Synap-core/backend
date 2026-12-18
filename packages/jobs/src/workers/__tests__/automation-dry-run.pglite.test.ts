@@ -683,23 +683,34 @@ describe("what the preview reads and decides, as the run would", () => {
     )!;
     expect(ownerOnly.approval).toBe("auto");
 
-    await liveRun(a, AGENT);
+    const runId = await liveRun(a, AGENT);
+    const live = (
+      await q<{
+        status: string;
+        output: Record<string, unknown> | null;
+        error_message: string | null;
+      }>(
+        "select status, output, error_message from automation_step_runs where run_id = $1 and node_id = 'rename'",
+        [runId]
+      )
+    ).rows[0]!;
     const deal = await q<{ title: string }>(
       "select title from entities where id = $1",
       [DEAL]
     );
-    const proposals = await q<{ n: number }>(
-      "select count(*)::int as n from proposals"
-    );
+    // The live step's own record says what happened; the preview said the same.
+    const said = JSON.stringify({ preview: step.approval, live });
     if (step.approval === "auto") {
+      expect(live.status, said).toBe("completed");
       expect(deal.rows[0]!.title).toBe("By agent");
     } else if (step.approval === "needs_approval") {
+      expect(live.status, said).toBe("completed");
+      expect(live.output?.status, said).toBe("proposed");
       expect(deal.rows[0]!.title).toBe("Old name");
-      expect(proposals.rows[0]!.n).toBeGreaterThan(0);
     } else {
       expect(step.approval).toBe("blocked");
+      expect(live.status, said).toBe("blocked_by_policy");
       expect(deal.rows[0]!.title).toBe("Old name");
-      expect(proposals.rows[0]!.n).toBe(0);
     }
   });
 

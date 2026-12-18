@@ -1089,8 +1089,7 @@ async function executeAutomationFlow(params: {
           "Automation step declares maxRetries but is NOT retry-safe — flooring to 0 (retrying it risks a duplicate irreversible effect)"
         );
       }
-      // A dry run never retries: nothing it previews can fail transiently.
-      const maxRetries = dry ? 0 : retrySafety.safe ? requestedRetries : 0;
+      const maxRetries = retrySafety.safe ? requestedRetries : 0;
       const retryDelay = Math.max(Number(nodeErrorHandling.retryDelay ?? 0), 0);
       const continueOnError = nodeErrorHandling.continueOnError === true;
 
