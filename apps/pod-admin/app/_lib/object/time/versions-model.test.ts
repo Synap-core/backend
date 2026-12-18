@@ -1,0 +1,200 @@
+/**
+ * A document's versions as its panel shows them: releases first by number
+ * (none dropped by a page of drafts), the current one marked, "newer
+ * revisions" when a saved row came after it, an agent's consecutive drafts
+ * folded into one run (a release or another author ends it), the next
+ * release number said ahead, and a failed read kept apart from loading and
+ * from stale data.
+ */
+import { describe, expect, it } from "vitest";
+import {
+  foldRevisions,
+  versionsModel,
+  type VersionListPage,
+  type VersionListRow,
+  type VersionsRead,
+} from "./versions-model";
+
+const at = (mins: number) =>
+  new Date(Date.UTC(2026, 11, 1, 12, 0) - mins * 60_000).toISOString();
+
+function row(
+  id: string,
+  mins: number,
+  over: Partial<VersionListRow> = {}
+): VersionListRow {
+  return {
+    id,
+    kind: "draft",
+    releaseNumber: null,
+    label: null,
+    releasedBy: null,
+    releasedByName: null,
+    releasedAt: null,
+    isCurrentRelease: false,
+    authorKind: "user",
+    authorId: "u-1",
+    authorName: "Antoine",
+    createdAt: at(mins),
+    message: null,
+    ...over,
+  };
+}
+
+const release = (id: string, mins: number, n: number, label?: string) =>
+  row(id, mins, {
+    kind: "release",
+    releaseNumber: n,
+    label: label ?? null,
+    releasedBy: "u-1",
+    releasedByName: "Antoine",
+    releasedAt: at(mins - 1),
+  });
+
+const agent = (id: string, mins: number, agentId = "ag-1") =>
+  row(id, mins, { authorKind: "ai", authorId: agentId, authorName: "Claude" });
+
+const page = (
+  versions: VersionListRow[],
+  currentReleaseId: string | null,
+  nextCursor: string | null = null
+): VersionListPage => ({ versions, nextCursor, currentReleaseId });
+
+const ok = (...pages: VersionListPage[]): VersionsRead => ({
+  status: "ok",
+  pages,
+});
+
+describe("the versions model", () => {
+  const r1 = release("r-1", 300, 1);
+  const r2 = release("r-2", 100, 2, "Pricing agreed");
+  const all = [agent("a-3", 10), agent("a-2", 20), row("d-1", 50), r2, r1];
+
+  it("lists releases newest number first, the current one marked, its predecessor named", () => {
+    const m = versionsModel(
+      { releases: ok(page([r1, r2], "r-2")), all: ok(page(all, "r-2")) },
+      "u-1"
+    );
+    expect(m.status).toBe("ok");
+    expect(m.releases.map((r) => r.number)).toEqual([2, 1]);
+    expect(m.releases[0]).toMatchObject({
+      label: "Pricing agreed",
+      current: true,
+      previousId: "r-1",
+      previousNumber: 1,
+    });
+    expect(m.releases[0]!.by).toMatchObject({ kind: "person", you: true });
+    expect(m.current).toEqual({ id: "r-2", number: 2, label: "Pricing agreed" });
+    expect(m.nextReleaseNumber).toBe(3);
+  });
+
+  it("says newer revisions exist when the newest saved row is not the release", () => {
+    const m = versionsModel(
+      { releases: ok(page([r2], "r-2")), all: ok(page(all, "r-2")) },
+      null
+    );
+    expect(m.newerThanCurrent).toBe(true);
+    expect(m.lastSaved).toEqual({ id: "a-3", at: at(10) });
+    const fresh = versionsModel(
+      { releases: ok(page([r2], "r-2")), all: ok(page([r2, r1], "r-2")) },
+      null
+    );
+    expect(fresh.newerThanCurrent).toBe(false);
+  });
+
+  it("keeps releases a page of drafts does not reach", () => {
+    // The `all` page holds only drafts; the release read still has both.
+    const m = versionsModel(
+      {
+        releases: ok(page([r2, r1], "r-2")),
+        all: ok(page([agent("a-9", 1)], "r-2", "a-9")),
+      },
+      null
+    );
+    expect(m.releases).toHaveLength(2);
+    expect(m.moreRevisions).toBe(true);
+  });
+
+  it("no release yet: number 1 comes next, nothing is current", () => {
+    const m = versionsModel(
+      { releases: ok(page([], null)), all: ok(page([row("d-1", 5)], null)) },
+      null
+    );
+    expect(m.releases).toEqual([]);
+    expect(m.current).toBeNull();
+    expect(m.newerThanCurrent).toBe(false);
+    expect(m.nextReleaseNumber).toBe(1);
+  });
+
+  it("loading until both reads answer; failed with a retry; stale keeps the rows", () => {
+    let retried = 0;
+    const failed: VersionsRead = {
+      status: "failed",
+      retry: () => (retried += 1),
+      pages: null,
+    };
+    expect(
+      versionsModel(
+        { releases: { status: "loading" }, all: ok(page(all, null)) },
+        null
+      ).status
+    ).toBe("loading");
+    const f = versionsModel(
+      { releases: failed, all: ok(page(all, null)) },
+      null
+    );
+    expect(f.status).toBe("failed");
+    f.retry?.();
+    expect(retried).toBe(1);
+    const stale = versionsModel(
+      {
+        releases: { ...failed, pages: [page([r2], "r-2")] },
+        all: ok(page(all, "r-2")),
+      },
+      null
+    );
+    expect(stale.status).toBe("ok");
+    expect(stale.stale).toBe(true);
+    expect(stale.releases).toHaveLength(1);
+  });
+});
+
+describe("folding an agent's drafts", () => {
+  it("folds one agent's consecutive drafts into one run, newest first", () => {
+    const out = foldRevisions(
+      [agent("a-3", 1), agent("a-2", 2), agent("a-1", 3), row("d-1", 4)],
+      null
+    );
+    expect(out.map((e) => e.kind)).toEqual(["run", "draft"]);
+    const run = out[0]!;
+    expect(run.kind === "run" && run.drafts.map((d) => d.id)).toEqual([
+      "a-3",
+      "a-2",
+      "a-1",
+    ]);
+    expect(run.kind === "run" && run.actor).toMatchObject({
+      kind: "agent",
+      name: "Claude",
+    });
+  });
+
+  it("a release, a person or another agent ends a run; a lone draft stays a draft", () => {
+    const out = foldRevisions(
+      [
+        agent("a-4", 1),
+        agent("a-3", 2),
+        release("r-1", 3, 1),
+        agent("a-2", 4),
+        agent("b-1", 5, "ag-2"),
+        agent("b-0", 6, "ag-2"),
+        row("d-1", 7, { authorKind: "system", authorId: "pod" }),
+      ],
+      null
+    );
+    expect(
+      out.map((e) => (e.kind === "run" ? `run:${e.drafts.length}` : e.id))
+    ).toEqual(["run:2", "a-2", "run:2", "d-1"]);
+    const pod = out[3]!;
+    expect(pod.kind === "draft" && pod.actor.kind).toBe("pod");
+  });
+});

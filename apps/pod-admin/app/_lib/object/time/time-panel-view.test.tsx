@@ -53,7 +53,6 @@ const ok = <T,>(items: T[]): Source<T> => ({ status: "ok", items });
 const base: TimeSources = {
   waiting: ok([]),
   acts: ok([]),
-  versions: ok([]),
   comments: ok([]),
 };
 const P_WAIT = "11111111-2222-4333-8444-555555555555";
@@ -88,17 +87,6 @@ const full: TimeSources = {
     },
   ]),
   acts: ok([act("p-1", 90)]),
-  versions: ok([
-    {
-      id: "v-1",
-      version: 4,
-      message: "Before the rewrite",
-      author: "user",
-      createdBy: "u-1",
-      authorName: "Antoine",
-      createdAt: ago(45),
-    },
-  ]),
   comments: ok([
     {
       id: "c-1",
@@ -111,9 +99,14 @@ const full: TimeSources = {
   ]),
 };
 
+/** The Versions section's place, drawn as a marker (its own test draws it). */
+const VERSIONS = (capped: boolean) => (
+  <div data-versions-slot={capped ? "capped" : "full"} />
+);
+
 const draw = (
   model: TimeModel,
-  over: { filter?: TimeFilter; online?: boolean } = {}
+  over: { filter?: TimeFilter; online?: boolean; versions?: boolean } = {}
 ) =>
   renderToStaticMarkup(
     <TimePanelView
@@ -122,6 +115,7 @@ const draw = (
       onFilter={() => undefined}
       online={over.online ?? true}
       now={NOW}
+      versions={over.versions === false ? undefined : VERSIONS}
     />
   );
 
@@ -137,7 +131,6 @@ describe("the time panel, in every state", () => {
     expect(html).toContain(en["day.waiting"]);
     expect(html).toContain(en["waiting.review"]);
     expect(html).toContain(`/proposal/${P_WAIT}`);
-    expect(html).toContain("Before the rewrite");
     expect(html).toContain("Is 11 final?");
     expect(html).toContain("data-history-act");
     // The one decision bar is the request page's: no Approve or Refuse here.
@@ -156,10 +149,34 @@ describe("the time panel, in every state", () => {
   });
 
   it("a filter shows only its rows", () => {
+    const html = draw(timeModel(full, "u-1"), { filter: "comments" });
+    expect(html).toContain("Is 11 final?");
+    expect(html).not.toContain(en["waiting.review"]);
+    expect(html).not.toContain("data-history-act");
+  });
+
+  it("under All, the Versions section follows what waits on you, before the past", () => {
+    const html = draw(timeModel(full, "u-1"));
+    const waiting = html.indexOf(en["waiting.review"]);
+    const versions = html.indexOf('data-versions-slot="capped"');
+    const past = html.indexOf("Is 11 final?");
+    expect(waiting).toBeGreaterThan(-1);
+    expect(versions).toBeGreaterThan(waiting);
+    expect(past).toBeGreaterThan(versions);
+  });
+
+  it("the Versions filter is the Versions section alone, whole", () => {
     const html = draw(timeModel(full, "u-1"), { filter: "versions" });
-    expect(html).toContain("Before the rewrite");
+    expect(html).toContain('data-versions-slot="full"');
     expect(html).not.toContain("Is 11 final?");
     expect(html).not.toContain(en["waiting.review"]);
+  });
+
+  it("an empty feed beside the Versions section says so in one line", () => {
+    const html = draw(timeModel(base, null));
+    expect(html).toContain('data-versions-slot="capped"');
+    expect(html).toContain('data-time-part="empty-feed"');
+    expect(html).not.toContain('data-time-part="empty"');
   });
 
   it("says nothing is waiting once every source answered", () => {
@@ -173,7 +190,6 @@ describe("the time panel, in every state", () => {
         {
           waiting: { status: "loading" },
           acts: { status: "loading" },
-          versions: { status: "loading" },
           comments: { status: "loading" },
         },
         null
@@ -188,18 +204,18 @@ describe("the time panel, in every state", () => {
       timeModel({ ...full, comments: { status: "loading" } }, "u-1")
     );
     expect(html).toContain('data-time-panel="ok"');
-    expect(html).toContain("Before the rewrite");
+    expect(html).toContain("data-history-act");
   });
 
   it("empty explains why and how to fill it", () => {
-    const html = draw(timeModel(base, null));
+    const html = draw(timeModel(base, null), { versions: false });
     expect(html).toContain('data-time-part="empty"');
     expect(html).toContain(en["empty.title"]);
     expect(html).toContain(en["empty.body"]);
   });
 
   it("an empty filter says so in its own words, beside the others' counts", () => {
-    const html = draw(timeModel({ ...base, versions: full.versions }, null), {
+    const html = draw(timeModel({ ...base, acts: full.acts }, null), {
       filter: "comments",
     });
     expect(html).toContain(en["empty.comments"]);
@@ -209,7 +225,7 @@ describe("the time panel, in every state", () => {
     const failed = { status: "failed", retry: () => undefined } as const;
     const html = draw(
       timeModel(
-        { waiting: failed, acts: failed, versions: failed, comments: failed },
+        { waiting: failed, acts: failed, comments: failed },
         null
       )
     );
@@ -222,14 +238,14 @@ describe("the time panel, in every state", () => {
   it("one source failing says only that part, with its own Try again, and keeps the rows", () => {
     const html = draw(
       timeModel(
-        { ...full, versions: { status: "failed", retry: () => undefined } },
+        { ...full, acts: { status: "failed", retry: () => undefined } },
         "u-1"
       )
     );
-    expect(html).toContain('data-time-source="versions"');
-    expect(html).toContain(en["source.versions"]);
+    expect(html).toContain('data-time-source="acts"');
+    expect(html).toContain(en["source.acts"]);
     expect(html).toContain("Is 11 final?");
-    expect(html).not.toContain("Before the rewrite");
+    expect(html).not.toContain("data-history-act");
     expect(html).not.toContain('data-time-part="empty"');
   });
 
@@ -241,19 +257,18 @@ describe("the time panel, in every state", () => {
 
   it("caps a long feed and offers Show all with the count", () => {
     const many = Array.from({ length: 12 }, (_, i) => ({
-      id: `v-${i}`,
-      version: i,
-      message: `Version note ${i}`,
-      author: "user",
-      createdBy: "u-1",
-      authorName: "Antoine",
-      createdAt: ago(10 + i),
+      id: `c-${i}`,
+      content: `Comment note ${i}`,
+      userId: "u-2",
+      authorType: "human",
+      timestamp: ago(10 + i),
+      replyCount: 0,
     }));
-    const html = draw(timeModel({ ...base, versions: ok(many) }, "u-1"));
+    const html = draw(timeModel({ ...base, comments: ok(many) }, "u-1"));
     expect(html).toContain('data-time-part="show-all"');
     expect(html).toContain("Show all 12");
-    expect(html).toContain("Version note 7");
-    expect(html).not.toContain("Version note 8");
+    expect(html).toContain("Comment note 7");
+    expect(html).not.toContain("Comment note 8");
   });
 
   it("speaks French with vous", () => {
