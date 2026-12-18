@@ -31,8 +31,10 @@
 import { z } from "@hono/zod-openapi";
 import {
   getDb,
+  isTemporalRole,
   resolvePropertyLabel,
   resolvePropertyOptions,
+  TEMPORAL_ROLES,
 } from "@synap/database";
 import { listEffectiveRelationTypes } from "../../../utils/relation-types.js";
 
@@ -88,6 +90,18 @@ const DiscoverPropertySchema = z.object({
     .optional()
     .describe(
       "The stored `uiHints` blob (PropertyUIHints): placeholder, inputType, displayAs, format, includeTime, linkedProfileSlug, helpText, description, readOnly, … Emitted whole rather than cherry-picked — a per-key allowlist is exactly how `displayOrder` and most of this object went missing. Labels and options are NOT read from here; they come from the shared resolvers."
+    ),
+  isLifecycle: z
+    .boolean()
+    .optional()
+    .describe(
+      "`true` = this property IS the kind's lifecycle (its options are the kind's statuses, in order): the same answer as the flow read (`nearestLifecycleLink`). Read it; never guess from a select's name."
+    ),
+  temporalRole: z
+    .enum(TEMPORAL_ROLES)
+    .optional()
+    .describe(
+      "When this DATE property says the kind's records happen: `at`, `start`, `end` or `due` (the nearest declaration in the kind's hierarchy wins). Absent = no temporal role."
     ),
   fill: z
     .object({
@@ -173,6 +187,11 @@ export function toDiscoverProperty(
       ? { displayOrder: d.displayOrder }
       : {}),
     ...(uiHints && Object.keys(uiHints).length > 0 ? { uiHints } : {}),
+    // The work model's declarations on the link (0319, 0477), as
+    // `getEffectiveProperties` resolves them: an app reads a kind's lifecycle
+    // and its dates from here instead of guessing from names.
+    isLifecycle: d.isLifecycle === true,
+    ...(isTemporalRole(d.temporalRole) ? { temporalRole: d.temporalRole } : {}),
     ...(fill ? { fill } : {}),
   };
 }

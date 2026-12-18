@@ -590,3 +590,26 @@ describe("GET /entities?includeRelations=true — each row carries its own links
     expect((await get(`/entities?relationTypes=mentions`)).status).toBe(400);
   });
 });
+
+describe("GET /discover — a property says when it is the lifecycle or a date role", () => {
+  type Prop = { slug: string; isLifecycle?: boolean; temporalRole?: string };
+  it("the lifecycle and the due date are declared, the plain field neither", async () => {
+    const body = await ok<{
+      profiles: Array<{ slug: string; properties: Prop[] }>;
+    }>(await get(`/discover?userId=${OWNER}&profileSlugs=note`));
+    const note = body.profiles.find((p) => p.slug === "note")!;
+    const props = byIdSlug(note.properties);
+    expect(props.get("status")).toMatchObject({ isLifecycle: true });
+    expect(props.get("status")).not.toHaveProperty("temporalRole");
+    expect(props.get("due")).toMatchObject({
+      isLifecycle: false,
+      temporalRole: "due",
+    });
+    expect(props.get("body")).toMatchObject({ isLifecycle: false });
+    expect(props.get("body")).not.toHaveProperty("temporalRole");
+  });
+});
+
+function byIdSlug<T extends { slug: string }>(rows: T[]) {
+  return new Map(rows.map((r) => [r.slug, r]));
+}
