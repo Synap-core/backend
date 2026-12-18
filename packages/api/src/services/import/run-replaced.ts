@@ -9,42 +9,34 @@
  *     "Stopped at Structure … Whether to run it again is yours", never
  *     naming the run that holds the proposal.
  *
- * The run records WHERE its work went, `metadata.run.replacedBy`
- * (`{ sessionId, reason }`), and the next move of a closed run that carries
+ * The run records WHERE its work went, `replacedBy` (`{ sessionId,
+ * reason }`) on its run manifest (`metadata.run`), and the next move of a closed run that carries
  * it points at that run (`deriveNextMove`). A run whose import proposal ends
  * (withdrawn, superseded or by its author) with nothing else undecided in it
  * closes through the ONE close door.
  */
 import { createLogger } from "@synap-core/core";
+import {
+  readSessionRunManifest,
+  type RunReplacedBy,
+} from "../intake/record-session-run-manifest.js";
+
+export type {
+  RunReplacedBy,
+  RunReplacedReason,
+} from "../intake/record-session-run-manifest.js";
 
 const logger = createLogger({ module: "import/run-replaced" });
 
-/** Why a run's work is in another run. */
-export type RunReplacedReason = "superseded" | "deduplicated";
-
-export interface RunReplacedBy {
-  /** The run that now holds the import (its proposal waits there). */
-  sessionId: string;
-  reason: RunReplacedReason;
-}
-
-/** `metadata.run.replacedBy`, or null when absent or malformed. Pure. */
+/** The run manifest's `replacedBy`, or null when absent or malformed. Pure. */
 export function readRunReplacedBy(metadata: unknown): RunReplacedBy | null {
-  if (!metadata || typeof metadata !== "object") return null;
-  const run = (metadata as { run?: unknown }).run;
-  if (!run || typeof run !== "object") return null;
-  const r = (run as { replacedBy?: unknown }).replacedBy;
-  if (!r || typeof r !== "object") return null;
-  const { sessionId, reason } = r as { sessionId?: unknown; reason?: unknown };
-  if (typeof sessionId !== "string" || sessionId === "") return null;
-  if (reason !== "superseded" && reason !== "deduplicated") return null;
-  return { sessionId, reason };
+  return readSessionRunManifest(metadata)?.replacedBy ?? null;
 }
 
 /**
- * Record where a run's work went, merged into `metadata.run` (the close door
- * keeps the rest of it). Owner-floored on `userId`. Never throws: the run's
- * close still happens, only the pointer is missing.
+ * Record where a run's work went, through the ONE writer of the run manifest
+ * (`recordSessionRunManifest`, owner-floored on `userId`). Never throws: the
+ * run's close still happens, only the pointer is missing.
  */
 export async function markRunReplaced(input: {
   sessionId: string;
@@ -52,21 +44,14 @@ export async function markRunReplaced(input: {
   replacedBy: RunReplacedBy;
 }): Promise<void> {
   try {
-    const { db, focusSessions, and, eq, drizzleSql } = await import(
-      "@synap/database"
+    const { recordSessionRunManifest } = await import(
+      "../intake/record-session-run-manifest.js"
     );
-    const value = JSON.stringify(input.replacedBy);
-    await db
-      .update(focusSessions)
-      .set({
-        metadata: drizzleSql`jsonb_set(coalesce(${focusSessions.metadata}, '{}'::jsonb), '{run}', coalesce(${focusSessions.metadata} -> 'run', '{}'::jsonb) || jsonb_build_object('replacedBy', ${value}::jsonb))`,
-      })
-      .where(
-        and(
-          eq(focusSessions.id, input.sessionId),
-          eq(focusSessions.userId, input.userId)
-        )
-      );
+    await recordSessionRunManifest({
+      sessionId: input.sessionId,
+      userId: input.userId,
+      patch: { replacedBy: input.replacedBy },
+    });
   } catch (err) {
     logger.warn(
       { err, sessionId: input.sessionId },
