@@ -106,6 +106,14 @@ beforeAll(async () => {
      values (gen_random_uuid(), $1, $2, 'owner'), (gen_random_uuid(), $1, $3, 'editor')`,
     [W, USER, AGENT]
   );
+  // The kind every observation is written as: a system, pod-wide profile, as
+  // `ensure-system-profiles.ts` seeds it (and as the sibling
+  // create.write-time-validation.pglite.test.ts does). Without it the gate's
+  // profile guardrail denies before governance is asked at all.
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints)
+     values (gen_random_uuid(),'user_observation','User observation','kind','system','pod',null,true,'{}'::jsonb)`
+  );
 }, 120_000);
 
 /** The pod's purpose, as `setPodPurpose` stores it; null = never set. */
