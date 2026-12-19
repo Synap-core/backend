@@ -52,7 +52,7 @@ import { StatusPill } from "../components/status-pill";
 import { useFocusRow } from "../components/use-focus-row";
 import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 import { FactsGrid } from "../../_lib/object/facts-grid";
-import { formatRelative, formatTimestamp } from "../../../lib/format";
+import { formatRelative, formatTimestamp, readableError } from "../../../lib/format";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { objectPage } from "../../_lib/object/content/markdown-model";
 import { SourceConfigDrawer } from "./_lib/source-config-drawer";
@@ -573,7 +573,8 @@ function PerWorkspaceGridSection() {
               },
               onError: (err) =>
                 addToast({
-                  title: `Couldn't remove it: ${err.message}`,
+                  title: "Couldn't remove it",
+                  description: readableError(err.message),
                   color: "danger",
                 }),
             }
