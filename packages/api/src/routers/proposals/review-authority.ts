@@ -1125,7 +1125,7 @@ export interface AnothersRequestStanding {
  * pending one, and only when nobody is left to answer for it: its filer has
  * been inactive {@link FILER_INACTIVE_AFTER_DAYS} days. A filer never seen is
  * not measured, never "inactive". Its session having ended is NOT enough
- * (founder default, 14 Dec 2026, decision proposal 95ba16f9): agents file a
+ * (decision 15d8816a): agents file a
  * request and then close their session, and the person decides it later, so
  * "session ended" would hand nearly every request to any agent. Pure.
  */

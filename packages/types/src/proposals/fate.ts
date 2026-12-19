@@ -69,11 +69,10 @@ export const GATE_PROPOSAL_TYPES = [
  * waits for it (`playbook.stage_gate`, `dev.plan_approval`,
  * `dev.deploy_approval`, as the needs-you rule never ages a gate), and never
  * a request something waits on (`waits`: it fills a slot a job owes, or a
- * paused run waits on it; founder default, 14 Dec 2026, decision proposal
- * 95ba16f9). Every other class keeps its own rule: `ephemeral` has its own
- * lifetime, and an access, governance or merge question waits until decided
- * (an access request that silently ends is worse than one that waits,
- * `proposal-class.ts`).
+ * paused run waits on it; decision 15d8816a). Every other class keeps its
+ * own rule: `ephemeral` has its own lifetime, and an access, governance or
+ * merge question waits until decided (an access request that silently ends
+ * is worse than one that waits, `proposal-class.ts`).
  */
 export function agesOutUnanswered(input: {
   proposalClass: string | null | undefined;
@@ -91,26 +90,42 @@ export function agesOutUnanswered(input: {
 }
 
 /**
- * When an ageing request ends if nobody decides it: its last touch (filing,
- * or the newest revision) plus {@link UNANSWERED_REQUEST_ENDS_AFTER_DAYS}, the
- * clock the pod's sweep applies (`selectUnansweredIds`). A Later moves it
- * further for that reader. null = it does not age, or its filing time is
- * unreadable (fails toward keeping).
+ * THE END CLOCK: when an ageing request ends if nobody decides it. Its last
+ * touch plus {@link UNANSWERED_REQUEST_ENDS_AFTER_DAYS}, a touch being its
+ * filing, its newest revision, or the end of its newest Later (any reader's:
+ * it came back to them then; decision 15d8816a counts "set aside" as a
+ * touch). null when it does not age ({@link agesOutUnanswered}: a gate, a
+ * request something waits on, any class but `objectWork`) or its filing time
+ * is unreadable (fails toward keeping).
+ *
+ * The ONE derivation: the pod's sweep ends a request once `now` is past this
+ * (api `selectUnansweredIds`), and every read door stamps it as the fate's
+ * `endsAt` ({@link proposalFate}), so the date a person reads is the day the
+ * pod ends it.
  */
-export function unansweredEndsAt(input: {
-  proposalClass: string | null | undefined;
-  proposalType: string | null | undefined;
-  waits?: boolean | null;
-  createdAt: string | Date | null | undefined;
-  lastTouchedAt?: string | Date | null;
-}): string | null {
+export function unansweredEndsAt(input: UnansweredClockInput): string | null {
   if (!agesOutUnanswered(input) || input.createdAt == null) return null;
   const filed = time(input.createdAt);
   if (!Number.isFinite(filed)) return null;
-  const touched =
-    input.lastTouchedAt != null ? time(input.lastTouchedAt) : Number.NaN;
-  const from = Number.isFinite(touched) ? Math.max(filed, touched) : filed;
+  let from = filed;
+  for (const touch of [input.lastRevisedAt, input.lastSetAsideUntil]) {
+    const at = touch != null ? time(touch) : Number.NaN;
+    if (Number.isFinite(at)) from = Math.max(from, at);
+  }
   return new Date(from + UNANSWERED_REQUEST_ENDS_AFTER_MS).toISOString();
+}
+
+/** What the end clock reads: the class, what waits on it, and its touches. */
+export interface UnansweredClockInput {
+  proposalClass: string | null | undefined;
+  proposalType: string | null | undefined;
+  /** Something waits on it (`ProposalWaits.waits`): it never ends. */
+  waits?: boolean | null;
+  createdAt: string | Date | null | undefined;
+  /** Its newest revision (`revision_history[-1].at`), when the reader has it. */
+  lastRevisedAt?: string | Date | null;
+  /** The latest time any reader set it aside until (`proposal_snoozes`). */
+  lastSetAsideUntil?: string | Date | null;
 }
 
 /**
@@ -184,7 +199,9 @@ export interface ProposalFateInput {
   sessionId: string | null | undefined;
   now: Date | number;
   /** Its newest revision, when the reader has it: the end clock restarts there. */
-  lastTouchedAt?: string | Date | null;
+  lastRevisedAt?: string | Date | null;
+  /** The newest Later of any reader, when the reader has it: the clock restarts there too. */
+  lastSetAsideUntil?: string | Date | null;
   /** Something waits on it (`ProposalWaits.waits`): it never ends unanswered. */
   waits?: boolean | null;
 }
@@ -312,6 +329,11 @@ export const FATE_COPY = {
    * from here, not the state it is in.
    */
   reviewLaterIfIgnored: `Out of your count. Ends after ${UNANSWERED_REQUEST_ENDS_AFTER_DAYS} days if nobody decides.`,
+  /**
+   * "If you ignore it", for a row in Review later that never ends unanswered
+   * (something waits on it, or a gate): it only left the count.
+   */
+  reviewLaterKeptIfIgnored: "Out of your count. Stays until you decide.",
   /** "If you ignore it", for objectWork the Review later clock still runs on. */
   leavesCountIfIgnored: `Leaves your count after ${REVIEW_LATER_AFTER_DAYS} days untouched. Ends after ${UNANSWERED_REQUEST_ENDS_AFTER_DAYS} days if nobody decides.`,
   /**
