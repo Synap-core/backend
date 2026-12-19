@@ -262,7 +262,6 @@ export function DocumentsPage() {
             />
           </>
         }
-        tabs={<DisplayLayoutSwitch />}
         primary={
           canCreate && (
             <Button
@@ -321,7 +320,7 @@ export function DocumentsPage() {
           onLoadMore: () => void list.fetchNextPage(),
         }}
       >
-        {layout === "gallery" ? (
+        {layout === "never" ? (
           <ul className={GALLERY_GRID} aria-label={title}>
             {rows.map((row) => {
               const type = resolveDocumentFormatLabel(row.type, locale);
