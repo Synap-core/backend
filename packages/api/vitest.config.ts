@@ -9,6 +9,9 @@ export default defineConfig(({ mode }) => {
     test: {
       globals: true,
       environment: "node",
+      // MEASUREMENT ONLY (lane/noisolate-measure): VT_ISOLATE=0 turns isolation off, VT_POOL picks the pool.
+      isolate: process.env.VT_ISOLATE !== "0",
+      ...(process.env.VT_POOL ? { pool: process.env.VT_POOL as "forks" | "threads" } : {}),
       // `.claude/worktrees/**` — never run stale agent-worktree copies of the
       // suite (they inflate/forge the count). The backend worktree lives above
       // this package's root so it's usually out of scope already; exclude it
