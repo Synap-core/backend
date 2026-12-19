@@ -76,6 +76,13 @@ vi.mock("../middleware/audit-log.js", async () => {
   return { auditLogMiddleware: t.middleware(({ next }) => next()) };
 });
 
+vi.mock("../services/playbooks/needs-approval.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  // The needs the approval writes are `needs-approval.test.ts`'s; here the
+  // manifest reads (registry, links) are out of scope.
+  planPlaybookNeedsApproval: async () => null,
+}));
+
 import { governanceRulesRouter } from "./governance-rules.js";
 import type { Context } from "../types/context.js";
 import { playbookPreApprovalRule } from "@synap-core/types/governance-rules";
