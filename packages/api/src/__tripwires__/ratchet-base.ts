@@ -316,6 +316,7 @@ export function withLock<T>(
   fn: () => T,
   o: { waitMs?: number; staleMs?: number } = {}
 ): T {
+  if (process.env.NEGCTL_NOLOCK !== "0") return fn(); // NEGATIVE CONTROL: no lock
   const waitMs = o.waitMs ?? LOCK_WAIT_MS;
   const staleMs = o.staleMs ?? LOCK_STALE_MS;
   const start = Date.now();
