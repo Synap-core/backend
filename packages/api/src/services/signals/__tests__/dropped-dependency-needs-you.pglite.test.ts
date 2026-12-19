@@ -9,9 +9,13 @@
  * from every schema table.
  *
  * Each case rules a wrong read out:
- *   - closed unmerged: one row, naming the PR and the blocker the `release`
- *     verb lets go, counted on the session's own row too (no row, or a row
- *     the header does not count: the negative control);
+ *   - closed unmerged: one row naming the PR, counted on the session's own
+ *     row too (no row, or a row the header does not count: the negative
+ *     control);
+ *   - it outranks "agent not running" and "ready to review" on the same
+ *     session: re-plan before starting or reviewing work on a broken plan
+ *     (who runs which agent is the nobody-running read's, faked here: no
+ *     agent is handed in this file);
  *   - the link dropped (the re-plan), or dropped and made again on the PR:
  *     no row (a read of the Wait alone, not of the live link: red);
  *   - the PR merged, or still open: no row;
@@ -62,6 +66,18 @@ vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   // The owed delivery: not run (its suite: events owed-events.test.ts).
   dispatchOwed: async () => 0,
+}));
+const nobody = vi.hoisted(() => ({
+  sessions: [] as unknown[],
+  finished: [] as unknown[],
+}));
+vi.mock("../../agent-dispatch/nobody-running.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  listSessionsNobodyRuns: async () => ({
+    sessions: nobody.sessions,
+    finished: nobody.finished,
+    truncated: false,
+  }),
 }));
 vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -188,7 +204,7 @@ afterAll(() => {
 });
 
 describe("a dependency dropped by its PR closing unmerged reaches Needs-you", () => {
-  it("closed unmerged: one Inbox row (decide), naming the PR and the blocker to let go, counted on the session's own row", async () => {
+  it("closed unmerged: one Inbox row (decide) naming the PR, counted on the session's own row", async () => {
     const { a, b, pr } = await waitingOnPr();
     await devFact("dev.pr_closed", pr);
     expect(await judgeLink(a, b)).toBe("superseded");
@@ -205,10 +221,13 @@ describe("a dependency dropped by its PR closing unmerged reaches Needs-you", ()
       waitKind: "decide",
       target: { kind: "session", id: a },
       needsYouClass: "needs_you",
-      droppedDependency: { kind: "session", id: b, releaseOn: prRef(pr) },
+      why: expect.stringMatching(
+        new RegExp(`#${pr} was closed without merging; re-plan$`)
+      ),
     });
-    expect(signal.why).toContain(`#${pr} was closed without merging`);
-    expect(signal.why).toContain("Dependent work");
+    // Its age is the PR's close, not the read: the same on the next read.
+    const [again] = await inboxRowsOf(a);
+    expect(again!.since).toEqual(rows[0]!.since);
 
     // The session's own row counts the same item (one rule).
     const own = await ownRowOf(a);
@@ -216,6 +235,36 @@ describe("a dependency dropped by its PR closing unmerged reaches Needs-you", ()
     expect(own.unitFacts.droppedDependency).toBe(true);
     expect(needsYouItems(own.unitFacts)).toBe(1);
   });
+
+  for (const by of ["sessions", "finished"] as const) {
+    it(`outranks ${by === "sessions" ? "agent_not_running" : "try_it (ready to review)"} on the same session: one row, decide`, async () => {
+      const { a, b, pr } = await waitingOnPr();
+      await devFact("dev.pr_closed", pr);
+      await judgeLink(a, b);
+      nobody[by] = [
+        {
+          id: a,
+          title: "Dependent work",
+          goal: "work",
+          projectId: null,
+          workspaceId: null,
+          agentUserId: "agent-1",
+          agentName: "Agent",
+          since: new Date(),
+        },
+      ];
+      try {
+        const rows = await inboxRowsOf(a);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({
+          droppedDependency: { kind: "session", id: b },
+        });
+        expect(signalFromPermissionSession(rows[0]!).waitKind).toBe("decide");
+      } finally {
+        nobody[by] = [];
+      }
+    });
+  }
 
   it("the re-plan lets the link go: the row disappears", async () => {
     const { a, b, pr } = await waitingOnPr();

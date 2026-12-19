@@ -173,7 +173,7 @@ export type SignalKind =
    * kind `agent_not_running`, the person starts it or picks another runner.
    * Also an open session whose dependency was DROPPED, its PR closed without
    * merging (c556973e, `permission-sessions.ts`): wait kind `decide`, the
-   * person re-plans; the blocker rides in `droppedDependency`.
+   * person re-plans.
    */
   | "session-permission"
   /**
@@ -466,15 +466,6 @@ export interface Signal {
    */
   notRunningAgent?: { agentUserId: string; name: string | null };
   /**
-   * `session-permission` with wait kind `decide`: the dependency of the
-   * session that was DROPPED, its PR closed without merging
-   * (`listSessionsWithDroppedDependency`, finding c556973e). The blocker
-   * (`kind`, `id`) is what the session's `release` verb lets go
-   * (`focusSessions.removeBlocker`); `releaseOn` names the PR. Absent on
-   * every other row.
-   */
-  droppedDependency?: { kind: string; id: string; releaseOn: string };
-  /**
    * WHERE the row came from — the small provenance door (lens grammar §5: a
    * source is shown only when it differs from the page's scope; the client
    * decides that with `visibleSource`, `@synap-core/types/lens`). The most
@@ -680,7 +671,6 @@ const _KIND_SPECIFIC_SIGNAL_FIELDS = [
   "blockerKey",
   "clearedBy",
   "notRunningAgent",
-  "droppedDependency",
   "goal",
   "hero",
 ] as const satisfies ReadonlyArray<keyof Signal>;
@@ -1781,12 +1771,11 @@ export function signalFromPermissionSession(
     why: row.runnerState
       ? resolveRunnerStateLabel(row.runnerState)
       : dropped
-        ? `${releaseOnWords(dropped.releaseOn, true)}: ${title ?? "this work"} waits on it; re-plan`
+        ? `${releaseOnWords(dropped.releaseOn, true)}; re-plan`
         : finished
           ? resolveStatusLabel("review_ready")
           : resolveWaitKindLabel("agent_not_running"),
     needsYouClass: "needs_you",
-    ...(dropped ? { droppedDependency: dropped } : {}),
     ...(row.notRunning
       ? {
           notRunningAgent: {

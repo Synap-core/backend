@@ -46,6 +46,7 @@ import {
   liveLinkWhere,
   runnerLiveSql,
   sessionRunners,
+  waits,
 } from "@synap/database";
 import {
   DEPENDENCY_LINK_TYPE,
@@ -64,7 +65,10 @@ import {
   isTerminalSessionStatus,
   type SessionStatus,
 } from "../focus-sessions/session-statuses.js";
-import { markClosedReleases } from "../links/blocked-by-waits.js";
+import {
+  BLOCKED_BY_WAIT_ORIGIN,
+  CLOSED_UNMERGED,
+} from "../links/blocked-by-waits.js";
 import { readDependencyFacts } from "../links/dependency-links.js";
 import { sessionListConditions } from "../focus-sessions/session-list-conditions.js";
 import type { SessionSubject } from "../focus-sessions/session-subject-where.js";
@@ -221,13 +225,13 @@ const DROPPED_DEPENDENCY_SESSION_STATUSES: readonly SessionStatus[] =
 /**
  * The open sessions whose dependency was DROPPED: a `blocked_by` link that
  * a PR's merge releases, and that PR was closed without merging (finding
- * c556973e).
- * The SQL finds the candidates (live PR-released links of open sessions in
- * the needs-you floor), the links' own Waits say which PR closed
- * (`markClosedReleases`), and THE dependency rule decides
- * (`readDependencyFacts` → `droppedPrDependency`), the same read a session
- * row's `unitFacts.droppedDependency` asks. The dependency reads run only
- * for sessions with a closed PR. A failed read THROWS.
+ * c556973e). The SQL starts from the few: live PR-released links of open
+ * sessions in the needs-you floor whose own Wait ended `closed_unmerged`
+ * (`blocked-by-waits.ts`, on `idx_waits_subject`), with when it ended (the
+ * row's age). THE dependency rule then decides (`readDependencyFacts` →
+ * `droppedPrDependency`), the same read a session row's
+ * `unitFacts.droppedDependency` asks; it runs only when a PR closed. A
+ * failed read THROWS.
  */
 export async function listSessionsWithDroppedDependency(
   q: Parameters<typeof listSessionsWaitingForPermission>[0]
@@ -246,17 +250,18 @@ export async function listSessionsWithDroppedDependency(
     conditions.push(drizzleSql`${focusSessions.id} = ${q.sessionId}`);
   const rows = await database
     .select({
-      id: links.id,
-      fromType: links.fromType,
-      fromId: links.fromId,
-      toType: links.toType,
-      toId: links.toId,
-      linkType: links.linkType,
-      metadata: links.metadata,
+      sessionId: focusSessions.id,
       title: focusSessions.title,
       goal: focusSessions.goal,
       projectId: focusSessions.projectId,
       workspaceId: focusSessions.workspaceId,
+      toType: links.toType,
+      toId: links.toId,
+      metadata: links.metadata,
+      // When its Wait ended: the PR's close as the pod recorded it.
+      closedAt: drizzleSql<
+        Date | string
+      >`coalesce(${waits.settledAt}, ${waits.updatedAt})`,
     })
     .from(focusSessions)
     .innerJoin(
@@ -269,6 +274,15 @@ export async function listSessionsWithDroppedDependency(
         drizzleSql`(${links.metadata} ->> ${RELEASE_ON_KEY}) IS NOT NULL`
       )
     )
+    .innerJoin(
+      waits,
+      and(
+        eq(waits.subjectType, "link"),
+        eq(waits.subjectId, drizzleSql`${links.id}::text`),
+        eq(waits.origin, BLOCKED_BY_WAIT_ORIGIN),
+        eq(waits.outcomeCode, CLOSED_UNMERGED)
+      )
+    )
     .where(
       and(
         ...conditions,
@@ -278,15 +292,9 @@ export async function listSessionsWithDroppedDependency(
     .orderBy(desc(focusSessions.updatedAt), desc(focusSessions.id))
     .limit(PERMISSION_SCAN_LIMIT + 1);
   const truncated = rows.length > PERMISSION_SCAN_LIMIT;
-  const edges = rows.slice(0, PERMISSION_SCAN_LIMIT).flatMap((r) => {
-    const releaseOn = releaseOnOf(r.metadata);
-    return releaseOn ? [{ ...r, releaseOn }] : [];
-  });
-  const closed = (await markClosedReleases(edges, database)).filter(
-    (e) => e.releaseClosed
-  );
+  const closed = rows.slice(0, PERMISSION_SCAN_LIMIT);
   if (closed.length === 0) return { sessions: [], truncated };
-  const ids = [...new Set(closed.map((e) => e.fromId))];
+  const ids = [...new Set(closed.map((r) => r.sessionId))];
   // THE rule decides, as it does for the session's own row.
   const facts = await readDependencyFacts(
     ids.map((id) => ({ kind: "session", id })),
@@ -298,14 +306,13 @@ export async function listSessionsWithDroppedDependency(
     );
     if (!dropped) return [];
     // Its closed link: the row's session words and the PR's close time.
-    const own = closed.filter((e) => e.fromId === id);
-    const edge =
-      own.find(
-        (e) =>
-          e.toType === dropped.kind &&
-          e.toId === dropped.id &&
-          e.releaseOn === dropped.releaseOn
-      ) ?? own[0];
+    const edge = closed.find(
+      (r) =>
+        r.sessionId === id &&
+        r.toType === dropped.kind &&
+        r.toId === dropped.id &&
+        releaseOnOf(r.metadata) === dropped.releaseOn
+    );
     if (!edge) return [];
     return [
       {
@@ -318,7 +325,7 @@ export async function listSessionsWithDroppedDependency(
           id: dropped.id,
           releaseOn: dropped.releaseOn,
         },
-        since: edge.releaseClosedAt ?? new Date(),
+        since: new Date(edge.closedAt),
         projectId: edge.projectId ?? null,
         workspaceId: edge.workspaceId ?? null,
       },
