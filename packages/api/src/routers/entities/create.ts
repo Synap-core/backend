@@ -1760,16 +1760,14 @@ export const createProcs = {
         proposalId: factProposalId,
         subjectType: "entity",
       });
-      // The space the fact names: the row's, else its home, else the lens
-      // (THE rule, `entityFactWorkspaceId`): its update, delete, restore and
-      // moves name the same one.
-      const factWorkspaceId = entityFactWorkspaceId(
-        {
-          workspaceId: entityWorkspaceId,
-          homeWorkspaceId: resolvedEntityHomeWorkspaceId,
-        },
-        governanceWorkspaceId
-      );
+      // The space the fact names: the row's, else its home, else none (THE
+      // rule, `entityFactWorkspaceId`): its update, delete, restore and moves
+      // name the same one. An owner-only record's trigger hop still routes
+      // on the lens (`routeWorkspaceId`), never shown to that space.
+      const factWorkspaceId = entityFactWorkspaceId({
+        workspaceId: entityWorkspaceId,
+        homeWorkspaceId: resolvedEntityHomeWorkspaceId,
+      });
       const fact = entityFactReceipt({
         workspaceId: factWorkspaceId,
         sessionId: ctx.sessionId ?? null,
@@ -1841,6 +1839,7 @@ export const createProcs = {
               subjectId: row.id,
               userId: ctx.userId,
               workspaceId: factWorkspaceId,
+              routeWorkspaceId: factWorkspaceId ?? governanceWorkspaceId,
               ...(factOrigin ? { origin: factOrigin } : {}),
               data: { profileSlug, title: input.title },
               delivery: "full",

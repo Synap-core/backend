@@ -512,12 +512,16 @@ export async function applyStatusMove(
         : {}),
       // The space the move's fact names: a role stamped in a space moves
       // there; else the entity's, by THE rule its create, update, delete and
-      // restore follow (`entityFactWorkspaceId`: its space, else its home,
-      // else the lens). The lens alone stamped a homed record's move with the
-      // mover's lens, unlike its other facts (finding #2126).
+      // restore follow (`entityFactWorkspaceId`: its space, else its home).
+      // The lens alone stamped a homed record's move with the mover's lens,
+      // unlike its other facts (finding #2126). An un-homed pod-wide record
+      // still takes the lens: the transition's one space is also its trigger
+      // hop's route (a follow-up splits them, as the entity doors do).
       workspaceId:
         target.workspaceId ??
-        entityFactWorkspaceId(profileRow, input.lensWorkspaceId),
+        entityFactWorkspaceId(profileRow) ??
+        input.lensWorkspaceId ??
+        null,
       ...stamp,
       hold: held.hold,
       ...(wait ? { wait } : {}),

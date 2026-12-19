@@ -99,16 +99,21 @@ export function homeSpaceInSpacesWhere(
 }
 
 /**
- * THE SPACE AN ENTITY'S FACT NAMES (finding #2126). Every door that owes an
- * entity fact (create, update, delete, restore, and a status move) stamps
- * its `events.workspace_id` with THIS, from the row as the write leaves it:
+ * THE SPACE AN ENTITY'S FACT NAMES (finding #2126): its read floor. Every
+ * door that owes an entity fact (create, update, delete, restore, and a
+ * status move) stamps its `events.workspace_id` with THIS, from the row as
+ * the write leaves it:
  *   1. the row's space (`workspace_id`);
  *   2. else its HOME space (`home_workspace_id`): a pod-wide record filed for
  *      a space is read in that space (the lens companion above), so its
  *      facts are too. A space-scoped events read filters on the fact's
  *      space (`eventVisibleWhere`'s lens), never on the entity's;
- *   3. else the caller's lens, for an un-homed pod-wide row only: the
- *      workspace-scoped trigger hop still routes it as before.
+ *   3. else NONE: an un-homed pod-wide record is owner-only (above), and so
+ *      are its facts (a NULL-workspace event is its writer's). Never the
+ *      caller's lens: that showed an owner-only record's facts to every
+ *      member of the space it was written from. A door whose trigger hop
+ *      routes on the lens carries it apart (`routeWorkspaceId` on the owed
+ *      fact), never as this.
  * Before, each door chose its own (the caller's lens on create and update,
  * the row's space on delete and restore, the role's space then the lens on a
  * move), so one homed record's create named its space and its next update
@@ -118,8 +123,7 @@ export function entityFactWorkspaceId(
   row:
     | { workspaceId?: string | null; homeWorkspaceId?: string | null }
     | null
-    | undefined,
-  lensWorkspaceId?: string | null
+    | undefined
 ): string | null {
-  return row?.workspaceId ?? row?.homeWorkspaceId ?? lensWorkspaceId ?? null;
+  return row?.workspaceId ?? row?.homeWorkspaceId ?? null;
 }

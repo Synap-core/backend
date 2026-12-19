@@ -104,6 +104,14 @@ export interface OwedEventPayload {
   grant?: { scopes: unknown[]; clientId: string | null } | null;
   triggerProducerUserId?: string | null;
   waitRef?: string | null;
+  /**
+   * The space the FAN-OUT routes on (workspace-scoped automations) when it
+   * is not the fact's own space (`workspace_id`, the read floor of its
+   * `events` row): an owner-only record written from a space's lens names
+   * no space, and its trigger hop still routes on the lens (#2196). Absent =
+   * the row's `workspace_id`.
+   */
+  routeWorkspaceId?: string | null;
 }
 
 /** An agent run's telemetry columns on its `events` row (0131). */

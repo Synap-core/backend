@@ -177,6 +177,11 @@ export interface OwedFact {
   grant?: OwedEventPayload["grant"];
   triggerProducerUserId?: string | null;
   waitRef?: string | null;
+  /**
+   * The space the fan-out routes on when it is not the fact's own
+   * (`OwedEventPayload.routeWorkspaceId`): never the read floor.
+   */
+  routeWorkspaceId?: string | null;
   /** See SHADOW above. Named by every caller: no default either way. */
   delivery: OwedEventPayload["delivery"];
 }
@@ -356,6 +361,10 @@ export async function oweEvents(
           ? { triggerProducerUserId: fact.triggerProducerUserId }
           : {}),
         ...(fact.waitRef ? { waitRef: fact.waitRef } : {}),
+        ...(fact.routeWorkspaceId &&
+        fact.routeWorkspaceId !== (fact.workspaceId ?? null)
+          ? { routeWorkspaceId: fact.routeWorkspaceId }
+          : {}),
       },
       userId: fact.userId,
       workspaceId: fact.workspaceId ?? null,
@@ -449,7 +458,9 @@ function owedSideEffect(row: EventOutboxRow): SideEffectPayload {
     action: p.action,
     subjectId: p.subjectId,
     userId: row.userId,
-    workspaceId: row.workspaceId,
+    // The fan-out's route: the fact's own space, unless it routes elsewhere
+    // (an owner-only record written from a lens, `routeWorkspaceId`).
+    workspaceId: p.routeWorkspaceId ?? row.workspaceId,
     sessionId: p.sessionId ?? null,
     data: p.data,
     // The fact's id, top-level (never in `data`): the matcher's fingerprint.

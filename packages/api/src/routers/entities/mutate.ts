@@ -783,18 +783,17 @@ export const mutateProcs = {
       // create's), from the row as this write leaves it: a row in a space
       // keeps naming it (`global` moves it out, homed in that same space); a
       // pod-wide row names its home, the one this write sets if it sets one.
-      // Never the caller's lens alone: a homed record updated from another
-      // lens (or none) named that lens, so its space's timeline missed it.
-      const factWorkspaceId = entityFactWorkspaceId(
-        {
-          workspaceId: existing.workspaceId,
-          homeWorkspaceId:
-            input.homeWorkspaceId !== undefined
-              ? input.homeWorkspaceId
-              : existing.homeWorkspaceId,
-        },
-        governanceWorkspaceId
-      );
+      // Never the caller's lens: a homed record updated from another lens
+      // (or none) named that lens, so its space's timeline missed it, and an
+      // owner-only record's facts showed to the lens's members. Its trigger
+      // hop still routes on the lens (`routeWorkspaceId` below).
+      const factWorkspaceId = entityFactWorkspaceId({
+        workspaceId: existing.workspaceId,
+        homeWorkspaceId:
+          input.homeWorkspaceId !== undefined
+            ? input.homeWorkspaceId
+            : existing.homeWorkspaceId,
+      });
       const fact = entityFactReceipt({
         workspaceId: factWorkspaceId,
         sessionId: ctx.sessionId ?? null,
@@ -896,6 +895,7 @@ export const mutateProcs = {
           subjectId: input.id,
           userId: ctx.userId,
           workspaceId: factWorkspaceId,
+          routeWorkspaceId: factWorkspaceId ?? governanceWorkspaceId,
           ...(factOrigin ? { origin: factOrigin } : {}),
           data: {
             profileSlug: input.profileSlug ?? oldEntity?.type ?? undefined,
@@ -1123,11 +1123,9 @@ export const mutateProcs = {
       }
       const governanceWorkspaceId = existing.workspaceId ?? null;
       // The space the fact names: THE rule (`entityFactWorkspaceId`), as its
-      // create and updates, so a homed record's delete reads in its home.
-      const factWorkspaceId = entityFactWorkspaceId(
-        existing,
-        ctx.workspaceId ?? null
-      );
+      // create and updates, so a homed record's delete reads in its home and
+      // an owner-only record's stays its owner's.
+      const factWorkspaceId = entityFactWorkspaceId(existing);
 
       // Resolve framed-view trust SERVER-SIDE (never from the request body).
       const issuer = input.viewContext
@@ -1353,10 +1351,7 @@ export const mutateProcs = {
       }
       const governanceWorkspaceId = existing.workspaceId ?? null;
       // The space the fact names: THE rule, as `delete` (above).
-      const factWorkspaceId = entityFactWorkspaceId(
-        existing,
-        ctx.workspaceId ?? null
-      );
+      const factWorkspaceId = entityFactWorkspaceId(existing);
 
       const issuer = input.viewContext
         ? await resolveViewTrust(

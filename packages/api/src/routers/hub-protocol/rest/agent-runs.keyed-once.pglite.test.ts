@@ -35,6 +35,8 @@ const h = vi.hoisted(() => {
     crash: false,
     /** The transaction aborts right after the run was owed in it. */
     abortAfterOwe: false,
+    /** Every owe waits on this while set: requests held IN FLIGHT together. */
+    holdOwe: null as null | Promise<void>,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -91,6 +93,7 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...actual,
     // The REAL owe; the test may abort its transaction right after it.
     oweEvent: async (tx: unknown, f: unknown) => {
+      if (h.holdOwe) await h.holdOwe;
       const owed = await owe(tx, f);
       if (h.abortAfterOwe) throw new Error("the transaction aborts (test)");
       return owed;
@@ -454,12 +457,26 @@ describe("POST /agent-runs as served (behind the Hub write wrapper): the route's
     expect(big.status).toBe(400);
   });
 
-  it("two different header keys for the same body: two runs, never collapsed", async () => {
+  it("two different header keys for the same body, IN FLIGHT together: two runs, never collapsed into the first", async () => {
     const r = run();
-    const a = await report(r, { key: `a-${randomUUID()}`, served: true });
-    const b = await report(r, { key: `b-${randomUUID()}`, served: true });
-    expect(b.body.duplicate).toBeUndefined();
-    expect(b.body.runId).not.toBe(a.body.runId);
+    // Both requests are held inside the route until both have entered the
+    // wrapper: without the key in the fingerprint the second is the first's
+    // running twin (409 IN_PROGRESS).
+    let release!: () => void;
+    h.holdOwe = new Promise<void>((done) => (release = done));
+    try {
+      const pa = report(r, { key: `a-${randomUUID()}`, served: true });
+      await new Promise((tick) => setTimeout(tick, 50));
+      const pb = report(r, { key: `b-${randomUUID()}`, served: true });
+      await new Promise((tick) => setTimeout(tick, 50));
+      release();
+      const [a, b] = await Promise.all([pa, pb]);
+      expect([a.status, b.status]).toEqual([200, 200]);
+      expect(b.body.duplicate).toBeUndefined();
+      expect(b.body.runId).not.toBe(a.body.runId);
+    } finally {
+      h.holdOwe = null;
+    }
     expect(await owedRows(r.summary)).toHaveLength(2);
   });
 });

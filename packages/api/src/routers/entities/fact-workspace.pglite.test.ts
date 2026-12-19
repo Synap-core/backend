@@ -139,7 +139,7 @@ async function owedSpaces(id: string) {
 }
 
 /** THE event read rule with a SPACE lens, as a space-scoped read asks it. */
-async function spaceTimeline(id: string, space: string) {
+async function spaceTimeline(id: string, space?: string) {
   const rows = await (db as any)
     .select({ type: events.type })
     .from(events)
@@ -147,7 +147,11 @@ async function spaceTimeline(id: string, space: string) {
       and(
         eq(events.subjectId, id),
         like(events.type, "entity.%.completed"),
-        eventVisibleWhere({ userId: MEMBER, roster: false, lens: space })
+        eventVisibleWhere({
+          userId: MEMBER,
+          roster: false,
+          ...(space ? { lens: space } : {}),
+        })
       )
     )
     .orderBy(events.timestamp);
@@ -179,10 +183,12 @@ beforeAll(async () => {
       [randomUUID(), ws, USER]
     );
   }
-  await q(
-    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'viewer')`,
-    [randomUUID(), HOME, MEMBER]
-  );
+  for (const ws of [HOME, LENS]) {
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'viewer')`,
+      [randomUUID(), ws, MEMBER]
+    );
+  }
   await q(
     `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints)
      values (gen_random_uuid(),'note','Note','kind','system','pod',null,true,'{}'::jsonb)`
@@ -238,6 +244,48 @@ describe("one rule: a pod-wide record homed in a space names its home on every f
     ]);
     expect(await spaceTimeline(id, HOME)).toEqual(FOUR);
     expect(await spaceTimeline(id, LENS)).toEqual([]);
+  });
+
+  it("an OWNER-ONLY record (pod-wide, no home: `global: true`) written from a space's lens: its four facts name NO space, and that space's members read none of them; the trigger hop still routes on the lens", async () => {
+    const created = (await caller(LENS).create({
+      profileSlug: "note",
+      title: `Owner only ${randomUUID()}`,
+      global: true,
+    } as never)) as { id: string };
+    const id = created.id;
+    const [row] = await q<{
+      workspace_id: string | null;
+      home_workspace_id: string | null;
+    }>(`select workspace_id, home_workspace_id from entities where id = $1`, [
+      id,
+    ]);
+    expect(row).toEqual({ workspace_id: null, home_workspace_id: null });
+    await caller(LENS).update({ id, title: "Renamed" } as never);
+    await caller(LENS).delete({ id } as never);
+    await caller(LENS).restore({ id } as never);
+
+    expect(await factSpaces(id)).toEqual(
+      FOUR.map((type) => ({ type, workspace_id: null }))
+    );
+    expect(await owedSpaces(id)).toEqual(
+      FOUR.map((type) => ({ type, ws: null }))
+    );
+    // A member of the lens space, with or without the lens: nothing.
+    expect(await spaceTimeline(id, LENS)).toEqual([]);
+    expect(await spaceTimeline(id)).toEqual([]);
+    // The route rides apart from the read floor: create and update route on
+    // the lens (as before), delete and restore on nothing (as before).
+    const routes = await q<{ type: string; route: string | null }>(
+      `select type, payload->>'routeWorkspaceId' as route from event_outbox
+        where subject_key = $1 order by created_at`,
+      [`entity:${id}`]
+    );
+    expect(routes).toEqual([
+      { type: FOUR[0], route: LENS },
+      { type: FOUR[1], route: LENS },
+      { type: FOUR[2], route: null },
+      { type: FOUR[3], route: null },
+    ]);
   });
 
   it("an update that files the record for a space names that new home", async () => {
