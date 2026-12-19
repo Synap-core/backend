@@ -725,10 +725,27 @@ describe("nobody is running it: the SESSION decides, never the agent's served st
       ).toEqual([[S, "try_it", "Ready to review", null]]);
       // It stopped on something only a person can clear: not a finish.
       await q(
-        `update session_runners set verdict = 'blocked' where session_id = $1`,
+        `update session_runners set verdict = 'blocked', verdict_reason = 'a writable sandbox is needed' where session_id = $1`,
         [S]
       );
       expect(await finished()).toEqual({ sessions: [S], finished: [] });
+      // Nobody runs it, and the holder still names the run that DID run and
+      // how it ended, with its reason: the session page's "Who runs it" says
+      // "Last run: blocked", never "Nothing has picked it up" (finding
+      // 86dca58d).
+      expect(await read(S)).toMatchObject({
+        status: "ok",
+        holder: {
+          waitKind: "agent_not_running",
+          agent: { agentUserId: HERMES },
+          runner: {
+            live: false,
+            state: "ended",
+            verdict: "blocked",
+            verdictReason: "a writable sandbox is needed",
+          },
+        },
+      });
       // Done, but replaced (fenced): not a finish either.
       await q(
         `update session_runners set verdict = 'done', fenced_at = now(), fenced_by = 'stop' where session_id = $1`,
