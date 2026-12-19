@@ -68,4 +68,28 @@ describe("the confirm and the keyboard", () => {
     draw({ isConfirmDisabled: true });
     expect(document.activeElement).toBe(cancel());
   });
+
+  /* Dogfood 19 Dec 2026: Tab from the last button left the dialog for the
+     aria-hidden page behind it. The trap is React Aria's FocusScope inside
+     HeroUI's <Overlay>; it only contains focus once useDialog calls
+     useOverlayFocusContain, and that hook reads the OverlayContext of ITS
+     copy of @react-aria/overlays. A second copy (3.32.0 under
+     @react-aria/dialog, against HeroUI's 3.31.2) left the context null and the
+     trap off. The pnpm override in the root package.json keeps one copy. */
+  it("Tab from the last button wraps inside the dialog, never to the page behind", () => {
+    draw({});
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    act(() => confirm().focus());
+    const tab = new KeyboardEvent("keydown", {
+      key: "Tab",
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      confirm().dispatchEvent(tab);
+    });
+    expect(tab.defaultPrevented).toBe(true);
+    expect(document.activeElement).not.toBe(confirm());
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
 });
