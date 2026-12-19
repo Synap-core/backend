@@ -307,18 +307,16 @@ describe("synap_update_session — blockers on a running session", () => {
         released_by: AGENT,
       },
     ]);
-    // The key's grant is asked about the WAITING session (session.update),
-    // beside link.delete: an agent key holding no delete can re-plan.
+    // Filed as link/delete, judged at every rung as a write of the WAITING
+    // session (the release cover): an agent holding no delete can re-plan.
+    // The real gate chain: services/links/__tests__/
+    // session-blocker-release-gate.pglite.test.ts.
     expect(h.permCalls).toEqual([
       expect.objectContaining({
         subjectType: "link",
         action: "delete",
         agentUserId: AGENT,
-        grantNamedPermission: {
-          subject: "session",
-          action: "update",
-          workspaceId: null,
-        },
+        releasesSessionBlocker: { sessionId: work, workspaceId: null },
         data: expect.objectContaining({
           reason: "Re-planned: the deploy moved",
         }),
@@ -326,7 +324,7 @@ describe("synap_update_session — blockers on a running session", () => {
     ]);
   });
 
-  it("the session-write grant covers a RELEASE only: removing a `serves` edge (a hard delete) gets no grant", async () => {
+  it("the session-write cover is a RELEASE only: removing a `serves` edge (a hard delete) gets none", async () => {
     const { governedRemoveDependencyLink } =
       await import("../../../services/links/dependency-links.js");
     const work = await seedSession(USER);
@@ -348,6 +346,7 @@ describe("synap_update_session — blockers on a running session", () => {
       subjectType: "link",
       action: "delete",
     });
+    expect(h.permCalls[0]).not.toHaveProperty("releasesSessionBlocker");
     expect(h.permCalls[0]).not.toHaveProperty("grantNamedPermission");
   });
 

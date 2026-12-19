@@ -107,6 +107,7 @@ import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import {
   checkPermissionOrPropose,
   type IssuerTrust,
+  type SessionBlockerRelease,
 } from "../../utils/permission-check.js";
 import {
   commitLinkWrite,
@@ -913,6 +914,31 @@ interface GovernedInput {
   issuer?: IssuerTrust;
 }
 
+/**
+ * THE predicate: is this removal a RELEASE of a waiting session's blocker?
+ * Yes when a SESSION's edge of a released type (`RELEASED_LINK_TYPES`:
+ * `blocked_by`, `replaces`) stops holding. Such a removal keeps its row,
+ * with who, when and why (L5), and changes only what that session waits on,
+ * so it is a write of the session (founder, round 2, 18 Dec 2026: an agent
+ * re-plans its own blockers): `checkPermissionOrPropose`
+ * `releasesSessionBlocker` reads it at every rung (the key's grant, the
+ * workspace role, the agent's capability limit and ladder). Any other type
+ * (`serves`, `advances`) is still hard-deleted, so it stays a `link.delete`
+ * at every rung. The waiting end was already floored writable by the caller
+ * (`validateDependencyEdge`).
+ */
+export function sessionBlockerRelease(
+  edge: Pick<DependencyEdgeInput, "fromType" | "fromId" | "linkType">,
+  action: "create" | "delete",
+  workspaceId: string | null
+): SessionBlockerRelease | null {
+  return action === "delete" &&
+    edge.fromType === "session" &&
+    RELEASED_LINK_TYPES.has(edge.linkType)
+    ? { sessionId: edge.fromId, workspaceId }
+    : null;
+}
+
 async function gate(
   input: GovernedInput,
   action: "create" | "delete",
@@ -921,32 +947,17 @@ async function gate(
   { go: true; receiptId?: string } | { go: false; result: GovernedLinkResult }
 > {
   if (input.approvedProposalId) return { go: true };
+  // A removal of a session's RELEASED link type is a release of that
+  // session's blocker: every rung judges it as the session's update (the one
+  // predicate). Any other removal is judged as the delete it is.
+  const release = sessionBlockerRelease(input.edge, action, workspaceId);
   const perm = await checkPermissionOrPropose({
     userId: input.userId,
     agentUserId: input.agentUserId ?? undefined,
     workspaceId,
     subjectType: "link",
     action,
-    // A removal is a RELEASE (L5: the row stays, with who, when and why), and
-    // what it changes is what the waiting SESSION waits on. So the key's
-    // write grant on sessions also permits it at rung 0 (the key's grant),
-    // as `link.delete` does: an agent key re-plans its own session's
-    // blockers without a delete grant (round 2, 18 Dec 2026). Rung 0 only:
-    // every rung after it runs unchanged. The waiting end was already
-    // floored writable by its caller (`validateDependencyEdge`). ONLY for a
-    // type that is RELEASED (`RELEASED_LINK_TYPES`): any other type (`serves`,
-    // `advances`) is still hard-deleted, which stays a `link.delete` grant.
-    ...(action === "delete" &&
-    input.edge.fromType === "session" &&
-    RELEASED_LINK_TYPES.has(input.edge.linkType)
-      ? {
-          grantNamedPermission: {
-            subject: "session",
-            action: "update",
-            workspaceId,
-          },
-        }
-      : {}),
+    ...(release ? { releasesSessionBlocker: release } : {}),
     ...(input.issuer ? { issuer: input.issuer } : {}),
     ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     ...(input.reasoning?.trim() ? { reasoning: input.reasoning.trim() } : {}),
