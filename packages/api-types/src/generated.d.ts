@@ -71670,6 +71670,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					listOmitted?: {
 						operations?: number;
 						relations?: number;
+						texts?: string[];
 					};
 					needsYouClass?: "changes_to_review" | "needs_you" | "review_later" | "working" | undefined;
 					nodeId: string | null;
@@ -71770,6 +71771,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					listOmitted?: {
 						operations?: number;
 						relations?: number;
+						texts?: string[];
 					};
 					needsYouClass?: "changes_to_review" | "needs_you" | "review_later" | "working" | undefined;
 					nodeId: string | null;

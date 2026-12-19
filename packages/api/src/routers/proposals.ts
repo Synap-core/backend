@@ -1088,9 +1088,12 @@ export const proposalsRouter = router({
          * stored operations and its review graph's links, marked
          * (`listDetail: "lean"`, `listOmitted`): its review reads it whole
          * through `get` (`services/proposals/list-lean.ts`). `full`: every
-         * row whole.
+         * row whole. `summary`: the lean row, and also without any text past
+         * `LIST_SUMMARY_TEXT_MAX` (a document body, a surface's page, a
+         * skill's text), each named in `listOmitted.texts`: for a reader
+         * that draws only a row's heading (pod admin's Requests page).
          */
-        detail: z.enum(["lean", "full"]).optional(),
+        detail: z.enum(["lean", "full", "summary"]).optional(),
       })
     )
     .query(async ({ input, ctx }) => {
@@ -1338,7 +1341,10 @@ export const proposalsRouter = router({
         : null;
       const itemsWithPermission = items.map((full) => {
         // A list row leaves out what grows without bound (lean by default).
-        const it = leanListRow(full, { whole: input.detail === "full" });
+        const it = leanListRow(full, {
+          whole: input.detail === "full",
+          texts: input.detail === "summary",
+        });
         const verdict = reviewVerdicts.get(it.id);
         const viewerCanReview = verdict?.viewerCanReview ?? false;
         const viewerCanReviewReason =

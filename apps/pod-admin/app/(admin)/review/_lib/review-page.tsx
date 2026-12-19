@@ -187,8 +187,11 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     { staleTime: 15_000, refetchInterval: NEEDS_YOU_POLL_MS }
   );
   const count = useNeedsYouCount();
+  // `summary`: the rows draw a heading and a verdict, never a body; the
+  // drawer reads the whole request (`proposals.get`). One pending document
+  // edit carried 1.3 MB of body here (finding 9b2f9d5f).
   const pending = trpc.proposals.list.useQuery(
-    { status: "pending", limit: 100, ...scope },
+    { status: "pending", limit: 100, detail: "summary", ...scope },
     { staleTime: 15_000 }
   );
 
