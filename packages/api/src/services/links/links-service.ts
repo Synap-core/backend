@@ -669,8 +669,12 @@ export async function getLinksFor(
 // `utils/project-subject.ts`, which gate on the project and the automation
 // before calling. Any new caller owes the same check.
 /** @deprecated No actor, no reason, no event: use {@link deleteLinks} or {@link releaseLinks}. */
-export async function deleteLink(id: string): Promise<void> {
-  const db = await getDb();
+export async function deleteLink(
+  id: string,
+  /** The caller's transaction, when the delete commits with its other writes. */
+  writer?: Pick<Awaited<ReturnType<typeof getDb>>, "delete">
+): Promise<void> {
+  const db = writer ?? (await getDb());
   await db.delete(links).where(eq(links.id, id));
 }
 

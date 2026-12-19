@@ -83,6 +83,8 @@ type ProviderFailureSink = {
   errorClass?: FailureErrorClass;
   providerRef?: string;
   held?: HeldSend;
+  /** A rate limit's `Retry-After`, as the dispatcher read it (ISO). */
+  retryAt?: string;
 };
 import {
   getSkillRunner,
@@ -810,6 +812,7 @@ export function buildSkillBridges(params: SkillBridgeParams): SkillBridges {
         failureSink.errorClass = undefined;
         failureSink.providerRef = undefined;
         failureSink.held = undefined;
+        failureSink.retryAt = undefined;
         return {
           proposed: true,
           proposalId: result.proposalId,
@@ -819,6 +822,7 @@ export function buildSkillBridges(params: SkillBridgeParams): SkillBridges {
         failureSink.errorClass = undefined;
         failureSink.providerRef = undefined;
         failureSink.held = undefined;
+        failureSink.retryAt = undefined;
         return {
           status: result.status,
           headers: result.headers ?? {},
@@ -831,6 +835,9 @@ export function buildSkillBridges(params: SkillBridgeParams): SkillBridges {
       failureSink.errorClass = result.errorClass;
       failureSink.providerRef = result.providerRef;
       failureSink.held = result.held;
+      // The provider's time to try again: the headers stay on this side of
+      // the isolate, so the dispatcher's reading of them rides the sink.
+      failureSink.retryAt = result.retryAt;
       throw new Error(result.error ?? "Provider call failed");
     } catch (err) {
       throw new Error(

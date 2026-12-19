@@ -61,7 +61,6 @@ import {
   inArray,
   isNotNull,
   isNull,
-  like,
   max,
   min,
   notInArray,
@@ -74,8 +73,10 @@ import {
   MessageAuthorType,
   proposals,
   runnerLiveSql,
+  sessionActivity,
   sessionRunners,
 } from "@synap/database";
+import { readEvents } from "@synap/database/read-events";
 import { createLogger } from "@synap-core/core";
 import type {
   RunEndLabelKey,
@@ -332,6 +333,66 @@ async function readWorkAfterEnd(
 }
 
 /**
+ * The newest visible activity of each session, off `session_activity`
+ * (0548: the newest activity per session, writer, space and focus-session
+ * subject, the columns the floor reads; its trigger applies the activity
+ * rule, LIVENESS_LIFECYCLE_ACTIONS). Every event of a key is visible or none
+ * is, so the max over the visible keys is the max over the visible events.
+ *
+ * KEY LOOKUPS, never a join: the projection's pointers are read first, then
+ * their events by `id IN` and `timestamp IN` inside the window and the
+ * floor. A join from the projection to `events` on (id, timestamp) is
+ * planned as a hash join over every event of the window (304 ms for ONE
+ * session on the founder's pod, 460 ms mean live; finding 3a0635ad); the
+ * value lists let TimescaleDB exclude chunks and use the timestamp index and
+ * the id bloom (9 ms for 40 events under a generic plan). `event_at` is read
+ * as text: `events.timestamp` keeps microseconds, a Date only milliseconds.
+ */
+async function readActivityAt(
+  reader: LivenessReader,
+  ids: readonly string[],
+  eventFloor: Date
+): Promise<Array<{ sessionId: string | null; at: Date | string | null }>> {
+  const pointers = await db
+    .select({
+      eventId: sessionActivity.eventId,
+      eventAt: sql<string>`${sessionActivity.eventAt}::text`,
+    })
+    .from(sessionActivity)
+    .where(
+      and(
+        inArray(sessionActivity.sessionId, [...ids]),
+        gte(sessionActivity.eventAt, eventFloor)
+      )
+    );
+  if (pointers.length === 0) return [];
+  return readEvents({ since: eventFloor }, (ev) =>
+    db
+      .select({ sessionId: ev.c.sessionId, at: max(ev.c.timestamp) })
+      .from(ev.from)
+      .where(
+        and(
+          ev.where,
+          inArray(
+            ev.c.id,
+            pointers.map((p) => p.eventId)
+          ),
+          // Raw parameters, not inArray: the column's encoder would turn a
+          // value into an ISO string at millisecond precision.
+          sql`${ev.c.timestamp} IN (${sql.join(
+            [...new Set(pointers.map((p) => p.eventAt))].map(
+              (at) => sql`${at}::timestamptz`
+            ),
+            sql`, `
+          )})`,
+          eventVisibleWhere({ userId: reader.userId, roster: reader.roster })
+        )
+      )
+      .groupBy(ev.c.sessionId)
+  );
+}
+
+/**
  * Liveness for each session, keyed by id. Every id in `sessions` is present:
  * the facts, or `null` when the read failed.
  *
@@ -408,30 +469,7 @@ export async function loadSessionLiveness(
               )
             )
         : Promise.resolve([]),
-      db
-        .select({ sessionId: events.sessionId, at: max(events.timestamp) })
-        .from(events)
-        .where(
-          and(
-            inArray(events.sessionId, ids),
-            gte(events.timestamp, eventFloor),
-            like(events.type, "%.completed"),
-            // Session-row bookkeeping is not activity; its lifecycle
-            // bookends are (the activity read's own exclusion).
-            sql`NOT (
-                ${events.subjectType} IN ('focus_session', 'session')
-                AND split_part(${events.type}, '.', 2) NOT IN (${sql.join(
-                  LIVENESS_LIFECYCLE_ACTIONS.map((a) => sql`${a}`),
-                  sql`, `
-                )})
-              )`,
-            eventVisibleWhere({
-              userId: reader.userId,
-              roster: reader.roster,
-            })
-          )
-        )
-        .groupBy(events.sessionId),
+      readActivityAt(reader, ids, eventFloor),
       db
         .select({
           sessionId: proposals.sessionId,

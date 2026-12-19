@@ -185,6 +185,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { lifecycleRouter } from "./lifecycle.js";
 import { preferencesRouter } from "./preferences.js";
 import { db as pgDb, runWithGrant, type KeyGrant } from "@synap/database";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const USER = "user-1";
 const AGENT = "agent-1";
@@ -374,6 +375,8 @@ beforeAll(async () => {
       await h.client!.exec(`create schema if not exists "${cfg.schema}";`);
     await h.client!.exec(ddlFor(t as PgTable));
   }
+  // The events log's projections (0548), as a pod has them: triggers and keys.
+  await installEventProjections((s) => h.client!.exec(s));
   await q(
     `insert into users (id, name, email, user_type) values ($1,'Me','me@x.io','human'), ($2,'Scout','a@x.io','agent')`,
     [USER, AGENT]

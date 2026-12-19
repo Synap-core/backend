@@ -5,6 +5,7 @@
 import { db, messages, eq, and, gte } from "@synap/database";
 
 import { routeSignal } from "../../../utils/delivery-router.js";
+import { oweUnwrittenNudge } from "../../../utils/nudge-fact.js";
 import type { ProactiveMessageType } from "../../../services/DeliveryService.js";
 
 import { ErrorSchema } from "./_codecs/_openapi.js";
@@ -190,6 +191,8 @@ export function registerProactiveRoutes(app: HubHono): void {
         userId,
         workspaceId,
         proactiveType: body.proactiveType as ProactiveMessageType,
+        // Each message a surface writes owes its fact in its own transaction.
+        oweNudge: true,
         metadata: {
           ...body.metadata,
           ...(body.reasoning ? { reasoning: body.reasoning } : {}),
@@ -197,30 +200,27 @@ export function registerProactiveRoutes(app: HubHono): void {
       });
 
       // Surface the nudge on the event spine so it appears in the Reactions
-      // Pulse as an AI reaction (subjectType "message" is already in the
-      // events enum — no schema change). Non-fatal: a logging miss must never
-      // fail the post.
-      if (result.delivered) {
-        try {
-          const { logEvent } = await import("../../../lib/event-helpers.js");
-          await logEvent(
-            userId,
-            "ai.nudge.posted",
-            {
-              channelId: channel.id,
-              proactiveType: body.proactiveType,
-              summary: body.content.slice(0, 200),
-              ...(workspaceId ? { workspaceId } : {}),
-            },
-            {
-              subjectId: channel.id,
-              subjectType: "message",
-              source: "intelligence",
-            }
-          );
-        } catch {
-          /* non-fatal */
-        }
+      // Pulse as an AI reaction (subjectType "message"). OWED (durable events
+      // E-δ1): `ai.nudge.posted` is catalogued `reach: "log"`, so its
+      // delivery appends its ONE `events` row, retried, and reaches no
+      // reactor. A message the feed or chat surface wrote already owed its
+      // fact in its own transaction (`oweNudge`, above). Only a nudge that
+      // wrote NO message (a notification, an outside connector) owes it here:
+      // alone, after the send, a record of an outside action. The message is
+      // already delivered: a failed owe is said loudly but never fails the
+      // post.
+      try {
+        await oweUnwrittenNudge(result, {
+          userId,
+          workspaceId,
+          proactiveType: body.proactiveType,
+          content: body.content,
+        });
+      } catch (oweErr) {
+        logger.error(
+          { err: oweErr, userId, channelId: channel.id },
+          "proactive/post: the nudge's fact could not be owed"
+        );
       }
 
       return c.json({ posted: result.delivered, ...result });

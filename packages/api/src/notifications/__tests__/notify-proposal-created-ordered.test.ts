@@ -25,6 +25,11 @@ const state = {
 };
 
 const fakeDb: any = {
+  // A notification and its owed fact share one transaction (and the insert a
+  // savepoint of it, E-β2): run both on this same stand-in.
+  transaction(fn: (tx: unknown) => unknown) {
+    return fn(this);
+  },
   insert: () => ({
     values: (row: Record<string, unknown>) => ({
       returning: async () => {
@@ -61,7 +66,17 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  // The notification's fact is owed in its transaction, then delivered
+  // (E-β2): stubbed here, so the fake's insert holds notifications only.
+  oweEvent: async () => ({
+    id: "owed-fact",
+    at: new Date(),
+    type: "notification.created.completed",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 0,
   emitSideEffects: async (payload: any) => {
     const { podWideProposalNotifyReactor: reactor } =
       await import("../pod-wide-proposal-reactor.js");

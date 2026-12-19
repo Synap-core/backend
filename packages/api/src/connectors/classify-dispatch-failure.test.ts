@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   classifyDispatchFailure,
+  dispatchFailureDetail,
   type FailureErrorClass,
 } from "./external-dispatch.js";
 
@@ -94,12 +95,31 @@ const CORPUS: ReadonlyArray<
     "permission",
   ],
 
-  // ── transient (RETRY) ─────────────────────────────────────────────────────
+  // ── rate_limited (WAIT, RETRY) ────────────────────────────────────────────
   [
     "provider rate-limited (429)",
     { status: 429, error: "rate limit exceeded", errorCode: "unavailable" },
-    "transient",
+    "rate_limited",
   ],
+  [
+    "a 429 whose body mentions a token is still a rate limit, never a reconnect",
+    { status: 429, error: "too many token refresh requests" },
+    "rate_limited",
+  ],
+
+  // ── provider_setup (turn it on at the provider) ───────────────────────────
+  [
+    "live: Google People API not enabled in the project (403)",
+    {
+      status: 403,
+      error:
+        "People API has not been used in project 123456 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/people.googleapis.com/overview?project=123456 then retry.",
+      errorCode: "bad_request",
+    },
+    "provider_setup",
+  ],
+
+  // ── transient (RETRY) ─────────────────────────────────────────────────────
   [
     "request timeout (408)",
     {
@@ -229,5 +249,66 @@ describe("classifyDispatchFailure — failure-class mapping over a real corpus",
     expect(classifyDispatchFailure({ status: 400, message: "" })).toBe(
       "provider"
     );
+  });
+});
+
+describe("dispatchFailureDetail — what a failure says beyond its class", () => {
+  const NOW = new Date("2026-12-18T12:00:00.000Z");
+  const SETUP_403 =
+    "People API has not been used in project 1 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/people.googleapis.com/overview?project=1 then retry.";
+
+  it("a rate limit carries its Retry-After, in seconds or as a date", () => {
+    expect(
+      dispatchFailureDetail({
+        errorClass: "rate_limited",
+        headers: { "Retry-After": "120" },
+        now: NOW,
+      })
+    ).toEqual({ retryAt: "2026-12-18T12:02:00.000Z" });
+    expect(
+      dispatchFailureDetail({
+        errorClass: "rate_limited",
+        headers: { "retry-after": "Fri, 18 Dec 2026 13:00:00 GMT" },
+        now: NOW,
+      })
+    ).toEqual({ retryAt: "2026-12-18T13:00:00.000Z" });
+    expect(
+      dispatchFailureDetail({ errorClass: "rate_limited", now: NOW })
+    ).toEqual({});
+  });
+
+  it("a provider setup refusal keeps the provider's own console link", () => {
+    expect(classifyDispatchFailure({ status: 403, message: SETUP_403 })).toBe(
+      "provider_setup"
+    );
+    expect(
+      dispatchFailureDetail({
+        errorClass: "provider_setup",
+        message: SETUP_403,
+        provider: "google",
+      })
+    ).toEqual({
+      setupUrl:
+        "https://console.developers.google.com/apis/api/people.googleapis.com/overview?project=1",
+    });
+  });
+
+  it("a link to another domain is never offered as the fix", () => {
+    expect(
+      dispatchFailureDetail({
+        errorClass: "provider_setup",
+        message:
+          "This API is not enabled. Enable it by visiting https://phish.example/google",
+        provider: "google",
+      })
+    ).toEqual({});
+    // An unknown provider owns no domain: no link.
+    expect(
+      dispatchFailureDetail({
+        errorClass: "provider_setup",
+        message: SETUP_403,
+        provider: "acme",
+      })
+    ).toEqual({});
   });
 });

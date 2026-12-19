@@ -62,6 +62,29 @@ export interface UpdateApiKeyInput {
   isActive?: boolean;
 }
 
+/**
+ * A key row as its echo carries it: every column but its KEY MATERIAL. The
+ * echo is an `events` row (and, on the shared repository, an SSE, Socket.IO
+ * and peer-sync push): the bcrypt hash and the sha256 lookup hash (an O(1)
+ * verification handle for the plaintext) must never reach either. Before
+ * E-β2 every mint and update wrote both into the log.
+ */
+export function keyEcho<T extends Record<string, unknown> & { id: string }>(
+  row: T
+): Omit<T, "keyHash" | "keyLookupHash"> & { id: T["id"] } {
+  const {
+    keyHash: _hash,
+    keyLookupHash: _lookup,
+    ...rest
+  } = row as T & {
+    keyHash?: unknown;
+    keyLookupHash?: unknown;
+  };
+  // `id` named again: a generic rest (and `Omit<any, …>`) loses it as a
+  // required key, which the echo's `{ id: string }` needs.
+  return { ...rest, id: row.id };
+}
+
 export class ApiKeyRepository extends BaseRepository<
   any,
   CreateApiKeyInput,
@@ -73,21 +96,28 @@ export class ApiKeyRepository extends BaseRepository<
 
   /**
    * Create a new API key
-   * Emits: api_keys.create.completed
+   * Emits: api_keys.create.completed (the row WITHOUT its key material:
+   * `keyEcho`)
    *
    * SECURITY: Hashes the key with bcrypt before storage
+   *
+   * `keyHash`: `hashKey(data.key)`, computed by a caller that runs this in its
+   * own transaction, so the ~250 ms bcrypt never runs while it holds locks.
    */
-  async create(data: CreateApiKeyInput, userId: string): Promise<any> {
-    // Hash the key with bcrypt (cost factor 12)
-    const bcrypt = await import("bcrypt");
-    const keyHash = await bcrypt.hash(data.key, 12);
+  async create(
+    data: CreateApiKeyInput,
+    userId: string,
+    keyHash?: string
+  ): Promise<any> {
+    // Hash the key with bcrypt (cost factor 12), unless the caller already did.
+    const storedHash = keyHash ?? (await ApiKeyRepository.hashKey(data.key));
 
     const [apiKey] = await this.db
       .insert(apiKeys)
       .values({
         keyName: data.keyName,
         keyPrefix: data.keyPrefix,
-        keyHash,
+        keyHash: storedHash,
         // sha256 of the plaintext key — the O(1) indexed verification path.
         // Set on mint (exactly as apiKeyService does) so the key's first auth
         // never falls to the slow O(N) bcrypt loop pending lazy backfill.
@@ -115,7 +145,7 @@ export class ApiKeyRepository extends BaseRepository<
       })
       .returning();
 
-    await this.emitCompleted("create", apiKey, userId);
+    await this.emitCompleted("create", keyEcho(apiKey), userId);
     return apiKey;
   }
 
@@ -138,7 +168,7 @@ export class ApiKeyRepository extends BaseRepository<
       throw new Error("API key not found");
     }
 
-    await this.emitCompleted("update", apiKey, userId);
+    await this.emitCompleted("update", keyEcho(apiKey), userId);
     return apiKey;
   }
 

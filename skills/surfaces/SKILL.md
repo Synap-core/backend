@@ -316,7 +316,7 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 48. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 50. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.count`: `profileSlug`, `facetSlug`, `includeDescendants`, `createdAfter`, `statuses`, `statusCategories`
@@ -375,11 +375,21 @@ Frame contract 48. Every op a frame may declare in `reads` and ask with `window.
 - `relations.from`: `sourceIds`, `type`, `limit`, `offset`
 - `events.window`: `from`, `to`, `subjectIds`, `sessionId`, `types`, `subjectTypes`, `cursor`, `limit`
 - `entities.window`: `from`, `to`, `statusCategories`, `timeZone`, `limit`
-- `chat.channel`: `channelId`, `includeContext`, `includePlace`
+- `chat.channel`: `channelId`, `includeContext`, `includePlace`, `includeBranches`
 - `chat.messages`: `channelId`, `cursor`, `limit`
 - `chat.members`: `channelId`
 - `chat.mentionables`: `channelId`, `query`, `kinds`, `limit`
 - `chat.search`: `channelId`, `query`, `limit`
+- `sessions.room`: `channelId`
+- `chat.reactions`: `messageIds`
+- `chat.branches`: `channelId`
+- `chat.pins`: `channelId`
+- `chat.proposals`: `channelId`, `status`, `limit`
+- `chat.slashables`: `limit`
+- `users.me`: no params
+- `files.image`: `id`
+- `sessions.outputs`: `id`
+- `chat.memberCandidates`: `channelId`
 
 <!-- generated:frame-read-ops:end -->
 

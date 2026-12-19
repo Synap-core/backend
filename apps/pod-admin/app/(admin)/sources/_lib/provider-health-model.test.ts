@@ -8,6 +8,7 @@ const row = (
 ): ProviderRow => ({
   id,
   displayName,
+  sourceName: displayName,
   connected: false,
   pendingInstall: null,
   ...over,
@@ -61,6 +62,24 @@ describe("providerHealth", () => {
         providers: [],
       })
     ).toEqual({ state: "broker_failed", message: "CP did not answer" });
+  });
+
+  it("a card is named by the source's ONE name, never the broker's (Sources wave 9783abbc, defect 6)", () => {
+    const view = providerHealth({
+      nangoStatus: "ok",
+      configured: true,
+      providers: [
+        row("google", "Nango — Google Workspace", {
+          sourceName: "Google",
+          connected: true,
+        }),
+      ],
+    });
+    expect(view).toEqual({
+      state: "listed",
+      offered: 1,
+      cards: [{ id: "google", displayName: "Google", state: "connected" }],
+    });
   });
 
   it("no broker configured is said as such", () => {

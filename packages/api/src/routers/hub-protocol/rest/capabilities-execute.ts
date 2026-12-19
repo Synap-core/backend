@@ -149,12 +149,12 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
       404: { description: "Capability/skill not found", schema: ErrorSchema },
       424: {
         description:
-          "Failed dependency — a client-actionable connection failure (auth expired/absent, or a missing target). Body carries errorClass + providerRef so the caller can offer a reconnect path.",
+          "Failed dependency — a client-actionable connection failure (auth expired/absent, or a missing target), or a provider-side setup (`code: PROVIDER_SETUP`, the provider's own `setupUrl` when it named one). Body carries errorClass + providerRef so the caller can offer a reconnect path.",
         schema: ErrorSchema,
       },
       429: {
         description:
-          "A pod app asked for an outward intent too often (30 per hour per key and intent): `retryAfter` seconds.",
+          "A pod app asked for an outward intent too often (30 per hour per key and intent): `retryAfter` seconds. Or the provider asked to wait (`code: RATE_LIMITED`, `retryAt` when it named a time).",
         schema: ErrorSchema,
       },
       500: { description: "Internal error", schema: ErrorSchema },
@@ -434,6 +434,36 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
                     : "CONNECTION_REAUTH",
                 errorClass: ec,
                 providerRef: outcome.providerRef,
+                ...reasonCode,
+              },
+              424
+            );
+          }
+          // The provider asked to wait (a 429) or refuses until something is
+          // turned on on ITS side: the caller's to act on (wait until
+          // `retryAt`, open `setupUrl`), so 429 / 424 and never the sanitized
+          // 5xx, which would drop both (Sources wave 9783abbc, defect 5).
+          if (ec === "rate_limited") {
+            return c.json(
+              {
+                error: outcome.message,
+                code: "RATE_LIMITED",
+                errorClass: ec,
+                providerRef: outcome.providerRef,
+                ...(outcome.retryAt ? { retryAt: outcome.retryAt } : {}),
+                ...reasonCode,
+              },
+              429
+            );
+          }
+          if (ec === "provider_setup") {
+            return c.json(
+              {
+                error: outcome.message,
+                code: "PROVIDER_SETUP",
+                errorClass: ec,
+                providerRef: outcome.providerRef,
+                ...(outcome.setupUrl ? { setupUrl: outcome.setupUrl } : {}),
                 ...reasonCode,
               },
               424

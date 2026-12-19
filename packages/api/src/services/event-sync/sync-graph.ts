@@ -180,6 +180,9 @@ export function mergeSyncGraph(into: SyncGraph, next: SyncGraph): SyncGraph {
       byRef.set(e.ref, copy);
       continue;
     }
+    if (isSeriesOccurrence(prior) && isSeriesOccurrence(e)) {
+      foldSeriesOccurrence(prior, e);
+    }
     for (const [k, v] of Object.entries(e.properties)) {
       if (prior.properties[k] === undefined) prior.properties[k] = v;
     }
@@ -207,6 +210,99 @@ export function mergeSyncGraph(into: SyncGraph, next: SyncGraph): SyncGraph {
     }
   }
   return into;
+}
+
+// ── Series: one record per recurring event (Sources wave 9783abbc, defect 9) ──
+
+/**
+ * An occurrence of a series as its shape writer lands it: the series' own
+ * record (`properties.recurring`, `seriesId`), dated by `nextOccurrence`.
+ * Every occurrence of one series carries the same ref, so they fold here.
+ */
+function isSeriesOccurrence(e: SyncGraphEntity): boolean {
+  return (
+    e.properties.recurring === true && typeof e.properties.seriesId === "string"
+  );
+}
+
+/** The properties that belong to ONE occurrence: the series shows its next one. */
+const OCCURRENCE_PROPERTIES = [
+  "startDate",
+  "endDate",
+  "nextOccurrence",
+  "isAllDay",
+  "location",
+  "calendarLink",
+  "description",
+] as const;
+
+/**
+ * Which of two occurrence dates a series shows (founder default 5): the next
+ * upcoming one; when none is upcoming, the latest past one. `a` wins a tie,
+ * and an unreadable date never wins over a readable one.
+ */
+export function pickNextOccurrence(
+  a: unknown,
+  b: unknown,
+  now: number = Date.now()
+): "a" | "b" {
+  const ta = typeof a === "string" ? Date.parse(a) : Number.NaN;
+  const tb = typeof b === "string" ? Date.parse(b) : Number.NaN;
+  if (Number.isNaN(tb)) return "a";
+  if (Number.isNaN(ta)) return "b";
+  const aUpcoming = ta >= now;
+  const bUpcoming = tb >= now;
+  if (aUpcoming && bUpcoming) return tb < ta ? "b" : "a";
+  if (aUpcoming !== bUpcoming) return bUpcoming ? "b" : "a";
+  return tb > ta ? "b" : "a";
+}
+
+/**
+ * Fold one more occurrence of a series into the series' record IN PLACE: it
+ * shows the occurrence `pickNextOccurrence` keeps (its dates, place and link),
+ * and its attendees are everyone who attends any occurrence read.
+ */
+export function foldSeriesOccurrence(
+  into: SyncGraphEntity,
+  next: SyncGraphEntity,
+  now: number = Date.now()
+): void {
+  const attendees = unionAttendees(
+    into.properties.attendees,
+    next.properties.attendees
+  );
+  if (
+    pickNextOccurrence(
+      into.properties.nextOccurrence,
+      next.properties.nextOccurrence,
+      now
+    ) === "b"
+  ) {
+    for (const key of OCCURRENCE_PROPERTIES) {
+      if (next.properties[key] === undefined) delete into.properties[key];
+      else into.properties[key] = next.properties[key];
+    }
+    into.title = next.title;
+    into.identity = { ...into.identity, url: next.identity.url };
+  }
+  if (attendees.length > 0) into.properties.attendees = attendees;
+}
+
+/** Attendee lists joined by email (the first sighting of each is kept). */
+function unionAttendees(a: unknown, b: unknown): unknown[] {
+  const out: unknown[] = [];
+  const seen = new Set<string>();
+  for (const list of [a, b]) {
+    if (!Array.isArray(list)) continue;
+    for (const x of list) {
+      const email = (x as { email?: unknown } | null)?.email;
+      const key = typeof email === "string" ? email.toLowerCase() : null;
+      if (key && seen.has(key)) continue;
+      if (key) seen.add(key);
+      out.push(x);
+    }
+  }
+  return out;
 }
 
 function recordKey(r: SyncChannelRecord): string {

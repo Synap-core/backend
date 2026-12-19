@@ -54,6 +54,47 @@ import { searchService } from "@synap/search";
 
 import { resolveContextItemNames } from "./helpers.js";
 
+/**
+ * A message the caller may read: its row when its channel passes the
+ * canonical `channelVisibilityWhere` predicate (the read gate of
+ * `getMessages`), else NOT_FOUND, never told apart from a message that is
+ * not there. Every write on ONE message (a reaction, an edit, a delete)
+ * goes through it first: being the author is not enough once the person can
+ * no longer read the room (room wave R1, frame contract 50).
+ */
+async function readableMessageOrThrow(
+  userId: string,
+  messageId: string,
+  opts: { includeDeleted?: boolean } = {}
+): Promise<{
+  id: string;
+  channelId: string;
+  userId: string | null;
+  deletedAt: Date | null;
+}> {
+  const [row] = await db
+    .select({
+      id: messages.id,
+      channelId: messages.channelId,
+      userId: messages.userId,
+      deletedAt: messages.deletedAt,
+    })
+    .from(messages)
+    .innerJoin(channels, eq(channels.id, messages.channelId))
+    .where(
+      and(
+        eq(messages.id, messageId),
+        opts.includeDeleted ? undefined : isNull(messages.deletedAt),
+        channelVisibilityWhere(userId)
+      )
+    )
+    .limit(1);
+  if (!row) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Message not found" });
+  }
+  return row;
+}
+
 export const messagingProcedures = {
   /**
    * Get messages for a channel (with cursor pagination)
@@ -574,15 +615,8 @@ export const messagingProcedures = {
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const msg = await db.query.messages.findFirst({
-        where: eq(messages.id, input.messageId),
-      });
-      if (!msg || msg.deletedAt) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Message not found",
-        });
-      }
+      // A message of a room the caller still reads, then their own.
+      const msg = await readableMessageOrThrow(ctx.userId, input.messageId);
       if (msg.userId !== ctx.userId) {
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -630,15 +664,11 @@ export const messagingProcedures = {
   deleteMessage: protectedProcedure
     .input(z.object({ messageId: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      const msg = await db.query.messages.findFirst({
-        where: eq(messages.id, input.messageId),
+      // A message of a room the caller still reads (a deleted one too: the
+      // delete is idempotent), then their own.
+      const msg = await readableMessageOrThrow(ctx.userId, input.messageId, {
+        includeDeleted: true,
       });
-      if (!msg) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Message not found",
-        });
-      }
       if (msg.userId !== ctx.userId) {
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -815,6 +845,12 @@ export const messagingProcedures = {
   /**
    * Toggle an emoji reaction on a message. Idempotent: reacting again removes
    * the reaction. Returns the new state so optimistic UI can verify.
+   *
+   * Only on a message the caller may read: a live message of a channel the
+   * canonical `channelVisibilityWhere` predicate lets them see (the read gate
+   * of `getMessages`); anything else is NOT_FOUND, never told apart from a
+   * message that is not there (room wave R1, frame contract 50: the frame's
+   * `react-to-message` reaches this door).
    */
   toggleReaction: protectedProcedure
     .input(
@@ -824,6 +860,7 @@ export const messagingProcedures = {
       })
     )
     .mutation(async ({ input, ctx }) => {
+      const msg = await readableMessageOrThrow(ctx.userId, input.messageId);
       const existing = await db.query.messageReactions.findFirst({
         where: and(
           eq(messageReactions.messageId, input.messageId),
@@ -833,19 +870,14 @@ export const messagingProcedures = {
       });
       // The room hears the change (its readers only: the broadcast door
       // fans out only when this person reads the message's channel).
+      // The channel is the one the readership check read.
       const changed = async () => {
-        const row = await db.query.messages.findFirst({
-          where: eq(messages.id, input.messageId),
-          columns: { channelId: true },
+        emitChatMessageChanged({
+          channelId: msg.channelId,
+          messageId: input.messageId,
+          change: "reaction",
+          userId: ctx.userId,
         });
-        if (row) {
-          emitChatMessageChanged({
-            channelId: row.channelId,
-            messageId: input.messageId,
-            change: "reaction",
-            userId: ctx.userId,
-          });
-        }
       };
       if (existing) {
         await db
@@ -866,15 +898,33 @@ export const messagingProcedures = {
   /**
    * Fetch aggregated reactions for a set of message IDs (max 100).
    * Returns a map from messageId → [{ emoji, count, reactedByMe }].
+   *
+   * Only the reactions on messages of channels the caller may read (the
+   * canonical `channelVisibilityWhere` predicate, the read gate of
+   * `getMessages`): an id of a channel they cannot see answers nothing, like
+   * an id with no reaction (room wave R1, frame contract 50: the frame's
+   * `chat.reactions` reads this door).
    */
   getChannelReactions: protectedProcedure
     .input(z.object({ messageIds: z.array(z.string().uuid()).max(100) }))
     .query(async ({ input, ctx }) => {
       if (input.messageIds.length === 0) return { reactions: {} };
       const rows = await db
-        .select()
+        .select({
+          messageId: messageReactions.messageId,
+          userId: messageReactions.userId,
+          emoji: messageReactions.emoji,
+        })
         .from(messageReactions)
-        .where(inArray(messageReactions.messageId, input.messageIds));
+        .innerJoin(messages, eq(messages.id, messageReactions.messageId))
+        .innerJoin(channels, eq(channels.id, messages.channelId))
+        .where(
+          and(
+            inArray(messageReactions.messageId, input.messageIds),
+            isNull(messages.deletedAt),
+            channelVisibilityWhere(ctx.userId)
+          )
+        );
 
       // Aggregate: (messageId, emoji) → { count, reactedByMe }
       const agg = new Map<string, { count: number; reactedByMe: boolean }>();

@@ -282,8 +282,11 @@ describe("handleFrameOpen — a page asks to open an object, the console decides
     expect(
       handleFrameOpen({ source: FRAME, data: open("session") }, null, e)
     ).toBe(null);
+    // A kind no frame opens (a Settings section is the console's own door).
+    // An agent's page IS one from frame contract 50: the room opens the
+    // agent that answered (see "a run or an agent opens its page").
     expect(
-      handleFrameOpen({ source: FRAME, data: open("agent") }, FRAME, e)
+      handleFrameOpen({ source: FRAME, data: open("settings") }, FRAME, e)
     ).toBe(null);
     expect(
       handleFrameOpen(
@@ -293,6 +296,16 @@ describe("handleFrameOpen — a page asks to open an object, the console decides
       )
     ).toBe(null);
     expect(calls).toEqual([]);
+  });
+
+  it("a run or an agent opens its page (frame contract 50: the room's run summary and the agent that answered)", () => {
+    for (const kind of ["run", "agent"] as const) {
+      const { e, calls } = env();
+      expect(
+        handleFrameOpen({ source: FRAME, data: open(kind) }, FRAME, e)?.action
+      ).toBe("here");
+      expect(calls).toEqual([`here /open/${kind}/${ID}`]);
+    }
   });
 
   it("no recent activation: a page cannot move the reader on its own", () => {

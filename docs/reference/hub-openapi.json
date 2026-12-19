@@ -7044,6 +7044,30 @@
               "type": "object",
               "properties": {
                 "provider": { "type": "string" },
+                "sourceName": { "type": "string" },
+                "landsScope": {
+                  "type": "string",
+                  "enum": ["pod", "workspace", "channel"]
+                },
+                "lastImport": {
+                  "type": "object",
+                  "properties": {
+                    "proposalId": { "type": "string" },
+                    "decision": {
+                      "type": "string",
+                      "enum": ["approved", "declined"]
+                    }
+                  },
+                  "required": ["proposalId", "decision"]
+                },
+                "firstImportTruncated": {
+                  "type": "object",
+                  "properties": {
+                    "itemLimit": { "type": "number" },
+                    "windowDays": { "type": "number" }
+                  },
+                  "required": ["itemLimit", "windowDays"]
+                },
                 "connectionId": { "type": "string" },
                 "workspaceId": { "type": ["string", "null"] },
                 "kind": { "type": "string" },
@@ -7089,7 +7113,8 @@
                     "skippedByRule": {
                       "type": "object",
                       "additionalProperties": { "type": "number" }
-                    }
+                    },
+                    "unchanged": { "type": "number" }
                   },
                   "required": ["fetched", "created", "merged", "skipped"]
                 },
@@ -7127,9 +7152,24 @@
                         "kind_missing",
                         "not_connected",
                         "do_not_contact",
+                        "rate_limited",
+                        "provider_setup",
                         "unknown"
                       ]
                     },
+                    "remedy": {
+                      "type": "string",
+                      "enum": [
+                        "reconnect",
+                        "provider_setup",
+                        "permission",
+                        "rate_limit",
+                        "temporary",
+                        "our_bug"
+                      ]
+                    },
+                    "retryAt": { "type": "string" },
+                    "setupUrl": { "type": "string" },
                     "enableProposalId": { "type": "string" },
                     "resolved": { "type": "boolean", "enum": [true] },
                     "next": {
@@ -7157,6 +7197,7 @@
               },
               "required": [
                 "provider",
+                "sourceName",
                 "workspaceId",
                 "kind",
                 "enabled",
@@ -7967,6 +8008,29 @@
           "leaseMs",
           "agents",
           "unreadable"
+        ]
+      },
+      "ComputerWakesWait": {
+        "allOf": [
+          { "$ref": "#/components/schemas/ComputerWakes" },
+          {
+            "type": "object",
+            "properties": {
+              "wait": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": ["changed", "timeout"]
+                  },
+                  "nextSince": { "type": "string" },
+                  "waitedSeconds": { "type": "integer" }
+                },
+                "required": ["status", "nextSince", "waitedSeconds"]
+              }
+            },
+            "required": ["wait"]
+          }
         ]
       },
       "DeviceReportAck": {
@@ -14159,7 +14223,8 @@
                         "reimport": {
                           "type": "object",
                           "additionalProperties": {}
-                        }
+                        },
+                        "deduplicated": { "type": "boolean", "enum": [true] }
                       }
                     },
                     "sessionId": { "type": ["string", "null"] },
@@ -24394,7 +24459,7 @@
             }
           },
           "424": {
-            "description": "Failed dependency — a client-actionable connection failure (auth expired/absent, or a missing target). Body carries errorClass + providerRef so the caller can offer a reconnect path.",
+            "description": "Failed dependency — a client-actionable connection failure (auth expired/absent, or a missing target), or a provider-side setup (`code: PROVIDER_SETUP`, the provider's own `setupUrl` when it named one). Body carries errorClass + providerRef so the caller can offer a reconnect path.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -24402,7 +24467,7 @@
             }
           },
           "429": {
-            "description": "A pod app asked for an outward intent too often (30 per hour per key and intent): `retryAfter` seconds.",
+            "description": "A pod app asked for an outward intent too often (30 per hour per key and intent): `retryAfter` seconds. Or the provider asked to wait (`code: RATE_LIMITED`, `retryAt` when it named a time).",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -63945,6 +64010,78 @@
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/ComputerWakes" }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "403": {
+            "description": "Not this computer's own key, or no hub-protocol.read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "426": {
+            "description": "Its Synap CLI is older than this pod takes: run `synap update` on it",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CliOutdated" }
+              }
+            }
+          },
+          "503": {
+            "description": "The agents could not be read",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/computers/me/wakes/wait": {
+      "get": {
+        "tags": ["Computers"],
+        "summary": "Wait until this computer's waker has news",
+        "description": "The long-poll of `GET /computers/me/wakes`: the same caller (a connected computer's own key only), the same lease, the same list. Answers as soon as there is news for the waker after `since` (new input or a new hand on a session nobody runs, an event the wake rule rings for its agent, the list itself changing, the \"Wakes agents\" switch turned), else after `waitSeconds` (1-90, default 50). The lease is renewed while it waits; `wait.nextSince` is the next `since`.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "schema": { "type": "integer", "minimum": 1, "maximum": 90 },
+            "required": false,
+            "name": "waitSeconds",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string" },
+            "required": false,
+            "name": "since",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The agents to start, and how the wait ended",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ComputerWakesWait" }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
               }
             }
           },

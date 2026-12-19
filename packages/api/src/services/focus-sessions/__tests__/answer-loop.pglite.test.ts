@@ -52,6 +52,8 @@ const h = vi.hoisted(() => ({
   /** Binding verbs the loop-back door ran (`executeCapability`, captured). */
   sends: [] as Array<Record<string, unknown>>,
   sendResult: null as null | Record<string, unknown>,
+  /** What the IS turn door answers (false = it could not queue the turn). */
+  triggerAnswer: true,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -137,7 +139,7 @@ vi.mock("../../capabilities/execute-capability.js", () => ({
 vi.mock("../../../utils/trigger-auto-respond.js", () => ({
   triggerAutoRespond: async (p: Record<string, unknown>) => {
     h.triggers.push(p);
-    return true;
+    return h.triggerAnswer;
   },
 }));
 
@@ -157,7 +159,13 @@ import {
   links,
   tools,
   playbookRuns,
+  createWait,
+  db,
 } from "@synap/database";
+import {
+  ANSWER_WAKE_WAIT_ORIGIN,
+  sessionWakeWaitInput,
+} from "../session-wake-waits.js";
 import { postChannelMessage } from "../../messaging/post-message.js";
 import { FOCUS_SESSION_SLOT_ANSWERED_EVENT_TYPE } from "../lifecycle-events.js";
 import { recordOwnerRoomReply } from "../session-answer.js";
@@ -445,6 +453,7 @@ describe("the answer loop", () => {
     h.triggers.length = 0;
     h.sends.length = 0;
     h.sendResult = null;
+    h.triggerAnswer = true;
   });
 
   // ── persistence ────────────────────────────────────────────────────────────
@@ -861,6 +870,104 @@ describe("the answer loop", () => {
       userMessageId: messageId,
       agentType: "researcher",
     });
+  });
+
+  // ── a run that ended blocked on its question (D4a) ─────────────────────
+
+  /** What a run ending blocked on the person binds (`session-wake-waits.ts`, whose own suite drives the producer). */
+  async function answerWakeWait(sessionId: string): Promise<void> {
+    const bound = await createWait(
+      db,
+      sessionWakeWaitInput(
+        {
+          sessionId,
+          userId: OWNER,
+          workspaceId: null,
+          part: `answer:${LABEL.toLowerCase()}`,
+          until: { moves: `answer:${sessionId}/${LABEL}` },
+          idempotencyKey: `answer-wake:${sessionId}:run-1`,
+          reason: "The person answered.",
+          origin: ANSWER_WAKE_WAIT_ORIGIN,
+          lapsesAt: new Date(Date.now() + 86_400_000),
+        },
+        new Date()
+      )
+    );
+    expect(bound.status).toBe("created");
+  }
+  const answerWakeWaitsOf = async (sessionId: string) =>
+    (
+      await q<{
+        state: string;
+        outcome_code: string | null;
+        until_at: string | Date | null;
+      }>(
+        `select state, outcome_code, until_at from waits where subject_id = $1 and origin = $2`,
+        [sessionId, ANSWER_WAKE_WAIT_ORIGIN]
+      )
+    ).rows;
+
+  it("a run that ended blocked on this question: the door wakes the agent ONCE, then ends the run's Wait on the answer", async () => {
+    const { sessionId, channelId } = await seed({
+      blockedReason: "credential",
+    });
+    await answerWakeWait(sessionId);
+    await hubQuestion(channelId, IS_AGENT);
+    const res = await send(
+      app(),
+      "POST",
+      `/focus-sessions/${sessionId}/outputs/answer`,
+      { expectedLabel: LABEL, text: "EU account, please" }
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      triggered: true,
+      wokeAgentType: "researcher",
+    });
+    // The door woke the agent; the Wait was ended, so it never wakes it too.
+    expect(h.triggers).toHaveLength(1);
+    expect(await answerWakeWaitsOf(sessionId)).toMatchObject([
+      { state: "cancelled", outcome_code: "answer_woke" },
+    ]);
+  });
+
+  it("the door's wake FAILED: the run's Wait stays, claimed, so it wakes the agent once its claim runs out", async () => {
+    const { sessionId, channelId } = await seed({
+      blockedReason: "credential",
+    });
+    await answerWakeWait(sessionId);
+    await hubQuestion(channelId, IS_AGENT);
+    h.triggerAnswer = false;
+    const res = await send(
+      app(),
+      "POST",
+      `/focus-sessions/${sessionId}/outputs/answer`,
+      { expectedLabel: LABEL, text: "EU account, please" }
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ triggered: false });
+    const [wait] = await answerWakeWaitsOf(sessionId);
+    expect(wait).toMatchObject({ state: "waiting", outcome_code: null });
+    // Held by the door's claim, which runs out: then its tick sends it.
+    expect(new Date(wait!.until_at!).getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it("wake:false (the send starts its own turn): the answered slot's Wait is ended, so it never starts a second turn", async () => {
+    const { sessionId, channelId } = await seed();
+    await answerWakeWait(sessionId);
+    await hubQuestion(channelId, IS_AGENT);
+    const r = await recordOwnerRoomReply({
+      channelId,
+      messageId: randomUUID(),
+      content: "EU",
+      userId: OWNER,
+      wake: false,
+    });
+    expect(r).toMatchObject({ status: "answered", slot: "answered" });
+    expect(h.triggers).toHaveLength(0);
+    expect(await answerWakeWaitsOf(sessionId)).toMatchObject([
+      { state: "cancelled", outcome_code: "answer_turn" },
+    ]);
   });
 
   /**
