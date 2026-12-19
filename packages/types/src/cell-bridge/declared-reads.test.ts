@@ -6,6 +6,9 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  CELL_BRIDGE_DECLARED_MAX,
+  CELL_BRIDGE_READ_OPS,
+  RENDERER_BUNDLE_DECLARED_READS_MAX,
   cellBridgeOpsNamedIn,
   isReadDeclared,
   parseDeclaredReads,
@@ -65,6 +68,22 @@ describe("parseDeclaredReads: a subset of the ceiling", () => {
       ).ok
     ).toBe(false);
   });
+
+  it("a renderer bundle's declaration is held to the read ceiling's size, derived from it (finding cc552a04)", () => {
+    const ops = Object.keys(CELL_BRIDGE_READ_OPS);
+    expect(RENDERER_BUNDLE_DECLARED_READS_MAX).toBe(ops.length);
+    expect(ops.length).toBeGreaterThan(CELL_BRIDGE_DECLARED_MAX);
+    const all = ops.map((op) => ({ op }));
+    // Hand-written (the default cap): refused past 50.
+    expect(parseDeclaredReads(all)).toEqual({
+      ok: false,
+      error: `\`reads\` holds at most ${CELL_BRIDGE_DECLARED_MAX} entries.`,
+    });
+    // A bundle's (the whole ceiling): taken; one more is refused.
+    const bundle = { max: RENDERER_BUNDLE_DECLARED_READS_MAX };
+    expect(parseDeclaredReads(all, bundle)).toEqual({ ok: true, value: all });
+    expect(parseDeclaredReads([...all, { op: ops[0] }], bundle).ok).toBe(false);
+  });
 });
 
 describe("parseDeclaredWrites", () => {
@@ -102,6 +121,10 @@ describe("storedDeclaredReads", () => {
   it("a stored value that does not parse declares nothing allowed, never undeclared", () => {
     expect(storedDeclaredReads([{ op: "users.list" }])).toEqual([]);
     expect(storedDeclaredReads("everything")).toEqual([]);
+  });
+  it("a renderer bundle's stored declaration over 50 is read whole, never as nothing allowed (cc552a04)", () => {
+    const all = Object.keys(CELL_BRIDGE_READ_OPS).map((op) => ({ op }));
+    expect(storedDeclaredReads(all)).toEqual(all);
   });
 });
 

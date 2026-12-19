@@ -142,8 +142,12 @@ import {
 } from "@synap/database/schema";
 import { officialContentHash } from "@synap/jobs/workers/marketplace-source-verify.js";
 import {
+  CELL_BRIDGE_DECLARED_MAX,
+  CELL_BRIDGE_READ_OPS,
+  RENDERER_BUNDLE_DECLARED_READS_MAX,
   cellDeclaresInput,
   cellPresentation,
+  storedDeclaredReads,
 } from "@synap-core/types/cell-bridge";
 import {
   installRendererBundle,
@@ -802,6 +806,48 @@ describe("kept versions (D7) and requirements", () => {
     await expect(
       installRendererBundle(met, opts("v-z"))
     ).resolves.toMatchObject({ version: "v-z" });
+  });
+
+  it("a bundle whose read ops are over a hand-written declaration's 50 and within the read ceiling installs, every cell declaring them all (finding cc552a04)", async () => {
+    // Synap's own bundle reached 62 read ops; every pod refused it with
+    // "`reads` holds at most 50 entries." A bundle's declaration is the set
+    // of read ops it calls: it is held to the read ceiling's size instead.
+    const readOps = Object.keys(CELL_BRIDGE_READ_OPS);
+    expect(RENDERER_BUNDLE_DECLARED_READS_MAX).toBe(readOps.length);
+    expect(readOps.length).toBeGreaterThan(CELL_BRIDGE_DECLARED_MAX + 5);
+    const many = readOps.slice(0, CELL_BRIDGE_DECLARED_MAX + 5);
+    const def = { ...bundle(), requires: { bridgeOps: many } };
+    await expect(
+      installRendererBundle(def, opts("v-many"))
+    ).resolves.toMatchObject({ version: "v-many" });
+    const rows = (
+      await h.client!.query<{ reads: unknown }>(
+        `select reads from widget_definitions`
+      )
+    ).rows;
+    expect(rows.length).toBe(def.cells.length);
+    for (const row of rows) {
+      // Stored whole, and the frame read door reads every one of them back
+      // (a list it could not parse would refuse every read).
+      const declared = storedDeclaredReads(row.reads) ?? [];
+      expect(declared.map((r) => r.op).sort()).toEqual([...many].sort());
+    }
+
+    // The whole ceiling installs too; an op outside it is still refused.
+    await expect(
+      installRendererBundle(
+        { ...bundle(), requires: { bridgeOps: readOps } },
+        opts("v-all")
+      )
+    ).resolves.toMatchObject({ version: "v-all" });
+    expect(
+      reasonOf(
+        await installRendererBundle(
+          { ...bundle(), requires: { bridgeOps: [...many, "pods.teleport"] } },
+          opts("v-out")
+        ).catch((e) => e)
+      )
+    ).toBe(RENDERER_BUNDLE_REQUIRES_UNMET);
   });
 });
 
