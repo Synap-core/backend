@@ -57,6 +57,15 @@ import { useFrameLinkDoor } from "../object/content/frame-link-door";
 import { useFrameModuleDoor } from "../object/content/frame-module-door";
 import { frameT } from "../object/content/frame-copy";
 
+/**
+ * Where the bar sits, open: the overlay over the page and the box the cell
+ * draws in. Shared with the field drawn while the cell starts
+ * (`CommandBarStarting`), so the hand-over to the cell does not move.
+ */
+export const COMMAND_BAR_OVERLAY_CLASS =
+  "fixed inset-0 z-[60] flex items-start justify-center bg-black/40 pt-[12vh]";
+export const COMMAND_BAR_BOX_CLASS = "relative w-[min(760px,92vw)]";
+
 /** The bar's height until the cell says its own, and the most it takes. */
 export const COMMAND_BAR_INITIAL_HEIGHT = 440;
 export const COMMAND_BAR_MAX_VIEWPORT = 0.72;
@@ -302,7 +311,7 @@ export function CommandBarFrame({
         aria-hidden={open ? undefined : true}
         className={
           open
-            ? "fixed inset-0 z-[60] flex items-start justify-center bg-black/40 pt-[12vh]"
+            ? COMMAND_BAR_OVERLAY_CLASS
             : "pointer-events-none fixed left-0 top-0 h-px w-px overflow-hidden opacity-0"
         }
         onMouseDown={(e) => {
@@ -316,7 +325,7 @@ export function CommandBarFrame({
           // Placement only: the cell draws its own surface (field, list,
           // card). A card here too drew a box around the palette's own
           // (founder, 11 Dec 2026). Width for a one-list palette.
-          className="relative w-[min(760px,92vw)]"
+          className={COMMAND_BAR_BOX_CLASS}
         >
           {guard("start")}
           {srcDoc && (
