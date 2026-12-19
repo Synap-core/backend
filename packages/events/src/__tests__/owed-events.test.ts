@@ -122,6 +122,8 @@ vi.mock("../reactors.js", async (importOriginal) => ({
   ],
 }));
 vi.mock("../side-effects.js", () => ({
+  // The real id (side-effects.ts): a logged message fact reaches this reactor alone.
+  SEARCH_INDEX_REACTOR_ID: "search-index",
   fanOutSideEffects: async (payload: any, skip: ReadonlySet<string>) => {
     // The context the reactors run in (the row's, never the request's).
     const ctx = await import("@synap/database");
@@ -673,6 +675,8 @@ describe("an explicit type (message.sent: its subject is the channel)", () => {
   it("is appended under that type, and reaches the search-index reactor ALONE, as its message (finding ff0173a7)", async () => {
     h.rows.set("fact-1", messageRow("message.sent"));
     await dispatchOwed("fact-1");
+    // A throw inside the delivery is swallowed into a warning: none here.
+    expect(h.warn).not.toHaveBeenCalled();
     expect(h.appended).toHaveLength(1);
     expect(h.appended[0]).toMatchObject({
       id: "fact-1",
