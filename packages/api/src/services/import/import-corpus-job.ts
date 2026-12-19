@@ -419,6 +419,7 @@ export async function runImportCorpusJob(
     ...(res.reimport
       ? { reimport: res.reimport as unknown as Record<string, unknown> }
       : {}),
+    ...(res.deduplicated ? { deduplicated: true as const } : {}),
   };
   // The same projection on the run session, where the run page reads it.
   await recordRun(res.sessionId ?? p.sessionId ?? null, p.userId, {
@@ -430,7 +431,7 @@ export async function runImportCorpusJob(
         ? { filesFailed: output.filesFailed }
         : {}),
     }),
-    result: { ...output, ...(res.deduplicated ? { deduplicated: true } : {}) },
+    result: { ...output },
   });
   // A re-run with nothing to file: its run is done (its result, `reimport`
   // included, is on the run), not left hanging with a room that says nothing

@@ -52,6 +52,7 @@ import {
   handOverPodOwnership,
   PodOwnershipHandoverError,
   users,
+  readPodUserAccess,
   DEFAULT_POD_GOVERNANCE_MODE,
   setPodGovernanceMode,
 } from "@synap/database";
@@ -63,7 +64,11 @@ import {
   backfillManagedPodSynapAiReach,
   grantSynapAiDefaultReach,
 } from "../../services/synap-ai-ceiling.js";
-import { logger, notifyCpInviteLifecycle } from "./helpers.js";
+import {
+  logger,
+  notifyCpInviteLifecycle,
+  type CpOwnershipChange,
+} from "./helpers.js";
 
 type InviteRow = typeof invites.$inferSelect;
 type MemberRole = "owner" | "editor" | "viewer";
@@ -412,12 +417,7 @@ async function acceptOwnershipInvite(
     ownerName: newOwner?.name ?? newOwner?.email ?? invite.email,
     inviteId: invite.id,
   });
-  void notifyCpInviteLifecycle({
-    inviteToken: invite.token,
-    event: "accepted",
-    actorEmail: user.email,
-    actorUserId: user.id,
-  });
+  void tellCpOwnershipChanged(invite, user);
   await giveSynapAiDefaultReach(user.id);
   // A managed pod is handed over in the pod's default mode (founder, 17 Dec
   // 2026: optimistic, no friction for the new owner), whatever its builder
@@ -457,4 +457,51 @@ async function acceptOwnershipInvite(
     workspacesJoined: handover.spaceIds.length,
     becameOwner: true,
   };
+}
+
+/**
+ * Tell the CP the ownership invite was accepted AND who owns the pod now
+ * (access model I1: before this the CP only heard "accepted" and kept the old
+ * owner as its owner). Sent: the pod's own access projection of the new owner
+ * and of the previous owner (`readPodUserAccess`, the one projection every
+ * federation door returns), read after the hand-over committed. The CP finds
+ * the new owner by the invite's email on its side, never by this pod's ids.
+ *
+ * The hand-over has committed when this runs: a failed read is logged and the
+ * acceptance still goes, without the change (the CP then keeps the old owner
+ * until the new one links through claim-access).
+ */
+async function tellCpOwnershipChanged(
+  invite: InviteRow,
+  user: { id: string; email?: string | null }
+): Promise<void> {
+  let ownership: CpOwnershipChange | undefined;
+  try {
+    const [ownerAccess, previousAccess, previous] = await Promise.all([
+      readPodUserAccess(user.id, db),
+      readPodUserAccess(invite.invitedBy, db),
+      db.query.users.findFirst({
+        where: eq(users.id, invite.invitedBy),
+        columns: { email: true },
+      }),
+    ]);
+    ownership = {
+      ownerAccess,
+      previousOwner: previous?.email
+        ? { email: previous.email, access: previousAccess }
+        : null,
+    };
+  } catch (err) {
+    logger.error(
+      { err, inviteId: invite.id },
+      "The pod changed hands, but its access could not be read for the control plane; it hears the acceptance without the new owner"
+    );
+  }
+  await notifyCpInviteLifecycle({
+    inviteToken: invite.token,
+    event: "accepted",
+    actorEmail: user.email ?? undefined,
+    actorUserId: user.id,
+    ownership,
+  });
 }

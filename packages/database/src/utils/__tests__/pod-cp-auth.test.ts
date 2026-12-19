@@ -96,6 +96,11 @@ describe("podCpAuthHeaders", () => {
     });
   });
 
+  it("no legacy named = no fallback: a pod with no enrollment gets null, whatever credential it holds", async () => {
+    expect(process.env.SYNAP_POD_INTERNAL_KEY).toBe("test-internal-key");
+    expect(await podCpAuthHeaders({ purpose: "github" })).toBeNull();
+  });
+
   it("an enrolled pod signs a fresh pod JWT per call, for the recorded CP issuer and the purpose", async () => {
     writeFileSync(
       ENROLL,

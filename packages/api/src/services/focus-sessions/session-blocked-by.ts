@@ -55,7 +55,13 @@ import {
   links,
   liveLinkWhere,
 } from "@synap/database";
-import { DEPENDENCY_LINK_TYPE } from "@synap-core/types/connections";
+import {
+  DEPENDENCY_LINK_TYPE,
+  parseSessionBlockerRef,
+  RELEASE_ON_KEY,
+  RELEASE_ON_PROBLEM,
+  releaseOnOf,
+} from "@synap-core/types/connections";
 import {
   closesDependencyCycle,
   dropDependencyEdge,
@@ -81,6 +87,11 @@ export interface BlockerEdgeInput {
   attribution?: LinkAttribution;
   /** A removal: why it stops holding, kept on the released edge (L5). */
   reason?: string;
+  /**
+   * The pull request whose MERGE releases the edge, in its stored spelling
+   * (`parseReleaseOn`); absent = released when the blocker delivers.
+   */
+  releaseOn?: string | null;
 }
 
 export type BlockerEdgeResult =
@@ -99,7 +110,18 @@ export type BlockerEdgeResult =
        */
       linkId?: string;
     }
-  | { linked: false; reason: "not_found" | "self_blocker" | "cycle" };
+  | {
+      linked: false;
+      reason: "not_found" | "self_blocker" | "cycle" | "release_differs";
+    };
+
+/**
+ * The refusal of a PR release on a pair that is already linked with another
+ * release (a different PR, or none: released by the blocker delivering).
+ * The link is insert-only, so the new release would be dropped unsaid.
+ */
+export const RELEASE_DIFFERS_ERROR =
+  "This session already waits on that session, released by something else (another PR, or that session delivering). An existing link keeps its release: drop it first (removeBlockedBySessionIds), then add it with the PR.";
 
 export type RemoveBlockerResult =
   | { removed: true }
@@ -146,12 +168,24 @@ async function bothOwned(
  * ownership query at a call site. On success, also hands back the BLOCKED
  * session's `workspaceId`, so a caller judging governance can do so in the
  * SAME workspace the edge will be stamped with, without a second query.
+ *
+ * With `releaseOn`: a pair already linked with ANOTHER release (another PR,
+ * or none) is refused (`release_differs`): the write is insert-only, so the
+ * asked release would be dropped while the door said `linked`. The same PR
+ * again is idempotent; a plain add on a PR-released link is too (it asks
+ * nothing the link does not already hold).
  */
 export async function validateSessionBlocker(
-  input: Pick<BlockerEdgeInput, "sessionId" | "blockerSessionId" | "userId">
+  input: Pick<
+    BlockerEdgeInput,
+    "sessionId" | "blockerSessionId" | "userId" | "releaseOn"
+  >
 ): Promise<
   | { ok: true; workspaceId: string | null }
-  | { ok: false; reason: "not_found" | "self_blocker" | "cycle" }
+  | {
+      ok: false;
+      reason: "not_found" | "self_blocker" | "cycle" | "release_differs";
+    }
 > {
   if (input.sessionId === input.blockerSessionId) {
     return { ok: false, reason: "self_blocker" };
@@ -173,6 +207,25 @@ export async function validateSessionBlocker(
     })
   ) {
     return { ok: false, reason: "cycle" };
+  }
+  if (input.releaseOn) {
+    const [live] = await db
+      .select({ metadata: links.metadata })
+      .from(links)
+      .where(
+        and(
+          liveLinkWhere(),
+          eq(links.fromType, "session"),
+          eq(links.fromId, input.sessionId),
+          eq(links.toType, "session"),
+          eq(links.toId, input.blockerSessionId),
+          eq(links.linkType, DEPENDENCY_LINK_TYPE)
+        )
+      )
+      .limit(1);
+    if (live && releaseOnOf(live.metadata) !== input.releaseOn) {
+      return { ok: false, reason: "release_differs" };
+    }
   }
   return { ok: true, workspaceId: owned.workspaceId };
 }
@@ -203,6 +256,9 @@ export async function addSessionBlocker(
     // the edge with, so it never depends on which door created it.
     workspaceId: valid.workspaceId,
     createdBy: input.userId,
+    ...(input.releaseOn
+      ? { metadata: { [RELEASE_ON_KEY]: input.releaseOn } }
+      : {}),
     attribution: input.attribution,
   });
 
@@ -224,7 +280,13 @@ export type CreateTimeBlockerReport =
   | {
       blockerSessionId: string;
       status: "failed";
-      reason: "not_found" | "self_blocker" | "cycle" | "denied" | "error";
+      reason:
+        | "not_found"
+        | "self_blocker"
+        | "cycle"
+        | "release_differs"
+        | "denied"
+        | "error";
       message?: string;
     };
 
@@ -246,6 +308,11 @@ export type CreateTimeBlockerReport =
  *     `applyApprovedBlockedBy` through the owner floor.
  *   - absent (a human, or an APPROVED create proposal — the approval is the
  *     human decision) → written directly, like tRPC `addBlocker`.
+ *
+ * An id may carry the PR whose merge releases its edge,
+ * `<session id>:pr:<owner/name>#<n>` (`parseSessionBlockerRef`); it is
+ * reported under the bare session id, and a proposal carries it as the edge's
+ * `metadata.releaseOn`.
  */
 export async function addCreateTimeBlockers(input: {
   sessionId: string;
@@ -255,18 +322,34 @@ export async function addCreateTimeBlockers(input: {
   agentUserId?: string | null;
 }): Promise<CreateTimeBlockerReport[]> {
   const reports: CreateTimeBlockerReport[] = [];
-  for (const blockerSessionId of [...new Set(input.blockerSessionIds)]) {
+  for (const ref of [...new Set(input.blockerSessionIds)]) {
+    const parsed = parseSessionBlockerRef(ref);
+    const blockerSessionId = parsed?.id ?? ref;
+    if (!parsed) {
+      reports.push({
+        blockerSessionId,
+        status: "failed",
+        reason: "error",
+        message: RELEASE_ON_PROBLEM,
+      });
+      continue;
+    }
+    const releaseOn = parsed.releaseOn;
     try {
       const valid = await validateSessionBlocker({
         sessionId: input.sessionId,
         blockerSessionId,
         userId: input.userId,
+        releaseOn,
       });
       if (!valid.ok) {
         reports.push({
           blockerSessionId,
           status: "failed",
           reason: valid.reason,
+          ...(valid.reason === "release_differs"
+            ? { message: RELEASE_DIFFERS_ERROR }
+            : {}),
         });
         continue;
       }
@@ -289,6 +372,7 @@ export async function addCreateTimeBlockers(input: {
             toType: "session",
             toId: blockerSessionId,
             linkType: DEPENDENCY_LINK_TYPE,
+            ...(releaseOn ? { metadata: { [RELEASE_ON_KEY]: releaseOn } } : {}),
           },
         });
         if ("denied" in perm && perm.denied) {
@@ -314,6 +398,7 @@ export async function addCreateTimeBlockers(input: {
         sessionId: input.sessionId,
         blockerSessionId,
         userId: input.userId,
+        ...(releaseOn ? { releaseOn } : {}),
         attribution: {
           agentUserId: input.agentUserId,
           proposalId: receiptId,
@@ -331,7 +416,14 @@ export async function addCreateTimeBlockers(input: {
       reports.push(
         result.linked
           ? { blockerSessionId, status: "linked", inserted: result.inserted }
-          : { blockerSessionId, status: "failed", reason: result.reason }
+          : {
+              blockerSessionId,
+              status: "failed",
+              reason: result.reason,
+              ...(result.reason === "release_differs"
+                ? { message: RELEASE_DIFFERS_ERROR }
+                : {}),
+            }
       );
     } catch (err) {
       reports.push({

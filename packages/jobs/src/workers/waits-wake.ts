@@ -5,8 +5,9 @@
  * job, never on the producer's path.
  *
  * Kept apart from the evaluator so the producers (hold-resume's AI wake, the
- * api's observation and answer doors) import a queue name and a send, not the
- * evaluator and what it imports.
+ * api's answer door) import a queue name and a send, not the evaluator and
+ * what it imports. An observation reaches its Waits through the Waits
+ * reactor (`waits.ts`), from its owed delivery.
  *
  * Best-effort, like the hold-resume sends beside it: a failed send is logged
  * and the minute tick's safety net (every 10 minutes) evaluates every waiting

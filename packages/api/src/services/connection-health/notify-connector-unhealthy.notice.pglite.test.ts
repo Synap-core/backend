@@ -60,7 +60,18 @@ vi.mock("../../notifications/expo-push.js", () => ({
 vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
   emitChatEvent: () => undefined,
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: async () => undefined }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: async () => undefined,
+  // The notification's fact is owed in its transaction (E-β2): stubbed here.
+  oweEvent: async () => ({
+    id: crypto.randomUUID(),
+    at: new Date(),
+    type: "notification.created.completed",
+    duplicate: false,
+  }),
+  dispatchOwed: async () => 0,
+}));
 vi.mock("../channels/channel-origin.js", () => ({
   recordChannelOrigin: async () => undefined,
 }));

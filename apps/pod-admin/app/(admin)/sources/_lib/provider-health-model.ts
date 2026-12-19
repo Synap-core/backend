@@ -18,6 +18,8 @@
 export interface ProviderRow {
   id: string;
   displayName: string;
+  /** The ONE name of the source (the service, never the broker: defect 6). */
+  sourceName: string;
   connected: boolean;
   pendingInstall: { proposalIds: string[] } | null;
 }
@@ -56,13 +58,13 @@ export function providerHealth(answer: ProvidersAnswer): ProviderHealthView {
     if (p.pendingInstall) {
       byId.set(p.id, {
         id: p.id,
-        displayName: p.displayName,
+        displayName: p.sourceName,
         state: "pending_install",
       });
     } else if (p.connected) {
       byId.set(p.id, {
         id: p.id,
-        displayName: p.displayName,
+        displayName: p.sourceName,
         state: "connected",
       });
     }

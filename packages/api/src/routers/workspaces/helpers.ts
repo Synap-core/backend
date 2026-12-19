@@ -5,7 +5,13 @@
  */
 
 import { config, createLogger } from "@synap-core/core";
-import { db, eq, podCpAuthHeaders, users } from "@synap/database";
+import {
+  db,
+  eq,
+  podCpAuthHeaders,
+  users,
+  type PodUserAccess,
+} from "@synap/database";
 import type { InviteType } from "@synap/database/schema";
 import type { PackagePostWorkspaceBody } from "../../services/package-apply-post-workspace.js";
 import type { LoopDefinition, LoopPlaybookDef } from "@synap/playbooks";
@@ -363,12 +369,23 @@ export async function notifyCpInviteSync(input: {
   );
 }
 
+/**
+ * Who owns the pod after an accepted ownership invite ("Change the owner"):
+ * the pod's projection of the new owner and of the previous one. Read by the
+ * CP's `/internal/invites/lifecycle` (`recordPodOwnershipChange`).
+ */
+export type CpOwnershipChange = {
+  ownerAccess: PodUserAccess;
+  previousOwner: { email: string; access: PodUserAccess } | null;
+};
+
 export async function notifyCpInviteLifecycle(input: {
   inviteToken: string;
   event: "accepted" | "rejected" | "revoked" | "expired";
   actorEmail?: string;
   actorUserId?: string;
   reason?: string;
+  ownership?: CpOwnershipChange;
 }) {
   const cpUrl = config.server.controlPlaneUrl;
   if (!cpUrl) return;
@@ -379,6 +396,7 @@ export async function notifyCpInviteLifecycle(input: {
     actorEmail: input.actorEmail,
     actorUserId: input.actorUserId,
     reason: input.reason,
+    ...(input.ownership ? { ownership: input.ownership } : {}),
   };
   sendToCp(cpUrl, "/internal/invites/lifecycle", body).catch((err) =>
     logger.warn({ err }, "Failed to sync invite lifecycle to control plane")

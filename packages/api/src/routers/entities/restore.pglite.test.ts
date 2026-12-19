@@ -20,10 +20,10 @@ import { randomUUID } from "node:crypto";
 const holder = vi.hoisted(() => ({
   db: undefined as unknown,
   gate: undefined as unknown as import("vitest").Mock,
-  recorded: undefined as unknown as import("vitest").Mock,
+  /** The facts the doors OWE (durable events E-gamma). */
+  facts: [] as Array<Record<string, unknown>>,
 }));
 holder.gate = vi.fn();
-holder.recorded = vi.fn(async () => null);
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -39,11 +39,17 @@ vi.mock("@synap/database", async (importOriginal) => {
   });
   return mocked;
 });
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
-  getBoss: () => ({ send: async () => null }),
-}));
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { captureOwedFacts } = await import("../../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...captureOwedFacts(actual, (f) => holder.facts.push(f)),
+    emitSideEffects: vi.fn(async () => undefined),
+    getBoss: () => ({ send: async () => null }),
+    dispatchOwed: async () => 0,
+  };
+});
 vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   checkPermissionOrPropose: (...a: unknown[]) => holder.gate(...a),
@@ -59,10 +65,6 @@ vi.mock("../../utils/domain-event-bridge.js", async (importOriginal) => ({
 vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   auditLog: vi.fn(async () => undefined),
-}));
-vi.mock("../../utils/domain-mutation.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: (...a: unknown[]) => holder.recorded(...a),
 }));
 vi.mock("../../utils/split-brain-service.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -93,6 +95,7 @@ import {
   projectMembers,
   podMembers,
   users,
+  eventOutbox,
   type db as DatabaseHandle,
 } from "@synap/database";
 
@@ -139,6 +142,7 @@ async function freshDb() {
     projectMembers,
     podMembers,
     users,
+    eventOutbox,
   ]) {
     await client.exec(ddlFor(table as unknown as PgTable));
   }
@@ -193,7 +197,7 @@ describe("entities.restore", () => {
     const id = await insertNote(client);
     holder.gate.mockReset();
     holder.gate.mockResolvedValue({ granted: true });
-    holder.recorded.mockClear();
+    holder.facts = [];
     const caller = await callerFor(database);
 
     await caller.delete({ id });
@@ -205,14 +209,13 @@ describe("entities.restore", () => {
       effect: { applied: "verified", rows: 1, ids: [id] },
     });
     expect(await deletedAt(client, id)).toBeNull();
-    expect(holder.recorded).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        subjectType: "entity",
-        action: "restore",
-        subjectId: id,
-        data: { profileSlug: "note" },
-      })
-    );
+    // Owed in the restore's own transaction (durable events E-gamma).
+    expect(holder.facts.at(-1)).toMatchObject({
+      subjectType: "entity",
+      action: "restore",
+      subjectId: id,
+      data: { profileSlug: "note" },
+    });
   });
 
   it("asks the same gate as delete, with the same inputs", async () => {

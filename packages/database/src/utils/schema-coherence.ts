@@ -1187,6 +1187,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "orchestrator_agent_id",
     addedBy: "0534_orchestrator_pointer.sql",
   },
+  // The person's "agents may push to GitHub" grant (0539). The github-pass
+  // door reads it on every pass, so a missing column 500s every agent push.
+  {
+    table: "user_preferences",
+    column: "agent_github_push",
+    addedBy: "0539_agent_github_push.sql",
+  },
   // A webhook subscription's creating key (0335). Every delivery selects it
   // to decide liveness + grant, so a missing column stops every webhook.
   {
@@ -2604,6 +2611,24 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "event_outbox",
     column: "parked_at",
     addedBy: "0502_event_outbox.sql",
+  },
+  // The events log's projections (0548, design 4bf699b6 L1). Absence means
+  // every insert into `events` fails (its triggers write them), and the
+  // release, watcher and liveness reads that join them fail.
+  {
+    table: "repo_state",
+    column: "event_at",
+    addedBy: "0548_event_projections.sql",
+  },
+  {
+    table: "session_activity",
+    column: "event_at",
+    addedBy: "0548_event_projections.sql",
+  },
+  {
+    table: "session_activity",
+    column: "subject_key",
+    addedBy: "0548_event_projections.sql",
   },
   // The scheduled jobs' run ledger (0532). Absence never fails a job (the
   // write is best-effort and logged), but the pod health tick then cannot

@@ -152,6 +152,31 @@ describe("path language", () => {
 
 // ── The reader ──────────────────────────────────────────────────────────────────
 
+describe("an event mapping may declare a series (Sources wave 9783abbc, defect 9)", () => {
+  it("accepts series {id, rule?}, refuses an unknown key in it; Google declares recurringEventId", () => {
+    const parsed = syncKindMappingSchema.parse(GOOGLE_EVENT_MAPPING) as {
+      record: { series?: { id: string; rule?: string } };
+    };
+    expect(parsed.record.series).toEqual({ id: "recurringEventId" });
+    const withRule = {
+      ...GOOGLE_EVENT_MAPPING,
+      record: {
+        ...(GOOGLE_EVENT_MAPPING as { record: object }).record,
+        series: { id: "seriesId", rule: "rrule" },
+      },
+    };
+    expect(syncKindMappingSchema.safeParse(withRule).success).toBe(true);
+    const bad = {
+      ...GOOGLE_EVENT_MAPPING,
+      record: {
+        ...(GOOGLE_EVENT_MAPPING as { record: object }).record,
+        series: { id: "seriesId", every: "week" },
+      },
+    };
+    expect(syncKindMappingSchema.safeParse(bad).success).toBe(false);
+  });
+});
+
 describe("readKindMapping", () => {
   it("runs the built-in mapping when the row declares none (the old metadata.sync shape)", () => {
     const read = readKindMapping("google", "email.thread", {

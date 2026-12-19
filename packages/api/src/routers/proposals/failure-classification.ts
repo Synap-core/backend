@@ -563,6 +563,10 @@ function rawFailureSentence(err: unknown, meta: ProposalFailureMeta): string {
       return "Couldn't apply — there's no connection for this yet.";
     case "transient":
       return "Couldn't apply — a temporary problem. Try again.";
+    case "rate_limited":
+      return "Couldn't apply — the other service asked to wait. Try again later.";
+    case "provider_setup":
+      return "Couldn't apply — something must be turned on in the other service first.";
     case "permission":
       return "Couldn't apply — it needs a permission you don't have yet.";
     case "target_missing":
@@ -592,6 +596,8 @@ export const CLASS_TRPC_CODE: Record<FailureErrorClass, TRPCError["code"]> = {
   auth: "UNAUTHORIZED",
   no_connection: "PRECONDITION_FAILED",
   transient: "TIMEOUT",
+  rate_limited: "TOO_MANY_REQUESTS",
+  provider_setup: "PRECONDITION_FAILED",
   permission: "FORBIDDEN",
   target_missing: "NOT_FOUND",
   kind_missing: "NOT_FOUND",

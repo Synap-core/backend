@@ -46,11 +46,13 @@ const MAX_ENTRIES = 5_000;
 /**
  * Default regex for response bodies that should never be cached. Matches the
  * common secret field names emitted by the hub protocol surface — kept in
- * sync with the auth/setup/vault routes. Add new field names here if a new
- * endpoint starts returning a one-shot secret.
+ * sync with the auth/setup/vault routes — and a JSON key named exactly
+ * `"token"` (every Hub response carrying one is a credential: magic link,
+ * device and key-request tokens, the IS delegation, the GitHub pass). Add new
+ * field names here if a new endpoint starts returning a one-shot secret.
  */
 export const DEFAULT_SECRET_BODY_PATTERN =
-  /\b(hubApiKey|subToken|apiKey|provisioningToken|sessionToken|secret|privateKey|kratosSecret)\b/i;
+  /\b(hubApiKey|subToken|apiKey|provisioningToken|sessionToken|secret|privateKey|kratosSecret)\b|"token"\s*:/i;
 
 interface CachedResponse {
   status: number;

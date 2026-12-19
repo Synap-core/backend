@@ -16,10 +16,36 @@ export const en = {
     "What it found waits for your review before anything lands.",
   "summary.synced": "Up to date. Last brought in {when}.",
   "summary.synced.never": "Up to date.",
-  "summary.failed": "Its last run failed.",
-  "summary.needs_reauth":
-    "Its sign-in expired: connect it again where you connected it.",
   "summary.paused": "It brings nothing in while paused.",
+  // A failure: ONE sentence per remedy, never the raw error (Sources wave
+  // 9783abbc, defect 5); the raw text is only behind "Details".
+  "failure.reconnect":
+    "Its sign-in to {service} no longer works: connect it again.",
+  "failure.provider_setup":
+    "{service} refuses until something is turned on in its own settings.",
+  "failure.provider_setup.member":
+    "{service} refuses until something is turned on in its own settings. Ask your pod admin to turn it on.",
+  "failure.permission":
+    "It needs a permission you can grant: its request waits for you.",
+  "failure.rate_limit":
+    "{service} asked to wait. Synap tries again on its own.",
+  "failure.rate_limit.until":
+    "{service} asked to wait. Synap tries again {when}.",
+  "failure.temporary":
+    "A temporary problem stopped its last run. Synap tries again on its own.",
+  "failure.our_bug":
+    "Its last run failed on our side, not yours. Synap tries again on its own.",
+  "failure.details": "Details",
+  "action.reconnect": "Connect again",
+  "action.provider_setup": "Open {service} setup",
+  "action.permission": "Review the request",
+  // A failure in a list: a few words.
+  "remedy.reconnect": "Sign-in no longer works",
+  "remedy.provider_setup": "Needs a setting turned on at {service}",
+  "remedy.permission": "Needs a permission",
+  "remedy.rate_limit": "{service} asked to wait",
+  "remedy.temporary": "A temporary problem",
+  "remedy.our_bug": "Failed on our side",
   "primary.choose": "Choose what comes in",
   "primary.reviewOne": "Review what waits",
   "primary.reviewMany": "Review {n} waiting",
@@ -43,7 +69,26 @@ export const en = {
   "in.skips": "Skips",
   "in.skipsNone": "Nothing: everything comes in",
   "in.landsIn": "Lands in",
-  "in.noSpace": "Your pod, in no space",
+  "in.pod": "Your pod: {kinds} belong to the whole pod, every space sees them",
+  "in.channel": "Your pod, as conversations: each one keeps its messages",
+  "in.unknown": "A space this page cannot read",
+  "space.pod": "your pod",
+  "in.more": "More about what comes in",
+  "in.lastImportDeclined":
+    "You declined what its last import found: none of it landed.",
+  "in.lastImportOpen": "See what you declined",
+  "in.truncated":
+    "Its first import stopped at {itemLimit} {kinds}: older ones of the last {windowDays} days were not brought in.",
+  "in.rateLimited":
+    "{service} stopped its last run early: some items may have been passed by.",
+  // Bring in again from a date (connectors.rereadKind).
+  "reread.open": "Bring in again from…",
+  "reread.title": "Bring {kinds} in again",
+  "reread.body":
+    "From the day you pick, it reads {kinds} again. What is already in the pod is matched, never duplicated; your rules still apply.",
+  "reread.date": "From",
+  "reread.submit": "Bring in again",
+  "reread.done": "It brings {kinds} in again from {date}.",
   "in.asks": "Asks first",
   "in.asks.yes": "Asks you first",
   "in.asks.no": "Lands without asking",
@@ -72,12 +117,16 @@ export const en = {
     "Nothing yet. What it found waits for your review; once you approve it, each item shows here with what it became.",
   "feed.emptyFiltered": "Nothing with this outcome in the last {days} days.",
   "feed.lastRunSkipped": "Its last run skipped {n}: {parts}",
+  "feed.unchanged": "Checked {n}, nothing changed",
+  "feed.repeats": "Repeats · next {date}",
+  "feed.repeatsNoNext": "Repeats",
   "feed.landedIn": "{noun} in {space}",
   "feed.waitingItems":
     "{n, plural, one {# item waits} other {# items wait}} for your review",
   "feed.byRule": "by {rule}",
   "feed.anItem": "An item",
   "feed.itemId": "Its id in {service}: {id}",
+  "feed.from": "from {sender}",
   "feed.extracted": "taken from an item not kept",
   "feed.gone": "no longer in the pod",
   // The trail (rail).
@@ -143,10 +192,33 @@ export const fr: Catalog<typeof en> = {
     "Ce qu’elle a trouvé attend votre revue avant que rien n’arrive.",
   "summary.synced": "À jour. Dernier apport {when}.",
   "summary.synced.never": "À jour.",
-  "summary.failed": "Son dernier passage a échoué.",
-  "summary.needs_reauth":
-    "Sa connexion a expiré : reconnectez-la là où vous l’aviez connectée.",
   "summary.paused": "Elle n’apporte rien tant qu’elle est en pause.",
+  "failure.reconnect":
+    "Sa connexion à {service} ne fonctionne plus : connectez-la à nouveau.",
+  "failure.provider_setup":
+    "{service} refuse tant qu’un réglage n’est pas activé de son côté.",
+  "failure.provider_setup.member":
+    "{service} refuse tant qu’un réglage n’est pas activé de son côté. Demandez à l’admin de votre serveur de l’activer.",
+  "failure.permission":
+    "Il lui faut une permission que vous pouvez accorder : sa demande vous attend.",
+  "failure.rate_limit":
+    "{service} a demandé d’attendre. Synap réessaie de lui-même.",
+  "failure.rate_limit.until":
+    "{service} a demandé d’attendre. Synap réessaie {when}.",
+  "failure.temporary":
+    "Un problème passager a arrêté son dernier passage. Synap réessaie de lui-même.",
+  "failure.our_bug":
+    "Son dernier passage a échoué de notre côté, pas du vôtre. Synap réessaie de lui-même.",
+  "failure.details": "Détails",
+  "action.reconnect": "Connecter à nouveau",
+  "action.provider_setup": "Ouvrir les réglages de {service}",
+  "action.permission": "Revoir la demande",
+  "remedy.reconnect": "La connexion ne fonctionne plus",
+  "remedy.provider_setup": "Un réglage à activer chez {service}",
+  "remedy.permission": "Une permission manque",
+  "remedy.rate_limit": "{service} a demandé d’attendre",
+  "remedy.temporary": "Un problème passager",
+  "remedy.our_bug": "Échec de notre côté",
   "primary.choose": "Choisir ce qui arrive",
   "primary.reviewOne": "Revoir ce qui attend",
   "primary.reviewMany": "Revoir les {n} en attente",
@@ -167,7 +239,26 @@ export const fr: Catalog<typeof en> = {
   "in.skips": "Ignore",
   "in.skipsNone": "Rien : tout arrive",
   "in.landsIn": "Arrive dans",
-  "in.noSpace": "Votre serveur, dans aucun espace",
+  "in.pod":
+    "Votre serveur : les {kinds} appartiennent à tout le serveur, chaque espace les voit",
+  "in.channel": "Votre serveur, en conversations : chacune garde ses messages",
+  "in.unknown": "Un espace que cette page ne peut pas lire",
+  "space.pod": "votre serveur",
+  "in.more": "Plus sur ce qui arrive",
+  "in.lastImportDeclined":
+    "Vous avez refusé ce que son dernier import a trouvé : rien n’en est arrivé.",
+  "in.lastImportOpen": "Voir ce que vous avez refusé",
+  "in.truncated":
+    "Son premier import s’est arrêté à {itemLimit} {kinds} : les plus anciens des {windowDays} derniers jours n’ont pas été apportés.",
+  "in.rateLimited":
+    "{service} a arrêté son dernier passage plus tôt : des éléments ont pu être sautés.",
+  "reread.open": "Apporter à nouveau depuis…",
+  "reread.title": "Apporter à nouveau les {kinds}",
+  "reread.body":
+    "À partir du jour choisi, elle relit les {kinds}. Ce qui est déjà dans le serveur est rapproché, jamais dupliqué ; vos règles s’appliquent toujours.",
+  "reread.date": "Depuis",
+  "reread.submit": "Apporter à nouveau",
+  "reread.done": "Elle apporte à nouveau les {kinds} depuis le {date}.",
   "in.asks": "Demande d’abord",
   "in.asks.yes": "Vous demande d’abord",
   "in.asks.no": "Arrive sans demander",
@@ -194,12 +285,16 @@ export const fr: Catalog<typeof en> = {
     "Rien pour l’instant. Ce qu’elle a trouvé attend votre revue ; une fois approuvé, chaque élément s’affiche ici avec ce qu’il est devenu.",
   "feed.emptyFiltered": "Rien avec ce résultat ces {days} derniers jours.",
   "feed.lastRunSkipped": "Son dernier passage en a ignoré {n} : {parts}",
+  "feed.unchanged": "{n} relus, rien n’a changé",
+  "feed.repeats": "Se répète · prochaine le {date}",
+  "feed.repeatsNoNext": "Se répète",
   "feed.landedIn": "{noun} dans {space}",
   "feed.waitingItems":
     "{n, plural, one {# élément attend} other {# éléments attendent}} votre revue",
   "feed.byRule": "par {rule}",
   "feed.anItem": "Un élément",
   "feed.itemId": "Son identifiant dans {service} : {id}",
+  "feed.from": "de {sender}",
   "feed.extracted": "tiré d’un élément non gardé",
   "feed.gone": "n’est plus dans le serveur",
   "trail.title": "Son parcours",

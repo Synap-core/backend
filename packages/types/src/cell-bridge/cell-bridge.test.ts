@@ -542,6 +542,17 @@ describe("the read allowlist", () => {
         "chat.members",
         "chat.mentionables",
         "chat.search",
+        "sessions.room",
+        // Frame contract 50: the room's doors.
+        "chat.reactions",
+        "chat.branches",
+        "chat.pins",
+        "chat.proposals",
+        "chat.slashables",
+        "users.me",
+        "files.image",
+        "sessions.outputs",
+        "chat.memberCandidates",
       ].sort()
     );
   });

@@ -8,7 +8,10 @@
  *    built-in rule `builtin:answer-reaches-its-question` on that fact, and
  *    the answer reaches the ONE question kind its slot is, with the fields
  *    the door wrote; a slot no kind is, or a refusal of "Choose an agent",
- *    routes nowhere; a kind that fails is logged, never retried; an answer a
+ *    routes nowhere; a kind REFUSED is final (`refused`), a PASSING fault
+ *    fails the job so pg-boss retries it (and the retry acts), and on the
+ *    last try the router gives up and tells the owner once; a real kind
+ *    that acted before the fault is safe on the retry; an answer a
  *    rule relayed (a cause that does not chain) still reaches its kind; an
  *    answer corrected (or its slot retired) before its job runs acts on
  *    nothing, and the newer answer's own job carries it;
@@ -140,7 +143,9 @@ vi.mock(
   })
 );
 
+import { TRPCError } from "@trpc/server";
 import { runHolder, setRunStatus } from "@synap/database";
+import { NotificationService } from "../../../notifications/NotificationService.js";
 import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import {
@@ -150,6 +155,8 @@ import {
 import { answerExpectedOutput } from "../../focus-sessions/answer-slot.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import {
+  ANSWER_NOT_ACTED_NOTIFICATION_TYPE,
+  AnswerNotActedYetError,
   QUESTION_KINDS,
   askReactionEffect,
   routeAnswerReactionEffect,
@@ -182,6 +189,14 @@ const UNCHAINED_RULE = "builtin:stopped-run-needs-you";
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
+/** pg-boss's retry limit for these jobs, as the worker reads it off the job. */
+const RETRY_LIMIT = 3;
+/** The job's try as pg-boss hands it out: `retryCount` retries so far. */
+const tryNo = (retryCount: number) => ({
+  retryCount,
+  retryLimit: RETRY_LIMIT,
+});
+
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
@@ -195,6 +210,11 @@ beforeAll(async () => {
   registerReactionEffect(routeAnswerReactionEffect);
   registerReactionEffect(askReactionEffect);
 }, 180_000);
+
+/** Each kind's REAL code, kept before the spies replace it. */
+const REAL_ANSWER = new Map(
+  QUESTION_KINDS.map((k) => [k, k.answer?.bind(k)] as const)
+);
 
 /** Each kind's own code, spied (its own suite drives it). */
 const spies = new Map<
@@ -380,18 +400,23 @@ describe("an answer reaches the one question kind its slot is", () => {
     expect(calledKinds()).toEqual([]);
   });
 
-  it("a kind that fails is logged as not acted on, and the job does not retry it", async () => {
-    spies.get(chooseAgentQuestion)!.mockRejectedValue(new Error("boom"));
+  it("a kind REFUSED (a refusal code) is final: logged as not acted on, and the job does not retry it", async () => {
+    spies
+      .get(chooseAgentQuestion)!
+      .mockRejectedValue(
+        new TRPCError({ code: "FORBIDDEN", message: "not yours" })
+      );
     const sessionId = await sessionAsking({
       kind: "playbook_param",
       label: CHOOSE_AGENT_SLOT_LABEL,
     });
     const eventId = await answer(sessionId, CHOOSE_AGENT_SLOT_LABEL);
-    // Resolves: a thrown job would be retried, and the answer act twice.
+    // Resolves: the job is not retried, the refusal is the answer.
     expect(await handleReactions({ eventId })).toMatchObject({
       applied: 0,
       skipped: 1,
     });
+    expect(spies.get(chooseAgentQuestion)!).toHaveBeenCalledTimes(1);
     expect(await logOf(ANSWER_ROUTER_REACTION_ID, eventId)).toEqual([
       {
         type: "reaction.skipped",
@@ -399,6 +424,242 @@ describe("an answer reaches the one question kind its slot is", () => {
         detail: expect.stringContaining("choose_agent"),
       },
     ]);
+  });
+
+  it("a PASSING fault fails the job, so pg-boss retries it; the retry acts", async () => {
+    const notices = vi.spyOn(NotificationService, "create");
+    spies
+      .get(chooseAgentQuestion)!
+      .mockRejectedValueOnce(new Error("Connection terminated unexpectedly"));
+    const sessionId = await sessionAsking({
+      kind: "playbook_param",
+      label: CHOOSE_AGENT_SLOT_LABEL,
+    });
+    const eventId = await answer(sessionId, CHOOSE_AGENT_SLOT_LABEL);
+    // The first try throws: pg-boss retries a failed job.
+    await expect(handleReactions({ eventId }, tryNo(0))).rejects.toBeInstanceOf(
+      AnswerNotActedYetError
+    );
+    expect(await logOf(ANSWER_ROUTER_REACTION_ID, eventId)).toEqual([
+      {
+        type: "reaction.skipped",
+        code: "failed",
+        detail: expect.stringContaining("choose_agent"),
+      },
+    ]);
+    // pg-boss's retry: the same job again. It acts.
+    expect((await handleReactions({ eventId }, tryNo(1))).applied).toBe(1);
+    expect(spies.get(chooseAgentQuestion)!).toHaveBeenCalledTimes(2);
+    const codes = (await logOf(ANSWER_ROUTER_REACTION_ID, eventId))
+      .map((l) => l.code)
+      .sort();
+    expect(codes).toEqual(["applied", "failed"]);
+    expect(notices).not.toHaveBeenCalled();
+  });
+
+  it("a passing fault on EVERY try: the last try gives up (refused) and the owner is told once", async () => {
+    const notices = vi
+      .spyOn(NotificationService, "create")
+      .mockResolvedValue("notice-1");
+    spies
+      .get(chooseAgentQuestion)!
+      .mockRejectedValue(new Error("Connection terminated unexpectedly"));
+    const sessionId = await sessionAsking({
+      kind: "playbook_param",
+      label: CHOOSE_AGENT_SLOT_LABEL,
+    });
+    const eventId = await answer(sessionId, CHOOSE_AGENT_SLOT_LABEL);
+    // The first try and pg-boss's retries but the last: each throws.
+    for (let i = 0; i < RETRY_LIMIT; i++) {
+      await expect(
+        handleReactions({ eventId }, tryNo(i))
+      ).rejects.toBeInstanceOf(AnswerNotActedYetError);
+    }
+    expect(notices).not.toHaveBeenCalled();
+    // The last try: final, said, and the owner told.
+    expect(
+      await handleReactions({ eventId }, tryNo(RETRY_LIMIT))
+    ).toMatchObject({
+      applied: 0,
+      skipped: 1,
+    });
+    const log = await logOf(ANSWER_ROUTER_REACTION_ID, eventId);
+    expect(log.filter((l) => l.code === "failed")).toHaveLength(RETRY_LIMIT);
+    expect(log.filter((l) => l.code === "refused")).toEqual([
+      {
+        type: "reaction.skipped",
+        code: "refused",
+        detail: expect.stringContaining(
+          `after ${RETRY_LIMIT + 1} tries: choose_agent`
+        ),
+      },
+    ]);
+    expect(notices).toHaveBeenCalledTimes(1);
+    expect(notices.mock.calls[0]![0]).toMatchObject({
+      type: ANSWER_NOT_ACTED_NOTIFICATION_TYPE,
+      userId: USER,
+      sourceType: "session",
+      sourceId: sessionId,
+      groupKey: expect.stringContaining(sessionId),
+      data: {
+        expectedLabel: CHOOSE_AGENT_SLOT_LABEL,
+        tries: RETRY_LIMIT + 1,
+      },
+    });
+  });
+
+  it("the LAST try is pg-boss's own count: tries that left no `failed` row still end refused, with one notice", async () => {
+    // A try can end with no log row (the append failed, a read before the
+    // apply threw, a crash or an expiry redelivered the job): only pg-boss's
+    // `retryCount` says which try this is.
+    const notices = vi
+      .spyOn(NotificationService, "create")
+      .mockResolvedValue("notice-1");
+    spies
+      .get(chooseAgentQuestion)!
+      .mockRejectedValue(new Error("Connection terminated unexpectedly"));
+    const sessionId = await sessionAsking({
+      kind: "playbook_param",
+      label: CHOOSE_AGENT_SLOT_LABEL,
+    });
+    const eventId = await answer(sessionId, CHOOSE_AGENT_SLOT_LABEL);
+    // The earlier tries were spent without a row: the log is empty.
+    expect(await logOf(ANSWER_ROUTER_REACTION_ID, eventId)).toEqual([]);
+    // The real last try gives up: refused, said once, the owner told once.
+    expect(
+      await handleReactions({ eventId }, tryNo(RETRY_LIMIT))
+    ).toMatchObject({ applied: 0, skipped: 1 });
+    expect(await logOf(ANSWER_ROUTER_REACTION_ID, eventId)).toEqual([
+      {
+        type: "reaction.skipped",
+        code: "refused",
+        detail: expect.stringContaining(
+          `after ${RETRY_LIMIT + 1} tries: choose_agent`
+        ),
+      },
+    ]);
+    expect(spies.get(chooseAgentQuestion)!).toHaveBeenCalledTimes(1);
+    expect(notices).toHaveBeenCalledTimes(1);
+    expect(notices.mock.calls[0]![0]).toMatchObject({
+      type: ANSWER_NOT_ACTED_NOTIFICATION_TYPE,
+      sourceId: sessionId,
+      data: { tries: RETRY_LIMIT + 1 },
+    });
+  });
+
+  it("a passing fault in the STAND-CHECK is classified too: retried, and on the last try refused with one notice", async () => {
+    const notices = vi
+      .spyOn(NotificationService, "create")
+      .mockResolvedValue("notice-1");
+    const sessionId = await sessionAsking({
+      kind: "playbook_param",
+      label: CHOOSE_AGENT_SLOT_LABEL,
+    });
+    const eventId = await answer(sessionId, CHOOSE_AGENT_SLOT_LABEL);
+    // The stand-check's read of the session (`answerStillStands`) blinks.
+    const db = (await h.init()) as {
+      query: { focusSessions: { findFirst: (...a: unknown[]) => unknown } };
+    };
+    const read = vi
+      .spyOn(db.query.focusSessions, "findFirst")
+      .mockRejectedValue(new Error("Connection terminated unexpectedly"));
+    // Not the last try: thrown, so pg-boss tries again.
+    await expect(handleReactions({ eventId }, tryNo(0))).rejects.toBeInstanceOf(
+      AnswerNotActedYetError
+    );
+    expect(notices).not.toHaveBeenCalled();
+    // The last try: final, said, and the owner told once.
+    expect(
+      await handleReactions({ eventId }, tryNo(RETRY_LIMIT))
+    ).toMatchObject({ applied: 0, skipped: 1 });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(calledKinds()).toEqual([]);
+    expect(
+      (await logOf(ANSWER_ROUTER_REACTION_ID, eventId))
+        .map((l) => l.code)
+        .sort()
+    ).toEqual(["failed", "refused"]);
+    expect(notices).toHaveBeenCalledTimes(1);
+    expect(notices.mock.calls[0]![0]).toMatchObject({
+      type: ANSWER_NOT_ACTED_NOTIFICATION_TYPE,
+      userId: USER,
+      sourceId: sessionId,
+      data: { tries: RETRY_LIMIT + 1 },
+    });
+  });
+
+  it("a REAL kind that acted before a passing fault is safe on the retry: the run is taken back once", async () => {
+    // A blocked run of an agent: "yes" takes it back `queued` for the same
+    // agent (no dispatch), a compare-and-set from `blocked`.
+    const sessionId = await sessionAsking({
+      kind: "decision",
+      label: RUN_BLOCKED_SLOT_LABEL,
+    });
+    const runId = randomUUID();
+    const playbookId = randomUUID();
+    await q(
+      `insert into playbooks (id, created_by, name, goal_template, executor, status, version, created_at, updated_at)
+       values ($1, $2, 'Enrich', 'Enrich it', 'external-agent', 'active', 1, now(), now())`,
+      [playbookId, USER]
+    );
+    await q(
+      `insert into playbook_runs (id, playbook_id, session_id, executor, status, started_at, created_by, input, holder)
+       values ($1, $2, $3, 'external-agent', 'blocked', now() - interval '1 hour', $4, '{}'::jsonb, $5::jsonb)`,
+      [
+        runId,
+        playbookId,
+        sessionId,
+        USER,
+        JSON.stringify(runHolder("agent", "agent-1")),
+      ]
+    );
+    const real = REAL_ANSWER.get(runBlockedQuestion)!;
+    const results: boolean[] = [];
+    spies
+      .get(runBlockedQuestion)!
+      // The first try ACTS, then a passing fault hits.
+      .mockImplementationOnce(async (a) => {
+        results.push(await real(a));
+        throw new Error("Connection terminated unexpectedly");
+      })
+      .mockImplementation(async (a) => {
+        const r = await real(a);
+        results.push(r);
+        return r;
+      });
+    const eventId = await answer(sessionId, RUN_BLOCKED_SLOT_LABEL, {
+      value: { type: "confirm", confirmed: true },
+    });
+    await expect(handleReactions({ eventId }, tryNo(0))).rejects.toBeInstanceOf(
+      AnswerNotActedYetError
+    );
+    // The retry runs the kind again: it finds nothing blocked to take. It
+    // is `unchanged` (no row): nothing claims an act this try did not do, and
+    // the first try's `failed` row stands.
+    expect(await handleReactions({ eventId }, tryNo(1))).toEqual({
+      applied: 0,
+      proposed: 0,
+      skipped: 0,
+    });
+    expect(results).toEqual([true, false]);
+    expect(
+      (await logOf(ANSWER_ROUTER_REACTION_ID, eventId)).map((l) => l.code)
+    ).toEqual(["failed"]);
+    const [row] = (
+      await q<{ status: string }>(
+        `select status from playbook_runs where id = $1`,
+        [runId]
+      )
+    ).rows;
+    expect(row!.status).toBe("queued");
+    const moves = (
+      await q<{ n: number }>(
+        `select count(*)::int as n from lifecycle_transition_outbox
+          where transition->>'subjectId' = $1 and transition->>'to' = 'queued'`,
+        [runId]
+      )
+    ).rows[0]!.n;
+    expect(moves).toBe(1);
   });
 
   it("an answer corrected before its job runs acts on nothing; the correction's own job acts", async () => {

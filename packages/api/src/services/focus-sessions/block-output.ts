@@ -362,7 +362,7 @@ export async function blockExpectedOutput(
 
   // ONE door for the ref floor — the same `isOutputRefVisible` the attach-output
   // doors apply. Checked BEFORE the lock: a refusal must change nothing.
-  if (params.ref || params.ask?.lookedAt?.length) {
+  if (params.ref || params.ask?.lookedAt?.length || params.ask?.show?.length) {
     const unreachable = await findUnreachableOutputRefs({
       userId: params.userId,
       outputs: [

@@ -325,6 +325,22 @@ const eventRecord = z
     id: z.string().min(1),
     idProperty: z.string().min(1).optional(),
     title: z.string().optional(),
+    /**
+     * Who organises the event, read only to name an event the person's rules
+     * skipped (its skip sample, shown to the connection's owner).
+     */
+    organizer: z.string().optional(),
+    /**
+     * The SERIES an occurrence belongs to (a recurring event read one
+     * occurrence per item): every occurrence with the same series id lands as
+     * ONE record, identified by the series, dated by its next upcoming
+     * occurrence (Sources wave 9783abbc, defect 9). `rule` = where the
+     * recurrence rule is, when the item carries it.
+     */
+    series: z
+      .object({ id: z.string().min(1), rule: z.string().optional() })
+      .strict()
+      .optional(),
     url: z.string().optional(),
     skipWhen: z.array(condition).default([]),
     start: z.string().min(1),

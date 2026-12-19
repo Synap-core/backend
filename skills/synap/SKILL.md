@@ -301,6 +301,8 @@ When the tool list or current schema doesn't express the need — **search befor
 
 Only if L2 returns empty for the real need do you climb to L3.
 
+**At a limit, the pod tells you what to search.** An answer that hits a limit (a `run_capability` verb not found, an unknown kind or profile) carries `enhance`: `{ limit: "capability" | "domain", search: { verbId: "market.search", query, kind }, install: { verbId: "market.install", proposes: true }, suggestion }`. On MCP it is the last line of the error (`enhance: {…}`); on Hub REST, a field of the error body. Run the search it names; on a fit, offer `market.install` with a `reasoning` tied to the task (a proposal the person approves: `proposed` is success, hand over the review link). Only if nothing fits, say exactly what is missing. A missing **permission** is not a limit: relay the access request the refusal carries; a person's Never (`DENIED_BY_RULE`) is never one.
+
 ### L3 — MUTATE the meta-model (proposal-gated)
 
 Extend the substrate so the need becomes expressible. Always governed — expect `"proposed"`.
@@ -635,25 +637,27 @@ One `until` grammar for every wait: `{ moves: "<subjectType>:<id>", to?: "<statu
 const made = await createWait(tx, {
   userId,
   workspaceId,
-  subjectType: "focus_session",
-  subjectId: sessionId,
+  subjectType: "entity",
+  subjectId: invoiceId,
   until: { moves: `entity:${contractId}`, to: "signed" },
-  then: { kind: "wake_session" },
+  then: { kind: "move_status", params: { to: "due" } },
   lapsesAt,
   onLapse: { kind: "notify" },
   origin: "contract-signature",
 });
 // made.status: "created" | "exists" (the same Wait already waits) | "invalid"
 
-registerWaitEffect("wake_session", {
-  async apply(tx, { wait }) {
-    const moved = await wakeSession(tx, wait.subjectId);
+registerWaitEffect("move_status", {
+  async apply(tx, { wait, effect }) {
+    const moved = await moveInvoice(tx, wait.subjectId, effect.params?.to);
     // A target gone, moved first or refused is an ANSWER: the Wait ends.
     if (!moved) return { status: "lost", outcomeCode: "moved_first" };
     return { status: "applied" };
   },
 });
 ```
+
+To wake the agent working a session, do not register anything: `wake_session` is built in (filled at boot, `wake-session-wait.ts`). Give the Wait the session as its subject and say what the agent is told in `then.params`: `reason` (the pod's one line), `context` and `evidence` (`{ text, source }`), both passed to the agent fenced as data. It calls the one wake door (`wakeSessionHolder`) once per Wait; registering `wake_session` again would replace it.
 
 Return `lost` for every permanent refusal. Throw ONLY for a transient fault (a lost connection, a timeout): a throw leaves the Wait waiting and it is tried again, so a handler that throws on a refusal is a Wait that never ends.
 
@@ -1417,7 +1421,7 @@ fabricate, never silent give-up. Provider 200-with-error-body: always check
 
 | You see roughly...                          | Meaning                                                                   | Next step                                                                       |
 | ------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| verb/skill "not found" in this workspace    | No capability by that name is registered here                             | `list_capabilities({query})`; if nothing, tell the user what's missing          |
+| verb/skill "not found" in this workspace    | No capability by that name is registered here: a limit (`enhance`)        | `list_capabilities({query})`; then the `enhance.search`, offer `market.install` |
 | capability "not approved" / DRAFT           | It exists but the user hasn't enabled it yet                              | Hand the user its approval link (never a settings page); don't retry            |
 | a required parameter is missing             | Your `parameters` didn't satisfy the verb's `paramsSchema`                | Re-check `paramsSchema` from discovery, fill the gap, retry once                |
 | no connection / credential for this service | The verb needs a connected account (Gmail, Calendar, …) that isn't set up | Hand the user the connect link; don't retry until connected                     |
@@ -3727,7 +3731,7 @@ The person says "start this on my devbox", "have my Mac's Claude Code do it", "g
 **3. Follow the room.** Everything the agent says lands in the session's room (`session.channelId`). Read it with `synap_get_thread_context { threadId: channelId }`; read the session's outcomes with `synap_get_session`. A `synap worker` on that computer checks for handed sessions about every 30 seconds (never one its own identity started), starts ONE run of Claude Code per session, and **claims** it in the room in one line. Which protocol the run follows depends on the session:
 
 - **Code** — a run of a playbook that declares `work: code`, or a session with no playbook that declares a code deliverable (an outcome of kind `pull_request`, `branch`, `code` or `design`; a design run needs no GitHub); the session read's `work` says which, and a hand-off reply echoes it (`work`): a code hand-off that reads `work-folder` has not declared its pull request yet. It works on a branch (`devbox/<session>-<slug>`, in a git worktree), never pushes to main, never deploys, and may open a DRAFT pull request. It **asks** with a room message starting `QUESTION:`: kind `update` = you, the orchestrating AI, can answer; kind `question` = a decision only the person can make (the person is notified). It waits up to 30 minutes and takes the FIRST reply posted after its question; no reply: it states its assumption and continues, or stops and says what is blocked.
-- **Work-folder** — everything else, the default: a run of a playbook that declares `work: work-folder`, or a session with no playbook and no code deliverable (a design, a document, research, an ops task, a process over pod data). It works in a folder of its own (`<work root>/<session id>`), with no git; files every deliverable to the pod and records it on the session's outcomes. It **asks** through a human-owned slot with an ask (what the person sees in Needs you), never a `QUESTION:` line, and waits up to 30 minutes for the answer.
+- **Work-folder** — everything else, the default: a run of a playbook that declares `work: work-folder`, or a session with no playbook and no code deliverable (a design, a document, research, an ops task, a process over pod data). It works in a folder of its own (`<work root>/<session id>`), with no git; files every deliverable to the pod and records it on the session's outcomes. It **asks** through a human-owned slot with an ask (what the person sees in Needs you), never a `QUESTION:` line, and waits up to 30 minutes for the answer. When it stops with a result, that ask carries the hand-back: `did` (one line, what it did) and `show` (1-3 `{kind, id}`, the first is the picture the person's session page leads with), never a "Look at first:" line (system/synap/asks).
 - Either way it **reports** in the room (what it made and where, the first thing to check) and records deliverables against the session's outcomes. It does not close the session; the owner does.
 - **Any room message posted after its run ended, by anyone but the agent, wakes it again** in the same conversation (up to 20 times). That is how an answer reaches it after it stopped. So post in the room only what you want it to act on.
 
@@ -3742,6 +3746,8 @@ Answer a `QUESTION:` of kind `update` yourself with `synap_post_message` to the 
 An `ask` is HOW the person answers a human-owned slot or a question: one tap instead of typing. The tools carry it as one loose object (`mode` plus the fields below); the pod checks it strictly and refuses a wrong shape with the field that failed and nothing filed. Fields are shared by every mode; a field that does not belong to the mode is ignored by the card.
 
 **Shared (any mode):** `risk` (`high|medium|low`: how much is at stake), `stakes` (`routine` default | `commitment`: deploy, spend, publish, delete, anything irreversible; a relayed answer then waits for the person's own tap), `urgency` (`today` default | `whenever`; it can only lower the priority the pod derives: P0 = due within the hour by `answerBy`, P1 = waiting on the person, P2 = an agent still working or `urgency` 'whenever', P3 = stale or from the system), `answerBy` (ISO-8601 with offset, `2026-11-05T17:00:00Z`, at most 40 chars; due within the hour it breaks through Focus), `consequence` (one line, at most 200 chars: what the answer DOES), `reversible` (boolean; omit when unknown), `dedupeKey` (your own handle, at most 120 chars: asking again with the same key UPDATES your open ask), `lookedAt` (up to 8 `{kind, id}`, kind `entity|document|view|automation|playbook`: what you read before asking; refs the person cannot see are refused, titles you send are ignored).
+
+**Hand back what you made (`did`, `show`).** When you stop for the person with a result to look at (a draft, a picture, a page, a set of versions), the question you ask carries the hand-back beside it, in the same `ask`: `did` (one line, at most 200 chars: what you did, "Drew the seven states at 104 and 34 px") and `show` (1 to 3 `{kind, id}`, kind `entity|document|view|automation|playbook`: what the person should LOOK AT before answering; the FIRST is the picture their session page leads with: a stored image, an HTML page, a document; a Lottie or a GLB opens its own page). Not `lookedAt`: that is what you read; `show` is what they see. Refs the person cannot see are refused, titles you send are ignored. No new door: any door that takes an `ask` takes them. Never a "Look at first: ..." line in the room instead.
 
 **confirm** (yes/no): `{mode:'confirm', prompt (at most 500 chars, IS the question), yes?, no?}`; `yes` / `no` are `{label (<=80), description (<=140, what that answer does), recommended}`; at most ONE recommended.
 

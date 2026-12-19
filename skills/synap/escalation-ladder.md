@@ -35,6 +35,8 @@ When the tool list or current schema doesn't express the need — **search befor
 
 Only if L2 returns empty for the real need do you climb to L3.
 
+**At a limit, the pod tells you what to search.** An answer that hits a limit (a `run_capability` verb not found, an unknown kind or profile) carries `enhance`: `{ limit: "capability" | "domain", search: { verbId: "market.search", query, kind }, install: { verbId: "market.install", proposes: true }, suggestion }`. On MCP it is the last line of the error (`enhance: {…}`); on Hub REST, a field of the error body. Run the search it names; on a fit, offer `market.install` with a `reasoning` tied to the task (a proposal the person approves: `proposed` is success, hand over the review link). Only if nothing fits, say exactly what is missing. A missing **permission** is not a limit: relay the access request the refusal carries; a person's Never (`DENIED_BY_RULE`) is never one.
+
 ### L3 — MUTATE the meta-model (proposal-gated)
 
 Extend the substrate so the need becomes expressible. Always governed — expect `"proposed"`.

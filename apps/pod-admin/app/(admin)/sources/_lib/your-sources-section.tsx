@@ -27,7 +27,7 @@ import {
 import { SectionCard } from "../../components/section-card";
 import { SOURCE_CATALOGS } from "./source-copy";
 import { sourceConnections, sourceState } from "./source-page-model";
-import { useSourceName } from "./use-source-name";
+import { remedyShort } from "./source-page";
 
 export function YourSourcesSection() {
   const t = useT(SOURCE_CATALOGS);
@@ -36,7 +36,6 @@ export function YourSourcesSection() {
     staleTime: 30_000,
     retry: false,
   });
-  const nameOf = useSourceName();
 
   useEffect(() => {
     if (status.isError) redirectToLoginIfUnauthorized(status.error);
@@ -68,10 +67,15 @@ export function YourSourcesSection() {
               <ResourceRow
                 key={source.connectionId}
                 Icon={Plug}
-                primary={nameOf(source.connectionId, source.provider)}
-                secondary={source.kinds
-                  .map((k) => resolveObjectNounPlural(k))
-                  .join(" · ")}
+                primary={source.sourceName}
+                // A failing source says what to do about it; else what it brings.
+                secondary={
+                  state.failure
+                    ? remedyShort(state.failure.remedy, t, source.sourceName)
+                    : source.kinds
+                        .map((k) => resolveObjectNounPlural(k))
+                        .join(" · ")
+                }
                 status={{
                   kind: state.tone,
                   label: resolveStatusLabel(state.phase),

@@ -76,6 +76,7 @@ import {
   spaceAccess,
   entities,
   lifecycleTransitionOutbox,
+  eventOutbox,
 } from "@synap/database";
 import { registerFocusSessionExecutors } from "../focus-session.js";
 import { proposalExecRegistry } from "../../execution-registry.js";
@@ -163,6 +164,7 @@ let SUBJECT: string;
 beforeAll(async () => {
   for (const t of [
     lifecycleTransitionOutbox,
+    eventOutbox,
     focusSessions,
     proposals,
     playbooks,

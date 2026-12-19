@@ -34,6 +34,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     db: {
+      // The row and its owed fact share one transaction (and the insert a
+      // savepoint of it): run both on this same stand-in.
+      transaction(fn: (tx: unknown) => unknown) {
+        return fn(this);
+      },
       query: { notificationPreferences: { findFirst: mockPrefs } },
       insert: () => ({ values: () => ({ returning: mockInsertReturning }) }),
       select: () => {
@@ -47,8 +52,17 @@ vi.mock("@synap/database", async (importOriginal) => {
     eventRepository: { append: vi.fn().mockResolvedValue(undefined) },
   };
 });
-vi.mock("@synap/events", () => ({
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: vi.fn().mockResolvedValue(undefined),
+  // The row's fact is owed in its transaction, then delivered: stubbed here.
+  oweEvent: vi.fn(async () => ({
+    id: "owed-fact",
+    at: new Date(),
+    type: "notification.created.completed",
+    duplicate: false,
+  })),
+  dispatchOwed: vi.fn().mockResolvedValue(1),
 }));
 
 import { NotificationService } from "../NotificationService.js";

@@ -413,3 +413,67 @@ describe("one question, one card: a grade that repeats an open question folds un
     ).toEqual(["Check: États lisibles à 34 px"]);
   });
 });
+
+/**
+ * The needs-you read projects NO row for a slot the rule puts in no list
+ * (finding 70f4b9fd): live, a grade folded under its question (L6b) still
+ * drew its own headline card while `count.folds.needsYou` said 1. The SQL
+ * count gives such a slot no class (`foldedHiddenSql`); the page gave it no
+ * class either, and a row with no class is drawn in the headline
+ * (`owedSlotClassOf`). Negative control: without the skip in
+ * `projectOwedSlots`, the folded and the parked slots come back here.
+ */
+describe("the needs-you page has no row for a folded or parked ask (finding 70f4b9fd)", () => {
+  const NOW = new Date("2026-12-18T09:00:00.000Z");
+  const owed = (label: string, extra: object = {}) =>
+    ({
+      label,
+      kind: "decision",
+      owner: "human",
+      status: "pending",
+      blockedReason: "decision",
+      askedBy: "agent-1",
+      owedSince: "2026-12-18T08:00:00.000Z",
+      ask: { mode: "confirm" },
+      ...extra,
+    }) as unknown as ExpectedOutput;
+  const outputs = [
+    owed("États lisibles à 34 px", { key: "lisible-34px" }),
+    owed("Check: États lisibles à 34 px", {
+      kind: "criterion",
+      criterionKey: "check-etats",
+      foldedInto: { key: "lisible-34px", at: "2026-12-18T08:30:00.000Z" },
+    }),
+    owed("Deploy when CI is green?", { parkedAt: "2026-12-18T08:10:00.000Z" }),
+  ];
+  const row = (lens: boolean) =>
+    ({
+      id: "s1",
+      goal: "g",
+      status: "active",
+      workspaceId: null,
+      projectId: null,
+      expectedOutputs: outputs,
+      ...(lens
+        ? {
+            startedAt: "2026-12-18T07:00:00.000Z",
+            turnInFlight: false,
+            lastAgentActivityAt: null,
+            lastAgentWorkAt: null,
+          }
+        : {}),
+    }) as never;
+
+  it("on the needs-you read: only the head, classed", () => {
+    const rows = projectOwedSlots(row(true), NOW);
+    expect(rows.map((r) => [r.label, r.needsYouClass])).toEqual([
+      ["États lisibles à 34 px", "needs_you"],
+    ]);
+  });
+
+  it("CONTROL: any other owed read still lists every owed slot, unclassed", () => {
+    const rows = projectOwedSlots(row(false), NOW);
+    expect(rows.map((r) => r.label)).toEqual(outputs.map((o) => o.label));
+    expect(rows.every((r) => r.needsYouClass === undefined)).toBe(true);
+  });
+});

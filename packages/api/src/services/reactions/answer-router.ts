@@ -29,12 +29,36 @@
  * carries it, and a retried or reordered job never applies a stale value to
  * the runs or agents of a card nobody answered that way.
  *
- * FAULTS. An answer's code that throws is logged, and the rule's log says it
- * could not act (`refused`); it is NOT retried: an answer acts once, as the
- * reactors did (a pod-care fix or a run dispatch must not run twice because
- * a sibling failed). An ask that throws fails the job, which pg-boss
- * retries; the run ask door itself never throws, and the same question
- * asked again on the same card is deduped (`raiseRunAsk`).
+ * FAULTS. What the router sees fail (a kind, the stand-check, the read of
+ * the session it plans on) is classified by THE refusal walk
+ * (`refusalCodeInCause`, the code set the Hub maps to HTTP):
+ *   - a kind's REFUSAL (a refusal code in its cause chain) is final: logged,
+ *     and the rule's log says it could not act (`refused`), as before;
+ *   - anything else is a PASSING fault (a database blip, a lost connection):
+ *     the effect throws ({@link AnswerNotActedYetError}), so the reactions job
+ *     fails and pg-boss retries it. A retry re-checks that the answer still
+ *     stands and runs the kinds again: each kind is safe to run twice (its
+ *     own compare-and-set: a run taken back only from `blocked` or `failed`,
+ *     a template link only where there is none, pod-care's
+ *     `appliedAnswerAt`), so a kind that already acted finds nothing to do
+ *     (`unchanged`: no row, and the earlier `failed` row stays the log's
+ *     word; nothing claims an act this try did not do);
+ *   - on the LAST try, a passing fault is final too: logged, the rule's log
+ *     says `refused`, and the session's owner gets ONE notice
+ *     (`session.answer_not_acted`). "The last try" is pg-boss's own count,
+ *     off the job's row (`ReactionEffectContext.attempt`:
+ *     `retryCount >= retryLimit`), never the rule's `failed` log rows, which
+ *     a lost append, an early throw or a redelivery leaves short.
+ * NOT COVERED HERE (the effect-contract PR, approved to start after 23 Dec,
+ * gives exhausted retries a pod signal): a fault the router never sees on
+ * the last try (the reactions job's own reads before any effect plans:
+ * `readFact`, `listReactions`; a crash or an expiry ON the last try), and
+ * the notice write itself failing ({@link raiseAnswerNotActed} logs it and
+ * goes on). In those cases pg-boss ends the job `failed` and the person is
+ * not told.
+ * An ask that throws fails the job, which pg-boss retries; the run ask door
+ * itself never throws, and the same question asked again on the same card
+ * is deduped (`raiseRunAsk`).
  *
  * Registered at boot by apps/api (`registerReactionEffect`).
  */
@@ -42,6 +66,7 @@ import { createLogger } from "@synap-core/core";
 import { db, eq, focusSessions } from "@synap/database";
 import type { ExpectedOutput } from "@synap/playbooks";
 import {
+  isLastReactionTry,
   targetedReactionEffect,
   type EffectTarget,
   type TargetedEffect,
@@ -52,6 +77,8 @@ import {
   type ReactionTrigger,
 } from "@synap/jobs/utils/reactions.js";
 import { readEffectTarget } from "./effect-targets.js";
+import { refusalCodeInCause } from "../../utils/trpc-cause-code.js";
+import { NotificationService } from "../../notifications/NotificationService.js";
 import { findSlotIndex } from "../focus-sessions/slot-keys.js";
 import { runBlockedQuestion } from "../runs/run-blocked-ask.js";
 import { chooseAgentQuestion } from "../agent-dispatch/redispatch-on-choice.js";
@@ -93,7 +120,9 @@ export interface QuestionKind {
   recognizes?(answered: AnsweredQuestion): boolean;
   /**
    * Act on the answer through the kind's own doors. `false`: nothing to do.
-   * A throw is a fault: logged, never retried (see the header).
+   * MUST be safe to run twice on the same answer: a passing fault (its own,
+   * or a sibling kind's) retries the whole answer. A throw carrying a refusal
+   * code is final; any other throw is retried (see the header).
    */
   answer?(answered: AnsweredQuestion): Promise<boolean>;
   /**
@@ -183,30 +212,99 @@ export async function answerStillStands(
   return slotHoldsAnswer(slot, answered.answeredAt);
 }
 
+/** A kind's failure, as the router classifies it. */
+export interface KindFailure {
+  key: string;
+  err: unknown;
+}
+
 /**
  * THE ANSWER ROUTER: hand the answer to each named kind's own code. Never
- * throws: a kind that fails is logged and named in `failed`.
+ * throws: a kind that fails is logged and classified by THE refusal walk
+ * (`refusalCodeInCause`): a refusal in `refused` (final), any other fault in
+ * `transient` (worth another try).
  */
 export async function routeAnswer(
   answered: AnsweredQuestion,
   kinds: readonly string[]
-): Promise<{ acted: string[]; failed: string[] }> {
+): Promise<{ acted: string[]; refused: string[]; transient: KindFailure[] }> {
   const acted: string[] = [];
-  const failed: string[] = [];
+  const refused: string[] = [];
+  const transient: KindFailure[] = [];
   for (const key of kinds) {
     const kind = questionKindNamed(key);
     if (!kind?.answer) continue;
     try {
       if (await kind.answer(answered)) acted.push(key);
     } catch (err) {
-      failed.push(key);
+      const refusal = refusalCodeInCause(err);
+      if (refusal) refused.push(key);
+      else transient.push({ key, err });
       logger.error(
-        { err, sessionId: answered.sessionId, question: key },
-        "acting on the person's answer FAILED: the answer is recorded, nothing more ran"
+        { err, sessionId: answered.sessionId, question: key, refusal },
+        refusal
+          ? "acting on the person's answer was REFUSED: the answer is recorded, nothing more runs"
+          : "acting on the person's answer FAILED (a passing fault): it is tried again"
       );
     }
   }
-  return { acted, failed };
+  return { acted, refused, transient };
+}
+
+/**
+ * A passing fault stopped some kind acting on the answer: thrown by the
+ * effect so the reactions job fails and pg-boss tries it again.
+ */
+export class AnswerNotActedYetError extends Error {
+  constructor(
+    readonly kinds: readonly string[],
+    cause: unknown
+  ) {
+    super(
+      `could not act on the answer yet (${kinds.join(", ")}): it is tried again`,
+      { cause }
+    );
+    this.name = "AnswerNotActedYetError";
+  }
+}
+
+/**
+ * The notice an answer not fully acted on raises: one per answer. Written as
+ * `type: "…"` on purpose: the producer tripwire
+ * (`notifications/notification-producer-allowlist.test.ts`) finds a registry
+ * type's producer by its literal next to `type:` or `notificationType`.
+ */
+const answerNotActedNotice = { type: "session.answer_not_acted" } as const;
+export const ANSWER_NOT_ACTED_NOTIFICATION_TYPE = answerNotActedNotice.type;
+
+/** One notice per answer: its session and its time. Pure. */
+function answerNotActedGroupKey(answered: AnsweredQuestion): string {
+  return `${ANSWER_NOT_ACTED_NOTIFICATION_TYPE}:${answered.sessionId}:${answered.answeredAt ?? ""}`;
+}
+
+/** Tell the session's owner their answer was not fully acted on. Never throws. */
+async function raiseAnswerNotActed(
+  answered: AnsweredQuestion,
+  ownerUserId: string,
+  workspaceId: string | null,
+  tries: number
+): Promise<void> {
+  try {
+    await NotificationService.create({
+      type: ANSWER_NOT_ACTED_NOTIFICATION_TYPE,
+      userId: ownerUserId,
+      workspaceId,
+      sourceType: "session",
+      sourceId: answered.sessionId,
+      groupKey: answerNotActedGroupKey(answered),
+      data: { expectedLabel: answered.expectedLabel, tries },
+    });
+  } catch (err) {
+    logger.error(
+      { err, sessionId: answered.sessionId },
+      "the answer-not-acted notice could not be raised"
+    );
+  }
 }
 
 /** THE ASK of a question kind, through its own ask door. */
@@ -229,41 +327,109 @@ export const routeAnswerEffect: TargetedEffect<"route_answer"> = {
     if (!answered) return null;
     const kinds = questionKindsOf(answered).map((k) => k.key);
     if (kinds.length === 0) return null;
-    const facts = await readEffectTarget(target);
-    if (!facts) return null;
-    return {
-      kind: "act",
+    const write = {
+      kind: "act" as const,
       target,
       to: `route_answer:${kinds.join(",")}`,
-      toCategory: "active",
+      toCategory: "active" as const,
       expectedFrom: null,
-      ownerUserId: facts.ownerUserId,
-      detail: { answered, kinds },
       say: {
-        name: facts.name ?? "",
+        name: "",
         applied: `Acted on your answer to “${answered.expectedLabel}”.`,
       },
     };
+    let facts: Awaited<ReturnType<typeof readEffectTarget>>;
+    try {
+      facts = await readEffectTarget(target);
+    } catch (planFault) {
+      // A passing fault in the plan's read: planned anyway, so the apply
+      // classifies it with the rest (retried, or on the last try given up and
+      // the owner told). The owner is the fact's user: the answer door
+      // answers only its session's owner's slots (`answer-slot.ts`).
+      return {
+        ...write,
+        ownerUserId: transition.userId,
+        detail: { answered, kinds, planFault },
+      };
+    }
+    if (!facts) return null;
+    return {
+      ...write,
+      ownerUserId: facts.ownerUserId,
+      detail: { answered, kinds },
+      say: { ...write.say, name: facts.name ?? "" },
+    };
   },
-  async apply(write) {
-    const { answered, kinds } = write.detail as {
+  async apply(write, { transition, attempt }) {
+    const { answered, kinds, planFault } = write.detail as {
       answered: AnsweredQuestion;
       kinds: string[];
+      planFault?: unknown;
     };
+    /**
+     * A passing fault (see the header): thrown so pg-boss tries again, or on
+     * the last try (pg-boss's own count) final, said, and the owner told.
+     */
+    const passingFault = async (
+      failedKeys: readonly string[],
+      err: unknown,
+      refusedKeys: readonly string[] = []
+    ) => {
+      if (!isLastReactionTry(attempt)) {
+        throw new AnswerNotActedYetError(failedKeys, err);
+      }
+      const tries = (attempt?.retryCount ?? 0) + 1;
+      logger.error(
+        {
+          err,
+          sessionId: answered.sessionId,
+          expectedLabel: answered.expectedLabel,
+          kinds: failedKeys,
+          tries,
+        },
+        "acting on the person's answer FAILED on every try: given up, the owner is told"
+      );
+      await raiseAnswerNotActed(
+        answered,
+        write.ownerUserId,
+        transition.workspaceId ?? null,
+        tries
+      );
+      return {
+        status: "refused" as const,
+        detail: `could not act on the answer after ${tries} tries: ${[...refusedKeys, ...failedKeys].join(", ")}`,
+      };
+    };
+    if (planFault !== undefined) return passingFault(kinds, planFault);
     // Before ANY kind acts: is this still the slot's answer? (See the header.)
-    if (!(await answerStillStands(answered))) {
+    let stands: boolean;
+    try {
+      stands = await answerStillStands(answered);
+    } catch (err) {
+      return passingFault(kinds, err);
+    }
+    if (!stands) {
       return {
         status: "moved_meanwhile",
         detail: `the answer to “${answered.expectedLabel}” was changed or withdrawn since: not acted on`,
       };
     }
     const out = await routeAnswer(answered, kinds);
-    if (out.failed.length > 0) {
+    if (out.transient.length > 0) {
+      return passingFault(
+        out.transient.map((f) => f.key),
+        out.transient[0]!.err,
+        out.refused
+      );
+    }
+    if (out.refused.length > 0) {
       return {
         status: "refused",
-        detail: `could not act on the answer: ${out.failed.join(", ")}`,
+        detail: `could not act on the answer: ${out.refused.join(", ")}`,
       };
     }
+    // Nothing acted this try (a retry after an earlier try acted, or nothing
+    // to do): `unchanged`, no row; see the header.
     return out.acted.length > 0
       ? { status: "applied", transitionIds: [] }
       : { status: "unchanged" };

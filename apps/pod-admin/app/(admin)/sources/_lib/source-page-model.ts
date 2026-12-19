@@ -15,12 +15,16 @@
  */
 
 import { humanizeToken } from "@synap-core/types/vocabulary";
+import type { SourceRemedy } from "@synap-core/types/failures";
+import { DAY_MS } from "@synap-core/types/time";
 
 // ─── The connection's state ─────────────────────────────────────────
 
 /** One row of `connectors.syncStatus` (the fields this page reads). */
 export interface SyncRowInput {
   provider: string;
+  /** The ONE name of the source: the service the person knows (`sourceDisplayName`). */
+  sourceName: string;
   kind: string;
   enabled: boolean;
   workspaceId: string | null;
@@ -28,10 +32,25 @@ export interface SyncRowInput {
   phase?: string;
   lastRunAt?: string;
   proposalId?: string;
+  /** The raw error: the detail behind `failure.remedy`, never the headline. */
   error?: string;
   connectionState?: string | null;
   keepSyncing: { enabled: boolean; available: boolean };
-  failure?: { next?: { kind: string; hint: string; url?: string } } | null;
+  /** Where this kind's records land (derived from the kinds' declared scope). */
+  landsScope?: "pod" | "workspace" | "channel";
+  /** The person's decision on the import this kind last waited on. */
+  lastImport?: { proposalId: string; decision: "approved" | "declined" };
+  /** The first import stopped at its item limit: its window was not covered. */
+  firstImportTruncated?: { itemLimit: number; windowDays: number };
+  counts?: { unchanged?: number };
+  failure?: {
+    remedy?: SourceRemedy;
+    retryAt?: string;
+    setupUrl?: string;
+    enableProposalId?: string;
+    resolved?: true;
+    next?: { kind: string; hint: string; url?: string };
+  } | null;
 }
 
 /**
@@ -59,11 +78,37 @@ const TONE: Record<SourcePhase, SourceTone> = {
   not_started: "unknown",
 };
 
+/**
+ * The ONE action of a failure's remedy (Sources wave 9783abbc, defect 5):
+ *
+ *   reconnect      → its connect door (`href`; null = none known: the
+ *                    sentence says where)
+ *   provider_setup → the provider's own setup link (`href`, for a pod admin;
+ *                    a member is told to ask theirs)
+ *   permission     → the enable request that waits for the person
+ *   sync           → "Sync again" (`notBefore`: a rate limit's time; the
+ *                    button waits until then)
+ */
+export type SourceFailureAction =
+  | { kind: "reconnect"; href: string | null }
+  | { kind: "provider_setup"; href: string | null }
+  | { kind: "permission"; proposalId: string | null; href: string | null }
+  | { kind: "sync"; notBefore: string | null };
+
+/** A failed source, as the page says it: ONE remedy, ONE action, the raw text as detail. */
+export interface SourceFailureView {
+  remedy: SourceRemedy;
+  action: SourceFailureAction;
+  /** The raw error: shown only behind "Details". */
+  detail: string | null;
+  /** rate_limit: when the provider said to try again (ISO). */
+  retryAt: string | null;
+}
+
 /** The next move the header offers; `none` = nothing to do here now. */
 export type SourcePrimary =
   | { kind: "review"; proposalIds: string[] }
-  | { kind: "fix"; href: string; action: string }
-  | { kind: "sync" }
+  | { kind: "remedy"; failure: SourceFailureView }
   | { kind: "choose" }
   | { kind: "none" };
 
@@ -72,9 +117,49 @@ export interface SourceStateView {
   tone: SourceTone;
   /** The newest run of any kind (ISO), null when none ran. */
   lastRunAt: string | null;
-  /** The failure's own words, when the last run failed. */
-  error: string | null;
+  /** What failed and what to do about it; null unless the source is failing. */
+  failure: SourceFailureView | null;
   primary: SourcePrimary;
+}
+
+/** A connect door from a failure's next step, when it names one. */
+function connectHref(
+  next: { kind: string; url?: string } | undefined
+): string | null {
+  return next?.kind === "connect" && next.url ? next.url : null;
+}
+
+/**
+ * The failure of one failed kind as ONE remedy and its action. A failure
+ * nobody classified is ours (founder default 1); a permission already granted
+ * since (`resolved`) only needs the next run, so it reads as temporary.
+ */
+export function sourceFailure(row: SyncRowInput): SourceFailureView {
+  const f = row.failure ?? undefined;
+  const remedy: SourceRemedy = f?.resolved
+    ? "temporary"
+    : (f?.remedy ?? "our_bug");
+  const action: SourceFailureAction =
+    remedy === "reconnect"
+      ? { kind: "reconnect", href: connectHref(f?.next) }
+      : remedy === "provider_setup"
+        ? { kind: "provider_setup", href: f?.setupUrl ?? null }
+        : remedy === "permission"
+          ? {
+              kind: "permission",
+              proposalId: f?.enableProposalId ?? null,
+              href: f?.next?.url ?? null,
+            }
+          : {
+              kind: "sync",
+              notBefore: remedy === "rate_limit" ? (f?.retryAt ?? null) : null,
+            };
+  return {
+    remedy,
+    action,
+    detail: row.error?.trim() || null,
+    retryAt: remedy === "rate_limit" ? (f?.retryAt ?? null) : null,
+  };
 }
 
 /** This connection's rows, in the provider's kind order. */
@@ -89,6 +174,8 @@ export function connectionRows<T extends SyncRowInput>(
 export interface SourceConnection<T extends SyncRowInput> {
   connectionId: string;
   provider: string;
+  /** Its ONE name (every row of a connection carries the same). */
+  sourceName: string;
   kinds: string[];
   rows: T[];
 }
@@ -107,6 +194,7 @@ export function sourceConnections<T extends SyncRowInput>(
     const c = out.get(r.connectionId) ?? {
       connectionId: r.connectionId,
       provider: r.provider,
+      sourceName: r.sourceName,
       kinds: [],
       rows: [],
     };
@@ -132,7 +220,9 @@ export function sourceState(
       .filter((t): t is string => !!t)
       .sort()
       .pop() ?? null;
-  const failedRow = rows.find((r) => r.phase === "failed");
+  // A kind turned off keeps its last failure as history: it never colours
+  // the source (Sources wave 9783abbc, A7).
+  const failedRow = rows.find((r) => r.enabled && r.phase === "failed");
   const waiting = [
     ...new Set(
       rows
@@ -160,16 +250,30 @@ export function sourceState(
     phase = "not_started";
   }
 
-  const next =
-    rows.find((r) => r.failure?.next?.url)?.failure?.next ?? undefined;
+  // A dead sign-in is the connection's, whichever kind said it: reconnecting
+  // fixes every kind.
+  const failure: SourceFailureView | null =
+    phase === "needs_reauth"
+      ? {
+          remedy: "reconnect",
+          action: {
+            kind: "reconnect",
+            href:
+              rows
+                .map((r) => connectHref(r.failure?.next))
+                .find((h) => h !== null) ?? null,
+          },
+          detail:
+            rows.find((r) => r.connectionState === "needs_reauth")?.error ??
+            null,
+          retryAt: null,
+        }
+      : phase === "failed" && failedRow
+        ? sourceFailure(failedRow)
+        : null;
   let primary: SourcePrimary = { kind: "none" };
-  if (phase === "needs_reauth" || phase === "failed") {
-    primary =
-      next?.url && next.kind !== "none"
-        ? { kind: "fix", href: next.url, action: next.kind }
-        : phase === "failed"
-          ? { kind: "sync" }
-          : { kind: "none" };
+  if (failure) {
+    primary = { kind: "remedy", failure };
   } else if (waiting.length > 0) {
     primary = { kind: "review", proposalIds: waiting };
   } else if (opts.rulesOffered && phase !== "paused") {
@@ -180,12 +284,88 @@ export function sourceState(
     phase,
     tone: TONE[phase],
     lastRunAt,
-    error:
-      phase === "failed"
-        ? (failedRow?.failure?.next?.hint ?? failedRow?.error ?? null)
-        : null,
+    failure,
     primary,
   };
+}
+
+// ─── What comes in, per kind ────────────────────────────────────────
+
+/** Where a kind lands, as the page says it (`landsScope`, else the tool's space). */
+export type LandsIn =
+  | { kind: "pod" }
+  | { kind: "channel" }
+  | { kind: "space"; workspaceId: string }
+  | { kind: "unknown" };
+
+/**
+ * Where this kind's records land. `pod`: they belong to the whole pod (every
+ * space sees them); `channel`: they land as conversations; `workspace`: in
+ * the space its tool lives in. Never "in no space": a pod-wide kind is the
+ * pod's (Sources wave 9783abbc, defect 10).
+ */
+export function landsIn(row: SyncRowInput): LandsIn {
+  if (row.landsScope === "pod") return { kind: "pod" };
+  if (row.landsScope === "channel") return { kind: "channel" };
+  if (row.workspaceId) return { kind: "space", workspaceId: row.workspaceId };
+  return row.landsScope === "workspace" ? { kind: "unknown" } : { kind: "pod" };
+}
+
+/**
+ * Why the page invites to bring a kind in again: its first import stopped at
+ * the item limit, or its last run was stopped by the provider's rate limit.
+ * Null = no invitation (the quiet "Bring in again from…" stays under ⋯).
+ */
+export type RereadInvitation =
+  | { reason: "truncated"; itemLimit: number; windowDays: number }
+  | { reason: "rate_limited" }
+  | null;
+
+export function rereadInvitation(row: SyncRowInput): RereadInvitation {
+  if (row.firstImportTruncated) {
+    return { reason: "truncated", ...row.firstImportTruncated };
+  }
+  if (
+    row.enabled &&
+    row.phase === "failed" &&
+    row.failure?.remedy === "rate_limit"
+  ) {
+    return { reason: "rate_limited" };
+  }
+  return null;
+}
+
+/**
+ * The date "Bring in again from…" starts on, as `YYYY-MM-DD` in the person's
+ * time zone: the start of the window a truncated first import did not cover
+ * (the date that brings the rest); none otherwise (the person picks one).
+ */
+export function rereadDefaultDate(
+  invitation: RereadInvitation,
+  now: number = Date.now()
+): string | null {
+  if (invitation?.reason !== "truncated") return null;
+  return localDate(now - invitation.windowDays * DAY_MS);
+}
+
+/** `YYYY-MM-DD` of an instant, in the local time zone. */
+export function localDate(at: number): string {
+  const d = new Date(at);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** The instant a picked `YYYY-MM-DD` starts, in the local time zone (ISO); null when not a date. */
+export function startOfLocalDate(date: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const at = new Date(`${date}T00:00:00`);
+  return Number.isNaN(at.getTime()) ? null : at.toISOString();
+}
+
+/** "Checked {n}, nothing changed": the records the last run read again that changed nothing. */
+export function unchangedCount(row: SyncRowInput | undefined): number {
+  const n = row?.counts?.unchanged ?? 0;
+  return n > 0 ? n : 0;
 }
 
 // ─── Intake rules ───────────────────────────────────────────────────
@@ -482,6 +662,10 @@ export interface FeedRowInput {
     provider: string | null;
     externalId: string | null;
     url: string | null;
+    /** skipped: the subject, title or name its sample kept. */
+    title?: string;
+    /** skipped: who it is from (a sender, an organiser). */
+    from?: string;
   };
   landed: {
     type: "entity" | "channel";
@@ -490,6 +674,8 @@ export interface FeedRowInput {
     profileSlug: string | null;
     workspaceId: string | null;
     gone?: true;
+    /** A recurring series landed as one record: its next occurrence (ISO). */
+    repeats?: { next: string | null };
   } | null;
   via: "sync" | "first_import" | "review" | "intake";
   extractedFrom?: true;
@@ -508,6 +694,43 @@ export function outcomeTone(outcome: FeedRowInput["outcome"]): SourceTone {
     default:
       return "healthy";
   }
+}
+
+/** How a skipped row names its item; each part null when its sample kept none. */
+export interface SkippedItemLabel {
+  /** The row's title: the subject, title or name. */
+  title: string | null;
+  /** Who it is from. */
+  from: string | null;
+  /** Its id in the provider: only when the sample kept no name at all. */
+  id: string | null;
+}
+
+/**
+ * A skipped item by what its owner recognises (its sample's subject or title,
+ * then its sender), never its provider id; the id only when the sample kept
+ * neither (a sample stored before samples carried them).
+ */
+export function skippedItemLabel(item: FeedRowInput["item"]): SkippedItemLabel {
+  const title = item.title?.trim() || null;
+  const from = item.from?.trim() || null;
+  return {
+    title,
+    from,
+    id: title || from ? null : item.externalId,
+  };
+}
+
+/**
+ * The rows of one kind's tab: those the pod stamped with that kind. A row
+ * whose kind the pod could not tell (an older multi-kind import) is shown
+ * under no tab: the row's own kind is trusted, never the tab's.
+ */
+export function rowsOfKind<R extends Pick<FeedRowInput, "kind">>(
+  rows: readonly R[],
+  kind: string
+): R[] {
+  return rows.filter((r) => r.kind === kind);
 }
 
 /** Whether a row has a trail to read (`connectors.sourceFeedTrail`). */

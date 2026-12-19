@@ -316,6 +316,48 @@ export interface SourceText {
   lines: Set<string>;
   /** Its runs of NEAR_COPY_RUN words (`wordRuns`). */
   runs: Set<string>;
+  /**
+   * What a line is read under: the heading above it and, for a row of a
+   * table, the table's header row (`lineContexts`). A name in a table row
+   * says nothing by itself; "## Full backend services" and "| Name |
+   * Self-Hosted | API |" say what it is.
+   */
+  context?: Map<string, string[]>;
+}
+
+/** A row of a Markdown table, and its separator row ("| --- | :-: |"). */
+const TABLE_ROW = /^\s*\|/;
+const TABLE_SEPARATOR = /^\s*\|?[\s:|-]+\|[\s:|-]*$/;
+const HEADING = /^\s*#{1,6}\s/;
+
+/** Each line's heading and table header row, keyed by its normalised line. Pure. */
+function lineContexts(body: string): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  let heading: string | undefined;
+  let header: string | undefined;
+  let inTable = false;
+  for (const raw of body.split("\n")) {
+    const line = normLine(raw);
+    if (!line) {
+      inTable = false;
+      continue;
+    }
+    if (HEADING.test(raw)) {
+      heading = line;
+      inTable = false;
+      continue;
+    }
+    const row = TABLE_ROW.test(raw);
+    if (row && !inTable) header = line;
+    inTable = row;
+    if (row && TABLE_SEPARATOR.test(raw)) continue;
+    const context = [
+      ...(heading ? [heading] : []),
+      ...(row && header !== line ? [header as string] : []),
+    ];
+    if (context.length > 0 && !out.has(line)) out.set(line, context);
+  }
+  return out;
 }
 
 /**
@@ -349,6 +391,7 @@ export function sourceText(body: string): SourceText {
     flat: lines.join(" "),
     lines: new Set(lines),
     runs: new Set(wordRuns(wordsOf(body))),
+    context: lineContexts(body),
   };
 }
 
@@ -515,7 +558,19 @@ const PRODUCT_NOUNS = new Set([
   "engine",
   "cloud",
   "service",
+  "backend",
+  "database",
+  "baas",
+  "paas",
+  "opensource",
+  "selfhosted",
 ]);
+
+/** Words as read for a product: "open source" and "self-hosted" are one word. */
+const productWordsOf = (text: string): string[] =>
+  foldedWords(
+    fold(text).replace(/\b(open|self)[\s-]+(source|hosted)\b/g, "$1$2")
+  );
 
 /** The head nouns of a kind that holds products or tools. */
 const PRODUCT_KIND_NOUNS = new Set([
@@ -530,8 +585,15 @@ const PRODUCT_KIND_NOUNS = new Set([
 /** Fields every kind may require that a title fills. */
 const TITLE_FIELDS = new Set(["title", "name"]);
 
-/** The lines of the note that name `title` (as whole words), folded. */
-function linesNaming(title: string, source: SourceText): string[] {
+/**
+ * The lines of the note that name `title` (as whole words), folded; with
+ * `withContext`, each followed by what it is read under (`SourceText.context`).
+ */
+function linesNaming(
+  title: string,
+  source: SourceText,
+  withContext = false
+): string[] {
   const t = fold(title.normalize("NFC")).trim();
   if (t.length < 2) return [];
   const escaped = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -539,7 +601,10 @@ function linesNaming(title: string, source: SourceText): string[] {
   const out: string[] = [];
   for (const line of source.lines) {
     const folded = fold(line);
-    if (re.test(folded)) out.push(folded);
+    if (!re.test(folded)) continue;
+    out.push(folded);
+    if (withContext)
+      for (const c of source.context?.get(line) ?? []) out.push(fold(c));
   }
   return out;
 }
@@ -589,7 +654,14 @@ export function hasOrganisationEvidence(
   if (LEGAL_FORM_IN_NAME.test(title) || LEGAL_FORM_IN_TEXT.test(text))
     return true;
   if (callsItAnOrganisation(foldedWords(text), false)) return true;
-  if (Object.values(properties).some(isHomepage)) return true;
+  // A homepage says someone publishes it, not that it is an organisation:
+  // a product has one too ("AppWrite", https://appwrite.io/, named in a
+  // table of backend services: round 19 on S3).
+  if (
+    Object.values(properties).some(isHomepage) &&
+    !hasProductEvidence(title, text, source)
+  )
+    return true;
   return linesNaming(title, source).some((line) =>
     callsItAnOrganisation(foldedWords(line), true)
   );
@@ -695,7 +767,11 @@ export function hasFieldEvidence(
   });
 }
 
-/** The record's text, or a line of the note naming it, calls it a product or tool. Pure. */
+/**
+ * The record's text, or a line of the note naming it (with the heading it
+ * sits under and, in a table, the table's header row), calls it a product
+ * or tool. Pure.
+ */
 export function hasProductEvidence(
   title: string,
   text: string,
@@ -703,11 +779,10 @@ export function hasProductEvidence(
 ): boolean {
   const isProductWord = (w: string) =>
     PRODUCT_NOUNS.has(w) || PRODUCT_NOUNS.has(singular(w));
+  const naming = linesNaming(title, source, true);
   return (
-    foldedWords(text).some(isProductWord) ||
-    linesNaming(title, source).some((line) =>
-      foldedWords(line).some(isProductWord)
-    )
+    productWordsOf(text).some(isProductWord) ||
+    naming.some((line) => productWordsOf(line).some(isProductWord))
   );
 }
 

@@ -702,6 +702,10 @@ export const capabilityHandlers = {
         error: outcome.message,
         ...(outcome.errorClass ? { errorClass: outcome.errorClass } : {}),
         ...(outcome.providerRef ? { providerRef: outcome.providerRef } : {}),
+        // A rate limit's time to try again, a provider setup's own link:
+        // what the agent acts on (Sources wave 9783abbc, defect 5).
+        ...(outcome.retryAt ? { retryAt: outcome.retryAt } : {}),
+        ...(outcome.setupUrl ? { setupUrl: outcome.setupUrl } : {}),
         // The verb's own refusal code (`PDF_ENGINE_OFF`, …): a field to
         // branch on, never parsed out of the sentence.
         ...(outcome.reasonCode ? { reasonCode: outcome.reasonCode } : {}),

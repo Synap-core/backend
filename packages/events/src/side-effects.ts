@@ -139,6 +139,22 @@ export interface SideEffectPayload {
    * TOP-LEVEL, never in `data` (`data` feeds the event fingerprint).
    */
   podWideSubject?: boolean;
+  /**
+   * Set ONLY by the owed delivery of an OBSERVATION (`owedSideEffect`,
+   * owed-events.ts): its own type (`dev.pr_merged`), which the grammar
+   * `<subjectType>.<action>.completed` cannot spell. An observation reaches
+   * ONLY the reactors that opt in (`Reactor.observations`): it is what a key
+   * reported, so search, webhooks and the generic trigger hop (which would
+   * name the person as its producer) never hear it (plan c9b5b7ac D5a).
+   */
+  observationType?: string;
+  /** With `observationType`: what its row recorded about its producer (`OwedEventPayload`). */
+  observationContext?: {
+    agentUserId: string | null;
+    triggerProducerUserId: string | null;
+    grant: { scopes: unknown[]; clientId: string | null } | null;
+    waitRef: string | null;
+  };
 }
 
 // Re-export the reactor registry surface so future reactions can register
@@ -465,6 +481,12 @@ export async function fanOutSideEffects(
 
   const factId = payload.durable && payload.eventId ? payload.eventId : null;
   for (const reactor of getReactors()) {
+    // An observation reaches only the reactors that opt in (see
+    // `observationType`). ROLLBACK: drain the owed observations (the
+    // `event_outbox` rows of `dev.*` / `ci.*`) before rolling back to an image
+    // without this filter, because its sweeper would fan them out to every
+    // reactor.
+    if (payload.observationType && !reactor.observations) continue;
     if (reactor.match && !reactor.match(payload)) continue;
     if (skip.has(reactor.id)) continue;
     try {

@@ -252,6 +252,12 @@ export const SYNAP_VIEW_SDK: string = `
           for (var i = 0; i < V3_FIELDS.length; i++) {
             if (Object.prototype.hasOwnProperty.call(ctx, V3_FIELDS[i])) context[V3_FIELDS[i]] = ctx[V3_FIELDS[i]];
           }
+          // Contract 48: the contract the host answers (a number, stamped by
+          // the shared frame host). Dropped here, every live view or cell
+          // embed in a document or a room read its host as older and said
+          // "Update the pod" on a pod that serves the base kit. Mirrors
+          // synap-app's iframe.ts createFrameBridge.
+          if (typeof ctx.hostContract === 'number' && isFinite(ctx.hostContract)) context.hostContract = ctx.hostContract;
           _lastInitCtx = context;
           if (typeof _onInitFn === 'function') _onInitFn(context);
           break;

@@ -64,11 +64,26 @@ vi.mock("@synap/database", async (importOriginal) => {
 vi.mock("@synap/storage", () => ({
   storage: { delete: async () => undefined },
 }));
-vi.mock("../utils/domain-mutation.js", () => ({
-  recordDomainMutation: async (opts: Record<string, unknown>) => {
-    h.events.push(opts);
-    return null;
-  },
+// A release OWES its fact in its transaction (durable events E-gamma): each
+// owed fact is recorded here, nothing is written or delivered (the owe in
+// the transaction and its rollback are `documents.doors-owe-facts`').
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { stubOwedFacts } = await import("../__tests__/owed-facts.js");
+  const stub = stubOwedFacts();
+  return {
+    ...actual,
+    ...stub,
+    oweEvent: async (tx: unknown, fact: Record<string, unknown>) => {
+      const owed = await stub.oweEvent(tx, fact);
+      h.events.push(fact);
+      return owed;
+    },
+  };
+});
+vi.mock("../utils/audit-log.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  auditLog: async () => null,
 }));
 // The edit floor has its own suites; here it is the row, or NOT_FOUND.
 vi.mock("../utils/document-edit-access.js", async (importOriginal) => {

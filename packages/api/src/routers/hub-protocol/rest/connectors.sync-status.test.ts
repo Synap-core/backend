@@ -15,6 +15,7 @@ let behavior: "ok" | "throw" = "ok";
 
 const FIXTURE_STATUS = {
   provider: "google",
+  sourceName: "Google",
   connectionId: "conn-1",
   workspaceId: "0eeeeeee-0000-4000-8000-000000000001",
   kind: "event",
@@ -163,6 +164,7 @@ describe("GET /connectors/sync-status", () => {
 describe("ConnectionSyncStatusSchema — counts.byProfile, keepSyncing, not_connected", () => {
   const BASE = {
     provider: "google",
+    sourceName: "Google",
     workspaceId: null,
     kind: "event",
     enabled: true,
@@ -203,6 +205,47 @@ describe("ConnectionSyncStatusSchema — counts.byProfile, keepSyncing, not_conn
     expect(result.success).toBe(true);
     if (result.success)
       expect(result.data.counts?.byProfile).toEqual(byProfile);
+  });
+
+  it("REQUIRES sourceName: a row is always named (defect 6)", () => {
+    const { sourceName: _drop, ...unnamed } = BASE;
+    expect(ConnectionSyncStatusSchema.safeParse(unnamed).success).toBe(false);
+  });
+
+  it("accepts AND PRESERVES a failure's remedy, retry time, setup link, the import decision and where records land", () => {
+    const result = ConnectionSyncStatusSchema.safeParse({
+      ...BASE,
+      phase: "synced",
+      landsScope: "pod",
+      lastImport: { proposalId: "p-1", decision: "approved" },
+      firstImportTruncated: { itemLimit: 200, windowDays: 90 },
+      error: "429",
+      failure: {
+        errorClass: "rate_limited",
+        remedy: "rate_limit",
+        retryAt: "2026-12-18T13:00:00.000Z",
+      },
+    });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data).toMatchObject({
+        landsScope: "pod",
+        lastImport: { proposalId: "p-1", decision: "approved" },
+        firstImportTruncated: { itemLimit: 200, windowDays: 90 },
+        failure: {
+          errorClass: "rate_limited",
+          remedy: "rate_limit",
+          retryAt: "2026-12-18T13:00:00.000Z",
+        },
+      });
+    }
+    expect(
+      ConnectionSyncStatusSchema.safeParse({
+        ...BASE,
+        error: "x",
+        failure: { errorClass: "unknown", remedy: "retry" },
+      }).success
+    ).toBe(false);
   });
 
   it("REQUIRES keepSyncing (missing, not just wrong, is rejected)", () => {
