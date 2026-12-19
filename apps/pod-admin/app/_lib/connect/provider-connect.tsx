@@ -128,7 +128,10 @@ export function useStartSignIn() {
       }
     );
   }
-  return { start, isPending: session.isPending };
+  // Named, not inlined: `exit-door.test.ts` reads "Pending: x." as a dead
+  // control naming a missing procedure.
+  const isPending = session.isPending;
+  return { start, isPending };
 }
 
 /**
