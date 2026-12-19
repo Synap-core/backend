@@ -35,13 +35,13 @@ import {
   type IntentRequestRecord,
 } from "../../../services/capabilities/intent-actions.js";
 import {
+  admitFencedRawVerb,
   admitIntent,
   fencedRawVerb,
   intentRunRateLimit,
   IntentRunRequestSchema,
   takesIntentForm,
 } from "./capabilities-intent.js";
-import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 
 import { ErrorSchema, SupersedesBodyField } from "./_codecs/_openapi.js";
 import { registerOpenApi } from "./_codecs/_register.js";
@@ -330,17 +330,11 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
         workspaceId: body.workspaceId,
       });
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-      // A fenced key's marketplace verb: its grant must name it (the verb id
-      // IS the permission), in the space it asked about. A missing one is the
-      // write gate's refusal, which files the key's access request and says
-      // so (`grantWriteDenial`): the agent hands the person a link.
+      // A fenced key's marketplace verb: its grant must name it, in the space
+      // it asked about (`admitFencedRawVerb`, as `admitIntent` checks an
+      // intent's run); a missing one files the key's access request.
       if (rawVerb) {
-        const dot = rawVerb.indexOf(".");
-        const denial = await grantWriteDenial({
-          subjectType: rawVerb.slice(0, dot),
-          action: rawVerb.slice(dot + 1),
-          workspaceId: acting.workspaceId,
-        });
+        const denial = await admitFencedRawVerb(rawVerb, acting.workspaceId);
         if (denial) return c.json({ error: denial }, 403);
       }
       lens = acting;

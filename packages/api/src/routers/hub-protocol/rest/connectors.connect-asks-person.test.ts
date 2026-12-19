@@ -199,7 +199,14 @@ function expectNeedsPerson(r: {
   expect(r.status, JSON.stringify(r.body)).toBe(200);
   expect(r.body.status).toBe("needs_person");
   expect(r.body.provider).toBe("google-mail");
-  expect(String(r.body.connectUrl)).toMatch(/\/sources\?connect=google-mail$/);
+  // The pod-admin Accounts landing for that service (`accountsConnectUrl`):
+  // never `/sources` and never `/connect` (which mints keys).
+  const url = new URL(String(r.body.connectUrl));
+  expect(url.pathname).toBe("/accounts/connect");
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    service: "google-mail",
+  });
+  expect(String(r.body.message)).toContain(String(r.body.connectUrl));
   expect(r.body.ask).toEqual({
     mode: "provide",
     provide: { kind: "connection", service: "google-mail" },

@@ -142,6 +142,15 @@ const ROWS: Array<[Method, string, boolean]> = [
   ["POST", "/knowledge/answer", false],
 ];
 
+/**
+ * The connect doors (task d890410b): owner-wide, but the fence admits them for
+ * a limited key so their route answers it `needs_person`.
+ */
+const ASK_ROWS = [
+  ["POST", "/connectors/connect"],
+  ["POST", "/connectors/session"],
+] as const;
+
 /** POST doors that READ — the generic fence rules on them, not this class. */
 const POST_READS = new Set([
   "/memory/search",
@@ -170,7 +179,7 @@ const FENCE_ROWS: Array<[Method, string, boolean]> = [
 function app() {
   const hub: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
   hub.use("/*", hubAuthMiddleware as never);
-  for (const [method, path] of [...ROWS, ...FENCE_ROWS]) {
+  for (const [method, path] of [...ROWS, ...FENCE_ROWS, ...ASK_ROWS]) {
     hub.on(method, path, (c) => c.json({ ok: true }));
   }
   const root = new Hono();
@@ -252,10 +261,6 @@ describe("owner-wide writes need an unbounded key", () => {
 });
 
 describe("the connect doors: owner-wide, admitted so their route can ask", () => {
-  const ASK_ROWS = [
-    ["POST", "/connectors/connect"],
-    ["POST", "/connectors/session"],
-  ] as const;
   it.each(ASK_ROWS)("%s %s is still owner-wide", (method, path) => {
     expect(hubRouteClass(method, path)).toBe("owner-wide");
   });
