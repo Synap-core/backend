@@ -155,6 +155,11 @@ import { releaseLinkWaitEffect } from "../../links/blocked-by-waits.js";
 import { addSessionBlocker } from "../session-blocked-by.js";
 import { wakeSessionWaitEffect } from "../wake-session-wait.js";
 import {
+  listSessionChanges,
+  type SessionChangeKind,
+} from "../session-changes.js";
+import { readSessionSignalAt } from "../session-signal-at.js";
+import {
   ANSWER_WAKE_LAPSE_MS,
   ANSWER_WAKE_WAIT_ORIGIN,
   BLOCKER_WAKE_WAIT_ORIGIN,
@@ -435,6 +440,63 @@ describe("a lane's news wakes its lead (D1a step 4)", () => {
     const again = (await wakeWaitsOf(lead)).find((w) => w.state === "waiting");
     if (again) await evaluate(again.id);
     expect(turnsOf(lead)).toHaveLength(1);
+  });
+
+  it("every client hears it: ONE session_woken on the lead per wake, naming the lane and why; the news delivered again after it fired adds none (plan ee2121e6 §E)", async () => {
+    const { lead, child } = await leadWithLane();
+    const ended = fact(child, "run_ended", {
+      verdict: "blocked",
+      reason: "needs the EU account",
+      personAskOpen: false,
+      endedAt: new Date().toISOString(),
+    });
+    const feed = async () =>
+      (await listSessionChanges({
+        sessionId: lead,
+        userId: OWNER,
+        kinds: new Set<SessionChangeKind>(["session_woken"]),
+      }))!.events;
+    const signalAt = async () =>
+      (
+        await readSessionSignalAt({
+          ownerId: OWNER,
+          agentUserId: POD_AGENT,
+          sessions: [{ id: lead, channelId: null, expectedOutputs: [] }],
+        })
+      ).get(lead) ?? null;
+
+    await bindSessionNewsWakes(ended);
+    // Bound, not fired: nobody was woken, nothing to tell.
+    expect(await feed()).toEqual([]);
+    const [w] = await wakeWaitsOf(lead);
+    expect(await evaluate(w!.id)).toBe("fired");
+    const events = await feed();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      kind: "session_woken",
+      id: `wait:${w!.id}`,
+      wake: true,
+      woken: {
+        waitId: w!.id,
+        origin: LANE_WAKE_WAIT_ORIGIN,
+        bySessionId: child,
+        reason:
+          "A run of a session started from this one ended blocked: needs the EU account.",
+      },
+    });
+    // signalAt reads the same wake, at the same instant.
+    expect(await signalAt()).toBe(events[0]!.at);
+
+    // Delivered again after it fired: a second Wait fires under the same
+    // key and wakes nobody (the door answers `already`). Neither reader
+    // counts it.
+    await bindSessionNewsWakes(ended);
+    const again = (await wakeWaitsOf(lead)).find((x) => x.state === "waiting");
+    expect(again).toBeDefined();
+    expect(await evaluate(again!.id)).toBe("fired");
+    expect(turnsOf(lead)).toHaveLength(1);
+    expect(await feed()).toHaveLength(1);
+    expect(await signalAt()).toBe(events[0]!.at);
   });
 
   it("a run ending failed wakes the lead; a run ending done while the lane stays open does not", async () => {
