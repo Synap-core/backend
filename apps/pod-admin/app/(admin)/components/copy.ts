@@ -123,6 +123,13 @@ export const en = {
   "list.next": "Next page",
   "list.loadMore": "Load more",
   "filter.clear": "Clear {label}",
+  // The "Continue setup" line above every console page while onboarding is
+  // due (`continue-setup-line.tsx`). Each step's name is its own message.
+  "setup.line": "Setup isn’t finished. Step {n} of {of}: {step}",
+  "setup.step.intent": "Choose what Synap runs first",
+  "setup.step.access": "Keep two ways to confirm it’s you",
+  "setup.step.defaults": "Check your pod’s defaults",
+  "setup.continue": "Continue setup",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -235,6 +242,12 @@ export const fr: Catalog<typeof en> = {
   "list.next": "Page suivante",
   "list.loadMore": "Charger plus",
   "filter.clear": "Effacer {label}",
+  "setup.line":
+    "La configuration n’est pas terminée. Étape {n} sur {of}\u00a0: {step}",
+  "setup.step.intent": "Choisir ce que Synap lance en premier",
+  "setup.step.access": "Garder deux moyens de confirmer que c’est vous",
+  "setup.step.defaults": "Vérifier les réglages par défaut de votre pod",
+  "setup.continue": "Reprendre la configuration",
 };
 
 /** The words' translator, in the ambient catalog locale. */

@@ -13,6 +13,7 @@
  */
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
+import type { StartStepId } from "@synap-core/types/onboarding/start";
 import {
   PRESENCE_ENFORCE_MIN_WAYS,
   PRESENCE_NEEDS_TWO_WAYS,
@@ -136,8 +137,21 @@ export function securityNudge(
 /**
  * Does this ask light the top bar's ⚠ mark? Every ask that guards the person
  * from being locked out does; the offer to set up this device does not.
+ *
+ * One nudge at a time, the journey first (19 Dec 2026): while the console's
+ * "Continue setup" line points at a step before or AT the secure-access step
+ * (`setupStep`, from `continueSetupLine`), that step asks for these same
+ * ways in, so the line speaks and the mark waits. Once the person went past
+ * it (Continue, or "Skip for now"), the mark is back: the access step
+ * promises "Security in the account menu keeps reminding you".
  */
-export function nudgeMarks(nudge: SecurityNudge): boolean {
+export function nudgeMarks(
+  nudge: SecurityNudge,
+  setupStep: StartStepId | null = null
+): boolean {
+  if (setupStep === "start:intent" || setupStep === "start:access") {
+    return false;
+  }
   return nudge !== null && nudge !== "this-device";
 }
 
