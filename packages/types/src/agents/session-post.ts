@@ -51,18 +51,20 @@ export function isWakeWorthySessionPostIntent(
 }
 
 /**
- * May a `reply` wake its target? Only as an ANSWER: its `cause` is a post
- * addressed to the replier's own session, and the reply goes back to that
- * post's sender. A sender bound to no session cannot show the question was
- * its own, so its reply never wakes. The post door still applies its hop and
- * rate guards after this.
+ * May a `reply` wake its target? Only as an ANSWER to a question: its `cause`
+ * is a `blocked_on_you` or `handoff` post (a reply to a `done` or `fyi`, a
+ * "thanks", wakes nobody) addressed to the replier's own session, and the
+ * reply goes back to that post's sender. A sender bound to no session cannot
+ * show the question was its own, so its reply never wakes. The post door
+ * still applies its hop and rate guards after this.
  */
 export function isReplyToAsker(
-  cause: Pick<SessionPostMeta, "from" | "to"> | null,
+  cause: Pick<SessionPostMeta, "intent" | "from" | "to"> | null,
   p: { fromSessionId: string | null; toSessionId: string }
 ): boolean {
   return (
     !!cause &&
+    isWakeWorthySessionPostIntent(cause.intent) &&
     !!p.fromSessionId &&
     cause.to.sessionId === p.fromSessionId &&
     cause.from.sessionId === p.toSessionId

@@ -110,11 +110,17 @@ describe("a reply", () => {
   });
 
   // The question FROM → TO; TO's reply goes back to FROM.
-  const question = { from: { sessionId: FROM }, to: { sessionId: TO } };
+  const question = {
+    intent: "blocked_on_you",
+    from: { sessionId: FROM },
+    to: { sessionId: TO },
+  };
+  const thanks = { ...question, intent: "done" };
   const OTHER = "44444444-4444-4444-8444-444444444444";
 
   it.each([
     ["answers the question, back to its asker", question, TO, FROM, true],
+    ["answers a done post (a thanks)", thanks, TO, FROM, false],
     ["has no cause", null, TO, FROM, false],
     ["comes from a sender bound to no session", question, null, FROM, false],
     [

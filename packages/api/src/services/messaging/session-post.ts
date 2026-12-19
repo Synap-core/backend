@@ -20,8 +20,8 @@
  *     conversation come from the client key the door verified.
  *   - THE WAKE (plan §2 guards), stamped ONCE here so every reader agrees:
  *       · only `blocked_on_you` and `handoff` may wake (`done`/`fyi` never),
- *         and a `reply` that answers the target's own post to the sender
- *         (`isReplyToAsker`). A post with a `cause` and no intent IS a reply,
+ *         and a `reply` that answers the target's own blocked_on_you or
+ *         handoff post to the sender (`isReplyToAsker`). A post with a `cause` and no intent IS a reply,
  *         so an agent woken by a question answers its asker by naming it;
  *       · LOOP GUARD — a post made in a turn a coordination post started
  *         names it as `cause`; `hop` = the cause's hop + 1, and a post past
@@ -404,7 +404,7 @@ export function sessionPostDeliveryNote(
     return "Delivered without waking that session: this answers a message that itself answered a wake, and a reply chain wakes at most once. It reads this in its inbox at its next turn.";
   }
   if (meta.intent === "reply" && !meta.wake) {
-    return "Delivered without waking that session: a reply wakes only the session that asked you, with cause = the id of its message to your session and fromSessionId = that session. It reads this in its inbox at its next turn.";
+    return "Delivered without waking that session: a reply wakes only the session that asked you, with cause = the id of its blocked_on_you or handoff message to your session and fromSessionId = that session. It reads this in its inbox at its next turn.";
   }
   return undefined;
 }

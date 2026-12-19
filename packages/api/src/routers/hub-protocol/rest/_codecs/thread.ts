@@ -146,7 +146,7 @@ export const PostMessageRequestSchema = z
       .uuid()
       .optional()
       .describe(
-        "With intent: the id of the session_message that woke you, when this replies to it."
+        "With intent: the id of the session_message that woke you, when this replies to it. With no intent the post is a reply."
       ),
   })
   .openapi("PostMessageRequest");

@@ -644,6 +644,46 @@ describe("a reply wakes the session that asked (finding 1c64219e)", () => {
     expect(landed.rows).toHaveLength(0);
   });
 
+  it("a thanks to a done post wakes nobody: only an answer to a question wakes", async () => {
+    const lane = await session({ title: "Lane", clientKey: CLIENT_A });
+    const lead = await session({ title: "Lead", clientKey: CLIENT_B });
+    const done = await post({
+      toSessionId: lead.id,
+      intent: "done",
+      content: "PR is green.",
+    });
+    const thanks = await post(
+      { toSessionId: lane.id, cause: done.messageId, content: "Thanks." },
+      CLIENT_B
+    );
+    expect(thanks.sessionPost).toMatchObject({
+      intent: "reply",
+      hop: 1,
+      wake: false,
+    });
+  });
+
+  it("the Hub door: a cause with no intent is a reply and wakes the asker", async () => {
+    const { lane, question } = await asked();
+    const res = await hubPost(
+      `/threads/${lane.channelId}/messages`,
+      {
+        role: "assistant",
+        content: "Base on origin/main.",
+        userId: OWNER,
+        cause: question.messageId,
+      },
+      CLIENT_B
+    );
+    expect(res.status).toBe(200);
+    expect(res.body.sessionPost).toMatchObject({
+      intent: "reply",
+      to: { sessionId: lane.id },
+      hop: 1,
+      wake: true,
+    });
+  });
+
   it("a cause with an explicit intent keeps that intent (control)", async () => {
     const { lane, question } = await asked();
     const res = await post(
