@@ -33,6 +33,7 @@ import { connectionSyncState } from "@synap/database/schema";
 import { resolveTool } from "../tools/resolve-tool.js";
 import { rowsOf } from "../../utils/execute-rows.js";
 import { SYNC_LEASE_MS } from "./sync-phase.js";
+import { DAY_MS } from "@synap-core/types/time";
 import type { IntakeRules } from "./sync-mapping.js";
 import type { SkipSamples } from "./skip-samples.js";
 import type {
@@ -305,6 +306,122 @@ export async function renewLease(key: KindStateKey): Promise<boolean> {
   return patchKindState(key, {
     leaseUntil: new Date(Date.now() + LEASE_MS).toISOString(),
   });
+}
+
+/**
+ * A skip reason that names a RULE (the person's `intake_rule:<key>`, the
+ * tool's `skip_when:<condition>`): its samples are the evidence for that rule
+ * and stay when a kind is read again. Any other reason is a cause the read
+ * decided (`nothing_to_write`, `no_identity`…): a re-read decides it again.
+ */
+function isRuleReason(reason: string): boolean {
+  return reason.startsWith("intake_rule:") || reason.startsWith("skip_when:");
+}
+
+/**
+ * The run state of a kind brought in again from `since` (`connectors.rereadKind`,
+ * Sources wave 9783abbc S-B): its run position moves back to `since` and
+ * nothing else of the person's changes. Pure.
+ *
+ *  - `cursor` and `recordsSince` = `since`: the next steady run reads from it
+ *    (a kind that writes its own records reads from the earlier of the two);
+ *  - `pageToken` and `runStartedAt` cleared: no interrupted page resumes over
+ *    the new position;
+ *  - the samples of the causes a read decided are dropped (a re-read decides
+ *    them again); the rules' samples stay;
+ *  - `firstImportTruncated` is cleared when the re-read reaches back to the
+ *    start of the window the first import did not cover.
+ *
+ * Phase, counts, error and lease are left as they are: the run that takes the
+ * kind writes its own. The person's intake rules are not in the run state.
+ * Re-reading is safe: a sync write matches by its external link (no
+ * duplicate), and a write that changes nothing owes no fact (defect 4).
+ */
+export function rereadState(
+  state: KindSyncState,
+  since: string,
+  now: number = Date.now()
+): KindSyncState {
+  const next: KindSyncState = {
+    ...state,
+    cursor: since,
+    recordsSince: since,
+    pageToken: null,
+    runStartedAt: null,
+  };
+  if (state.skipSamples) {
+    const kept = Object.fromEntries(
+      Object.entries(state.skipSamples).filter(([reason]) =>
+        isRuleReason(reason)
+      )
+    );
+    next.skipSamples = Object.keys(kept).length > 0 ? kept : null;
+  }
+  const truncated = state.firstImportTruncated;
+  if (
+    truncated &&
+    Date.parse(since) <= now - truncated.windowDays * DAY_MS + DAY_MS
+  ) {
+    next.firstImportTruncated = null;
+  }
+  return next;
+}
+
+export type RereadKindOutcome =
+  /** The position moved: `state` is what the next run reads. */
+  | { ok: true; state: KindSyncState }
+  /** No completed run to move back: its first import comes first. */
+  | { ok: false; reason: "never_ran" }
+  /** A run holds the kind (or its state moved meanwhile): nothing was written. */
+  | { ok: false; reason: "busy" };
+
+/**
+ * Move ONE connection's run position for a kind back to `since`
+ * ({@link rereadState}), through this store only. A compare-and-set on the
+ * state read: a run that took the lease, or any write meanwhile, makes it
+ * `busy` and writes nothing (a held run would overwrite the position with its
+ * own checkpoint). The intake rules (`intake`) are another column: untouched.
+ */
+export async function rereadKindFrom(
+  key: KindStateKey,
+  since: string
+): Promise<RereadKindOutcome> {
+  const [row] = await db
+    .select({ state: S.state })
+    .from(S)
+    .where(
+      and(
+        eq(S.toolId, key.toolId),
+        eq(S.kind, key.kind),
+        eq(S.connectionId, key.connectionId)
+      )
+    )
+    .limit(1);
+  const state = (row?.state ?? null) as KindSyncState | null;
+  if (!state?.cursor) return { ok: false, reason: "never_ran" };
+  const lease = state.leaseUntil ? Date.parse(state.leaseUntil) : Number.NaN;
+  if (!Number.isNaN(lease) && lease > Date.now()) {
+    return { ok: false, reason: "busy" };
+  }
+  const next = rereadState(state, since);
+  const written = await db
+    .update(S)
+    .set({
+      state: next as unknown as Record<string, unknown>,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(S.toolId, key.toolId),
+        eq(S.kind, key.kind),
+        eq(S.connectionId, key.connectionId),
+        drizzleSql`${S.state} = ${JSON.stringify(state)}::jsonb`
+      )
+    )
+    .returning({ connectionId: S.connectionId });
+  return written.length > 0
+    ? { ok: true, state: next }
+    : { ok: false, reason: "busy" };
 }
 
 export interface SyncToolRow {

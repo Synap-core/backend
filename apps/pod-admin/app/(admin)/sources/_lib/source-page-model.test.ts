@@ -3,7 +3,11 @@ import {
   connectionRows,
   editableTests,
   hasTrail,
+  landsIn,
   outcomeTone,
+  rereadDefaultDate,
+  rereadInvitation,
+  rowsOfKind,
   ruleFormProblem,
   ruleFromForm,
   ruleKeyFor,
@@ -17,6 +21,7 @@ import {
   sourceState,
   toggleRule,
   trialView,
+  unchangedCount,
   upsertRule,
   type IntakeRuleInput,
   type SyncRowInput,
@@ -24,6 +29,7 @@ import {
 
 const row = (over: Partial<SyncRowInput> = {}): SyncRowInput => ({
   provider: "google",
+  sourceName: "Google",
   kind: "email.thread",
   enabled: true,
   workspaceId: "ws-1",
@@ -79,6 +85,11 @@ describe("sourceState", () => {
     ]);
   });
 
+  it("a source is named by the pod's ONE name, never its tool's broker name (defect 6)", () => {
+    const [google] = sourceConnections([row({ sourceName: "Google" })]);
+    expect(google!.sourceName).toBe("Google");
+  });
+
   it("is not started when no kind ran, and offers to choose the rules", () => {
     const s = sourceState([row(), row({ kind: "event" })], {
       rulesOffered: true,
@@ -122,13 +133,15 @@ describe("sourceState", () => {
     expect(s.primary).toEqual({ kind: "review", proposalIds: ["p-1", "p-2"] });
   });
 
-  it("names a failure and offers its own fix when it has a door", () => {
+  it("names a failure by its remedy, with its one action, before what waits", () => {
     const s = sourceState(
       [
         row({
           phase: "failed",
           error: "403",
           failure: {
+            remedy: "permission",
+            enableProposalId: "p-enable",
             next: { kind: "enable", hint: "Turn on Gmail", url: "/x" },
           },
         }),
@@ -138,16 +151,109 @@ describe("sourceState", () => {
     );
     expect(s.phase).toBe("failed");
     expect(s.tone).toBe("down");
-    expect(s.error).toBe("Turn on Gmail");
-    expect(s.primary).toEqual({ kind: "fix", href: "/x", action: "enable" });
+    expect(s.failure).toEqual({
+      remedy: "permission",
+      action: { kind: "permission", proposalId: "p-enable", href: "/x" },
+      detail: "403",
+      retryAt: null,
+    });
+    expect(s.primary).toEqual({ kind: "remedy", failure: s.failure });
   });
 
-  it("offers to sync again after a failure with no door", () => {
+  it("a raw developer string is never the headline: it is only the detail", () => {
+    const raw =
+      "gmail_get_thread refused: code skill not permitted for connection selector";
+    const s = sourceState(
+      [row({ phase: "failed", error: raw, failure: { remedy: "our_bug" } })],
+      { rulesOffered: false }
+    );
+    expect(s.failure).toMatchObject({ remedy: "our_bug", detail: raw });
+    // The view holds no field a header could print the raw text from but
+    // `detail` (behind "Details").
+    expect(Object.keys(s).sort()).toEqual(
+      ["failure", "lastRunAt", "phase", "primary", "tone"].sort()
+    );
+  });
+
+  it("a failure nobody classified is ours (founder default 1), and offers to sync again", () => {
     const s = sourceState([row({ phase: "failed", error: "boom" })], {
       rulesOffered: false,
     });
-    expect(s.error).toBe("boom");
-    expect(s.primary).toEqual({ kind: "sync" });
+    expect(s.failure).toEqual({
+      remedy: "our_bug",
+      action: { kind: "sync", notBefore: null },
+      detail: "boom",
+      retryAt: null,
+    });
+  });
+
+  it("a rate limit waits until the time the provider named", () => {
+    const s = sourceState(
+      [
+        row({
+          phase: "failed",
+          error: "429",
+          failure: { remedy: "rate_limit", retryAt: "2026-12-19T13:00:00Z" },
+        }),
+      ],
+      { rulesOffered: false }
+    );
+    expect(s.failure?.action).toEqual({
+      kind: "sync",
+      notBefore: "2026-12-19T13:00:00Z",
+    });
+    expect(s.failure?.retryAt).toBe("2026-12-19T13:00:00Z");
+  });
+
+  it("a provider setup carries the provider's own link", () => {
+    const s = sourceState(
+      [
+        row({
+          phase: "failed",
+          failure: {
+            remedy: "provider_setup",
+            setupUrl: "https://console.developers.google.com/apis/api/gmail",
+          },
+        }),
+      ],
+      { rulesOffered: false }
+    );
+    expect(s.failure?.action).toEqual({
+      kind: "provider_setup",
+      href: "https://console.developers.google.com/apis/api/gmail",
+    });
+  });
+
+  it("a permission granted since only needs the next run", () => {
+    const s = sourceState(
+      [
+        row({
+          phase: "failed",
+          failure: { remedy: "permission", resolved: true },
+        }),
+      ],
+      { rulesOffered: false }
+    );
+    expect(s.failure?.remedy).toBe("temporary");
+    expect(s.failure?.action).toEqual({ kind: "sync", notBefore: null });
+  });
+
+  it("a failed kind that is turned off never colours the source", () => {
+    const s = sourceState(
+      [
+        row({ phase: "synced", lastRunAt: "2026-12-18" }),
+        row({
+          kind: "event",
+          enabled: false,
+          phase: "failed",
+          error: "old",
+          failure: { remedy: "our_bug" },
+        }),
+      ],
+      { rulesOffered: false }
+    );
+    expect(s.phase).toBe("synced");
+    expect(s.failure).toBeNull();
   });
 
   it("says a lost sign-in before anything else, with no dead button", () => {
@@ -162,7 +268,9 @@ describe("sourceState", () => {
       { rulesOffered: true }
     );
     expect(s.phase).toBe("needs_reauth");
-    expect(s.primary).toEqual({ kind: "none" });
+    // Reconnect, with no door known: the sentence says where, no dead button.
+    expect(s.failure?.remedy).toBe("reconnect");
+    expect(s.failure?.action).toEqual({ kind: "reconnect", href: null });
   });
 
   it("is paused when every kind is off", () => {
@@ -400,5 +508,71 @@ describe("feed rows", () => {
     expect(
       hasTrail({ ...base, outcome: "skipped", via: "intake", landed: null })
     ).toBe(false);
+  });
+});
+
+describe("what comes in, per kind", () => {
+  it("a pod-wide kind lands in the pod, never 'in no space' (defect 10)", () => {
+    expect(landsIn(row({ landsScope: "pod", workspaceId: null }))).toEqual({
+      kind: "pod",
+    });
+    expect(landsIn(row({ landsScope: "channel" }))).toEqual({
+      kind: "channel",
+    });
+    expect(
+      landsIn(row({ landsScope: "workspace", workspaceId: "ws-1" }))
+    ).toEqual({ kind: "space", workspaceId: "ws-1" });
+    expect(landsIn(row({ workspaceId: null }))).toEqual({ kind: "pod" });
+  });
+
+  it("invites to bring a kind in again after a truncated first import or a rate limit", () => {
+    expect(
+      rereadInvitation(
+        row({ firstImportTruncated: { itemLimit: 100, windowDays: 30 } })
+      )
+    ).toEqual({ reason: "truncated", itemLimit: 100, windowDays: 30 });
+    expect(
+      rereadInvitation(
+        row({ phase: "failed", failure: { remedy: "rate_limit" } })
+      )
+    ).toEqual({ reason: "rate_limited" });
+    expect(rereadInvitation(row({ phase: "synced" }))).toBeNull();
+    // A kind turned off is not invited.
+    expect(
+      rereadInvitation(
+        row({
+          enabled: false,
+          phase: "failed",
+          failure: { remedy: "rate_limit" },
+        })
+      )
+    ).toBeNull();
+  });
+
+  it("starts the date on the window's first day only for a truncated import", () => {
+    const now = new Date(2026, 11, 19, 12).getTime();
+    expect(
+      rereadDefaultDate(
+        { reason: "truncated", itemLimit: 100, windowDays: 30 },
+        now
+      )
+    ).toBe("2026-11-19");
+    expect(rereadDefaultDate({ reason: "rate_limited" }, now)).toBeNull();
+  });
+
+  it("counts what the last run checked without change", () => {
+    expect(unchangedCount(row({ counts: { unchanged: 42 } }))).toBe(42);
+    expect(unchangedCount(row())).toBe(0);
+    expect(unchangedCount(undefined)).toBe(0);
+  });
+
+  it("a kind's tab shows only the rows the pod stamped with that kind", () => {
+    const rows = [
+      { id: "a", kind: "event" },
+      { id: "b", kind: "contact" },
+      { id: "c", kind: null },
+    ];
+    expect(rowsOfKind(rows, "event").map((r) => r.id)).toEqual(["a"]);
+    expect(rowsOfKind(rows, "contact").map((r) => r.id)).toEqual(["b"]);
   });
 });

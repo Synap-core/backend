@@ -39,6 +39,7 @@ import {
 } from "@synap/database";
 import { scopedDb, type AccessContext } from "../../access/index.js";
 import {
+  enqueueConnectionSync,
   getSyncKinds,
   resolveKindConfig,
   type ProviderSyncConfig,
@@ -54,9 +55,12 @@ import {
   type IntakeRule,
 } from "../event-sync/sync-mapping.js";
 import {
+  proposalStatus,
   readConnectionSync,
+  rereadKindFrom,
   setKindIntake,
 } from "../event-sync/sync-state-store.js";
+import { ProposalStatus } from "@synap/database/schema";
 import type { SyncKindContext } from "../event-sync/sync-kind-registry.js";
 import { resolveRowSyncProvider } from "./capability-nango-sync.js";
 import { DAY_MS } from "@synap-core/types/time";
@@ -307,6 +311,126 @@ export async function dryRunConnectionIntake(input: {
     ok: true,
     kind: input.kind,
     ...trialIntake(kindMapping.mapping, items, owned.provider, exclude),
+  };
+}
+
+export type RereadOutcome =
+  | {
+      ok: true;
+      kind: string;
+      /** Where the next run reads from (ISO). */
+      since: string;
+      /** A sync was queued now (false: one was already on its way, and reads from `since` too). */
+      queued: boolean;
+    }
+  | typeof NOT_FOUND
+  | {
+      ok: false;
+      reason:
+        | "unknown_kind"
+        | "turned_off"
+        | "invalid_since"
+        | "never_ran"
+        | "awaiting_review"
+        | "busy";
+      error: string;
+    };
+
+/**
+ * "Bring in again from a date" for ONE kind of the caller's connection
+ * (`connectors.rereadKind`, Sources wave 9783abbc S-B): the kind's run position
+ * moves back to `since` through the store's one door (`rereadKindFrom`: rules
+ * untouched), then a sync is queued. Safe to repeat: a sync write matches by
+ * its external link (no duplicate) and a write that changes nothing owes no
+ * fact. `since` is bounded by the kind's own window (`windowDays`) and is
+ * never in the future. The caller is the connection's owner (else
+ * `not_found`); the door refuses an agent before it gets here.
+ */
+export async function rereadConnectionKind(input: {
+  userId: string;
+  connectionId: string;
+  kind: string;
+  since: Date;
+  now?: number;
+}): Promise<RereadOutcome> {
+  const owned = await ownedSyncConnection(input.userId, input.connectionId);
+  if (!owned) return NOT_FOUND;
+  const handler = getSyncKinds(owned.provider).find(
+    (h) => h.kind === input.kind
+  );
+  if (!handler) {
+    return {
+      ok: false,
+      reason: "unknown_kind",
+      error: `This connection brings no ${input.kind}`,
+    };
+  }
+  const sync = owned.metadata.sync as ProviderSyncConfig | undefined;
+  const config = resolveKindConfig(handler, sync);
+  if (sync?.enabled !== true || !config.enabled) {
+    return {
+      ok: false,
+      reason: "turned_off",
+      error: `This connection does not bring ${input.kind} in while it is turned off`,
+    };
+  }
+  const now = input.now ?? Date.now();
+  const since = input.since.getTime();
+  // A day of grace: a date picked at midnight in the person's time zone.
+  const earliest = now - config.windowDays * DAY_MS - DAY_MS;
+  if (Number.isNaN(since) || since > now || since < earliest) {
+    return {
+      ok: false,
+      reason: "invalid_since",
+      error: `It can bring in again from a day within the last ${config.windowDays} days, not later than today`,
+    };
+  }
+  const state = owned.records.get(input.kind)?.state as
+    { phase?: string | null; proposalId?: string | null } | undefined;
+  if (
+    state?.phase === "review_ready" &&
+    state.proposalId &&
+    (await proposalStatus(state.proposalId)) === ProposalStatus.PENDING
+  ) {
+    return {
+      ok: false,
+      reason: "awaiting_review",
+      error: "What it found waits for your review: review it first",
+    };
+  }
+  const sinceIso = new Date(since).toISOString();
+  const moved = await rereadKindFrom(
+    {
+      toolId: owned.tool.id,
+      kind: input.kind,
+      connectionId: owned.connectionId,
+    },
+    sinceIso
+  );
+  if (!moved.ok) {
+    return moved.reason === "never_ran"
+      ? {
+          ok: false,
+          reason: "never_ran",
+          error: "Its first import has not run yet: it brings this in first",
+        }
+      : {
+          ok: false,
+          reason: "busy",
+          error: "A sync of this kind is running: try again once it ends",
+        };
+  }
+  const enqueued = await enqueueConnectionSync({
+    provider: owned.provider,
+    connectionId: owned.connectionId,
+    workspaceId: null,
+    reason: "manual",
+  });
+  return {
+    ok: true,
+    kind: input.kind,
+    since: sinceIso,
+    queued: enqueued.queued,
   };
 }
 

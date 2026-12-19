@@ -168,6 +168,12 @@ export interface FeedLanding {
   workspaceId: string | null;
   /** The record is no longer in the pod (deleted, or not visible to you). */
   gone?: true;
+  /**
+   * The record is a recurring series landed as ONE record (Sources wave
+   * 9783abbc, defect 9): `next` = its next occurrence (ISO), null when none
+   * is known. Absent for a record that does not repeat.
+   */
+  repeats?: { next: string | null };
 }
 
 export interface SourceFeedRow {
@@ -647,6 +653,18 @@ interface NamedRow {
   workspaceId: string | null;
 }
 
+interface EntityRow extends NamedRow {
+  recurring: boolean | null;
+  nextOccurrence: string | null;
+}
+
+/** What the feed says of a landed record besides its name. */
+interface Landed {
+  title: string | null;
+  workspaceId: string | null;
+  repeats?: { next: string | null };
+}
+
 interface LinkRow {
   entityId: string;
   provider: string;
@@ -666,7 +684,7 @@ async function readLandings(
   entityWhere: SQL | undefined,
   visible: FeedVisibility
 ): Promise<{
-  entityById: Map<string, { title: string | null; workspaceId: string | null }>;
+  entityById: Map<string, Landed>;
   channelById: Map<
     string,
     { title: string | null; workspaceId: string | null }
@@ -701,6 +719,13 @@ async function readLandings(
             id: entities.id,
             title: entities.title,
             workspaceId: entities.workspaceId,
+            // Two keys of the record's properties, never the whole payload.
+            recurring: drizzleSql<
+              boolean | null
+            >`(${entities.properties} ->> 'recurring') = 'true'`,
+            nextOccurrence: drizzleSql<
+              string | null
+            >`${entities.properties} ->> 'nextOccurrence'`,
           })
           .from(entities)
           .where(
@@ -710,7 +735,7 @@ async function readLandings(
               entityWhere
             )
           )
-      : none<NamedRow>(),
+      : none<EntityRow>(),
     channelIds.length
       ? db
           .select({
@@ -751,9 +776,15 @@ async function readLandings(
   }
   return {
     entityById: new Map(
-      entityRows.map((e) => [
+      entityRows.map((e): [string, Landed] => [
         e.id,
-        { title: e.title, workspaceId: e.workspaceId },
+        {
+          title: e.title,
+          workspaceId: e.workspaceId,
+          ...(e.recurring
+            ? { repeats: { next: e.nextOccurrence ?? null } }
+            : {}),
+        },
       ])
     ),
     channelById: new Map(
@@ -771,7 +802,7 @@ function landingOf(
   read: Awaited<ReturnType<typeof readLandings>>
 ): FeedLanding | null {
   if (!c.landing) return null;
-  const found =
+  const found: Landed | undefined =
     c.landing.type === "entity"
       ? read.entityById.get(c.landing.id)
       : read.channelById.get(c.landing.id);
@@ -782,6 +813,7 @@ function landingOf(
     profileSlug: c.landing.profileSlug,
     workspaceId: found?.workspaceId ?? null,
     ...(found ? {} : { gone: true as const }),
+    ...(found?.repeats ? { repeats: found.repeats } : {}),
   };
 }
 

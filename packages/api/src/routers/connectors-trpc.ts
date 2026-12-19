@@ -96,8 +96,10 @@ import {
   readConnectionFeed,
   readConnectionFeedTrail,
   readConnectionIntake,
+  rereadConnectionKind,
   setConnectionIntakeRules,
 } from "../services/capabilities/connection-intake.js";
+import { isAgentCaller } from "../services/library/agent-door.js";
 import {
   SOURCE_FEED_MAX_LIMIT,
   SOURCE_FEED_OUTCOMES,
@@ -1525,6 +1527,60 @@ export const connectorsRouter = router({
       }
       const { ok: _ok, ...trial } = outcome;
       return trial;
+    }),
+
+  /**
+   * "Bring in again from a date": move one kind of the caller's connection
+   * back to `since` and queue a sync (Sources wave 9783abbc S-B), so items a
+   * run passed by (a rate-limited run, a first import cut at its limit) come
+   * in. Only the run position moves (the store's one door); the person's rules
+   * stay. Safe to repeat: writes match by external link. A PERSON's act: an
+   * agent key is refused (FORBIDDEN). Another user's or a deleted row is
+   * NOT_FOUND; a date outside the kind's window, a kind it does not bring or
+   * that is turned off, or one whose first import never ran is BAD_REQUEST;
+   * a kind whose import waits for review is PRECONDITION_FAILED; a run in
+   * progress is CONFLICT.
+   */
+  rereadKind: protectedProcedure
+    .input(
+      z.object({
+        connectionId: z.string().min(1),
+        kind: z.string().min(1),
+        since: z.string().datetime({ offset: true }),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      if (isAgentCaller(ctx)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Only the person can bring a source's items in again: an agent key cannot.",
+        });
+      }
+      const outcome = await rereadConnectionKind({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+        kind: input.kind,
+        since: new Date(input.since),
+      });
+      if (!outcome.ok) {
+        throw new TRPCError({
+          code:
+            outcome.reason === "not_found"
+              ? "NOT_FOUND"
+              : outcome.reason === "awaiting_review"
+                ? "PRECONDITION_FAILED"
+                : outcome.reason === "busy"
+                  ? "CONFLICT"
+                  : "BAD_REQUEST",
+          message: outcome.error,
+        });
+      }
+      return {
+        kind: outcome.kind,
+        since: outcome.since,
+        queued: outcome.queued,
+      };
     }),
 
   /**
