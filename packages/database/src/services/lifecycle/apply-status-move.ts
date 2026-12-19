@@ -58,7 +58,6 @@ import {
 import { insertTransitionOutbox } from "./transition-outbox.js";
 import { bindHoldWaits } from "../waits/hold-waits.js";
 import { transitionStamp } from "./transition-stamp.js";
-import { entityFactWorkspaceId } from "../../utils/home-space-visibility.js";
 import {
   HoldRefusedError,
   assertHoldWaitRefOwned,
@@ -258,10 +257,9 @@ export interface ApplyStatusMoveInput {
    */
   strict?: boolean;
   /**
-   * The caller's lens. Stamped on the transition only when neither the
-   * target nor the entity names a space (an un-homed pod-wide row,
-   * `entityFactWorkspaceId`), so the trigger hop — workspace-scoped — can
-   * still match it, exactly as `entities.update` routes such an entity.
+   * The caller's lens. Stamped on the transition when the target itself has no
+   * workspace (a pod-wide kind), so the trigger hop — workspace-scoped — can
+   * still match it, exactly as `entities.update` routes a pod-wide entity.
    */
   lensWorkspaceId?: string | null;
   /**
@@ -474,12 +472,7 @@ export async function applyStatusMove(
 
     const fromOption = findLifecycleOption(target.lifecycle, current);
     const [profileRow] = await tx
-      .select({
-        type: entities.type,
-        properties: entities.properties,
-        workspaceId: entities.workspaceId,
-        homeWorkspaceId: entities.homeWorkspaceId,
-      })
+      .select({ type: entities.type, properties: entities.properties })
       .from(entities)
       .where(eq(entities.id, target.entityId))
       .limit(1);
@@ -510,14 +503,7 @@ export async function applyStatusMove(
       ...(input.approvedBy && input.proposalId
         ? { approvedBy: input.approvedBy }
         : {}),
-      // The space the move's fact names: a role stamped in a space moves
-      // there; else the entity's, by THE rule its create, update, delete and
-      // restore follow (`entityFactWorkspaceId`: its space, else its home,
-      // else the lens). The lens alone stamped a homed record's move with the
-      // mover's lens, unlike its other facts (finding #2126).
-      workspaceId:
-        target.workspaceId ??
-        entityFactWorkspaceId(profileRow, input.lensWorkspaceId),
+      workspaceId: target.workspaceId ?? input.lensWorkspaceId ?? null,
       ...stamp,
       hold: held.hold,
       ...(wait ? { wait } : {}),
