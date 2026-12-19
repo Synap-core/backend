@@ -28,7 +28,15 @@
  *   - the write gate's refusal carries the request it filed.
  */
 
-import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  afterAll,
+  beforeAll,
+  beforeEach,
+  vi,
+} from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
@@ -102,7 +110,9 @@ import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import {
+  foldAgentLimitsIntoGrants,
   GrantRepository,
+  readAgentLimit,
   runWithCallingKey,
   runWithGrant,
   runWithNamedSession,
@@ -1029,5 +1039,90 @@ describe("access.refused — Refused lately", () => {
     expect(
       await as(OWNER).refused({ holder: { kind: "device", id: w.device } })
     ).toEqual([]);
+  });
+});
+
+describe("one limit per AI (founder decision 5): on a folded pod, Allow widens ONE thing", () => {
+  const capsOf = async (id: string) =>
+    (
+      await h.client!.query<{ caps: string[] }>(
+        `select agent_metadata->'capabilities' as caps from users where id = $1`,
+        [id]
+      )
+    ).rows[0]!.caps;
+  const fileFor = async (keyId: string, permissions: string[]) => {
+    await noteAccessRefusal({
+      keyId,
+      permissions,
+      door: "synap_list_agents",
+      now: Date.now(),
+    });
+    const [open] = await openRequests(keyId);
+    return open!.id;
+  };
+  // The gate's own decision, on the limit the resolver reads (`readAgentLimit`).
+  const gate = async (agentId: string, subjectType: string, action: string) =>
+    decideAgentPolicy({
+      subjectType,
+      action,
+      agentCapabilities: (
+        await readAgentLimit(
+          h.db as Parameters<typeof readAgentLimit>[0],
+          agentId,
+          { capabilities: await capsOf(agentId) }
+        )
+      ).permissions,
+    });
+
+  let folded: Awaited<ReturnType<typeof world>>;
+  let held: Awaited<ReturnType<typeof world>>;
+  beforeAll(async () => {
+    folded = await world();
+    held = await world();
+    // A key widened past its list before the fold (the Keys page): held.
+    await grant(held.macKey, held.mac, ["document.update"]);
+    const fold = await foldAgentLimitsIntoGrants(
+      h.db as Parameters<typeof foldAgentLimitsIntoGrants>[0]
+    );
+    expect(fold.heldByCapabilities).toContain(held.mac);
+    expect(fold.heldByCapabilities).not.toContain(folded.mac);
+  });
+  afterAll(async () => {
+    await h.client!.exec(
+      `update pod_settings set settings = settings - 'agentLimitFold'`
+    );
+  });
+
+  it("the key's grant widens and the stored list does not: the gate lets it through", async () => {
+    expect((await gate(folded.mac, "document", "update")).verdict).toBe("deny");
+    const id = await fileFor(folded.macKey, ["document.update"]);
+    const read = await as(OWNER).requests.get({ id });
+    expect(read.missing).toEqual(["document.update"]);
+    const capsBefore = await capsOf(folded.mac);
+
+    const res = await as(OWNER).requests.allow({ id });
+    expect(res.status).toBe("applied");
+    expect(res.request).toMatchObject({ status: "allowed", missing: [] });
+    expect(await livePerms(folded.macKey)).toContain("document.update");
+    // ONE store: the list is exactly what it was.
+    expect(await capsOf(folded.mac)).toEqual(capsBefore);
+    expect((await gate(folded.mac, "document", "update")).verdict).not.toBe(
+      "deny"
+    );
+    expect((await gate(folded.mac, "document", "delete")).verdict).toBe("deny");
+  });
+
+  it("an agent the fold left on its list: Allow still widens that list, so the approval changes something", async () => {
+    expect((await gate(held.mac, "document", "update")).verdict).toBe("deny");
+    const id = await fileFor(held.macKey, ["document.update"]);
+    expect((await as(OWNER).requests.get({ id })).missing).toEqual([
+      "document.update",
+    ]);
+    const res = await as(OWNER).requests.allow({ id });
+    expect(res.status).toBe("applied");
+    expect(await capsOf(held.mac)).toContain("document.update");
+    expect((await gate(held.mac, "document", "update")).verdict).not.toBe(
+      "deny"
+    );
   });
 });
