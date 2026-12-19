@@ -50,7 +50,7 @@ import {
 } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
 import { useFocusRow } from "../../components/use-focus-row";
-import { formatRelative, shortId } from "../../../../lib/format";
+import { formatRelative, shortId, readableError } from "../../../../lib/format";
 import {
   CATEGORY_LABEL,
   KEY_SORTS,
@@ -128,7 +128,7 @@ export function ApiKeysSection() {
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
         title: "Revoke failed",
-        description: err.message,
+        description: readableError(err.message),
         color: "danger",
       });
     },
@@ -151,7 +151,7 @@ export function ApiKeysSection() {
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
         title: "Rotate failed",
-        description: err.message,
+        description: readableError(err.message),
         color: "danger",
       });
     },
@@ -167,7 +167,7 @@ export function ApiKeysSection() {
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
         title: "Delete failed",
-        description: err.message,
+        description: readableError(err.message),
         color: "danger",
       });
     },

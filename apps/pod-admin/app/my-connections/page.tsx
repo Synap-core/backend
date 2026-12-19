@@ -49,7 +49,7 @@ import {
   managedKeys,
   type UnifiedKey,
 } from "../(admin)/keys/_lib/key-model";
-import { formatRelative } from "../../lib/format";
+import { formatRelative, readableError } from "../../lib/format";
 import {
   FULL_ACCESS_ACCESSIBLE_NAME,
   FULL_ACCESS_LABEL,
@@ -263,7 +263,7 @@ export default function MyConnectionsPage() {
       setPendingRevoke(null);
       addToast({
         title: "Couldn't revoke",
-        description: err.message,
+        description: readableError(err.message),
         color: "danger",
       });
     },

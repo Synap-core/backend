@@ -29,6 +29,7 @@ export const en = {
   "duty.add.cancel": "Cancel",
   "duty.add.added": "Added {label}: every duty list shows it now.",
   "duty.add.proposed": "Filed for review: {label} shows once it is approved.",
+  "error.tryAgain": "Something went wrong. Try again.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -52,6 +53,7 @@ export const fr: Catalog<typeof en> = {
     "{label} ajoutée : toutes les listes de fonctions l’affichent.",
   "duty.add.proposed":
     "Envoyée pour revue : {label} apparaît une fois approuvée.",
+  "error.tryAgain": "Un problème est survenu. Réessayez.",
 };
 
 /** The app-level translator, in the ambient catalog locale. */

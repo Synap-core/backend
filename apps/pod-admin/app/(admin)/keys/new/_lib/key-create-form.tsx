@@ -44,6 +44,7 @@ import {
   keysListHref,
   type KeyHolder,
 } from "../../_lib/key-form-model";
+import { personError } from "../../../../_lib/person-error";
 
 export function KeyCreateForm() {
   const pod = usePodAddress();
@@ -178,7 +179,7 @@ export function KeyCreateForm() {
         )
       )
         return;
-      setError(err instanceof Error ? err.message : String(err));
+      setError(personError(err));
     } finally {
       setBusy(false);
     }
