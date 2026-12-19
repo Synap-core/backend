@@ -46191,7 +46191,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				processNames: {
 					id: string;
 					name: string;
-				}[];
+				}[] | null;
 				runCount: number;
 				state: Record<string, unknown>;
 				status: "active" | "archived" | "draft" | "error" | "paused";

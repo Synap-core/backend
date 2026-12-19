@@ -10,6 +10,10 @@
  *     never a name the caller may not see;
  *   - a flow that starts no process reads no process.
  *
+ * NOT COVERED: a failed names read (`processNames: null`); the read is one
+ * floored `IN (...)` query with no seam to fail it here without mocking the
+ * access layer itself.
+ *
  * Real: the automations router `get`, the access registry's playbook floor.
  * Tables: the whole schema (`pgliteSchemaDdl`).
  */

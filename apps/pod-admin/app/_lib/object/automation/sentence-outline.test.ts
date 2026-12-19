@@ -6,7 +6,8 @@
  *     read, never from its stored label ("Run process") and never as "Run";
  *     a process the read cannot find, or a read that failed, says so;
  *   - 1b287593 is three nested conditions: each is an "If", its steps one
- *     level in, and nothing is left to the map.
+ *     level in, and nothing is left to the map; its When (an outside fact,
+ *     `dev.pr_merged`) reads as its trigger's own label.
  * And the cap: a graph deeper than the outline draws says so, never claims.
  */
 import { describe, expect, it } from "vitest";
@@ -100,6 +101,11 @@ describe("a step that starts a process names it (cd806df5)", () => {
 
 describe("nested conditions are drawn, each step one level in (1b287593)", () => {
   const read = readAutomationSentence(MERGED_PR_SETTLES, READ);
+
+  it("its When is the trigger's own words, never the humanized event token", () => {
+    expect(read.when.words).toBe("A pull request merged");
+    expect(read.when.words).not.toMatch(/is recorded/);
+  });
 
   it("draws If → its steps → If → If → the change, and leaves nothing to the map", () => {
     expect(

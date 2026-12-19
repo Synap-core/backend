@@ -115,9 +115,23 @@ export function RunsColumn({
             icon={lead.Icon}
           />
           {lead.text && (
-            <p className="text-[13px] leading-relaxed text-foreground/80">
+            // A long reason wraps to two lines; the whole of it is one door
+            // away (the run), and on hover.
+            <p
+              title={lead.text}
+              className="line-clamp-2 text-[13px] leading-relaxed text-foreground/80"
+            >
               {lead.text}
             </p>
+          )}
+          {focus.kind === "latest_failed" && onOpenRun && (
+            <button
+              type="button"
+              onClick={() => onOpenRun(focus.run)}
+              className="text-[13px] font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              {t("focus.openRun")}
+            </button>
           )}
           {summary.shown > 0 && (
             <p className="text-[12.5px] text-foreground/65">
@@ -146,12 +160,13 @@ export function RunsColumn({
                 <ResourceRow
                   key={run.id}
                   Icon={XCircle}
-                  primary={t("failures.row", {
-                    when: formatRelative(run.startedAt),
-                  })}
-                  secondary={
+                  // Why it failed leads, up to two lines; when, beneath.
+                  primary={
                     reasonWords(failureReason(run), t) ?? t("focus.noReason")
                   }
+                  secondary={t("failures.row", {
+                    when: formatRelative(run.startedAt),
+                  })}
                   onSelect={onOpenRun ? () => onOpenRun(run) : undefined}
                   wrap
                 />

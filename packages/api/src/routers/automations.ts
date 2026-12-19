@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { withoutServerOwnedAutomationMetadata } from "../services/automations/server-metadata.js";
+import { createLogger } from "@synap-core/core";
 import { router, protectedProcedure } from "../trpc.js";
 import { AccessContext, scopedDb } from "../access/index.js";
 import { automationGoalsAndHealth } from "../services/playbooks/workers.js";
@@ -461,11 +462,13 @@ const UUID_TEXT =
  * access layer, so a page names every step without one call per step
  * (automation page, wave c9674a99, 19 Dec 2026). A process the caller cannot
  * read, or that no longer exists, is absent: the page says so, never "Run".
+ * A FAILED read is `null`, never `[]`: the automation still loads, and the
+ * page says the names could not be read instead of calling every process gone.
  */
 async function readFlowProcessNames(
   ctx: Parameters<typeof AccessContext.from>[0],
   flowDefinition: unknown
-): Promise<Array<{ id: string; name: string }>> {
+): Promise<Array<{ id: string; name: string }> | null> {
   const nodes = (flowDefinition as { nodes?: unknown } | null)?.nodes;
   const ids = new Set<string>();
   for (const node of Array.isArray(nodes) ? nodes : []) {
@@ -475,14 +478,24 @@ async function readFlowProcessNames(
     if (typeof id === "string" && UUID_TEXT.test(id)) ids.add(id);
   }
   if (ids.size === 0) return [];
-  return scopedDb(AccessContext.from(ctx)).findMany<{
-    id: string;
-    name: string;
-  }>(playbooks, {
-    columns: { id: true, name: true },
-    where: inArray(playbooks.id, [...ids]),
-  });
+  try {
+    return await scopedDb(AccessContext.from(ctx)).findMany<{
+      id: string;
+      name: string;
+    }>(playbooks, {
+      columns: { id: true, name: true },
+      where: inArray(playbooks.id, [...ids]),
+    });
+  } catch (err) {
+    processNamesLog.error(
+      { err },
+      "automations.get: process names read failed"
+    );
+    return null;
+  }
 }
+
+const processNamesLog = createLogger({ module: "automations-process-names" });
 
 /** A playbook a flow's `playbook_run` node names BY ID, with its home. */
 type ReferencedPlaybook = {

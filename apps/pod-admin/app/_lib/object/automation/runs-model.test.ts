@@ -183,7 +183,7 @@ describe("failureReason", () => {
         errorMessage: childFailureMessage(
           1,
           1,
-          "No source answered for Bordeaux tonight\nstack…"
+          `No source answered for Bordeaux tonight\n${"x".repeat(300)}`
         ),
       })
     ).toEqual({
@@ -191,7 +191,8 @@ describe("failureReason", () => {
       budget: false,
       failed: 1,
       total: 1,
-      cause: "No source answered for Bordeaux tonight",
+      // The cause in full, never cut: the page wraps it.
+      cause: `No source answered for Bordeaux tonight ${"x".repeat(300)}`,
     });
     // It left no error: said as such, not as "1 of 1 … failed."
     expect(

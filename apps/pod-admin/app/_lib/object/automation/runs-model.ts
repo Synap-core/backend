@@ -93,7 +93,7 @@ export type FailureReason =
       budget: boolean;
       failed: number;
       total: number;
-      /** The first failed process's own error; null when it left none. */
+      /** The first failed process's own error, whole; null when it left none. */
       cause: string | null;
     };
 
@@ -116,7 +116,8 @@ export function failureReason(run: {
       budget: child.kind === "budget",
       failed: child.failed,
       total: child.total,
-      cause: child.cause ? oneLine(child.cause) : null,
+      // In full: the page wraps it, the run holds the rest.
+      cause: child.cause ? child.cause.replace(/\s+/g, " ") : null,
     };
   }
   return { kind: "own", text: oneLine(text) };

@@ -32,7 +32,10 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button } from "@heroui/react";
 import { Play } from "lucide-react";
-import { ruleWhenWords } from "@synap-core/types/automations";
+import {
+  ruleWhenWords,
+  storedTriggerLabel,
+} from "@synap-core/types/automations";
 import {
   buildObjectActionTitle,
   nounInSentence,
@@ -72,9 +75,9 @@ import {
   useStepSelection,
 } from "../step-panel/step-panel";
 
-/** The names `automations.get` read for its steps; absent means unread. */
+/** The names `automations.get` read for its steps; null: the read failed. */
 function processNamesOf(
-  rows: ReadonlyArray<{ id: string; name: string }> | undefined
+  rows: ReadonlyArray<{ id: string; name: string }> | null | undefined
 ): ProcessNames {
   return rows
     ? { state: "ready", byId: new Map(rows.map((r) => [r.id, r.name])) }
@@ -158,7 +161,9 @@ export function AutomationObject({
   const canPause = rule.status === "active";
   const when = ruleWhenWords(
     rule.triggerType,
-    rule.triggerConfig as Record<string, unknown> | null
+    rule.triggerConfig as Record<string, unknown> | null,
+    null,
+    storedTriggerLabel(rule.flowDefinition)
   );
   const spaceName = rule.workspaceId
     ? (spaces.data ?? []).find((s) => s.id === rule.workspaceId)?.name

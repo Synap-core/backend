@@ -32,6 +32,8 @@ import {
   ruleThenWords,
   ruleWhenWords,
   sentenceFit,
+  storedLabelWords,
+  storedTriggerLabel,
   toBackendTrigger,
   toFlowDefinition,
   triggerToSentence,
@@ -226,9 +228,6 @@ function fieldsOf(action: SentenceAction): ThenField[] {
   return fields;
 }
 
-/** A raw token (`notification`, `entity_create`): a stored label that is not words. */
-const MACHINE_TOKEN = /^[a-z][a-z0-9]*([_.:-][a-z0-9]+)*$/;
-
 /**
  * A step's words: the one THEN wording rule (`ruleThenWords`), its stored
  * label as the prose only when the label is words (a step written by the
@@ -239,12 +238,10 @@ function thenWordsOf(
   node: { type: string; data: Record<string, unknown> },
   names: ReadonlyMap<string, string> = NO_NAMES
 ): { text: string; playbookId: string | null; isPlaybook: boolean } {
-  const label =
-    typeof node.data?.label === "string" ? node.data.label.trim() : "";
   const words = ruleThenWords(
     { nodes: [node] },
     names,
-    label && !MACHINE_TOKEN.test(label) ? label : null
+    storedLabelWords(node.data?.label)
   );
   if (words.kind === "playbook") {
     return {
@@ -312,8 +309,7 @@ function stepOf(
 
 /** The label a condition or a switch carries, as words, or null. */
 function labelOf(data: Record<string, unknown> | undefined): string | null {
-  const label = typeof data?.label === "string" ? data.label.trim() : "";
-  return label && !MACHINE_TOKEN.test(label) ? label : null;
+  return storedLabelWords(data?.label);
 }
 
 /** A switch's cases as stored: a value and, when given, its label. */
@@ -461,7 +457,14 @@ export function readAutomationSentence(
   const config = source.triggerConfig ?? {};
   const flow = flowOf(source);
   const fit = sentenceFit(flow, source.triggerType);
-  const when = ruleWhenWords(source.triggerType, config, source.description);
+  // An outside fact reads as the trigger's own label ("A pull request
+  // merged"), through the one WHEN rule.
+  const when = ruleWhenWords(
+    source.triggerType,
+    config,
+    source.description,
+    storedTriggerLabel(flow)
+  );
   const actions = flowToSentenceActions(flow);
   const byId = new Map(flow.nodes.map((n) => [n.id, n]));
   const then: ThenLine[] = [];

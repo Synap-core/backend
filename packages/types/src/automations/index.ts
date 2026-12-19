@@ -316,6 +316,8 @@ export {
   actionPhrase,
   ruleWhenWords,
   ruleThenWords,
+  storedLabelWords,
+  storedTriggerLabel,
 } from "./stored-rule-words.js";
 export type { RuleWhenWords, RuleThenWords } from "./stored-rule-words.js";
 
