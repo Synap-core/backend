@@ -11,10 +11,9 @@
  * bridge, the CLI hook, `synap_wait_for_answer`, the computer long-poll).
  *
  * A Wait that ended any other way woke nobody (`resumed_by_hand`, `lost`,
- * `superseded`...). A Wait that fired under a wake key an EARLIER fired Wait
- * of the session already carried (the same news delivered again after its
- * wake ran: the door answered `already`) woke nobody either, and is left out.
- * Both reads walk the subject index (`idx_waits_subject`), the probe too.
+ * `superseded`...). Each fired Wait is one wake: a news fact delivered again
+ * after its Wait fired binds none (`bindSessionWake`). Both reads walk the
+ * subject index (`idx_waits_subject`).
  */
 import { and, drizzleSql, eq, inArray, waits } from "@synap/database";
 
@@ -23,15 +22,6 @@ export function firedSessionWakeWhere(sessionIds: readonly string[]) {
     eq(waits.subjectType, "focus_session"),
     inArray(waits.subjectId, [...sessionIds]),
     eq(waits.state, "fired"),
-    drizzleSql`${waits.then}->>'kind' = 'wake_session'`,
-    drizzleSql`not exists (
-      select 1 from waits earlier
-       where earlier.subject_type = 'focus_session'
-         and earlier.subject_id = ${waits.subjectId}
-         and earlier.state = 'fired'
-         and earlier."then"->>'kind' = 'wake_session'
-         and earlier."then"->'params'->>'idempotencyKey' = ${waits.then}->'params'->>'idempotencyKey'
-         and (earlier.settled_at, earlier.id) < (${waits.settledAt}, ${waits.id})
-    )`
+    drizzleSql`${waits.then}->>'kind' = 'wake_session'`
   )!;
 }

@@ -368,12 +368,14 @@ describe("a blocker delivered wakes the dependent's agent (D1a step 4)", () => {
         { reason: "again", now: new Date() }
       )
     ).toBe("bound");
-    const again = (await wakeWaitsOf(dependent)).find(
-      (w) => w.state === "waiting"
-    );
-    expect(again?.key).toBe(`blocker-released:${link.id}`);
-    // Its wake runs under the same key: the door answers `already`.
-    expect(await evaluate(again!.id)).toBe("fired");
+    // The fired Wait under that key stands: no second Wait, nothing to fire.
+    expect(await wakeWaitsOf(dependent)).toEqual([
+      expect.objectContaining({
+        id: first!.id,
+        state: "fired",
+        key: `blocker-released:${link.id}`,
+      }),
+    ]);
     expect(turnsOf(dependent)).toHaveLength(1);
   });
 
@@ -435,14 +437,16 @@ describe("a lane's news wakes its lead (D1a step 4)", () => {
     expect(await evaluate(waits[0]!.id)).toBe("fired");
     expect(turnsOf(lead)).toHaveLength(1);
 
-    // Delivered again after it fired: the wake runs under the same key.
+    // Delivered again after it fired: the fired Wait under its key stands,
+    // no second Wait is bound.
     await bindSessionNewsWakes(ended);
-    const again = (await wakeWaitsOf(lead)).find((w) => w.state === "waiting");
-    if (again) await evaluate(again.id);
+    expect(await wakeWaitsOf(lead)).toEqual([
+      expect.objectContaining({ id: waits[0]!.id, state: "fired" }),
+    ]);
     expect(turnsOf(lead)).toHaveLength(1);
   });
 
-  it("every client hears it: ONE session_woken on the lead per wake, naming the lane and why; the news delivered again after it fired adds none (plan ee2121e6 §E)", async () => {
+  it("every client hears it: ONE session_woken on the lead per wake, naming the lane and why, cursored by `since` (plan ee2121e6 §E)", async () => {
     const { lead, child } = await leadWithLane();
     const ended = fact(child, "run_ended", {
       verdict: "blocked",
@@ -450,11 +454,12 @@ describe("a lane's news wakes its lead (D1a step 4)", () => {
       personAskOpen: false,
       endedAt: new Date().toISOString(),
     });
-    const feed = async () =>
+    const feed = async (since: string | null = null) =>
       (await listSessionChanges({
         sessionId: lead,
         userId: OWNER,
         kinds: new Set<SessionChangeKind>(["session_woken"]),
+        since: since ? new Date(since) : null,
       }))!.events;
     const signalAt = async () =>
       (
@@ -487,16 +492,29 @@ describe("a lane's news wakes its lead (D1a step 4)", () => {
     // signalAt reads the same wake, at the same instant.
     expect(await signalAt()).toBe(events[0]!.at);
 
-    // Delivered again after it fired: a second Wait fires under the same
-    // key and wakes nobody (the door answers `already`). Neither reader
-    // counts it.
+    // Delivered again after it fired: no second Wait, so no second event.
     await bindSessionNewsWakes(ended);
-    const again = (await wakeWaitsOf(lead)).find((x) => x.state === "waiting");
-    expect(again).toBeDefined();
-    expect(await evaluate(again!.id)).toBe("fired");
-    expect(turnsOf(lead)).toHaveLength(1);
+    expect(await wakeWaitsOf(lead)).toHaveLength(1);
     expect(await feed()).toHaveLength(1);
     expect(await signalAt()).toBe(events[0]!.at);
+
+    // A second piece of news, later: a cursor at the first wake hands out
+    // the second only; one at the second hands out nothing.
+    await new Promise((r) => setTimeout(r, 5));
+    await bindSessionNewsWakes(
+      fact(child, "closed", { status: "failed", summary: "gave up" })
+    );
+    const second = (await wakeWaitsOf(lead)).find((x) => x.state === "waiting");
+    expect(await evaluate(second!.id)).toBe("fired");
+    const both = await feed();
+    expect(both.map((e) => e.id)).toEqual([
+      `wait:${w!.id}`,
+      `wait:${second!.id}`,
+    ]);
+    expect((await feed(both[0]!.at)).map((e) => e.id)).toEqual([
+      `wait:${second!.id}`,
+    ]);
+    expect(await feed(both[1]!.at)).toEqual([]);
   });
 
   it("a run ending failed wakes the lead; a run ending done while the lane stays open does not", async () => {
