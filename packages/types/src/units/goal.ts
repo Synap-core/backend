@@ -1037,20 +1037,33 @@ export interface WaitingOnMark {
   refs?: WaitingOnRef[];
 }
 
-/** The waiting-on marks — one per reason present, in reason order. */
+/**
+ * The waiting-on marks — one per reason present, in reason order. ONE wait
+ * per thing named: two sources naming the same thing under one reason (a
+ * session that is both a `blocked_by` blocker and an open sub-session, a
+ * blocker read twice) count and list it once, as the first source named it
+ * (live 19 Dec 2026: a session's waitingOn listed its blocker twice). A
+ * source that names nothing is always counted.
+ */
 export function deriveWaitingOn(
   sources: readonly WaitingOnSource[]
 ): WaitingOnMark[] {
   const counts = new Map<WaitingOnReason, number>();
   const refs = new Map<WaitingOnReason, WaitingOnRef[]>();
+  const named = new Set<string>();
   for (const s of sources) {
     const reason = waitingOnReasonOf(s);
     if (reason === null) continue;
+    if (s.ref?.id) {
+      const key = `${reason}\u0000${s.ref.kind}\u0000${s.ref.id}`;
+      if (named.has(key)) continue;
+      named.add(key);
+    }
     counts.set(reason, (counts.get(reason) ?? 0) + 1);
-    const named = refs.get(reason) ?? [];
-    if (s.ref && named.length < WAITING_ON_REFS_MAX) {
-      named.push({ ...s.ref, waitKind: waitKindOf(s) });
-      refs.set(reason, named);
+    const listed = refs.get(reason) ?? [];
+    if (s.ref && listed.length < WAITING_ON_REFS_MAX) {
+      listed.push({ ...s.ref, waitKind: waitKindOf(s) });
+      refs.set(reason, listed);
     }
   }
   return WAITING_ON_REASONS.filter((r) => counts.has(r)).map((reason) => ({
