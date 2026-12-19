@@ -32,6 +32,8 @@ describe("safeReturnPath", () => {
     "javascript:alert(1)",
     "chat",
     "/a\nb",
+    "/a\\b",
+    "/\t/evil.example",
     "",
   ])("drops anything that leaves the site: %j", (raw) => {
     expect(safeReturnPath(raw)).toBeNull();
@@ -43,7 +45,7 @@ describe("readLandingParams", () => {
     const p = readLandingParams(
       new URLSearchParams({
         service: "google-mail",
-        session: SESSION,
+        ask: SESSION,
         label: "Gmail account",
         fp: "fp1",
         proposal: PROPOSAL,
@@ -61,7 +63,7 @@ describe("readLandingParams", () => {
   it("drops a malformed ask, a non-uuid proposal and a foreign return; never guesses", () => {
     const p = readLandingParams({
       service: " google-mail ",
-      session: "not-a-uuid",
+      ask: "not-a-uuid",
       label: "x",
       fp: "y",
       proposal: "p-1",
@@ -77,8 +79,22 @@ describe("readLandingParams", () => {
 
   it("an ask needs all three parts", () => {
     expect(
-      readLandingParams({ service: "s", session: SESSION, label: "L" }).ask
+      readLandingParams({ service: "s", ask: SESSION, label: "L" }).ask
     ).toBeNull();
+  });
+
+  it("reads the pod's connectUrl (service, ask, return: the fixed contract)", () => {
+    // BE-1's `connectNeedsPerson` link: no slot label or fingerprint, so
+    // nothing is answered from here; the account connects and Back returns.
+    const p = readLandingParams(
+      new URLSearchParams("service=gmail&ask=" + SESSION + "&return=%2Fchat%2F1")
+    );
+    expect(p).toEqual({
+      service: "gmail",
+      ask: null,
+      proposalId: null,
+      returnTo: "/chat/1",
+    });
   });
 
   it("round-trips the link it builds", () => {
