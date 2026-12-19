@@ -41,7 +41,6 @@ import {
   resolveWaitKindLabel,
 } from "@synap-core/types/vocabulary";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
-import { releaseOnWords } from "@synap-core/types/connections";
 import {
   ASK_COPY,
   isAskReviewLater,
@@ -171,9 +170,6 @@ export type SignalKind =
    * `waitKind` (`approval` / `answer`, the one runner order). Also a session
    * handed to an agent that NOBODY RUNS (0497, `nobody-running.ts`): wait
    * kind `agent_not_running`, the person starts it or picks another runner.
-   * Also an open session whose dependency was DROPPED, its PR closed without
-   * merging (c556973e, `permission-sessions.ts`): wait kind `decide`, the
-   * person re-plans.
    */
   | "session-permission"
   /**
@@ -1703,10 +1699,8 @@ export function signalFromReviewSession(
 
 /**
  * One session waiting for the person at the terminal
- * (`listSessionsWaitingForPermission`), handed to an agent nobody runs
- * (`listSessionsNobodyRuns`, then `runnerState: null` and `notRunning`), or
- * whose dependency was dropped (`listSessionsWithDroppedDependency`, then
- * `runnerState: null` and `droppedDependency`).
+ * (`listSessionsWaitingForPermission`), or handed to an agent nobody runs
+ * (`listSessionsNobodyRuns`, then `runnerState: null` and `notRunning`).
  */
 export interface PermissionSessionSignalInput {
   id: string;
@@ -1722,12 +1716,7 @@ export interface PermissionSessionSignalInput {
    * never "Agent not running" (plan 25a50ba4 L2, finding 78c71db2).
    */
   finished?: { agentUserId: string; agentName: string | null };
-  /**
-   * A dependency it waits on was DROPPED: that PR was closed without merging
-   * (`listSessionsWithDroppedDependency`); the person re-plans.
-   */
-  droppedDependency?: { kind: string; id: string; releaseOn: string };
-  /** When its longest-waiting live runner began to wait (a dropped dependency: when its PR closed). */
+  /** When its longest-waiting live runner began to wait. */
   since: Date;
   projectId?: string | null;
   /** The session's space (the per-space split reads it). */
@@ -1751,18 +1740,14 @@ export function signalFromPermissionSession(
   // A finished run is a result to look at: the judgement a session review
   // waits on (`try_it`), in the status words "Ready to review".
   const finished = !row.runnerState && !!row.finished;
-  // A dropped dependency is the person's call: re-plan (`decide`).
-  const dropped = row.runnerState ? undefined : row.droppedDependency;
   return {
     id: `permission:${row.id}`,
     kind: "session-permission",
     waitKind: row.runnerState
       ? RUNNER_STATE_WAIT_KIND[row.runnerState]
-      : dropped
-        ? "decide"
-        : finished
-          ? "try_it"
-          : "agent_not_running",
+      : finished
+        ? "try_it"
+        : "agent_not_running",
     title,
     count: 1,
     occurredAt: row.since,
@@ -1770,11 +1755,9 @@ export function signalFromPermissionSession(
     category: "ai",
     why: row.runnerState
       ? resolveRunnerStateLabel(row.runnerState)
-      : dropped
-        ? `${releaseOnWords(dropped.releaseOn, true)}; re-plan`
-        : finished
-          ? resolveStatusLabel("review_ready")
-          : resolveWaitKindLabel("agent_not_running"),
+      : finished
+        ? resolveStatusLabel("review_ready")
+        : resolveWaitKindLabel("agent_not_running"),
     needsYouClass: "needs_you",
     ...(row.notRunning
       ? {

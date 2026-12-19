@@ -18,12 +18,8 @@
  *                   a project tally and the Inbox count one number. Beside
  *                   it, a session handed to an agent NOBODY RUNS (0497, wait
  *                   kind `agent_not_running`, `notRunning`): the person
- *                   starts it or picks another runner. And a session whose
- *                   dependency was DROPPED, its PR closed without merging
- *                   (finding c556973e, wait kind `decide`,
- *                   `droppedDependency`): the person re-plans. Still one item
- *                   per session ({@link waitsOnYouToRun}), as the Inbox
- *                   counts it.
+ *                   starts it or picks another runner. Still one item per
+ *                   session ({@link waitsOnYouToRun}), as the Inbox counts it.
  *
  * An agent DRAFT (a session still in triage — `triage.pending`) never needs
  * you through the first three. Drafts keep their own group ("Drafts from
@@ -103,14 +99,6 @@ export interface NeedsYouFacts {
    * it (no claim either way, an older pod).
    */
   notRunning?: boolean | null;
-  /**
-   * An open session a PR-released dependency of which was closed without
-   * merging (`droppedPrDependency`, `@synap-core/types/connections`; the
-   * Inbox's own read, `permission-sessions.ts`): the person re-plans. `null`
-   * = the dependency read FAILED; `undefined` = the caller did not read it
-   * (no claim either way, an older pod).
-   */
-  droppedDependency?: boolean | null;
 }
 
 /**
@@ -129,19 +117,14 @@ export function waitsOnYouAtTerminal(
 
 /**
  * THE per-session PERMISSION clause: its agent waits on the person at the
- * terminal ({@link waitsOnYouAtTerminal}), nobody runs the agent it was
- * handed to (`notRunning`), or a dependency it waits on was dropped
- * (`droppedDependency`). One item per session whichever, as the pod's
+ * terminal ({@link waitsOnYouAtTerminal}), or nobody runs the agent it was
+ * handed to (`notRunning`). One item per session either way, as the pod's
  * needs-you union draws one row (`listSessionsWaitingOnYouToRun`).
  */
 export function waitsOnYouToRun(
-  facts: Pick<NeedsYouFacts, "runnerWait" | "notRunning" | "droppedDependency">
+  facts: Pick<NeedsYouFacts, "runnerWait" | "notRunning">
 ): boolean {
-  return (
-    waitsOnYouAtTerminal(facts.runnerWait) ||
-    facts.notRunning === true ||
-    facts.droppedDependency === true
-  );
+  return waitsOnYouAtTerminal(facts.runnerWait) || facts.notRunning === true;
 }
 
 /** The REVIEW population: finished, nothing owed or pending, not a draft. */
@@ -180,8 +163,8 @@ export interface NeedsYouParts {
   review: number;
   /**
    * Sessions whose agent waits on the person at the terminal (decision D-R1),
-   * that nobody runs (0497), or whose dependency was dropped (c556973e) —
-   * {@link waitsOnYouToRun}: one item per session. Absent = not counted (an older reader).
+   * or that nobody runs (0497) — {@link waitsOnYouToRun}: one item per
+   * session. Absent = not counted (an older reader).
    */
   permission?: number;
 }
@@ -198,9 +181,8 @@ export function needsYouTotal(parts: NeedsYouParts): number {
  * product (`signals.count`, Home's Needs you, `tallyNeedsYou().total`): owed
  * slots + pending decisions + 1 when the session awaits your review (review
  * counted only when nothing is owed or pending, as `tallyNeedsYou` counts it)
- * + 1 when its agent waits on you at the terminal, nobody runs the agent it
- * was handed to, or a dependency it waits on was dropped
- * ({@link waitsOnYouToRun}).
+ * + 1 when its agent waits on you at the terminal, or nobody runs the agent
+ * it was handed to ({@link waitsOnYouToRun}).
  *
  * A draft counts only its terminal wait (0 or 1). `null` when the facts were
  * not carried, or a part's read FAILED — a count of nothing is not zero.
@@ -209,13 +191,7 @@ export function needsYouItems(
   facts: NeedsYouFacts | null | undefined
 ): number | null {
   if (!facts) return null;
-  if (
-    facts.runnerWait === null ||
-    facts.notRunning === null ||
-    facts.droppedDependency === null
-  ) {
-    return null;
-  }
+  if (facts.runnerWait === null || facts.notRunning === null) return null;
   const permission = waitsOnYouToRun(facts) ? 1 : 0;
   if (facts.draft) return permission;
   if (facts.owedFromYou === null || facts.pendingDecisions === null) {
@@ -252,13 +228,7 @@ export function tallyNeedsYou(rows: readonly NeedsYouFacts[]): NeedsYouTally {
   let sessions = 0;
   let unreadable = false;
   for (const row of rows) {
-    if (
-      row.runnerWait === null ||
-      row.notRunning === null ||
-      row.droppedDependency === null
-    ) {
-      unreadable = true;
-    }
+    if (row.runnerWait === null || row.notRunning === null) unreadable = true;
     if (waitsOnYouToRun(row)) parts.permission += 1;
     if (needsYouReason(row)) sessions += 1;
     if (row.draft) continue;

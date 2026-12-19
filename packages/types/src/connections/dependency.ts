@@ -528,23 +528,6 @@ export interface OpenBlocker extends DependencyNodeRef {
   releaseOn?: string;
 }
 
-/**
- * THE dropped dependency that puts its dependent in Needs-you (finding
- * c556973e): the first blocker released by a PR (`releaseOn`) that the rule
- * marks dropped, because that PR was closed without merging. Only the person
- * can re-plan it (let it go, or wait on the work that retries it). The
- * Needs-you row (`permission-sessions.ts`) and a session row's
- * `unitFacts.droppedDependency` both ask this one function, so they count
- * one number. Other dropped blockers (a session cancelled, a goal dropped)
- * are not in it: the session's own next move (`blocker_dropped`) says them.
- */
-export function droppedPrDependency<
-  B extends Pick<OpenBlocker, "dropped" | "releaseOn">,
->(blockers: readonly B[]): (B & { releaseOn: string }) | null {
-  const found = blockers.find((b) => b.dropped && !!b.releaseOn);
-  return found ? (found as B & { releaseOn: string }) : null;
-}
-
 const keyOf = (n: DependencyNodeRef) => `${n.kind}:${n.id}`;
 
 /**
