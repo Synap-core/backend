@@ -61,7 +61,6 @@ import {
   inArray,
   isNotNull,
   isNull,
-  like,
   max,
   min,
   notInArray,
@@ -74,8 +73,10 @@ import {
   MessageAuthorType,
   proposals,
   runnerLiveSql,
+  sessionActivity,
   sessionRunners,
 } from "@synap/database";
+import { readEvents } from "@synap/database/read-events";
 import { createLogger } from "@synap-core/core";
 import type {
   RunEndLabelKey,
@@ -408,30 +409,39 @@ export async function loadSessionLiveness(
               )
             )
         : Promise.resolve([]),
-      db
-        .select({ sessionId: events.sessionId, at: max(events.timestamp) })
-        .from(events)
-        .where(
-          and(
-            inArray(events.sessionId, ids),
-            gte(events.timestamp, eventFloor),
-            like(events.type, "%.completed"),
-            // Session-row bookkeeping is not activity; its lifecycle
-            // bookends are (the activity read's own exclusion).
-            sql`NOT (
-                ${events.subjectType} IN ('focus_session', 'session')
-                AND split_part(${events.type}, '.', 2) NOT IN (${sql.join(
-                  LIVENESS_LIFECYCLE_ACTIONS.map((a) => sql`${a}`),
-                  sql`, `
-                )})
-              )`,
-            eventVisibleWhere({
-              userId: reader.userId,
-              roster: reader.roster,
-            })
+      // The newest activity of each projection key (`session_activity`,
+      // 0548: per session, writer, space and focus-session subject, the
+      // columns the floor reads; its trigger applies the activity rule
+      // below, LIVENESS_LIFECYCLE_ACTIONS), joined to its event inside the
+      // floor: every event of a key is visible or none is, so the max over
+      // the visible keys is the max over the visible events.
+      readEvents({ since: eventFloor }, (ev) =>
+        db
+          .select({
+            sessionId: sessionActivity.sessionId,
+            at: max(ev.c.timestamp),
+          })
+          .from(sessionActivity)
+          .innerJoin(
+            ev.from,
+            and(
+              eq(ev.c.id, sessionActivity.eventId),
+              eq(ev.c.timestamp, sessionActivity.eventAt)
+            )
           )
-        )
-        .groupBy(events.sessionId),
+          .where(
+            and(
+              inArray(sessionActivity.sessionId, ids),
+              gte(sessionActivity.eventAt, eventFloor),
+              ev.where,
+              eventVisibleWhere({
+                userId: reader.userId,
+                roster: reader.roster,
+              })
+            )
+          )
+          .groupBy(sessionActivity.sessionId)
+      ),
       db
         .select({
           sessionId: proposals.sessionId,
