@@ -333,3 +333,8 @@ export * from "./scheduled-job-runs.js";
 // a retry (Hub Idempotency-Key, MCP write tools); the store is
 // packages/api/src/services/write-receipts/write-receipts.ts.
 export * from "./write-receipts.js";
+
+// Projections of the events log (0548): the newest snapshot per repo and the
+// newest activity per session, written by triggers on `events`; read joined to
+// their event through the read door (@synap/database/read-events).
+export * from "./event-projections.js";

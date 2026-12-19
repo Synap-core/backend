@@ -744,3 +744,20 @@ export const ProactivePostPayload = z.object({
   workspaceId: id.nullable().optional(),
   messageId: id.nullable().optional(),
 });
+
+// ── Observations (the observation door: `dev.*`, `ci.*`) ────────────────────
+
+/**
+ * What every observation's `data` carries beside its producer's own keys (an
+ * open family: each type its own payload, e.g. the dev-loop contract of
+ * `events/dev-loop.ts`): the subject as the producer named it, when the pod
+ * heard it (only when the producer said when it happened), the space it was
+ * recorded in, and the session(s) the pod resolved it to.
+ */
+export const ObservationPayload = z.looseObject({
+  subjectRef: z.string(),
+  ingestedAt: z.string().optional(),
+  workspaceId: id.optional(),
+  sessionId: id.optional(),
+  sessionIds: z.array(id).optional(),
+});

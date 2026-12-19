@@ -43,7 +43,7 @@ export const FAILURE_HANDLING_ACTIONS = [
 export type FailureHandlingAction = (typeof FAILURE_HANDLING_ACTIONS)[number];
 
 /** Classes a plain second try can clear: the cause was not the request. */
-const RETRYABLE = new Set(["transient", "unknown"]);
+const RETRYABLE = new Set(["transient", "rate_limited", "unknown"]);
 /** Classes a connection clears: the person connects, then it can go. */
 const CONNECT = new Set(["auth", "no_connection", "not_connected"]);
 

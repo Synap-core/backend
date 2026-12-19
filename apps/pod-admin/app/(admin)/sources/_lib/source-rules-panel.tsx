@@ -11,7 +11,7 @@
  * in the pod changes.
  */
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import {
   Button,
   Checkbox,
@@ -40,6 +40,17 @@ import {
   type RuleFormProblem,
 } from "./source-page-model";
 import { TrialLine } from "./source-trial-line";
+
+/**
+ * A ref for a HeroUI Checkbox's input that gives it its description: HeroUI
+ * forwards `ref` to the input but not `aria-describedby` (it spreads it on
+ * the wrapping label).
+ */
+function describedBy(id: string) {
+  return (input: HTMLInputElement | null) => {
+    input?.setAttribute("aria-describedby", id);
+  };
+}
 
 interface RuleForm {
   /** The rule's key being edited; null = a new rule. */
@@ -71,6 +82,7 @@ export function SourceRulesPanel({
   onClose: () => void;
 }) {
   const t = useT(SOURCE_CATALOGS);
+  const ids = useId();
   const utils = trpc.useUtils();
   const [draft, setDraft] = useState<IntakeRuleInput[]>(intake.exclude);
   const [form, setForm] = useState<RuleForm | null>(null);
@@ -148,24 +160,37 @@ export function SourceRulesPanel({
         <ul className="flex flex-col gap-3">
           {lines.map((line) => (
             <li key={line.rule.key} className="flex items-start gap-2">
-              <Checkbox
-                size="sm"
-                isSelected={line.on}
-                onValueChange={(on) =>
-                  changeDraft(toggleRule(draft, line.rule, on))
-                }
-                isDisabled={save.isPending}
-              >
-                <span className="flex flex-col">
+              {/* Named by the rule alone, described by its description
+                  (Sources wave 9783abbc, defect 7). HeroUI's Checkbox
+                  (@heroui/checkbox 2.3.32, use-checkbox) names its input by
+                  `aria-labelledby` = the span of its children, so the
+                  children are the rule's name only; the description sits
+                  outside the label. Its `aria-label` and `aria-describedby`
+                  props land on the wrapping <label>, never the input; its
+                  `ref` is the input's (`mergeRefs(inputRef, ref)`), so the
+                  description is tied to the input there. */}
+              <div className="flex min-w-0 flex-col">
+                <Checkbox
+                  size="sm"
+                  isSelected={line.on}
+                  onValueChange={(on) =>
+                    changeDraft(toggleRule(draft, line.rule, on))
+                  }
+                  isDisabled={save.isPending}
+                  ref={describedBy(`${ids}-${line.rule.key}-about`)}
+                >
                   <span className="text-[13px] text-foreground">
                     {line.rule.label}
                   </span>
-                  <span className="text-[11.5px] text-foreground/65">
-                    {line.rule.description ??
-                      t(line.suggested ? "rules.suggested" : "rules.yours")}
-                  </span>
+                </Checkbox>
+                <span
+                  id={`${ids}-${line.rule.key}-about`}
+                  className="pl-7 text-[11.5px] text-foreground/65"
+                >
+                  {line.rule.description ??
+                    t(line.suggested ? "rules.suggested" : "rules.yours")}
                 </span>
-              </Checkbox>
+              </div>
               {/* A suggestion is turned on or off; a rule like it is a new
                   one ("Add a rule"). Only the person's own rules edit. */}
               {!line.suggested &&

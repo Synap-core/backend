@@ -138,6 +138,7 @@ import { WORK_CLOCK } from "@synap-core/types/work-clock";
 import { runStatusWatcher, signalWords } from "../watcher.js";
 import { signalsRouter } from "../../../routers/signals.js";
 import { listSessionChanges } from "../../focus-sessions/session-changes.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const ME = "user-me";
 const AGENT = "user-agent";
@@ -313,6 +314,8 @@ beforeAll(async () => {
       await h.client!.exec(`create schema if not exists "${cfg.schema}";`);
     await h.client!.exec(ddlFor(t as PgTable));
   }
+  // The events log's projections (0548), as a pod has them: triggers and keys.
+  await installEventProjections((s) => h.client!.exec(s));
   await q(
     `insert into users (id, name, email, user_type, timezone) values
        ($1, 'Me', 'me@x.io', 'human', 'UTC'),

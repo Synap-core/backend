@@ -60,6 +60,14 @@
  * state is never dropped. Signal rows take their own order lane
  * (`signal:<subject>`): a held trailing row never holds the subject's facts.
  *
+ * OBSERVATIONS (plan c9b5b7ac D5a, founder 18 Dec 2026): a fact reported
+ * from outside through the observation door (`dev.*`, `ci.*`) is an open
+ * family, one type per fact, so the catalog holds it as a FAMILY entry
+ * (`dev.*`) and the door takes any type under a catalogued family
+ * ({@link isObservationFactType}). Its fan-out reaches ONLY the reactors
+ * that opt in (`Reactor.observations`, side-effects.ts): search, webhooks
+ * and the generic trigger hop never hear what a key merely reported.
+ *
  * THE CATALOG DECIDES THE MODE: a `reach: "log"` type is owed `log`, a
  * `projection-signal` is owed `signal`, and a fan-out fact is owed `full` (or
  * `shadow`). Any other pairing is refused before anything is written
@@ -97,6 +105,7 @@ import {
   settleOwedEvent,
   type EventOutboxRow,
   type MessageFactDoor,
+  type OwedEventColumns,
   type OwedEventPayload,
   type WaitFactDoor,
 } from "@synap/database";
@@ -158,6 +167,16 @@ export interface OwedFact {
    * Absent = the whole subject.
    */
   signalPart?: string | null;
+  /**
+   * The `events` row's first-class columns beyond the fact's own: an agent
+   * run's telemetry and its request chain (`POST /agent-runs`). Stored on the
+   * owed row, so the ONE row its delivery appends carries them.
+   */
+  columns?: OwedEventColumns;
+  /** An observation's producer context (`OwedEventPayload`): the observation door only. */
+  grant?: OwedEventPayload["grant"];
+  triggerProducerUserId?: string | null;
+  waitRef?: string | null;
   /** See SHADOW above. Named by every caller: no default either way. */
   delivery: OwedEventPayload["delivery"];
 }
@@ -194,9 +213,27 @@ const CATALOGUED: ReadonlySet<string> = new Set(
   )
 );
 
+/**
+ * The catalogued observation FAMILIES, as prefixes (`dev.`, `ci.`): every
+ * entry whose source is the observation door and whose type ends `.*`.
+ * Derived from the catalog, never listed.
+ */
+const OBSERVATION_FAMILIES: readonly string[] = Object.values(
+  OperationalEventTypes as Record<string, { type: string; source: string }>
+)
+  .filter((e) => e.source.startsWith("observation:") && e.type.endsWith(".*"))
+  .map((e) => e.type.slice(0, -1));
+
+/** Is this type one fact of a catalogued observation family (`dev.pr_merged`)? */
+export function isObservationFactType(type: string): boolean {
+  return OBSERVATION_FAMILIES.some(
+    (prefix) => type.length > prefix.length && type.startsWith(prefix)
+  );
+}
+
 /** Is this type in the fact catalog? (An owe of one that is not is refused: P2b.) */
 function isCataloguedFactType(type: string): boolean {
-  return CATALOGUED.has(type);
+  return CATALOGUED.has(type) || isObservationFactType(type);
 }
 
 /**
@@ -311,8 +348,14 @@ export async function oweEvents(
         source: fact.source ?? null,
         delivery: fact.delivery,
         ...(fact.origin ? { origin: fact.origin } : {}),
+        ...(fact.columns ? { columns: fact.columns } : {}),
         ...(isProbeWriteContext() ? { probe: true } : {}),
         ...(isInsideAutomationRun() ? { automationRun: true } : {}),
+        ...(fact.grant ? { grant: fact.grant } : {}),
+        ...(fact.triggerProducerUserId
+          ? { triggerProducerUserId: fact.triggerProducerUserId }
+          : {}),
+        ...(fact.waitRef ? { waitRef: fact.waitRef } : {}),
       },
       userId: fact.userId,
       workspaceId: fact.workspaceId ?? null,
@@ -417,6 +460,19 @@ function owedSideEffect(row: EventOutboxRow): SideEffectPayload {
     owedDelivery: p.delivery,
     ...(row.cause ? { cause: row.cause } : {}),
     ...(p.origin ? { origin: p.origin } : {}),
+    // An observation: only the reactors that opt in hear it, with what its
+    // row recorded about its producer (never the ambient request).
+    ...(isObservationFactType(row.type)
+      ? {
+          observationType: row.type,
+          observationContext: {
+            agentUserId: p.agentUserId ?? null,
+            triggerProducerUserId: p.triggerProducerUserId ?? null,
+            grant: p.grant ?? null,
+            waitRef: p.waitRef ?? null,
+          },
+        }
+      : {}),
   };
 }
 
@@ -474,7 +530,14 @@ export async function emitOwedEvent(
         type: row.type,
         subjectId: p.subjectId,
         subjectType: p.subjectType,
-        data: p.data,
+        // An observation says when the pod HEARD of it (`ingestedAt`), the
+        // moment its row is appended: a fact delivered late (by a retry or
+        // the sweep) is still news for a change-feed cursor that moved past
+        // its owe time (`session-changes.ts` reads `ingestedAt`, else the
+        // row time).
+        data: isObservationFactType(row.type)
+          ? { ...p.data, ingestedAt: new Date().toISOString() }
+          : p.data,
         metadata: {},
         userId: row.userId,
         workspaceId: row.workspaceId ?? undefined,
@@ -485,6 +548,8 @@ export async function emitOwedEvent(
         agentUserId: p.agentUserId ?? undefined,
         sessionId: p.sessionId ?? undefined,
         source: eventSource(p.source),
+        // An agent run's telemetry columns, as its door recorded them.
+        ...(p.columns ?? {}),
         // When it was OWED, so the door that logged the fact under this id
         // (or an earlier attempt) collides on (id, timestamp) and wins.
         timestamp: row.createdAt,

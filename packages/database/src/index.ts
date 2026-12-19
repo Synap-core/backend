@@ -517,6 +517,7 @@ export {
   settleOwedEvent,
   listDueOwedEvents,
   orderOwedEvents,
+  listUndeliveredOwedOf,
   pruneOwedEvents,
   countParkedEvents,
   summarizeParkedEventTypes,
@@ -544,7 +545,6 @@ export {
 export {
   claimObservationKey,
   settleObservationKey,
-  releaseObservationKey,
   OBSERVATION_KEY_LEASE_SECONDS,
   type ObservationKeyClaim,
 } from "./services/observation-keys.js";

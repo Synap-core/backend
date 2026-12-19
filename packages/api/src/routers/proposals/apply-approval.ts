@@ -41,6 +41,8 @@ import {
   UNDECIDED_PROPOSAL_STATUSES,
   canTransitionProposal,
   APPLIED_PROPOSAL_STATUSES,
+  listUndeliveredOwedOf,
+  proposalReviewFactType,
 } from "@synap/database";
 import { proposals } from "@synap/database/schema";
 import { resolveDailyWriteCeiling } from "@synap/database/agent-governance";
@@ -155,12 +157,7 @@ import { entitiesRouter as regularEntitiesRouter } from "../entities.js";
 import { relationsRouter } from "../relations.js";
 import { emitChatEvent } from "../../utils/chat-realtime-broadcast.js";
 import { SERVER_CONVERSATION_EVENTS } from "../../realtime/socket-events.js";
-import {
-  dispatchOwed,
-  emitSideEffects,
-  getBoss,
-  oweEvent,
-} from "@synap/events";
+import { dispatchOwed, getBoss, oweEvent } from "@synap/events";
 import { messages } from "@synap/database/schema";
 import { getDefaultActiveService } from "../../utils/intelligence-routing.js";
 import {
@@ -258,18 +255,10 @@ export function emitProposalReviewed(
     markProposalNotificationsActioned([proposalId]);
     return;
   }
-  // Automation side-effects (proposal.approved/rejected.completed) are
-  // workspace-scoped triggers; only emit them when a workspace is present.
-  if (workspaceId) {
-    emitSideEffects({
-      subjectType: "proposal",
-      action: status,
-      subjectId: proposalId,
-      userId: userId ?? "",
-      workspaceId,
-      data: { proposalStatus: status },
-    });
-  }
+  // The review's fact (`proposal.approved` / `.rejected.completed`, the
+  // automation trigger) was OWED by the move itself (`transitionProposal`,
+  // same statement, a proposal in a space only): delivered here, inline.
+  if (workspaceId) void deliverOwedReview(proposalId, status);
   // Mark the corresponding notification as actioned (fire-and-forget)
   markProposalNotificationsActioned([proposalId]);
   // Notify the originating channel so waiting agents can continue (fire-and-forget)
@@ -277,6 +266,36 @@ export function emitProposalReviewed(
   // A pause that waits on this decision (`until.moves: proposal:<id>`) is
   // checked by hold-resume on the proposal's transition, which every move
   // owes (an expiry and a withdrawal too): one check per move, not two.
+}
+
+/**
+ * Deliver the review fact `transitionProposal` owed with the move, right
+ * after it (durable events W-d, E-β2). The move's statement does not hand
+ * the outbox row's id back, so it is read by its subject and type, bounded
+ * to the last minutes. Never throws, and never the floor: a fact this misses
+ * (a crash, a failed read) stays owed and the outbox sweeper delivers it
+ * within a minute. Not awaited by `emitProposalReviewed`, a synchronous
+ * helper with ~150 callers: the fact is durable already, only its latency
+ * rides on this.
+ */
+export async function deliverOwedReview(
+  proposalId: string,
+  status: "approved" | "rejected"
+): Promise<number> {
+  try {
+    const ids = await listUndeliveredOwedOf(
+      db,
+      `proposal:${proposalId}`,
+      proposalReviewFactType(status)
+    );
+    return ids.length > 0 ? await dispatchOwed(ids) : 0;
+  } catch (err) {
+    logger.warn(
+      { err, proposalId, status },
+      "review fact not delivered inline — left owed for the sweeper"
+    );
+    return 0;
+  }
 }
 
 /**

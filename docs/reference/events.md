@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 185 event types its doors emit or log. 95 reach reactions and webhooks, 90 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 187 event types its doors emit or log. 97 reach reactions and webhooks, 92 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -113,9 +113,9 @@ The pod's fact catalog: the 185 event types its doors emit or log. 95 reach reac
 
 ### Commands
 
-| Event type                  | Name             | Description                               | Subject                                                     | Reach   | Waitable | Filter keys |
-| --------------------------- | ---------------- | ----------------------------------------- | ----------------------------------------------------------- | ------- | -------- | ----------- |
-| `command.execute.completed` | Command executed | Fires after a command finishes execution. | `command`: the command run (`cmd-<time>` when it has no id) | fan-out | yes      | `command`   |
+| Event type                  | Name             | Description                               | Subject                                                        | Reach   | Waitable | Filter keys |
+| --------------------------- | ---------------- | ----------------------------------------- | -------------------------------------------------------------- | ------- | -------- | ----------- |
+| `command.execute.completed` | Command executed | Fires after a command finishes execution. | `command`: the command run (a fresh id, a UUID, per execution) | fan-out | yes      | `command`   |
 
 ### Connectors
 
@@ -126,11 +126,11 @@ The pod's fact catalog: the 185 event types its doors emit or log. 95 reach reac
 
 ### Intelligence
 
-| Event type                                    | Name                   | Description                                                         | Subject                                                | Reach   | Waitable | Filter keys     |
-| --------------------------------------------- | ---------------------- | ------------------------------------------------------------------- | ------------------------------------------------------ | ------- | -------- | --------------- |
-| `proactive.post.completed`                    | Proactive post         | The proactive AI posted a message into your channel.                | `proactive`: the posted message                        | fan-out | no       | `proactiveType` |
-| `ai.nudge.posted`                             | AI nudge posted        | The intelligence service posted a nudge through the proactive door. | `ai`: the nudge                                        | log     | no       |                 |
-| `ai_confirmation.accept_suggestion.completed` | AI suggestion accepted | A person accepted an AI suggestion on a thing.                      | `ai_confirmation`: the entity the suggestion was about | log     | no       |                 |
+| Event type                                    | Name                   | Description                                                                                                                                                                                                                                                                                                   | Subject                                                                                                   | Reach   | Waitable | Filter keys     |
+| --------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------- | -------- | --------------- |
+| `proactive.post.completed`                    | Proactive post         | The proactive AI posted a message into your channel.                                                                                                                                                                                                                                                          | `proactive`: the posted message                                                                           | fan-out | no       | `proactiveType` |
+| `ai.nudge.posted`                             | AI nudge posted        | The intelligence service posted a nudge through the proactive door. Owed in the transaction of the message it wrote (feed or chat); a nudge delivered only to a notification or an outside connector has no message: its fact is owed alone after the send, about that notification or send, with no channel. | `message`: the message the nudge posted (the notification, or the outside send, when it wrote no message) | log     | no       |                 |
+| `ai_confirmation.accept_suggestion.completed` | AI suggestion accepted | A person accepted an AI suggestion on a thing.                                                                                                                                                                                                                                                                | `ai_confirmation`: the entity the suggestion was about                                                    | log     | no       |                 |
 
 ### Notifications
 
@@ -262,6 +262,13 @@ The pod's fact catalog: the 185 event types its doors emit or log. 95 reach reac
 | `apiKey.create.failed`      | Key request failed   | A request for a key could not be completed.                              | `apiKey`: the key request       | log                 | no       |             |
 | `apiKey.delete.completed`   | Key deleted          | An API key was deleted.                                                  | `apiKey`: the key               | log                 | no       |             |
 | `api_keys.revoke.completed` | App access revoked   | An app's client access was revoked.                                      | `api_keys`: the app's client id | log                 | no       |             |
+
+### Observations
+
+| Event type | Name             | Description                                                                                                       | Subject                                                                      | Reach   | Waitable | Filter keys                                            |
+| ---------- | ---------------- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ------- | -------- | ------------------------------------------------------ |
+| `dev.*`    | Development fact | A development tool reported something that happened: one type per fact (dev.commit, dev.deployed...).             | `observation`: what the producer named (`data.subjectRef`), hashed to a uuid | fan-out | yes      | `sessionId`, `sessionIds`, `subjectRef`, `workspaceId` |
+| `ci.*`     | CI fact          | A continuous integration system reported something that happened: one type per fact (ci.started, ci.finished...). | `observation`: what the producer named (`data.subjectRef`), hashed to a uuid | fan-out | yes      | `sessionId`, `sessionIds`, `subjectRef`, `workspaceId` |
 
 ### Agents
 

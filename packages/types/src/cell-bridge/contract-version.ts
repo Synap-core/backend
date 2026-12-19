@@ -338,7 +338,8 @@
  *      recorded shape is 42's.
  *  44  (lane E of the room wave, the room's orchestration cards) and
  *  45  (lane R1, the room's doors through the frame): numbers held for those
- *      lanes (plan 6491f645); each records its own entry when it lands.
+ *      lanes (plan 6491f645), never released: 46 landed first, so each lane
+ *      takes the next free number when it lands (lane E: 49).
  *  46  the live room in a frame (room wave lane R2, plan 6491f645, gap 2):
  *      the host relays what happens in the channel its page shows to the
  *      room cell's frame as ONE host message, `synap:room-event`
@@ -366,6 +367,18 @@
  *      host before 48: the embed says the pod must be updated, at once).
  *      From 48 the shape also holds the base kit's module name, its first
  *      contract and the init field.
- *      (47 is held for lane E of the wave, #2075; 49 for lane R1.)
+ *      (47 was never released: it was held for lane E of the wave,
+ *      #2075, which landed after 48 and takes 49.)
+ *  49  a session's room carries its orchestration (lane E of the channel
+ *      wave, founder 16 Dec 2026, plan b70cb81c; `session-room/index.ts`):
+ *      the read `sessions.room` (`channelId`: `focusSessions.room`'s answer,
+ *      `SessionRoomAnswer`, the cards of the session that channel belongs
+ *      to, from `roomCards`: a plan to approve, the child work, the results,
+ *      the other proposals; read only by a renderer bundle from Synap,
+ *      `CELL_BRIDGE_SYNAP_ONLY_READ_OPS`), and the block action
+ *      `stop-session` (`focusSessions.detachAgent` with `removeAs: "stop"`,
+ *      bound to the agent the child card showed). A bundle that declares the
+ *      read, or sends the action, needs 49; a pod on 48 would refuse both, so
+ *      it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 48;
+export const CELL_BRIDGE_CONTRACT_VERSION = 49;

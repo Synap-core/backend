@@ -391,7 +391,8 @@ const MAX_INFLIGHT_SIGNAL_WRITES = 25;
 let inFlightSignalWrites = 0;
 const signalWriteQueue: Array<() => void> = [];
 
-export function runSignalWrite(task: () => Promise<void>): void {
+/** `task`'s value is not read: a signal write is fire-and-forget (it may say how many it wrote). */
+export function runSignalWrite(task: () => Promise<unknown>): void {
   const start = () => {
     inFlightSignalWrites++;
     // Promise.resolve().then(task): a synchronous throw from task() would

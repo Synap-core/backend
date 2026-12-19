@@ -542,6 +542,7 @@ describe("the read allowlist", () => {
         "chat.members",
         "chat.mentionables",
         "chat.search",
+        "sessions.room",
       ].sort()
     );
   });

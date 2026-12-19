@@ -13,6 +13,10 @@
  * AT MOST ONCE per Wait: the door posts its note under `idempotencyKey`
  * (`params.idempotencyKey`, else `wait:<id>`), and a replay answers `already`.
  *
+ * Its producers: a hold that asked to wake (`bindHoldWaits`), and news the
+ * agent must act on (`session-wake-waits.ts`: a blocker delivered, a lane's
+ * run ended or the lane ended, the answer to a run that ended blocked).
+ *
  * What the agent is told comes from the Wait's params: `reason` (the pod's
  * line), `context` and `evidence` (fenced as data by the door). A hold's wake
  * (`params.hold`, bound with the pause, `bindHoldWaits`) says it instead from
@@ -21,6 +25,9 @@
  * the POD made wakes (a hold's `until` met, a gate it approved): a person or
  * an agent resuming the session by hand is already at it, and waking the
  * agent on its own move would make its own activity a restart signal.
+ *
+ * A Wait on an answer whose question ended unanswered wakes nobody: it ends
+ * `no_answer`.
  *
  * How the door's answer ends the Wait (`wakeAnswerOf`): woken, already or
  * proposed fire it; nobody to wake (gone, ended, no agent, no live task) is
@@ -186,6 +193,12 @@ export const wakeSessionWaitEffect: WaitEffectOutside = {
   async run({ wait, effect, target, met, now }) {
     if (target.subjectType !== "focus_session") {
       return { status: "lost", outcomeCode: "not_a_session" };
+    }
+    // A Wait on an answer met because the question ENDED without one (its
+    // slot retired: lapsed, closed on its own, withdrawn; or its session
+    // ended): nothing was answered, so nobody is woken to read an answer.
+    if (met?.by === "ended") {
+      return { status: "lost", outcomeCode: "no_answer" };
     }
     const params = effect.params ?? {};
     const idempotencyKey = text(params.idempotencyKey) ?? `wait:${wait.id}`;

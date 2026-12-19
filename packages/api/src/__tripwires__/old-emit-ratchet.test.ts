@@ -1,9 +1,21 @@
 import { describe, it, expect } from "vitest";
-import { execFileSync } from "child_process";
-import { readFileSync, readdirSync, statSync } from "fs";
-import { join, relative } from "path";
+import { join } from "path";
 import { fileURLToPath } from "url";
 import { stripComments } from "../../../../scripts/strip-comments.mjs";
+import {
+  aboveCeiling,
+  belowCeiling,
+  gitIn,
+  perFile,
+  readBase,
+  remapCeiling,
+  scanCommit,
+  scanDisk,
+  total,
+  whenBaseUnreadable,
+  type Matcher,
+  type Scan,
+} from "./ratchet-base.js";
 
 /**
  * TRIPWIRE — the old-style emits only go DOWN (backbone guardrails, founder
@@ -26,9 +38,10 @@ import { stripComments } from "../../../../scripts/strip-comments.mjs";
  * tripwires skipped, comments stripped, a function's own definition skipped).
  *
  * THE CEILING IS MAIN, read from git, never from a file the PR can edit: the
- * same scan over the tree at the merge base with origin/main (CI's shallow
- * checkout: main's tip, fetched; a commit named but not held is fetched
- * once), the way `owe-after-commit-ledger.test.ts` reads its ledger. A file
+ * same scan over the tree at the merge base with origin/main (the base logic
+ * is shared with `pglite-ddl-ratchet`: `ratchet-base.ts` refreshes a stale
+ * origin/main, deepens CI's shallow clone until a merge base exists, and lets
+ * a renamed file inherit its old path's ceiling). A file
  * above its count there, a file with none there, or a total above main's
  * FAILS (owe the fact instead). A file below passes and is printed: the
  * ceiling falls by itself once the PR lands. There is no committed baseline
@@ -37,8 +50,12 @@ import { stripComments } from "../../../../scripts/strip-comments.mjs";
  * When the merge base cannot be read the ceiling check FAILS in CI and is
  * skipped only on a machine without origin/main.
  *
+ * Non-vacuity does not depend on main's counts (a burn-down must be able to
+ * reach zero): each form is proved on a synthetic source below, and the walk
+ * must have visited a sane number of source files on disk and on main.
+ *
  * Negative control: add one `emitSideEffects(` call to any non-test file and
- * the ceiling case goes red.
+ * the ceiling case goes red; a `git mv` of a counted file stays green.
  */
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
@@ -87,9 +104,6 @@ function countForms(code: string): Record<string, number> {
   return out;
 }
 
-const total = (forms: Record<string, number>) =>
-  Object.values(forms).reduce((a, b) => a + b, 0);
-
 /** A directory the scan enters (the same rule for the disk and for git). */
 const scannedDir = (name: string) =>
   !name.startsWith(".") && !SKIP_DIRS.has(name);
@@ -112,39 +126,6 @@ function scannedPath(path: string): boolean {
   );
 }
 
-function walk(dir: string, out: string[]): void {
-  for (const name of readdirSync(dir)) {
-    const full = join(dir, name);
-    if (statSync(full).isDirectory()) {
-      if (scannedDir(name)) walk(full, out);
-    } else if (scannedFile(name)) {
-      out.push(full);
-    }
-  }
-}
-
-type Scan = Map<string, Record<string, number>>;
-
-function addFile(found: Scan, path: string, source: string): void {
-  const forms = countForms(stripComments(source, "ts"));
-  if (total(forms) > 0) found.set(path, forms);
-}
-
-/** Every file of this checkout with an old-style emit: its count per form. */
-function scanDisk(): Scan {
-  const files: string[] = [];
-  for (const top of ["apps", "packages"]) walk(join(REPO, top), files);
-  const found: Scan = new Map();
-  for (const file of files) {
-    addFile(
-      found,
-      relative(REPO, file).split("\\").join("/"),
-      readFileSync(file, "utf8")
-    );
-  }
-  return found;
-}
-
 /**
  * Fixed strings that every form contains: `git grep` keeps only the files
  * that may hold one, then the same matchers count them.
@@ -160,179 +141,25 @@ const PREFILTER = [
   "createSynapEvent",
 ];
 
-const git = (args: string[], input?: string) =>
-  execFileSync("git", args, {
-    cwd: REPO,
-    input,
-    stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
-    timeout: 120_000,
-    maxBuffer: 512 * 1024 * 1024,
-  });
+const matcher: Matcher = { scannedPath, countForms, prefilter: PREFILTER };
+const git = gitIn(REPO);
+const NOUN = "old-style emits";
 
-/** The same scan over the tree of commit `ref`, read from git. */
-function scanCommit(ref: string): Scan {
-  let listed: string;
-  try {
-    listed = git([
-      "grep",
-      "-l",
-      "-F",
-      ...PREFILTER.flatMap((p) => ["-e", p]),
-      ref,
-      "--",
-      "apps",
-      "packages",
-    ]).toString("utf8");
-  } catch (e) {
-    // Exit 1 = no file matched; anything else is a real failure.
-    if ((e as { status?: number }).status === 1) return new Map();
-    throw e;
-  }
-  const paths = listed
-    .split("\n")
-    .filter((l) => l.startsWith(`${ref}:`))
-    .map((l) => l.slice(ref.length + 1))
-    .filter(scannedPath);
-  const found: Scan = new Map();
-  if (paths.length === 0) return found;
-  // One `cat-file --batch` for every blob: `<sha> blob <size>\n<bytes>\n`.
-  const out = git(
-    ["cat-file", "--batch"],
-    paths.map((p) => `${ref}:${p}\n`).join("")
+/** Source files visited by the walk: far above, so only a broken walk fails. */
+const MIN_VISITED = 1000;
+function expectSaneWalk(scan: Scan, what: string): void {
+  expect(scan.visited, `${what}: source files visited`).toBeGreaterThan(
+    MIN_VISITED
   );
-  let at = 0;
-  for (const path of paths) {
-    const nl = out.indexOf(0x0a, at);
-    const head = out.subarray(at, nl).toString("utf8");
-    const m = /^[0-9a-f]+ blob (\d+)$/.exec(head);
-    if (!m) throw new Error(`git cat-file ${ref}:${path}: ${head}`);
-    const size = Number(m[1]);
-    addFile(found, path, out.subarray(nl + 1, nl + 1 + size).toString("utf8"));
-    at = nl + 1 + size + 1;
-  }
-  return found;
-}
-
-const perFile = (found: Scan) =>
-  new Map([...found.entries()].map(([file, forms]) => [file, total(forms)]));
-
-const sum = (m: ReadonlyMap<string, number>) =>
-  [...m.values()].reduce((a, b) => a + b, 0);
-
-/** Why `current` rises above `ceiling` (per file, and the total), or []. */
-function aboveCeiling(
-  current: ReadonlyMap<string, number>,
-  ceiling: ReadonlyMap<string, number>
-): string[] {
-  const out: string[] = [];
-  for (const [file, n] of current) {
-    const may = ceiling.get(file) ?? 0;
-    if (n > may) out.push(`${file}: ${n} old-style emits, main has ${may}`);
-  }
-  if (sum(current) > sum(ceiling)) {
-    out.push(`total ${sum(current)}, main has ${sum(ceiling)}`);
-  }
-  return out;
-}
-
-/** The files that went down from the ceiling (informative, never a failure). */
-function belowCeiling(
-  current: ReadonlyMap<string, number>,
-  ceiling: ReadonlyMap<string, number>
-): string[] {
-  const out: string[] = [];
-  for (const [file, may] of ceiling) {
-    const n = current.get(file) ?? 0;
-    if (n < may) out.push(`${file}: ${may} on main -> ${n}`);
-  }
-  return out;
-}
-
-/** CI must read main's tree; only a local run without origin/main skips. */
-function whenBaseUnreadable(env: NodeJS.ProcessEnv): "fail" | "skip" {
-  return env.CI && env.CI !== "false" ? "fail" : "skip";
-}
-
-/**
- * Main's tree: the merge base, else (CI) main's fetched tip. In a merge
- * group that is main's tip, exactly the ceiling the PR must not rise above.
- */
-function readBase(): { ref: string; found: Scan } | { error: string } {
-  const text = (args: string[]) => git(args).toString("utf8").trim();
-  let ref: string;
-  try {
-    ref = text(["merge-base", "HEAD", "origin/main"]);
-  } catch (mergeBaseError) {
-    if (whenBaseUnreadable(process.env) === "skip") {
-      return { error: `no merge base with origin/main: ${mergeBaseError}` };
-    }
-    try {
-      git(["fetch", "-q", "--depth=1", "origin", "main"]);
-      ref = text(["rev-parse", "FETCH_HEAD"]);
-    } catch (fetchError) {
-      return { error: `cannot fetch origin/main: ${fetchError}` };
-    }
-  }
-  const has = (spec: string) => {
-    try {
-      git(["cat-file", "-e", spec]);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  // A shallow clone can name a commit it does not hold: fetch it once.
-  if (!has(`${ref}^{tree}`)) {
-    try {
-      git(["fetch", "-q", "--no-tags", "--depth=1", "origin", ref]);
-    } catch (fetchError) {
-      return { error: `cannot fetch ${ref}: ${fetchError}` };
-    }
-    if (!has(`${ref}^{tree}`)) {
-      return { error: `${ref} is not in this clone, even after fetching it` };
-    }
-  }
-  try {
-    return { ref, found: scanCommit(ref) };
-  } catch (scanError) {
-    return { error: `cannot scan ${ref}: ${scanError}` };
-  }
-}
-
-/** Each form's total over a scan. */
-const byForm = (found: Scan, name: string) =>
-  [...found.values()].reduce((a, f) => a + (f[name] ?? 0), 0);
-
-/**
- * Floors well under main's counts on 17 Dec 2026 (emitSideEffects 88,
- * recordDomainMutation 23, fanOutSideEffects 6, logEvent 36, its wrappers 1,
- * event.append 35, insert(events) 10, createSynapEvent 9, in 94 files): a
- * renamed door or a broken walk fails here.
- */
-function expectNonVacuous(found: Scan, what: string): void {
-  const floors: Record<string, number> = {
-    emitSideEffects: 40,
-    recordDomainMutation: 10,
-    fanOutSideEffects: 2,
-    logEvent: 10,
-    eventHelpers: 0,
-    "event.append": 15,
-    "insert(events)": 4,
-    createSynapEvent: 4,
-  };
-  for (const [name, floor] of Object.entries(floors)) {
-    expect(byForm(found, name), `${what}: ${name}`).toBeGreaterThan(floor);
-  }
-  expect(found.size, `${what}: files`).toBeGreaterThan(40);
 }
 
 describe("old-style emits only go down (owe the fact instead)", () => {
-  const found = scanDisk();
-  const current = perFile(found);
-  const BASE = readBase();
+  const found = scanDisk(REPO, matcher);
+  const current = perFile(found.counts);
+  const BASE = readBase(git, matcher);
 
-  it("the scan of this checkout is read (non-vacuous)", () => {
-    expectNonVacuous(found, "this checkout");
+  it("the walk of this checkout visited the source files (non-vacuous)", () => {
+    expectSaneWalk(found, "this checkout");
   });
 
   it("counts each form, never a comment or a definition (non-vacuous)", () => {
@@ -405,7 +232,7 @@ describe("old-style emits only go down (owe the fact instead)", () => {
       .toString("utf8")
       .trim();
     if (dirty !== "") return;
-    expect(scanCommit("HEAD")).toEqual(found);
+    expect(scanCommit(git, "HEAD", matcher)).toEqual(found);
   });
 
   it.skipIf("error" in BASE && whenBaseUnreadable(process.env) === "skip")(
@@ -416,19 +243,19 @@ describe("old-style emits only go down (owe the fact instead)", () => {
           `main's tree could not be scanned, and CI must compare with it: ${BASE.error}`
         );
       }
-      expectNonVacuous(BASE.found, `main at ${BASE.ref}`);
-      const ceiling = perFile(BASE.found);
+      expectSaneWalk(BASE.scan, `main at ${BASE.ref}`);
+      const ceiling = remapCeiling(perFile(BASE.scan.counts), BASE.renames);
       const down = belowCeiling(current, ceiling);
       if (down.length > 0) {
         console.info(
           `old-emit-ratchet: ${down.length} file(s) went down from main (${BASE.ref}):\n${down.join("\n")}`
         );
       }
-      const why = aboveCeiling(current, ceiling);
+      const why = aboveCeiling(current, ceiling, NOUN);
       const detail = why
         .map((w) => {
           const file = w.split(":")[0]!;
-          return `${w} ${JSON.stringify(found.get(file) ?? {})} (main ${JSON.stringify(BASE.found.get(file) ?? {})})`;
+          return `${w} ${JSON.stringify(found.counts.get(file) ?? {})} (main ${JSON.stringify(BASE.scan.counts.get(file) ?? {})})`;
         })
         .join("\n");
       expect(
@@ -443,11 +270,11 @@ describe("old-style emits only go down (owe the fact instead)", () => {
       ["packages/api/src/x.ts", 2],
       ["packages/api/src/y.ts", 1],
     ]);
-    expect(aboveCeiling(main, main)).toEqual([]);
+    expect(aboveCeiling(main, main, NOUN)).toEqual([]);
     expect(belowCeiling(main, main)).toEqual([]);
     // Lowered, and gone: passes, and both are reported as down.
     const lowered = new Map([["packages/api/src/x.ts", 1]]);
-    expect(aboveCeiling(lowered, main)).toEqual([]);
+    expect(aboveCeiling(lowered, main, NOUN)).toEqual([]);
     expect(belowCeiling(lowered, main)).toEqual([
       "packages/api/src/x.ts: 2 on main -> 1",
       "packages/api/src/y.ts: 1 on main -> 0",
@@ -458,7 +285,8 @@ describe("old-style emits only go down (owe the fact instead)", () => {
           ["packages/api/src/x.ts", 3],
           ["packages/api/src/y.ts", 1],
         ]),
-        main
+        main,
+        NOUN
       )
     ).toEqual([
       "packages/api/src/x.ts: 3 old-style emits, main has 2",
@@ -472,7 +300,8 @@ describe("old-style emits only go down (owe the fact instead)", () => {
           ["packages/api/src/y.ts", 1],
           ["packages/api/src/z.ts", 1],
         ]),
-        main
+        main,
+        NOUN
       )
     ).toEqual(["packages/api/src/z.ts: 1 old-style emits, main has 0"]);
   });
