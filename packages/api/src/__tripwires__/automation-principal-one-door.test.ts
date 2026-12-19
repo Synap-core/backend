@@ -91,6 +91,14 @@ const FILES = SCANNED.flatMap((d) => tsFiles(join(PACKAGES, d))).map((f) => ({
   src: readFileSync(f, "utf8"),
 }));
 
+/**
+ * Only files that SPELL a hunted name are parsed: each check below matches an
+ * identifier, property name or string literal by its exact text, so a file
+ * whose source never contains that text cannot hold a match. Parsing all
+ * ~2.5k files once per check was this suite's whole cost (CI: ~17 s).
+ */
+const spelling = (re: RegExp) => FILES.filter((f) => re.test(f.src));
+
 /** The last name of an expression: `a.b.automation` → `automation`. */
 function lastName(expr: ts.Expression): string | null {
   let e: ts.Expression = expr;
@@ -238,9 +246,10 @@ describe("tripwire: one resolver decides whose rights judge an automation run", 
   });
 
   it("A: no automation row's agent is read outside the resolver", () => {
-    const offenders = FILES.filter((f) => f.rel !== RESOLVER).flatMap((f) =>
-      rawAutomationAgentReads(f.rel, f.src)
-    );
+    // A flagged read is `agentUserId` off a name that contains "automation".
+    const offenders = spelling(/agentUserId/)
+      .filter((f) => f.rel !== RESOLVER && /automation/i.test(f.src))
+      .flatMap((f) => rawAutomationAgentReads(f.rel, f.src));
     expect(
       offenders,
       "Read whose rights judge a run through `resolveAutomationPrincipal` (@synap/database), never `automation.agentUserId`."
@@ -253,9 +262,9 @@ describe("tripwire: one resolver decides whose rights judge an automation run", 
     // the executor's own context) are all seen.
     const seen = jobs.filter((f) => /actorAgentUserId:/.test(f.src));
     expect(seen.length).toBeGreaterThanOrEqual(4);
-    const offenders = jobs.flatMap((f) =>
-      unresolvedActorAssignments(f.rel, f.src)
-    );
+    const offenders = jobs
+      .filter((f) => /actorAgentUserId/.test(f.src))
+      .flatMap((f) => unresolvedActorAssignments(f.rel, f.src));
     expect(
       offenders,
       "`actorAgentUserId` is the resolver's `governedAgentUserId`, threaded through `automationContext`; never a row's `agentUserId`."
@@ -264,7 +273,9 @@ describe("tripwire: one resolver decides whose rights judge an automation run", 
 
   it("C: only the person-only doors write the approval columns", () => {
     const all = new Set(
-      FILES.flatMap((f) => approvalColumnWrites(f.rel, f.src).map(() => f.rel))
+      spelling(/approvedByUserId|approvedDefinitionHash/).flatMap((f) =>
+        approvalColumnWrites(f.rel, f.src).map(() => f.rel)
+      )
     );
     const stale = [...OTHER_TABLES_SAME_NAME].filter((rel) => !all.has(rel));
     expect(stale, "remove it from OTHER_TABLES_SAME_NAME").toEqual([]);
