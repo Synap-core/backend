@@ -11,7 +11,7 @@
  * in the pod changes.
  */
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import {
   Button,
   Checkbox,
@@ -71,6 +71,7 @@ export function SourceRulesPanel({
   onClose: () => void;
 }) {
   const t = useT(SOURCE_CATALOGS);
+  const ids = useId();
   const utils = trpc.useUtils();
   const [draft, setDraft] = useState<IntakeRuleInput[]>(intake.exclude);
   const [form, setForm] = useState<RuleForm | null>(null);
@@ -148,6 +149,9 @@ export function SourceRulesPanel({
         <ul className="flex flex-col gap-3">
           {lines.map((line) => (
             <li key={line.rule.key} className="flex items-start gap-2">
+              {/* Named by the rule alone, its description as the switch's
+                  description: the wrapping label would read them run
+                  together (Sources wave 9783abbc, defect 7). */}
               <Checkbox
                 size="sm"
                 isSelected={line.on}
@@ -155,12 +159,17 @@ export function SourceRulesPanel({
                   changeDraft(toggleRule(draft, line.rule, on))
                 }
                 isDisabled={save.isPending}
+                aria-label={line.rule.label}
+                aria-describedby={`${ids}-${line.rule.key}-about`}
               >
                 <span className="flex flex-col">
                   <span className="text-[13px] text-foreground">
                     {line.rule.label}
                   </span>
-                  <span className="text-[11.5px] text-foreground/65">
+                  <span
+                    id={`${ids}-${line.rule.key}-about`}
+                    className="text-[11.5px] text-foreground/65"
+                  >
                     {line.rule.description ??
                       t(line.suggested ? "rules.suggested" : "rules.yours")}
                   </span>

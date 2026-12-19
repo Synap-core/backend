@@ -36693,6 +36693,14 @@ export interface FeedLanding {
 	workspaceId: string | null;
 	/** The record is no longer in the pod (deleted, or not visible to you). */
 	gone?: true;
+	/**
+	 * The record is a recurring series landed as ONE record (Sources wave
+	 * 9783abbc, defect 9): `next` = its next occurrence (ISO), null when none
+	 * is known. Absent for a record that does not repeat.
+	 */
+	repeats?: {
+		next: string | null;
+	};
 }
 export interface SourceFeedRow {
 	/** The event, proposal or sample id: with `at`, the row's place in the feed. */
@@ -51571,6 +51579,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | null;
 				})[];
 				tier: string;
+			};
+		}>;
+		rereadKind: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				connectionId: string;
+				kind: string;
+				since: string;
+			};
+			meta: object;
+			output: {
+				kind: string;
+				queued: boolean;
+				since: string;
 			};
 		}>;
 		saveEnrichmentKeys: import("@trpc/server").TRPCMutationProcedure<{

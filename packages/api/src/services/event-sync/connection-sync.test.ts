@@ -307,6 +307,7 @@ import { materializeCompositeGraph } from "../../utils/materialize-composite.js"
 import { importGraphIdempotencyKey } from "../import/structuring.js";
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { ProposalStatus } from "@synap/database/schema";
+import { rereadState } from "./sync-state-store.js";
 
 // ── Recorded verb results (post-responseShape) ─────────────────────────────────
 
@@ -2859,6 +2860,71 @@ describe("mail records: nothing lands before the person says yes, then everythin
     await runConnectionSync({ provider: "google" });
     expect(h.landRecord).not.toHaveBeenCalled();
     expect(h.state["email.thread"]).toMatchObject({ recordsSince: CURSOR });
+  });
+});
+
+describe("a kind brought in again from a date (connectors.rereadKind, Sources wave 9783abbc S-B)", () => {
+  const CURSOR = "2026-09-10T00:00:00.000Z";
+  const SINCE = "2026-08-20T00:00:00.000Z";
+  beforeEach(() => {
+    h.sync.kinds = {
+      "email.thread": { enabled: false },
+      contact: { enabled: false },
+    };
+    // A run the item limit stopped left a page to resume; then the person
+    // asked to bring the kind in again from SINCE (the store's own rule).
+    h.state.event = rereadState(
+      {
+        phase: "synced",
+        cursor: CURSOR,
+        runStartedAt: CURSOR,
+        pageToken: "cal-p2",
+      },
+      SINCE
+    );
+    h.decision.mockResolvedValue({
+      verdict: "auto",
+      source: "rule",
+      ruleId: "r1",
+    });
+    // Everything it reads again is already in the pod, linked.
+    h.lookup.mockImplementation(async (p: string, x: string) => `id:${p}:${x}`);
+    h.relationExists.mockResolvedValue(true);
+    h.upsert.mockImplementation(
+      async (input: { source: string; externalId: string }) => ({
+        entity: { id: `id:${input.source}:${input.externalId}` },
+        action: "updated",
+        changed: false,
+      })
+    );
+  });
+
+  it("reads from the date, from its first page, and lands nothing new for what is already in the pod", async () => {
+    const res = await runConnectionSync({ provider: "google" });
+    const cal = callsOf("calendar_list");
+    // From the date the person picked, never the old cursor, and never the
+    // interrupted page of the run before.
+    expect(cal[0]!.updatedMin).toBe(SINCE);
+    expect(cal[0]!.pageToken ?? null).toBeNull();
+    // Reachability: the records WERE read and written through the upsert
+    // (the door that matches by external link), and none was created.
+    expect(h.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ externalId: "ev1" })
+    );
+    const counts = (
+      res.connections![0]!.kinds.event as {
+        counts: { created: number; unchanged?: number };
+      }
+    ).counts;
+    expect(counts.created).toBe(0);
+    expect(
+      h.owe.mock.calls
+        .map((c) => c[0] as { subjectType: string; action: string })
+        .filter((f) => f.subjectType === "entity" && f.action === "create")
+    ).toEqual([]);
+    expect(h.submit).not.toHaveBeenCalled();
+    // Done: the position moves to this run.
+    expect((h.state.event as { cursor?: string }).cursor).not.toBe(SINCE);
   });
 });
 
