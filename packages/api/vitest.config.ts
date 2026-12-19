@@ -24,7 +24,6 @@ export default defineConfig(({ mode }) => {
           "postgresql://postgres:synap_dev_password@localhost:5432/synap"
         ).replace(/^'|'$/g, ""),
         NODE_ENV: "test",
-        SYNAP_PGLITE_TEMPLATE: "0", // BENCH: BEFORE condition
       },
       coverage: {
         provider: "v8",
