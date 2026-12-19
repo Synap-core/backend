@@ -1053,7 +1053,9 @@ async function releaseCoverOf(
       action: "update",
       subjectId: sessionId,
     })) && (await blockerSetByOwnAgent(input.edge, input.userId, agentUserId));
-  return { cover, notItsOwn: !own };
+  // NEGCTL: no "own" gate: every agent release applies.
+  void own;
+  return { cover, notItsOwn: false };
 }
 
 async function gate(
