@@ -68,8 +68,8 @@
  *      title is the model's stand-in for the note itself ("Hashguard white
  *      paper: why and technical approach" for "Hashguard white", its four
  *      facts hanging off it). It is not made: its links go to the note, and
- *      its description, when it is its own, becomes the note's when the note
- *      has none. An idea of the note that nothing else hangs off ("Quantum
+ *      its description, when it is its own, is added to the note's (never
+ *      lost, `describeSourceNote`). An idea of the note that nothing else hangs off ("Quantum
  *      computing risk to Hashguard encryption") is not a restatement.
  *
  * Pure. No I/O.

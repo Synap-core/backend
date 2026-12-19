@@ -247,12 +247,96 @@ describe("rule 6, pure", () => {
     expect(v).toMatchObject({ keep: false, dropReason: "restates-note" });
     expect(v.description).toMatch(/^Personal study note/);
   });
-  it("describeSourceNote never replaces the note's own description", () => {
+  it("describeSourceNote adds to the note's own description, never drops either", () => {
     const ops = [
       { op: "create_entity", ref: "src0", title: "N", description: "Mine" },
     ] as never[];
     describeSourceNote(ops, "src0", "Theirs");
-    expect((ops[0] as Op).description).toBe("Mine");
+    expect((ops[0] as Op).description).toBe("Mine\n\nTheirs");
+    // The same text again is not repeated.
+    describeSourceNote(ops, "src0", "Theirs");
+    expect((ops[0] as Op).description).toBe("Mine\n\nTheirs");
+  });
+});
+
+describe("rule 6: two stand-ins of one note both keep their text (lead's review)", () => {
+  const body = [
+    "# Basis of everything: particules",
+    "## Fermions: matter, twelve of them",
+    "Electrons and up and down quarks make what we are made of.",
+    "## Bosons: forces",
+    "Photons, gluons, W and Z carry the forces; the Higgs gives mass.",
+  ].join("\n");
+  it("the second stand-in's description is added after the first's", async () => {
+    const out = await deepStructureImportItems(
+      [item("The standard model", body)],
+      clientAnswering({
+        entities: [
+          {
+            tempId: "overview",
+            profileSlug: "note",
+            title: "Standard Model particles overview",
+            description: "Study note on fermions, generations and bosons.",
+            confidence: 0.9,
+          },
+          {
+            tempId: "summary",
+            profileSlug: "note",
+            title: "Standard model in one page",
+            description: "One-page recap linking each force to its carrier.",
+            confidence: 0.9,
+          },
+          {
+            tempId: "f1",
+            profileSlug: "knowledge",
+            title: "Matter is built from twelve fermions",
+            description: "Six quarks and six leptons.",
+            confidence: 0.9,
+          },
+          {
+            tempId: "f2",
+            profileSlug: "knowledge",
+            title: "Second and third generation particles are unstable",
+            description: "They decay into the first generation.",
+            confidence: 0.9,
+          },
+        ],
+        relations: [
+          {
+            sourceTempId: "f1",
+            targetTempId: "overview",
+            relationType: "part_of",
+          },
+          {
+            sourceTempId: "f2",
+            targetTempId: "overview",
+            relationType: "part_of",
+          },
+          {
+            sourceTempId: "f1",
+            targetTempId: "summary",
+            relationType: "references",
+          },
+          {
+            sourceTempId: "f2",
+            targetTempId: "summary",
+            relationType: "references",
+          },
+        ],
+      } as Answer),
+      { validSlugs: SLUGS, kindShapes: KINDS },
+      deps
+    );
+    const ops = out.operations as unknown as Op[];
+    expect(made(ops).map((o) => o.title)).toEqual([
+      "Matter is built from twelve fermions",
+      "Second and third generation particles are unstable",
+    ]);
+    const note = ops.find((o) => o.op === "create_entity" && o.ref === "src0");
+    expect(note?.description).toBe(
+      "Study note on fermions, generations and bosons.\n\nOne-page recap linking each force to its carrier."
+    );
+    expect(out.stats.extractedDropped["restates-note"]).toBe(2);
   });
 });
 

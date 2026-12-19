@@ -460,9 +460,11 @@ export const variantTitleKey = (s: unknown): string => {
 
 /** Spread home fields onto a create_entity op (omit keys when unset). */
 /**
- * Give the note made for `srcRef` a description, when it has none: the one
- * of a record that only restated it (`extracted-records.ts` rule 6, finding
- * e05f534c). Its own description is never replaced. Mutates `operations`.
+ * Give the note made for `srcRef` the description of a record that only
+ * restated it (`extracted-records.ts` rule 6, finding e05f534c). A fold never
+ * loses text: when the note already has a description (another stand-in's),
+ * this one is added after it, once, never cut. The note's body is its file's
+ * text and is never touched. Mutates `operations`.
  */
 export function describeSourceNote(
   operations: CompositeProposalOperation[],
@@ -473,8 +475,16 @@ export function describeSourceNote(
     (op) => op.op === "create_entity" && op.ref === srcRef
   );
   if (!note || note.op !== "create_entity") return;
-  if (typeof note.description === "string" && note.description.trim()) return;
-  note.description = description;
+  const added = description.trim();
+  if (!added) return;
+  const own =
+    typeof note.description === "string" ? note.description.trim() : "";
+  if (!own) {
+    note.description = added;
+    return;
+  }
+  if (own.includes(added)) return;
+  note.description = `${own}\n\n${added}`;
 }
 
 function applyHomeFields(
@@ -943,8 +953,8 @@ export async function deepStructureImportItems(
         ]++;
         // Its links (the model's relations) land on its source note.
         if (srcRef) localToRef.set(e.tempId, srcRef);
-        // A stand-in for the note (rule 6): its own description is the
-        // note's, when the note has none (finding e05f534c).
+        // A stand-in for the note (rule 6): its own description goes to the
+        // note, added to any it has (finding e05f534c).
         if (
           verdict.dropReason === "restates-note" &&
           srcRef &&
