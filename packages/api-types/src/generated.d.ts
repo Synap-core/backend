@@ -2357,6 +2357,32 @@ export type DevTimelineEvent = DevTimelineEventBase & ({
 		/** The post holds more than its line. */
 		truncated: boolean;
 	};
+} | {
+	/**
+	 * A link of this session was let go (`released`) or found never true
+	 * (`voided`). The row is kept (a link is never deleted to express a
+	 * change): who, when and why come from it.
+	 */
+	kind: "link_released";
+	/** {@link linkReleasedLine}. */
+	line: string;
+	link: {
+		/** `out`: this session's own link; `in`: another's link to it. */
+		direction: "in" | "out";
+		id: string;
+		/** The other end; `title` null when the reader may not see it. */
+		other: {
+			id: string;
+			kind: string;
+			title: string | null;
+		};
+		reason: string | null;
+		/** The link that replaces it. */
+		replacedBy: string | null;
+		state: "released" | "voided";
+		/** The link type (`blocked_by`, `serves`, …). */
+		type: string;
+	};
 });
 declare const TIMELINE_WITHHELD_SOURCES: readonly [
 	"dev_facts",
@@ -17903,6 +17929,12 @@ export interface CurrentHold extends Required<HoldSubjectRef> {
 	/** The person the paused thing's move was attributed to. */
 	userId: string;
 	workspaceId: string | null;
+	/**
+	 * When a dated hold resumes, as an instant (ISO): the start of its day in
+	 * the owner's zone (THE TRIGGER rule, `holdResumesAt`), a time at its
+	 * instant. Null when nothing resumes it on a date.
+	 */
+	resumesAt: string | null;
 	/** `until.date` has come: the resume sweep resumes it. */
 	resumeDue: boolean;
 	/** `reviewBy` has passed: a signal for the watcher, never a move. */
@@ -38015,6 +38047,15 @@ export interface SessionUnitCounts {
 	 * starting the agent is the owner's.
 	 */
 	notRunning?: boolean | null;
+	/**
+	 * An open session whose PR-released dependency was closed without merging
+	 * (`droppedPrDependency` over its dependencies section): THE rule's other
+	 * permission input (`waitsOnYouToRun`), as the Inbox counts it
+	 * (`listSessionsWithDroppedDependency`). `null` = the dependency read
+	 * FAILED. Always set by `attachPathSections`; absent on a member row
+	 * (`withViewerRole`): re-planning is the owner's.
+	 */
+	droppedDependency?: boolean | null;
 }
 export type SessionInteractionType = "triggered" | "updated";
 export interface SessionInteraction {
@@ -38120,6 +38161,8 @@ export interface WorkGraphHold {
 	sessionId: string;
 	status: string;
 	hold: CurrentHold["hold"];
+	/** When it resumes on its date, as an instant in the owner's zone; null = no date. */
+	resumesAt: string | null;
 	/** `until.date` has come: the hourly sweep resumes it. */
 	resumeDue: boolean;
 	/** `reviewBy` has passed. */
@@ -38182,6 +38225,14 @@ export interface WorkGraphDecision {
 	askSessionId: string | null;
 	/** The session the decision came from, when stamped. */
 	sourceSessionId: string | null;
+	/** When it should be answered, as written (`answerBy`). Absent = none. */
+	answerBy?: string;
+	/**
+	 * When `answerBy` falls due, as an instant: the END of a whole day in the
+	 * decision owner's zone (THE DEADLINE rule, `dueAtIn`, the timeout sweep's
+	 * own), a time at its instant. Absent with no valid `answerBy`.
+	 */
+	dueAt?: string;
 }
 /**
  * A thing a node is ABOUT (its subject) or waits on that is not a decision:
@@ -38321,6 +38372,11 @@ export type WorkGraphNode = Awaited<ReturnType<typeof projectSessionRows>>[numbe
 	 * closed step as done, as `deriveStepReadiness` does).
 	 */
 	closedAs?: SessionClosedAs;
+	/**
+	 * When `dueBy` falls due, as an instant: the END of that day in the
+	 * owner's zone (`stepDueAt`, THE DEADLINE rule). ABSENT with no `dueBy`.
+	 */
+	dueAt?: string;
 	dueBy?: string;
 	/**
 	 * Who has it now (`readSessionHolder`'s derivation, `attachSessionHolder`):
@@ -38380,6 +38436,7 @@ declare const WORK_GRAPH_APP_NODE_FIELDS: readonly [
 	"skipped",
 	"plannedFor",
 	"dueBy",
+	"dueAt",
 	"closedAs"
 ];
 export type WorkGraphAppNode = Pick<WorkGraphNode, (typeof WORK_GRAPH_APP_NODE_FIELDS)[number]>;
@@ -41160,6 +41217,9 @@ export type SignalKind =
  * `waitKind` (`approval` / `answer`, the one runner order). Also a session
  * handed to an agent that NOBODY RUNS (0497, `nobody-running.ts`): wait
  * kind `agent_not_running`, the person starts it or picks another runner.
+ * Also an open session whose dependency was DROPPED, its PR closed without
+ * merging (c556973e, `permission-sessions.ts`): wait kind `decide`, the
+ * person re-plans.
  */
  | "session-permission"
 /**
@@ -41715,8 +41775,10 @@ export interface OwedSlotSignalInput {
 }
 /**
  * One session waiting for the person at the terminal
- * (`listSessionsWaitingForPermission`), or handed to an agent nobody runs
- * (`listSessionsNobodyRuns`, then `runnerState: null` and `notRunning`).
+ * (`listSessionsWaitingForPermission`), handed to an agent nobody runs
+ * (`listSessionsNobodyRuns`, then `runnerState: null` and `notRunning`), or
+ * whose dependency was dropped (`listSessionsWithDroppedDependency`, then
+ * `runnerState: null` and `droppedDependency`).
  */
 export interface PermissionSessionSignalInput {
 	id: string;
@@ -41738,7 +41800,16 @@ export interface PermissionSessionSignalInput {
 		agentName: string | null;
 		agentUserId: string;
 	};
-	/** When its longest-waiting live runner began to wait. */
+	/**
+	 * A dependency it waits on was DROPPED: that PR was closed without merging
+	 * (`listSessionsWithDroppedDependency`); the person re-plans.
+	 */
+	droppedDependency?: {
+		id: string;
+		kind: string;
+		releaseOn: string;
+	};
+	/** When its longest-waiting live runner began to wait (a dropped dependency: when its PR closed). */
 	since: Date;
 	projectId?: string | null;
 	/** The session's space (the per-space split reads it). */
@@ -51069,6 +51140,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				emoji: string;
 				messageId: string;
+				on?: boolean | undefined;
 			};
 			meta: object;
 			output: {
