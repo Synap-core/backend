@@ -463,8 +463,10 @@ async function installTimed(
             userId: options.userId,
             tx,
             // A bundle states its cells whole: no writes declared = none;
-            // its reads are the bundle's read ops (`bundleDeclaredReads`).
+            // its reads are the bundle's read ops (`bundleDeclaredReads`),
+            // held to the read ceiling, not to a hand-written 50 (cc552a04).
             reads,
+            bundleReads: true,
             writes: writesByKey.get(cell.key) ?? null,
             ...(roomCells.includes(cell.key)
               ? { liveRoomAllowed: true as const }

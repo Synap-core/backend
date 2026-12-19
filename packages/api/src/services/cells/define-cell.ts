@@ -39,6 +39,7 @@ import {
 } from "@synap-core/types/renderables";
 import {
   parseDeclaredReads,
+  RENDERER_BUNDLE_DECLARED_READS_MAX,
   parseDeclaredWrites,
   readsNamedInSource,
   withReadsNamedInSource,
@@ -483,6 +484,14 @@ export interface DefineCellInput {
    */
   liveRoomAllowed?: true;
   /**
+   * `true`: `reads` is a renderer bundle's declaration (the read ops its
+   * cells and kit call, `bundleDeclaredReads`), held to the read ceiling's
+   * size (`RENDERER_BUNDLE_DECLARED_READS_MAX`), not to the 50 of a
+   * hand-written one (`CELL_BRIDGE_DECLARED_MAX`; finding cc552a04). Only
+   * `installRendererBundle` sets it. Never taken from a request body.
+   */
+  bundleReads?: true;
+  /**
    * `"installed"`: a PERSON approved installing this content (the install
    * doors: `installMarketplaceCell` for Hub `POST /cells/install` and its
    * `cell/install` approval, `installCellFromDefinition` for tRPC
@@ -545,7 +554,12 @@ async function readsAsWritten(
   workspaceId: string | null,
   db: DbOrTx
 ): Promise<CellBridgeDeclaredReads> {
-  const stated = declaredOrRefuse(input.reads, parseDeclaredReads);
+  const parseReads = (raw: unknown) =>
+    parseDeclaredReads(
+      raw,
+      input.bundleReads ? { max: RENDERER_BUNDLE_DECLARED_READS_MAX } : {}
+    );
+  const stated = declaredOrRefuse(input.reads, parseReads);
   if (stated) return stated;
   if (stated === null) return readsNamedInSource(input.rendererSource);
   const [row] = await db
@@ -563,7 +577,7 @@ async function readsAsWritten(
   return (
     declaredOrRefuse(
       withReadsNamedInSource(row?.reads ?? null, input.rendererSource),
-      parseDeclaredReads
+      parseReads
     ) ?? []
   );
 }
