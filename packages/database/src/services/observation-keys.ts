@@ -3,11 +3,11 @@
  * observation door (`recordObservation`, api services/observations) needs
  * and the `events` hypertable cannot carry as a unique index.
  *
- *   claim (before the event is written) → settle (the event's id) | release
- *   (the write failed, so a retry may record it).
+ *   claim (before the event is written) → settle (the event's id).
  *
  * The observation door claims and settles IN the transaction that owes the
- * fact (plan c9b5b7ac D5a), so a failed owe rolls its claim back.
+ * fact (plan c9b5b7ac D5a), so a failed write rolls its claim back and a
+ * retry may record it.
  *
  * A claim with no event that is older than the lease belongs to a writer that
  * died between the claim and the write; the next claimer takes it over, so a
@@ -65,14 +65,4 @@ export async function settleObservationKey(
     .update(observationKeys)
     .set({ eventId })
     .where(eq(observationKeys.key, key));
-}
-
-/** The write failed: give the key back so a retry can record the fact. */
-export async function releaseObservationKey(
-  db: Db,
-  key: string
-): Promise<void> {
-  await db
-    .delete(observationKeys)
-    .where(and(eq(observationKeys.key, key), isNull(observationKeys.eventId)));
 }
