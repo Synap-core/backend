@@ -86,6 +86,15 @@ export interface IsDelegationGrant {
    * grant). Unset: the person's own turn, as before.
    */
   ceilingRequired?: boolean;
+  /**
+   * An OUTSIDE AI's grant (`caller_grant` claim): an agent key started this
+   * Synap AI turn (the Hub `/chat/turns` door, founder decision 4, 19 Dec
+   * 2026). The hub bounds every call of the turn by the person's Synap AI
+   * ceiling INTERSECTED with this grant, so a narrow key never borrows Synap
+   * AI's wider reach. Only with `ceilingRequired`. Serialized like
+   * `appGrant` (`{ scopes, clientId }`); the hub validates its shape again.
+   */
+  callerGrant?: Record<string, unknown> | null;
 }
 
 /** The biggest `app_grant` claim a delegation may carry (bytes of JSON). */
@@ -101,6 +110,8 @@ export interface VerifiedIsDelegation {
   appGrant: Record<string, unknown> | null;
   /** The `ceiling_required` claim: an app's turn as the person's Synap AI. */
   ceilingRequired: boolean;
+  /** The `caller_grant` claim: an outside AI's grant, or null. */
+  callerGrant: Record<string, unknown> | null;
   /** The IS origin the token was minted for. */
   audience: string;
   jti: string;
@@ -154,10 +165,28 @@ export function mintIsDelegationToken(
       );
     appGrantClaim = { app_grant: grant.appGrant };
   }
+  let callerGrantClaim: Record<string, unknown> | undefined;
+  if (grant.callerGrant) {
+    // Only on a turn bounded by the ceiling: a caller grant on any other turn
+    // would be read by nothing and widen nothing, so it is a bug to mint.
+    if (!grant.ceilingRequired)
+      throw new PodIdentityError(
+        "POD_JWT_BAD_REQUEST",
+        "An outside AI's grant bounds only a ceiling-bound turn."
+      );
+    const json = JSON.stringify(grant.callerGrant);
+    if (Buffer.byteLength(json, "utf8") > IS_DELEGATION_APP_GRANT_MAX_BYTES)
+      throw new PodIdentityError(
+        "POD_JWT_BAD_REQUEST",
+        "This AI's grant is too large to delegate."
+      );
+    callerGrantClaim = { caller_grant: grant.callerGrant };
+  }
   return signPodJwt(
     { audience, purpose: IS_DELEGATION_PURPOSE },
     {
       ...(appGrantClaim ?? {}),
+      ...(callerGrantClaim ?? {}),
       sub: grant.operatorUserId,
       ...(grant.agentUserId ? { act: { sub: grant.agentUserId } } : {}),
       ...(grant.channelId ? { channel_id: grant.channelId } : {}),
@@ -297,6 +326,23 @@ export async function verifyIsDelegationToken(
   )
     throw invalid("carries an invalid ceiling requirement");
   const ceilingRequired = payload.ceiling_required === true;
+  // FAIL CLOSED, as `app_grant`: a present caller grant that is not an
+  // object of the bounded size, or one on a turn that is not ceiling-bound
+  // (nothing would read it), is a refused token.
+  let callerGrant: Record<string, unknown> | null = null;
+  if (payload.caller_grant !== undefined) {
+    const raw = payload.caller_grant;
+    if (
+      !ceilingRequired ||
+      raw === null ||
+      typeof raw !== "object" ||
+      Array.isArray(raw) ||
+      Buffer.byteLength(JSON.stringify(raw), "utf8") >
+        IS_DELEGATION_APP_GRANT_MAX_BYTES
+    )
+      throw invalid("carries an invalid caller grant");
+    callerGrant = raw as Record<string, unknown>;
+  }
 
   return {
     operatorUserId: sub,
@@ -306,6 +352,7 @@ export async function verifyIsDelegationToken(
     scopes,
     appGrant,
     ceilingRequired,
+    callerGrant,
     audience,
     jti: payload.jti as string,
     expiresAt: exp,
@@ -354,6 +401,7 @@ export async function refreshIsDelegationToken(
       maxExpiresAt: previous.maxExpiresAt,
       appGrant: previous.appGrant,
       ceilingRequired: previous.ceilingRequired,
+      callerGrant: previous.callerGrant,
     },
     now
   );

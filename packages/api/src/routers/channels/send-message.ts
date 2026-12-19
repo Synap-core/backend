@@ -77,6 +77,11 @@ import {
   proposals,
 } from "@synap/database/schema";
 import { assertMessageAnchorAllowed } from "../../utils/message-anchor.js";
+import {
+  outsideAgentMessageMeta,
+  outsideAgentTurnContent,
+} from "../../services/chat-turns/outside-agent-turn.js";
+import { appGrantClaimOf } from "../../services/app-grant-claim.js";
 import { rosterReadFor } from "../../access/session-visibility.js";
 import {
   planAnchoredCommentTurn,
@@ -188,7 +193,13 @@ export const sendMessageProcedure = protectedProcedure
     // protectedProcedure guarantees userId — narrow type for Drizzle compatibility
     const userId = ctx.userId!;
     let channelId = input.channelId;
-    const content = input.content;
+    // An OUTSIDE AI's turn (the Hub turn door sets `outsideAgentTurn`, never
+    // a body): its words are persisted and sent FENCED as untrusted data, so
+    // this turn and every later turn reading the history take them as a
+    // request to weigh, never as the person's instructions (decision 4).
+    const content = ctx.outsideAgentTurn
+      ? outsideAgentTurnContent(input.content, ctx.outsideAgentTurn.agentName)
+      : input.content;
     const workspaceId = input.workspaceId ?? ctx.workspaceId ?? undefined;
     const projectId = input.projectId;
     const requestedAgentId: string | undefined = input.agentId;
@@ -482,7 +493,7 @@ export const sendMessageProcedure = protectedProcedure
       hash: userMessageHash,
       sessionId: activeSessionId ?? undefined,
       ephemeral: input.ephemeral ?? false,
-      ...(outgoingTurnContext || input.metadata?.anchor
+      ...(outgoingTurnContext || input.metadata?.anchor || ctx.outsideAgentTurn
         ? {
             metadata: {
               ...(outgoingTurnContext
@@ -490,6 +501,11 @@ export const sendMessageProcedure = protectedProcedure
                 : {}),
               ...(input.metadata?.anchor
                 ? { anchor: input.metadata.anchor }
+                : {}),
+              // Server-owned: which outside AI wrote it (its conversation
+              // rule and its turn cap read this).
+              ...(ctx.outsideAgentTurn
+                ? outsideAgentMessageMeta(ctx.outsideAgentTurn.agentUserId)
                 : {}),
             } as (typeof messages.$inferInsert)["metadata"],
           }
@@ -1144,6 +1160,12 @@ export const sendMessageProcedure = protectedProcedure
       // An app started this turn (the Hub app turn door): its delegation reads
       // under the person's Synap AI ceiling only, and is never left unsigned.
       ...(ctx.appTurn ? { ceilingRequired: true } : {}),
+      // An outside AI's turn: its grant rides the delegation (`caller_grant`)
+      // and the hub bounds the turn by ceiling ∩ grant (decision 4). Only
+      // beside `ceilingRequired` (the door sets `appTurn` with it).
+      ...(ctx.appTurn && ctx.outsideAgentTurn?.callerGrant
+        ? { callerGrant: appGrantClaimOf(ctx.outsideAgentTurn.callerGrant) }
+        : {}),
       mcpServers: mcpServersList,
       deepAnalysis: input.deepAnalysis,
       ...(agentOverrides !== undefined ? { agentOverrides } : {}),
