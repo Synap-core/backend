@@ -1,5 +1,5 @@
 {
-  "taken": "2026-12-18 at main 77a20cce, re-taken at main 7bf880c4 (source-feed.ts landed on main in parallel with the ratchet and is held by an open PR; github-pass.ts, also new, moved to readEvents), by the detector of events-read-door.test.ts: the files that still read the events table directly. Remove a file when it moves to readEvents (@synap/database/read-events); never add one.",
+  "taken": "The files that still read the events table directly, as the detector of events-read-door.test.ts finds them (taken 18 Dec 2026, query.events added 19 Dec 2026): remove a file when it moves to readEvents (@synap/database/read-events), never add one.",
   "owner": "event-log lane (pod session 22221308), design 4bf699b6 option L1",
   "files": [
     "packages/api/src/routers/automations.ts",
@@ -38,6 +38,8 @@
     "packages/api/src/services/workflow-place/index.ts",
     "packages/api/src/utils/ai-feedback-events.ts",
     "packages/database/src/conversions/engine.ts",
+    "packages/database/src/projectors/enrichment-projector.ts",
+    "packages/database/src/projectors/metadata-projector.ts",
     "packages/database/src/repositories/event-repository.ts",
     "packages/database/src/services/event-outbox.ts",
     "packages/database/src/services/interactions/interaction-evidence.ts",
