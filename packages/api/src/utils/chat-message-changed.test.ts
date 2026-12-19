@@ -21,7 +21,10 @@ import {
 vi.mock("./chat-realtime-broadcast.js", () => ({ emitChatEvent: vi.fn() }));
 
 import { SERVER_CONVERSATION_EVENTS } from "../realtime/socket-events.js";
-import { chatMessageChangedBroadcast } from "./chat-message-changed.js";
+import {
+  chatMessageChangedBroadcast,
+  podMessageChangedBroadcast,
+} from "./chat-message-changed.js";
 
 const C = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -54,6 +57,22 @@ describe("the live room's pod events", () => {
       });
       expect(frameRoomEventOf(sent.event, sent.data, OTHER)).toBe(null);
     }
+  });
+
+  it("a change the pod wrote names its channel explicitly (no actor) and is the same relay event", () => {
+    const sent = podMessageChangedBroadcast({
+      channelId: C,
+      messageId: M,
+      change: "edited",
+    });
+    expect(sent.channelId).toBe(C);
+    expect(sent.userId).toBeUndefined();
+    expect(frameRoomEventOf(sent.event, sent.data, C)?.event).toEqual({
+      kind: "message-changed",
+      messageId: M,
+      change: "edited",
+    });
+    expect(frameRoomEventOf(sent.event, sent.data, OTHER)).toBe(null);
   });
 });
 
@@ -93,6 +112,58 @@ describe("the doors that change a message say so", () => {
       expect(b, name).toMatch(
         new RegExp(`emitChatMessageChanged\\(\\{[^}]*change: "${change}"`)
       );
+    }
+  });
+});
+
+describe("the writes that change a message without a person's edit say so (lane S)", () => {
+  const read = (...parts: string[]) =>
+    readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), ...parts),
+      "utf8"
+    );
+  /** The body of one function: from its declaration to the next top-level `}`. */
+  const fn = (src: string, decl: string) => {
+    const start = src.indexOf(decl);
+    expect(start, decl).toBeGreaterThan(-1);
+    return src.slice(start, src.indexOf("\n}\n", start));
+  };
+
+  it("the route choice, answered or opened again, tells the room", () => {
+    const b = fn(
+      read("..", "services", "agent-dispatch", "route-room.ts"),
+      "export async function answerRoomChoice("
+    );
+    expect(b.match(/emitPodMessageChanged\(\{/g)?.length).toBe(2);
+  });
+
+  it("a question re-pointed at its open card tells the room", () => {
+    const src = read(
+      "..",
+      "services",
+      "focus-sessions",
+      "room-question-slot.ts"
+    );
+    expect(src).toMatch(/emitPodMessageChanged\(\{[^}]*change: "edited"/);
+  });
+
+  it("each stamp on a room question tells the room, after its commit", () => {
+    const src = read("..", "services", "focus-sessions", "session-answer.ts");
+    for (const decl of [
+      "export async function claimQuestionAnswered(",
+      "async function stampOpenQuestion(",
+      "async function dropRelayedQuestionStamp(",
+    ]) {
+      expect(fn(src, decl), decl).toContain("roomStamped(");
+    }
+    // A stamp written in a transaction is told once it is committed.
+    for (const decl of [
+      "async function withdrawRelayedQuestion(",
+      "export async function correctRelayedAnswer(",
+    ]) {
+      const b = fn(src, decl);
+      expect(b, decl).toMatch(/tx,\s*stamps/);
+      expect(b, decl).toContain("tellRoomStamps(stamps)");
     }
   });
 });

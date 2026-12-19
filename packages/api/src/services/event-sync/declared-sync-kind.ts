@@ -53,6 +53,11 @@ import {
   type SyncSkipCounts,
 } from "./sync-skips.js";
 import { skippedItem, type SkippedItem } from "./skip-samples.js";
+import {
+  DETAIL_CONCURRENCY_MAX,
+  halvedConcurrency,
+  paceOf,
+} from "./sync-pacing.js";
 
 /**
  * What this context runs: the mapping declared on its row (else the built-in)
@@ -165,12 +170,12 @@ const DETAIL_FAILS_THE_KIND = new Set<FailureErrorClass>([
 ]);
 
 /**
- * How many full-content reads run at once. A page holds up to a hundred
- * records and the provider's quota is shared by every kind of the connection:
- * a burst is what makes it answer 429 (Sources wave 9783abbc, live finding of
- * 18 Dec 2026: 100 thread reads, 83 refused).
+ * The most full-content reads run at once (`sync-pacing.ts`). A kind's run
+ * reads with its stored pace (`KindSyncState.pace`): fewer after a run the
+ * provider rate-limited, and fewer again within the run after a wave that met
+ * a rate limit.
  */
-export const DETAIL_CONCURRENCY = 4;
+export const DETAIL_CONCURRENCY = DETAIL_CONCURRENCY_MAX;
 
 /** Waits made on a rate limit or a temporary failure inside one run, before the run stops. */
 const DETAIL_RETRY_WAITS_MS = [2_000, 8_000] as const;
@@ -192,12 +197,19 @@ export const detailReadClock = {
 async function readDetailWithRetry(
   ctx: SyncKindContext,
   verb: string,
-  params: Record<string, unknown>
+  params: Record<string, unknown>,
+  onRateLimit: () => void
 ): Promise<Record<string, unknown>> {
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await readVerbPage(ctx, verb, params);
     } catch (err) {
+      if (
+        err instanceof SyncReadError &&
+        err.failure.errorClass === "rate_limited"
+      ) {
+        onRateLimit();
+      }
       const waitable =
         err instanceof SyncReadError &&
         (err.failure.errorClass === "rate_limited" ||
@@ -222,8 +234,11 @@ async function readDetailWithRetry(
  * `detail.into` (`{ error }` for a record whose OWN read failed: gone,
  * invalid, refused for that record).
  *
- * The reads run in waves of {@link DETAIL_CONCURRENCY}: a wave starts only
- * once the one before it settled. A failure no record would escape
+ * The reads run in waves as wide as the kind's stored pace
+ * (`paceOf(state).detailConcurrency`, at most {@link DETAIL_CONCURRENCY}): a
+ * wave starts only once the one before it settled, and a wave that met a rate
+ * limit (even one waited out) halves the waves after it, never below one
+ * read. A failure no record would escape
  * (`DETAIL_FAILS_THE_KIND`: a rate limit, a temporary failure, a dead
  * connection…) is never one record's: once it is seen, no further wave
  * starts and the page fails as a whole. Nothing of it is skipped or sampled,
@@ -244,8 +259,13 @@ export async function readRecordDetails(
     if (intakeSkip(mapping, item, exclude)) return;
     if (readText(item, mapping.record.id)) todo.push(i);
   });
-  for (let start = 0; start < todo.length; start += DETAIL_CONCURRENCY) {
-    const wave = todo.slice(start, start + DETAIL_CONCURRENCY);
+  let width = paceOf(ctx.connectionSync?.state).detailConcurrency;
+  for (let start = 0; start < todo.length;) {
+    const wave = todo.slice(start, start + width);
+    start += wave.length;
+    // Set by a read of this wave that met a rate limit (an object: the
+    // reads set it from their own callbacks).
+    const met = { rateLimit: false };
     const settled = await Promise.allSettled(
       wave.map((i) =>
         readDetailWithRetry(
@@ -253,10 +273,14 @@ export async function readRecordDetails(
           detail.verb,
           fillParams(detail.params, {
             id: readText(items[i], mapping.record.id)!,
-          })
+          }),
+          () => {
+            met.rateLimit = true;
+          }
         )
       )
     );
+    if (met.rateLimit) width = halvedConcurrency(width);
     let fatal: unknown = null;
     settled.forEach((outcome, j) => {
       const i = wave[j]!;

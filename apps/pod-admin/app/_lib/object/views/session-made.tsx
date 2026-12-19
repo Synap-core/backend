@@ -10,7 +10,7 @@
  * anything to draw its preview: the media door signs what it shows.
  */
 
-import Link from "next/link";
+import { ObjectPageLink } from "../../beside/beside-door";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { MediaView } from "../../media/media-view";
 import { fileTypeLabel } from "../../media/stored-media-model";
@@ -48,9 +48,9 @@ export function MadeRow({ output }: { output: MadeOutput }) {
     <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
       <span className="text-[12px] text-foreground/65">{noun}</span>
       {href ? (
-        <Link href={href} className={LINK}>
+        <ObjectPageLink href={href} className={LINK}>
           {title}
-        </Link>
+        </ObjectPageLink>
       ) : (
         <span className="break-words text-[13px] text-foreground/85">
           {title}

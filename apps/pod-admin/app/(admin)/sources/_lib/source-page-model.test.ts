@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { createT } from "@synap-core/types/i18n";
+import type { SourceRemedy } from "@synap-core/types/failures";
+import { SOURCE_CATALOGS } from "./source-copy";
 import {
   connectionRows,
   editableTests,
   hasTrail,
+  isUnreadableSkip,
+  lastRunSkippedLine,
   landsIn,
   outcomeTone,
   rereadDefaultDate,
@@ -16,6 +21,8 @@ import {
   ruleTemplates,
   rulesOffered,
   skipReasonLabel,
+  skipWhy,
+  skipWhyWords,
   skippedItemLabel,
   sourceConnections,
   sourceState,
@@ -574,5 +581,129 @@ describe("what comes in, per kind", () => {
     ];
     expect(rowsOfKind(rows, "event").map((r) => r.id)).toEqual(["a"]);
     expect(rowsOfKind(rows, "contact").map((r) => r.id)).toEqual(["b"]);
+  });
+});
+
+/**
+ * Sources dogfood round 3 (19 Dec 2026): Google rate-limited a source that was
+ * still bringing records in, and its chip read a red "Failed". A failure that
+ * clears by itself is WAITING (neutral); one someone must act on, or ours, is
+ * Failed.
+ */
+describe("sourceState: waiting, never Failed, while a wait clears by itself", () => {
+  const failing = (remedy: SourceRemedy) =>
+    row({
+      phase: "failed",
+      error: "provider call failed (status 429)",
+      failure: { remedy },
+    });
+
+  it.each([
+    ["rate_limit", "waiting", "unknown"],
+    ["temporary", "waiting", "unknown"],
+    ["reconnect", "failed", "down"],
+    ["provider_setup", "failed", "down"],
+    ["permission", "failed", "down"],
+    ["our_bug", "failed", "down"],
+  ] as const)("%s → %s (%s)", (remedy, phase, tone) => {
+    const s = sourceState([failing(remedy)], { rulesOffered: false });
+    expect(s.phase).toBe(phase);
+    expect(s.tone).toBe(tone);
+    // Waiting or failed, the remedy still says what happens next.
+    expect(s.failure?.remedy).toBe(remedy);
+    expect(s.primary).toEqual({ kind: "remedy", failure: s.failure });
+  });
+
+  it("a permission granted since reads as a wait", () => {
+    const s = sourceState(
+      [
+        row({
+          phase: "failed",
+          failure: { remedy: "permission", resolved: true },
+        }),
+      ],
+      { rulesOffered: false }
+    );
+    expect(s.phase).toBe("waiting");
+  });
+
+  it("a failure someone must act on outranks a wait, whichever kind comes first", () => {
+    const s = sourceState(
+      [
+        failing("rate_limit"),
+        row({
+          kind: "contact",
+          phase: "failed",
+          failure: { remedy: "our_bug" },
+        }),
+      ],
+      { rulesOffered: false }
+    );
+    expect(s.phase).toBe("failed");
+    expect(s.failure?.remedy).toBe("our_bug");
+  });
+});
+
+/**
+ * Sources dogfood round 3: the Threads feed said "Its last run skipped 1,148:
+ * 1148 its tool’s own rules", and each row "by its tool’s own rules". A thread
+ * whose own read failed (`skip_when:detail.error`) was not skipped by a rule:
+ * it couldn’t be read. The count is formatted once, by the catalog.
+ */
+describe("skips a read failed on are named as such", () => {
+  const t = createT("en", SOURCE_CATALOGS);
+  const labels = new Map([["promotions", "Promotions"]]);
+  const why = (reason: string) => skipWhy(reason, labels, t("trial.byMapping"));
+
+  it("a presence test on a record's error field is unreadable; any other author's rule stays a rule", () => {
+    expect(isUnreadableSkip("skip_when:detail.error")).toBe(true);
+    expect(isUnreadableSkip("skip_when:error")).toBe(true);
+    expect(isUnreadableSkip("skip_when:labelIds")).toBe(false);
+    expect(isUnreadableSkip("skip_when:status=cancelled")).toBe(false);
+    expect(isUnreadableSkip("skip_when:detail.error=gone")).toBe(false);
+    expect(isUnreadableSkip("skip_when:errors")).toBe(false);
+    expect(isUnreadableSkip("intake_rule:error")).toBe(false);
+  });
+
+  it("a row says it couldn’t be read, never 'by its tool’s own rules'", () => {
+    expect(skipWhyWords(why("skip_when:detail.error"), t)).toBe(
+      "couldn’t be read"
+    );
+    expect(skipWhyWords(why("skip_when:labelIds"), t)).toBe(
+      "by its tool’s own rules"
+    );
+    expect(skipWhyWords(why("intake_rule:promotions"), t)).toBe(
+      "by Promotions"
+    );
+  });
+
+  it("the last run's line: one plural message, every count in the locale's number form", () => {
+    expect(lastRunSkippedLine({ "skip_when:detail.error": 1148 }, why, t)).toBe(
+      "Its last run skipped 1,148 items: 1,148 couldn’t be read"
+    );
+    expect(
+      lastRunSkippedLine(
+        { "intake_rule:promotions": 1, "skip_when:detail.error": 2 },
+        why,
+        t
+      )
+    ).toBe("Its last run skipped 3 items: 2 couldn’t be read, 1 by Promotions");
+    expect(lastRunSkippedLine({ "intake_rule:promotions": 1 }, why, t)).toBe(
+      "Its last run skipped 1 item: 1 by Promotions"
+    );
+    expect(lastRunSkippedLine({ "skip_when:labelIds": 0 }, why, t)).toBeNull();
+  });
+
+  it("in French too, the counts agree", () => {
+    const fr = createT("fr", SOURCE_CATALOGS);
+    const whyFr = (reason: string) =>
+      skipWhy(reason, labels, fr("trial.byMapping"));
+    const line = lastRunSkippedLine(
+      { "skip_when:detail.error": 1148 },
+      whyFr,
+      fr
+    );
+    expect(line).toMatch(/1\u202f148|1\u00a0148|1 148/);
+    expect(line).toContain("illisibles");
   });
 });

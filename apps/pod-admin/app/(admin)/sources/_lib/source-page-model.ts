@@ -15,8 +15,10 @@
  */
 
 import { humanizeToken } from "@synap-core/types/vocabulary";
-import type { SourceRemedy } from "@synap-core/types/failures";
+import { remedyWaits, type SourceRemedy } from "@synap-core/types/failures";
 import { DAY_MS } from "@synap-core/types/time";
+import type { TFunction } from "@synap-core/types/i18n";
+import type { en as sourceCopy } from "./source-copy";
 
 // ─── The connection's state ─────────────────────────────────────────
 
@@ -55,11 +57,14 @@ export interface SyncRowInput {
 
 /**
  * The connection's phase, a token the vocabulary names
- * (`resolveStatusLabel`): the most pressing of its kinds' phases.
+ * (`resolveStatusLabel`): the most pressing of its kinds' phases. `waiting`:
+ * its only failures clear by themselves (`remedyWaits`: the provider asked to
+ * wait, a temporary problem): it is still progressing, never "Failed".
  */
 export type SourcePhase =
   | "needs_reauth"
   | "failed"
+  | "waiting"
   | "review_ready"
   | "fetching"
   | "synced"
@@ -71,6 +76,7 @@ export type SourceTone = "healthy" | "stale" | "down" | "unknown";
 const TONE: Record<SourcePhase, SourceTone> = {
   needs_reauth: "down",
   failed: "down",
+  waiting: "unknown",
   review_ready: "stale",
   fetching: "unknown",
   synced: "healthy",
@@ -221,8 +227,12 @@ export function sourceState(
       .sort()
       .pop() ?? null;
   // A kind turned off keeps its last failure as history: it never colours
-  // the source (Sources wave 9783abbc, A7).
-  const failedRow = rows.find((r) => r.enabled && r.phase === "failed");
+  // the source (Sources wave 9783abbc, A7). A failure someone must act on
+  // outranks a wait that clears by itself (Sources dogfood round 3).
+  const failedRows = rows.filter((r) => r.enabled && r.phase === "failed");
+  const failedRow =
+    failedRows.find((r) => !remedyWaits(sourceFailure(r).remedy)) ??
+    failedRows[0];
   const waiting = [
     ...new Set(
       rows
@@ -235,7 +245,7 @@ export function sourceState(
   if (rows.some((r) => r.connectionState === "needs_reauth")) {
     phase = "needs_reauth";
   } else if (failedRow) {
-    phase = "failed";
+    phase = remedyWaits(sourceFailure(failedRow).remedy) ? "waiting" : "failed";
   } else if (rows.some((r) => r.phase === "review_ready")) {
     phase = "review_ready";
   } else if (
@@ -268,7 +278,7 @@ export function sourceState(
             null,
           retryAt: null,
         }
-      : phase === "failed" && failedRow
+      : (phase === "failed" || phase === "waiting") && failedRow
         ? sourceFailure(failedRow)
         : null;
   let primary: SourcePrimary = { kind: "none" };
@@ -570,6 +580,41 @@ const INTAKE_RULE = "intake_rule:";
 const AUTHOR_RULE = "skip_when:";
 
 /**
+ * An author's rule that tests only that the record's own read failed: a
+ * presence condition on an `error` field (`skip_when:error`,
+ * `skip_when:detail.error`, the Gmail mapping's two). The provider could not
+ * read that record (gone, refused, invalid): it "couldn’t be read", never "a
+ * rule" (Sources dogfood round 3: 1,148 threads read as skipped "by its tool’s
+ * own rules"). Pinned at both ends: a condition with a test (`=…`,
+ * ` contains …`) or on any other field stays the tool's rule. It cannot see a
+ * mapping that names a read failure another way.
+ */
+const UNREADABLE = /^skip_when:(?:[A-Za-z0-9_-]+\.)*error$/;
+
+/** Whether a skip reason is a record its provider could not read. */
+export function isUnreadableSkip(reason: string): boolean {
+  return UNREADABLE.test(reason);
+}
+
+/** Why one item was skipped, as the page words it. */
+export type SkipWhy =
+  /** Its own read failed. */
+  | { kind: "unreadable" }
+  /** A rule (the person's, by name; the tool's own) or a cause, in words. */
+  | { kind: "rule"; label: string };
+
+/** Why an item was skipped: unreadable, or by which rule or cause. */
+export function skipWhy(
+  reason: string,
+  ruleLabels: ReadonlyMap<string, string>,
+  authorRule: string
+): SkipWhy {
+  return isUnreadableSkip(reason)
+    ? { kind: "unreadable" }
+    : { kind: "rule", label: skipReasonLabel(reason, ruleLabels, authorRule) };
+}
+
+/**
  * Why an item was skipped, in words: the person's rule by its name; the
  * tool's own rule (`skip_when:…`) as one phrase; any other cause humanized.
  */
@@ -613,6 +658,39 @@ export function skipParts(
     .filter(([, n]) => n > 0)
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .map(([reason, n]) => ({ label: name(reason), n }));
+}
+
+/** One skipped item's reason, as its row says it. */
+export function skipWhyWords(
+  why: SkipWhy,
+  t: TFunction<typeof sourceCopy>
+): string {
+  return why.kind === "unreadable"
+    ? t("feed.unreadable")
+    : t("feed.byRule", { rule: why.label });
+}
+
+/**
+ * The feed's "its last run skipped" line: ONE plural message whose count and
+ * parts' counts are formatted by the catalog (the value-format door), each
+ * part its own message (unreadable, or by a rule). Null when nothing was
+ * skipped.
+ */
+export function lastRunSkippedLine(
+  byReason: Readonly<Record<string, number>>,
+  why: (reason: string) => SkipWhy,
+  t: TFunction<typeof sourceCopy>
+): string | null {
+  const parts = skipParts(byReason, (reason) => reason);
+  const n = parts.reduce((sum, p) => sum + p.n, 0);
+  if (n === 0) return null;
+  const words = parts.map((p) => {
+    const w = why(p.label);
+    return w.kind === "unreadable"
+      ? t("feed.skipPart.unreadable", { n: p.n })
+      : t("feed.skipPart.rule", { n: p.n, rule: w.label });
+  });
+  return t("feed.lastRunSkipped", { n, parts: words.join(", ") });
 }
 
 export interface TrialInput {

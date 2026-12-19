@@ -51086,6 +51086,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				emoji: string;
 				messageId: string;
+				on?: boolean | undefined;
 			};
 			meta: object;
 			output: {

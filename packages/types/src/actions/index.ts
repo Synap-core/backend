@@ -145,6 +145,7 @@ export type BlockActionResult = (typeof BLOCK_ACTION_RESULTS)[number];
  *   trigger-automation → `automations.trigger`, on an automation (a
  *     message's `run://` button), in the host's space: governed like every
  *     run (an untrusted caller's run proposes); answered with the run's `id`.
+ *     Asks to be confirmed: it starts work.
  *   add-room-member / remove-room-member → `chat.addRoomMember` /
  *     `chat.removeRoomMember`, on a channel: `userId` (a person or an agent;
  *     the door decides who may add whom: the room's owner, a member of its
@@ -267,7 +268,9 @@ export const BLOCK_ACTIONS = {
     door: "automations.trigger",
     subjectKind: "automation",
     input: {},
-    confirm: false,
+    // A run starts work on one click otherwise: a message's `run://`
+    // button asks first (room wave, lane S).
+    confirm: true,
     destructive: false,
   },
   "add-room-member": {

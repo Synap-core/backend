@@ -409,3 +409,78 @@ describe("handleFrameOpen — a page asks to open an object, the console decides
     expect(calls).toEqual([]);
   });
 });
+
+describe("a frame's link to a room opens it beside first (founder, 19 Dec 2026)", () => {
+  const ROOM = "6f1c2c1e-0000-4000-8000-0000000000c1";
+  const ENTITY = "6f1c2c1e-0000-4000-8000-0000000000e1";
+  const besideEnv = (answer: boolean) => {
+    const opened: string[] = [];
+    const made = env({
+      beside: (kind, id) => {
+        opened.push(`${kind}:${id}`);
+        return answer;
+      },
+    });
+    return { ...made, opened };
+  };
+
+  it("a plain click on `/open/channel/<id>` opens the room beside the page", () => {
+    const { e, calls, opened } = besideEnv(true);
+    const done = handleFrameLink(
+      { source: FRAME, data: link(`${POD}/open/channel/${ROOM}`) },
+      FRAME,
+      e
+    );
+    expect(done).toEqual({
+      action: "beside",
+      kind: "channel",
+      id: ROOM,
+      href: `${POD}/open/channel/${ROOM}`,
+    });
+    expect(opened).toEqual([`channel:${ROOM}`]);
+    expect(calls).toEqual([]);
+  });
+
+  it("the panel does not open (switched off, a phone): the room's page", () => {
+    const { e, calls, opened } = besideEnv(false);
+    handleFrameLink(
+      { source: FRAME, data: link(`${CONSOLE}/open/channel/${ROOM}`) },
+      FRAME,
+      e
+    );
+    expect(opened).toEqual([`channel:${ROOM}`]);
+    expect(calls).toEqual([`here ${CONSOLE}/open/channel/${ROOM}`]);
+  });
+
+  it("a new tab asked for (a modifier, a middle click) stays a new tab", () => {
+    const { e, calls, opened } = besideEnv(true);
+    handleFrameLink(
+      { source: FRAME, data: link(`${POD}/open/channel/${ROOM}`, true) },
+      FRAME,
+      e
+    );
+    expect(opened).toEqual([]);
+    expect(calls).toEqual([`tab ${POD}/open/channel/${ROOM}`]);
+  });
+
+  it("any other object's page is followed as before", () => {
+    const { e, calls, opened } = besideEnv(true);
+    handleFrameLink(
+      { source: FRAME, data: link(`${POD}/open/entity/${ENTITY}`) },
+      FRAME,
+      e
+    );
+    expect(opened).toEqual([]);
+    expect(calls).toEqual([`here ${POD}/open/entity/${ENTITY}`]);
+  });
+
+  it("outside a beside host the room's page opens", () => {
+    const { e, calls } = env();
+    handleFrameLink(
+      { source: FRAME, data: link(`${POD}/open/channel/${ROOM}`) },
+      FRAME,
+      e
+    );
+    expect(calls).toEqual([`here ${POD}/open/channel/${ROOM}`]);
+  });
+});

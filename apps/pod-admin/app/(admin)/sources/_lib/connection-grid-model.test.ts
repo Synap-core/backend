@@ -16,6 +16,7 @@ const row = (over: Partial<GridConnectionInput> = {}): GridConnectionInput => ({
   sourceName: "Google",
   orphan: false,
   ownedByCaller: true,
+  status: "active",
   failure: null,
   ...over,
 });
@@ -24,11 +25,12 @@ describe("gridConnectionView", () => {
   it("an error row carries its reason and opens the caller's Source page", () => {
     expect(
       gridConnectionView(
-        row({ failure: { remedy: "rate_limit" } }),
+        row({ status: "error", failure: { remedy: "rate_limit" } }),
         new Set(["reg-1"])
       )
     ).toEqual({
       name: "Google",
+      status: "waiting",
       remedy: "rate_limit",
       sourceHref: "/sources/reg-1",
       removable: false,
@@ -69,5 +71,38 @@ describe("gridConnectionView", () => {
       gridConnectionView(row({ orphan: true, ownedByCaller: false }), new Set())
         .removable
     ).toBe(false);
+  });
+});
+
+/**
+ * Sources dogfood round 3 (19 Dec 2026): a Google connection the provider
+ * rate-limited, still bringing records in, showed a red "Error". Its chip word
+ * follows the remedy, as the Source page's does.
+ */
+describe("a grid row's chip follows its remedy", () => {
+  it.each([
+    ["rate_limit", "waiting"],
+    ["temporary", "waiting"],
+    ["reconnect", "error"],
+    ["provider_setup", "error"],
+    ["permission", "error"],
+    ["our_bug", "error"],
+  ] as const)("%s → %s", (remedy, status) => {
+    expect(
+      gridConnectionView(
+        row({ status: "error", failure: { remedy } }),
+        new Set()
+      ).status
+    ).toBe(status);
+  });
+
+  it("a row that is not in error keeps the pod's own word", () => {
+    expect(gridConnectionView(row(), new Set()).status).toBe("active");
+    expect(
+      gridConnectionView(
+        row({ status: "needs_reauth", failure: { remedy: "reconnect" } }),
+        new Set()
+      ).status
+    ).toBe("needs_reauth");
   });
 });

@@ -8,6 +8,7 @@
  */
 
 import Link from "next/link";
+import { ObjectPageLink } from "../../../_lib/beside/beside-door";
 import type { ReactNode } from "react";
 import { Button } from "@heroui/react";
 import { ArrowUpRight, X } from "lucide-react";
@@ -27,7 +28,13 @@ import {
 } from "../../components/resource-row";
 import { StatusDot } from "../../components/status-pill";
 import { SOURCE_CATALOGS } from "./source-copy";
-import { hasTrail, outcomeTone, type FeedRowInput } from "./source-page-model";
+import {
+  hasTrail,
+  outcomeTone,
+  skipWhyWords,
+  type FeedRowInput,
+  type SkipWhy,
+} from "./source-page-model";
 
 type Landed = NonNullable<FeedRowInput["landed"]>;
 
@@ -49,13 +56,14 @@ export function LandedDoor({ landed }: { landed: Landed }) {
       </span>
     );
   }
+  // A room the record landed in opens beside first (`ObjectPageLink`).
   return (
-    <Link
+    <ObjectPageLink
       href={href}
       className="font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
       {name}
-    </Link>
+    </ObjectPageLink>
   );
 }
 
@@ -71,8 +79,8 @@ export function SourceTrailPanel({
   row: FeedRowInput;
   /** The row's title, as the feed shows it. */
   title: string;
-  /** A skip reason, in words. */
-  skipReason: (reason: string) => string;
+  /** Why an item was skipped (`skipWhy`). */
+  skipReason: (reason: string) => SkipWhy;
   spaceName: (workspaceId: string | null) => string;
   onClose: () => void;
 }) {
@@ -129,7 +137,7 @@ export function SourceTrailPanel({
         >
           {row.outcome === "skipped" ? (
             row.reason ? (
-              t("feed.byRule", { rule: skipReason(row.reason) })
+              skipWhyWords(skipReason(row.reason), t)
             ) : null
           ) : row.outcome === "waiting" ? (
             <span className="flex flex-col items-start gap-1">

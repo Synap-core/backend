@@ -67,6 +67,7 @@ import { ReachDetail } from "./reach-view";
 import { SOURCE_CATALOGS } from "./source-copy";
 import {
   connectionRows,
+  lastRunSkippedLine,
   landsIn,
   localDate,
   outcomeTone,
@@ -75,8 +76,8 @@ import {
   rowsOfKind,
   ruleLabelMap,
   rulesOffered,
-  skipParts,
-  skipReasonLabel,
+  skipWhy,
+  skipWhyWords,
   skippedItemLabel,
   sourceState,
   startOfLocalDate,
@@ -84,6 +85,7 @@ import {
   type FeedRowInput,
   type KindIntakeInput,
   type SourceFailureView,
+  type SkipWhy,
   type SourceStateView,
   type SyncRowInput,
 } from "./source-page-model";
@@ -215,7 +217,7 @@ function SourceBody({
         resolveObjectNoun("workspace"))
       : t("space.pod");
   const skipReason = (reason: string) =>
-    skipReasonLabel(reason, labels, t("trial.byMapping"));
+    skipWhy(reason, labels, t("trial.byMapping"));
 
   const runSync = () =>
     syncNow.mutate(
@@ -433,6 +435,9 @@ function stateSummary(
     case "failed":
       // A failure always carries its remedy (above).
       return t("failure.our_bug");
+    case "waiting":
+      // A wait always carries its remedy (above).
+      return t("failure.temporary");
     default:
       return t(`summary.${state.phase}`);
   }
@@ -945,7 +950,7 @@ function FeedSection({
   waiting: boolean;
   selectedId: string | null;
   onSelect: (row: FeedRowInput) => void;
-  skipReason: (reason: string) => string;
+  skipReason: (reason: string) => SkipWhy;
   spaceName: (id: string | null) => string;
 }) {
   const t = useT(SOURCE_CATALOGS);
@@ -974,8 +979,9 @@ function FeedSection({
     ? Math.max(1, Math.round((Date.now() - Date.parse(first.since)) / DAY_MS))
     : 7;
   const summary = first?.kinds.find((k) => k.kind === kind) ?? null;
-  const lastSkips = summary ? skipParts(summary.skippedBy, skipReason) : [];
-  const lastSkipped = lastSkips.reduce((n, p) => n + p.n, 0);
+  const lastSkipped = summary
+    ? lastRunSkippedLine(summary.skippedBy, skipReason, t)
+    : null;
   // A failed NEXT page keeps the rows already read.
   const failedFirst = feed.isError && rows.length === 0;
 
@@ -1013,22 +1019,13 @@ function FeedSection({
                 />
               }
             />
-            {(lastSkipped > 0 || unchanged > 0) && (
+            {(lastSkipped !== null || unchanged > 0) && (
               <p className="mb-2 text-[12px] text-foreground/65">
                 {[
                   ...(unchanged > 0
                     ? [t("feed.unchanged", { n: unchanged })]
                     : []),
-                  ...(lastSkipped > 0
-                    ? [
-                        t("feed.lastRunSkipped", {
-                          n: lastSkipped,
-                          parts: lastSkips
-                            .map((p) => `${p.n} ${p.label}`)
-                            .join(", "),
-                        }),
-                      ]
-                    : []),
+                  ...(lastSkipped !== null ? [lastSkipped] : []),
                 ].join(" · ")}
               </p>
             )}
@@ -1088,7 +1085,7 @@ function FeedRowLine({
   spaceName,
 }: {
   row: FeedRowInput;
-  skipReason: (reason: string) => string;
+  skipReason: (reason: string) => SkipWhy;
   spaceName: (id: string | null) => string;
 }) {
   const t = useT(SOURCE_CATALOGS);
@@ -1097,9 +1094,7 @@ function FeedRowLine({
     const label = skippedItemLabel(row.item);
     return (
       <span>
-        {row.reason
-          ? `${t("feed.byRule", { rule: skipReason(row.reason) })} · `
-          : ""}
+        {row.reason ? `${skipWhyWords(skipReason(row.reason), t)} · ` : ""}
         {label.from && `${t("feed.from", { sender: label.from })} · `}
         {label.id && (
           <>

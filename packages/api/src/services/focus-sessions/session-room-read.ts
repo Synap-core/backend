@@ -27,7 +27,10 @@
  * the person's own door). A channel the viewer may not read, or one whose
  * session they may not read, is NOT_FOUND, never told apart from one that
  * does not exist. A channel that is no session's room answers
- * `sessionId: null` with no cards: not a failure.
+ * `sessionId: null` with no cards: not a failure. Inside, each section
+ * keeps its own floor: the proposals the viewer's proposal floor admits
+ * (`proposalUserFloor`, as `proposals.list`), the children they may read,
+ * each child's last line only from a room they may read.
  *
  * EMPTY vs FAILED (rules/read-performance): each section is read on its own,
  * together (`Promise.all`); a failed section is `unavailable` with a stable
@@ -81,6 +84,8 @@ import {
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { buildProposalGraph } from "../../routers/proposals/display.js";
+import { proposalUserFloor } from "../../routers/proposals/scope-conditions.js";
+import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
 import { proposalNameDataSql } from "../proposals/proposal-name-sql.js";
 import {
@@ -182,7 +187,7 @@ export async function readSessionRoom(
     roster: reader.roster ?? false,
   };
   const [proposalSection, children, outcomes, workUnits] = await Promise.all([
-    readRoomProposals(database, row.id).catch(
+    readRoomProposals(database, reader.userId, row.id).catch(
       unavailable<RoomProposalFacts>(row.id, "proposals")
     ),
     readRoomChildren(database, sessionReader, row.id, now).catch(
@@ -245,6 +250,7 @@ export async function readSessionRoom(
  */
 async function readRoomProposals(
   database: typeof db,
+  userId: string,
   sessionId: string
 ): Promise<Section<RoomProposalFacts>> {
   const rows = await database
@@ -260,7 +266,12 @@ async function readRoomProposals(
     .where(
       and(
         eq(proposals.sessionId, sessionId),
-        eq(proposals.status, ProposalStatus.PENDING)
+        eq(proposals.status, ProposalStatus.PENDING),
+        // The viewer's proposal floor, as `proposals.list` reads it (its
+        // spaces or their own, a Library's for its person only, the key's
+        // grant): a request filed on the session in a space the viewer
+        // cannot read is not theirs to see here either.
+        proposalUserFloor(userId)
       )
     )
     .orderBy(asc(proposals.createdAt))
@@ -364,7 +375,7 @@ async function readRoomChildren(
       logger.warn({ err, sessionId }, "session room: runners read failed");
       return null;
     }),
-    readLastLines(database, channelIds).catch((err): null => {
+    readLastLines(database, reader.userId, channelIds).catch((err): null => {
       logger.warn({ err, sessionId }, "session room: last lines read failed");
       return null;
     }),
@@ -397,9 +408,15 @@ async function readRoomChildren(
   };
 }
 
-/** Each channel's newest message (not deleted, not ephemeral), with its author's name. */
+/**
+ * Each channel's newest message (not deleted, not ephemeral), with its
+ * author's name, only in a channel the viewer may read (the channel floor,
+ * `channelVisibilityWhere`): a child the viewer reads may borrow a room
+ * they do not, and its line stays there.
+ */
 async function readLastLines(
   database: typeof db,
+  userId: string,
   channelIds: readonly string[]
 ): Promise<Map<string, NonNullable<RoomChildFacts["lastMessage"]>>> {
   const out = new Map<string, NonNullable<RoomChildFacts["lastMessage"]>>();
@@ -412,12 +429,14 @@ async function readLastLines(
       author: users.name,
     })
     .from(messages)
+    .innerJoin(channels, eq(channels.id, messages.channelId))
     .leftJoin(users, eq(users.id, messages.userId))
     .where(
       and(
         inArray(messages.channelId, [...channelIds]),
         isNull(messages.deletedAt),
-        eq(messages.ephemeral, false)
+        eq(messages.ephemeral, false),
+        channelVisibilityWhere(userId)
       )
     )
     .orderBy(messages.channelId, desc(messages.timestamp), desc(messages.id));
