@@ -15,8 +15,9 @@
  *
  * What the agent declared (For · Used by · On) sits behind "More about this
  * request" (`SecretFacts`, drawn by the story's depth). One of the person's
- * EXISTING secrets only: pod admin has no way to add a new one yet (founder
- * default B2 covers proposal cards only).
+ * saved secrets, or a NEW one typed here ("Add a new secret": the shared
+ * `NewSecretForm`, saved in their vault through `secretsVault.create`, then
+ * picked as the one to give; P2 slice 5).
  */
 
 import { useState, type ReactNode } from "react";
@@ -27,6 +28,11 @@ import { useT } from "../../../../lib/i18n/locale-provider";
 import { REQUEST_CATALOGS, jobNoun } from "../../../_lib/request/copy";
 import { InDecisionBar } from "../../../_lib/request/decision-footer";
 import { SegmentedChoice } from "../../components/segmented-choice";
+import {
+  NewSecretForm,
+  type CreatedSecret,
+} from "../../../_lib/secret/new-secret-field";
+import { NEW_SECRET_CATALOGS } from "../../../_lib/secret/copy";
 import { SECTION_LABEL, type ProvideControlProps } from "./ask-kit";
 import {
   secretCard,
@@ -74,17 +80,23 @@ export function SecretProvide({
   refuse,
 }: ProvideControlProps & { sheet: SecretSheet }) {
   const t = useT(REQUEST_CATALOGS);
+  const st = useT(NEW_SECRET_CATALOGS);
   const [ref, setRef] = useState(sheet.initialRef ?? "");
   const [changing, setChanging] = useState(!sheet.initialRef);
   const [uses, setUses] = useState(sheet.uses);
+  const [adding, setAdding] = useState(false);
+  // A secret typed here: picked at once, named until the sheet reads it.
+  const [created, setCreated] = useState<CreatedSecret | null>(null);
   const card = secretCard(sheet, ref || null, uses);
   const picked = sheet.choices.find((c) => c.ref === ref) ?? null;
-  const has = sheet.choices.length > 0;
+  const pickedName =
+    picked?.name ?? (created && created.vaultRef === ref ? created.name : null);
+  const has = sheet.choices.length > 0 || created !== null;
   const MARK = "\u0001";
   const name = (
     <>
-      <strong className="font-semibold">{picked?.name ?? sheet.name}</strong>
-      {has && (
+      <strong className="font-semibold">{pickedName ?? sheet.name}</strong>
+      {sheet.choices.length > 0 && (
         <>
           {" · "}
           <button
@@ -126,7 +138,7 @@ export function SecretProvide({
       <p className="text-[15px] leading-relaxed text-foreground">
         {withName(sentence, MARK, name)}
       </p>
-      {has && changing && (
+      {sheet.choices.length > 0 && changing && !adding && (
         <Select
           aria-label={ASK_COPY.providePickSecret}
           placeholder={ASK_COPY.providePickSecret}
@@ -165,10 +177,37 @@ export function SecretProvide({
           )}
         </p>
       )}
-      {!has && (
+      {!has && !adding && (
         <p data-secret-none="" className="text-[13.5px] text-foreground/85">
           {t("secret.none")}
         </p>
+      )}
+      {adding ? (
+        <NewSecretForm
+          initialName={sheet.name}
+          onCancel={() => setAdding(false)}
+          onCreated={(secret) => {
+            setCreated(secret);
+            setRef(secret.vaultRef);
+            setChanging(false);
+            setAdding(false);
+          }}
+        />
+      ) : (
+        (changing || !has) && (
+          <div>
+            <Button
+              size="sm"
+              variant="flat"
+              className="min-h-11"
+              isDisabled={busy}
+              data-secret-add=""
+              onPress={() => setAdding(true)}
+            >
+              {st("new.open")}
+            </Button>
+          </div>
+        )
       )}
       {card.canPickUses && (
         <div className="flex flex-col gap-1.5">
