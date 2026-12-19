@@ -165,6 +165,7 @@ import {
   foldOwedByPerson,
   readOwedByPersonSlots,
 } from "../../discover/owed-by-person.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const EXT_AGENT = "44444444-4444-4444-8444-444444444444";
@@ -292,6 +293,9 @@ describe("draft asks: the read and acceptance on engagement", () => {
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    // The needs-you clock reads the agent clock's projection (0550): its
+    // table and triggers, from the migrations, as on a pod.
+    await installEventProjections((s) => h.client!.exec(s));
     // A question's slot write binds its Wait (A6): `waits` and `events`.
     await h.client!.exec(pgliteWaitsDdl());
     await q(

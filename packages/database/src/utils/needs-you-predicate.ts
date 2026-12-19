@@ -26,19 +26,20 @@
  * compressed hypertable that is not segmented by session, so the correlated
  * `events` terms below decompress every chunk once PER SESSION (measured on
  * the founder's pod, 2026-11-26: 2.7 ms × 100 sessions per term, ~555 ms of
- * a 594 ms owed read). The clocks read the same two maxima in ONE grouped
- * pass for the whole page (~40 ms) and slot in for exactly those terms; the
- * rest of each formula is unchanged, and the parity test runs both. They
- * carry the two room-`messages` terms too, grouped by channel (a room many
- * sessions share was walked once per session).
+ * a 594 ms owed read). The clocks read the same two maxima for the whole
+ * page from their projection and slot in for exactly those terms; the rest
+ * of each formula is unchanged, and the parity test runs both. They carry
+ * the two room-`messages` terms too, grouped by channel (a room many
+ * sessions share was walked once per session), and the proposal and turn
+ * maxima, read once per session instead of once per caller row.
  *
- * Every `events` read here takes a CONSTANT lower time bound (an unbounded
- * read of the hypertable plans every chunk): a reader that compares the clock
- * passes the earliest instant it compares with ({@link AgentEvidence}), and
- * that cuts no row the answer can tell from. The page clocks with no `since`,
- * for the readers that SHOW the clock's value, read no `events` at all: the
- * same two maxima per session are kept by triggers on `events`
- * (`session_agent_clock`, 0550), one key lookup per session of the page.
+ * Every per-row `events` read here takes a CONSTANT lower time bound (an
+ * unbounded read of the hypertable plans every chunk): a reader that compares
+ * the clock passes the earliest instant it compares with ({@link
+ * AgentEvidence}), and that cuts no row the answer can tell from. The page
+ * clocks read no `events` at all: the same two maxima per session are kept by
+ * triggers on `events` (`session_agent_clock`, 0550), one key lookup per
+ * session of the page; with `since`, a maximum older than it reads as none.
  *
  * Two choices keep the twins EXACT (see the rule's header): `owedSince` is
  * compared as text, `COLLATE "C"`, only in the canonical `toISOString()` form
@@ -122,14 +123,18 @@ export interface SessionAgentEventClocks {
   post: SQL;
   /** SQL timestamptz: the newest agent post that is not a question, or NULL. */
   workPost: SQL;
+  /** SQL timestamptz: the newest proposal an agent filed in the session, or NULL. */
+  proposal: SQL;
+  /** SQL timestamptz: the newest turn in the session's room, or NULL. */
+  turn: SQL;
 }
 
 /** Options of {@link sessionAgentEventClocks}. */
 export interface SessionAgentEventClocksOptions {
   /**
-   * Read only the agent events and room posts AT or AFTER this instant: the
-   * constant time bound `events` (a hypertable) needs on a read over many
-   * sessions (`read-performance`). A reader that only CLASSES sessions passes
+   * Count only the agent events and room posts AT or AFTER this instant (an
+   * older maximum reads as none; the posts are read from it, a constant
+   * bound on `messages`' `(channel_id, timestamp)` index). A reader that only CLASSES sessions passes
    * `now - NEEDS_YOU_STOPPED_AFTER_MS` ({@link needsYouClassSince}): the class
    * compares the clocks with that instant and with the (shorter) working
    * window only, and `GREATEST` skips the NULL an older-only clock now reads
@@ -150,7 +155,8 @@ function uuidArray(ids: readonly string[]): SQL {
  * {@link SessionAgentEventClocks} for the sessions aliased `s` whose ids are
  * `sessionIds`: a list, bound ONCE as a `uuid[]` parameter (a materialized
  * `ny_ev_ids` the passes read), or SQL selecting them, rendered inside
- * `IN (...)` THREE times (the events pass, the rooms pass, the page rows).
+ * `IN (...)` FIVE times (the events, posts, proposals and turns passes, the
+ * page rows).
  * So pass SQL that is cheap to repeat: a read of a CTE that holds the page's
  * ids (`SELECT ny_page.id FROM ny_page`, `listOwedSlots`), never the
  * candidates' whole query, which would run three times over every candidate.
@@ -172,30 +178,23 @@ export function sessionAgentEventClocks(
   const ids = (): SQL =>
     list ? drizzleSql`SELECT ny_ev_ids.id FROM ny_ev_ids` : (sessionIds as SQL);
   const since = opts.since ? at(opts.since.getTime()) : null;
-  // Bounded: the rows from `since` on, a plain constant predicate (chunk
-  // exclusion on `events`), grouped by session. Unbounded (the readers that
-  // SHOW the clock, `readSessionAgentWorkAt`): the same two maxima from their
-  // projection, kept by triggers on `events` (`session_agent_clock`, 0550),
-  // one primary-key lookup per session. Read from the log, that pass planned
-  // and decompressed every chunk, the events not being segmented by session
-  // (founder's pod, 19 Dec 2026: one session, plan 108 ms + exec 98 ms).
-  const eventsPass = since
-    ? drizzleSql`(
-          SELECT ny_ev_ee.session_id,
-                 max(ny_ev_ee.timestamp) AS write_at,
-                 max(ny_ev_ee.timestamp)
-                   FILTER (WHERE ny_ev_ee.type NOT IN (${ASKING_EVENTS})) AS work_at
-            FROM (
-        SELECT ny_ev_ee.session_id, ny_ev_ee.timestamp, ny_ev_ee.type
-          FROM events ny_ev_ee
-         WHERE ny_ev_ee.agent_user_id IS NOT NULL
-           AND ny_ev_ee.session_id IN (${ids()})
-           AND ny_ev_ee.timestamp >= ${since}
-      ) ny_ev_ee
-           GROUP BY ny_ev_ee.session_id
-        )`
-    : drizzleSql`(
-          SELECT ny_ev_ac.session_id, ny_ev_ac.write_at, ny_ev_ac.work_at
+  // The two maxima come from their projection, kept by triggers on `events`
+  // (`session_agent_clock`, 0550): one primary-key lookup per session, never
+  // the log. Bounded (`since`), a maximum older than `since` reads as none:
+  // the newest row at or after `since` IS the overall newest when that one
+  // is at or after `since`, and there is none otherwise, so the value is the
+  // windowed scan's exactly. Read from the log, the unbounded pass planned
+  // and decompressed every chunk (founder's pod, 19 Dec 2026: one session,
+  // plan 108 ms + exec 98 ms) and the bounded one walked the stopped window
+  // (333 open sessions: 44 ms; the projection, 1.4 ms).
+  const inWindow = (c: string): SQL =>
+    since
+      ? drizzleSql`CASE WHEN ${drizzleSql.raw(c)} >= ${since} THEN ${drizzleSql.raw(c)} END`
+      : drizzleSql.raw(c);
+  const eventsPass = drizzleSql`(
+          SELECT ny_ev_ac.session_id,
+                 ${inWindow("ny_ev_ac.write_at")} AS write_at,
+                 ${inWindow("ny_ev_ac.work_at")} AS work_at
             FROM session_agent_clock ny_ev_ac
            WHERE ny_ev_ac.session_id IN (${ids()})
         )`;
@@ -222,14 +221,33 @@ export function sessionAgentEventClocks(
   // `ny_ev_s` by id and re-run both grouped passes PER ROW (needs-you on the
   // founder's pod: the rooms pass 100 times, ~600 ms of one read; this form,
   // ~25 ms). A CTE is never pulled up, whatever plan the caller gets.
+  // The proposal and turn maxima are per session (per room), read once for
+  // the page here: as a correlated read in the fragments below they ran per
+  // ROW of the caller, and a caller that reads one row per owed slot ran
+  // them per slot, twice each (the owed count on the founder's pod, 19 Dec
+  // 2026: 1,644 slots of 333 sessions, 65k buffers a call).
   return {
     table: drizzleSql`(
       WITH ${idsCte} ny_ev_page AS MATERIALIZED (
       SELECT ny_ev_s.id AS session_id,
              ny_ev_e.write_at, ny_ev_e.work_at,
-             ny_ev_m.post_at, ny_ev_m.work_post_at
+             ny_ev_m.post_at, ny_ev_m.work_post_at,
+             ny_ev_p.proposal_at, ny_ev_t.turn_at
         FROM focus_sessions ny_ev_s
         LEFT JOIN ${eventsPass} ny_ev_e ON ny_ev_e.session_id = ny_ev_s.id
+        LEFT JOIN (
+          SELECT ny_ev_pp.session_id, max(ny_ev_pp.created_at) AS proposal_at
+            FROM proposals ny_ev_pp
+           WHERE ny_ev_pp.session_id IN (${ids()})
+             AND ny_ev_pp.agent_user_id IS NOT NULL
+           GROUP BY ny_ev_pp.session_id
+        ) ny_ev_p ON ny_ev_p.session_id = ny_ev_s.id
+        LEFT JOIN (
+          SELECT ny_ev_tt.channel_id, max(ny_ev_tt.updated_at) AS turn_at
+            FROM chat_turns ny_ev_tt
+           WHERE ny_ev_tt.channel_id IN ${rooms(drizzleSql`(${ids()})`)}
+           GROUP BY ny_ev_tt.channel_id
+        ) ny_ev_t ON ny_ev_t.channel_id = ny_ev_s.channel_id
         LEFT JOIN (
           SELECT ny_ev_mm.channel_id,
                  max(ny_ev_mm.timestamp) AS post_at,
@@ -247,13 +265,15 @@ export function sessionAgentEventClocks(
     work: drizzleSql.raw("ny_ev.work_at"),
     post: drizzleSql.raw("ny_ev.post_at"),
     workPost: drizzleSql.raw("ny_ev.work_post_at"),
+    proposal: drizzleSql.raw("ny_ev.proposal_at"),
+    turn: drizzleSql.raw("ny_ev.turn_at"),
   };
 }
 
 /** The page's joined clocks ({@link sessionAgentEventClocks}). */
 type EventClocks = Pick<
   SessionAgentEventClocks,
-  "write" | "work" | "post" | "workPost"
+  "write" | "work" | "post" | "workPost" | "proposal" | "turn"
 >;
 
 /**
@@ -292,6 +312,30 @@ export function needsYouClassSince(now: Date): { since: Date } {
 }
 
 /**
+ * SQL timestamptz: the newest proposal an agent filed in the session aliased
+ * `s`, or NULL: the page's column, else a correlated read (proposals are not
+ * on the hypertable: read whole).
+ */
+function sessionLastAgentProposalSql(s: string, evidence: AgentEvidence): SQL {
+  return isClocks(evidence)
+    ? evidence.proposal
+    : drizzleSql`(SELECT max(ny_p.created_at) FROM proposals ny_p
+       WHERE ny_p.session_id = ${col(s, "id")}
+         AND ny_p.agent_user_id IS NOT NULL)`;
+}
+
+/**
+ * SQL timestamptz: the newest turn in the room of the session aliased `s`,
+ * or NULL: the page's column, else a correlated read (read whole).
+ */
+function sessionLastTurnSql(s: string, evidence: AgentEvidence): SQL {
+  return isClocks(evidence)
+    ? evidence.turn
+    : drizzleSql`(SELECT max(ny_t.updated_at) FROM chat_turns ny_t
+       WHERE ny_t.channel_id = ${col(s, "channel_id")})`;
+}
+
+/**
  * SQL timestamptz: the newest WRITE an agent filed in the session aliased
  * `s` (a proposal, applied or pending, or an event: outputs included), or
  * NULL. With `{ since }`, an event older than `since` reads as none.
@@ -301,9 +345,7 @@ export function sessionLastAgentWriteSql(
   evidence: AgentEvidence
 ): SQL {
   return drizzleSql`GREATEST(
-    (SELECT max(ny_p.created_at) FROM proposals ny_p
-       WHERE ny_p.session_id = ${col(s, "id")}
-         AND ny_p.agent_user_id IS NOT NULL),
+    ${sessionLastAgentProposalSql(s, evidence)},
     ${
       isClocks(evidence)
         ? evidence.write
@@ -349,8 +391,7 @@ export function sessionLastAgentActivitySql(
 ): SQL {
   return drizzleSql`GREATEST(
     ${sessionLastAgentMarkSql(s, evidence)},
-    (SELECT max(ny_t.updated_at) FROM chat_turns ny_t
-       WHERE ny_t.channel_id = ${col(s, "channel_id")})
+    ${sessionLastTurnSql(s, evidence)}
   )`;
 }
 
@@ -374,11 +415,8 @@ export function sessionLastAgentWorkSql(
          AND ${notCoordinationPost("ny_wm")}
          AND (ny_wm.metadata->'roomPost'->>'kind') IS DISTINCT FROM ${NEEDS_YOU_QUESTION_POST_KIND})`
     },
-    (SELECT max(ny_wt.updated_at) FROM chat_turns ny_wt
-       WHERE ny_wt.channel_id = ${col(s, "channel_id")}),
-    (SELECT max(ny_wp.created_at) FROM proposals ny_wp
-       WHERE ny_wp.session_id = ${col(s, "id")}
-         AND ny_wp.agent_user_id IS NOT NULL),
+    ${sessionLastTurnSql(s, evidence)},
+    ${sessionLastAgentProposalSql(s, evidence)},
     ${
       isClocks(evidence)
         ? evidence.work
