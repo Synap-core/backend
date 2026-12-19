@@ -27,7 +27,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type Dispatch,
   type ReactNode,
+  type SetStateAction,
 } from "react";
 import { SM_UP } from "../../../lib/use-media-query";
 import { readBesideOn, writeBesideOn } from "./beside-model";
@@ -64,6 +66,23 @@ const BesideContext = createContext<BesideDoor | null>(null);
 export function useBeside(): BesideDoor | null {
   return useContext(BesideContext);
 }
+
+/**
+ * UI drawn ABOVE every page frame (the command bar, mounted once in the
+ * root `Providers`) is outside the page's host, so `useBeside()` there is
+ * null and a room it opened went to its page (founder, 19 Dec 2026). The
+ * host reports its door up while it is mounted (`BesideReport`), and that
+ * UI is drawn inside `BesideDoorProvider` with it.
+ */
+const BesideReportContext = createContext<Dispatch<
+  SetStateAction<BesideDoor | null>
+> | null>(null);
+
+/** Where a host mounted below reports its door (null when none is). */
+export const BesideReport = BesideReportContext.Provider;
+
+/** Hands a reported door to UI drawn outside the host. */
+export const BesideDoorProvider = BesideContext.Provider;
 
 function storage(): Storage | null {
   try {
@@ -168,6 +187,14 @@ export function BesideHost({
     }),
     [on, setOn, canSwitchOff, actions]
   );
+
+  // Told to UI drawn above the page frame (`BesideReport`), while mounted.
+  const report = useContext(BesideReportContext);
+  useEffect(() => {
+    if (!report) return;
+    report(door);
+    return () => report((current) => (current === door ? null : current));
+  }, [report, door]);
 
   return (
     <BesideContext.Provider value={door}>{children}</BesideContext.Provider>

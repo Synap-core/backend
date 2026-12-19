@@ -19,6 +19,7 @@ import {
 import { podUrl } from "../../../../lib/pod-address";
 import { navHref } from "../../../../lib/console-nav";
 import { objectPage } from "./markdown-model";
+import { roomOfPath } from "../../beside/beside-model";
 
 /**
  * The kinds that are not records of a kind page but have the console's own
@@ -93,7 +94,7 @@ export function handleFrameLink(
   event: { source: unknown; data: unknown },
   frameWindow: unknown,
   env: FrameLinkEnv
-): FrameLinkAction | null {
+): FrameLinkAction | FrameOpenBeside | null {
   if (!frameWindow || event.source !== frameWindow) return null;
   const nav = parseFrameNavigate(event.data);
   if (!nav) return null;
@@ -101,8 +102,22 @@ export function handleFrameLink(
     ownOrigins: env.ownOrigins(),
     activated: env.activated(),
   });
-  if (action.action === "here") env.here(action.href);
-  else if (action.action === "newTab") env.newTab(action.href);
+  if (action.action === "here") {
+    // A room's page (a conversation) opens beside first, as every console
+    // door does (`roomOfPath`, founder 19 Dec 2026): a cell's plain
+    // `<a href="/open/channel/<id>">` is the same door as
+    // `window.synap.open("channel", id)`.
+    const room = roomOfPath(action.href);
+    if (room && env.beside?.(room.kind, room.id)) {
+      return {
+        action: "beside",
+        kind: room.kind,
+        id: room.id,
+        href: action.href,
+      };
+    }
+    env.here(action.href);
+  } else if (action.action === "newTab") env.newTab(action.href);
   else if (action.action === "external")
     env.confirmExternal({ href: action.href, host: action.host });
   return action;

@@ -8,6 +8,7 @@
  */
 
 import Link from "next/link";
+import { ObjectPageLink } from "../../../_lib/beside/beside-door";
 import type { ReactNode } from "react";
 import { Button } from "@heroui/react";
 import { ArrowUpRight, X } from "lucide-react";
@@ -49,13 +50,14 @@ export function LandedDoor({ landed }: { landed: Landed }) {
       </span>
     );
   }
+  // A room the record landed in opens beside first (`ObjectPageLink`).
   return (
-    <Link
+    <ObjectPageLink
       href={href}
       className="font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
       {name}
-    </Link>
+    </ObjectPageLink>
   );
 }
 

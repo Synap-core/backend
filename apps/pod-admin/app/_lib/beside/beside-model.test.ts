@@ -6,9 +6,12 @@ import {
   besideObject,
   besideParamValue,
   besideTarget,
+  isRoomKind,
   opensBeside,
   parseBesideParam,
   readBesideOn,
+  ROOM_KINDS,
+  roomOfPath,
   withBeside,
   writeBesideOn,
   type BesideStorage,
@@ -175,5 +178,36 @@ describe("the More menu offers the switch only where it can be undone", () => {
   it("off (a ?beside= link shows the panel): turning it back on is always offered", () => {
     expect(besideMenu(false, false)).toEqual(["copy-link", "switch-on"]);
     expect(besideMenu(false, true)).toEqual(["copy-link", "switch-on"]);
+  });
+});
+
+describe("a room's page is read from its address", () => {
+  it("rooms are conversations, and each opens beside", () => {
+    expect(ROOM_KINDS).toEqual(["channel"]);
+    for (const kind of ROOM_KINDS) expect(BESIDE_KINDS).toContain(kind);
+    expect(isRoomKind("channel")).toBe(true);
+    expect(isRoomKind(" Channel ")).toBe(true);
+    expect(isRoomKind("session")).toBe(false);
+    expect(isRoomKind("entity")).toBe(false);
+  });
+
+  it("a room's page, as a path or an address, with or without a query", () => {
+    const room = { kind: "channel", id: ID };
+    expect(roomOfPath(`/open/channel/${ID}`)).toEqual(room);
+    expect(roomOfPath(`/open/channel/${ID}/`)).toEqual(room);
+    expect(roomOfPath(`/open/channel/${ID}?surface=${ID2}`)).toEqual(room);
+    expect(roomOfPath(`https://pod.example/open/channel/${ID}#m`)).toEqual(
+      room
+    );
+  });
+
+  it("no room: another kind, a malformed id, another route", () => {
+    expect(roomOfPath(`/open/entity/${ID}`)).toBeNull();
+    expect(roomOfPath(`/open/session/${ID}`)).toBeNull();
+    expect(roomOfPath("/open/channel/not-a-uuid")).toBeNull();
+    expect(roomOfPath(`/open/channel/${ID}/more`)).toBeNull();
+    expect(roomOfPath(`/workspaces/${ID}`)).toBeNull();
+    expect(roomOfPath("/open/channel/%E0%A4%A")).toBeNull();
+    expect(roomOfPath("")).toBeNull();
   });
 });
