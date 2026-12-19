@@ -337,3 +337,41 @@ function sqlMerge(stamp: AgentLimitFoldMark) {
     }
   )}::jsonb`;
 }
+
+/**
+ * A person set this agent's access (a preset written as its key grant, the
+ * one write door `access.change` {kind: "grants"} on an agent): it is no
+ * longer held by its stored capabilities. Its limit is its key grant from now
+ * on. Returns whether it was held. Atomic: the id is removed from the stamp's
+ * list in one statement, so two releases at once both land.
+ */
+export async function releaseAgentLimitHold(
+  db: DbHandle,
+  agentUserId: string
+): Promise<boolean> {
+  const mark = await readAgentLimitFold(db);
+  if (!mark || !mark.heldByCapabilities.includes(agentUserId)) return false;
+  const [pod] = await db
+    .select({ id: podSettings.id })
+    .from(podSettings)
+    .orderBy(asc(podSettings.createdAt))
+    .limit(1);
+  if (!pod) return false;
+  await db
+    .update(podSettings)
+    .set({
+      settings: sql`jsonb_set(
+        ${podSettings.settings},
+        '{agentLimitFold,heldByCapabilities}',
+        coalesce(
+          (select jsonb_agg(held) from jsonb_array_elements(
+            ${podSettings.settings} -> 'agentLimitFold' -> 'heldByCapabilities'
+          ) as t(held) where held <> to_jsonb(${agentUserId}::text)),
+          '[]'::jsonb
+        )
+      )`,
+      updatedAt: new Date(),
+    })
+    .where(eq(podSettings.id, pod.id));
+  return true;
+}

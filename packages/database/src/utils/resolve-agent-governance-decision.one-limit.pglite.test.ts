@@ -34,6 +34,7 @@ import {
   foldAgentLimitsIntoGrants,
   grantWithinCapabilities,
   readAgentLimitFold,
+  releaseAgentLimitHold,
 } from "./agent-limit.js";
 
 let pg: PGlite;
@@ -347,6 +348,18 @@ describe("one limit per AI — rung 1 reads the key grant", () => {
   it("the computer pass reads the computer's grant: a hosted agent never out-reaches its computer", async () => {
     expect(await decide(HOSTED, "document", "update")).toBe("deny");
     expect(await decide(HOSTED, "entity", "create")).not.toBe("deny");
+  });
+});
+
+describe("releasing a hold (a person set the AI's access)", () => {
+  it("only that AI leaves the list, and its key grant becomes its limit", async () => {
+    expect(await releaseAgentLimitHold(db, NARROWED)).toBe(false);
+    expect(await releaseAgentLimitHold(db, WIDE_KEY)).toBe(true);
+    expect((await readAgentLimitFold(db))?.heldByCapabilities).toEqual([]);
+    // Its key holds document.update: now read, as the person's write said.
+    expect(await decide(WIDE_KEY, "document", "update")).not.toBe("deny");
+    expect(await decide(WIDE_KEY, "document", "delete")).toBe("deny");
+    expect(await releaseAgentLimitHold(db, WIDE_KEY)).toBe(false);
   });
 });
 
