@@ -16,6 +16,7 @@
 
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import type { SourceRemedy } from "@synap-core/types/failures";
+import { DAY_MS } from "@synap-core/types/time";
 
 // ─── The connection's state ─────────────────────────────────────────
 
@@ -344,10 +345,8 @@ export function rereadDefaultDate(
   now: number = Date.now()
 ): string | null {
   if (invitation?.reason !== "truncated") return null;
-  return localDate(now - invitation.windowDays * DAY);
+  return localDate(now - invitation.windowDays * DAY_MS);
 }
-
-const DAY = 86_400_000;
 
 /** `YYYY-MM-DD` of an instant, in the local time zone. */
 export function localDate(at: number): string {

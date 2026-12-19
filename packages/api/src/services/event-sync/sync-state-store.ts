@@ -33,6 +33,7 @@ import { connectionSyncState } from "@synap/database/schema";
 import { resolveTool } from "../tools/resolve-tool.js";
 import { rowsOf } from "../../utils/execute-rows.js";
 import { SYNC_LEASE_MS } from "./sync-phase.js";
+import { DAY_MS } from "@synap-core/types/time";
 import type { IntakeRules } from "./sync-mapping.js";
 import type { SkipSamples } from "./skip-samples.js";
 import type {
@@ -317,8 +318,6 @@ function isRuleReason(reason: string): boolean {
   return reason.startsWith("intake_rule:") || reason.startsWith("skip_when:");
 }
 
-const REREAD_DAY_MS = 86_400_000;
-
 /**
  * The run state of a kind brought in again from `since` (`connectors.rereadKind`,
  * Sources wave 9783abbc S-B): its run position moves back to `since` and
@@ -361,8 +360,7 @@ export function rereadState(
   const truncated = state.firstImportTruncated;
   if (
     truncated &&
-    Date.parse(since) <=
-      now - truncated.windowDays * REREAD_DAY_MS + REREAD_DAY_MS
+    Date.parse(since) <= now - truncated.windowDays * DAY_MS + DAY_MS
   ) {
     next.firstImportTruncated = null;
   }

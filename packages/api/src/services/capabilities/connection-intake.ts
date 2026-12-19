@@ -382,7 +382,7 @@ export async function rereadConnectionKind(input: {
     return {
       ok: false,
       reason: "invalid_since",
-      error: `It can bring in again from a day within the last ${config.windowDays} days, from ${new Date(now - config.windowDays * DAY_MS).toISOString().slice(0, 10)}`,
+      error: `It can bring in again from a day within the last ${config.windowDays} days, not later than today`,
     };
   }
   const state = owned.records.get(input.kind)?.state as
