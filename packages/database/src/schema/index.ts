@@ -338,3 +338,8 @@ export * from "./write-receipts.js";
 // newest activity per session, written by triggers on `events`; read joined to
 // their event through the read door (@synap/database/read-events).
 export * from "./event-projections.js";
+
+// The needs-you agent clock per session (0550): the newest agent event and
+// the newest that is not the asking, written by triggers on `events`; read by
+// `sessionAgentEventClocks` (utils/needs-you-predicate.ts) for an unbounded page.
+export * from "./session-agent-clock.js";
