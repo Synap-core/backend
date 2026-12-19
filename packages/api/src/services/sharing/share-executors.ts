@@ -323,6 +323,12 @@ export function registerShareExecutors(): void {
       }
       const expiresAt =
         typeof inner.expiresAt === "string" ? new Date(inner.expiresAt) : null;
+      if (
+        inner.inviteEmail !== undefined &&
+        typeof inner.inviteEmail !== "string"
+      ) {
+        throw refuse("the stored share request is malformed.");
+      }
 
       const database = await getDb();
       const plan = await planShare(database, ownerUserId, {
@@ -331,6 +337,10 @@ export function registerShareExecutors(): void {
         anchorProjectId: inner.anchorProjectId,
         audience: audience as (typeof SHARE_AUDIENCES)[number],
         expiresAt,
+        // A person invite replays too: the invite is made (and emailed) NOW,
+        // its token never handed to the approver (`mintToken: false`).
+        inviteEmail:
+          typeof inner.inviteEmail === "string" ? inner.inviteEmail : null,
       });
       const result = await applyShare(database, plan, {
         userId: ownerUserId,
