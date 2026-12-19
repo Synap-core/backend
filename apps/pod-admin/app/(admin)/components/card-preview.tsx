@@ -3,8 +3,8 @@
 /**
  * A card's thumbnail and a row's type glyph, ONE component for Documents,
  * Views and Pages (founder, 20 Dec 2026). The type's mark and tone come from
- * `typeMark` (the vocabulary door's glyph and word, `objectMark`, and the
- * tone of `card-preview-model`); the thumbnail is honest about its state
+ * `typeMark` (the vocabulary door's glyph and word, `objectMark`, and its
+ * tone, `resolveObjectTone`); the thumbnail is honest about its state
  * (`resolvePreviewState`): a skeleton in the content's shape while a real
  * preview source is read (and for a few seconds only), the picture where a
  * source gave one, otherwise the type's large mark on its tint with
@@ -16,16 +16,18 @@
  */
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  objectToneVars,
+  resolveObjectTone,
+  type ObjectTone,
+} from "@synap-core/types/vocabulary";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { objectMark } from "../../_lib/object/kind-icon";
 import {
   PREVIEW_GIVE_UP_MS,
-  cardToneOf,
   resolvePreviewState,
   skeletonShapeOf,
-  toneVars,
   type CardKind,
-  type CardTone,
   type PreviewSourceStatus,
   type PreviewState,
   type SkeletonShape,
@@ -38,7 +40,7 @@ export interface TypeMark {
   Icon: LucideIcon;
   /** The type's word from the vocabulary ("Table", "HTML artifact"). */
   word: string;
-  tone: CardTone;
+  tone: ObjectTone;
   /** The tone's fill token: a mark's colour (glyph, edge, wash). */
   color: string;
   shape: SkeletonShape;
@@ -55,12 +57,12 @@ export function typeMark(
   word?: string
 ): TypeMark {
   const mark = objectMark(kind, { subtype });
-  const tone = cardToneOf(kind, subtype);
+  const tone = resolveObjectTone(subtype);
   return {
     Icon: mark.Icon,
     word: word ?? mark.label,
     tone,
-    color: toneVars(tone).fill,
+    color: objectToneVars(tone).fill,
     shape: skeletonShapeOf(kind, subtype),
   };
 }

@@ -93,6 +93,7 @@ import type { PlanStepOutcome } from "../proposals/index.js";
 import { GOAL_FIELD_LABELS } from "./goal-fields.js";
 export { GOAL_FIELD_LABELS } from "./goal-fields.js";
 export * from "./object-kinds.js";
+export * from "./object-tones.js";
 
 /** AI tool name → label, in three moods (`resolveToolLabel`). */
 export * from "./tool-labels.js";

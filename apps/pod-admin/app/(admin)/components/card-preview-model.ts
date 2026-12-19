@@ -17,48 +17,11 @@
  * not a state here.
  */
 
-/** The unit-state tones of `--synap-tone-*` a type can wear. */
-export type CardTone =
-  "primary" | "info" | "success" | "warning" | "text-muted";
-
 /** The kinds a card list draws. */
 export type CardKind = "document" | "view";
 
-/**
- * A type's tone. A tone FILL is a mark (glyph, top edge, wash); text on the
- * tint stays the main text colour.
- *
- *   text document (markdown, plain text, a kind's document)  primary
- *   file (code, PDF, Word, any format this door does not know) text-muted
- *   page (an HTML page)                                       success
- *   slides                                                    warning
- *   table, kanban, calendar and every other view layout      info
- *   whiteboard                                                text-muted
- */
-export function cardToneOf(kind: CardKind, subtype?: string | null): CardTone {
-  const sub = (subtype ?? "").trim();
-  if (kind === "view") return sub === "whiteboard" ? "text-muted" : "info";
-  switch (sub) {
-    case "markdown":
-    case "text":
-    case "document":
-      return "primary";
-    case "html":
-      return "success";
-    case "slides":
-      return "warning";
-    default:
-      return "text-muted";
-  }
-}
-
-/** The tone's fill and ink as CSS values (`synap-tokens.css`). */
-export function toneVars(tone: CardTone): { fill: string; ink: string } {
-  return {
-    fill: `var(--synap-tone-${tone}-fill)`,
-    ink: `var(--synap-tone-${tone}-ink)`,
-  };
-}
+// The tone of a type is the vocabulary's (`resolveObjectTone`,
+// `@synap-core/types/vocabulary`), shared with the palette: never mapped here.
 
 /** What a thumbnail's skeleton is shaped like. */
 export type SkeletonShape =
