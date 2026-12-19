@@ -70,3 +70,9 @@ file starts at 0. The fixed `rounded-sm…3xl` and `rounded-small|medium|large` 
 - You removed some: lock it in with `UPDATE_RATCHET=1 node_modules/.bin/vitest run __tripwires__/theme-bypass-ratchet.test.ts`
   (it only lowers `__tripwires__/theme-bypass-baseline.json`, never raises). Please do.
 - Never raise the baseline to make a test pass; add the missing token instead.
+
+## Removing a token
+
+The pod keeps an admin's theme text exactly as saved, so a token you remove would otherwise make every theme
+that used it fail to compile and drop the console to its default look. When you remove a look token, add its
+name to `REMOVED_PA_TOKENS` in `lib/theme-file.ts`: it is then accepted and ignored. Never just delete it.
