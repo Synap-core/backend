@@ -34,13 +34,16 @@ import {
   db,
   eq,
   gt,
+  inArray,
   federatedApplicationConnectionRequests,
   trustedIssuers,
   users,
 } from "@synap/database";
 import { keyRequests } from "@synap/database/schema";
+import { readAgentLimitFold } from "@synap/database/agent-governance";
 import { isPodAdmin } from "../../utils/workspace-role.js";
 import type {
+  HeldAgentSignalInput,
   PendingAppRequestSignalInput,
   PendingIssuerSignalInput,
   PendingKeyRequestSignalInput,
@@ -150,6 +153,50 @@ export async function listPendingKeyRequests(args: {
     )
     .orderBy(asc(keyRequests.createdAt))
     .limit(ACCESS_REQUEST_SCAN_LIMIT + 1);
+  return {
+    rows: rows.slice(0, ACCESS_REQUEST_SCAN_LIMIT),
+    truncated: rows.length > ACCESS_REQUEST_SCAN_LIMIT,
+  };
+}
+
+/**
+ * The AIs the one-limit fold held on their old limit (founder decision 5:
+ * their key reaches more than that limit allowed, so neither was widened),
+ * for the viewer to review: their own AIs, every one for a pod admin. Read
+ * from the fold's stamp each time, so a row leaves the moment a person sets
+ * that AI's access (`access.change`, which releases the hold).
+ */
+export async function listHeldAgents(args: {
+  viewerId: string;
+  isAdmin: () => Promise<boolean>;
+}): Promise<AccessRequestHalf<HeldAgentSignalInput>> {
+  const mark = await readAgentLimitFold(db);
+  if (!mark || mark.heldByCapabilities.length === 0)
+    return { rows: [], truncated: false };
+  const agents = await db
+    .select({
+      id: users.id,
+      name: users.name,
+      createdByUserId: users.createdByUserId,
+    })
+    .from(users)
+    .where(
+      and(
+        inArray(users.id, [...mark.heldByCapabilities]),
+        eq(users.userType, "agent")
+      )
+    );
+  const admin = agents.some((a) => a.createdByUserId !== args.viewerId)
+    ? await args.isAdmin()
+    : false;
+  const rows = agents
+    .filter((a) => admin || a.createdByUserId === args.viewerId)
+    .map((a) => ({
+      agentUserId: a.id,
+      name: a.name ?? "",
+      heldSince: new Date(mark.foldedAt),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
   return {
     rows: rows.slice(0, ACCESS_REQUEST_SCAN_LIMIT),
     truncated: rows.length > ACCESS_REQUEST_SCAN_LIMIT,

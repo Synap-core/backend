@@ -6,7 +6,9 @@
  *
  *   key      → `replaceKeyGrants` (the writer behind `apiKeys.setGrants`);
  *   agent    → each live key it holds (`replaceKeyGrants`): its key grant is
- *              its one limit (decision 5, `readAgentLimit`). Only an agent
+ *              its one limit (decision 5, `readAgentLimit`). `grants` sets
+ *              it whole (the access chooser's preset) and releases the
+ *              fold's hold on the agent. Only an agent
  *              still held by its stored capabilities has them written first
  *              (the `agent/updateCapabilities` governance check, then
  *              `applyAgentCapabilities`, as `agentUsers.update` does);
@@ -35,7 +37,10 @@
 import { TRPCError } from "@trpc/server";
 import { db, drizzleSql, eq, GrantRepository } from "@synap/database";
 import { apiKeys, users } from "@synap/database/schema";
-import { readAgentLimit } from "@synap/database/agent-governance";
+import {
+  readAgentLimit,
+  releaseAgentLimitHold,
+} from "@synap/database/agent-governance";
 import {
   agentCapabilitiesToDraft,
   areaLevelsOfPermissions,
@@ -392,10 +397,15 @@ export async function changeHolderAccess(args: {
       code: "BAD_REQUEST",
       message: "There is nothing to change here.",
     });
-  if (change.kind === "grants" && target.kind !== "key")
+  if (
+    change.kind === "grants" &&
+    target.kind !== "key" &&
+    target.kind !== "agent"
+  )
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: "Kind by kind is set on a key; set this holder by area.",
+      message:
+        "Kind by kind is set on a key or an AI; set this holder by area.",
     });
 
   const before = levelsOfReading(reading);
@@ -436,7 +446,34 @@ export async function changeHolderAccess(args: {
     }
 
     case "agent": {
-      if (change.kind !== "areas") break;
+      // THE write door of an AI's one limit (decision 5): its key grant, set
+      // whole (a preset from the access chooser, or "By kind…"). Every live
+      // key it holds gets exactly these grants (the hosted-agent clip and
+      // `raiseComputer` as for one key), its stored capabilities are left
+      // alone, and the hold the fold put on it, if any, is released: the
+      // person has set its access, so its key grant is its limit from now on.
+      // A legacy key's `*` is never read as that consent; only this write is.
+      if (change.kind === "grants") {
+        const live = target.keys.filter((k) => keyIsLive(k, now));
+        if (live.length === 0)
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message:
+              "This AI holds no working key, so there is no access to set. Connect it first.",
+          });
+        await raiseFirst(
+          areaLevelsOfPermissions(change.grants.flatMap((g) => g.permissions)),
+          target.hostId
+        );
+        for (const k of live)
+          await replaceKeyGrants({
+            keyId: k.id,
+            grants: [...change.grants],
+            actorId,
+          });
+        await releaseAgentLimitHold(db, target.agent.id);
+        break;
+      }
       const caps = (
         (target.agent.agentMetadata ?? {}) as { capabilities?: string[] }
       ).capabilities;

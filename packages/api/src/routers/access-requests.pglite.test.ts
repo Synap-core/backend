@@ -113,6 +113,7 @@ import {
   foldAgentLimitsIntoGrants,
   GrantRepository,
   readAgentLimit,
+  readAgentLimitFold,
   runWithCallingKey,
   runWithGrant,
   runWithNamedSession,
@@ -135,6 +136,8 @@ import { signalFromAccessWiden } from "../services/signals/needs-you-union.js";
 import { decideAgentPolicy } from "@synap/governance-policy";
 import { runRefusedPermissions } from "../services/runs/run-access-refusals.js";
 import { widenAgentLimit } from "../services/access-change.js";
+import { listHeldAgents } from "../services/signals/access-requests.js";
+import { signalFromHeldAgent } from "../services/signals/needs-you-union.js";
 
 const OWNER = "owner-p3";
 const ADMIN = "admin-p3";
@@ -1076,15 +1079,20 @@ describe("one limit per AI (founder decision 5): on a folded pod, Allow widens O
 
   let folded: Awaited<ReturnType<typeof world>>;
   let held: Awaited<ReturnType<typeof world>>;
+  let chooser: Awaited<ReturnType<typeof world>>;
   beforeAll(async () => {
     folded = await world();
     held = await world();
+    chooser = await world();
     // A key widened past its list before the fold (the Keys page): held.
     await grant(held.macKey, held.mac, ["document.update"]);
+    // The same for an AI hosted on a computer (the chooser's case).
+    await grant(chooser.agentKey, chooser.agent, ["document.update"]);
     const fold = await foldAgentLimitsIntoGrants(
       h.db as Parameters<typeof foldAgentLimitsIntoGrants>[0]
     );
     expect(fold.heldByCapabilities).toContain(held.mac);
+    expect(fold.heldByCapabilities).toContain(chooser.agent);
     expect(fold.heldByCapabilities).not.toContain(folded.mac);
   });
   afterAll(async () => {
@@ -1124,5 +1132,93 @@ describe("one limit per AI (founder decision 5): on a folded pod, Allow widens O
     expect((await gate(held.mac, "document", "update")).verdict).not.toBe(
       "deny"
     );
+  });
+
+  it("a held AI is a needs-you row for its owner (never for another member), with its door", async () => {
+    const mine = await listHeldAgents({
+      viewerId: OWNER,
+      isAdmin: async () => false,
+    });
+    expect(mine.rows.map((r) => r.agentUserId)).toContain(chooser.agent);
+    const row = mine.rows.find((r) => r.agentUserId === chooser.agent)!;
+    expect(signalFromHeldAgent(row)).toMatchObject({
+      id: `access:held-agent:${chooser.agent}`,
+      kind: "access-request",
+      target: { kind: "agent", id: chooser.agent },
+      access: { subject: "agent", from: "" },
+    });
+    const theirs = await listHeldAgents({
+      viewerId: OTHER,
+      isAdmin: async () => false,
+    });
+    expect(theirs.rows.map((r) => r.agentUserId)).not.toContain(chooser.agent);
+  });
+
+  it("choosing a preset sets its key grant whole and releases the hold: from then on the grant is its one limit", async () => {
+    // Held: its key holds document.update, its list refuses it, the gate
+    // reads the list.
+    expect((await gate(chooser.agent, "document", "update")).verdict).toBe(
+      "deny"
+    );
+    const capsBefore = await capsOf(chooser.agent);
+    const res = await as(OWNER).change({
+      holder: { kind: "agent", id: chooser.agent },
+      change: {
+        kind: "grants",
+        grants: [{ permissions: ["entity.read", "entity.create"] }],
+      },
+    });
+    expect(res.status).toBe("applied");
+    // Exactly the preset: the `document.update` the old key held is gone
+    // (a legacy widening is never read as consent).
+    expect((await livePerms(chooser.agentKey)).sort()).toEqual([
+      "entity.create",
+      "entity.read",
+    ]);
+    expect(await capsOf(chooser.agent)).toEqual(capsBefore);
+    expect(
+      (
+        await readAgentLimitFold(
+          h.db as Parameters<typeof readAgentLimitFold>[0]
+        )
+      )?.heldByCapabilities
+    ).not.toContain(chooser.agent);
+    // Its row leaves needs-you.
+    expect(
+      (
+        await listHeldAgents({ viewerId: OWNER, isAdmin: async () => false })
+      ).rows.map((r) => r.agentUserId)
+    ).not.toContain(chooser.agent);
+    // The gate now reads its key grant: what the preset holds passes, the
+    // rest is refused.
+    expect((await gate(chooser.agent, "entity", "create")).verdict).not.toBe(
+      "deny"
+    );
+    expect((await gate(chooser.agent, "document", "update")).verdict).toBe(
+      "deny"
+    );
+    // The other held AI is still held (one release names one AI).
+    expect(
+      (
+        await readAgentLimitFold(
+          h.db as Parameters<typeof readAgentLimitFold>[0]
+        )
+      )?.heldByCapabilities
+    ).toContain(held.mac);
+  });
+
+  it("an AI with no working key has no grant to set: refused, nothing written", async () => {
+    const lone = `agent-${randomUUID()}`;
+    await addUser(lone, {
+      userType: "agent",
+      agentType: "claude-code",
+      createdBy: OWNER,
+    });
+    await expect(
+      as(OWNER).change({
+        holder: { kind: "agent", id: lone },
+        change: { kind: "grants", grants: [{ permissions: ["entity.read"] }] },
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });

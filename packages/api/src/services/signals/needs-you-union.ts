@@ -1914,6 +1914,19 @@ export interface LandedNeedSignalInput {
   landedAt: Date;
 }
 
+/**
+ * An AI the one-limit fold held on its old limit (its key reaches more than
+ * that limit allowed; founder decision 5), as `listHeldAgents` reads it for
+ * its owner or a pod admin.
+ */
+export interface HeldAgentSignalInput {
+  agentUserId: string;
+  /** The agent's name ("Claude Code"); "" when it has none. */
+  name: string;
+  /** When the fold held it. */
+  heldSince: Date;
+}
+
 /** The access-request half of the union. Absent ⇒ none (not an admin, or a lens). */
 export interface AccessRequestsInput {
   issuers: readonly PendingIssuerSignalInput[];
@@ -1926,6 +1939,8 @@ export interface AccessRequestsInput {
   connections?: readonly BrokenConnectionSignalInput[];
   /** What the viewer's recent approvals landed that only they can take on (absent = none read). */
   landed?: readonly LandedNeedSignalInput[];
+  /** AIs held on their old limit the viewer decides (absent = none read). */
+  held?: readonly HeldAgentSignalInput[];
 }
 
 /**
@@ -2114,7 +2129,28 @@ export function signalFromLandedNeed(
   });
 }
 
-/** Every access-request row, issuers, apps, keys, broken connections, then landed objects (the union orders them). */
+/**
+ * An AI held on its old limit → one row: 'Review AI agent "Claude Code"'. Its
+ * door is the agent (its access page, where choosing a preset sets its key
+ * grant and releases the hold); it stays until then (derived each read), with
+ * no lifetime. Never widens anything by itself.
+ */
+export function signalFromHeldAgent(
+  row: HeldAgentSignalInput,
+  now: Date = new Date()
+): Signal {
+  return accessRequestSignal({
+    id: `access:held-agent:${row.agentUserId}`,
+    target: { kind: "agent", id: row.agentUserId },
+    access: { subject: "agent", name: row.name, from: "" },
+    occurredAt: row.heldSince,
+    lifetimeHours: null,
+    now,
+    action: "review",
+  });
+}
+
+/** Every access-request row, issuers, apps, keys, broken connections, landed objects, then held AIs (the union orders them). */
 export function signalsFromAccessRequests(
   input: AccessRequestsInput | undefined,
   now: Date = new Date()
@@ -2127,6 +2163,7 @@ export function signalsFromAccessRequests(
     ...(input.widen ?? []).map((r) => signalFromAccessWiden(r, now)),
     ...(input.connections ?? []).map((r) => signalFromBrokenConnection(r, now)),
     ...(input.landed ?? []).map((r) => signalFromLandedNeed(r, now)),
+    ...(input.held ?? []).map((r) => signalFromHeldAgent(r, now)),
   ];
 }
 
