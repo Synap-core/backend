@@ -8296,10 +8296,17 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "capabilities.list": readonly [
 		"limit"
 	];
+	readonly "chat.branches": readonly [
+		"channelId"
+	];
 	readonly "chat.channel": readonly [
 		"channelId",
 		"includeContext",
-		"includePlace"
+		"includePlace",
+		"includeBranches"
+	];
+	readonly "chat.memberCandidates": readonly [
+		"channelId"
 	];
 	readonly "chat.members": readonly [
 		"channelId"
@@ -8315,9 +8322,23 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"cursor",
 		"limit"
 	];
+	readonly "chat.pins": readonly [
+		"channelId"
+	];
+	readonly "chat.proposals": readonly [
+		"channelId",
+		"status",
+		"limit"
+	];
+	readonly "chat.reactions": readonly [
+		"messageIds"
+	];
 	readonly "chat.search": readonly [
 		"channelId",
 		"query",
+		"limit"
+	];
+	readonly "chat.slashables": readonly [
 		"limit"
 	];
 	readonly "commands.list": readonly [
@@ -8381,6 +8402,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"subjectTypes",
 		"cursor",
 		"limit"
+	];
+	readonly "files.image": readonly [
+		"id"
 	];
 	readonly "find.things": readonly [
 		"query",
@@ -8506,6 +8530,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"kind",
 		"limit"
 	];
+	readonly "sessions.outputs": readonly [
+		"id"
+	];
 	readonly "sessions.room": readonly [
 		"channelId"
 	];
@@ -8514,6 +8541,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "surfaces.of": readonly [
 		"kind",
 		"id"
+	];
+	readonly "users.me": readonly [
 	];
 	readonly "views.execute": readonly [
 		"id",
@@ -8602,6 +8631,11 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 		readonly fingerprint: "string!";
 		readonly input: "object!";
 		readonly subjectId: "uuid!";
+	};
+	readonly attach_file: {
+		readonly data: "base64!";
+		readonly fileName: "string!";
+		readonly mimeType: "string!";
 	};
 	readonly create_entity: {
 		readonly profileSlug: "string!";

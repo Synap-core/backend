@@ -49,6 +49,10 @@ import {
   CHAT_MENTIONABLES_MAX_LIMIT,
   CHAT_MENTIONABLE_KINDS,
   CHAT_SEARCH_FRAME_MAX_LIMIT,
+  CHAT_PROPOSALS_FRAME_MAX_LIMIT,
+  CHAT_PROPOSALS_STATUSES,
+  CHAT_SLASHABLES_MAX_LIMIT,
+  usersMeAnswer,
   CELL_BRIDGE_PROJECT_MAX_SPACES,
   cellBridgeListKeys,
   cellBridgeReadRefusal,
@@ -1451,7 +1455,8 @@ export async function runFrameReadOp(
       return channelsRouter.createCaller(ctx).getChannel({
         channelId: required(op, "a channelId", str(p.channelId)),
         includeContext: bool(p.includeContext) ?? false,
-        includeBranches: false,
+        // Frame contract 50: the room's threads, as its own page reads them.
+        includeBranches: bool(p.includeBranches) ?? false,
         // Frame contract 37: where the room lives, for its header trail.
         includePlace: bool(p.includePlace) ?? false,
       });
@@ -1519,6 +1524,89 @@ export async function runFrameReadOp(
       const { focusSessionsRouter } =
         await import("../../routers/focus-sessions.js");
       return focusSessionsRouter.createCaller(ctx).room({ channelId });
+    }
+    // THE ROOM'S DOORS (frame contract 50, `room-doors.ts`): the reads the
+    // app's own room makes, as the viewer, each scoped by the ONE channel,
+    // message, file or viewer it names (`frame-room-reads.ts`).
+    case "chat.reactions": {
+      // A list param (at most `CELL_BRIDGE_BATCH_MAX` ids): the procedure
+      // floors each to the channels the viewer reads.
+      const ids = cellBridgeListKeys(p.messageIds);
+      if (!ids || ids.some((id) => !isUuid(id)))
+        throw badRequest(`"${op}" needs messageIds: a list of message ids.`);
+      const { channelsRouter } = await import("../../routers/channels.js");
+      return channelsRouter
+        .createCaller(ctx)
+        .getChannelReactions({ messageIds: ids });
+    }
+    case "chat.branches": {
+      const channelId = required(op, "a channelId", str(p.channelId));
+      if (!isUuid(channelId))
+        throw badRequest(`"${op}" channelId is not a channel's id.`);
+      const { channelsRouter } = await import("../../routers/channels.js");
+      return channelsRouter
+        .createCaller(ctx)
+        .getBranchTree({ rootChannelId: channelId });
+    }
+    case "chat.pins": {
+      const channelId = required(op, "a channelId", str(p.channelId));
+      if (!isUuid(channelId))
+        throw badRequest(`"${op}" channelId is not a channel's id.`);
+      const { channelsRouter } = await import("../../routers/channels.js");
+      return channelsRouter.createCaller(ctx).listPinnedMessages({ channelId });
+    }
+    case "chat.memberCandidates": {
+      const channelId = required(op, "a channelId", str(p.channelId));
+      if (!isUuid(channelId))
+        throw badRequest(`"${op}" channelId is not a channel's id.`);
+      const { channelsRouter } = await import("../../routers/channels.js");
+      return channelsRouter
+        .createCaller(ctx)
+        .listRoomMemberCandidates({ channelId });
+    }
+    case "sessions.outputs": {
+      const id = required(op, "an id", str(p.id));
+      if (!isUuid(id)) throw badRequest(`"${op}" id is not a session's id.`);
+      const { focusSessionsRouter } =
+        await import("../../routers/focus-sessions.js");
+      return focusSessionsRouter.createCaller(ctx).outputs({ sessionId: id });
+    }
+    case "chat.proposals": {
+      const channelId = required(op, "a channelId", str(p.channelId));
+      if (!isUuid(channelId))
+        throw badRequest(`"${op}" channelId is not a channel's id.`);
+      const status = str(p.status) ?? "pending";
+      if (!(CHAT_PROPOSALS_STATUSES as readonly string[]).includes(status))
+        throw badRequest(
+          `"${op}" status is one of ${CHAT_PROPOSALS_STATUSES.join(", ")}.`
+        );
+      const { readChatProposals } = await import("./frame-room-reads.js");
+      return readChatProposals(
+        ctx,
+        defined({
+          channelId,
+          status: status as (typeof CHAT_PROPOSALS_STATUSES)[number],
+          limit: int(p.limit, 1, CHAT_PROPOSALS_FRAME_MAX_LIMIT),
+        })
+      );
+    }
+    case "chat.slashables": {
+      const { readChatSlashables } = await import("./frame-room-reads.js");
+      return readChatSlashables(
+        ctx,
+        workspaceId,
+        int(p.limit, 1, CHAT_SLASHABLES_MAX_LIMIT)
+      );
+    }
+    case "users.me": {
+      const { usersRouter } = await import("../../routers/users.js");
+      return usersMeAnswer(await usersRouter.createCaller(ctx).me());
+    }
+    case "files.image": {
+      const id = required(op, "an id", str(p.id));
+      if (!isUuid(id)) throw badRequest(`"${op}" id is not a file's id.`);
+      const { readFrameImage } = await import("./frame-room-reads.js");
+      return readFrameImage(ctx, id);
     }
     default: {
       // Every op of the one table has a case: a new op fails the build here.

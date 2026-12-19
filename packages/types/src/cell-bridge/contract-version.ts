@@ -339,7 +339,7 @@
  *  44  (lane E of the room wave, the room's orchestration cards) and
  *  45  (lane R1, the room's doors through the frame): numbers held for those
  *      lanes (plan 6491f645), never released: 46 landed first, so each lane
- *      takes the next free number when it lands (lane E: 49).
+ *      takes the next free number when it lands (lane E: 49, lane R1: 50).
  *  46  the live room in a frame (room wave lane R2, plan 6491f645, gap 2):
  *      the host relays what happens in the channel its page shows to the
  *      room cell's frame as ONE host message, `synap:room-event`
@@ -380,5 +380,30 @@
  *      bound to the agent the child card showed). A bundle that declares the
  *      read, or sends the action, needs 49; a pod on 48 would refuse both, so
  *      it holds the bundle.
+ *  50  the room's doors (founder, 18 Dec 2026, the room wave, plan
+ *      6491f645, lane R1; `room-doors.ts`): pod admin's room frame makes
+ *      every door the browser's room makes. The reads `chat.reactions`
+ *      (`messageIds`, a list param: `chat.getChannelReactions`' answer),
+ *      `chat.branches` (`channelId`: `chat.getBranchTree`'s answer),
+ *      `chat.pins` (`channelId`: `chat.listPinnedMessages`' answer),
+ *      `chat.proposals` (`channelId`, `status`, `limit`: `proposals.list` of
+ *      that one channel), `chat.slashables` (`limit`: the `/` menu,
+ *      `chatSlashablesAnswer`), `users.me` (`usersMeAnswer`) and
+ *      `files.image` (`id`: one stored image's bytes, `FileImageAnswer`, its
+ *      own answer cap), `sessions.outputs` (`id`: `focusSessions.outputs`'
+ *      answer) and `chat.memberCandidates` (`channelId`:
+ *      `chat.listRoomMemberCandidates`' answer), all read only by a renderer bundle from Synap
+ *      (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`); `chat.channel` takes
+ *      `includeBranches`; the room's block actions (`react-to-message`,
+ *      `pin-message`, `unpin-message`, `edit-message`, `delete-message`,
+ *      `start-thread`, `answer-route-choice`, `settle-relayed-answer`,
+ *      `trigger-automation`, `add-room-member`, `remove-room-member`,
+ *      `bind-room`), `reject-proposal` takes `reasonCode`, an applied act's `data.id` (the thread or run
+ *      it made); and the person-gesture write `attach_file` (`fileName`,
+ *      `mimeType`, `data` under the field rule `base64!`), stored through
+ *      the pod's upload door; a frame may open a `run` or an `agent`
+ *      (`FRAME_OPEN_KINDS`); the block action `attest-ask`
+ *      (`focusSessions.attestOutput`, an `act` ask's "I did this"). A bundle
+ *      that reads, sends or declares any of these needs 50; a pod on 49 refuses them, so it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 49;
+export const CELL_BRIDGE_CONTRACT_VERSION = 50;

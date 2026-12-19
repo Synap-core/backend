@@ -144,11 +144,22 @@ const cell = (typeKey: string) => ({ kind: "cell", typeKey });
 /**
  * The room's reads: every op the Synap-only set names that reads ONE
  * channel (its params name `channelId`): the `chat.*` reads and, from frame
- * contract 49, the session room's cards (`sessions.room`).
+ * contract 49, the session room's cards (`sessions.room`); and from frame
+ * contract 50 the room's other doors (`ROOM_DOOR_READS`: reactions by
+ * message, the `/` menu, who the viewer is, an image's bytes).
  */
+const ROOM_DOOR_READS = [
+  "sessions.outputs",
+  "chat.reactions",
+  "chat.slashables",
+  "users.me",
+  "files.image",
+] as const;
 const CHAT_READS = [...CELL_BRIDGE_SYNAP_ONLY_READ_OPS]
-  .filter((op) =>
-    (CELL_BRIDGE_READ_OPS[op] as readonly string[]).includes("channelId")
+  .filter(
+    (op) =>
+      (CELL_BRIDGE_READ_OPS[op] as readonly string[]).includes("channelId") ||
+      (ROOM_DOOR_READS as readonly string[]).includes(op)
   )
   .sort();
 
@@ -187,14 +198,23 @@ beforeAll(async () => {
 });
 
 describe("a conversation is read only by Synap's own renderers", () => {
-  it("the set names the room's reads, the channel's page ones (frame contract 37) and its session's cards (49) included", () => {
+  it("the set names the room's reads, the channel's page ones (frame contract 37), its session's cards (49) and the room's doors (50) included", () => {
     expect(CHAT_READS).toEqual([
+      "chat.branches",
       "chat.channel",
+      "chat.memberCandidates",
       "chat.members",
       "chat.mentionables",
       "chat.messages",
+      "chat.pins",
+      "chat.proposals",
+      "chat.reactions",
       "chat.search",
+      "chat.slashables",
+      "files.image",
+      "sessions.outputs",
       "sessions.room",
+      "users.me",
     ]);
   });
 

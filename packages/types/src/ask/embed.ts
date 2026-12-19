@@ -261,12 +261,16 @@ export function askEmbedRead(
       return { state: "closed" };
     case "owed": {
       const ask = (stored.ask ?? null) as Ask | null;
-      // A hand-over (secret, connection, file) keeps its own panel (what
+      // A hand-over of a secret or a connection keeps its own panel (what
       // became of it, take it back), which resolves the slot by LABEL: it is
-      // answered on the work's page, never inline. A criterion slot is drawn
-      // in place only when its ask IS the Pass / Fail grade.
+      // answered on the work's page, never inline. A FILE is answered in
+      // place (frame contract 50, room wave R4): the person attaches it and
+      // the card answers `answer-ask` with `{ type: "provide", ref: { kind:
+      // "file", fileId } }`, which the door checks is theirs. A criterion
+      // slot is drawn in place only when its ask IS the Pass / Fail grade.
       if (
-        ask?.mode === "provide" ||
+        (ask?.mode === "provide" &&
+          (ask as { provide?: { kind?: unknown } }).provide?.kind !== "file") ||
         (str(stored.kind) === CRITERION_SLOT_KIND && !isCriterionGradeAsk(ask))
       ) {
         return { state: "elsewhere" };
