@@ -167,9 +167,15 @@ export type { Reactor, ReactorDeps, ReactorPayload } from "./reactors.js";
 // Each owns the EXACT guard + boss.send it had inline in emitSideEffects.
 // ============================================================================
 
+/**
+ * The reactor that indexes a subject for search. A logged message fact
+ * (`message.sent` / `message.received`, owed-events.ts) reaches it alone.
+ */
+export const SEARCH_INDEX_REACTOR_ID = "search-index";
+
 // 1. Search indexing (Typesense)
 const searchIndexReactor: Reactor = {
-  id: "search-index",
+  id: SEARCH_INDEX_REACTOR_ID,
   async handler(payload, { boss }) {
     const collectionMap: Record<string, string> = {
       entity: "entities",

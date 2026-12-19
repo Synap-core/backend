@@ -577,7 +577,7 @@ describe("the catalog decides the delivery (W-b)", () => {
   });
 });
 
-describe("LOG delivery: the ONE events row, no reactor", () => {
+describe("LOG delivery: the ONE events row, no reactor (a message fact's indexing aside)", () => {
   it("appends the row and fans out nothing", async () => {
     h.rows.set(
       "fact-1",
@@ -653,22 +653,25 @@ describe("an explicit type (message.sent: its subject is the channel)", () => {
     expect(h.inserted).toEqual([]);
   });
 
-  it("is appended under that type, and reaches no reactor", async () => {
-    h.rows.set(
-      "fact-1",
-      stored({
-        type: "message.sent",
-        subjectKey: `channel:${CHANNEL}`,
-        payload: {
-          subjectType: "channel",
-          subjectId: CHANNEL,
-          action: "sent",
-          data: { channelId: CHANNEL, messageId: MESSAGE },
-          sessionId: null,
-          delivery: "log",
-        },
-      })
-    );
+  const messageRow = (
+    type: "message.sent" | "message.received",
+    data: Record<string, unknown> = { channelId: CHANNEL, messageId: MESSAGE }
+  ) =>
+    stored({
+      type,
+      subjectKey: `channel:${CHANNEL}`,
+      payload: {
+        subjectType: "channel",
+        subjectId: CHANNEL,
+        action: type === "message.sent" ? "sent" : "received",
+        data,
+        sessionId: null,
+        delivery: "log",
+      },
+    });
+
+  it("is appended under that type, and reaches the search-index reactor ALONE, as its message (finding ff0173a7)", async () => {
+    h.rows.set("fact-1", messageRow("message.sent"));
     await dispatchOwed("fact-1");
     expect(h.appended).toHaveLength(1);
     expect(h.appended[0]).toMatchObject({
@@ -678,6 +681,54 @@ describe("an explicit type (message.sent: its subject is the channel)", () => {
       subjectId: CHANNEL,
       data: { channelId: CHANNEL, messageId: MESSAGE },
     });
+    expect(h.fanned).toHaveLength(1);
+    // The message's own subject: the search-index reactor maps
+    // `channel_message` to the `messages` collection.
+    expect(h.fanned[0].payload).toMatchObject({
+      subjectType: "channel_message",
+      action: "created",
+      subjectId: MESSAGE,
+      userId: "person-1",
+      workspaceId: "ws-1",
+      eventId: "fact-1",
+      durable: true,
+    });
+    // Every other reactor is skipped: no automation, webhook or fan-out.
+    expect(h.fanned[0].skip).toEqual([
+      "automation-trigger-match",
+      "stage-child-settle",
+      "webhook-delivery",
+    ]);
+    expect(h.settled[0]).toMatchObject({
+      complete: true,
+      delivered: ["search-index"],
+    });
+  });
+
+  it("a received message is indexed the same way", async () => {
+    h.rows.set("fact-1", messageRow("message.received"));
+    await dispatchOwed("fact-1");
+    expect(h.fanned.map((f) => f.payload.subjectId)).toEqual([MESSAGE]);
+  });
+
+  it("a retry that already indexed it reaches nothing more", async () => {
+    const row = messageRow("message.sent");
+    row.eventId = "fact-1";
+    row.delivered = ["search-index"];
+    h.rows.set("fact-1", row);
+    await dispatchOwed("fact-1");
+    expect(h.appended).toEqual([]);
+    expect(h.fanned[0].skip).toContain("search-index");
+    expect(h.settled[0]).toMatchObject({
+      complete: true,
+      delivered: ["search-index"],
+    });
+  });
+
+  it("a message fact with no message id reaches nothing (as any log fact)", async () => {
+    h.rows.set("fact-1", messageRow("message.sent", { channelId: CHANNEL }));
+    await dispatchOwed("fact-1");
+    expect(h.appended).toHaveLength(1);
     expect(h.fanned).toEqual([]);
   });
 

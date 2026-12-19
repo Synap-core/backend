@@ -50,7 +50,10 @@
  * (`message.received` / `message.sent`) are owed by @synap/database's
  * message writers through `MESSAGE_FACT_DOOR` below, and a Wait's history
  * (`wait.*`) by the Wait door through `WAIT_FACT_DOOR`, both registered at
- * load.
+ * load. ONE exception, named: a message fact also reaches the search-index
+ * reactor ALONE, as its message's `channel_message` created, so a room
+ * message is findable whichever writer landed it
+ * ({@link messageFactSearchIndexing}, finding ff0173a7).
  *
  * SIGNAL (plan decision E2): a `projection-signal` (sync progress) is owed
  * `delivery: "signal"`: no `events` row, the fan-out only, MERGED per subject
@@ -118,7 +121,11 @@ import {
 import { randomUUID } from "node:crypto";
 import { OperationalEventTypes } from "./event-types.js";
 import { getReactors } from "./reactors.js";
-import { fanOutSideEffects, type SideEffectPayload } from "./side-effects.js";
+import {
+  fanOutSideEffects,
+  SEARCH_INDEX_REACTOR_ID,
+  type SideEffectPayload,
+} from "./side-effects.js";
 
 const logger = createLogger({ module: "owed-events" });
 
@@ -487,6 +494,54 @@ function owedSideEffect(row: EventOutboxRow): SideEffectPayload {
   };
 }
 
+/** The facts a message writer owes (`MESSAGE_FACT_DOOR`), catalogued `reach: "log"`. */
+const MESSAGE_FACT_TYPES: ReadonlySet<string> = new Set([
+  "message.sent",
+  "message.received",
+]);
+
+/**
+ * The message a logged MESSAGE fact is about, when it should be indexed for
+ * search (finding ff0173a7): `message.sent` / `message.received` with a
+ * message id. The message writers that owe their fact here
+ * (`post-message.ts`, `insertChannelMessage`, `persistAssistantReply`, the
+ * hub-protocol channel and thread doors...) emit nothing else, and a log
+ * fact reaches no reactor, so their messages were never indexed: room
+ * search found nothing. `null`: any other log fact, or a message fact with
+ * no message id (reaches nothing, as before).
+ */
+export function messageFactSearchIndexing(row: EventOutboxRow): string | null {
+  if (!MESSAGE_FACT_TYPES.has(row.type)) return null;
+  const messageId = row.payload.data?.messageId;
+  return typeof messageId === "string" && messageId.length > 0
+    ? messageId
+    : null;
+}
+
+/**
+ * What the search-index reactor (and no other) is handed for a logged
+ * message fact: the message's `channel_message` created, the subject the
+ * user turn's fact and the edit and delete facts already index by. Its job
+ * is keyed on the fact (a redelivery enqueues nothing new); a failed enqueue
+ * leaves the row owed and the sweeper retries it.
+ */
+function messageIndexingSideEffect(
+  row: EventOutboxRow,
+  messageId: string
+): SideEffectPayload {
+  return {
+    subjectType: "channel_message",
+    action: "created",
+    subjectId: messageId,
+    userId: row.userId,
+    workspaceId: row.workspaceId,
+    data: { channelId: row.payload.data?.channelId ?? row.payload.subjectId },
+    eventId: row.id,
+    durable: true,
+    owedDelivery: "log",
+  };
+}
+
 /**
  * The reactors a delivery skips: what an earlier attempt delivered, and in
  * shadow every reactor but the matcher (the older emit still reaches them).
@@ -587,9 +642,29 @@ export async function emitOwedEvent(
       }
     }
   }
-  // A logged fact: its ONE row is the whole delivery, no reactor (W-b).
+  // A logged fact: its ONE row is the whole delivery, no reactor (W-b),
+  // except a message fact's search indexing (see below).
   if (p.delivery === "log") {
-    return { eventId, delivered: row.delivered ?? [], complete: true };
+    const messageId = messageFactSearchIndexing(row);
+    if (!messageId) {
+      return { eventId, delivered: row.delivered ?? [], complete: true };
+    }
+    const skip = new Set(row.delivered ?? []);
+    for (const r of getReactors()) {
+      if (r.id !== SEARCH_INDEX_REACTOR_ID) skip.add(r.id);
+    }
+    const r = await fanOutSideEffects(
+      messageIndexingSideEffect(row, messageId),
+      skip
+    );
+    const delivered = [...(row.delivered ?? []), ...r.delivered];
+    const failures = [
+      ...(r.queueDown ? ["queue unavailable"] : []),
+      ...r.failed,
+    ];
+    return failures.length
+      ? { eventId, delivered, complete: false, error: failures.join(", ") }
+      : { eventId, delivered, complete: true };
   }
   const r = await fanOutSideEffects(owedSideEffect(row), skippedReactors(row));
   const delivered = [...(row.delivered ?? []), ...r.delivered];
@@ -728,7 +803,9 @@ export async function dispatchDueOwedEvents(limit = 100): Promise<{
  * of @synap/database (`oweMessageEvent`, `utils/emit-message-event.ts`) owes
  * `message.received` / `message.sent` here, in its insert's transaction,
  * `delivery: "log"` (catalogued `reach: "log"`). The type predates the naming
- * grammar (its subject is the channel), so the fact names it outright.
+ * grammar (its subject is the channel), so the fact names it outright. Its
+ * delivery also indexes the message for search, and nothing else
+ * ({@link messageFactSearchIndexing}).
  * Registered at module load below: any process that imports @synap/events
  * owes its message facts.
  */
