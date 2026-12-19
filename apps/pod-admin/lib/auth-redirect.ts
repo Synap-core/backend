@@ -1,5 +1,6 @@
 import { browserSessionState } from "./kratos-flow";
 import { clearPersistedQueryCache } from "./query-persist";
+import { signInHref } from "./sign-in-href";
 
 /**
  * Reactive auth fallback.
@@ -41,7 +42,7 @@ export function redirectToLogin(): boolean {
       if (state === "none") {
         // The session is gone: so is what this browser kept of the pod.
         await clearPersistedQueryCache();
-        window.location.assign(`/login?return=${encodeURIComponent(returnTo)}`);
+        window.location.assign(signInHref(returnTo));
       }
     })
     .finally(() => {

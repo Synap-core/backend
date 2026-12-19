@@ -26,6 +26,7 @@ import {
   readLinkCloudFragment,
   type LinkThisPodResult,
 } from "../../lib/link-cloud";
+import { signInHref } from "../../lib/sign-in-href";
 
 const CLOUD = resolveSignInWayLabel("synap_cloud");
 
@@ -196,7 +197,7 @@ function Body({ view }: { view: View }) {
       {view.reason === "signed_out" ? (
         <Button
           as="a"
-          href={`/login?return=${encodeURIComponent("/link-cloud")}`}
+          href={signInHref("/link-cloud")}
           size="sm"
           radius="md"
           color="primary"

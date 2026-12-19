@@ -70,6 +70,7 @@ import {
   type PasskeyRemoveBlock,
   type PasskeyRow,
 } from "./passkeys-model";
+import { signInHref } from "../../../lib/sign-in-href";
 
 const CATALOGS = { en, fr };
 
@@ -163,8 +164,7 @@ export function PasskeysCard({
     try {
       const r = await createBrowserFlow("settings");
       if ("flow" in r) setLoad({ kind: "ready", flow: r.flow });
-      else
-        window.location.assign(`/login?return=${encodeURIComponent(returnTo)}`);
+      else window.location.assign(signInHref(returnTo));
     } catch (err) {
       setLoad({ kind: "failed", detail: errorDetail(err) });
     }
@@ -311,7 +311,7 @@ export function PasskeysCard({
     load.kind === "ready" &&
     nodeValue(load.flow, "passkey_create_data") !== null;
   const canAdd = enabled && isPasskeySupported();
-  const reauthHref = `/login?refresh=1&return=${encodeURIComponent(returnTo)}`;
+  const reauthHref = signInHref(returnTo, { refresh: true });
 
   return (
     <div id="passkeys" className="scroll-mt-6">

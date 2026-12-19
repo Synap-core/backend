@@ -56,6 +56,7 @@ import {
   ProviderConnectSection,
   useProviderConnect,
 } from "../../_lib/connect/provider-connect";
+import { hereNow, signInHref } from "../../../lib/sign-in-href";
 
 type Mode = "existing" | "new" | "value";
 
@@ -289,10 +290,7 @@ export function SetupHandOver({
   const missingRequired = rows.some((r) => r.required && !entries[r.name]);
   const nothingToSend = Object.keys(entries).length === 0;
   const busy = repair.isPending || approving;
-  const here =
-    typeof window !== "undefined"
-      ? `${window.location.pathname}${window.location.search}`
-      : `/proposal/${proposalId}`;
+  const here = hereNow(`/proposal/${proposalId}`);
 
   return (
     <section
@@ -346,7 +344,7 @@ export function SetupHandOver({
             <p className="text-[13px] text-foreground/80">
               {t("setup.signInAgain")}{" "}
               <a
-                href={`/login?refresh=1&return=${encodeURIComponent(here)}`}
+                href={signInHref(here, { refresh: true })}
                 className="rq-ink font-medium underline underline-offset-2"
               >
                 {t("setup.signIn")}
