@@ -80,7 +80,7 @@
     "synap_load_skill": {"chars": 1607, "entry": 1607},
     "synap_match_playbooks": {"chars": 2964},
     "synap_move_entities": {"chars": 1125},
-    "synap_needs_you": {"chars": 1408},
+    "synap_needs_you": {"chars": 2051},
     "synap_organize_library": {"chars": 2006},
     "synap_orient": {"chars": 3355, "entry": 3355},
     "synap_pause_worker": {"chars": 1341},
