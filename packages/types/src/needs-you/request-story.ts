@@ -315,6 +315,7 @@ export function requestStoryLine(e: DevTimelineEvent, locale?: Locale): string {
     case "child_started":
     case "runner_seen":
     case "room_post":
+    case "entity_written":
       return humanizeToken(e.kind);
     case "link_released":
       return e.line;
