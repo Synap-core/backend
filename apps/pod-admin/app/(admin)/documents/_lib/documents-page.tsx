@@ -38,7 +38,7 @@
  */
 
 import { addToast, Button } from "@heroui/react";
-import { FileText, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect } from "react";
@@ -68,7 +68,11 @@ import { GALLERY_GRID, GalleryCard } from "../../components/gallery-card";
 import { DisplayLayoutSwitch } from "../../display/_lib/display-toolbar";
 import { FOCUS_OUTLINE } from "../../display/_lib/focus";
 import { useDisplayLayout } from "../../display/_lib/use-display-layout";
-import { objectMark } from "../../../_lib/object/kind-icon";
+import {
+  CardPreview,
+  TypeGlyph,
+  typeMark,
+} from "../../components/card-preview";
 import { CATALOGS } from "./copy";
 import {
   DOCUMENT_TYPE_FILTERS,
@@ -325,7 +329,7 @@ export function DocumentsPage() {
           <ul className={GALLERY_GRID} aria-label={title}>
             {rows.map((row) => {
               const type = resolveDocumentFormatLabel(row.type, locale);
-              const mark = objectMark("document", { subtype: row.type });
+              const mark = typeMark("document", row.type, type);
               const space = spaceWord(row.workspaceId);
               const changed = t("row.changed", {
                 when: formatRelative(row.updatedAt),
@@ -350,6 +354,7 @@ export function DocumentsPage() {
                     color={mark.color}
                     title={row.title?.trim() || t("row.untitled")}
                     chip={type}
+                    preview={<CardPreview mark={mark} />}
                     foot={spaceName ? changed : [space, changed].join(" · ")}
                     actions={
                       row.workspaceId && spaceName ? (
@@ -379,7 +384,7 @@ export function DocumentsPage() {
               aria-hidden
               className="hidden grid-cols-[auto_2fr_1fr_7rem_7rem] gap-x-3 border-b border-foreground/[0.06] px-3 pb-2 pt-1 text-[10.5px] font-medium uppercase tracking-wider text-foreground/65 sm:grid"
             >
-              <span className="w-3.5" />
+              <span className="w-6" />
               <span>{t("col.title")}</span>
               <span>{t("col.space")}</span>
               <span>{t("col.type")}</span>
@@ -390,6 +395,7 @@ export function DocumentsPage() {
                 const where = spaceWord(row.workspaceId);
                 const type = resolveDocumentFormatLabel(row.type, locale);
                 const changed = formatRelative(row.updatedAt);
+                const mark = typeMark("document", row.type, type);
                 return (
                   <li key={row.id}>
                     <Link
@@ -402,10 +408,7 @@ export function DocumentsPage() {
                       }
                       className={`grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-0.5 rounded-md px-3 py-2 hover:bg-content2/30 sm:grid-cols-[auto_2fr_1fr_7rem_7rem] ${FOCUS_OUTLINE}`}
                     >
-                      <FileText
-                        className="h-3.5 w-3.5 shrink-0 text-foreground/35"
-                        aria-hidden
-                      />
+                      <TypeGlyph Icon={mark.Icon} color={mark.color} />
                       <span className="truncate text-[12.5px] text-foreground">
                         {row.title?.trim() || (
                           <span className="italic text-foreground/65">

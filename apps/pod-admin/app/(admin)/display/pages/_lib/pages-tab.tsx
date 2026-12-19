@@ -15,7 +15,7 @@ import { Suspense, useState } from "react";
 import { trpc } from "../../../../../lib/trpc";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { formatRelative } from "../../../../../lib/format";
-import { objectMark } from "../../../../_lib/object/kind-icon";
+import { CardPreview, typeMark } from "../../../components/card-preview";
 import { FilterChip, ListCard } from "../../../components/list-page";
 import { GALLERY_GRID, GalleryCard } from "../../../components/gallery-card";
 import { PageSkeleton } from "../../../components/page-header";
@@ -42,8 +42,6 @@ import {
   type AttachedFilter,
 } from "./pages-model";
 import { ATTACHED_PARAM, PAGES_LIMIT, usePages } from "./use-pages";
-
-const PAGE_MARK = objectMark("document");
 
 export function PagesTab() {
   return (
@@ -123,27 +121,35 @@ function PagesInner() {
         }}
       >
         <div className={GALLERY_GRID}>
-          {pages.rows.map((row) => (
-            <GalleryCard
-              key={row.id}
-              href={consoleItemHref("pages", row.id, filters)}
-              Icon={PAGE_MARK.Icon}
-              color={PAGE_MARK.color}
-              title={pageTitle(row, t("row.untitled"))}
-              chip={row.type === "html" ? words.html : words.document}
-              description={pageSecondary(
-                row,
-                formatRelative(row.updatedAt),
-                words,
-                { withType: false }
-              )}
-              foot={
-                row.attachedCount > 0 ? (
-                  <StatusPill kind="healthy" label={t("mark.attached")} />
-                ) : undefined
-              }
-            />
-          ))}
+          {pages.rows.map((row) => {
+            const mark = typeMark(
+              "document",
+              row.type,
+              row.type === "html" ? words.html : words.document
+            );
+            return (
+              <GalleryCard
+                key={row.id}
+                href={consoleItemHref("pages", row.id, filters)}
+                Icon={mark.Icon}
+                color={mark.color}
+                title={pageTitle(row, t("row.untitled"))}
+                chip={mark.word}
+                preview={<CardPreview mark={mark} />}
+                description={pageSecondary(
+                  row,
+                  formatRelative(row.updatedAt),
+                  words,
+                  { withType: false }
+                )}
+                foot={
+                  row.attachedCount > 0 ? (
+                    <StatusPill kind="healthy" label={t("mark.attached")} />
+                  ) : undefined
+                }
+              />
+            );
+          })}
         </div>
       </ListCard>
     </>
