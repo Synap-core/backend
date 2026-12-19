@@ -48,7 +48,7 @@ export function NewSecretInput({
     <Input
       type="password"
       autoComplete="new-password"
-      spellCheck={false}
+      spellCheck="false"
       aria-label={label}
       placeholder={placeholder}
       description={description}

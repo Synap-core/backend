@@ -23,7 +23,8 @@ describe("applicationConnectionCapabilities", () => {
   it("never shows an unknown scope raw", () => {
     const words = applicationConnectionCapabilities(["files:read-all"]);
     expect(words).not.toContain("files:read-all");
-    expect(words).not.toContain(":");
+    // No scope separator survives (the catalog's own "Also:" is copy).
+    expect(words).not.toMatch(/\w:\w/);
     expect(words).toBe("Also: Files read all");
   });
 
