@@ -223,6 +223,15 @@ async function metadataOf(id: string): Promise<Record<string, unknown>> {
 }
 
 describe("a reaction with the state wanted (`on`) is idempotent (lane S)", () => {
+  // The derived DDL emits no constraint: this door's dedup IS the table's
+  // unique (message, person, emoji) (`message_reactions_unique`, baseline
+  // schema), so the test adds it on purpose.
+  beforeEach(async () => {
+    await client.exec(
+      `alter table message_reactions add constraint message_reactions_unique unique (message_id, user_id, emoji)`
+    );
+  });
+
   it("on twice is one reaction, off twice is none; the room hears only real changes", async () => {
     await expect(
       caller("owner").toggle({ messageId: message, emoji: "👍", on: true })
