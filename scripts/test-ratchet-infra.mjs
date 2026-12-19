@@ -328,6 +328,52 @@ export function classify({ shards, baseline, root = REPO_ROOT }) {
   return { rerun: out.filter((s) => s.suspect).map((s) => s.k), shards: out };
 }
 
+/**
+ * CERTAIN RED (fail-fast design, 2026-12-19): may ONE shard, alone, know that
+ * the judge ("Full suite") will fail? Yes when, after its in-job retry, it
+ * holds a final new failure (finalNewFailures: not in the baseline, not
+ * passed on the retry) that main's base does not also fail (`redAtBase`,
+ * the selection's list, which the judge also excuses) and that is NOT the
+ * timeout shape (infraShape). Such a shard is never infra-suspect (classify
+ * re-runs a shard only when every failure has the timeout shape), so its own
+ * reports reach the judge, which counts the file as `new-failure`: the
+ * verdict is the judge's, only earlier. A timeout or hook failure keeps the
+ * slow path (the infra re-run may rescue it); no report (a crash) or an
+ * empty one is not certain. Same inputs as finalNewFailures; one shard.
+ * Returns { certain, reasons: string[] }: the certain failures as
+ * "file: first line", else why not. Pure.
+ *
+ * Consumers (to come): a shard step "Shard verdict (certain red only)" in
+ * .github/workflows/ci.yml, merge_group only, behind QUEUE_FAIL_FAST.
+ */
+export function certainRed({
+  reports,
+  retries = [],
+  baseline,
+  redAtBase = new Set(),
+  root = REPO_ROOT,
+}) {
+  if (!reports?.length) return { certain: false, reasons: ["no report"] };
+  const failures = finalNewFailures({ reports, retries, baseline, root });
+  const fresh = failures.filter((f) => !redAtBase.has(f.file));
+  const code = fresh.filter((f) => !f.infra);
+  if (code.length)
+    return {
+      certain: true,
+      reasons: code.map((f) => `${f.file}: ${f.reason}`),
+    };
+  return {
+    certain: false,
+    reasons: [
+      fresh.length
+        ? `every new failure is a timeout or a hook failure: ${fresh.map((f) => f.file).join(", ")}`
+        : failures.length
+          ? `every new failure is red at base: ${failures.map((f) => f.file).join(", ")}`
+          : "no new failure",
+    ],
+  };
+}
+
 const med = (s) =>
   s.median == null
     ? "no other shard measured"
