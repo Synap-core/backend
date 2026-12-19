@@ -154,6 +154,8 @@ import {
   allSchemaTables,
   pgliteTableDdl,
 } from "../../../__tests__/pglite-ddl.js";
+import { sessionGrantWorkspaceId } from "../../../access/session-counted-spaces.js";
+import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -516,16 +518,77 @@ describe("every rung reads the cover, and only a release has one", () => {
     ]) {
       const { a, b, linkId } = await blockedPair({ waiting });
       const reports = await release(AGENT, a, b, PINNED_A);
+      // The door's read floor already hides a session outside the key's
+      // spaces (not found); the gate below refuses it on its own too.
       expect(reports, JSON.stringify(reports)).toEqual([
-        expect.objectContaining({
-          blockerSessionId: b,
-          status: "failed",
-          reason: "denied",
-          message: expect.stringContaining('"session.update"'),
-        }),
+        expect.objectContaining({ blockerSessionId: b, status: "failed" }),
       ]);
+      expect(["not_found", "denied"]).toContain(
+        (reports[0] as { reason: string }).reason
+      );
       expect(await linkRow(linkId)).toMatchObject({ state: "active" });
     }
+  });
+
+  it("the gate on its own (rung 0): the release's space is the session update door's, and a pinned key never covers null or B", async () => {
+    // The reviewed escape: a cover whose space was null ("makes a new space")
+    // permitted ANY project-only session to a key pinned to A.
+    const elsewhere = await session({ projectId: PROJECT_B });
+    const inA = await session({ projectId: PROJECT_A });
+    const place = async (id: string) =>
+      (
+        await q<{
+          workspaceId: string | null;
+          projectId: string | null;
+          metadata: unknown;
+        }>(
+          `select workspace_id as "workspaceId", project_id as "projectId", metadata from focus_sessions where id = $1`,
+          [id]
+        )
+      ).rows[0]!;
+    const spaceOf = async (id: string) =>
+      asKey(
+        AGENT,
+        async () =>
+          sessionGrantWorkspaceId(await place(id), {
+            subjectType: "focus_session",
+            action: "update",
+            data: { id },
+          }),
+        PINNED_A
+      );
+    expect(await spaceOf(inA)).toBe(SPACE_A);
+    expect(await spaceOf(elsewhere)).toBeNull();
+
+    const gate = (sessionId: string, grantWorkspaceId: string | null) =>
+      asKey(
+        AGENT,
+        () =>
+          checkPermissionOrPropose({
+            userId: USER,
+            agentUserId: AGENT,
+            workspaceId: null,
+            subjectType: "link",
+            action: "delete",
+            releasesSessionBlocker: { sessionId, grantWorkspaceId },
+            data: {
+              fromType: "session",
+              fromId: sessionId,
+              toType: "session",
+              toId: randomUUID(),
+              linkType: "blocked_by",
+            },
+          }),
+        PINNED_A
+      );
+    for (const space of [null, SPACE_B]) {
+      expect(await gate(elsewhere, space)).toMatchObject({
+        denied: true,
+        reason: expect.stringContaining('"session.update"'),
+      });
+    }
+    // Non-vacuity: the same gate, in A, permits it.
+    expect(await gate(inA, SPACE_A)).not.toHaveProperty("denied");
   });
 
   it("a `serves` removal (a hard delete) is no release: refused as link.delete, the row stays", async () => {
@@ -584,14 +647,18 @@ describe("every rung reads the cover, and only a release has one", () => {
     };
     expect(sessionBlockerRelease(edge, "delete")).toBeNull();
 
-    const out = await asKey(AGENT, () =>
-      governedRemoveDependencyLink({
-        userId: USER,
-        agentUserId: AGENT,
-        edge,
-        reason: "Re-planned",
-        door: "test",
-      })
+    // The key may read the entity, so the door reaches its gate.
+    const out = await asKey(
+      AGENT,
+      () =>
+        governedRemoveDependencyLink({
+          userId: USER,
+          agentUserId: AGENT,
+          edge,
+          reason: "Re-planned",
+          door: "test",
+        }),
+      { permissions: [...AI_PERMISSIONS, "entity.read"] }
     );
 
     expect(out, JSON.stringify(out)).toMatchObject({
