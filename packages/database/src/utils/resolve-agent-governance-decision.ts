@@ -83,6 +83,8 @@ import {
   resolveMostSpecificPosture,
 } from "./config-settings.js";
 import { getHeldWritesApprovedBy } from "./request-write-context.js";
+import { readAgentLimit, type AgentLimit } from "./agent-limit.js";
+import { parsePermission } from "@synap-core/types/grants";
 import {
   HOST_SEED_CREATED_BY_PREFIX,
   revokeHostSeeds,
@@ -91,6 +93,8 @@ import {
 
 // The host seed travels with the agent-governance door its writers import.
 export * from "./host-seed.js";
+// The one limit per AI (rung 1's read) travels with it too (`@synap/database/agent-governance`).
+export * from "./agent-limit.js";
 
 /**
  * Shared agent-governance orchestration — the SINGLE SOURCE OF TRUTH for the
@@ -2575,9 +2579,16 @@ async function capabilityKind(args: {
 }): Promise<string | undefined> {
   if (args.subjectProfileSlug) return args.subjectProfileSlug;
   if (args.subjectType !== "entity" || !args.subjectEntityId) return undefined;
+  // A kind is named as `entity.<kind>.<action>` or, in a key grant's
+  // spelling, `entity.<kind>` (every action): both parse to a qualifier.
   const kindLimited = (args.capabilities ?? []).some((c) => {
-    const segs = c.split(".");
-    return segs[0] === "entity" && segs.length === 3 && segs[1] !== "*";
+    try {
+      const segs = parsePermission(c);
+      return segs[0] === "entity" && segs.length >= 2 && segs[1] !== "*";
+    } catch {
+      const segs = c.split(".");
+      return segs[0] === "entity" && segs.length === 3 && segs[1] !== "*";
+    }
   });
   if (!kindLimited) return undefined;
   return storedEntityKind(args.db, args.subjectEntityId);
@@ -2846,6 +2857,8 @@ async function loadAgentPrincipal(
 ): Promise<{
   agentMetadata: AgentMetadata | null;
   hostUserId: string | null;
+  /** Rung 1's ONE limit: its key grant, else its capabilities (`readAgentLimit`). */
+  limit: AgentLimit;
 } | null> {
   const [agentUser] = await db
     .select({
@@ -2857,8 +2870,10 @@ async function loadAgentPrincipal(
     .where(eq(users.id, agentUserId))
     .limit(1);
   if (agentUser?.userType !== "agent") return null;
+  const agentMetadata = agentUser.agentMetadata as AgentMetadata | null;
   return {
-    agentMetadata: agentUser.agentMetadata as AgentMetadata | null,
+    agentMetadata,
+    limit: await readAgentLimit(db, agentUserId, agentMetadata),
     hostUserId:
       agentUser.hostUserId && agentUser.hostUserId !== agentUserId
         ? agentUser.hostUserId
@@ -2914,7 +2929,7 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
   if (!principal) {
     return { resolution: { decision: "not-agent" }, hostUserId: null };
   }
-  const { hostUserId, agentMetadata } = principal;
+  const { hostUserId, agentMetadata, limit } = principal;
 
   // (c) Load workspace settings + compute agent-owned-workspace. At pod scope
   // (no workspace) there is no override source; both fall back to absent.
@@ -3002,14 +3017,16 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
   const subjectKind = await capabilityKind({
     db,
     subjectType,
-    capabilities: agentMetadata?.capabilities,
+    capabilities: limit.permissions,
     subjectProfileSlug: input.subjectProfileSlug,
     subjectEntityId: input.subjectEntityId,
   });
   const basePolicyInput = {
     subjectType,
     action,
-    agentCapabilities: agentMetadata?.capabilities,
+    // Rung 1: the agent's ONE limit — its key grant (decision 5), its stored
+    // capabilities only where `readAgentLimit` says so.
+    agentCapabilities: limit.permissions,
     subjectKind,
     writesRequireProposal: agentMetadata?.writesRequireProposal === true,
     isAgentOwnedWorkspace,
@@ -3204,6 +3221,8 @@ export async function resolveEffectiveAgentVerdicts(
   type Pass = {
     principalId: string | null;
     agentMetadata: AgentMetadata | null;
+    /** Rung 1's limit list (`readAgentLimit`); undefined = not an agent. */
+    limit: readonly string[] | null | undefined;
     hostUserId: string | null;
     candidates: GovernanceRuleCandidate[];
   };
@@ -3234,6 +3253,7 @@ export async function resolveEffectiveAgentVerdicts(
     return {
       principalId,
       agentMetadata: principal?.agentMetadata ?? null,
+      limit: principal?.limit.permissions,
       hostUserId: principal?.hostUserId ?? null,
       candidates,
     };
@@ -3264,7 +3284,7 @@ export async function resolveEffectiveAgentVerdicts(
       const decision = decideAgentPolicy({
         subjectType,
         action,
-        agentCapabilities: pass.agentMetadata?.capabilities,
+        agentCapabilities: pass.limit,
         writesRequireProposal:
           pass.agentMetadata?.writesRequireProposal === true,
         isAgentOwnedWorkspace:

@@ -5,7 +5,8 @@
  * `@synap-core/types/grants` (`resolveHolderAccess`, `areaLevels`); this file
  * only LOADS its inputs and decides who may read and change them.
  *
- *   agent    — `users.agent_metadata.capabilities` (its limits), its keys,
+ *   agent    — its limit as the gate reads it (`readAgentLimit`: its keys'
+ *              grants, else `users.agent_metadata.capabilities`), its keys,
  *              and its computer's limit when it is hosted (`host_user_id`);
  *   computer — the machine user's own keys; its hosted agents (decision 4:
  *              "agents here can have at most this");
@@ -51,6 +52,11 @@ import {
   workspaceMembers,
   workspaces,
 } from "@synap/database/schema";
+import {
+  agentLimitSourceOf,
+  readAgentLimitFold,
+  type AgentLimitFoldMark,
+} from "@synap/database/agent-governance";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { resolveLocale, type Locale } from "@synap-core/types/i18n";
 import {
@@ -239,12 +245,39 @@ async function appOfAgent(agentUserId: string) {
 type ReachOf = (keyId: string) => KeyReach;
 type Ceiling = { source: AccessSource; grants: KeyAccessGrant[] };
 
+/**
+ * The agent's limit as the gate's rung 1 reads it (`readAgentLimit`, one limit
+ * per AI, decision 5), from the rows already loaded: the union of its live
+ * keys' live grants, unless the fold left it on its stored capabilities, or
+ * it holds no live granted key. Pure.
+ */
+function agentLimitOf(
+  agent: UserRow,
+  keys: readonly KeyRow[],
+  reach: ReachOf,
+  mark: AgentLimitFoldMark | null,
+  now: number
+): string[] | null {
+  if (agentLimitSourceOf(mark, agent.id) === "grant") {
+    const held = new Set<string>();
+    for (const k of keys) {
+      if (!keyIsLive(k, now)) continue;
+      const r = reach(k.id);
+      if (r.access !== "granted") continue;
+      for (const g of r.grants) for (const p of g.permissions) held.add(p);
+    }
+    if (held.size > 0) return [...held];
+  }
+  return capabilitiesOf(agent);
+}
+
 /** An agent's reading from its loaded keys and its computer's limit (pure). */
 function agentHolderOf(
   agent: UserRow,
   keys: readonly KeyRow[],
   reach: ReachOf,
   ceiling: Ceiling | null,
+  mark: AgentLimitFoldMark | null,
   now: number,
   locale?: Locale
 ): HolderAccess {
@@ -252,7 +285,10 @@ function agentHolderOf(
     kind: "agent",
     id: agent.id,
     name: agent.name ?? "Agent",
-    limits: { source: "capabilities", capabilities: capabilitiesOf(agent) },
+    limits: {
+      source: "capabilities",
+      capabilities: agentLimitOf(agent, keys, reach, mark, now),
+    },
     keys: keys.map((k) => keyInput(k, reach(k.id))),
     ceiling,
     now,
@@ -266,7 +302,8 @@ async function agentAccess(agent: UserRow, now: number, locale?: Locale) {
   const reach = await reachOf(keys.map((k) => k.id));
   const host = agent.hostUserId ? await userById(agent.hostUserId) : undefined;
   const ceiling = host ? await computerCeiling(host) : null;
-  const access = agentHolderOf(agent, keys, reach, ceiling, now, locale);
+  const mark = await readAgentLimitFold(db);
+  const access = agentHolderOf(agent, keys, reach, ceiling, mark, now, locale);
   return { access, ceiling, host: host ?? null, keys };
 }
 
@@ -825,6 +862,7 @@ export async function listHolderAccess(
     .from(podMembers)
     .where(isNull(podMembers.removedAt));
   const reach = await reachOf(allKeys.map((k) => k.id));
+  const fold = await readAgentLimitFold(db);
 
   const userOf = new Map(allUsers.map((u) => [u.id, u]));
   const keysOf = new Map<string, KeyRow[]>();
@@ -887,6 +925,7 @@ export async function listHolderAccess(
       keysOf.get(u.id) ?? [],
       reach,
       host ? ceilingOf(host) : null,
+      fold,
       now,
       locale
     );

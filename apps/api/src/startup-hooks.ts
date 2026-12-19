@@ -942,6 +942,36 @@ async function runStartupHooksInner(): Promise<void> {
     );
   }
 
+  // ONE LIMIT PER AI (founder decision 5, 19 Dec 2026): from this stamp on,
+  // an agent's rung-1 limit is its key grant, not `agent_metadata.capabilities`.
+  // ONCE per pod, after the preset upgrade above (both of its copies moved
+  // together). Rewrites no key and no capability: an agent whose key reaches
+  // a write its capabilities refuse stays on them (listed in the stamp). Until
+  // it stamps, rung 1 reads capabilities as before. Non-fatal; retried.
+  try {
+    const { foldAgentLimitsIntoGrants } = await import("@synap/database");
+    const fold = await foldAgentLimitsIntoGrants(db);
+    if (!fold.skipped) {
+      logger.info(
+        {
+          folded: fold.folded,
+          heldByCapabilities: fold.heldByCapabilities.length,
+        },
+        "Folded each AI's limit into its key grant"
+      );
+      if (fold.heldByCapabilities.length > 0)
+        logger.warn(
+          { agents: fold.heldByCapabilities },
+          "Agents whose key grant reaches writes their capabilities refuse stay limited by their capabilities until a person sets their access"
+        );
+    }
+  } catch (err) {
+    logger.warn(
+      { err },
+      "Failed to fold agent limits into key grants (non-fatal; rung 1 keeps reading capabilities; retried at the next boot)"
+    );
+  }
+
   // A FRESH POD'S GENERAL SPACE (founder, 17 Dec 2026; finding 86b0b2c3):
   // the owner's seed makes it at install; a pod seeded before that gets it
   // here, only while it has never held a domain space. Non-fatal.
