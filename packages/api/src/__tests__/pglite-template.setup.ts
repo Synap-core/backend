@@ -45,7 +45,9 @@ function pgliteVersion(): string {
 }
 
 /** The template's bytes: read from the temp dir, else built and written once. */
-async function templateBytes(Base: PGliteCtor): Promise<Uint8Array> {
+async function templateBytes(
+  Base: PGliteCtor
+): Promise<Uint8Array<ArrayBuffer>> {
   const key = createHash("sha256")
     .update(`pglite@${pgliteVersion()} initdb-defaults v1`)
     .digest("hex")
@@ -72,22 +74,46 @@ async function templateBytes(Base: PGliteCtor): Promise<Uint8Array> {
   return bytes;
 }
 
+// BENCH-INSTRUMENTED COPY (lane nonce commits only; never in a PR): the
+// subclass is always installed, SYNAP_PGLITE_TEMPLATE only picks the source,
+// and every bare boot's time-to-ready is appended to packages/api/.pglboot.log.
+import { appendFileSync } from "node:fs";
+import { expect } from "vitest";
+const benchLog = (line: string) => {
+  let file = "?";
+  try {
+    file = (expect.getState().testPath ?? "?").replace(/.*packages\/api\//, "");
+  } catch {}
+  appendFileSync(join(process.cwd(), ".pglboot.log"), `${file} ${line}\n`);
+};
+
 vi.mock("@electric-sql/pglite", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@electric-sql/pglite")>();
-  if (process.env.SYNAP_PGLITE_TEMPLATE === "0") return actual;
-  let bytes: Uint8Array;
-  try {
-    bytes = await templateBytes(actual.PGlite);
-  } catch {
-    return actual;
+  const on = process.env.SYNAP_PGLITE_TEMPLATE !== "0";
+  let bytes: Uint8Array<ArrayBuffer> | null = null;
+  if (on) {
+    const t0 = performance.now();
+    try {
+      bytes = await templateBytes(actual.PGlite);
+    } catch {
+      bytes = null;
+    }
+    benchLog(`TPLREAD ms=${Math.round(performance.now() - t0)}`);
   }
   const Base = actual.PGlite;
   class PGlite extends Base {
     constructor(...args: ConstructorParameters<PGliteCtor>) {
-      if (args.every((a) => a === undefined)) {
+      const bare = args.every((a) => a === undefined);
+      const t0 = performance.now();
+      if (bare && bytes) {
         super({ loadDataDir: new Blob([bytes]) });
       } else {
         super(...args);
+      }
+      if (bare) {
+        void this.waitReady.then(() =>
+          benchLog(`BOOT template=${bytes ? 1 : 0} ms=${Math.round(performance.now() - t0)}`)
+        );
       }
     }
   }
