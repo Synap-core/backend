@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   AI_GATE_VERBS,
   AI_INSIDE_VERBS,
+  AI_MARKET_VERBS,
+  AI_PRESET_ALWAYS_ASKS,
   AI_PRESET_EXCLUSIONS,
+  AI_PRESET_WIDENINGS,
   AI_READ_PROPOSE_ROLE_ID,
   AI_READ_SUBJECTS,
   AI_WRITE_SUBJECTS,
@@ -105,6 +108,36 @@ describe("AI — read & propose", () => {
       const [subject, action] = key.split(".");
       expect(allows(perms, { subject, action }), key).toBe(false);
     }
+  });
+});
+
+describe("the permission wave (19 Dec 2026): it asks instead of being refused", () => {
+  it("holds the marketplace verbs and every connect, share and member act", () => {
+    for (const p of [
+      ...AI_MARKET_VERBS,
+      ...Object.keys(AI_PRESET_ALWAYS_ASKS),
+    ]) {
+      const [subject, action] = p.split(".");
+      expect(allows(perms, { subject: subject!, action: action! }), p).toBe(
+        true
+      );
+      expect(Object.keys(AI_PRESET_EXCLUSIONS), p).not.toContain(p);
+    }
+    // Keys and secrets stay refused.
+    for (const p of ["api_key.create", "vault.read"]) {
+      const [subject, action] = p.split(".");
+      expect(allows(perms, { subject: subject!, action: action! }), p).toBe(
+        false
+      );
+    }
+  });
+
+  it("the latest widening names exactly what this wave added", () => {
+    expect(AI_PRESET_WIDENINGS.at(-1)).toEqual([
+      ...AI_MARKET_VERBS,
+      ...Object.keys(AI_PRESET_ALWAYS_ASKS),
+    ]);
+    expect(AI_PRESET_WIDENINGS[0]).toBe(AI_INSIDE_VERBS);
   });
 });
 
