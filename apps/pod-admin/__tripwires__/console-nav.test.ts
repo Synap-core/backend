@@ -167,6 +167,9 @@ describe("console nav", () => {
     expect([...memberIds].sort()).toEqual(
       [
         "automations",
+        // Data › Documents: `documents.list` floored on the caller
+        // (founder, 17 Dec 2026; route-policy).
+        "documents",
         "history",
         "home",
         "marketplace",

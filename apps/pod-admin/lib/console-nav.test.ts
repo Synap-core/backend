@@ -114,13 +114,13 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
 
   it("shows a plain member the same console with only the doors they may open", () => {
     // No dead doors: a section is drawn when a page under it is the
-    // member's to open, and lists only those. Data, Display, Agents and
-    // Permissions hold none, so they are omitted; Apps and Devices lead to
-    // the member's own self-service pages.
+    // member's to open, and lists only those. Display, Agents and
+    // Permissions hold none, so they are omitted; Data holds Documents
+    // alone; Apps and Devices lead to the member's own self-service pages.
     expect(sections("member")).toEqual([
       [null, ["home", "review"]],
       ["Your work", ["spaces", "projects"]],
-      ["Your pod", ["engine", "tools", "knowhow"]],
+      ["Your pod", ["data", "engine", "tools", "knowhow"]],
       ["Team", ["people"]],
       ["Your network", ["apps", "devices"]],
     ]);
@@ -131,6 +131,10 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
       "processes",
       "automations",
     ]);
+    // Data's own page (the data map) is an admin page: a member's Data
+    // row lands on Documents, its one page.
+    expect(row("data")?.href).toBe("/documents");
+    expect(row("data")?.pages.map((p) => p.id)).toEqual(["documents"]);
     expect(row("tools")?.href).toBe("/tools");
     expect(row("knowhow")?.href).toBe("/knowhow/skills");
     // Personalities is an admin page: not listed.
@@ -200,6 +204,7 @@ describe("navFor: sections in groups (decision 8ec6b558)", () => {
 describe("activeSectionId", () => {
   it("names the section of a page it lists, and of its own page", () => {
     expect(activeSectionId("/kinds")).toBe("data");
+    expect(activeSectionId("/documents")).toBe("data");
     expect(activeSectionId("/data")).toBe("data");
     expect(activeSectionId("/automations/a1")).toBe("engine");
     expect(activeSectionId("/knowhow/rules")).toBe("knowhow");
@@ -637,6 +642,8 @@ describe("Team, Know-how and AI providers (founder, 10–11 Dec 2026)", () => {
     expect(pages("member")).toEqual(
       [
         "automations",
+        // Data › Documents (founder, 17 Dec 2026): their own floor.
+        "documents",
         "home",
         "members",
         "processes",

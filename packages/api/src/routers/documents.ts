@@ -19,6 +19,7 @@ import {
 } from "../trpc.js";
 import { TRPCError } from "@trpc/server";
 import { escapeLikePattern } from "../utils/like-pattern.js";
+import { isUuid } from "@synap-core/types/property-render";
 import { projectLensSpaceIds } from "../utils/project-lens-spaces.js";
 import { storage } from "@synap/storage";
 import {
@@ -246,6 +247,45 @@ const CreateDocumentSchema = z.object({
 // primary key index. Never `NOT IN (<subquery>)`: `links.to_id` is plain text
 // and a non-canonical one casts to NULL, and one NULL in a NOT IN list makes
 // the predicate NULL for every row (an empty "not attached" answer).
+
+// ── `documents.list`: the caller's own documents ────────────────────────────
+//
+// The one list of documents a person can read (their floor,
+// `accessScopeWhere`; filed documents only, `filedDocumentWhere`). Pod admin
+// › Data › Documents reads it with its filters; Home's page picker and the
+// chat's mentions read it with none, and get the same answer as before the
+// filters existed (`total` stays the page's row count, `pagination.total`
+// is added only for `withTotal`).
+//
+// An infinite list (`useInfiniteQuery`) pages by KEYSET: its `cursor` is the
+// last row it drew, `<updatedAt as ISO, milliseconds>|<id>`, and the next
+// page is the rows after it in the list's order (`updatedAt` to the
+// millisecond, then `id`, both descending). A document edited between two
+// pages moves to the top: it is never listed twice and never pushes an
+// unchanged row out (an offset would repeat one). It shows on the next
+// first page. The count runs on a FIRST page only (no `cursor`), so it is
+// read once per change of filters, never per page.
+const DOCUMENTS_CURSOR =
+  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\|([0-9a-f-]{36})$/i;
+
+export const documentsListInput = paginatedInput.extend({
+  type: DocumentTypeSchema.optional(),
+  /** Words in the document's title (wildcards matched as typed). */
+  search: z.string().trim().max(200).optional(),
+  /** One space the caller can read; omitted = every document they can read. */
+  workspaceId: z.string().uuid().optional(),
+  /** Count every match (`pagination.total`) on a first page: one more read, no rows. */
+  withTotal: z.boolean().optional(),
+  /** An infinite list's next page: the last row drawn, `<updatedAt ISO>|<id>`. */
+  cursor: z
+    .string()
+    .regex(DOCUMENTS_CURSOR)
+    .refine((c) => {
+      const [at, id] = c.split("|");
+      return !Number.isNaN(Date.parse(at ?? "")) && isUuid(id);
+    }, "cursor: not a row of this list")
+    .optional(),
+});
 
 export const DOCUMENTS_ADMIN_PAGES_MAX_LIMIT = 100;
 
@@ -1161,14 +1201,13 @@ export const documentsRouter = router({
     }),
 
   /**
-   * List user's documents
+   * The documents the caller can read (their own floor), newest change
+   * first. Filters narrow it (`documentsListInput`); `withTotal` adds how
+   * many match in all (`pagination.total`). Called with none of them it
+   * answers exactly as before (Home's page picker, the chat's mentions).
    */
   list: protectedProcedure
-    .input(
-      paginatedInput.extend({
-        type: DocumentTypeSchema.optional(),
-      })
-    )
+    .input(documentsListInput)
     .query(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
 
@@ -1196,16 +1235,53 @@ export const documentsRouter = router({
       if (input.type) {
         conditions.push(eq(documents.type, input.type));
       }
+      // Pod admin › Data › Documents: words in the title, one space. Both
+      // narrow the floor above, never widen it.
+      if (input.search) {
+        conditions.push(
+          ilike(documents.title, `%${escapeLikePattern(input.search)}%`)
+        );
+      }
+      if (input.workspaceId) {
+        conditions.push(eq(documents.workspaceId, input.workspaceId));
+      }
+      const where = and(...conditions);
+      // The list's order, to the millisecond a row carries to the client
+      // (the cursor), then `id`: one total order, so keyset pages tile it.
+      const changedAt = drizzleSql`date_trunc('milliseconds', ${documents.updatedAt})`;
+      const after = input.cursor?.match(DOCUMENTS_CURSOR);
+      const pageWhere = after
+        ? and(
+            where,
+            drizzleSql`(${changedAt}, ${documents.id}) < (${after[1]}::timestamptz, ${after[2]}::uuid)`
+          )
+        : where;
+      const page = { limit: input.limit, offset: after ? 0 : input.offset };
 
-      const docs = await db
-        .select(documentReadColumns)
-        .from(documents)
-        .where(and(...conditions))
-        .orderBy(desc(documents.updatedAt))
-        .limit(input.limit + 1)
-        .offset(input.offset);
+      // The page and, only when asked on a first page, its count run
+      // together: the count reads no row (read-performance "count without
+      // rows").
+      const [docs, counted] = await Promise.all([
+        db
+          .select(documentReadColumns)
+          .from(documents)
+          .where(pageWhere)
+          .orderBy(desc(changedAt), desc(documents.id))
+          .limit(page.limit + 1)
+          .offset(page.offset),
+        input.withTotal && !after
+          ? db
+              .select({ count: drizzleSql<number>`count(*)::int` })
+              .from(documents)
+              .where(where)
+          : Promise.resolve(null),
+      ]);
 
-      const { items, pagination } = buildPaginatedResponse(docs, input);
+      const { items, pagination } = buildPaginatedResponse(
+        docs,
+        page,
+        counted ? Number(counted[0]?.count ?? 0) : undefined
+      );
 
       return {
         // The release pointer (0533) stays out, as in `get`.

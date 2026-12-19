@@ -254,7 +254,13 @@ describe("inside a space or a project, its pages first", () => {
     const pages = hostPages({ role: "member", opens: "member", scope, words });
     expect(pages[0]?.path).toBe(`/open/workspace/${SPACE}`);
     expect(pages.map((p) => p.id)).not.toContain("scope:settings");
-    expect(pages.map((p) => p.id)).not.toContain("scope:section:data");
+    // Members see Documents (founder, 17 Dec 2026), so the space's Data row
+    // is theirs, and it opens the one Data page they may open, Documents
+    // in this space (the scope sidebar's own row), never the admin's /data.
+    expect(pages.find((p) => p.id === "scope:section:data")?.path).toBe(
+      `/documents?space=${SPACE}&scope=workspace%3A${SPACE}`
+    );
+    for (const p of pages) expect(pathOnly(p.path), p.id).not.toBe("/data");
   });
 
   it("a project: its Home, its sections, no Settings (a project has none yet)", () => {
