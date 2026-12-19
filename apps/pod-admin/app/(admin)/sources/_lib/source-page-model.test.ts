@@ -1,9 +1,18 @@
 import { describe, expect, it } from "vitest";
+import { createT } from "@synap-core/types/i18n";
+import type { SourceRemedy } from "@synap-core/types/failures";
+import { SOURCE_CATALOGS } from "./source-copy";
 import {
   connectionRows,
   editableTests,
   hasTrail,
+  isUnreadableSkip,
+  lastRunSkippedLine,
+  landsIn,
   outcomeTone,
+  rereadDefaultDate,
+  rereadInvitation,
+  rowsOfKind,
   ruleFormProblem,
   ruleFromForm,
   ruleKeyFor,
@@ -12,11 +21,14 @@ import {
   ruleTemplates,
   rulesOffered,
   skipReasonLabel,
+  skipWhy,
+  skipWhyWords,
   skippedItemLabel,
   sourceConnections,
   sourceState,
   toggleRule,
   trialView,
+  unchangedCount,
   upsertRule,
   type IntakeRuleInput,
   type SyncRowInput,
@@ -24,6 +36,7 @@ import {
 
 const row = (over: Partial<SyncRowInput> = {}): SyncRowInput => ({
   provider: "google",
+  sourceName: "Google",
   kind: "email.thread",
   enabled: true,
   workspaceId: "ws-1",
@@ -79,6 +92,11 @@ describe("sourceState", () => {
     ]);
   });
 
+  it("a source is named by the pod's ONE name, never its tool's broker name (defect 6)", () => {
+    const [google] = sourceConnections([row({ sourceName: "Google" })]);
+    expect(google!.sourceName).toBe("Google");
+  });
+
   it("is not started when no kind ran, and offers to choose the rules", () => {
     const s = sourceState([row(), row({ kind: "event" })], {
       rulesOffered: true,
@@ -122,13 +140,15 @@ describe("sourceState", () => {
     expect(s.primary).toEqual({ kind: "review", proposalIds: ["p-1", "p-2"] });
   });
 
-  it("names a failure and offers its own fix when it has a door", () => {
+  it("names a failure by its remedy, with its one action, before what waits", () => {
     const s = sourceState(
       [
         row({
           phase: "failed",
           error: "403",
           failure: {
+            remedy: "permission",
+            enableProposalId: "p-enable",
             next: { kind: "enable", hint: "Turn on Gmail", url: "/x" },
           },
         }),
@@ -138,16 +158,109 @@ describe("sourceState", () => {
     );
     expect(s.phase).toBe("failed");
     expect(s.tone).toBe("down");
-    expect(s.error).toBe("Turn on Gmail");
-    expect(s.primary).toEqual({ kind: "fix", href: "/x", action: "enable" });
+    expect(s.failure).toEqual({
+      remedy: "permission",
+      action: { kind: "permission", proposalId: "p-enable", href: "/x" },
+      detail: "403",
+      retryAt: null,
+    });
+    expect(s.primary).toEqual({ kind: "remedy", failure: s.failure });
   });
 
-  it("offers to sync again after a failure with no door", () => {
+  it("a raw developer string is never the headline: it is only the detail", () => {
+    const raw =
+      "gmail_get_thread refused: code skill not permitted for connection selector";
+    const s = sourceState(
+      [row({ phase: "failed", error: raw, failure: { remedy: "our_bug" } })],
+      { rulesOffered: false }
+    );
+    expect(s.failure).toMatchObject({ remedy: "our_bug", detail: raw });
+    // The view holds no field a header could print the raw text from but
+    // `detail` (behind "Details").
+    expect(Object.keys(s).sort()).toEqual(
+      ["failure", "lastRunAt", "phase", "primary", "tone"].sort()
+    );
+  });
+
+  it("a failure nobody classified is ours (founder default 1), and offers to sync again", () => {
     const s = sourceState([row({ phase: "failed", error: "boom" })], {
       rulesOffered: false,
     });
-    expect(s.error).toBe("boom");
-    expect(s.primary).toEqual({ kind: "sync" });
+    expect(s.failure).toEqual({
+      remedy: "our_bug",
+      action: { kind: "sync", notBefore: null },
+      detail: "boom",
+      retryAt: null,
+    });
+  });
+
+  it("a rate limit waits until the time the provider named", () => {
+    const s = sourceState(
+      [
+        row({
+          phase: "failed",
+          error: "429",
+          failure: { remedy: "rate_limit", retryAt: "2026-12-19T13:00:00Z" },
+        }),
+      ],
+      { rulesOffered: false }
+    );
+    expect(s.failure?.action).toEqual({
+      kind: "sync",
+      notBefore: "2026-12-19T13:00:00Z",
+    });
+    expect(s.failure?.retryAt).toBe("2026-12-19T13:00:00Z");
+  });
+
+  it("a provider setup carries the provider's own link", () => {
+    const s = sourceState(
+      [
+        row({
+          phase: "failed",
+          failure: {
+            remedy: "provider_setup",
+            setupUrl: "https://console.developers.google.com/apis/api/gmail",
+          },
+        }),
+      ],
+      { rulesOffered: false }
+    );
+    expect(s.failure?.action).toEqual({
+      kind: "provider_setup",
+      href: "https://console.developers.google.com/apis/api/gmail",
+    });
+  });
+
+  it("a permission granted since only needs the next run", () => {
+    const s = sourceState(
+      [
+        row({
+          phase: "failed",
+          failure: { remedy: "permission", resolved: true },
+        }),
+      ],
+      { rulesOffered: false }
+    );
+    expect(s.failure?.remedy).toBe("temporary");
+    expect(s.failure?.action).toEqual({ kind: "sync", notBefore: null });
+  });
+
+  it("a failed kind that is turned off never colours the source", () => {
+    const s = sourceState(
+      [
+        row({ phase: "synced", lastRunAt: "2026-12-18" }),
+        row({
+          kind: "event",
+          enabled: false,
+          phase: "failed",
+          error: "old",
+          failure: { remedy: "our_bug" },
+        }),
+      ],
+      { rulesOffered: false }
+    );
+    expect(s.phase).toBe("synced");
+    expect(s.failure).toBeNull();
   });
 
   it("says a lost sign-in before anything else, with no dead button", () => {
@@ -162,7 +275,9 @@ describe("sourceState", () => {
       { rulesOffered: true }
     );
     expect(s.phase).toBe("needs_reauth");
-    expect(s.primary).toEqual({ kind: "none" });
+    // Reconnect, with no door known: the sentence says where, no dead button.
+    expect(s.failure?.remedy).toBe("reconnect");
+    expect(s.failure?.action).toEqual({ kind: "reconnect", href: null });
   });
 
   it("is paused when every kind is off", () => {
@@ -400,5 +515,195 @@ describe("feed rows", () => {
     expect(
       hasTrail({ ...base, outcome: "skipped", via: "intake", landed: null })
     ).toBe(false);
+  });
+});
+
+describe("what comes in, per kind", () => {
+  it("a pod-wide kind lands in the pod, never 'in no space' (defect 10)", () => {
+    expect(landsIn(row({ landsScope: "pod", workspaceId: null }))).toEqual({
+      kind: "pod",
+    });
+    expect(landsIn(row({ landsScope: "channel" }))).toEqual({
+      kind: "channel",
+    });
+    expect(
+      landsIn(row({ landsScope: "workspace", workspaceId: "ws-1" }))
+    ).toEqual({ kind: "space", workspaceId: "ws-1" });
+    expect(landsIn(row({ workspaceId: null }))).toEqual({ kind: "pod" });
+  });
+
+  it("invites to bring a kind in again after a truncated first import or a rate limit", () => {
+    expect(
+      rereadInvitation(
+        row({ firstImportTruncated: { itemLimit: 100, windowDays: 30 } })
+      )
+    ).toEqual({ reason: "truncated", itemLimit: 100, windowDays: 30 });
+    expect(
+      rereadInvitation(
+        row({ phase: "failed", failure: { remedy: "rate_limit" } })
+      )
+    ).toEqual({ reason: "rate_limited" });
+    expect(rereadInvitation(row({ phase: "synced" }))).toBeNull();
+    // A kind turned off is not invited.
+    expect(
+      rereadInvitation(
+        row({
+          enabled: false,
+          phase: "failed",
+          failure: { remedy: "rate_limit" },
+        })
+      )
+    ).toBeNull();
+  });
+
+  it("starts the date on the window's first day only for a truncated import", () => {
+    const now = new Date(2026, 11, 19, 12).getTime();
+    expect(
+      rereadDefaultDate(
+        { reason: "truncated", itemLimit: 100, windowDays: 30 },
+        now
+      )
+    ).toBe("2026-11-19");
+    expect(rereadDefaultDate({ reason: "rate_limited" }, now)).toBeNull();
+  });
+
+  it("counts what the last run checked without change", () => {
+    expect(unchangedCount(row({ counts: { unchanged: 42 } }))).toBe(42);
+    expect(unchangedCount(row())).toBe(0);
+    expect(unchangedCount(undefined)).toBe(0);
+  });
+
+  it("a kind's tab shows only the rows the pod stamped with that kind", () => {
+    const rows = [
+      { id: "a", kind: "event" },
+      { id: "b", kind: "contact" },
+      { id: "c", kind: null },
+    ];
+    expect(rowsOfKind(rows, "event").map((r) => r.id)).toEqual(["a"]);
+    expect(rowsOfKind(rows, "contact").map((r) => r.id)).toEqual(["b"]);
+  });
+});
+
+/**
+ * Sources dogfood round 3 (19 Dec 2026): Google rate-limited a source that was
+ * still bringing records in, and its chip read a red "Failed". A failure that
+ * clears by itself is WAITING (neutral); one someone must act on, or ours, is
+ * Failed.
+ */
+describe("sourceState: waiting, never Failed, while a wait clears by itself", () => {
+  const failing = (remedy: SourceRemedy) =>
+    row({
+      phase: "failed",
+      error: "provider call failed (status 429)",
+      failure: { remedy },
+    });
+
+  it.each([
+    ["rate_limit", "waiting", "unknown"],
+    ["temporary", "waiting", "unknown"],
+    ["reconnect", "failed", "down"],
+    ["provider_setup", "failed", "down"],
+    ["permission", "failed", "down"],
+    ["our_bug", "failed", "down"],
+  ] as const)("%s → %s (%s)", (remedy, phase, tone) => {
+    const s = sourceState([failing(remedy)], { rulesOffered: false });
+    expect(s.phase).toBe(phase);
+    expect(s.tone).toBe(tone);
+    // Waiting or failed, the remedy still says what happens next.
+    expect(s.failure?.remedy).toBe(remedy);
+    expect(s.primary).toEqual({ kind: "remedy", failure: s.failure });
+  });
+
+  it("a permission granted since reads as a wait", () => {
+    const s = sourceState(
+      [
+        row({
+          phase: "failed",
+          failure: { remedy: "permission", resolved: true },
+        }),
+      ],
+      { rulesOffered: false }
+    );
+    expect(s.phase).toBe("waiting");
+  });
+
+  it("a failure someone must act on outranks a wait, whichever kind comes first", () => {
+    const s = sourceState(
+      [
+        failing("rate_limit"),
+        row({
+          kind: "contact",
+          phase: "failed",
+          failure: { remedy: "our_bug" },
+        }),
+      ],
+      { rulesOffered: false }
+    );
+    expect(s.phase).toBe("failed");
+    expect(s.failure?.remedy).toBe("our_bug");
+  });
+});
+
+/**
+ * Sources dogfood round 3: the Threads feed said "Its last run skipped 1,148:
+ * 1148 its tool’s own rules", and each row "by its tool’s own rules". A thread
+ * whose own read failed (`skip_when:detail.error`) was not skipped by a rule:
+ * it couldn’t be read. The count is formatted once, by the catalog.
+ */
+describe("skips a read failed on are named as such", () => {
+  const t = createT("en", SOURCE_CATALOGS);
+  const labels = new Map([["promotions", "Promotions"]]);
+  const why = (reason: string) => skipWhy(reason, labels, t("trial.byMapping"));
+
+  it("a presence test on a record's error field is unreadable; any other author's rule stays a rule", () => {
+    expect(isUnreadableSkip("skip_when:detail.error")).toBe(true);
+    expect(isUnreadableSkip("skip_when:error")).toBe(true);
+    expect(isUnreadableSkip("skip_when:labelIds")).toBe(false);
+    expect(isUnreadableSkip("skip_when:status=cancelled")).toBe(false);
+    expect(isUnreadableSkip("skip_when:detail.error=gone")).toBe(false);
+    expect(isUnreadableSkip("skip_when:errors")).toBe(false);
+    expect(isUnreadableSkip("intake_rule:error")).toBe(false);
+  });
+
+  it("a row says it couldn’t be read, never 'by its tool’s own rules'", () => {
+    expect(skipWhyWords(why("skip_when:detail.error"), t)).toBe(
+      "couldn’t be read"
+    );
+    expect(skipWhyWords(why("skip_when:labelIds"), t)).toBe(
+      "by its tool’s own rules"
+    );
+    expect(skipWhyWords(why("intake_rule:promotions"), t)).toBe(
+      "by Promotions"
+    );
+  });
+
+  it("the last run's line: one plural message, every count in the locale's number form", () => {
+    expect(lastRunSkippedLine({ "skip_when:detail.error": 1148 }, why, t)).toBe(
+      "Its last run skipped 1,148 items: 1,148 couldn’t be read"
+    );
+    expect(
+      lastRunSkippedLine(
+        { "intake_rule:promotions": 1, "skip_when:detail.error": 2 },
+        why,
+        t
+      )
+    ).toBe("Its last run skipped 3 items: 2 couldn’t be read, 1 by Promotions");
+    expect(lastRunSkippedLine({ "intake_rule:promotions": 1 }, why, t)).toBe(
+      "Its last run skipped 1 item: 1 by Promotions"
+    );
+    expect(lastRunSkippedLine({ "skip_when:labelIds": 0 }, why, t)).toBeNull();
+  });
+
+  it("in French too, the counts agree", () => {
+    const fr = createT("fr", SOURCE_CATALOGS);
+    const whyFr = (reason: string) =>
+      skipWhy(reason, labels, fr("trial.byMapping"));
+    const line = lastRunSkippedLine(
+      { "skip_when:detail.error": 1148 },
+      whyFr,
+      fr
+    );
+    expect(line).toMatch(/1\u202f148|1\u00a0148|1 148/);
+    expect(line).toContain("illisibles");
   });
 });

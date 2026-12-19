@@ -49,7 +49,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
-vi.mock("@synap/events", () => ({ emitSideEffects: async () => {} }));
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitSideEffects: async () => {},
+}));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";

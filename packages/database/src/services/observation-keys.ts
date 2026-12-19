@@ -3,8 +3,11 @@
  * observation door (`recordObservation`, api services/observations) needs
  * and the `events` hypertable cannot carry as a unique index.
  *
- *   claim (before the event is written) → settle (the event's id) | release
- *   (the write failed, so a retry may record it).
+ *   claim (before the event is written) → settle (the event's id).
+ *
+ * The observation door claims and settles IN the transaction that owes the
+ * fact (plan c9b5b7ac D5a), so a failed write rolls its claim back and a
+ * retry may record it.
  *
  * A claim with no event that is older than the lease belongs to a writer that
  * died between the claim and the write; the next claimer takes it over, so a
@@ -16,6 +19,8 @@ import type * as schema from "../schema/index.js";
 import { observationKeys } from "../schema/inbound-deliveries.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
+/** A transaction of `Db`: the claim and the settle may run inside one. */
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 /** How long a claim with no event yet is honoured before it is taken over. */
 export const OBSERVATION_KEY_LEASE_SECONDS = 120;
@@ -26,7 +31,7 @@ export type ObservationKeyClaim =
   | { owned: false; eventId: string | null };
 
 export async function claimObservationKey(
-  db: Db,
+  db: Db | Tx,
   key: string
 ): Promise<ObservationKeyClaim> {
   const [row] = await db
@@ -52,7 +57,7 @@ export async function claimObservationKey(
 
 /** The fact is recorded: later claims get this event back. */
 export async function settleObservationKey(
-  db: Db,
+  db: Db | Tx,
   key: string,
   eventId: string
 ): Promise<void> {
@@ -60,14 +65,4 @@ export async function settleObservationKey(
     .update(observationKeys)
     .set({ eventId })
     .where(eq(observationKeys.key, key));
-}
-
-/** The write failed: give the key back so a retry can record the fact. */
-export async function releaseObservationKey(
-  db: Db,
-  key: string
-): Promise<void> {
-  await db
-    .delete(observationKeys)
-    .where(and(eq(observationKeys.key, key), isNull(observationKeys.eventId)));
 }

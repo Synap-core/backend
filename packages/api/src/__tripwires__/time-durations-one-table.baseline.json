@@ -16,7 +16,6 @@
   "packages/api/src/routers/oauth/refresh.ts": 1,
   "packages/api/src/routers/proposals/review-authority.ts": 1,
   "packages/api/src/routers/subscriptions.ts": 1,
-  "packages/api/src/routers/workspaces/invites.ts": 2,
   "packages/api/src/services/access-requests/refusals.ts": 1,
   "packages/api/src/services/access-requests/requests.ts": 1,
   "packages/api/src/services/agent-access-ask.ts": 2,

@@ -1612,6 +1612,11 @@ describe("a computer's waker poll: GET /computers/me/wakes", () => {
     expect(restDoorAllowed("GET", "/computers/me/wakes", COMPUTER)).toBe(true);
     expect(restDoorAllowed("GET", "/computers/me/wakes/", COMPUTER)).toBe(true);
     expect(hubRouteClass("GET", "/computers/me/wakes")).toBe("read");
+    // Its long-poll: the same caller, the same list.
+    expect(restDoorAllowed("GET", "/computers/me/wakes/wait", COMPUTER)).toBe(
+      true
+    );
+    expect(hubRouteClass("GET", "/computers/me/wakes/wait")).toBe("read");
   });
   it("opens the poll only, never a sibling", () => {
     expect(restDoorAllowed("GET", "/computers/me", COMPUTER)).toBe(false);

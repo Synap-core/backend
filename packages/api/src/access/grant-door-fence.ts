@@ -1541,8 +1541,9 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // (`agentType` machine) of its own person, holding `hub-protocol.read`, on
   // a device session that is not stale (`refuseStaleDeviceSession`). Any
   // other key (a person's, an agent's, an app's) is refused there before a
-  // row is read, so no grant makes a key a computer's waker.
-  [/^\/computers\/me\/wakes\/?$/, SEAMED],
+  // row is read, so no grant makes a key a computer's waker. Its long-poll
+  // (`/computers/me/wakes/wait`) is the same caller, the same list.
+  [/^\/computers\/me\/wakes(?:\/wait)?\/?$/, SEAMED],
   // The installed agent templates (`rest/agent-templates.ts`): pod-wide
   // catalog rows (no space, no grant subject) a computer reads to run the
   // program it hosts. Its device-flow key is a scoped key (see the waker poll

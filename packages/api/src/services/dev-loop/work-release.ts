@@ -50,14 +50,14 @@ import {
   desc,
   drizzleSql,
   eq,
-  events,
   focusSessions,
   getRequestGrant,
-  gte,
   inArray,
   or,
+  repoState,
   users,
 } from "@synap/database";
+import { readEvents } from "@synap/database/read-events";
 import { createLogger } from "@synap-core/core";
 import { parsePullRequestRef, type PullRequestRef } from "@synap-core/types";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
@@ -95,8 +95,6 @@ export interface WorkReleaseReader extends EventReader {
   now?: Date;
 }
 
-const repoOf = drizzleSql`lower(${events.data}->>'repo')`;
-
 /**
  * The newest valid snapshot per repo the reader may see, in `spaces` when a
  * key's grant narrows it (the event's own space column: a pod-wide snapshot is
@@ -109,18 +107,37 @@ export async function readRepoSnapshots(
   spaces: "all" | readonly string[] = "all"
 ): Promise<RepoSnapshotFact[]> {
   if (spaces !== "all" && spaces.length === 0) return [];
-  const rows = await database
-    .selectDistinctOn([repoOf], { data: events.data, id: events.id })
-    .from(events)
-    .where(
-      and(
-        eq(events.type, REPO_SNAPSHOT_EVENT_TYPE),
-        gte(events.timestamp, new Date(now.getTime() - SNAPSHOT_LOOKBACK_MS)),
-        eventVisibleWhere(reader),
-        spaces === "all" ? undefined : inArray(events.workspaceId, [...spaces])
-      )
-    )
-    .orderBy(repoOf, desc(events.timestamp));
+  // The newest snapshot of each projection key (`repo_state`, 0548: one
+  // per repo, writer, space and session, the columns the floor reads), joined
+  // to its event inside the window: every event of a key is visible or none
+  // is, so this is the newest VISIBLE snapshot per repo, as the log answers.
+  const rows = await readEvents(
+    {
+      types: [REPO_SNAPSHOT_EVENT_TYPE],
+      since: new Date(now.getTime() - SNAPSHOT_LOOKBACK_MS),
+    },
+    (ev) =>
+      database
+        .selectDistinctOn([repoState.repo], { data: ev.c.data, id: ev.c.id })
+        .from(repoState)
+        .innerJoin(
+          ev.from,
+          and(
+            eq(ev.c.id, repoState.eventId),
+            eq(ev.c.timestamp, repoState.eventAt)
+          )
+        )
+        .where(
+          and(
+            ev.where,
+            eventVisibleWhere(reader),
+            spaces === "all"
+              ? undefined
+              : inArray(ev.c.workspaceId, [...spaces])
+          )
+        )
+        .orderBy(repoState.repo, desc(ev.c.timestamp))
+  );
   const out: RepoSnapshotFact[] = [];
   for (const row of rows) {
     const parsed = repoSnapshotEventSchema.safeParse(row.data);

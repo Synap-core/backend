@@ -157,7 +157,11 @@ import {
   NeedsYouSection,
   ProposedChangesSection,
 } from "./session-needs-you";
-import { BesideFirstLink, useOpenBesideFirst } from "../../beside/beside-door";
+import {
+  BesideFirstLink,
+  ObjectPageLink,
+  useOpenBesideFirst,
+} from "../../beside/beside-door";
 import { HandBackCard, useSessionHandBack } from "./hand-back-card";
 import { firstMadePage, MadePage, MadeRow } from "./session-made";
 import { useWorkRead, WorkSection } from "./work-section";
@@ -599,7 +603,9 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
       <ProposedChangesDoor changes={proposed} chip={false}>
         {/* What the agent handed back leads everything: what it did, what
           to look at, the question and what the answer moves. */}
-        {owner && <HandBackCard sessionId={id} />}
+        {owner && (
+          <HandBackCard sessionId={id} channelId={session.channelId ?? null} />
+        )}
         <Provenance
           starter={starter}
           parent={parent}
@@ -1097,7 +1103,7 @@ const DOOR =
  * name is a link to that page. OMITTED when the session has no room; a room
  * that could not be read says so, with a retry, and keeps its doors.
  */
-function RoomSection({
+export function RoomSection({
   room,
   name,
   onRetry,
@@ -1419,12 +1425,12 @@ function DeliverableLabel({ row }: { row: DeliverableRow }) {
     const href = objectPage(door.kind, door.id);
     if (href) {
       return (
-        <Link
+        <ObjectPageLink
           href={href}
           className="break-words rounded-sm text-[13px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
           {row.label}
-        </Link>
+        </ObjectPageLink>
       );
     }
   }

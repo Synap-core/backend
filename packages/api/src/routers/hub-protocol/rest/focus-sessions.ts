@@ -285,6 +285,7 @@ import {
   readSessionDeploys,
   SESSION_READ_DETAIL_ERROR,
 } from "../../../services/focus-sessions/session-lean.js";
+import { readSessionBrief } from "../../../services/focus-sessions/session-brief.js";
 
 /**
  * The computer an agent runs on (its host, or itself for a `machine` agent),
@@ -406,6 +407,8 @@ const WorkGraphWireSchema = z.object({
       /** The step's planned window and due date (`metadata`, valid dates only). Absent = none. */
       plannedFor: z.string().optional(),
       dueBy: z.string().optional(),
+      /** When `dueBy` falls due: the end of that day in the owner's zone. An instant to count down to (read it as epoch ms); the day to SHOW is `dueBy`. */
+      dueAt: z.string().optional(),
       /** How it ended (`sessionClosedAs`). Absent = not ended, or an older pod. */
       closedAs: z.enum(SESSION_CLOSE_OUTCOMES).optional(),
     })
@@ -450,6 +453,8 @@ const WorkGraphWireSchema = z.object({
       sessionId: z.string(),
       status: z.string(),
       hold: z.unknown(),
+      /** When a dated hold resumes (the start of the owner's day); null = no date. An instant to count down to (read it as epoch ms); the day to SHOW is `hold.until.date`. */
+      resumesAt: z.string().nullable(),
       resumeDue: z.boolean(),
       reviewDue: z.boolean(),
     })
@@ -501,6 +506,10 @@ const WorkGraphWireSchema = z.object({
       /** With `asked`: the session whose owed question asks it. */
       askSessionId: z.string().nullable(),
       sourceSessionId: z.string().nullable(),
+      /** When it should be answered, as written. Absent = none. */
+      answerBy: z.string().optional(),
+      /** When `answerBy` falls due: the end of that day in the owner's zone. An instant to count down to (read it as epoch ms); the day to SHOW is `answerBy`. */
+      dueAt: z.string().optional(),
     })
   ),
   /** The other things the nodes wait on or are about (their subjects). */
@@ -2363,8 +2372,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         });
       }
 
-      // `?detail=` (C8), the same three values as MCP `synap_get_session`:
-      // `full` (default) · `lean` (a wake's read) · `deploys` (by `commitSha`).
+      // `?detail=` (C8), the same values as MCP `synap_get_session`:
+      // `full` (default) · `lean` (a wake's read) · `deploys` (by `commitSha`)
+      // · `brief` (what a fresh conversation starts from, capped).
       const detail = parseSessionReadDetail(c.req.query("detail"));
       if (detail === null) {
         return c.json(
@@ -2379,6 +2389,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
             commitSha: c.req.query("commitSha") || undefined,
           })
         );
+      }
+      if (detail === "brief") {
+        return c.json(await readSessionBrief(row, { userId: acting.userId }));
       }
       if (detail === "lean") {
         const lean = await readLeanSession(row, { userId: acting.userId });

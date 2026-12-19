@@ -30,7 +30,10 @@ export interface BesideWindow {
   replace: (href: string) => void;
   /** What has focus now, or null when nothing in particular does. */
   activeElement: () => FocusTarget | null;
-  /** The window is wide enough for a page and a panel (1024 px). */
+  /**
+   * A panel fits the window (640 px): beside the page from 1024 px, over it
+   * below (`beside-panel.tsx`); a phone gets the page.
+   */
   wide: () => boolean;
   /** The page itself, made focusable: asked only when the opener is gone. */
   pageFallback: () => FocusTarget | null;

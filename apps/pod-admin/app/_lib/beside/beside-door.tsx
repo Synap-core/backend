@@ -5,7 +5,8 @@
  * a door that opens an object which reads beside a page (a conversation)
  * asks the beside door FIRST (`useBeside().open`), and opens the object's
  * page only when it answers false (the person switched it off, a window
- * under 1024 px, no beside host on this page).
+ * under 640 px, no beside host on this page). From 640 to 1024 px the panel
+ * lies over the page (founder, 18 Dec 2026: side panel by default, always).
  *
  * A door stays a real link to the page (`href`): a copied link, a middle
  * click, ⌘/Ctrl-click or Shift-click open the page as any link does; only a
@@ -16,6 +17,7 @@ import type { AnchorHTMLAttributes, MouseEvent, ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useBeside } from "./beside-host";
+import { roomOfPath } from "./beside-model";
 
 /** The slice of a click the decision reads (a DOM or React event is one). */
 export interface DoorClick {
@@ -87,6 +89,36 @@ export function BesideFirstLink({
   };
   return (
     <Link href={href} onClick={onClick} {...anchor}>
+      {children}
+    </Link>
+  );
+}
+
+/**
+ * A link to an object's console page where what it opens is known only at
+ * run time (a chip in prose, a made object, a connection, a hand-back, a
+ * next step): a room's page (`roomOfPath`, a conversation) opens beside
+ * first (`BesideFirstLink`); any other page is a plain link, as before.
+ */
+export function ObjectPageLink({
+  href,
+  children,
+  ...anchor
+}: Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href" | "onClick"> & {
+  /** The object's page (`objectPage`, `openIn`). */
+  href: string;
+  children: ReactNode;
+}) {
+  const room = roomOfPath(href);
+  if (room) {
+    return (
+      <BesideFirstLink kind={room.kind} id={room.id} href={href} {...anchor}>
+        {children}
+      </BesideFirstLink>
+    );
+  }
+  return (
+    <Link href={href} {...anchor}>
       {children}
     </Link>
   );

@@ -55,6 +55,7 @@ import { deriveRunActivity } from "@synap-core/types/run-activity";
 import { loadSessionActivity } from "../session-activity.js";
 import { loadSessionLiveness } from "../session-liveness.js";
 import { getRun } from "../index.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -179,6 +180,8 @@ beforeAll(async () => {
   ])
     expect(byName.has(n)).toBe(true);
   for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  // The events log's projections (0548), as a pod has them: triggers and keys.
+  await installEventProjections((s) => h.client!.exec(s));
 
   await q(
     `insert into users (id, user_type, name) values ($1,'human','Owner'),($2,'human','Stranger'),($3,'agent','Claude Code')`,
@@ -552,6 +555,28 @@ describe("loadSessionLiveness — the facts behind 'working right now' (D1)", ()
     const q1 = live.get(QUIET)!;
     expect(q1.turnInFlight).toBe(false);
     expect(new Date(q1.lastAt!).toISOString()).toBe(at(32));
+  });
+
+  it("an activity event stamped to the MICROSECOND is found (the projection's pointer is read as text, never a millisecond Date)", async () => {
+    const MICRO = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, goal, status, metadata, expected_outputs, channel_id, created_at, updated_at, started_at)
+       values ($1, $2, $3, 'Micro', 'active', '{}'::jsonb, '[]'::jsonb, null, $4, $4, $4)`,
+      [MICRO, OWNER, WS, at(30)]
+    );
+    // `events.timestamp` keeps microseconds (a DEFAULT now() write does).
+    const micro = at(40).replace(/\.000Z$/, ".000123Z");
+    await q(
+      `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id, is_agent, workspace_id, session_id)
+       values ($1, $2::timestamptz, 'entity.create.completed', $3, 'entity', '{}'::jsonb, $4, true, $5, $6)`,
+      [randomUUID(), micro, MICRO, OWNER, WS, MICRO]
+    );
+    const live = await loadSessionLiveness(
+      { userId: OWNER, roster: true },
+      await sessionsFor([MICRO])
+    );
+    expect(live.get(MICRO)!.lastAt).not.toBeNull();
+    expect(new Date(live.get(MICRO)!.lastAt!).toISOString()).toBe(at(40));
   });
 
   it("a session started in a BORROWED room: the room's older agent notes are its activity, whatever its creation date", async () => {

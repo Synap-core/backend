@@ -29,6 +29,9 @@
  *                     (`stage_history`, 0382), never the transition log;
  *                 `child_started` — a `spawned_from` link to it, the child
  *                     under the reader's session floor;
+ *                 `link_released` — a link of it let go (released or
+ *                     voided), either end: the row kept as history
+ *                     (decision 0180ee35), read as its `EdgeView`;
  *                 `runner_seen` — each runner row (0342) at its first sight,
  *                     with its state NOW (no state history is kept);
  *                 `room_post` — its room's posts (a person's message, an
@@ -78,6 +81,7 @@ import {
   proposals,
   readSessionStageHistory,
   sessionRunners,
+  workspaceLensWhere,
   type SQL,
 } from "@synap/database";
 import {
@@ -97,9 +101,11 @@ import {
   SESSION_POST_META_KEY,
 } from "@synap-core/types/agents";
 import { readRoomPostMeta } from "@synap-core/types/ask";
+import { edgeViewOf } from "@synap-core/types/connections";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import type { TransitionBase } from "@synap-core/types/lifecycle";
 import {
+  linkReleasedLine,
   timelinePostLine,
   timelineRecordedAt,
   type DevTimelineEvent,
@@ -890,6 +896,47 @@ export async function readSessionTimelines(
     )
     .as("children_ranked");
 
+  // Links let go: a released or voided link of these sessions, at either
+  // end, kept as history (decision 0180ee35, the links plan). Each row is
+  // read as its `EdgeView` below, so state, who, when and why are THE
+  // derivation's; the link's own workspace floor applies.
+  const releasedRanked = (side: "out" | "in") => {
+    const ownType = side === "out" ? links.fromType : links.toType;
+    const ownId = side === "out" ? links.fromId : links.toId;
+    return db
+      .select({
+        id: links.id,
+        linkType: links.linkType,
+        fromType: links.fromType,
+        fromId: links.fromId,
+        toType: links.toType,
+        toId: links.toId,
+        createdAt: links.createdAt,
+        state: links.state,
+        releasedAt: links.releasedAt,
+        releasedBy: links.releasedBy,
+        releaseReason: links.releaseReason,
+        replacedByLinkId: links.replacedByLinkId,
+        owner: drizzleSql<string>`${ownId}`.as("owner"),
+        rank: rankIn(drizzleSql`${ownId}`, drizzleSql`${links.releasedAt}`).as(
+          "rank"
+        ),
+      })
+      .from(links)
+      .where(
+        and(
+          eq(ownType, "session"),
+          inArray(ownId, readable),
+          inArray(links.state, ["released", "voided"]),
+          isNotNull(links.releasedAt),
+          workspaceLensWhere(links.workspaceId, actor.userId, actor.lens)
+        )
+      )
+      .as(`released_${side}_ranked`);
+  };
+  const releasedOutRanked = releasedRanked("out");
+  const releasedInRanked = releasedRanked("in");
+
   // Runners: one row per process of a client conversation (0342), each an
   // event at its first sight. Their state is now, never a history (none kept).
   const runnersRanked = db
@@ -1030,6 +1077,8 @@ export async function readSessionTimelines(
     runners,
     posts,
     sentPosts,
+    releasedOut,
+    releasedIn,
   ] = await Promise.all([
     db.select().from(movesRanked).where(lte(movesRanked.rank, limit)),
     skip.has("dev_facts")
@@ -1052,6 +1101,11 @@ export async function readSessionTimelines(
     skip.has("room_posts")
       ? []
       : db.select().from(sentRanked).where(lte(sentRanked.rank, limit)),
+    db
+      .select()
+      .from(releasedOutRanked)
+      .where(lte(releasedOutRanked.rank, limit)),
+    db.select().from(releasedInRanked).where(lte(releasedInRanked.rank, limit)),
   ]);
 
   const pending = new Map<string, Pending[]>();
@@ -1153,7 +1207,53 @@ export async function readSessionTimelines(
       isAgent: false,
     });
   }
+  const released = [
+    ...releasedOut.map((r) => ({ r, direction: "out" as const })),
+    ...releasedIn.map((r) => ({ r, direction: "in" as const })),
+  ].filter(({ r }) => keep(r));
+  const otherTitles = await releasedOtherTitles(
+    released.map(({ r, direction }) =>
+      direction === "out"
+        ? { kind: r.toType, id: r.toId }
+        : { kind: r.fromType, id: r.fromId }
+    ),
+    floor
+  );
   const ownerOfSession = new Map(sessions.map((s) => [s.id, s.userId]));
+  for (const { r, direction } of released) {
+    const view = edgeViewOf(r);
+    if (view.live) continue;
+    const end = direction === "out" ? view.to : view.from;
+    const link = {
+      id: view.id,
+      type: view.type,
+      direction,
+      other: {
+        ...end,
+        title: otherTitles.get(`${end.kind}:${end.id}`) ?? null,
+      },
+      state:
+        view.outcome === "voided" ? ("voided" as const) : ("released" as const),
+      reason: view.reason,
+      replacedBy: view.replacedBy,
+    };
+    push(r.owner, {
+      event: {
+        id: `link:${view.id}:released`,
+        kind: "link_released",
+        at: view.releasedAt ?? view.created,
+        refs: { sessionId: r.owner },
+        link,
+        line: linkReleasedLine(link),
+      },
+      actorId: view.releasedBy,
+      // Released by someone other than the session's own person: an agent
+      // acting for them (the same reading as a stage move above).
+      isAgent:
+        view.releasedBy != null &&
+        view.releasedBy !== ownerOfSession.get(r.owner),
+    });
+  }
   for (const r of runners) {
     if (!keep(r)) continue;
     const runnerId = `${r.harness}:${r.conversationId}`;
@@ -1217,6 +1317,62 @@ export async function readSessionTimelines(
       events: grouped.get(s.id) ?? [],
       truncated: truncated.has(s.id),
     });
+  }
+  return out;
+}
+
+/**
+ * The titles of the other ends of released links, as far as the reader may
+ * see them: a session under the session floor, a record under the entity
+ * floor. Any other kind (or one the reader cannot see) has none.
+ */
+async function releasedOtherTitles(
+  ends: ReadonlyArray<{ kind: string; id: string }>,
+  floor: { userId: string; lens?: string }
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const idsOf = (kind: string) => [
+    ...new Set(
+      ends.filter((e) => e.kind === kind && isUuid(e.id)).map((e) => e.id)
+    ),
+  ];
+  const sessionIds = idsOf("session");
+  const entityIds = idsOf("entity");
+  const [sessionRows, entityRows] = await Promise.all([
+    sessionIds.length === 0
+      ? []
+      : db
+          .select({
+            id: focusSessions.id,
+            title: focusSessions.title,
+            goal: focusSessions.goal,
+          })
+          .from(focusSessions)
+          .where(
+            and(
+              inArray(focusSessions.id, sessionIds),
+              sessionReadableWhere(floor)
+            )
+          ),
+    entityIds.length === 0
+      ? []
+      : db
+          .select({ id: entities.id, title: entities.title })
+          .from(entities)
+          .where(
+            and(
+              inArray(entities.id, entityIds),
+              isNull(entities.deletedAt),
+              entityReadVisibleWhere(floor.userId)
+            )
+          ),
+  ]);
+  for (const s of sessionRows) {
+    const title = resolveSessionTitle(s);
+    if (title) out.set(`session:${s.id}`, title);
+  }
+  for (const e of entityRows) {
+    if (e.title) out.set(`entity:${e.id}`, e.title);
   }
   return out;
 }

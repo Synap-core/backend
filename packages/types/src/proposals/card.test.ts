@@ -14,6 +14,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  proposalCardAnswer,
   proposalEmbedRead,
   proposalFingerprint,
   proposalRevisionOf,
@@ -147,5 +148,95 @@ describe("the revision an approval is bound to", () => {
       data: { secret: "payload" },
     });
     expect(parsed).toEqual(ANSWER);
+  });
+});
+
+/**
+ * The ONE fold of `proposals.get`'s answer to the card's (`proposalCardAnswer`,
+ * moved here from the api's `card-read.ts` so a preview's sample world folds
+ * its own `proposals.get` with the same rule). Each row rules out a wrong
+ * outcome:
+ *  - the payload never reaches the card, only the revision count;
+ *  - an undecided request names no decider, whatever its review columns say;
+ *  - a decider or an asker known only by an email is named by nobody;
+ *  - the pod's verdict is read as it is stamped (a missing one is false);
+ *  - the fold's answer is a card answer the card reads back whole.
+ * Its seam with the procedure's real answer: `card-read.pglite.test.ts`.
+ */
+describe("proposalCardAnswer", () => {
+  const ROW = {
+    id: "p1",
+    status: "pending",
+    proposalType: "update",
+    targetType: "entity",
+    createdAt: new Date("2026-12-16T10:00:00.000Z"),
+    revisionHistory: [{}, {}],
+    agentActorName: "Claude Code",
+    viewerCanReview: true,
+    viewerCanReviewReason: "owner",
+    data: { secret: "payload-only" },
+  };
+
+  it("an open request: who asked, when, the revision count and the pod's verdict; never the payload", () => {
+    const card = proposalCardAnswer(ROW);
+    expect(card).toMatchObject({
+      id: "p1",
+      status: "pending",
+      askedBy: "Claude Code",
+      askedByRole: "agent",
+      createdAt: "2026-12-16T10:00:00.000Z",
+      revision: 2,
+      decidedBy: null,
+      decidedAt: null,
+      viewerCanReview: true,
+      viewerCanReviewReason: null,
+      needsInput: false,
+      pageOnly: null,
+    });
+    expect(card.heading).not.toBe("");
+    expect(JSON.stringify(card)).not.toContain("payload-only");
+    expect(readProposalCardAnswer(card)).toEqual(card);
+  });
+
+  it("decided by a person: their name and when; an email names nobody; undecided names nobody", () => {
+    const at = "2026-12-16T11:00:00.000Z";
+    expect(
+      proposalCardAnswer({
+        ...ROW,
+        status: "approved",
+        approverName: "Ada Lovelace",
+        reviewedAt: at,
+      })
+    ).toMatchObject({ decidedBy: "Ada Lovelace", decidedAt: at });
+    expect(
+      proposalCardAnswer({
+        ...ROW,
+        status: "rejected",
+        approverName: "ada@example.com",
+        reviewedAt: at,
+      })
+    ).toMatchObject({ decidedBy: null, decidedAt: at });
+    expect(
+      proposalCardAnswer({ ...ROW, approverName: "Ada", reviewedAt: at })
+    ).toMatchObject({ decidedBy: null, decidedAt: null });
+  });
+
+  it("who asked: a guest's form is the guest; an email is never shown; a missing verdict is false", () => {
+    expect(
+      proposalCardAnswer({
+        ...ROW,
+        agentActorName: "Contact form",
+        actorKind: "guest",
+      })
+    ).toMatchObject({ askedBy: "Contact form", askedByRole: "guest" });
+    const { agentActorName: _a, viewerCanReview: _v, ...bare } = ROW;
+    expect(
+      proposalCardAnswer({ ...bare, authorName: "someone@example.com" })
+    ).toMatchObject({
+      askedBy: null,
+      askedByRole: null,
+      viewerCanReview: false,
+      viewerCanReviewReason: "owner",
+    });
   });
 });

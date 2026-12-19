@@ -46,6 +46,14 @@
  * same transaction (`retireProposalsSatisfiedBy`, fact `agent_attached`, ticket 5de7efaa),
  * except the hand-off being approved right now (`viaProposalId`).
  *
+ * OWES THE HAND-OFF. An agent put on the list, or handed again in another
+ * role, owes ONE `focus_session.agent_handed` fact in the same locked
+ * transaction (`oweEvent`, delivery "full"): it commits iff the hand does,
+ * and a lead, a reaction or a Wait can act on it instead of polling the
+ * list. An attach that writes nothing owes nothing. Delivered after commit
+ * (`dispatchOwed`); with the caller's `tx`, the caller delivers what it is
+ * handed in `owedAfterCommit` once ITS transaction commits.
+ *
  * NOT A GOVERNANCE GATE. This door writes; deciding whether an agent MAY write
  * is the caller's job, exactly as it is for `recordSessionSpawn` and the
  * blocked-by producer. The MCP and Hub REST doors run `checkPermissionOrPropose`
@@ -66,6 +74,7 @@ import {
   type RunFenceActor,
   type RunFenceCause,
 } from "@synap/database";
+import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import { enrollRoomMember } from "../messaging/enroll-room-member.js";
 import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
 import {
@@ -73,6 +82,10 @@ import {
   tellRoomOfChildAct,
   type RemoveAs,
 } from "./child-run-acts.js";
+import {
+  FOCUS_SESSION_AGENT_HAND_ACTION,
+  FOCUS_SESSION_SUBJECT_TYPE,
+} from "./lifecycle-events.js";
 
 /** A transaction of the pool: the caller's, when one act writes several doors (a reassign). */
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -106,6 +119,12 @@ export interface AttachSessionAgentParams {
    * commits (a rollback then marks nothing). Required with `tx`.
    */
   settledAfterCommit?: string[];
+  /**
+   * With `tx`: the hand-off fact this attach owed is pushed here, for the
+   * caller to deliver (`dispatchOwed`) once ITS transaction commits. Absent,
+   * the outbox sweeper delivers it.
+   */
+  owedAfterCommit?: OwedEvent[];
 }
 
 export type AttachSessionAgentResult =
@@ -130,12 +149,39 @@ export async function attachSessionAgent(
   const role = params.role?.trim() || null;
 
   let expiredHandOffs: string[] = [];
+  let owed: OwedEvent | null = null;
+  /** The hand-off fact, owed in the hand's own locked transaction. */
+  const oweHanded = async (
+    tx: Tx,
+    workspaceId: string | null,
+    rehanded: boolean
+  ): Promise<void> => {
+    owed = await oweEvent(tx, {
+      subjectType: FOCUS_SESSION_SUBJECT_TYPE,
+      action: FOCUS_SESSION_AGENT_HAND_ACTION,
+      subjectId: sessionId,
+      userId,
+      workspaceId,
+      sessionId,
+      source: "api",
+      data: {
+        sessionId,
+        agentUserId: trimmed,
+        role,
+        rehanded,
+        viaProposalId: params.viaProposalId ?? null,
+        handedAt: new Date().toISOString(),
+      },
+      delivery: "full",
+    });
+  };
   const body = async (tx: Tx): Promise<AttachSessionAgentResult> => {
     const [locked] = await tx
       .select({
         agentIds: focusSessions.agentIds,
         channelId: focusSessions.channelId,
         metadata: focusSessions.metadata,
+        workspaceId: focusSessions.workspaceId,
       })
       .from(focusSessions)
       .where(
@@ -178,6 +224,7 @@ export async function attachSessionAgent(
             metadata: markHandedAtSql([trimmed], undefined, { role }),
           })
           .where(eq(focusSessions.id, sessionId));
+        await oweHanded(tx, locked.workspaceId ?? null, true);
         return {
           status: "attached",
           agentIds: current,
@@ -199,16 +246,19 @@ export async function attachSessionAgent(
         metadata: markHandedAtSql([trimmed], undefined, { role }),
       })
       .where(eq(focusSessions.id, sessionId));
+    await oweHanded(tx, locked.workspaceId ?? null, false);
 
     return { status: "attached", agentIds: next, added: true };
   };
   if (params.tx) {
     const result = await body(params.tx);
     params.settledAfterCommit?.push(...expiredHandOffs);
+    if (owed) params.owedAfterCommit?.push(owed);
     return result;
   }
   const result = await db.transaction(body);
   markProposalNotificationsActioned(expiredHandOffs);
+  if (owed) await dispatchOwed(owed);
   return result;
 }
 
@@ -344,9 +394,10 @@ function tellChildAct(
  * Answers each half as its own door would.
  *
  * With the caller's `tx` (a door that writes the rest of its patch in the
- * same transaction), nothing is said or marked until the caller runs
- * `afterCommit()` once that transaction committed: a rollback leaves no room
- * line and no notification marked done. Without it, this runs it itself.
+ * same transaction), nothing is said, marked or delivered until the caller
+ * runs `afterCommit()` once that transaction committed: a rollback leaves no
+ * room line, no notification marked done and no hand-off fact (it was owed
+ * in the rolled-back transaction). Without it, this runs it itself.
  */
 export async function reassignSessionAgent(params: {
   sessionId: string;
@@ -372,6 +423,7 @@ export async function reassignSessionAgent(params: {
     ...(params.viaProposalId ? { key: params.viaProposalId } : {}),
   };
   const settled: string[] = [];
+  const owed: OwedEvent[] = [];
   const body = async (tx: Tx) => {
     const attached = await attachSessionAgent({
       sessionId: params.sessionId,
@@ -381,6 +433,7 @@ export async function reassignSessionAgent(params: {
       ...(params.role !== undefined ? { role: params.role } : {}),
       tx,
       settledAfterCommit: settled,
+      owedAfterCommit: owed,
     });
     if (attached.status === "not_found")
       return { attached, detached: { status: "not_found" } as const };
@@ -396,6 +449,7 @@ export async function reassignSessionAgent(params: {
   const out = params.tx ? await body(params.tx) : await db.transaction(body);
   const afterCommit = async (): Promise<void> => {
     markProposalNotificationsActioned(settled);
+    if (owed.length > 0) await dispatchOwed(owed);
     if (out.detached.status === "detached" && out.detached.removed) {
       await tellChildAct(params.sessionId, fence, out.detached.fenced);
     }

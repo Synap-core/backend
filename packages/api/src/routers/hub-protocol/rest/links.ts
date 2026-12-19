@@ -31,6 +31,7 @@ import {
 } from "../../../services/links/links-service.js";
 import {
   addSessionBlocker,
+  RELEASE_DIFFERS_ERROR,
   validateSessionBlocker,
 } from "../../../services/focus-sessions/session-blocked-by.js";
 import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
@@ -45,6 +46,9 @@ import {
 } from "../../../services/links/dependency-links.js";
 import {
   isWorkLinkType,
+  parseReleaseOn,
+  RELEASE_ON_KEY,
+  RELEASE_ON_PROBLEM,
   type WorkLinkType,
 } from "@synap-core/types/connections";
 
@@ -206,6 +210,7 @@ const BLOCKER_REFUSALS = {
   self_blocker: { status: 400, error: "A session cannot be blocked by itself" },
   not_found: { status: 404, error: "Session not found" },
   cycle: { status: 400, error: DEPENDENCY_CYCLE_ERROR },
+  release_differs: { status: 409, error: RELEASE_DIFFERS_ERROR },
 } as const;
 
 const CreateLinkRequestSchema = z.object({
@@ -333,16 +338,24 @@ export function registerLinksRoutes(app: HubHono): void {
     // in, so a filed proposal's `workspaceId` always matches the edge it
     // would create. Populated below only for `blocked_by`.
     let blockedByWorkspaceId: string | null = null;
-    if (isBlockedBy) {
-      // `addSessionBlocker` always writes `metadata: {}` — no real caller
-      // (IS, CLI, browser) sends metadata with blocked_by today, so refusing
-      // it is not a behaviour cut; forwarding it would need a producer change
-      // outside this door, and silently dropping it is not an option.
-      if (parsed.data.metadata !== undefined) {
+    // The one metadata a session → session `blocked_by` takes: `releaseOn`,
+    // the PR whose merge releases it (the same parser as the MCP door's
+    // `<id>:pr:<owner/name>#<n>`). Anything else is refused, never dropped.
+    let releaseOn: string | null = null;
+    if (isBlockedBy && parsed.data.metadata !== undefined) {
+      const meta = parsed.data.metadata;
+      const keys = Object.keys(meta);
+      if (keys.some((k) => k !== RELEASE_ON_KEY)) {
         return c.json(
-          { error: "blocked_by links do not support metadata" },
+          {
+            error: `blocked_by links between sessions take no metadata but ${RELEASE_ON_KEY}`,
+          },
           400
         );
+      }
+      if (keys.length > 0) {
+        releaseOn = parseReleaseOn(meta[RELEASE_ON_KEY]);
+        if (!releaseOn) return c.json({ error: RELEASE_ON_PROBLEM }, 400);
       }
     }
     // `spawned_from` metadata is written ONLY by its producer
@@ -399,6 +412,7 @@ export function registerLinksRoutes(app: HubHono): void {
         sessionId: parsed.data.fromId,
         blockerSessionId: parsed.data.toId,
         userId,
+        ...(releaseOn ? { releaseOn } : {}),
       });
       if (!valid.ok) {
         const refusal = BLOCKER_REFUSALS[valid.reason];
@@ -550,6 +564,7 @@ export function registerLinksRoutes(app: HubHono): void {
           toType: parsed.data.toType,
           toId: parsed.data.toId,
           linkType: parsed.data.linkType,
+          ...(releaseOn ? { metadata: { [RELEASE_ON_KEY]: releaseOn } } : {}),
         },
       });
       if ("denied" in perm && perm.denied) {
@@ -585,6 +600,7 @@ export function registerLinksRoutes(app: HubHono): void {
           sessionId: parsed.data.fromId,
           blockerSessionId: parsed.data.toId,
           userId,
+          ...(releaseOn ? { releaseOn } : {}),
         });
         if (!result.linked) {
           const refusal = BLOCKER_REFUSALS[result.reason];

@@ -29,7 +29,12 @@ const REVIEWER = "u-reviewer";
 
 beforeAll(async () => {
   pg = new PGlite();
-  for (const t of [schema.proposals, schema.lifecycleTransitionOutbox]) {
+  // A review (approved / rejected) also owes its fact in the move's statement.
+  for (const t of [
+    schema.proposals,
+    schema.lifecycleTransitionOutbox,
+    schema.eventOutbox,
+  ]) {
     await pg.exec(ddlFor(t as unknown as PgTable));
   }
   db = drizzle(pg, { schema });

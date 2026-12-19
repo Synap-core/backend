@@ -39,7 +39,8 @@
  * other source the install is refused FORBIDDEN RENDERER_BUNDLE_ROOM_NOT_SYNAP,
  * nothing written. The room-ticket door checks it again. The same holds for
  * a conversation's READS (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`: `chat.channel`,
- * `chat.messages`, `chat.members`, `chat.mentionables`, `chat.search` in
+ * `chat.messages`, `chat.members`, `chat.mentionables`, `chat.search`, and
+ * from frame contract 49 a session room's cards `sessions.room`, in
  * `requires.bridgeOps`) and the room's read mark (the live op
  * `chat.markRead`, frame contract 37): from any other
  * source the install is refused RENDERER_BUNDLE_ROOM_NOT_SYNAP, and the
@@ -462,8 +463,10 @@ async function installTimed(
             userId: options.userId,
             tx,
             // A bundle states its cells whole: no writes declared = none;
-            // its reads are the bundle's read ops (`bundleDeclaredReads`).
+            // its reads are the bundle's read ops (`bundleDeclaredReads`),
+            // held to the read ceiling, not to a hand-written 50 (cc552a04).
             reads,
+            bundleReads: true,
             writes: writesByKey.get(cell.key) ?? null,
             ...(roomCells.includes(cell.key)
               ? { liveRoomAllowed: true as const }

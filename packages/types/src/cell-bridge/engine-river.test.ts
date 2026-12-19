@@ -18,7 +18,6 @@ import {
   engineRiverFoldCopies,
   engineRiverMembers,
   engineRiverModel,
-  engineRiverPickHoldsPerson,
   engineRiverPickId,
   engineRiverWhenOf,
   parseEngineRiverPick,
@@ -313,14 +312,13 @@ describe("engineRiverModel", () => {
   const counts = (c: 0 | 1 | 2) =>
     Object.fromEntries(model.columns[c].map((b) => [b.key, b.count]));
 
-  it("counts the three columns in the river's order, the person's processes in When and in a process run", () => {
+  it("counts only automations in the three columns, in the river's order; the person's processes apart", () => {
     expect(model.columns[0].map((b) => b.key)).toEqual([
       "schedule",
       "created",
       "changes",
       "outside",
       "hand",
-      "person",
     ]);
     expect(counts(0)).toEqual({
       schedule: 38,
@@ -328,7 +326,6 @@ describe("engineRiverModel", () => {
       changes: 11,
       outside: 10,
       hand: 30,
-      person: 70,
     });
     expect(model.columns[1].map((b) => b.key)).toEqual([
       "run",
@@ -350,9 +347,9 @@ describe("engineRiverModel", () => {
       changed: 7,
       message: 8,
       outside: 8,
-      process: 108,
+      process: 38,
     });
-    expect(model.skip).toBe(70);
+    expect(model.personStarted).toBe(70);
     expect(model.nothing).toBe(1);
     expect(model.unclassified).toBe(0);
   });
@@ -378,7 +375,7 @@ describe("engineRiverModel", () => {
     expect(m.unclassified).toBe(1);
   });
 
-  it("names the members of a box and a band; the person's ribbon holds no automation", () => {
+  it("names the members of a box and a band", () => {
     const box: EngineRiverPick = { kind: "box", column: 1, key: "propose" };
     expect(engineRiverMembers(model, box)).toHaveLength(11);
     const band = model.bands.find(
@@ -392,11 +389,28 @@ describe("engineRiverModel", () => {
         target: "written",
       })
     ).toHaveLength(band.count);
-    expect(engineRiverMembers(model, { kind: "skip" })).toEqual([]);
-    expect(
-      engineRiverPickHoldsPerson({ kind: "box", column: 2, key: "process" })
-    ).toBe(true);
-    expect(engineRiverPickHoldsPerson(box)).toBe(false);
+  });
+
+  it("each box counts exactly the automations it holds: a process run is never inflated by the person's processes", () => {
+    for (const column of [0, 1, 2] as const)
+      for (const b of model.columns[column])
+        expect(
+          engineRiverMembers(model, { kind: "box", column, key: b.key })
+        ).toHaveLength(b.count);
+    // "Run by hand" is automations (a manual trigger): it stays in When with its count; only the
+    // processes a person starts with no automation in between leave the river.
+    const hand = engineRiverMembers(model, {
+      kind: "box",
+      column: 0,
+      key: "hand",
+    });
+    expect(hand).toHaveLength(30);
+    expect(hand.every((n) => n.type === "automation")).toBe(true);
+    expect(hand.every((n) => n.trigger?.type === "manual")).toBe(true);
+    const none = engineRiverModel(founderAnswer(0));
+    expect(none.personStarted).toBe(0);
+    expect(none.columns).toEqual(model.columns);
+    expect(none.bands).toEqual(model.bands);
   });
 
   it("says the kinds a new record is of, most first", () => {
@@ -414,15 +428,21 @@ describe("engineRiverModel", () => {
 });
 
 describe("a river pick as a map selection id", () => {
-  it("round-trips a box, a band and the ribbon, and refuses what names none", () => {
+  it("round-trips a box and a band, and refuses what names none (the person's ribbon is gone)", () => {
     const picks: EngineRiverPick[] = [
       { kind: "box", column: 0, key: "schedule" },
       { kind: "band", column: 1, source: "alone", target: "process" },
-      { kind: "skip" },
     ];
     for (const p of picks)
       expect(parseEngineRiverPick(engineRiverPickId(p))).toEqual(p);
-    for (const bad of ["", "box:3:x", "box:1", "band:2:a:b", "lane:0:x"])
+    for (const bad of [
+      "",
+      "skip",
+      "box:3:x",
+      "box:1",
+      "band:2:a:b",
+      "lane:0:x",
+    ])
       expect(parseEngineRiverPick(bad)).toBeNull();
   });
 });

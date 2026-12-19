@@ -23,9 +23,10 @@
 /**
  * Every failure class, in the order the two classifiers reach for them.
  *
- * The first six are DISPATCH outcomes (`classifyDispatchFailure`); the rest
- * classify a proposal APPLY, or are the send door's own refusal before it sends
- * (`not_connected`); dispatch never returns them. They share
+ * The first six, `rate_limited` and `provider_setup` are DISPATCH outcomes
+ * (`classifyDispatchFailure`); the rest classify a proposal APPLY, or are the
+ * send door's own refusal before it sends (`not_connected`); dispatch never
+ * returns them. They share
  * one union deliberately — a second parallel enum would be a fork of the one
  * table both sides read.
  *
@@ -43,6 +44,12 @@
  *   do_not_contact — the recipient person is marked do not contact: the send
  *                    door refuses every message to them (founder, 2026-11-09)
  *                                                               → no action
+ *   rate_limited   — the other service asked to wait (an HTTP 429): a retry
+ *                    clears it, after the time it named        → WAIT, RETRY
+ *   provider_setup — the other service refuses because something is not
+ *                    switched on ON ITS SIDE (Google's "API has not been used
+ *                    in project … enable it by visiting …"): whoever owns
+ *                    that account turns it on                  → PROVIDER SETUP
  *   missing_field  — the request declared a parameter it never supplied → FILL
  *   validation     — the supplied values are not valid for the target
  *   conflict       — the target changed under the proposal (stale/duplicate)
@@ -67,6 +74,11 @@ export const FAILURE_ERROR_CLASSES = [
   // Added 2026-11-09 (do-not-contact at the send door), same rule as
   // kind_missing: an older client reads it as unknown and says so.
   "do_not_contact",
+  // Added 2026-12-18 (Sources wave 9783abbc, defect 5), same rule as
+  // kind_missing. Both are DISPATCH outcomes: a 429 was `transient` before,
+  // a provider-side setup refusal was `provider`.
+  "rate_limited",
+  "provider_setup",
   "unknown",
 ] as const;
 
@@ -80,4 +92,107 @@ export function isFailureErrorClass(
     typeof value === "string" &&
     (FAILURE_ERROR_CLASSES as ReadonlyArray<string>).includes(value)
   );
+}
+
+/**
+ * What a person does about a failed SOURCE (a connection that brings records
+ * in: a sync run, a read): ONE remedy from this closed set, never a raw
+ * error string (Sources wave 9783abbc, defect 5). Each remedy has at most one
+ * action, drawn by the client:
+ *
+ *   reconnect      — the account is dead or absent: connect it again.
+ *   provider_setup — something must be turned on on the provider's side (the
+ *                    link to do it, when the provider named one).
+ *   permission     — a permission the person can grant: its request is open.
+ *   rate_limit     — the provider asked to wait; the pod retries after it.
+ *   temporary      — a temporary problem; the pod retries on its own.
+ *   our_bug        — nothing the person does fixes it: the fault is Synap's
+ *                    (founder default 1: a failure nobody classified is ours).
+ */
+export const SOURCE_REMEDIES = [
+  "reconnect",
+  "provider_setup",
+  "permission",
+  "rate_limit",
+  "temporary",
+  "our_bug",
+] as const;
+
+export type SourceRemedy = (typeof SOURCE_REMEDIES)[number];
+
+/** Is this raw value a `SourceRemedy` this build knows? */
+export function isSourceRemedy(value: unknown): value is SourceRemedy {
+  return (
+    typeof value === "string" &&
+    (SOURCE_REMEDIES as ReadonlyArray<string>).includes(value)
+  );
+}
+
+/**
+ * class → remedy, TOTAL over `FailureErrorClass`: a class added above and not
+ * placed here stops the build. `permission` is the one class whose remedy
+ * depends on the failure itself (see {@link remedyOf}); it is listed here as
+ * its remedy WITH a door.
+ */
+const REMEDY_OF_CLASS: Readonly<Record<FailureErrorClass, SourceRemedy>> = {
+  auth: "reconnect",
+  no_connection: "reconnect",
+  not_connected: "reconnect",
+  provider_setup: "provider_setup",
+  permission: "permission",
+  rate_limited: "rate_limit",
+  transient: "temporary",
+  // Nothing the person can do: a wrong target, a refused value, a provider
+  // refusal no setting explains, a class nobody could name. Ours to fix.
+  target_missing: "our_bug",
+  kind_missing: "our_bug",
+  provider: "our_bug",
+  do_not_contact: "our_bug",
+  missing_field: "our_bug",
+  validation: "our_bug",
+  conflict: "our_bug",
+  unknown: "our_bug",
+};
+
+/**
+ * The ONE remedy of a source failure. `hasDoor` = the failure carries a fix the
+ * person can perform (an enable link or an open enable request): a
+ * `permission` refusal without one (a code skill the gate refuses, a
+ * capability nobody can turn on from here) is ours, never "ask for a
+ * permission" with nothing to ask.
+ */
+export function remedyOf(
+  errorClass: FailureErrorClass,
+  opts: { hasDoor: boolean }
+): SourceRemedy {
+  if (errorClass === "permission" && !opts.hasDoor) return "our_bug";
+  return REMEDY_OF_CLASS[errorClass];
+}
+
+/**
+ * remedy → whether it clears by itself, TOTAL over `SourceRemedy`: a remedy
+ * added above and not placed here stops the build.
+ */
+const REMEDY_WAITS: Readonly<Record<SourceRemedy, boolean>> = {
+  // The provider asked to wait; the pod retries after it.
+  rate_limit: true,
+  // A temporary problem; the pod retries on its own.
+  temporary: true,
+  // A person must act, or the fault is ours to fix: it is a failure.
+  reconnect: false,
+  provider_setup: false,
+  permission: false,
+  our_bug: false,
+};
+
+/**
+ * Whether a source failing with this remedy is WAITING rather than failed:
+ * the failure clears by itself (a rate limit, a temporary problem) while the
+ * source keeps progressing. The ONE derivation of the source's state word
+ * ("Waiting", neutral) against "Failed" (Sources dogfood round 3, 19 Dec 2026:
+ * a rate-limited source that was still bringing records in showed a red
+ * "Failed"). Read by the Source page's state and the Sources grid alike.
+ */
+export function remedyWaits(remedy: SourceRemedy): boolean {
+  return REMEDY_WAITS[remedy];
 }

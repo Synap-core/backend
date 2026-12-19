@@ -151,7 +151,9 @@ describe("the trigger menu only offers fireable patterns", () => {
       "packages/api/src/services/observations/record-observation.ts"
     );
     expect(
-      /automation-trigger-match[\s\S]{0,300}?eventType:\s*input\.type/.test(
+      // The observation's trigger reactor forwards the owed fact's own type
+      // (`payload.observationType`, the type its door recorded).
+      /automation-trigger-match[\s\S]{0,300}?eventType:\s*payload\.observationType\b/.test(
         src
       ),
       "Observations no longer forward `obs.type` raw — the reserved phases may " +

@@ -24,8 +24,14 @@ import {
 } from "../connection-health/notify-connector-unhealthy.js";
 import {
   isFailureErrorClass,
+  remedyOf,
   type FailureErrorClass,
+  type SourceRemedy,
 } from "@synap-core/types/failures";
+import {
+  classifyFailureText,
+  dispatchFailureDetail,
+} from "../../connectors/dispatch-failure-detail.js";
 import type { SyncGraph, SyncGraphEntity } from "./sync-graph.js";
 import type { db } from "@synap/database";
 import type { SyncSkipCounts } from "./sync-skips.js";
@@ -59,6 +65,11 @@ export type SyncCounts = {
   created: number;
   merged: number;
   skipped: number;
+  /**
+   * Records a steady run read again that changed nothing (no fact owed):
+   * checked, not merged. Absent when none (and on state written before it).
+   */
+  unchanged?: number;
   /**
    * `skipped` per reason: the mapping's rule or the cause (`SKIP_REASONS`, or
    * `skip_when:<condition>` for an author's rule). Absent on state written
@@ -264,6 +275,31 @@ export interface SyncFailure {
    * when none could be filed; the `next` link still says where to enable.
    */
   enableProposalId?: string;
+  /**
+   * What the person does about it: ONE remedy from the closed set
+   * (`SOURCE_REMEDIES`, Sources wave 9783abbc defect 5), never the raw error.
+   * Stored by the run that failed (`syncFailureRemedy`); derived the same way
+   * for state written before it existed.
+   */
+  remedy?: SourceRemedy;
+  /** `rate_limited`: when the provider said to try again (ISO). The scheduler waits until then. */
+  retryAt?: string;
+  /** `provider_setup`: the provider's own link to turn the missing thing on. */
+  setupUrl?: string;
+}
+
+/**
+ * The ONE remedy of a sync failure: its class, and whether it carries a fix
+ * the person can perform (an enable link or an open enable request). A
+ * refusal with no door is ours, never "ask for a permission" with nothing to
+ * ask (a code skill the gate refuses).
+ */
+export function syncFailureRemedy(
+  failure: Pick<SyncFailure, "errorClass" | "next" | "enableProposalId">
+): SourceRemedy {
+  return remedyOf(failure.errorClass, {
+    hasDoor: !!failure.next || !!failure.enableProposalId,
+  });
 }
 
 /** A provider read that did not produce data — carries the verb for the report. */
@@ -284,12 +320,22 @@ export class SyncReadError extends Error {
  * where the executor had nothing to say.
  *
  *   deny      → `permission`: the gate refused the verb (today: its pack is
- *               installed but not approved). Carries the `enable` link.
+ *               installed but not approved). Carries the `enable` link; a
+ *               deny with neither a link nor an open request carries no door,
+ *               so its remedy is ours (`syncFailureRemedy`).
  *   not_found → `target_missing`: no such verb on THIS connection's tool.
- *   error     → the executor's `errorClass`, with its `connect` block.
+ *   error     → the executor's `errorClass`, with its `connect` block, a rate
+ *               limit's `retryAt` and a provider setup's own link (read from
+ *               the message here when the executor did not carry it: a code
+ *               skill's failure keeps only its class and message).
  *   run with a failed envelope → the envelope's class, else `provider`.
+ * `provider` = the provider the read targeted (the setup link must be on its
+ * domain).
  */
-export function classifySyncRead(cap: ExecuteCapabilityResult): SyncFailure {
+export function classifySyncRead(
+  cap: ExecuteCapabilityResult,
+  provider?: string
+): SyncFailure {
   if (cap.kind === "deny") {
     const offer = cap.enableProposal;
     return {
@@ -302,11 +348,25 @@ export function classifySyncRead(cap: ExecuteCapabilityResult): SyncFailure {
   }
   if (cap.kind === "not_found") return { errorClass: "target_missing" };
   if (cap.kind === "error") {
+    // A failure that arrived without its class (a code skill's in-skill
+    // provider call) is classified from its text before it is called
+    // unknown: a rate limit must never read as one item's own failure.
+    const errorClass =
+      cap.errorClass ??
+      classifyFailureText(cap.message) ??
+      (isConnectionAuthError(cap.message) ? "auth" : "unknown");
+    const detail = dispatchFailureDetail({
+      errorClass,
+      message: cap.message,
+      provider: cap.providerRef ?? provider,
+    });
+    const retryAt = cap.retryAt ?? detail.retryAt;
+    const setupUrl = cap.setupUrl ?? detail.setupUrl;
     return {
-      errorClass:
-        cap.errorClass ??
-        (isConnectionAuthError(cap.message) ? "auth" : "unknown"),
+      errorClass,
       ...(cap.enable ? { next: cap.enable } : {}),
+      ...(retryAt ? { retryAt } : {}),
+      ...(setupUrl ? { setupUrl } : {}),
     };
   }
   const env = (cap.kind === "run" ? cap.result : undefined) as
@@ -315,7 +375,11 @@ export function classifySyncRead(cap: ExecuteCapabilityResult): SyncFailure {
     return { errorClass: env.errorClass };
   }
   const message = typeof env?.error === "string" ? env.error : undefined;
-  return { errorClass: isConnectionAuthError(message) ? "auth" : "provider" };
+  return {
+    errorClass:
+      classifyFailureText(message) ??
+      (isConnectionAuthError(message) ? "auth" : "provider"),
+  };
 }
 
 /**
@@ -351,7 +415,9 @@ export async function readVerbPage(
     observability: "mirror",
   });
   const err = capErrorMessage(cap);
-  if (err) throw new SyncReadError(err, verbId, classifySyncRead(cap));
+  if (err) {
+    throw new SyncReadError(err, verbId, classifySyncRead(cap, ctx.provider));
+  }
   if (cap.kind !== "run") {
     // `dry-run` / `proposed`: suppressProposal should make these impossible;
     // if one arrives the verb is governed in a way a mirror cannot satisfy.

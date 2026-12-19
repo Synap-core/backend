@@ -31,7 +31,7 @@ import {
 } from "../schemas/visual-identity.js";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import { auditLog } from "../utils/audit-log.js";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { paginatedInput, buildPaginatedResponse } from "../utils/pagination.js";
 import { ownerPrivateVisibleWhere } from "../utils/user-visible-where.js";
 import { projectMemberBranch } from "../access/project-visibility.js";
@@ -834,40 +834,55 @@ export const projectsRouter = router({
         return { status: "proposed" as const, proposalId: perm.proposalId };
       }
 
-      const result = await setProjectAutomationMembership({
-        db,
-        projectId: input.projectId,
-        automationId: input.automationId,
-        // The EDGE belongs to the project's workspace, not the caller's lens —
-        // it is what scopes the edge for every later read.
-        workspaceId: project.workspaceId,
-        member: input.member,
-        actingUserId: ctx.userId,
+      // The edge and its fact commit together (durable events W-d, E-β2): a
+      // composition change IS a project update — without its fact it was
+      // audited but invisible to the event spine, so nothing downstream
+      // (feeds, detectors, cache invalidation) could see an automation join
+      // or leave a container. `update` owes it; this door must too.
+      const out = await db.transaction(async (tx) => {
+        const set = await setProjectAutomationMembership({
+          db: tx,
+          projectId: input.projectId,
+          automationId: input.automationId,
+          // The EDGE belongs to the project's workspace, not the caller's
+          // lens — it is what scopes the edge for every later read.
+          workspaceId: project.workspaceId,
+          member: input.member,
+          actingUserId: ctx.userId,
+        });
+        if (!set.ok) return set;
+        return {
+          ok: true as const,
+          owed: await oweEvent(tx, {
+            subjectType: "project",
+            action: "update",
+            subjectId: input.projectId,
+            userId: ctx.userId,
+            workspaceId: project.workspaceId ?? null,
+            agentUserId: ctx.agentUserId ?? null,
+            sessionId: ctx.sessionId ?? null,
+            data: {},
+            delivery: "full",
+          }),
+        };
       });
-      if (!result.ok) {
-        throw new TRPCError({ code: "NOT_FOUND", message: result.reason });
+      if (!out.ok) {
+        throw new TRPCError({ code: "NOT_FOUND", message: out.reason });
       }
+      const { owed } = out;
 
-      auditLog({
+      // The audit row IS the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "project",
         action: "update",
         phase: "completed",
         subjectId: input.projectId,
         userId: ctx.userId,
         workspaceId: project.workspaceId ?? undefined,
+        id: owed.id,
+        timestamp: owed.at,
       });
-
-      // A composition change IS a project update — without this it was audited
-      // but invisible to the event spine, so nothing downstream (feeds,
-      // detectors, cache invalidation) could see an automation join or leave a
-      // container. `update` emits it; this door must too.
-      emitSideEffects({
-        subjectType: "project",
-        action: "update",
-        subjectId: input.projectId,
-        userId: ctx.userId,
-        workspaceId: project.workspaceId ?? undefined,
-      });
+      await dispatchOwed(owed);
 
       return { status: "updated" as const };
     }),

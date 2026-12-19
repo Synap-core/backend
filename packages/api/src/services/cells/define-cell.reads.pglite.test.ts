@@ -42,6 +42,10 @@ vi.mock("../../utils/domain-event-bridge.js", () => ({
 }));
 
 import { widgetDefinitions, widgetDefinitionVersions } from "@synap/database";
+import {
+  CELL_BRIDGE_DECLARED_MAX,
+  CELL_BRIDGE_READ_OPS,
+} from "@synap-core/types/cell-bridge";
 import { defineCell } from "./define-cell.js";
 
 const BASIC =
@@ -155,5 +159,33 @@ describe.each([
     expect(await readsOf("generated:stated", ws)).toEqual([
       { op: "documents.get" },
     ]);
+  });
+});
+
+describe("defineCell reads: the cap (finding cc552a04)", () => {
+  /** More distinct ceiling reads than a hand-written declaration may hold. */
+  const many = Object.keys(CELL_BRIDGE_READ_OPS)
+    .slice(0, CELL_BRIDGE_DECLARED_MAX + 5)
+    .map((op) => ({ op }));
+
+  it("a hand-written declaration over 50 is still refused, nothing written", async () => {
+    expect(many.length).toBe(CELL_BRIDGE_DECLARED_MAX + 5);
+    await expect(
+      define("generated:many", WS, SOURCE_V1, { reads: many })
+    ).rejects.toThrow(
+      `\`reads\` holds at most ${CELL_BRIDGE_DECLARED_MAX} entries.`
+    );
+    const r = await h.client!.query<{ n: number }>(
+      `select count(*)::int as n from widget_definitions`
+    );
+    expect(r.rows[0]!.n).toBe(0);
+  });
+
+  it("a renderer bundle's declaration (bundleReads) over 50 and within the ceiling is stored whole", async () => {
+    await define("generated:bundle", WS, SOURCE_V1, {
+      reads: many,
+      bundleReads: true,
+    });
+    expect(await readsOf("generated:bundle", WS)).toEqual(many);
   });
 });

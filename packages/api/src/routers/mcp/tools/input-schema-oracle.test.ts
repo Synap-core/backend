@@ -34,6 +34,8 @@ const VACUOUS_KEYS =
   "propertyNames {type: string} holds for every JSON object key";
 const NULLABLE =
   "a nullable is written type: [t, 'null'] (same meaning as the anyOf zod emits)";
+const BRIEF_READ =
+  "the brief session read (design de186594 B1): detail 'brief', a capped projection of the packet for a fresh conversation; the detail description shortened to one line so the entry profile stays inside its token budget, after the manifest was frozen";
 const TEXT_EDITS =
   "textEdits added to the patch in ac87e604, after the manifest was frozen";
 
@@ -113,7 +115,15 @@ const DOCUMENT_AT =
 const RELAY_ANY_OWNER =
   "synap_relay_answer relays a pod question from any owner agent, named by its id or `Q-<id8>` (plan b4e8769a A8, backend#2027), after the manifest was frozen";
 
+const ROUND_TWO =
+  "round 2 of the wave 2 dogfood (18 Dec 2026): a relations read may include the links let go (`includeReleased`), and a blocker removal says why (`removeBlockedByReason`), after the manifest was frozen";
+
+const RELEASE_ON_PR =
+  "a session blocker can be released by a PR's merge (`<id>:pr:<owner/name>#<n>`; wave One wake door, D6a), after the manifest was frozen";
+
 const ACCEPTED: Record<string, string> = {
+  "synap_get_relations.properties.includeReleased": ROUND_TWO,
+  "synap_update_session.properties.removeBlockedByReason": ROUND_TWO,
   "synap_get_document.properties.at": DOCUMENT_AT,
   "synap_create_cell.properties.contentKind.enum": BAR_KIND,
   "synap_create_cell.properties.contentKind.description": BAR_KIND,
@@ -167,6 +177,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_update_session.properties.addAgentId.description": WORK_FIT,
   "synap_update_session.properties.removeAgentId": WORK_FIT,
   "synap_update_session.properties.removeAs": CHILD_ACTS,
+  "synap_update_session.properties.addBlockedBySessionIds.description":
+    RELEASE_ON_PR,
   "synap_set_start_page.properties.documentId": HOME_ANY_SURFACE,
   "synap_set_start_page.properties.projectId": HOME_ANY_SURFACE,
   "synap_set_start_page.properties.workspaceId.description": HOME_ANY_SURFACE,
@@ -243,6 +255,8 @@ const ACCEPTED: Record<string, string> = {
   ),
   "synap_create_view.properties.initialContent.description":
     "no default kind bento (7 Dec 2026): the text named no content-update door; synap_place_on_board and synap_update_view_content both change a board",
+  "synap_get_session.properties.detail.enum": BRIEF_READ,
+  "synap_get_session.properties.detail.description": BRIEF_READ,
   "synap_create_view.properties.config.description":
     "the calendar's layout and the map view's config keys (wave View renderers 8 Dec 2026), after the manifest was frozen",
   ...Object.fromEntries(

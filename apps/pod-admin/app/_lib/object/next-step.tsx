@@ -6,6 +6,7 @@
  */
 
 import Link from "next/link";
+import { ObjectPageLink } from "../beside/beside-door";
 import { Button } from "@heroui/react";
 import {
   resolveActionLabel,
@@ -155,7 +156,7 @@ export function NextStepAction({
     "imperative"
   );
   return (
-    <Link
+    <ObjectPageLink
       href={href}
       aria-label={
         name
@@ -165,7 +166,7 @@ export function NextStepAction({
       className="text-[13px] font-medium text-foreground underline decoration-foreground/25 underline-offset-2 hover:decoration-foreground"
     >
       {label}
-    </Link>
+    </ObjectPageLink>
   );
 }
 

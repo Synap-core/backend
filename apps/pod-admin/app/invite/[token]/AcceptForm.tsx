@@ -55,7 +55,10 @@ import { ExitLink, externalProps, useIsPhone } from "../../../lib/exit-link";
 import { inviteT } from "./copy";
 import {
   acceptInviteRefusal,
+  acceptLabel,
   createAccountRefusal,
+  sharedRecordHref,
+  type SharedRecord,
   inviteLine,
   inviteTitle,
   isOwnershipSubject,
@@ -67,12 +70,15 @@ import {
 type InvitePreview =
   | {
       expired: false;
-      type: "workspace" | "pod";
+      type: "workspace" | "pod" | "project";
       inviterName: string;
       role: string;
       email: string;
       expiresAt: Date;
       workspaceName?: string;
+      /** A record shared by email (`project`). */
+      resourceTitle?: string | null;
+      resource?: SharedRecord | null;
     }
   | { expired: true };
 
@@ -129,6 +135,8 @@ function rememberCloudJoin(token: string, subject: OpenInvite): void {
         inviterName: subject.inviterName,
         role: subject.role,
         workspaceName: subject.workspaceName,
+        resourceTitle: subject.resourceTitle,
+        resource: subject.resource,
         email: subject.email,
       })
     );
@@ -188,6 +196,11 @@ export function AcceptForm({
 
   const done = useCallback(
     (preview: OpenInvite, signedIn: boolean, way?: SignInWay) => {
+      // A record shared by email: a signed-in guest lands on it, read-only.
+      if (preview.type === "project" && signedIn && preview.resource) {
+        window.location.assign(sharedRecordHref(preview.resource));
+        return;
+      }
       setState({
         status: "done",
         subject: preview,
@@ -263,6 +276,10 @@ export function AcceptForm({
         const session = joined ? await whoami() : null;
         const email = session?.identity.traits?.email;
         if (joined && email?.toLowerCase() === joined.email.toLowerCase()) {
+          if (joined.type === "project" && joined.resource) {
+            window.location.assign(sharedRecordHref(joined.resource));
+            return;
+          }
           setState({
             status: "done",
             subject: joined,
@@ -364,7 +381,7 @@ export function AcceptForm({
           isLoading={acceptMutation.isPending}
           onPress={() => void accept(preview)}
         >
-          Accept and join
+          {acceptLabel(preview)}
         </Button>
       </Shell>
     );

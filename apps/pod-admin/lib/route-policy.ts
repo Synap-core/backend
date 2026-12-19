@@ -213,6 +213,17 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // for a member, and a member's install is a request
   // (`personInstallsDirectly`, decided by the install rung). No reach.
   "/marketplace",
+  // Data › Documents (founder, 17 Dec 2026, plan v4 D5): every document the
+  // member can read. `documents.list` is floored on the caller
+  // (`accessScopeWhere`: their spaces and their own pod-wide documents;
+  // `filedDocumentWhere`: filed documents only), and its filters only
+  // narrow that floor (documents.list-filters.pglite.test: a viewer, a
+  // stranger and a member naming a space they are not in list none of
+  // another's). Space names come from `workspaces.list` (their
+  // memberships), never `adminListAll`. New document is `documents.create`,
+  // which re-checks the write on the resolved space (`assertWorkspaceWrite`).
+  // A row opens `/open/document/<id>`, which re-checks. No reach.
+  "/documents",
 ]);
 
 /**

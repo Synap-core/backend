@@ -17,6 +17,7 @@ import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
 import { resolveChannelLinkedObject } from "./linked-object.js";
 import { resolveChannelPlace } from "./place.js";
+import { assertContextChangeAllowed } from "./context-rebind.js";
 import { rosterReadFor } from "../../access/session-visibility.js";
 
 import { TRPCError } from "@trpc/server";
@@ -220,6 +221,28 @@ export const crudProcedures = {
             message: "Parent channel not found",
           });
         }
+
+        // The message a thread starts from is one of the PARENT's: a
+        // thread never hangs from a message of another room.
+        if (input.branchedFromMessageId) {
+          const [from] = await db
+            .select({ id: messages.id })
+            .from(messages)
+            .where(
+              and(
+                eq(messages.id, input.branchedFromMessageId),
+                eq(messages.channelId, input.parentChannelId)
+              )
+            )
+            .limit(1);
+          if (!from) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message:
+                "A thread starts from a message of the room it branches from.",
+            });
+          }
+        }
       }
 
       // Branch channel
@@ -237,6 +260,8 @@ export const crudProcedures = {
             branchedFromMessageId: input.branchedFromMessageId ?? null,
             branchPurpose: input.branchPurpose,
             agentConfig: input.agentConfig,
+            // The thread's name, when the caller gave one (it was dropped).
+            ...(input.title !== undefined ? { title: input.title } : {}),
             channelType: ChannelType.SUB_THREAD,
             status: ChannelStatus.ACTIVE,
           })
@@ -1147,13 +1172,18 @@ export const crudProcedures = {
         }));
       }
 
-      // Get branch tree if requested
+      // Get branch tree if requested: only the threads the viewer may read
+      // (the channel floor, `channelVisibilityWhere`), never another
+      // member's private sub-thread (its title, agent config, metadata).
       let branchTree: any = null;
       if (input.includeBranches) {
         const allBranches = await db.query.channels.findMany({
-          where: or(
-            eq(channels.id, input.channelId),
-            eq(channels.parentChannelId, input.channelId)
+          where: and(
+            or(
+              eq(channels.id, input.channelId),
+              eq(channels.parentChannelId, input.channelId)
+            ),
+            channelVisibilityWhere(ctx.userId)
           ),
         });
 
@@ -1231,6 +1261,17 @@ export const crudProcedures = {
       const channel = await assertChannelMembershipAccess(
         input.channelId,
         ctx.userId
+      );
+      // What the channel is ABOUT decides who reads it: a session's or an
+      // object's room keeps its context, only its owner (or an admin of its
+      // space) rebinds one, and only to an item they may read.
+      await assertContextChangeAllowed(
+        channel,
+        {
+          contextObjectType: input.contextObjectType,
+          contextObjectId: input.contextObjectId,
+        },
+        ctx
       );
 
       await db

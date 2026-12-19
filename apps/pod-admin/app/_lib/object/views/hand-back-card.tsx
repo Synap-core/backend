@@ -21,7 +21,7 @@
  */
 
 import { useState } from "react";
-import Link from "next/link";
+import { ObjectPageLink } from "../../beside/beside-door";
 import { AskAnswer } from "../../../(admin)/review/_lib/ask-answer";
 import { liveAskSlot } from "../../../(admin)/review/_lib/review-rows";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
@@ -48,7 +48,14 @@ export function useSessionHandBack(sessionId: string, enabled: boolean) {
   return { signals, handBack: sessionHandBack(sessionAskRows(read)) };
 }
 
-export function HandBackCard({ sessionId }: { sessionId: string }) {
+export function HandBackCard({
+  sessionId,
+  channelId = null,
+}: {
+  sessionId: string;
+  /** The session's room: the question's conversation door opens it beside. */
+  channelId?: string | null;
+}) {
   const t = objectViewsT();
   const { signals, handBack } = useSessionHandBack(sessionId, true);
   // Answered here: gone until a read newer than the answer says otherwise.
@@ -100,6 +107,7 @@ export function HandBackCard({ sessionId }: { sessionId: string }) {
         onSettled={settle}
         onClose={settle}
         sessionDoor={false}
+        roomId={channelId}
       />
       {unblocks && (
         <p
@@ -127,9 +135,9 @@ function RefDoor({ item }: { item: HandBackRef }) {
     <span className="flex min-h-6 min-w-0 items-center gap-2">
       <Icon aria-hidden className="h-4 w-4 shrink-0 text-foreground/50" />
       {href ? (
-        <Link href={href} className={DOOR}>
+        <ObjectPageLink href={href} className={DOOR}>
           {name}
-        </Link>
+        </ObjectPageLink>
       ) : (
         <span className="text-[13px] text-foreground/80">{name}</span>
       )}

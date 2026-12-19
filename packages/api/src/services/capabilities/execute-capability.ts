@@ -279,6 +279,10 @@ export type ExecuteCapabilityResult =
       message: string;
       errorClass?: FailureErrorClass;
       providerRef?: string;
+      /** A `rate_limited` provider failure: when it said to try again (ISO). */
+      retryAt?: string;
+      /** A `provider_setup` provider failure: its own fix link (on its domain). */
+      setupUrl?: string;
       /**
        * A builtin verb's own refusal code (`VerbRefusal.code`: `PDF_ENGINE_OFF`,
        * `UNKNOWN_RECIPE`, …) for a program to branch on, as a deny's
@@ -2299,6 +2303,8 @@ async function runResolvedSkillInner(
       message: string;
       errorClass?: FailureErrorClass;
       providerRef?: string;
+      retryAt?: string;
+      setupUrl?: string;
       /** A builtin verb's own refusal code (`VerbRefusal.code`). */
       reasonCode?: string;
       /** Not sent and waiting: a LinkedIn action its account may not make today. */
@@ -2451,6 +2457,8 @@ async function runResolvedSkillInner(
           errorClass?: FailureErrorClass;
           providerRef?: string;
           held?: HeldSend;
+          retryAt?: string;
+          setupUrl?: string;
         };
         return {
           kind: "error",
@@ -2458,6 +2466,8 @@ async function runResolvedSkillInner(
           errorClass: env.errorClass,
           providerRef: env.providerRef,
           ...(env.held ? { held: env.held } : {}),
+          ...(env.retryAt ? { retryAt: env.retryAt } : {}),
+          ...(env.setupUrl ? { setupUrl: env.setupUrl } : {}),
         };
       }
     }
@@ -2512,6 +2522,9 @@ async function runResolvedSkillInner(
       errorClass: envelope.errorClass,
       providerRef: envelope.providerRef,
       ...(envelope.held ? { held: envelope.held } : {}),
+      // A rate limit's time to try again, read at the dispatcher from the
+      // provider's Retry-After: without it the sync cannot wait as asked.
+      ...(envelope.retryAt ? { retryAt: envelope.retryAt } : {}),
     };
   }
   return { kind: "run", skillId: skill.id, result: envelope.result };

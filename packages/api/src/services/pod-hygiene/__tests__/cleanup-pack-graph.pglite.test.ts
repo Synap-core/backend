@@ -263,6 +263,7 @@ import {
   playbookRuns,
   apiKeys,
   lifecycleTransitionOutbox,
+  eventOutbox,
 } from "@synap/database";
 import {
   cleanupItemQualifier,
@@ -496,6 +497,7 @@ const runNode = (data: Record<string, unknown>) => ({
 beforeAll(async () => {
   for (const t of [
     lifecycleTransitionOutbox,
+    eventOutbox,
     proposals,
     profiles,
     entities,

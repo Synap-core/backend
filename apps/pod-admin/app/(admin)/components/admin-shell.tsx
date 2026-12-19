@@ -94,14 +94,17 @@ export function AdminShell({
       <OwnerOperationsProvider choice={operations}>
         <ConsoleRoleToCommandBar />
         <OperatorEmailContext.Provider value={operatorEmail}>
-          <div className="flex h-dvh min-h-0 flex-col">
-            <TopNav
-              operatorEmail={operatorEmail}
-              podHost={podHost}
-              onOpenSearch={openSearch}
-              onOpenNav={() => setNavOpen(true)}
-            />
-            <BesideHost email={operatorEmail} canSwitchOff>
+          {/* The host holds the whole shell, the top bar and the nav
+              drawer too: a chat row in the drawer (640 to 768 px) opens
+              its room beside like the side nav's (`app/_lib/beside`). */}
+          <BesideHost email={operatorEmail} canSwitchOff>
+            <div className="flex h-dvh min-h-0 flex-col">
+              <TopNav
+                operatorEmail={operatorEmail}
+                podHost={podHost}
+                onOpenSearch={openSearch}
+                onOpenNav={() => setNavOpen(true)}
+              />
               <div className="flex min-h-0 flex-1">
                 <ShellSideNav />
                 <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
@@ -112,16 +115,16 @@ export function AdminShell({
                 {/* An object a page opens, beside it (`app/_lib/beside`). */}
                 <BesideSlot placement="shell" />
               </div>
-            </BesideHost>
-            <ShellNavDrawer
-              isOpen={navOpen}
-              onClose={closeNav}
-              onOpenSearch={openSearch}
-              podHost={podHost}
-              operatorEmail={operatorEmail}
-              operatorName={operatorName}
-            />
-          </div>
+              <ShellNavDrawer
+                isOpen={navOpen}
+                onClose={closeNav}
+                onOpenSearch={openSearch}
+                podHost={podHost}
+                operatorEmail={operatorEmail}
+                operatorName={operatorName}
+              />
+            </div>
+          </BesideHost>
         </OperatorEmailContext.Provider>
       </OwnerOperationsProvider>
     </MemberPreviewProvider>

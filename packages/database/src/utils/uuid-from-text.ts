@@ -20,6 +20,9 @@ import { sql as drizzleSql, type SQL } from "drizzle-orm";
 const CANONICAL_UUID_TEXT_PATTERN =
   "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
 
+/** The same form as a JS test, for code that keys a uuid column by text. */
+export const CANONICAL_UUID_RE = new RegExp(CANONICAL_UUID_TEXT_PATTERN);
+
 const PATTERN_SQL = drizzleSql.raw(`'${CANONICAL_UUID_TEXT_PATTERN}'`);
 
 /** SQL uuid: `text` as a uuid when it is a canonical uuid text, else NULL. Never throws. */
