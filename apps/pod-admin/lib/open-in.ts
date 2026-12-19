@@ -21,6 +21,7 @@ import {
   type ConsoleTarget,
 } from "@synap-core/types/console";
 import { NAV_ITEMS } from "./console-nav";
+import { signInHref } from "./sign-in-href";
 
 /**
  * Landing-site origin. A CONSTANT, deliberately.
@@ -316,7 +317,7 @@ export function joinedDoors({
   }
   doors.push({
     kind: "console",
-    href: signedIn ? "/" : "/login?return=/",
+    href: signedIn ? "/" : signInHref("/"),
     signIn: !signedIn,
   });
   return doors;
