@@ -92,7 +92,7 @@ import {
 } from "@synap-core/types/lifecycle";
 import { isUuid } from "@synap-core/types/property-render";
 import { DAY_MS } from "@synap-core/types/time";
-import { isOwedByYouIn } from "@synap-core/types/units";
+import { isOwedByYouIn, RUN_VERDICTS } from "@synap-core/types/units";
 import { parseWaitUntil, type WaitUntilInput } from "@synap-core/types/waits";
 import {
   FOCUS_SESSION_CLOSE_ACTION,
@@ -125,8 +125,13 @@ export const ANSWER_WAKE_LAPSE_MS = 30 * DAY_MS;
  */
 export const ANSWER_TAKE_LEASE_S = 120;
 
-/** The run verdicts a lead is woken for (`RUN_VERDICTS`: done | blocked | failed). */
-const LANE_NEWS_VERDICTS: ReadonlySet<string> = new Set(["blocked", "failed"]);
+/**
+ * The run verdicts a lead is woken for: every verdict (`RUN_VERDICTS`) but
+ * `done`, which is progress while the lane stays open.
+ */
+const LANE_NEWS_VERDICTS: ReadonlySet<string> = new Set(
+  RUN_VERDICTS.filter((v) => v !== "done")
+);
 
 /** One wake a producer owes a session. */
 interface SessionWake {
