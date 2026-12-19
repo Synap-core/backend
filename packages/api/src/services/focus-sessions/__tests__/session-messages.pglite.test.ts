@@ -571,7 +571,9 @@ describe("a reply wakes the session that asked (finding 1c64219e)", () => {
       (feed.events as Json[]).find((e) => e.id === answer.messageId)
     ).toMatchObject({ kind: "session_message", intent: "reply", wake: true });
 
-    // Hop 2: the lane's reply to that answer is delivered, never wakes.
+    // Hop 2: the lane's reply to that answer is delivered and never wakes.
+    // Its cause is a reply, not a question, so it is no answer at all: no
+    // wake to hold (no `wakeHeld`), and the sender is told why.
     const back = await post({
       toSessionId: lead.id,
       cause: answer.messageId,
@@ -581,8 +583,11 @@ describe("a reply wakes the session that asked (finding 1c64219e)", () => {
       intent: "reply",
       hop: 2,
       wake: false,
-      wakeHeld: "hop_limit",
     });
+    expect((back.sessionPost as Json).wakeHeld).toBeUndefined();
+    expect(String(back.note)).toMatch(
+      /a reply wakes only the session that asked you/
+    );
   });
 
   it("a reply without a cause is delivered without waking, and the sender is told", async () => {
