@@ -145,18 +145,23 @@ describe("the room's reads through the frame read table", () => {
   it("on a project's page, the project and its spaces are the place, held to the cap", async () => {
     const count = CELL_BRIDGE_PROJECT_MAX_SPACES + 3;
     const spaces = Array.from({ length: count }, (_, i) => `ws-${i}`);
-    await readProjectMentionables(viewer, "p-1", spaces, { limit: 5 });
+    await readProjectMentionables(viewer, "p-1", spaces, false, { limit: 5 });
+    await readProjectMentionables(viewer, "p-1", spaces, true, { limit: 5 });
+    const place = (recordsInSpacesOnly: boolean) => ({
+      kind: "project",
+      projectId: "p-1",
+      workspaceIds: spaces.slice(0, CELL_BRIDGE_PROJECT_MAX_SPACES),
+      recordsInSpacesOnly,
+    });
     expect(h.calls).toEqual([
       {
         method: "service.listMentionables",
-        input: {
-          limit: 5,
-          place: {
-            kind: "project",
-            projectId: "p-1",
-            workspaceIds: spaces.slice(0, CELL_BRIDGE_PROJECT_MAX_SPACES),
-          },
-        },
+        input: { limit: 5, place: place(false) },
+      },
+      // A key bound to a space or granted some: its spaces' records only.
+      {
+        method: "service.listMentionables",
+        input: { limit: 5, place: place(true) },
       },
     ]);
   });

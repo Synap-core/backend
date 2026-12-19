@@ -12,6 +12,13 @@
  *  - a cell whose read fails, or that never says it is ready, is a failed
  *    boot: ⌘K opens pod admin's bar, never an empty overlay (rules out "a
  *    failed boot is an empty bar");
+ *  - an error the cell reports once it is ready keeps it ready (finding
+ *    4b6f25d9: rules out "one failed read inside the cell swaps to pod
+ *    admin's bar for the rest of the session"); before it is ready, an error
+ *    is a failed start;
+ *  - a failed start is tried again when pod admin's bar closes: the frame is
+ *    mounted again, warm, and the next ⌘K opens the cell once it is ready
+ *    (rules out "a failed boot is final until the page reloads");
  *  - the frame's own dismiss and ⌘K close the bar; another window's do not;
  *  - words handed to the bar (Home's pill) open the CELL with them when it is
  *    ready (frame contract 38: its show message carries them as `query`),
@@ -303,7 +310,28 @@ describe("the resolved bar in the provider", () => {
     expect(q("[data-builtin]")?.getAttribute("data-builtin")).toBe("open");
   });
 
-  it("a cell that fails while open hands over to pod admin's bar", () => {
+  it("a failed start is tried again when pod admin's bar closes, and the next ⌘K opens the cell", () => {
+    const frame = withProbeFrame({ kind: "cell", cellKey: KEY });
+    frame.set!("failed");
+    expect(q("[data-probe-frame]")).toBeNull();
+    pressCommandK();
+    expect(q("[data-builtin]")?.getAttribute("data-builtin")).toBe("open");
+    // Still failed while pod admin's bar is open: no boot behind it.
+    expect(q("[data-probe-frame]")).toBeNull();
+    pressCommandK();
+    expect(q("[data-builtin]")?.getAttribute("data-builtin")).toBe("closed");
+    expect(q("[data-probe-frame]")?.getAttribute("data-probe-frame")).toBe(
+      "warm"
+    );
+    frame.set!("ready");
+    pressCommandK();
+    expect(q("[data-probe-frame]")?.getAttribute("data-probe-frame")).toBe(
+      "open"
+    );
+    expect(q("[data-builtin]")?.getAttribute("data-builtin")).toBe("closed");
+  });
+
+  it("a frame that reports failed while open hands over to pod admin's bar (the real frame does so only before it is ready)", () => {
     const frame = withProbeFrame({ kind: "cell", cellKey: KEY });
     frame.set!("ready");
     pressCommandK();
@@ -625,6 +653,46 @@ describe("the real overlay frame", () => {
     });
     act(() => root!.render(drawPages(false)));
     expect(shows().at(-1)).not.toHaveProperty("pages");
+  });
+
+  it("an error the cell reports once ready stays inside it; before it is ready, it is a failed start", () => {
+    h.cell = {
+      data: {
+        rendererType: "frame",
+        rendererSource: "export default function Bar() { return null; }",
+      },
+      error: null,
+    };
+    h.modules = {
+      state: "ready",
+      setSha256: "a",
+      modules: MODULES,
+      kitExports: [],
+    };
+    const fromFrame = (data: unknown) => {
+      const win = (q("iframe") as HTMLIFrameElement).contentWindow!;
+      const event = new MessageEvent("message", { data, origin: "null" });
+      Object.defineProperty(event, "source", { value: win });
+      act(() => {
+        window.dispatchEvent(event);
+      });
+    };
+    const error = { type: "synap:error", message: "search.records failed" };
+
+    states.length = 0;
+    mount(draw(true));
+    fromFrame({ type: "synap:mounted" });
+    expect(states.at(-1)).toBe("ready");
+    fromFrame(error);
+    expect(states.at(-1)).toBe("ready");
+    expect(q("iframe")).not.toBeNull();
+    act(() => root?.unmount());
+    host?.remove();
+
+    states.length = 0;
+    mount(draw(false));
+    fromFrame(error);
+    expect(states.at(-1)).toBe("failed");
   });
 
   it("a cell whose read fails is a failed boot, with no frame", () => {
