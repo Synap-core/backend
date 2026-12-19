@@ -77,8 +77,8 @@ afterEach(async () => {
 describe("findMissingEventTriggers — the projection floor", () => {
   it("the boot list names every projection trigger the migrations create, where it was added", () => {
     const created = projectionTriggersInMigrations();
-    // Non-vacuous: 0548 creates two, 0549 one.
-    expect(created.size).toBeGreaterThanOrEqual(3);
+    // Non-vacuous: 0548 creates two, 0549 one, 0550 three.
+    expect(created.size).toBeGreaterThanOrEqual(6);
     expect(
       REQUIRED_EVENT_TRIGGERS.map((t) => [t.name, t.addedBy]).sort()
     ).toEqual([...created.entries()].sort());
@@ -90,16 +90,20 @@ describe("findMissingEventTriggers — the projection floor", () => {
     );
   });
 
-  it("a pod that ran 0548 but not 0549 reports the back-stamp trigger", async () => {
+  it("a pod that ran 0548 but not 0549 or 0550 reports their triggers", async () => {
     await pg.exec(migration("0548_event_projections.sql"));
     expect(names(await findMissingEventTriggers(queryOver(pg)))).toEqual([
       "trg_events_project_session_activity_upd",
+      "trg_events_project_session_agent_clock",
+      "trg_events_session_agent_clock_update",
+      "trg_events_session_agent_clock_delete",
     ]);
   });
 
-  it("after 0548 and 0549 nothing is missing", async () => {
+  it("after 0548, 0549 and 0550 nothing is missing", async () => {
     await pg.exec(migration("0548_event_projections.sql"));
     await pg.exec(migration("0549_session_activity_on_back_stamp.sql"));
+    await pg.exec(migration("0550_session_agent_clock.sql"));
     expect(await findMissingEventTriggers(queryOver(pg))).toEqual([]);
   });
 
