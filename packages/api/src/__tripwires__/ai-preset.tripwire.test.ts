@@ -27,6 +27,13 @@
  * AI must not hold is not an inside door (the RBAC `role/*` doors are an
  * admin act, reach `scope`).
  *
+ * ALWAYS ASKS (founder decision 2, permission wave 19 Dec 2026). The connect,
+ * share and member acts (`AI_PRESET_ALWAYS_ASKS`) are HELD by the preset (an
+ * AI asks instead of being refused), and each of their doors carries a floor
+ * no rule, mode or pod switch widens (`nonWidenableFloorFor` with every
+ * switch on): the person approves every one. `api_key.create` and
+ * `vault.read` stay real refusals.
+ *
  * NOT COVERED (stated): a write path that does not pass
  * `checkPermissionOrPropose` (posting a channel message) is outside both
  * layers and outside this guard.
@@ -39,9 +46,11 @@ import {
   decideAgentPolicy,
   grantRequestKey,
   grantRequestKeys,
+  nonWidenableFloorFor,
 } from "@synap/governance-policy";
 import { permits } from "@synap/governance-policy/grants";
 import {
+  AI_PRESET_ALWAYS_ASKS,
   AI_PRESET_EXCLUSIONS,
   AI_READ_PROPOSE_ROLE_ID,
   GRANT_PRESETS,
@@ -247,6 +256,72 @@ describe("an agent holding the preset", () => {
     // The read hook narrows secrets to nothing (a full `*` grant adds no clause).
     expect(grantReadClause(secrets, SCOPE)).toBeDefined();
     expect(grantReadClause(secrets, { permissions: ["*"] })).toBeUndefined();
+  });
+});
+
+describe("decision 2: connect, share and member acts are held and always ask", () => {
+  /** Every pod switch on: the most a pod can yield. */
+  const EVERY_SWITCH = {
+    agentDefinesKinds: true,
+    agentBuildsStructure: true,
+    internal: true,
+  } as const;
+  const asks = Object.keys(AI_PRESET_ALWAYS_ASKS);
+  const askDoors = doors.filter((d) => asks.includes(d.key));
+
+  it("non-vacuity: the connect, share and member doors are all here", () => {
+    expect(asks.length).toBeGreaterThanOrEqual(12);
+    for (const k of [
+      "app.connect",
+      "channel.bind",
+      "share.create",
+      "workspace_member.add",
+    ])
+      expect(asks, k).toContain(k);
+    // Every key names a real door (no decoration), and none is still excluded.
+    for (const k of asks) {
+      expect(
+        doors.some((d) => d.key === k),
+        k
+      ).toBe(true);
+      expect(excluded(k), k).toBe(false);
+    }
+    expect(askDoors.length).toBeGreaterThanOrEqual(asks.length);
+  });
+
+  it("each is held at BOTH layers: an AI asks, it is never refused", async () => {
+    const refused: string[] = [];
+    for (const { subject, action, key } of askDoors) {
+      if (!(await grantAllows(subject, action)))
+        refused.push(`${key} (key grant)`);
+      if (!capabilityAllows(subject, action))
+        refused.push(`${key} (capability rung)`);
+    }
+    expect(refused).toEqual([]);
+  });
+
+  it("each door has a floor no rule, mode or switch widens: always a proposal", () => {
+    const widenable = askDoors
+      .filter(
+        (d) =>
+          nonWidenableFloorFor(`${d.subject}.${d.action}`, EVERY_SWITCH) ===
+          null
+      )
+      .map((d) => `${d.subject}/${d.action}`);
+    expect(
+      widenable,
+      "Floor the door in @synap/governance-policy (ADMIN_ACTIONS_LIVE or HUMAN_GATE_EVENT_KEYS) before the preset holds it."
+    ).toEqual([]);
+  });
+
+  it("keys and secrets stay real refusals", async () => {
+    for (const key of ["api_key.create", "vault.read"]) {
+      expect(excluded(key), key).toBe(true);
+      expect(asks, key).not.toContain(key);
+      const [subject, action] = key.split(".") as [string, string];
+      expect(permits(SCOPE, { subject, action }), key).toBe(false);
+    }
+    expect(await grantAllows("apiKey", "create")).toBe(false);
   });
 });
 
