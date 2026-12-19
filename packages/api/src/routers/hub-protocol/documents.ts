@@ -36,7 +36,6 @@ import {
   holdsAskDefinition,
   assertNoUnfiledAskDefinition,
 } from "@synap/database";
-import { createLogger } from "@synap-core/core";
 import { auditLog } from "../../utils/audit-log.js";
 import { emitSideEffects } from "@synap/events";
 import {
@@ -79,8 +78,6 @@ import {
 } from "../../services/document-patch/read-document.js";
 import { DOCUMENT_AT_MAX_LENGTH } from "../../services/document-patch/document-at.js";
 import { readDocumentAt } from "../../services/document-patch/read-document-at.js";
-
-const logger = createLogger({ module: "hub-documents" });
 
 /**
  * The agent read AT a state (`at`): the same projection as the plain read,
