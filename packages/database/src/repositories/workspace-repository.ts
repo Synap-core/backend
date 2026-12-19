@@ -31,6 +31,11 @@ import {
 
 export interface PurgeWorkspaceResult {
   entityIds: string[];
+  /**
+   * Each removed entity with its kind (`entities.type`, the `profileSlug`
+   * filter key its delete fact carries), in `entityIds` order.
+   */
+  entities: Array<{ id: string; profileSlug: string }>;
   documentIds: string[];
   /** MinIO storage keys to delete AFTER the transaction commits. */
   storageKeys: string[];
@@ -510,8 +515,16 @@ export class WorkspaceRepository extends BaseRepository<
   async purgeWorkspaceData(workspaceId: string): Promise<PurgeWorkspaceResult> {
     return this.db.transaction(async (tx: any) => {
       // Workspace-scoped entities + the documents they link to.
-      const ents: Array<{ id: string; documentId: string | null }> = await tx
-        .select({ id: entities.id, documentId: entities.documentId })
+      const ents: Array<{
+        id: string;
+        type: string;
+        documentId: string | null;
+      }> = await tx
+        .select({
+          id: entities.id,
+          type: entities.type,
+          documentId: entities.documentId,
+        })
         .from(entities)
         .where(eq(entities.workspaceId, workspaceId));
       const entityIds = ents.map((e) => e.id);
@@ -582,6 +595,7 @@ export class WorkspaceRepository extends BaseRepository<
 
       return {
         entityIds,
+        entities: ents.map((e) => ({ id: e.id, profileSlug: e.type })),
         documentIds,
         storageKeys,
         relationsDeleted: delRels.length,

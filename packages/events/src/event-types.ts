@@ -517,7 +517,8 @@ const EmittedEventTypes = {
   // A proposal's status moved — `transitionProposal`, its one door, owes this
   // in the same transaction: every move, expiries, withdrawals, failed
   // approvals and revisions included, pod-wide ones too. `proposal.approved` /
-  // `.rejected` stay beside it (dual emits).
+  // `.rejected` stay beside it, owed by the same statement for a proposal in
+  // a space (E-β2).
   PROPOSAL_TRANSITIONED: {
     type: "proposal.transition.completed",
     label: "Proposal status changed",

@@ -93,14 +93,19 @@ const OWING_TABLES: readonly PgTable[] = [
  * outbox (W-b): a channel message (`oweMessageEvent`, `message.sent` /
  * `message.received`), a Wait change (`WAIT_FACT_DOOR`, `wait.*`), a
  * session handed to an agent or a run's end on it (`attachSessionAgent`,
- * `reportRunnerState`: `focus_session.agent_handed` / `.run_ended`). A
- * fixture that stands one of them up gets `event_outbox` with it, so the
- * write does not fail on a missing outbox (and roll back).
+ * `reportRunnerState`: `focus_session.agent_handed` / `.run_ended`), a
+ * proposal's review (`transitionProposal` owes `proposal.approved` /
+ * `.rejected` in its move's statement, E-β2), a notification
+ * (`NotificationService.create` owes `notification.created`). A fixture that
+ * stands one of them up gets `event_outbox` with it, so the write does not
+ * fail on a missing outbox (and roll back).
  */
 const EVENT_OWING_TABLES: readonly PgTable[] = [
   schema.messages,
   schema.waits,
   schema.focusSessions,
+  schema.proposals,
+  schema.notifications,
 ];
 
 /**
@@ -142,6 +147,29 @@ export function waitsUniqueIndexDdl(): string {
   if (!m) {
     throw new Error(
       `pglite-ddl: ${WAITS_MIGRATION} has no uq_waits_waiting index statement.`
+    );
+  }
+  return m[0];
+}
+
+const LINKS_UNIQUE_EDGE_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0535_links_unique_edge_active.sql"
+);
+
+/**
+ * The migration's `idx_links_unique_edge` statement (one ACTIVE edge per
+ * from, to and type), as written there: a link door whose insert names it in
+ * its ON CONFLICT needs it. Throws when the migration no longer has it.
+ */
+export function linksUniqueEdgeDdl(): string {
+  const sql = readFileSync(LINKS_UNIQUE_EDGE_MIGRATION, "utf8");
+  const m = sql.match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "idx_links_unique_edge"[\s\S]*?;/
+  );
+  if (!m) {
+    throw new Error(
+      `pglite-ddl: ${LINKS_UNIQUE_EDGE_MIGRATION} has no idx_links_unique_edge index statement.`
     );
   }
   return m[0];
