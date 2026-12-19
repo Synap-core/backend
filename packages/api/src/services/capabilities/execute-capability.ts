@@ -2522,6 +2522,9 @@ async function runResolvedSkillInner(
       errorClass: envelope.errorClass,
       providerRef: envelope.providerRef,
       ...(envelope.held ? { held: envelope.held } : {}),
+      // A rate limit's time to try again, read at the dispatcher from the
+      // provider's Retry-After: without it the sync cannot wait as asked.
+      ...(envelope.retryAt ? { retryAt: envelope.retryAt } : {}),
     };
   }
   return { kind: "run", skillId: skill.id, result: envelope.result };
