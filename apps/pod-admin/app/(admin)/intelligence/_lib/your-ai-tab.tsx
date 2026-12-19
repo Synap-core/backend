@@ -5,8 +5,9 @@
  * Synap AI. Connected / Not connected / Paused (`synapAi.status`, the chat
  * gate's own read), the provider it runs on (`synapAi.runsOn`, the run
  * choice's read) and what it may read (its key's live grants). The one
- * action: choose what it may read (the Keys editor, `KeyPermissionsModal`,
- * on its key), or Resume when it is paused. Its own page is the personal
+ * action: choose what it may do (the ONE access chooser,
+ * `AgentAccessChooser`, on its key: presets first, the kind-by-kind rows only
+ * under Customise), or Resume when it is paused. Its own page is the personal
  * agent's (`/agents/[id]`).
  *
  * Apps link here when they refuse a chat because Synap AI is not connected
@@ -25,7 +26,7 @@ import { permissionLabel } from "../../../oauth/consent/consent-model";
 import { ResourceRowError } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
 import { StatusPill } from "../../components/status-pill";
-import { KeyPermissionsModal } from "../../keys/_lib/key-permissions-modal";
+import { AgentAccessChooser } from "../../../_lib/access/agent-access-chooser";
 import { runsOnLine, whatItMayRead, yourAiView } from "./intelligence-model";
 
 export function YourAiTab() {
@@ -80,7 +81,7 @@ export function YourAiTab() {
       startContent={<ShieldCheck className="h-3.5 w-3.5" />}
       onPress={() => setChoosing(true)}
     >
-      Choose what it may read
+      Choose what it may do
     </Button>
   );
 
@@ -178,17 +179,17 @@ export function YourAiTab() {
         </div>
       </SectionCard>
 
-      {choosing ? (
-        <KeyPermissionsModal
-          keyId={s.keyId}
-          keyName="Synap AI"
-          confinedSpaceId={null}
-          onClose={() => {
-            setChoosing(false);
-            void utils.synapAi.status.invalidate();
-          }}
-        />
-      ) : null}
+      <AgentAccessChooser
+        isOpen={choosing}
+        keyId={s.keyId}
+        agentUserId={s.agentUserId}
+        name="Synap AI"
+        grants={s.grants}
+        onClose={() => {
+          setChoosing(false);
+          void utils.synapAi.status.invalidate();
+        }}
+      />
     </div>
   );
 }

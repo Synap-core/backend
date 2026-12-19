@@ -31,7 +31,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { AgentWriteMode } from "@synap-core/types/agents";
-import { GRANT_PRESETS } from "@synap-core/types/grants";
+import { grantPresetByName } from "@synap-core/types/grants";
 import { Outcome } from "../approve-agent/[keyId]/ApproveForm";
 import { WriteModeChoice } from "../_lib/write-mode-choice";
 import { useT } from "../../lib/i18n/locale-provider";
@@ -218,7 +218,7 @@ export function PendingView(p: PendingViewProps) {
   const t = useT(CATALOGS);
   const r = p.request;
   const name = p.computerName.trim() || r.hostname;
-  const preset = GRANT_PRESETS.find((g) => g.name === r.accessName);
+  const preset = grantPresetByName(r.accessName);
   // A 0395 pod serves `rows`: the decision is per agent, by evidence.
   const perRow = Boolean(r.rows && p.actions && p.onActions);
   const actions = p.actions ?? [];
@@ -447,7 +447,7 @@ export function PendingView(p: PendingViewProps) {
           </summary>
           <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 pt-2">
             <Detail label={t("detail.access")}>
-              {r.accessName}
+              {preset?.name ?? r.accessName}
               {preset ? ` — ${preset.description}` : ""}
             </Detail>
             <Detail label={t("detail.keyLifetime")}>

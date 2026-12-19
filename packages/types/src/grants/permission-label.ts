@@ -133,7 +133,8 @@ const midSentence = (noun: string) =>
  * "Edit documents", `entity.read` → "Read everything in it",
  * `proposal.approve` → "Approve changes waiting for your review",
  * `entity.post.archive` → "Archive posts", `playbook.run` → "Run processes",
- * `entity.deal.transition` → "Move deals", `entity.*` → "Read, create, edit
+ * `entity.deal.transition` → "Move deals", `entity.*.delete` → "Delete
+ * everything in it, with Undo" (the soft delete), `entity.*` → "Read, create, edit
  * and delete everything in it", `capability.publish_post.run` → "Publish
  * posts with your tools", `*` → "Full access". The raw permission is
  * shown beside it, so an unusual one is never hidden behind a friendly word.
@@ -162,7 +163,11 @@ export function permissionLabel(permission: string): string {
     action === null
       ? ALL_PLAIN_VERBS
       : (ACTION_WORDS[action] ?? grantActionLabel(action));
-  if (kind === "*") return `${verb} everything in it`;
+  // A record's delete is the SOFT delete (`entities.delete`: Undo restores
+  // it); deleting for good is a pod admin's act no key holds. Said, so
+  // "Delete everything" never reads as a purge (permission model B.2).
+  const undo = subject === "entity" && action === "delete" ? ", with Undo" : "";
+  if (kind === "*") return `${verb} everything in it${undo}`;
   const noun = kind ? grantKindLabel(kind) : grantSubjectLabel(subject);
-  return `${verb} ${midSentence(noun)}`;
+  return `${verb} ${midSentence(noun)}${undo}`;
 }

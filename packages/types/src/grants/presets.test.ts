@@ -5,6 +5,11 @@ import {
   AI_PRESET_EXCLUSIONS,
   AI_READ_PROPOSE_ROLE_ID,
   AI_READ_SUBJECTS,
+  AI_READ_SUGGEST_ROLE_ID,
+  AGENT_ACCESS_PRESETS,
+  DEFAULT_AGENT_ACCESS_PRESET,
+  agentAccessPreset,
+  agentAccessPresetOf,
   AI_WRITE_SUBJECTS,
   GRANT_PRESETS,
   DEV_LOOP_POSTER_TEMPLATE_ID,
@@ -12,6 +17,7 @@ import {
   KEY_TEMPLATES,
   agentKeyGrantPermissions,
   aiDefaultCapabilities,
+  grantPresetByName,
   keyTemplate,
 } from "./presets.js";
 import { GRANT_SUBJECT_CATALOG } from "./catalog.js";
@@ -30,9 +36,15 @@ const perms = preset.grant.permissions;
 const allows = (p: readonly string[], req: GrantRequest) =>
   p.some((x) => patternMatches(x, req));
 
-describe("AI — read & propose", () => {
+describe("Normal (the AI preset, called AI — read & propose until 19 Dec 2026)", () => {
   it("is the renamed agent preset, valid and within the per-grant cap", () => {
-    expect(preset.name).toBe("AI — read & propose");
+    expect(preset.name).toBe("Normal");
+    // The old name still finds it (a stored label, an older pod's accessName).
+    expect(grantPresetByName("AI — read & propose")?.id).toBe(
+      AI_READ_PROPOSE_ROLE_ID
+    );
+    expect(grantPresetByName("Normal")?.id).toBe(AI_READ_PROPOSE_ROLE_ID);
+    expect(grantPresetByName("Something new")).toBeUndefined();
     expect(() => assertPermissions(perms)).not.toThrow();
     expect(perms.length).toBeLessThanOrEqual(MAX_GRANT_PERMISSIONS);
     expect(aiDefaultCapabilities()).toEqual([...perms]);
@@ -293,6 +305,7 @@ describe("key templates", () => {
     expect(GRANT_PRESETS.map((r) => r.id)).toEqual([
       "read-only-site",
       AI_READ_PROPOSE_ROLE_ID,
+      AI_READ_SUGGEST_ROLE_ID,
       "full-access",
     ]);
     for (const r of GRANT_PRESETS) expect(r.uses, r.id).toBeUndefined();
@@ -314,5 +327,45 @@ describe("matchGrantRole — the role a list equals, by value", () => {
     expect(matchGrantRole({ permissions: reversed.slice(1) })?.id).not.toBe(
       AI_READ_PROPOSE_ROLE_ID
     );
+  });
+});
+
+describe("agent access presets (founder, 19 Dec 2026, decision 1)", () => {
+  it("are Normal, Ask first and Read & suggest, Normal the default; never Full access", () => {
+    expect(AGENT_ACCESS_PRESETS.map((p) => p.id)).toEqual([
+      "normal",
+      "ask-first",
+      "read-suggest",
+    ]);
+    expect(DEFAULT_AGENT_ACCESS_PRESET).toBe("normal");
+    for (const p of AGENT_ACCESS_PRESETS)
+      expect(agentAccessPreset(p.id).role.grant.permissions).not.toContain("*");
+  });
+
+  it("Ask first is Normal plus the ask-first posture; Read & suggest is narrower and asks", () => {
+    expect(agentAccessPreset("normal").posture).toBeNull();
+    expect(agentAccessPreset("ask-first").roleId).toBe(AI_READ_PROPOSE_ROLE_ID);
+    expect(agentAccessPreset("ask-first").posture).toBe("ask-first");
+    const rs = agentAccessPreset("read-suggest");
+    expect(rs.roleId).toBe(AI_READ_SUGGEST_ROLE_ID);
+    expect(rs.posture).toBe("ask-first");
+    const rsPerms = rs.role.grant.permissions;
+    expect(() => assertPermissions(rsPerms)).not.toThrow();
+    for (const p of rsPerms) expect(perms).toContain(p);
+    expect(allows(rsPerms, { subject: "entity", qualifier: "note", action: "create" })).toBe(true);
+    expect(allows(rsPerms, { subject: "entity", qualifier: "note", action: "delete" })).toBe(false);
+    expect(allows(rsPerms, { subject: "playbook", action: "run" })).toBe(false);
+    // Built from the same lists as Normal, so every exclusion still holds.
+    for (const key of Object.keys(AI_PRESET_EXCLUSIONS)) {
+      const [subject, action] = key.split(".");
+      expect(allows(rsPerms, { subject: subject!, action: action! }), key).toBe(false);
+    }
+  });
+
+  it("reads a grant and posture back as its preset, and none otherwise", () => {
+    expect(agentAccessPresetOf(perms, null)).toBe("normal");
+    expect(agentAccessPresetOf(perms, "ask-first")).toBe("ask-first");
+    expect(agentAccessPresetOf(perms, "create-with-undo")).toBeNull();
+    expect(agentAccessPresetOf(["*"], null)).toBeNull();
   });
 });
