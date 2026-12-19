@@ -1480,8 +1480,34 @@ export async function handleWaits(
  */
 export const waitsReactor: Reactor = {
   id: "waits",
-  match: (payload) => payload.action === "transition",
+  // An OBSERVATION a Wait may wait on (its `waitRef`: `pr:` / `main:` /
+  // `job:`), too (plan c9b5b7ac D5a).
+  observations: true,
+  match: (payload) =>
+    payload.observationType
+      ? Boolean(payload.observationContext?.waitRef)
+      : payload.action === "transition",
   async handler(payload, { boss }) {
+    // The Waits on the observed fact's key, one job per fact.
+    const waitRef = payload.observationContext?.waitRef;
+    if (payload.observationType) {
+      if (!waitRef) return;
+      await boss.send(
+        WAITS_QUEUE,
+        {
+          fanout: { refs: [waitRef] },
+          eventId: payload.eventId ?? null,
+          cause: null,
+        } satisfies WaitsJobData,
+        payload.eventId
+          ? {
+              singletonKey: `waits:fanout:${payload.eventId}`,
+              singletonSeconds: WAIT_FACT_DEDUP_SECONDS,
+            }
+          : {}
+      );
+      return;
+    }
     const d = (payload.data ?? {}) as Record<string, unknown>;
     if (typeof d.to !== "string" || typeof d.category !== "string") return;
     const transitionId =

@@ -605,6 +605,9 @@ export { registerRetireSatisfiedProposalsReactor } from "./services/proposals/re
 // An import run whose every proposal was declined closes on the decision
 // (import-run-declined-reactor.ts); the ended-run sweep stays its backstop.
 export { registerImportRunDeclinedReactor } from "./services/import/import-run-declined-reactor.js";
+// An observation's follow-ups (plan c9b5b7ac D5a): its automation trigger and
+// the pod's own sweep, run from its owed delivery (record-observation.ts).
+export { registerObservationReactors } from "./services/observations/record-observation.js";
 // Exported for @synap/jobs' `registerHoldResumeFollowUp` IoC slot (W4): what
 // a goal's or a session's hold resume owes after the move.
 export { holdResumeFollowUp } from "./services/lifecycle/hold-resume-follow-up.js";

@@ -21292,6 +21292,60 @@ declare const OperationalEventTypes: {
 		readonly type: "notification.created.completed";
 		readonly waitable: false;
 	};
+	readonly OBSERVATION_CI: {
+		readonly class: "fact";
+		readonly description: "A continuous integration system reported something that happened: one type per fact (ci.started, ci.finished...).";
+		readonly domain: "Observations";
+		readonly filterKeys: [
+			"sessionId",
+			"sessionIds",
+			"subjectRef",
+			"workspaceId"
+		];
+		readonly label: "CI fact";
+		readonly payload: import("zod").ZodObject<{
+			ingestedAt: import("zod").ZodOptional<import("zod").ZodString>;
+			sessionId: import("zod").ZodOptional<import("zod").ZodString>;
+			sessionIds: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodString>>;
+			subjectRef: import("zod").ZodString;
+			workspaceId: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "observation:ci";
+		readonly subject: {
+			readonly id: "what the producer named (`data.subjectRef`), hashed to a uuid";
+			readonly type: "observation";
+		};
+		readonly type: "ci.*";
+		readonly waitable: true;
+	};
+	readonly OBSERVATION_DEV: {
+		readonly class: "fact";
+		readonly description: "A development tool reported something that happened: one type per fact (dev.commit, dev.deployed...).";
+		readonly domain: "Observations";
+		readonly filterKeys: [
+			"sessionId",
+			"sessionIds",
+			"subjectRef",
+			"workspaceId"
+		];
+		readonly label: "Development fact";
+		readonly payload: import("zod").ZodObject<{
+			ingestedAt: import("zod").ZodOptional<import("zod").ZodString>;
+			sessionId: import("zod").ZodOptional<import("zod").ZodString>;
+			sessionIds: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodString>>;
+			subjectRef: import("zod").ZodString;
+			workspaceId: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "observation:dev";
+		readonly subject: {
+			readonly id: "what the producer named (`data.subjectRef`), hashed to a uuid";
+			readonly type: "observation";
+		};
+		readonly type: "dev.*";
+		readonly waitable: true;
+	};
 	readonly PACKAGE_UPDATED: {
 		readonly class: "fact";
 		readonly description: "An installed package took an update.";

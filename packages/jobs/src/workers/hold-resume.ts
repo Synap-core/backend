@@ -13,12 +13,13 @@
  *     on a thing is recorded (`pausedOn`, the reactor below) and on every
  *     sweep;
  *   - `until.moves` naming a DEV FACT (`pr:<owner/name>#<n>`,
- *     `main:<owner/name>`, `job:<name>`, plan P1.4): the observation door
- *     (api `record-observation.ts`) sends this queue `devFact` = that ref
- *     when a fact that may be it is recorded, and the sweep re-checks
- *     every dev hold (a fact recorded while the queue was down, or before
- *     the pause). Either way the ONE rule decides (`holdSettled`,
- *     `@synap-core/types`) over the facts the hold's owner recorded.
+ *     `main:<owner/name>`, `job:<name>`, plan P1.4): the delivery of an
+ *     observation that may be it (api `record-observation.ts`, its
+ *     `waitRef`) sends this queue `devFact` = that ref (this file's
+ *     reactor), and the sweep re-checks every dev hold (a fact recorded
+ *     while the queue was down, or before the pause). Either way the ONE
+ *     rule decides (`holdSettled`, `@synap-core/types`) over the facts the
+ *     hold's owner recorded.
  *   - `until.moves` = `ai:available`: the pod's pull of its AI availability
  *     (`cp-entitlement-sync`) wakes this queue (`wakeAiHolds`) when it sees
  *     AI come back and on every tick while AI holds wait and AI is
@@ -1358,8 +1359,26 @@ async function followUp(h: CurrentHold, to: string): Promise<void> {
  */
 export const holdResumeReactor: Reactor = {
   id: "hold-resume",
-  match: (payload) => payload.action === "transition",
+  // An OBSERVATION a pause may wait on (`until.moves` = `pr:` / `main:` /
+  // `job:`, its `waitRef`), too (plan c9b5b7ac D5a).
+  observations: true,
+  match: (payload) =>
+    payload.observationType
+      ? Boolean(payload.observationContext?.waitRef)
+      : payload.action === "transition",
   async handler(payload, { boss }) {
+    // The holds that name the observed fact: re-checked now, rather than at
+    // the hourly sweep.
+    const waitRef = payload.observationContext?.waitRef;
+    if (payload.observationType) {
+      if (!waitRef) return;
+      await boss.send(
+        HOLD_RESUME_QUEUE,
+        { devFact: waitRef } satisfies HoldResumeJobData,
+        holdResumeOnce(payload.eventId && `hold-resume:${payload.eventId}`)
+      );
+      return;
+    }
     const d = payload.data ?? {};
     if (typeof d.to !== "string" || typeof d.category !== "string") return;
     // A pause that waits on an answer or a proposal: checked NOW, so one that

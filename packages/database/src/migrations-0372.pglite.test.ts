@@ -9,8 +9,8 @@
  *    the row only once the backoff lapses; a complete settle is never claimed
  *    again; retention drops only delivered rows;
  *  - observation keys: one claim per fact, a second copy sees the first
- *    event; a released key is claimable again; a claim with no event older
- *    than the lease is taken over (a writer that died).
+ *    event; a claim with no event older than the lease is taken over (a
+ *    writer that died).
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { readFileSync } from "node:fs";
@@ -33,7 +33,6 @@ import {
 import {
   claimObservationKey,
   settleObservationKey,
-  releaseObservationKey,
 } from "./services/observation-keys.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -205,22 +204,6 @@ describe("observation keys", () => {
     });
     await settleObservationKey(db, "dev.pr_merged:a/b#1", EVENT_A);
     expect(await claimObservationKey(db, "dev.pr_merged:a/b#1")).toEqual({
-      owned: false,
-      eventId: EVENT_A,
-    });
-  });
-
-  it("a released key (a failed write) is claimable again", async () => {
-    expect((await claimObservationKey(db, "k-release")).owned).toBe(true);
-    await releaseObservationKey(db, "k-release");
-    expect((await claimObservationKey(db, "k-release")).owned).toBe(true);
-  });
-
-  it("release never drops a key whose fact is recorded", async () => {
-    await claimObservationKey(db, "k-kept");
-    await settleObservationKey(db, "k-kept", EVENT_A);
-    await releaseObservationKey(db, "k-kept");
-    expect(await claimObservationKey(db, "k-kept")).toEqual({
       owned: false,
       eventId: EVENT_A,
     });
