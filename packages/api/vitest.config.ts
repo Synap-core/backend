@@ -27,6 +27,8 @@ export default defineConfig(({ mode }) => {
         reporter: ["text", "json", "html"],
         exclude: ["node_modules/", "dist/", "**/*.test.ts", "**/__tests__/**"],
       },
+      // BENCH ONLY (nonce commits): per-file wall split.
+      reporters: ["default", "./bench-reporter.ts"],
       testTimeout: 30000,
       hookTimeout: 30000,
     },
