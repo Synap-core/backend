@@ -17,6 +17,7 @@ import type { AnchorHTMLAttributes, MouseEvent, ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useBeside } from "./beside-host";
+import { roomOfPath } from "./beside-model";
 
 /** The slice of a click the decision reads (a DOM or React event is one). */
 export interface DoorClick {
@@ -88,6 +89,36 @@ export function BesideFirstLink({
   };
   return (
     <Link href={href} onClick={onClick} {...anchor}>
+      {children}
+    </Link>
+  );
+}
+
+/**
+ * A link to an object's console page where what it opens is known only at
+ * run time (a chip in prose, a made object, a connection, a hand-back, a
+ * next step): a room's page (`roomOfPath`, a conversation) opens beside
+ * first (`BesideFirstLink`); any other page is a plain link, as before.
+ */
+export function ObjectPageLink({
+  href,
+  children,
+  ...anchor
+}: Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href" | "onClick"> & {
+  /** The object's page (`objectPage`, `openIn`). */
+  href: string;
+  children: ReactNode;
+}) {
+  const room = roomOfPath(href);
+  if (room) {
+    return (
+      <BesideFirstLink kind={room.kind} id={room.id} href={href} {...anchor}>
+        {children}
+      </BesideFirstLink>
+    );
+  }
+  return (
+    <Link href={href} {...anchor}>
       {children}
     </Link>
   );

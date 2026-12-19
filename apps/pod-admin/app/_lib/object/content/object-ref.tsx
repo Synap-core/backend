@@ -9,7 +9,7 @@
  */
 
 import { useContext } from "react";
-import Link from "next/link";
+import { ObjectPageLink } from "../../beside/beside-door";
 import { RotateCw } from "lucide-react";
 import { resolveObjectIdentity } from "@synap-core/types/vocabulary";
 import { kindIcon } from "../kind-icon";
@@ -74,12 +74,12 @@ function RefDrawn({ view }: { view: ObjectRefView }) {
   return (
     <>
       {view.href ? (
-        <Link
+        <ObjectPageLink
           href={view.href}
           className={`${chip} underline decoration-foreground/25 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`}
         >
           {body}
-        </Link>
+        </ObjectPageLink>
       ) : (
         <span className={chip}>{body}</span>
       )}

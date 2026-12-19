@@ -37,6 +37,11 @@ import type { ConsoleRole } from "../../../lib/route-policy";
 import { ConsoleRoleProvider } from "../../(admin)/components/side-nav-role";
 import { ResolvedCommandBar } from "./resolved-command-bar";
 import {
+  BesideDoorProvider,
+  BesideReport,
+  type BesideDoor,
+} from "../beside/beside-host";
+import {
   commandBarEnabled,
   commandBarRole,
   handedQuery,
@@ -91,6 +96,9 @@ export function CommandBarProvider({
   children: ReactNode;
 }) {
   const [reported, setReported] = useState<ConsoleRole | null>(null);
+  // The page's beside door (its host reports it): a room the bar opens goes
+  // beside the page first, as from any door of the page.
+  const [beside, setBeside] = useState<BesideDoor | null>(null);
   const [isOpen, setIsOpen] = useState(initialOpen);
   const [initialQuery, setInitialQuery] = useState("");
   const openRef = useRef(initialOpen);
@@ -141,10 +149,12 @@ export function CommandBarProvider({
   return (
     <CommandBarRoleContext.Provider value={setReported}>
       <CommandBarContext.Provider value={enabled ? controls : null}>
-        {children}
+        <BesideReport value={setBeside}>{children}</BesideReport>
         {enabled ? (
           <ConsoleRoleProvider role={commandBarRole(role, reported)}>
-            {bar({ isOpen, onClose: close, initialQuery })}
+            <BesideDoorProvider value={beside}>
+              {bar({ isOpen, onClose: close, initialQuery })}
+            </BesideDoorProvider>
           </ConsoleRoleProvider>
         ) : null}
       </CommandBarContext.Provider>
