@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { withoutServerOwnedAutomationMetadata } from "../services/automations/server-metadata.js";
 import { createLogger } from "@synap-core/core";
+import { isUuid } from "@synap-core/types/property-render";
 import { router, protectedProcedure } from "../trpc.js";
 import { AccessContext, scopedDb } from "../access/index.js";
 import { automationGoalsAndHealth } from "../services/playbooks/workers.js";
@@ -453,9 +454,6 @@ export function playbookValidationAccess(
   return workspaceId ? access.withLens(workspaceId) : access;
 }
 
-const UUID_TEXT =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /**
  * The names of the processes a flow's `playbook_run` steps start BY ID, as the
  * caller may read them: ONE `IN (...)` read for the whole flow, floored by the
@@ -475,7 +473,7 @@ async function readFlowProcessNames(
     const n = node as { type?: unknown; data?: { playbookId?: unknown } };
     const id = n?.type === "playbook_run" ? n.data?.playbookId : undefined;
     // A malformed id would fail the uuid column's cast: it names nothing.
-    if (typeof id === "string" && UUID_TEXT.test(id)) ids.add(id);
+    if (typeof id === "string" && isUuid(id)) ids.add(id);
   }
   if (ids.size === 0) return [];
   try {
