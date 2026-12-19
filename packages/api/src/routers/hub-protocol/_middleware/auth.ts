@@ -70,6 +70,7 @@ import {
   parseAppGrantClaim,
 } from "../../../services/app-grant-claim.js";
 import { resolveSynapAiCeiling } from "../../../services/synap-ai-ceiling.js";
+import { intersectKeyGrants } from "../../../services/grant-intersection.js";
 import {
   isPersonDeviceToken,
   resolvePersonDeviceSession,
@@ -303,6 +304,25 @@ async function authenticateIsDelegation(
       });
     }
   }
+  // An OUTSIDE AI's turn (`caller_grant`, founder decision 4, 19 Dec 2026):
+  // an agent key started this Synap AI turn on the Hub `/chat/turns` door. Its
+  // grant bounds the turn TOGETHER with the ceiling (the intersection, below).
+  // Parsed like an app grant, and fail closed the same way.
+  let callerGrant: KeyGrant | null = null;
+  if (delegation.callerGrant) {
+    try {
+      callerGrant = parseAppGrantClaim(delegation.callerGrant);
+    } catch (err) {
+      if (!(err instanceof AppGrantClaimError)) throw err;
+      logger.warn(
+        { jti: delegation.jti },
+        "IS delegation refused: bad caller grant"
+      );
+      return authErrorResponse(c, "key_revoked", {
+        message: "This delegation's AI grant is malformed.",
+      });
+    }
+  }
   const noSynapAiGrant = () => {
     logger.warn(
       { jti: delegation.jti },
@@ -344,7 +364,18 @@ async function authenticateIsDelegation(
         "IS delegation: app grant ignored on a Synap AI turn (it reads under the ceiling only)"
       );
     if (ceiling.status === "ok") {
-      grant = ceiling.grant;
+      // DELIBERATE NARROWING of the 2 Dec rule above ("an app grant never
+      // narrows"), for AGENT-ORIGINATED turns only (founder decision 4,
+      // 19 Dec 2026, approved: "an outside AI may run a Synap AI turn, bounded
+      // by the intersection of its own grant and Synap AI's"). An app is the
+      // person's own front end, so its turn reads as the person's Synap AI. An
+      // outside AI is another principal: without this a narrow key could ask
+      // Synap AI to do what the key itself may not (a confused deputy). So its
+      // turn reaches only what BOTH may reach; anything else is refused inside
+      // the turn by the fence and the write gate, as any key's call is.
+      grant = callerGrant
+        ? intersectKeyGrants(ceiling.grant, callerGrant)
+        : ceiling.grant;
       bounded = true;
     } else {
       // `none`: an app's turn whose person set no ceiling (or revoked it, or the key, since the turn began) stops

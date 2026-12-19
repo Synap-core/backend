@@ -147,6 +147,13 @@ export interface IntelligenceHubRequest {
    * IS fall back to its stored key. Never sent in the request body.
    */
   ceilingRequired?: boolean;
+  /**
+   * An OUTSIDE AI started this turn (an agent key on the Hub turn door): its
+   * grant, serialized (`appGrantClaimOf`). Minted as the `caller_grant`
+   * claim beside `ceilingRequired`, so the hub bounds the turn by the
+   * ceiling ∩ this grant. Never sent in the request body.
+   */
+  callerGrant?: Record<string, unknown>;
   // Data Pod credentials for Hub Protocol access
   dataPodUrl?: string;
   dataPodApiKey?: string;
@@ -668,6 +675,9 @@ export class IntelligenceHubClient {
           [IS_DELEGATION_HEADER]: mintIsDelegationToken({
             ...grant,
             ceilingRequired: true,
+            ...(request.callerGrant
+              ? { callerGrant: request.callerGrant }
+              : {}),
           }),
         }
       : isDelegationHeaders(grant);
