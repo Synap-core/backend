@@ -38047,6 +38047,15 @@ export interface SessionUnitCounts {
 	 * starting the agent is the owner's.
 	 */
 	notRunning?: boolean | null;
+	/**
+	 * An open session whose PR-released dependency was closed without merging
+	 * (`droppedPrDependency` over its dependencies section): THE rule's other
+	 * permission input (`waitsOnYouToRun`), as the Inbox counts it
+	 * (`listSessionsWithDroppedDependency`). `null` = the dependency read
+	 * FAILED. Always set by `attachPathSections`; absent on a member row
+	 * (`withViewerRole`): re-planning is the owner's.
+	 */
+	droppedDependency?: boolean | null;
 }
 export type SessionInteractionType = "triggered" | "updated";
 export interface SessionInteraction {
@@ -41208,6 +41217,9 @@ export type SignalKind =
  * `waitKind` (`approval` / `answer`, the one runner order). Also a session
  * handed to an agent that NOBODY RUNS (0497, `nobody-running.ts`): wait
  * kind `agent_not_running`, the person starts it or picks another runner.
+ * Also an open session whose dependency was DROPPED, its PR closed without
+ * merging (c556973e, `permission-sessions.ts`): wait kind `decide`, the
+ * person re-plans.
  */
  | "session-permission"
 /**
@@ -41763,8 +41775,10 @@ export interface OwedSlotSignalInput {
 }
 /**
  * One session waiting for the person at the terminal
- * (`listSessionsWaitingForPermission`), or handed to an agent nobody runs
- * (`listSessionsNobodyRuns`, then `runnerState: null` and `notRunning`).
+ * (`listSessionsWaitingForPermission`), handed to an agent nobody runs
+ * (`listSessionsNobodyRuns`, then `runnerState: null` and `notRunning`), or
+ * whose dependency was dropped (`listSessionsWithDroppedDependency`, then
+ * `runnerState: null` and `droppedDependency`).
  */
 export interface PermissionSessionSignalInput {
 	id: string;
@@ -41786,7 +41800,16 @@ export interface PermissionSessionSignalInput {
 		agentName: string | null;
 		agentUserId: string;
 	};
-	/** When its longest-waiting live runner began to wait. */
+	/**
+	 * A dependency it waits on was DROPPED: that PR was closed without merging
+	 * (`listSessionsWithDroppedDependency`); the person re-plans.
+	 */
+	droppedDependency?: {
+		id: string;
+		kind: string;
+		releaseOn: string;
+	};
+	/** When its longest-waiting live runner began to wait (a dropped dependency: when its PR closed). */
 	since: Date;
 	projectId?: string | null;
 	/** The session's space (the per-space split reads it). */
