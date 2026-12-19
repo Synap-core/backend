@@ -38,8 +38,9 @@ describe("collectionsBehind", () => {
 
   it("messages are versioned: a pod whose room messages were never indexed reindexes them (finding ff0173a7)", () => {
     expect(SEARCH_INDEX_VERSIONS.messages).toBeGreaterThanOrEqual(1);
-    const { messages: _messages, ...stampedBefore } = SEARCH_INDEX_VERSIONS;
-    expect(collectionsBehind(stampedBefore)).toEqual(["messages"]);
+    expect(
+      collectionsBehind({ ...SEARCH_INDEX_VERSIONS, messages: 0 })
+    ).toEqual(["messages"]);
   });
 
   it("a pod stamped at the current versions has nothing to reindex", () => {

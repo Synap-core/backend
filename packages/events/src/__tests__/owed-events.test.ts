@@ -657,9 +657,11 @@ describe("an explicit type (message.sent: its subject is the channel)", () => {
 
   const messageRow = (
     type: "message.sent" | "message.received",
-    data: Record<string, unknown> = { channelId: CHANNEL, messageId: MESSAGE }
+    data: Record<string, unknown> = { channelId: CHANNEL, messageId: MESSAGE },
+    progress: { eventId?: string; delivered?: string[] } = {}
   ) =>
     stored({
+      ...progress,
       type,
       subjectKey: `channel:${CHANNEL}`,
       payload: {
@@ -716,10 +718,13 @@ describe("an explicit type (message.sent: its subject is the channel)", () => {
   });
 
   it("a retry that already indexed it reaches nothing more", async () => {
-    const row = messageRow("message.sent");
-    row.eventId = "fact-1";
-    row.delivered = ["search-index"];
-    h.rows.set("fact-1", row);
+    h.rows.set(
+      "fact-1",
+      messageRow("message.sent", undefined, {
+        eventId: "fact-1",
+        delivered: ["search-index"],
+      })
+    );
     await dispatchOwed("fact-1");
     expect(h.appended).toEqual([]);
     expect(h.fanned[0].skip).toContain("search-index");
