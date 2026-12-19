@@ -170,6 +170,8 @@ export const DOMAIN_POSITIONAL = [
 export const ALLOWLIST = {
   "packages/types/src/vocabulary/object-kinds.ts":
     "the ONE noun door (rules/vocabulary): it must name the kinds it labels, catalog or not",
+  "packages/types/src/events/streams.ts":
+    "the event-log routing table (design 4bf699b6, L1): it must name every subject type the log holds, dev ones included, so a stream read finds historic rows",
 };
 
 /** Split an identifier or text into lowercase words. */

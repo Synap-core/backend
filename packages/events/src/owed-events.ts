@@ -105,6 +105,7 @@ import {
   settleOwedEvent,
   type EventOutboxRow,
   type MessageFactDoor,
+  type OwedEventColumns,
   type OwedEventPayload,
   type WaitFactDoor,
 } from "@synap/database";
@@ -166,8 +167,12 @@ export interface OwedFact {
    * Absent = the whole subject.
    */
   signalPart?: string | null;
-  /** The events row's `correlation_id`, when its producer named one. */
-  correlationId?: string | null;
+  /**
+   * The `events` row's first-class columns beyond the fact's own: an agent
+   * run's telemetry and its request chain (`POST /agent-runs`). Stored on the
+   * owed row, so the ONE row its delivery appends carries them.
+   */
+  columns?: OwedEventColumns;
   /** An observation's producer context (`OwedEventPayload`): the observation door only. */
   grant?: OwedEventPayload["grant"];
   triggerProducerUserId?: string | null;
@@ -343,9 +348,9 @@ export async function oweEvents(
         source: fact.source ?? null,
         delivery: fact.delivery,
         ...(fact.origin ? { origin: fact.origin } : {}),
+        ...(fact.columns ? { columns: fact.columns } : {}),
         ...(isProbeWriteContext() ? { probe: true } : {}),
         ...(isInsideAutomationRun() ? { automationRun: true } : {}),
-        ...(fact.correlationId ? { correlationId: fact.correlationId } : {}),
         ...(fact.grant ? { grant: fact.grant } : {}),
         ...(fact.triggerProducerUserId
           ? { triggerProducerUserId: fact.triggerProducerUserId }
@@ -542,8 +547,9 @@ export async function emitOwedEvent(
         // a session fact is the record of a write its door already governed.
         agentUserId: p.agentUserId ?? undefined,
         sessionId: p.sessionId ?? undefined,
-        ...(p.correlationId ? { correlationId: p.correlationId } : {}),
         source: eventSource(p.source),
+        // An agent run's telemetry columns, as its door recorded them.
+        ...(p.columns ?? {}),
         // When it was OWED, so the door that logged the fact under this id
         // (or an earlier attempt) collides on (id, timestamp) and wins.
         timestamp: row.createdAt,

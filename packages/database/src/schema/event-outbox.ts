@@ -84,8 +84,13 @@ export interface OwedEventPayload {
    */
   probe?: boolean;
   automationRun?: boolean;
-  /** The `events.correlation_id` its producer named (an observation's). */
-  correlationId?: string | null;
+  /**
+   * The `events` row's first-class columns beyond the fact's own (an agent
+   * run's telemetry, 0131, and its request chain): stored at owe time so the
+   * ONE row the delivery appends carries them, inline or on a sweep. Absent
+   * for every fact that carries none.
+   */
+  columns?: OwedEventColumns;
   /**
    * An OBSERVATION's producer context (`dev.*` / `ci.*`, plan c9b5b7ac D5a),
    * recorded at owe time for the same reason as the acting context above:
@@ -99,6 +104,23 @@ export interface OwedEventPayload {
   grant?: { scopes: unknown[]; clientId: string | null } | null;
   triggerProducerUserId?: string | null;
   waitRef?: string | null;
+}
+
+/** An agent run's telemetry columns on its `events` row (0131). */
+export interface OwedEventColumns {
+  isAgent?: boolean;
+  agentType?: string;
+  model?: string;
+  provider?: string;
+  costUsd?: number | null;
+  tokensIn?: number;
+  tokensOut?: number;
+  tokensTotal?: number;
+  latencyMs?: number;
+  toolCount?: number;
+  runStatus?: string;
+  finishReason?: string;
+  correlationId?: string;
 }
 
 export const eventOutbox = pgTable(

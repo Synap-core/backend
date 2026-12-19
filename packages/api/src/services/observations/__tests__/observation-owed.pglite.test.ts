@@ -271,7 +271,7 @@ describe("(a) the fact is owed in the door's transaction", () => {
     expect(owed).toMatchObject({ type: "dev.pr_merged", emitted: false });
     expect(owed!.payload).toMatchObject({
       delivery: "full",
-      correlationId,
+      columns: { correlationId },
       waitRef: "pr:synap-core/backend#51",
     });
     expect(await eventRow(id)).toEqual([]);

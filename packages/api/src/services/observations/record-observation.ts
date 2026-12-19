@@ -370,7 +370,11 @@ export async function recordObservation(
         // filters, partitions or expires an event keys on `timestamp`, so a
         // CLI flushing a week of commits must not land them all as "now".
         ...(input.occurredAt ? { at: input.occurredAt } : {}),
-        correlationId: input.correlationId ?? null,
+        // The events row's `correlation_id`, as an owed fact carries any
+        // first-class column (`columns`).
+        ...(input.correlationId
+          ? { columns: { correlationId: input.correlationId } }
+          : {}),
         // The chain, as THE cause record (R2): the trigger hop carries it.
         cause: input.automationContext
           ? causeOfAutomationChain(input.automationContext)

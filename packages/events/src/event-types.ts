@@ -696,7 +696,7 @@ const EmittedEventTypes = {
     filterKeys: ["command"],
     subject: {
       type: "command",
-      id: "the command run (`cmd-<time>` when it has no id)",
+      id: "the command run (a fresh id, a UUID, per execution)",
     },
     payload: P.CommandExecutedPayload,
     source: "pod",

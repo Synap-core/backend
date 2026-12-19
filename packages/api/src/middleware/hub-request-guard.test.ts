@@ -211,6 +211,13 @@ describe("what is exempt", () => {
     expect(classifyHubRestRequest("POST", "/api/hub/files/e1/transcribe")).toBe(
       "model"
     );
+    // A computer's waker: only its long-poll is untimed, its poll is guarded.
+    expect(
+      classifyHubRestRequest("GET", "/api/hub/computers/me/wakes/wait")
+    ).toBe("long_poll");
+    expect(
+      classifyHubRestRequest("GET", "/api/hub/computers/me/wakes")
+    ).toBeNull();
     // Ordinary requests are guarded; the method matters.
     expect(classifyHubRestRequest("GET", "/api/hub/events")).toBeNull();
     expect(classifyHubRestRequest("GET", "/api/hub/files")).toBeNull();
