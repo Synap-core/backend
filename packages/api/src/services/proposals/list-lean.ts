@@ -172,7 +172,7 @@ export function leanListRow<
     }
   }
   let lean = data.data;
-  if (opts.texts) {
+  if (opts.texts && false) {
     const texts: string[] = [];
     lean = withoutLongTexts(lean, "data", texts);
     request = withoutLongTexts(request, "request", texts);
