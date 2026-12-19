@@ -48,7 +48,7 @@ export function takesIntentForm(): boolean {
  * The marketplace verb a fenced key asks for BY NAME (`FENCED_RAW_VERBS`:
  * `market.search`, `market.install`), or null. Only a plain `{ verbId, … }`
  * body: one that also names a skill, a tool or an intent action is not one.
- * The route still checks the key holds that permission (`grantWriteDenial`).
+ * The route still checks the key holds that permission (`admitFencedRawVerb`).
  */
 export function fencedRawVerb(raw: unknown): string | null {
   if (!takesIntentForm() || typeof raw !== "object" || raw === null)
@@ -59,6 +59,27 @@ export function fencedRawVerb(raw: unknown): string | null {
     FENCED_RAW_VERBS.includes(body.verbId)
     ? body.verbId
     : null;
+}
+
+/**
+ * May this fenced key run the marketplace verb it named (`fencedRawVerb`) in
+ * this space? The verb id IS the permission (`market.search`,
+ * `market.install`), checked by the grant rung exactly as `admitIntent`
+ * checks `capability.<intent>.run`: the door is NARROWED to a run
+ * (`GRANT_REST_POST_READS`, `orHolds`), never passed as a read. Null when it
+ * may; else the refusal, which names the permission and files the key's
+ * access request (`grantWriteDenial`), so the agent hands the person a link.
+ */
+export async function admitFencedRawVerb(
+  verbId: string,
+  workspaceId: string | null | undefined
+): Promise<string | null> {
+  const dot = verbId.indexOf(".");
+  return grantWriteDenial({
+    subjectType: verbId.slice(0, dot),
+    action: verbId.slice(dot + 1),
+    workspaceId: workspaceId ?? null,
+  });
 }
 
 /** One action as a pod app reads it (`IntentActionView`). */

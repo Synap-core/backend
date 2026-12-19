@@ -9,6 +9,7 @@ import {
   type WorkReleasePart,
 } from "@synap-core/types/work-release";
 import {
+  AI_MARKET_VERBS,
   AI_READ_PROPOSE_ROLE_ID,
   aiDefaultCapabilities,
   GRANT_PRESETS,
@@ -83,6 +84,12 @@ const AI = key({
     .grant.permissions,
 });
 const DOC_ONLY = key({ permissions: ["document.read"] });
+/** The AI preset without the marketplace verbs (F2): it reaches no run. */
+const AI_WITHOUT_MARKET = key({
+  permissions: GRANT_PRESETS.find(
+    (r) => r.id === AI_READ_PROPOSE_ROLE_ID
+  )!.grant.permissions.filter((p) => !AI_MARKET_VERBS.includes(p)),
+});
 /** A uuid: every id a declared door names is one. */
 const U = "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8";
 
@@ -702,7 +709,13 @@ describe("mcpToolAllowed", () => {
     expect(restDoorAllowed("POST", "/knowledge/ask", DOC_ONLY)).toBe(false);
     expect(restDoorAllowed("POST", "/diagnose", AI)).toBe(true);
     expect(restDoorAllowed("POST", "/diagnose", DOC_ONLY)).toBe(false);
-    expect(restDoorAllowed("POST", "/capabilities/execute", AI)).toBe(false);
+    // F2 (19 Dec 2026): the AI preset holds the marketplace verbs, which it
+    // asks for by name at /capabilities/execute (the route checks the verb);
+    // without them it still reaches no run.
+    expect(restDoorAllowed("POST", "/capabilities/execute", AI)).toBe(true);
+    expect(
+      restDoorAllowed("POST", "/capabilities/execute", AI_WITHOUT_MARKET)
+    ).toBe(false);
   });
 });
 
@@ -727,15 +740,26 @@ describe("the intent actions doors admit a key that runs an intent", () => {
   ])("%s %s", (method, path) => {
     expect(restDoorAllowed(method, path, POSTER)).toBe(true);
     expect(restDoorAllowed(method, path, ANY_RUN)).toBe(true);
-    expect(restDoorAllowed(method, path, AI)).toBe(false);
+    expect(restDoorAllowed(method, path, AI_WITHOUT_MARKET)).toBe(false);
     expect(restDoorAllowed(method, path, DOC_ONLY)).toBe(false);
+  });
+  it("a marketplace verb opens the execute door only (F2), not the intent list", () => {
+    const SEARCHER = key({ permissions: ["market.search"] });
+    expect(restDoorAllowed("POST", "/capabilities/execute", SEARCHER)).toBe(
+      true
+    );
+    expect(restDoorAllowed("POST", "/capabilities/execute", AI)).toBe(true);
+    expect(restDoorAllowed("GET", "/capabilities/actions", SEARCHER)).toBe(
+      false
+    );
+    expect(restDoorAllowed("GET", "/capabilities/actions", AI)).toBe(false);
   });
   it("a run grant opens no other door", () => {
     expect(restDoorAllowed("GET", "/capabilities", POSTER)).toBe(false);
     expect(restDoorAllowed("POST", "/diagnose", POSTER)).toBe(false);
   });
   it("a refused run names the run it needs, not a read", () => {
-    const r = restDoorRefusal("POST", "/capabilities/execute", AI);
+    const r = restDoorRefusal("POST", "/capabilities/execute", AI_WITHOUT_MARKET);
     expect(r.missing).toEqual(["capability.run"]);
     expect(r.error).toContain("does not let it run this");
     expect(r.error).toContain("'capability.run'");
