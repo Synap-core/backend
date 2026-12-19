@@ -63,6 +63,7 @@ import { useT } from "../../../../lib/i18n/locale-provider";
 import { CATALOGS as AUTOMATION_CATALOGS } from "../automation/copy";
 import { MAP_TAB, SentenceSection } from "../automation/sentence-section";
 import { RunsColumn } from "../automation/runs-column";
+import type { ProcessNames } from "../automation/sentence-model";
 import type { ObjectFrame } from "./object-frame";
 import { RenderedObject } from "../content/rendered-object";
 import {
@@ -70,6 +71,15 @@ import {
   stepPanelFrame,
   useStepSelection,
 } from "../step-panel/step-panel";
+
+/** The names `automations.get` read for its steps; absent means unread. */
+function processNamesOf(
+  rows: ReadonlyArray<{ id: string; name: string }> | undefined
+): ProcessNames {
+  return rows
+    ? { state: "ready", byId: new Map(rows.map((r) => [r.id, r.name])) }
+    : { state: "failed" };
+}
 
 /** Runs the Runs tab lists — the same window the console's run drawer reads. */
 const RUNS_SHOWN = 25;
@@ -155,6 +165,8 @@ export function AutomationObject({
     : null;
   const description = shortDescription(rule.description);
   const runRows = runs.data?.runs ?? [];
+  // The processes its steps start, named by the same read (`automations.get`).
+  const processNames = processNamesOf(rule.processNames);
   const shown =
     stepPanel && onMap
       ? stepPanelFrame(
@@ -235,6 +247,7 @@ export function AutomationObject({
                       description: rule.description,
                     }}
                     editable={editInPlace}
+                    processNames={processNames}
                   />
                 </div>
                 <aside className="flex w-full min-w-0 flex-col border-t border-foreground/[0.06] pt-6 lg:w-[320px] lg:shrink-0 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">

@@ -3,8 +3,8 @@
 /**
  * How an automation is doing: the right of its Overview (founder, 18 Dec
  * 2026, decision proposal 010b4e32). It leads with the one thing to look at
- * (`runsSummary`: turned off, the latest run failed, quiet too long, or all
- * clear), then the latest failures, each a door to its run, then a door to
+ * (`runsSummary`: turned off, the latest run failed, fails often, quiet too
+ * long, or all clear), then the latest failures, each a door to its run, then a door to
  * every run. A failed read says so with Try again; it never reads as "no runs".
  */
 
@@ -24,6 +24,7 @@ import { OBJECT_TAB_PARAM } from "../object-page";
 import { CATALOGS } from "./copy";
 import {
   failureReason,
+  reasonWords,
   runsSummary,
   type RunRow,
   type RunsSubject,
@@ -66,36 +67,45 @@ export function RunsColumn({
         ? {
             pill: { kind: "down" as const, label: t("focus.stopped") },
             Icon: CircleAlert,
-            text: focus.reason ?? t("focus.stoppedHint"),
+            text: reasonWords(focus.reason, t) ?? t("focus.stoppedHint"),
           }
         : focus.kind === "latest_failed"
           ? {
               pill: { kind: "down" as const, label: t("focus.latestFailed") },
               Icon: XCircle,
-              text: focus.reason ?? t("focus.noReason"),
+              text: reasonWords(focus.reason, t) ?? t("focus.noReason"),
             }
-          : focus.kind === "silent"
+          : focus.kind === "fails_often"
             ? {
-                pill: { kind: "stale" as const, label: t("focus.silent") },
-                Icon: CircleDashed,
-                text: t("focus.silentHint", {
-                  when: formatRelative(summary.latest?.startedAt ?? null),
+                pill: { kind: "stale" as const, label: t("focus.failsOften") },
+                Icon: CircleAlert,
+                text: t("focus.failsOftenHint", {
+                  failed: focus.failed,
+                  n: focus.shown,
                 }),
               }
-            : focus.kind === "never_ran"
+            : focus.kind === "silent"
               ? {
-                  pill: {
-                    kind: "unknown" as const,
-                    label: t("focus.neverRan"),
-                  },
+                  pill: { kind: "stale" as const, label: t("focus.silent") },
                   Icon: CircleDashed,
-                  text: t("focus.neverRanHint"),
+                  text: t("focus.silentHint", {
+                    when: formatRelative(summary.latest?.startedAt ?? null),
+                  }),
                 }
-              : {
-                  pill: { kind: "healthy" as const, label: t("focus.clear") },
-                  Icon: CircleCheck,
-                  text: null,
-                };
+              : focus.kind === "never_ran"
+                ? {
+                    pill: {
+                      kind: "unknown" as const,
+                      label: t("focus.neverRan"),
+                    },
+                    Icon: CircleDashed,
+                    text: t("focus.neverRanHint"),
+                  }
+                : {
+                    pill: { kind: "healthy" as const, label: t("focus.clear") },
+                    Icon: CircleCheck,
+                    text: null,
+                  };
     return (
       <div className="flex flex-col gap-4">
         <div className="flex flex-col items-start gap-2">
@@ -139,7 +149,9 @@ export function RunsColumn({
                   primary={t("failures.row", {
                     when: formatRelative(run.startedAt),
                   })}
-                  secondary={failureReason(run) ?? t("focus.noReason")}
+                  secondary={
+                    reasonWords(failureReason(run), t) ?? t("focus.noReason")
+                  }
                   onSelect={onOpenRun ? () => onOpenRun(run) : undefined}
                   wrap
                 />

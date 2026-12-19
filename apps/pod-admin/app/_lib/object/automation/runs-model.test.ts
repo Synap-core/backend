@@ -4,6 +4,14 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  childBudgetStopMessage,
+  childFailureMessage,
+} from "@synap-core/types/automations";
+import {
+  ENGINE_FAILS_OFTEN_MIN,
+  ENGINE_FAILS_OFTEN_SHARE,
+} from "@synap-core/types/cell-bridge";
+import {
   FAILURES_SHOWN,
   failureReason,
   runsSummary,
@@ -47,7 +55,7 @@ describe("runsSummary", () => {
     const s = runsSummary(ACTIVE, runs, NOW);
     expect(s.focus).toMatchObject({
       kind: "latest_failed",
-      reason: "Webhook answered 500",
+      reason: { kind: "own", text: "Webhook answered 500" },
     });
     expect(s.focus.kind === "latest_failed" && s.focus.run.id).toBe("r-failed");
     expect(s.latest?.id).toBe("r-running");
@@ -86,7 +94,7 @@ describe("runsSummary", () => {
     );
     expect(s.focus).toEqual({
       kind: "stopped",
-      reason: "Failed 5 times in a row",
+      reason: { kind: "own", text: "Failed 5 times in a row" },
     });
   });
 
@@ -96,6 +104,57 @@ describe("runsSummary", () => {
     expect(s.failures.map((r) => r.id)).toEqual(
       ["f1", "f2", "f3"].slice(0, FAILURES_SHOWN)
     );
+  });
+
+  it("6 failed of the latest 15, the newest went through: fails often, never Running well (cd806df5, 19 Dec 2026)", () => {
+    // The newest run first, then 14 older ones; six of them failed.
+    const failedAt = new Set([2, 4, 6, 8, 10, 12]);
+    const runs = Array.from({ length: 15 }, (_, i) =>
+      failedAt.has(i)
+        ? run(
+            `r${i}`,
+            "failed",
+            24 * i + 1,
+            "1 of 1 playbook run this run started failed."
+          )
+        : run(`r${i}`, "completed", 24 * i + 1)
+    );
+    const s = runsSummary(ACTIVE, runs, NOW);
+    expect([s.shown, s.wentThrough, s.failed]).toEqual([15, 9, 6]);
+    expect(s.focus).toEqual({ kind: "fails_often", failed: 6, shown: 15 });
+  });
+
+  it("fails often follows the Engine map's rule: too few failures, or too small a share, is not it; a paused rule never is", () => {
+    const withFailures = (failed: number, total: number) =>
+      Array.from({ length: total }, (_, i) =>
+        i >= total - failed
+          ? run(`f${i}`, "failed", i + 1, "Boom")
+          : run(`ok${i}`, "completed", i + 1)
+      );
+    // One failure fewer than the rule's floor, even at a high share.
+    expect(
+      runsSummary(ACTIVE, withFailures(ENGINE_FAILS_OFTEN_MIN - 1, 4), NOW)
+        .focus.kind
+    ).toBe("clear");
+    // Enough failures, but under the rule's share.
+    const total =
+      Math.ceil(ENGINE_FAILS_OFTEN_MIN / ENGINE_FAILS_OFTEN_SHARE) + 5;
+    expect(
+      runsSummary(ACTIVE, withFailures(ENGINE_FAILS_OFTEN_MIN, total), NOW)
+        .focus.kind
+    ).toBe("clear");
+    // At the floor and the share: fails often.
+    expect(
+      runsSummary(ACTIVE, withFailures(ENGINE_FAILS_OFTEN_MIN, 6), NOW).focus
+        .kind
+    ).toBe("fails_often");
+    expect(
+      runsSummary(
+        { ...ACTIVE, status: "paused" },
+        withFailures(ENGINE_FAILS_OFTEN_MIN, 6),
+        NOW
+      ).focus.kind
+    ).toBe("clear");
   });
 
   it("a rule that runs hourly and has been quiet for two days is silent; a paused one never is", () => {
@@ -113,6 +172,39 @@ describe("failureReason", () => {
   it("one line, cut long; nothing when the run left none", () => {
     expect(failureReason({ errorMessage: "  \n" })).toBeNull();
     expect(failureReason({ errorMessage: null })).toBeNull();
-    expect(failureReason({ errorMessage: "x".repeat(300) })).toHaveLength(200);
+    const long = failureReason({ errorMessage: "x".repeat(300) });
+    expect(long?.kind === "own" && long.text).toHaveLength(200);
+  });
+
+  it("a process the run started failed: leads with that process's own error, never the count", () => {
+    // Written by the parent settle's own rule, read back here.
+    expect(
+      failureReason({
+        errorMessage: childFailureMessage(
+          1,
+          1,
+          "No source answered for Bordeaux tonight\nstack…"
+        ),
+      })
+    ).toEqual({
+      kind: "child",
+      budget: false,
+      failed: 1,
+      total: 1,
+      cause: "No source answered for Bordeaux tonight",
+    });
+    // It left no error: said as such, not as "1 of 1 … failed."
+    expect(
+      failureReason({ errorMessage: childFailureMessage(1, 1, null) })
+    ).toEqual({
+      kind: "child",
+      budget: false,
+      failed: 1,
+      total: 1,
+      cause: null,
+    });
+    expect(
+      failureReason({ errorMessage: childBudgetStopMessage(1, 1, "12 turns") })
+    ).toMatchObject({ kind: "child", budget: true, cause: "12 turns" });
   });
 });

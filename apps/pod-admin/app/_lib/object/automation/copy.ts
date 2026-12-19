@@ -17,8 +17,19 @@ export const en = {
   "sentence.then": "Then",
   "sentence.thenNone": "Nothing the sentence can show.",
   "sentence.change": "Change: {what}",
-  "partial.branches": "Has branches the sentence can’t show.",
+  "partial.deeper": "It goes further than the sentence shows.",
   "partial.steps": "Has steps the sentence can’t show.",
+  "outline.if": "If {condition}",
+  "outline.ifUnnamed": "If its condition holds",
+  "outline.otherwise": "Otherwise",
+  "outline.switchUnnamed": "Depending on what came in",
+  "outline.case": "When {case}",
+  "outline.nothing": "Nothing",
+  "outline.again": "Goes on to “{step}”",
+  "step.processGone":
+    "{verb} a process that no longer exists or that you can’t open",
+  "step.processUnread": "{verb} a process (its name couldn’t be read)",
+  "step.processLoading": "{verb} a process",
   "partial.open": "Open the map",
   "edit.save": "Save",
   "edit.cancel": "Cancel",
@@ -53,6 +64,19 @@ export const en = {
   "focus.stoppedHint": "Fix what made it fail, then turn it back on.",
   "focus.latestFailed": "The latest run failed",
   "focus.noReason": "The run left no reason.",
+  "reason.childCause": "The process it started failed: {cause}",
+  "reason.childNoCause":
+    "The process it started failed without saying why. Open the run to see what it did.",
+  "reason.childrenCause":
+    "{failed} of the {total} processes it started failed. The first: {cause}",
+  "reason.childrenNoCause":
+    "{failed} of the {total} processes it started failed without saying why.",
+  "reason.budgetCause": "The process it started stopped at its budget: {cause}",
+  "reason.budgetNoCause":
+    "The process it started stopped at its budget before finishing.",
+  "focus.failsOften": "Fails often",
+  "focus.failsOftenHint":
+    "{failed} of the latest {n} runs failed. Look at the failures below to see why.",
   "focus.silent": "Quiet for longer than usual",
   "focus.silentHint":
     "No run since {when}. What sets it off may have stopped: check its trigger.",
@@ -74,8 +98,19 @@ export const fr: Catalog<typeof en> = {
   "sentence.then": "Alors",
   "sentence.thenNone": "Rien que la phrase puisse montrer.",
   "sentence.change": "Modifier : {what}",
-  "partial.branches": "A des branches que la phrase ne peut pas montrer.",
+  "partial.deeper": "Elle va plus loin que ce que la phrase montre.",
   "partial.steps": "A des étapes que la phrase ne peut pas montrer.",
+  "outline.if": "Si {condition}",
+  "outline.ifUnnamed": "Si sa condition est remplie",
+  "outline.otherwise": "Sinon",
+  "outline.switchUnnamed": "Selon ce qui arrive",
+  "outline.case": "Quand {case}",
+  "outline.nothing": "Rien",
+  "outline.again": "Continue avec « {step} »",
+  "step.processGone":
+    "{verb} un processus qui n’existe plus ou que vous ne pouvez pas ouvrir",
+  "step.processUnread": "{verb} un processus (son nom n’a pas pu être lu)",
+  "step.processLoading": "{verb} un processus",
   "partial.open": "Ouvrir la carte",
   "edit.save": "Enregistrer",
   "edit.cancel": "Annuler",
@@ -112,6 +147,20 @@ export const fr: Catalog<typeof en> = {
   "focus.stoppedHint": "Corrigez ce qui l’a fait échouer, puis réactivez-la.",
   "focus.latestFailed": "La dernière exécution a échoué",
   "focus.noReason": "L’exécution n’a laissé aucune raison.",
+  "reason.childCause": "Le processus qu’elle a lancé a échoué : {cause}",
+  "reason.childNoCause":
+    "Le processus qu’elle a lancé a échoué sans dire pourquoi. Ouvrez l’exécution pour voir ce qu’il a fait.",
+  "reason.childrenCause":
+    "{failed} des {total} processus qu’elle a lancés ont échoué. Le premier : {cause}",
+  "reason.childrenNoCause":
+    "{failed} des {total} processus qu’elle a lancés ont échoué sans dire pourquoi.",
+  "reason.budgetCause":
+    "Le processus qu’elle a lancé s’est arrêté à son budget : {cause}",
+  "reason.budgetNoCause":
+    "Le processus qu’elle a lancé s’est arrêté à son budget avant de finir.",
+  "focus.failsOften": "Échoue souvent",
+  "focus.failsOftenHint":
+    "{failed} des {n} dernières exécutions ont échoué. Les échecs ci-dessous disent pourquoi.",
   "focus.silent": "Silencieuse plus longtemps que d’habitude",
   "focus.silentHint":
     "Aucune exécution depuis {when}. Ce qui la déclenche s’est peut-être arrêté : vérifiez son déclencheur.",
