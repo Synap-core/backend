@@ -37,10 +37,8 @@ import {
   StatusPill,
   type StatusKind,
 } from "../../(admin)/components/status-pill";
-import {
-  CONNECT_POLL_MS,
-  safeConnectLink,
-} from "../../(admin)/review/_lib/provide-connect";
+import { CONNECT_POLL_MS } from "../../(admin)/review/_lib/provide-connect";
+import { openSignInTab, pointSignInTab, type SignInTab } from "./sign-in";
 import {
   CONNECT_WAIT_IDLE,
   connectActionOf,
@@ -77,6 +75,62 @@ export interface ProviderConnect {
   };
 }
 
+/** A refused start, as `connectors.session`'s error carries it. */
+export interface SignInRefusal {
+  message: string;
+  data?: { code?: string | null } | null;
+}
+
+/** An owed `provide` (connection) ask the new connection answers. */
+export interface ConnectAnswerFor {
+  sessionId: string;
+  expectedLabel: string;
+  askFingerprint: string;
+}
+
+/**
+ * The ONE web start of a sign-in (`connectors.session`): a tab opened inside
+ * the press, pointed at the broker's page once the pod answers (`sign-in.ts`).
+ * `answerFor`: the pod answers that ask itself when the connection appears,
+ * wherever the sign-in finished. Every web connect starts here; nothing else
+ * calls `connectors.session` or opens a sign-in tab.
+ */
+export function useStartSignIn() {
+  const session = trpc.connectors.session.useMutation();
+  function start(
+    input: { providerId: string; answerFor?: ConnectAnswerFor },
+    on: {
+      opened: (p: { link: string; blocked: boolean }) => void;
+      /** The pod answered with no web address to open. */
+      noLink: () => void;
+      /** The pod refused: its tRPC error (`message`, `data.code`). */
+      refused: (err: SignInRefusal) => void;
+    }
+  ) {
+    const tab: SignInTab | null = openSignInTab((url, target) =>
+      window.open(url, target)
+    );
+    session.mutate(
+      {
+        providerId: input.providerId,
+        ...(input.answerFor ? { answerFor: input.answerFor } : {}),
+      },
+      {
+        onSuccess: (data) => {
+          const pointed = pointSignInTab(tab, data.connectLink);
+          if (pointed.ok) on.opened(pointed);
+          else on.noLink();
+        },
+        onError: (err) => {
+          tab?.close();
+          on.refused(err);
+        },
+      }
+    );
+  }
+  return { start, isPending: session.isPending };
+}
+
 /**
  * The connect of `providerId` (an integration key, e.g. `google`), or null
  * when there is none to connect. Its reads run only for a provider.
@@ -85,7 +139,12 @@ export interface ProviderConnect {
  */
 export function useProviderConnect(
   providerId: string | null,
-  options: { cardState?: CardConnectionState; onChange?: () => void } = {}
+  options: {
+    cardState?: CardConnectionState;
+    onChange?: () => void;
+    /** An owed ask the new connection answers (the Accounts landing). */
+    answerFor?: ConnectAnswerFor | null;
+  } = {}
 ): ProviderConnect | null {
   const t = connectT();
   const utils = trpc.useUtils();
@@ -94,7 +153,7 @@ export function useProviderConnect(
     retry: false,
     staleTime: 30_000,
   });
-  const session = trpc.connectors.session.useMutation();
+  const signIn = useStartSignIn();
   const disconnectCall = trpc.connectors.disconnect.useMutation();
   const [wait, dispatch] = useReducer(connectWaitReducer, CONNECT_WAIT_IDLE);
   const [startError, setStartError] = useState<string | null>(null);
@@ -169,36 +228,29 @@ export function useProviderConnect(
     if (!providerId || wait.phase === "starting" || wait.phase === "waiting")
       return;
     setStartError(null);
-    // Opened NOW, inside the press, so the browser lets it through; it is
-    // pointed at the sign-in once the pod hands the link over.
-    const tab = window.open("", "_blank");
-    if (tab) tab.opener = null;
     const reconnect = view.kind === "reconnect";
     const baseline = reconnect ? view.connectionId : null;
     dispatch({ type: "start" });
-    session.mutate(
-      { providerId },
+    signIn.start(
       {
-        onSuccess: (data) => {
-          const link = safeConnectLink(data.connectLink);
-          if (!link) {
-            tab?.close();
-            dispatch({ type: "start_failed" });
-            setStartError(t("start.failed", { service }));
-            return;
-          }
-          if (tab && !tab.closed) tab.location.href = link;
+        providerId,
+        ...(options.answerFor ? { answerFor: options.answerFor } : {}),
+      },
+      {
+        opened: ({ link, blocked }) =>
           dispatch({
             type: "started",
             now: Date.now(),
             link,
-            blocked: !tab || tab.closed,
+            blocked,
             reconnect,
             baseline,
-          });
+          }),
+        noLink: () => {
+          dispatch({ type: "start_failed" });
+          setStartError(t("start.failed", { service }));
         },
-        onError: (err) => {
-          tab?.close();
+        refused: (err) => {
           dispatch({ type: "start_failed" });
           if (redirectToLoginIfUnauthorized(err)) return;
           // The pod's own sentence: "No connection broker is configured on
