@@ -1120,11 +1120,17 @@ function judgedWriteOf(opts: {
   return {
     subjectType: "focus_session",
     action: "update",
+    // NEGCTL: the pre-review rung 0, a named permission (null = any space).
     grantWrite: {
-      subjectType: "focus_session",
-      action: "update",
+      subjectType: opts.subjectType,
+      action: opts.action,
       workspaceId: release.grantWorkspaceId,
-      data: { id: release.sessionId },
+      data: {},
+      namedPermission: {
+        subject: "session",
+        action: "update",
+        workspaceId: release.grantWorkspaceId,
+      },
     },
     subjectEntityId: release.sessionId,
   };
