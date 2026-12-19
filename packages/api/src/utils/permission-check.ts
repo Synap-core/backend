@@ -1111,15 +1111,15 @@ function judgedWriteOf(opts: {
 } {
   const release = opts.releasesSessionBlocker;
   if (!release) return { subjectType: opts.subjectType, action: opts.action };
+  // NEGCTL: rung-0-only (#2117): the ladder and role still judge link.delete.
   return {
-    subjectType: "focus_session",
-    action: "update",
+    subjectType: opts.subjectType,
+    action: opts.action,
     namedPermission: {
       subject: "session",
       action: "update",
       workspaceId: release.workspaceId,
     },
-    subjectEntityId: release.sessionId,
   };
 }
 
