@@ -236,7 +236,10 @@ function toolOption(tool: ToolMatchLike): SetupOption {
  * "nothing" (rule ui-composition §2).
  */
 export function voiceSetupView(input: {
-  /** The viewer may add and change AI providers (the admin console). */
+  /**
+   * The viewer may add and change AI providers: what they may open is the
+   * admin console (`useConsoleGate`), an owner with operations off included.
+   */
   managesProviders: boolean;
   /** `aiProviders.list`; ignored when the viewer does not manage them. */
   providers: Read<readonly SetupProviderLike[]>;
