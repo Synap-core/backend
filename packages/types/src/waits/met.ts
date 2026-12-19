@@ -99,8 +99,10 @@ export interface WaitAnswerSession {
 /**
  * THE RULE of a wait on the person's answer: `answered` when the slot (its key
  * or label) of a session the wait's OWNER owns carries an answer by that owner
- * (a relayed answer is the person's words too); `ended` when that session
- * ended (closed, cancelled, failed) without one, or when the slot itself was
+ * (a relayed answer is the person's words too), or that owner's attestation
+ * ("I did this" on an act ask, `attestedAt`: the deed is the answer);
+ * `ended` when that session ended (closed, cancelled, failed) without one,
+ * or when the slot itself was
  * RETIRED without one (`retiredAt`: it closed on its own when its
  * `resolvesWhen` happened, it lapsed, its asker withdrew it, its parameter
  * arrived by another door), since nobody will answer it now; else null.
@@ -121,14 +123,19 @@ export function answerWaitMet(
         key?: unknown;
         label?: unknown;
         answer?: { answeredAt?: unknown; answeredBy?: unknown } | null;
+        attestedAt?: unknown;
+        attestedBy?: unknown;
         retiredAt?: unknown;
       }>)
     : [];
   const named = slots.filter((slot) => holdWaitSlotMatches(slot, slotName));
+  // The owner's "I did this" on an act ask (`attestedAt`) is its answer too.
   const answered = named.some(
     (slot) =>
-      typeof slot.answer?.answeredAt === "string" &&
-      slot.answer.answeredBy === session.userId
+      (typeof slot.answer?.answeredAt === "string" &&
+        slot.answer.answeredBy === session.userId) ||
+      (typeof slot.attestedAt === "string" &&
+        slot.attestedBy === session.userId)
   );
   if (answered) return "answered";
   // `!= null`, as the owed floor reads it (`isDeliverableOutstanding`).
