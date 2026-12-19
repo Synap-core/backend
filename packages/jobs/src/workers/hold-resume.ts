@@ -712,6 +712,13 @@ const SWITCH_CACHE_MS = windowMs("holdResumeSwitchCache");
 
 export interface HoldResumeSwitch {
   off: boolean;
+  /**
+   * Why, as a code a screen words in its own language: `not_asked`;
+   * `too_young` (the metric has no reading before the clean window);
+   * `gap` (a silence longer than the allowed gap); `not_zero` (a reading
+   * in the window was not 0, or could not be measured); `clean` (off).
+   */
+  code: "clean" | "gap" | "not_asked" | "not_zero" | "too_young";
   /** Why, in words (logged when the switch-off was asked and refused). */
   reason: string;
 }
@@ -774,7 +781,11 @@ export async function holdResumeSwitch(
   const asked =
     setting === undefined ? await readHoldResumeEvaluation() : setting;
   if (!holdResumeOffAsked(asked)) {
-    return { off: false, reason: "the switch-off was not asked" };
+    return {
+      off: false,
+      code: "not_asked",
+      reason: "the switch-off was not asked",
+    };
   }
   const since = new Date(now.getTime() - HOLD_RESUME_OFF_CLEAN_DAYS * DAY_MS);
   const maxGapMs = HOLD_RESUME_OFF_MAX_GAP_HOURS * HOUR_MS;
@@ -793,6 +804,7 @@ export async function holdResumeSwitch(
   if (!before) {
     return {
       off: false,
+      code: "too_young",
       reason: `${HOLDS_WITHOUT_WAIT_METRIC} has not been read for ${HOLD_RESUME_OFF_CLEAN_DAYS} days yet`,
     };
   }
@@ -814,6 +826,7 @@ export async function holdResumeSwitch(
     if (times[i]! - times[i - 1]! > maxGapMs) {
       return {
         off: false,
+        code: "gap",
         reason: `${HOLDS_WITHOUT_WAIT_METRIC} was not read for more than ${HOLD_RESUME_OFF_MAX_GAP_HOURS} hours in the last ${HOLD_RESUME_OFF_CLEAN_DAYS} days (a gap is not a 0)`,
       };
     }
@@ -822,11 +835,13 @@ export async function holdResumeSwitch(
   if (notZero > 0) {
     return {
       off: false,
+      code: "not_zero",
       reason: `${notZero} reading(s) of ${HOLDS_WITHOUT_WAIT_METRIC} in ${HOLD_RESUME_OFF_CLEAN_DAYS} days were not 0`,
     };
   }
   return {
     off: true,
+    code: "clean",
     reason: `no paused thing lacked a Wait for ${HOLD_RESUME_OFF_CLEAN_DAYS} days`,
   };
 }

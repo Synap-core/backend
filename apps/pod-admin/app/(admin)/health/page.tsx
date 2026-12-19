@@ -18,6 +18,8 @@
  *             agree), its readings, host actions and thresholds behind a
  *             disclosure. Host actions write a request the host engine takes
  *             (`requestAction`); the console never runs a host command.
+ *   paused    the old check of paused work (`holdResumeEvaluation`): one
+ *             switch, the pod's own judgement under it (`HoldResumeCard`).
  *
  * No bento is created or drawn here (decision 544dfb81).
  */
@@ -38,6 +40,7 @@ import {
 } from "./_lib/health-page-model";
 import { HealthSections } from "./_lib/health-sections";
 import { MachineSection } from "./_lib/health-view";
+import { HoldResumeCard } from "./_lib/hold-resume";
 import { useHostActions } from "./_lib/use-host-actions";
 
 export default function PodHealthPage() {
@@ -85,6 +88,7 @@ export default function PodHealthPage() {
             onSaveThresholds: (patch) => save.mutate(patch),
           }}
         />
+        <HoldResumeCard />
       </div>
     </PageShell>
   );

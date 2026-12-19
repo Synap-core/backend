@@ -187,6 +187,27 @@ export const en = {
     "The host is getting ready after an update. Try again in a few minutes.",
   "error.generic": "The request wasn’t sent. Try again.",
 
+  "holdResume.title": "The old check of paused work",
+  "holdResume.hint":
+    "Before Waits, a check every few minutes resumed paused work. Once no paused thing has lacked a Wait for {days, plural, one {# day} other {# days}}, it can stop.",
+  "holdResume.failed": "Couldn’t read this setting.",
+  "holdResume.aria": "Keep the old check of paused work running",
+  "holdResume.on": "On",
+  "holdResume.asked":
+    "You asked to switch it off. It stays on until the pod’s own check passes.",
+  "holdResume.off": "Off",
+  "holdResume.why.not_asked": "You haven’t asked to switch it off.",
+  "holdResume.why.too_young":
+    "The pod hasn’t counted paused work without a Wait for {days, plural, one {# day} other {# days}} yet.",
+  "holdResume.why.gap":
+    "A daily count was missed in the last {days, plural, one {# day} other {# days}}, and a missing count is not a clean one.",
+  "holdResume.why.not_zero":
+    "Some paused work lacked a Wait in the last {days, plural, one {# day} other {# days}}.",
+  "holdResume.why.clean":
+    "No paused work lacked a Wait for {days, plural, one {# day} other {# days}}.",
+  "holdResume.switchedOff": "Asked to switch the old check off",
+  "holdResume.switchedOn": "The old check stays on",
+  "holdResume.notChanged": "Couldn’t change this setting",
   "thresholds.show": "Change thresholds",
   "thresholds.hide": "Hide thresholds",
   "thresholds.hint":
@@ -402,6 +423,27 @@ export const fr: Catalog<typeof en> = {
     "L’hôte se prépare après une mise à jour. Réessayez dans quelques minutes.",
   "error.generic": "La demande n’a pas été envoyée. Réessayez.",
 
+  "holdResume.title": "L’ancienne vérification du travail en pause",
+  "holdResume.hint":
+    "Avant les Attentes, une vérification toutes les quelques minutes reprenait le travail en pause. Quand plus rien en pause n’a manqué d’Attente pendant {days, plural, one {# jour} other {# jours}}, elle peut s’arrêter.",
+  "holdResume.failed": "Impossible de lire ce réglage.",
+  "holdResume.aria": "Garder l’ancienne vérification du travail en pause",
+  "holdResume.on": "Activée",
+  "holdResume.asked":
+    "Vous avez demandé de l’arrêter. Elle reste active tant que la vérification du pod ne passe pas.",
+  "holdResume.off": "Arrêtée",
+  "holdResume.why.not_asked": "Vous n’avez pas demandé de l’arrêter.",
+  "holdResume.why.too_young":
+    "Le pod n’a pas encore compté le travail en pause sans Attente pendant {days, plural, one {# jour} other {# jours}}.",
+  "holdResume.why.gap":
+    "Un comptage quotidien a manqué au cours {days, plural, one {du dernier jour} other {des # derniers jours}}, et un comptage manquant n’est pas un comptage propre.",
+  "holdResume.why.not_zero":
+    "Du travail en pause a manqué d’Attente au cours {days, plural, one {du dernier jour} other {des # derniers jours}}.",
+  "holdResume.why.clean":
+    "Aucun travail en pause n’a manqué d’Attente pendant {days, plural, one {# jour} other {# jours}}.",
+  "holdResume.switchedOff": "Arrêt de l’ancienne vérification demandé",
+  "holdResume.switchedOn": "L’ancienne vérification reste active",
+  "holdResume.notChanged": "Impossible de modifier ce réglage",
   "thresholds.show": "Modifier les seuils",
   "thresholds.hide": "Masquer les seuils",
   "thresholds.hint":
