@@ -82,7 +82,6 @@ export const en = {
   "focus.clear": "Running well",
   "focus.neverRan": "It hasn’t run yet",
   "focus.neverRanHint": "It runs the first time its trigger happens.",
-  "focus.openRun": "Open the run",
   "failures.label": "Latest failures",
   "failures.row": "Failed {when}",
   "runs.openAll": "All runs",
@@ -166,7 +165,6 @@ export const fr: Catalog<typeof en> = {
   "focus.neverRan": "Elle ne s’est pas encore exécutée",
   "focus.neverRanHint":
     "Elle s’exécute la première fois que son déclencheur se produit.",
-  "focus.openRun": "Ouvrir l’exécution",
   "failures.label": "Derniers échecs",
   "failures.row": "Échec {when}",
   "runs.openAll": "Toutes les exécutions",

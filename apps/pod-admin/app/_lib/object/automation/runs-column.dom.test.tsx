@@ -3,7 +3,8 @@
  * How an automation is doing, drawn (`runs-column.tsx`): an automation that
  * fails often says its count ONCE ("6 of the latest 15 failed"), never a
  * failed count and a went-through count of the same runs; the other states
- * keep their went-through tally.
+ * keep their went-through tally. One door per run: the latest failed run
+ * opens from its failure row, never from a second door under the reason.
  */
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -30,7 +31,7 @@ const ACTIVE = {
   failureCount: 6,
 };
 
-function text(runs: ReturnType<typeof run>[]) {
+function draw(runs: ReturnType<typeof run>[]) {
   setAmbientCatalogLocale("en");
   const html = renderToStaticMarkup(
     <RunsColumn
@@ -39,12 +40,14 @@ function text(runs: ReturnType<typeof run>[]) {
       isLoading={false}
       error={false}
       onRetry={() => undefined}
+      onOpenRun={() => undefined}
     />
   );
   const host = document.createElement("div");
   host.innerHTML = html;
-  return host.textContent ?? "";
+  return host;
 }
+const text = (runs: ReturnType<typeof run>[]) => draw(runs).textContent ?? "";
 
 describe("RunsColumn's count line", () => {
   it("fails often: one count of what failed, never a went-through count beside it", () => {
@@ -63,5 +66,22 @@ describe("RunsColumn's count line", () => {
   it("running well keeps its went-through tally", () => {
     const t = text(Array.from({ length: 5 }, (_, i) => run(i, "completed")));
     expect(t).toContain("5 of the latest 5 went through");
+  });
+
+  it("the latest failed run has ONE door: its failure row, not a second one under the reason", () => {
+    const host = draw([
+      run(0, "failed"),
+      run(1, "completed"),
+      run(2, "failed"),
+    ]);
+    expect(host.textContent).toContain("The latest run failed");
+    const doors = [...host.querySelectorAll("button, a[href]")].map(
+      (d) => d.textContent?.trim() ?? ""
+    );
+    expect(doors.filter((d) => /^open the run$/i.test(d))).toEqual([]);
+    // Each failed run is a row whose reason is the door to it: two failures,
+    // two doors (the reason "Boom"), and no other door to a run.
+    expect(doors.filter((d) => d === "Boom")).toHaveLength(2);
+    expect(doors.filter((d) => d !== "Boom")).toEqual(["All runs"]);
   });
 });
