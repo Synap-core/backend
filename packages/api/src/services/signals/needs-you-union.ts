@@ -41,6 +41,7 @@ import {
   resolveWaitKindLabel,
 } from "@synap-core/types/vocabulary";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
+import { releaseOnWords } from "@synap-core/types/connections";
 import {
   ASK_COPY,
   isAskReviewLater,
@@ -170,6 +171,9 @@ export type SignalKind =
    * `waitKind` (`approval` / `answer`, the one runner order). Also a session
    * handed to an agent that NOBODY RUNS (0497, `nobody-running.ts`): wait
    * kind `agent_not_running`, the person starts it or picks another runner.
+   * Also an open session whose dependency was DROPPED, its PR closed without
+   * merging (c556973e, `permission-sessions.ts`): wait kind `decide`, the
+   * person re-plans; the blocker rides in `droppedDependency`.
    */
   | "session-permission"
   /**
@@ -462,6 +466,15 @@ export interface Signal {
    */
   notRunningAgent?: { agentUserId: string; name: string | null };
   /**
+   * `session-permission` with wait kind `decide`: the dependency of the
+   * session that was DROPPED, its PR closed without merging
+   * (`listSessionsWithDroppedDependency`, finding c556973e). The blocker
+   * (`kind`, `id`) is what the session's `release` verb lets go
+   * (`focusSessions.removeBlocker`); `releaseOn` names the PR. Absent on
+   * every other row.
+   */
+  droppedDependency?: { kind: string; id: string; releaseOn: string };
+  /**
    * WHERE the row came from — the small provenance door (lens grammar §5: a
    * source is shown only when it differs from the page's scope; the client
    * decides that with `visibleSource`, `@synap-core/types/lens`). The most
@@ -667,6 +680,7 @@ const _KIND_SPECIFIC_SIGNAL_FIELDS = [
   "blockerKey",
   "clearedBy",
   "notRunningAgent",
+  "droppedDependency",
   "goal",
   "hero",
 ] as const satisfies ReadonlyArray<keyof Signal>;
@@ -1699,8 +1713,10 @@ export function signalFromReviewSession(
 
 /**
  * One session waiting for the person at the terminal
- * (`listSessionsWaitingForPermission`), or handed to an agent nobody runs
- * (`listSessionsNobodyRuns`, then `runnerState: null` and `notRunning`).
+ * (`listSessionsWaitingForPermission`), handed to an agent nobody runs
+ * (`listSessionsNobodyRuns`, then `runnerState: null` and `notRunning`), or
+ * whose dependency was dropped (`listSessionsWithDroppedDependency`, then
+ * `runnerState: null` and `droppedDependency`).
  */
 export interface PermissionSessionSignalInput {
   id: string;
@@ -1716,7 +1732,12 @@ export interface PermissionSessionSignalInput {
    * never "Agent not running" (plan 25a50ba4 L2, finding 78c71db2).
    */
   finished?: { agentUserId: string; agentName: string | null };
-  /** When its longest-waiting live runner began to wait. */
+  /**
+   * A dependency it waits on was DROPPED: that PR was closed without merging
+   * (`listSessionsWithDroppedDependency`); the person re-plans.
+   */
+  droppedDependency?: { kind: string; id: string; releaseOn: string };
+  /** When its longest-waiting live runner began to wait (a dropped dependency: when its PR closed). */
   since: Date;
   projectId?: string | null;
   /** The session's space (the per-space split reads it). */
@@ -1740,14 +1761,18 @@ export function signalFromPermissionSession(
   // A finished run is a result to look at: the judgement a session review
   // waits on (`try_it`), in the status words "Ready to review".
   const finished = !row.runnerState && !!row.finished;
+  // A dropped dependency is the person's call: re-plan (`decide`).
+  const dropped = row.runnerState ? undefined : row.droppedDependency;
   return {
     id: `permission:${row.id}`,
     kind: "session-permission",
     waitKind: row.runnerState
       ? RUNNER_STATE_WAIT_KIND[row.runnerState]
-      : finished
-        ? "try_it"
-        : "agent_not_running",
+      : dropped
+        ? "decide"
+        : finished
+          ? "try_it"
+          : "agent_not_running",
     title,
     count: 1,
     occurredAt: row.since,
@@ -1755,10 +1780,13 @@ export function signalFromPermissionSession(
     category: "ai",
     why: row.runnerState
       ? resolveRunnerStateLabel(row.runnerState)
-      : finished
-        ? resolveStatusLabel("review_ready")
-        : resolveWaitKindLabel("agent_not_running"),
+      : dropped
+        ? `${releaseOnWords(dropped.releaseOn, true)}: ${title ?? "this work"} waits on it; re-plan`
+        : finished
+          ? resolveStatusLabel("review_ready")
+          : resolveWaitKindLabel("agent_not_running"),
     needsYouClass: "needs_you",
+    ...(dropped ? { droppedDependency: dropped } : {}),
     ...(row.notRunning
       ? {
           notRunningAgent: {

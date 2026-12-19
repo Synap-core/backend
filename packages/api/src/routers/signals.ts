@@ -641,7 +641,9 @@ async function readAttention(
     // The PERMISSION half (decision D-R1): a session whose live runner waits
     // on the person's permission dialog — one row per session, same lenses.
     // Beside it, a session handed to an agent NOBODY RUNS (0497): the person
-    // starts it. One row per session: a terminal wait outranks it.
+    // starts it; and one whose dependency was dropped, its PR closed without
+    // merging (c556973e): the person re-plans. One row per session: a
+    // terminal wait outranks both.
     half(
       "permission",
       { sessions: [] as PermissionSessionSignalInput[], truncated: false },

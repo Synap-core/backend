@@ -25,6 +25,13 @@
  * gone quiet says nothing about now. A failed read THROWS (an empty
  * list would read as "nobody waits on you").
  *
+ * A DROPPED DEPENDENCY is one more such wait (finding c556973e): an open
+ * session waiting on a PR (`blocked_by` with `releaseOn`, backend#2158) that
+ * was closed without merging cannot go on until the person re-plans (let the
+ * dependency go, or wait on the work that retries it).
+ * {@link listSessionsWithDroppedDependency} finds it; the row's wait kind is
+ * `decide`.
+ *
  * SESSION-KIND-LENS-EXEMPT: returns `session-permission` SIGNAL inputs (id, title, goal, since, project, space), never a session row; the population is sessionListConditions, with lens `all` + kind `all` on purpose (above).
  */
 import {
@@ -35,9 +42,17 @@ import {
   eq,
   focusSessions,
   inArray,
+  links,
+  liveLinkWhere,
   runnerLiveSql,
   sessionRunners,
 } from "@synap/database";
+import {
+  DEPENDENCY_LINK_TYPE,
+  RELEASE_ON_KEY,
+  droppedPrDependency,
+  releaseOnOf,
+} from "@synap-core/types/connections";
 import {
   RUNNER_STATE_ORDER,
   runnerStateRank,
@@ -46,8 +61,11 @@ import {
 } from "@synap-core/types/units";
 import {
   SESSION_STATUSES,
+  isTerminalSessionStatus,
   type SessionStatus,
 } from "../focus-sessions/session-statuses.js";
+import { markClosedReleases } from "../links/blocked-by-waits.js";
+import { readDependencyFacts } from "../links/dependency-links.js";
 import { sessionListConditions } from "../focus-sessions/session-list-conditions.js";
 import type { SessionSubject } from "../focus-sessions/session-subject-where.js";
 import type { PermissionSessionSignalInput } from "./needs-you-union.js";
@@ -196,24 +214,143 @@ export async function listSessionsWaitingForPermission(q: {
   return { sessions, truncated };
 }
 
+/** The session statuses a dropped dependency holds: every one not ended. */
+const DROPPED_DEPENDENCY_SESSION_STATUSES: readonly SessionStatus[] =
+  SESSION_STATUSES.filter((status) => !isTerminalSessionStatus(status));
+
+/**
+ * The open sessions whose dependency was DROPPED: a `blocked_by` link that
+ * a PR's merge releases, and that PR was closed without merging (finding
+ * c556973e).
+ * The SQL finds the candidates (live PR-released links of open sessions in
+ * the needs-you floor), the links' own Waits say which PR closed
+ * (`markClosedReleases`), and THE dependency rule decides
+ * (`readDependencyFacts` → `droppedPrDependency`), the same read a session
+ * row's `unitFacts.droppedDependency` asks. The dependency reads run only
+ * for sessions with a closed PR. A failed read THROWS.
+ */
+export async function listSessionsWithDroppedDependency(
+  q: Parameters<typeof listSessionsWaitingForPermission>[0]
+): Promise<{ sessions: PermissionSessionSignalInput[]; truncated: boolean }> {
+  const database = q.database ?? db;
+  const conditions = sessionListConditions({
+    userId: q.userId,
+    scope: { workspaceLens: q.workspaceId, projectLens: q.projectId },
+    status: "all",
+    lens: "all",
+    kind: "all",
+    ...(q.trackId ? { trackId: q.trackId } : {}),
+    ...(q.subject ? { subject: q.subject } : {}),
+  });
+  if (q.sessionId)
+    conditions.push(drizzleSql`${focusSessions.id} = ${q.sessionId}`);
+  const rows = await database
+    .select({
+      id: links.id,
+      fromType: links.fromType,
+      fromId: links.fromId,
+      toType: links.toType,
+      toId: links.toId,
+      linkType: links.linkType,
+      metadata: links.metadata,
+      title: focusSessions.title,
+      goal: focusSessions.goal,
+      projectId: focusSessions.projectId,
+      workspaceId: focusSessions.workspaceId,
+    })
+    .from(focusSessions)
+    .innerJoin(
+      links,
+      and(
+        eq(links.fromId, drizzleSql`${focusSessions.id}::text`),
+        eq(links.fromType, "session"),
+        eq(links.linkType, DEPENDENCY_LINK_TYPE),
+        liveLinkWhere(),
+        drizzleSql`(${links.metadata} ->> ${RELEASE_ON_KEY}) IS NOT NULL`
+      )
+    )
+    .where(
+      and(
+        ...conditions,
+        inArray(focusSessions.status, [...DROPPED_DEPENDENCY_SESSION_STATUSES])
+      )
+    )
+    .orderBy(desc(focusSessions.updatedAt), desc(focusSessions.id))
+    .limit(PERMISSION_SCAN_LIMIT + 1);
+  const truncated = rows.length > PERMISSION_SCAN_LIMIT;
+  const edges = rows.slice(0, PERMISSION_SCAN_LIMIT).flatMap((r) => {
+    const releaseOn = releaseOnOf(r.metadata);
+    return releaseOn ? [{ ...r, releaseOn }] : [];
+  });
+  const closed = (await markClosedReleases(edges, database)).filter(
+    (e) => e.releaseClosed
+  );
+  if (closed.length === 0) return { sessions: [], truncated };
+  const ids = [...new Set(closed.map((e) => e.fromId))];
+  // THE rule decides, as it does for the session's own row.
+  const facts = await readDependencyFacts(
+    ids.map((id) => ({ kind: "session", id })),
+    q.userId
+  );
+  const sessions = ids.flatMap((id): PermissionSessionSignalInput[] => {
+    const dropped = droppedPrDependency(
+      facts.get(`session:${id}`)?.blockers ?? []
+    );
+    if (!dropped) return [];
+    // Its closed link: the row's session words and the PR's close time.
+    const own = closed.filter((e) => e.fromId === id);
+    const edge =
+      own.find(
+        (e) =>
+          e.toType === dropped.kind &&
+          e.toId === dropped.id &&
+          e.releaseOn === dropped.releaseOn
+      ) ?? own[0];
+    if (!edge) return [];
+    return [
+      {
+        id,
+        title: edge.title ?? null,
+        goal: edge.goal ?? null,
+        runnerState: null,
+        droppedDependency: {
+          kind: dropped.kind,
+          id: dropped.id,
+          releaseOn: dropped.releaseOn,
+        },
+        since: edge.releaseClosedAt ?? new Date(),
+        projectId: edge.projectId ?? null,
+        workspaceId: edge.workspaceId ?? null,
+      },
+    ];
+  });
+  return { sessions, truncated };
+}
+
 /**
  * The whole PERMISSION population of needs-you: the sessions waiting at the
  * terminal ({@link listSessionsWaitingForPermission}) and, beside them, the
  * sessions handed to an agent NOBODY RUNS (0497, `listSessionsNobodyRuns`:
  * wait kind `agent_not_running`, the person starts it or picks another
  * runner), or whose agent's run FINISHED since the hand (`finished`: ready
- * to review, never "Agent not running"; plan 25a50ba4 L2). One row per
- * session: a terminal wait outranks both. Both reads run together; a failed
- * one THROWS.
+ * to review, never "Agent not running"; plan 25a50ba4 L2), and the
+ * sessions whose dependency was dropped
+ * ({@link listSessionsWithDroppedDependency}: the person re-plans). One row
+ * per session: a terminal wait outranks the rest, then a dropped dependency
+ * (re-plan before starting an agent on a broken plan). The reads run
+ * together; a failed one THROWS.
  */
 export async function listSessionsWaitingOnYouToRun(
   q: Parameters<typeof listSessionsWaitingForPermission>[0]
 ): Promise<{ sessions: PermissionSessionSignalInput[]; truncated: boolean }> {
-  const [terminal, notRunning] = await Promise.all([
+  const [terminal, dropped, notRunning] = await Promise.all([
     listSessionsWaitingForPermission(q),
+    listSessionsWithDroppedDependency(q),
     listSessionsNobodyRuns(q),
   ]);
   const drawn = new Set(terminal.sessions.map((r) => r.id));
+  const replan = dropped.sessions.filter((r) => !drawn.has(r.id));
+  for (const r of replan) drawn.add(r.id);
   const handed = (
     r: NobodyRunningSession,
     by: "notRunning" | "finished"
@@ -233,6 +370,7 @@ export async function listSessionsWaitingOnYouToRun(
   return {
     sessions: [
       ...terminal.sessions,
+      ...replan,
       ...notRunning.sessions
         .filter((r) => !drawn.has(r.id))
         .map((r) => handed(r, "notRunning")),
@@ -240,6 +378,6 @@ export async function listSessionsWaitingOnYouToRun(
         .filter((r) => !drawn.has(r.id))
         .map((r) => handed(r, "finished")),
     ],
-    truncated: terminal.truncated || notRunning.truncated,
+    truncated: terminal.truncated || dropped.truncated || notRunning.truncated,
   };
 }

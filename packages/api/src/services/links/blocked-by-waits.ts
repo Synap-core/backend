@@ -241,7 +241,8 @@ export async function endBlockedByWaits(
  * THE READ of a PR release that ended without one: each edge with a
  * `releaseOn` whose OWN Wait (the newest `blocked_by` Wait on that link row)
  * ended `lost` with {@link CLOSED_UNMERGED} comes back marked
- * `releaseClosed` (the rule then reads it dropped). One read, for the
+ * `releaseClosed` (the rule then reads it dropped), with `releaseClosedAt`
+ * (when that Wait ended: the Needs-you row's age). One read, for the
  * PR-released edges only (none: no read), on `idx_waits_subject`
  * (subject_type, subject_id): a link has one Wait per bind, so the read is
  * bounded by the edges asked. A failed read THROWS, like every dependency
@@ -249,7 +250,10 @@ export async function endBlockedByWaits(
  */
 export async function markClosedReleases<
   E extends DependencyEdge & { id: string },
->(edges: readonly E[], executor: DependencyReader): Promise<E[]> {
+>(
+  edges: readonly E[],
+  executor: DependencyReader
+): Promise<Array<E & { releaseClosedAt?: Date }>> {
   const ids = edges.filter((e) => e.releaseOn).map((e) => e.id);
   if (ids.length === 0) return [...edges];
   const rows = await executor
@@ -257,6 +261,7 @@ export async function markClosedReleases<
       linkId: waits.subjectId,
       outcomeCode: waits.outcomeCode,
       createdAt: waits.createdAt,
+      settledAt: waits.settledAt,
     })
     .from(waits)
     .where(
@@ -272,11 +277,16 @@ export async function markClosedReleases<
     const seen = own.get(r.linkId);
     if (!seen || r.createdAt > seen.createdAt) own.set(r.linkId, r);
   }
-  return edges.map((e) =>
-    own.get(e.id)?.outcomeCode === CLOSED_UNMERGED
-      ? { ...e, releaseClosed: true }
-      : e
-  );
+  return edges.map((e) => {
+    const wait = own.get(e.id);
+    return wait?.outcomeCode === CLOSED_UNMERGED
+      ? {
+          ...e,
+          releaseClosed: true,
+          ...(wait.settledAt ? { releaseClosedAt: wait.settledAt } : {}),
+        }
+      : e;
+  });
 }
 
 /**
