@@ -155,6 +155,23 @@ describe("securityNudge: this-device (Add this device, 9 Nov 2026)", () => {
     expect(nudgeMarks("second-way")).toBe(true);
     expect(nudgeMarks("codes")).toBe(true);
   });
+
+  it("one nudge at a time: the mark waits while setup points at or before the access step, and only then", () => {
+    // The access step asks for these same ways in: the journey speaks first.
+    for (const step of ["start:intent", "start:access"] as const) {
+      expect(nudgeMarks("first-way", step), step).toBe(false);
+      expect(nudgeMarks("second-way", step), step).toBe(false);
+      expect(nudgeMarks("codes", step), step).toBe(false);
+    }
+    // Past it (Continue, or "Skip for now"): the mark is back, as the access
+    // step promised ("Security in the account menu keeps reminding you").
+    expect(nudgeMarks("first-way", "start:defaults")).toBe(true);
+    expect(nudgeMarks("codes", "start:defaults")).toBe(true);
+    // No setup line: unchanged.
+    expect(nudgeMarks("second-way", null)).toBe(true);
+    // The offer never lights it, at any step.
+    expect(nudgeMarks("this-device", "start:defaults")).toBe(false);
+  });
 });
 
 describe("approvalNeedsFirstWay (/device: the passkey step before Approve)", () => {

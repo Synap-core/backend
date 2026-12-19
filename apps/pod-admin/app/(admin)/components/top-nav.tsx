@@ -41,6 +41,7 @@ import {
 import { signOutOfConsole } from "../../../lib/kratos-flow";
 import { openIn, type AccountPage } from "../../../lib/open-in";
 import { useSecurityNudge } from "./recovery-codes-nudge";
+import { useContinueSetupLine } from "./continue-setup-line";
 import { nudgeMarks } from "../../_lib/presence/ways-in/ways-in-model";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { en, fr } from "./copy";
@@ -96,8 +97,11 @@ export function TopNav({
   // way to confirm it's you under `enforce`, else recovery codes (Home's
   // card is skippable; this mark is not). The offer to set up a passkey on
   // this device is said in the menu, quietly, and never lights the mark.
+  // One nudge at a time, the journey first: while "Continue setup" points
+  // at the secure-access step or before it, that step asks for the same ways.
   const nudge = useSecurityNudge();
-  const marked = nudgeMarks(nudge);
+  const setup = useContinueSetupLine();
+  const marked = nudgeMarks(nudge, setup?.step ?? null);
 
   const handleSignOut = async () => {
     try {
