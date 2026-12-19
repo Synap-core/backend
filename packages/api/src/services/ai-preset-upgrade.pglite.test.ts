@@ -1,12 +1,16 @@
 /**
- * The AI preset gained the inside class (`AI_INSIDE_VERBS`, finding af8320f0).
- * What already exists keeps a COPY of the old preset; `upgradeUntouchedAiPreset`
- * moves only the copies nobody touched. Driven on PGlite with every
+ * The AI preset widens (`AI_PRESET_WIDENINGS`: the inside class, finding
+ * af8320f0; the marketplace verbs, permission wave 19 Dec 2026). What already
+ * exists keeps a COPY of the preset it was made with; `upgradeUntouchedAiPreset`
+ * moves only the copies nobody touched, from ANY earlier version. Driven on PGlite with every
  * @synap/database table, through the real grant door (`attachMany`).
  *
  * Rows, each ruling out a wrong outcome:
- *  - an agent and a computer key still on the previous preset move to the
+ *  - an agent and a computer key still on the oldest preset move to the
  *    new one (rules out "existing keys keep refusing archive and new spaces");
+ *  - an agent and a key on the version just before the current one move too
+ *    (rules out an upgrade that only knows the oldest version: a key that
+ *    took the inside class would never get the marketplace verbs);
  *  - an agent key's copy (`agentKeyGrantPermissions` of it) moves too;
  *  - a list a person narrowed by hand, a key pinned to a space, a key with
  *    two grants: none moves (rules out silently widening what a person
@@ -46,12 +50,13 @@ import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import {
-  AI_INSIDE_VERBS,
+  AI_PRESET_WIDENINGS,
   agentKeyGrantPermissions,
   aiDefaultCapabilities,
+  normalizeGrantPermissions,
 } from "@synap-core/types/grants";
 import {
-  previousAiPreset,
+  previousAiPresets,
   upgradeUntouchedAiPreset,
 } from "./ai-preset-upgrade.js";
 
@@ -84,16 +89,20 @@ const OWNER = randomUUID();
 const AGENT_DEFAULT = randomUUID(); // still on the previous preset
 const AGENT_NARROWED = randomUUID(); // a person took one verb away
 const COMPUTER = randomUUID();
+const AGENT_LAST = randomUUID(); // on the version just before the current one
 
 const KEY_COMPUTER = randomUUID(); // the computer's key: the preset as-is
 const KEY_AGENT = randomUUID(); // an agent key: agentKeyGrantPermissions of it
 const KEY_PINNED = randomUUID(); // the preset, pinned to one space
 const KEY_NARROWED = randomUUID(); // a person narrowed its verbs
 const KEY_TWO = randomUUID(); // two grants
+const KEY_LAST = randomUUID(); // the version just before the current one
 const SPACE = randomUUID();
 const END = new Date(Date.now() + 30 * 86_400_000);
 
-const OLD = previousAiPreset();
+const VERSIONS = previousAiPresets();
+const OLD = VERSIONS[0]!;
+const LAST = VERSIONS[VERSIONS.length - 1]!;
 const NEW = aiDefaultCapabilities();
 const NARROWED = OLD.filter((p) => p !== "document.update");
 
@@ -164,6 +173,7 @@ beforeAll(async () => {
     [AGENT_DEFAULT, "a@x", OLD],
     [AGENT_NARROWED, "b@x", NARROWED],
     [COMPUTER, "c@x", OLD],
+    [AGENT_LAST, "d@x", LAST],
   ] as const)
     await q(
       `insert into users (id, email, user_type, created_by_user_id, agent_type, agent_metadata)
@@ -180,16 +190,27 @@ beforeAll(async () => {
   await grant(KEY_NARROWED, AGENT_NARROWED, NARROWED);
   await grant(KEY_TWO, AGENT_DEFAULT, OLD);
   await grant(KEY_TWO, AGENT_DEFAULT, ["entity.*.read"]);
+  await grant(KEY_LAST, AGENT_LAST, LAST);
   first = await upgradeUntouchedAiPreset();
 }, 120_000);
 
 describe("the fixture (non-vacuity)", () => {
-  it("the previous preset is the new one without exactly the inside verbs", () => {
+  it("each earlier preset is the new one without exactly what was added since", () => {
+    expect(VERSIONS).toHaveLength(AI_PRESET_WIDENINGS.length);
+    expect(VERSIONS.length).toBeGreaterThanOrEqual(2);
     expect(OLD.length).toBeGreaterThan(30);
-    expect(NEW.length - OLD.length).toBe(AI_INSIDE_VERBS.length);
+    expect(NEW.length - OLD.length).toBe(
+      normalizeGrantPermissions(AI_PRESET_WIDENINGS.flat()).length
+    );
+    expect(NEW.length - LAST.length).toBe(
+      normalizeGrantPermissions([...AI_PRESET_WIDENINGS.at(-1)!]).length
+    );
     expect(OLD).not.toContain("entity.*.delete");
+    expect(LAST).toContain("entity.*.delete");
+    expect(LAST).not.toContain("market.install");
     expect(NEW).toContain("entity.*.delete");
     expect(NEW).toContain("workspace.create");
+    expect(NEW).toContain("market.install");
   });
 });
 
@@ -197,6 +218,7 @@ describe("what still carries the untouched previous preset moves to the new one"
   it("an agent still on the previous preset holds the inside class; the rest of its metadata stays", async () => {
     expect(asSet(await capabilitiesOf(AGENT_DEFAULT))).toEqual(asSet(NEW));
     expect(asSet(await capabilitiesOf(COMPUTER))).toEqual(asSet(NEW));
+    expect(asSet(await capabilitiesOf(AGENT_LAST))).toEqual(asSet(NEW));
     const { rows } = await q<{ agent_metadata: { keep: string } }>(
       `select agent_metadata from users where id = $1`,
       [AGENT_DEFAULT]
@@ -216,7 +238,10 @@ describe("what still carries the untouched previous preset moves to the new one"
     expect(asSet(agent!.permissions)).toEqual(
       asSet(agentKeyGrantPermissions(NEW).permissions)
     );
-    expect(first).toEqual({ agents: 2, keys: 2 });
+    const [last] = await liveGrants(KEY_LAST);
+    expect(asSet(last!.permissions)).toEqual(asSet(NEW));
+    expect(await revokedCount(KEY_LAST)).toBe(1);
+    expect(first).toEqual({ agents: 3, keys: 3 });
   });
 });
 

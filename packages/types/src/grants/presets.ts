@@ -152,6 +152,19 @@ export const AI_INSIDE_VERBS: readonly string[] = [
 ];
 
 /**
+ * The marketplace, asked for by name at `POST /capabilities/execute` (F2,
+ * permission wave 19 Dec 2026): search it (a read of the catalog), and ask to
+ * install from it (an agent's install ALWAYS files a proposal). What lets an
+ * AI grow the pod instead of answering "I can't". The permission IS the verb
+ * id; the Hub fence admits exactly these by name for a limited key
+ * (`FENCED_RAW_VERBS`, api `access/grant-door-fence.ts`).
+ */
+export const AI_MARKET_VERBS: readonly string[] = [
+  "market.install",
+  "market.search",
+];
+
+/**
  * The gate verbs (not read/create/update/delete) an AI holds by default:
  * "change anything" (founder Option A), minus every destructive, approving,
  * access-widening or administrative verb, which AI_PRESET_EXCLUSIONS names.
@@ -179,6 +192,7 @@ export const AI_GATE_VERBS: readonly string[] = [
   "facet.detach",
   // Propose how to organise the person's Library (always a proposal).
   "library.organize",
+  ...AI_MARKET_VERBS,
   // Ask to import a messaging account's history (founder, 2026-11-03): a
   // proposal by default, run only once the person approves it.
   "messaging.import_history",
@@ -266,6 +280,20 @@ export const AI_PRESET_EXCLUSIONS: Readonly<Record<string, string>> = {
   "tool.provision_webhook":
     "Credentials: mints or rotates the secret URL a provider posts to, and a rotate breaks the live integration.",
 };
+
+/**
+ * What each widening of the AI preset ADDED, oldest first. Every key and
+ * agent limit holds a COPY of the preset taken when it was made; the boot
+ * upgrade (api `services/ai-preset-upgrade.ts`) moves a copy still equal to
+ * any EARLIER version to the current one, and nothing a person touched. A
+ * widening appends its own entry here: never edit an older one.
+ */
+export const AI_PRESET_WIDENINGS: readonly (readonly string[])[] = [
+  // 17 Dec 2026 (finding af8320f0): the inside class.
+  AI_INSIDE_VERBS,
+  // 19 Dec 2026 (permission wave, F2): the marketplace verbs.
+  AI_MARKET_VERBS,
+];
 
 const AI_READ_PROPOSE_PERMISSIONS: readonly string[] =
   normalizeGrantPermissions([

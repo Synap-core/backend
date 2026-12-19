@@ -1,14 +1,16 @@
 /**
- * The AI preset gained the INSIDE class (founder, 17 Dec 2026: "the AI does
- * everything inside the pod"; finding af8320f0, `AI_INSIDE_VERBS`). What
+ * The AI preset widens over time (`AI_PRESET_WIDENINGS`: the INSIDE class,
+ * founder 17 Dec 2026, finding af8320f0; the marketplace verbs and the acts
+ * that always ask, permission wave 19 Dec 2026). What
  * already exists does not follow it on its own: an agent's limit
  * (`users.agent_metadata.capabilities`) and every key grant (`grants`) hold a
  * COPY of the preset taken when they were made, and `reapplyAgentKeyGrants`
  * only ever narrows.
  *
- * This moves ONLY what is still the untouched previous default:
- *   - an agent whose capabilities are, as a SET, exactly the previous preset;
- *   - a key whose ONE live grant has, as a set, exactly the previous preset
+ * This moves ONLY what is still an untouched EARLIER default (any version
+ * before the current one, `previousAiPresets`):
+ *   - an agent whose capabilities are, as a SET, exactly an earlier preset;
+ *   - a key whose ONE live grant has, as a set, exactly an earlier preset
  *     (a computer key's copy, or an agent key's `agentKeyGrantPermissions`
  *     of it) and no space, project or object limit.
  * A list a person edited, a key they narrowed to a place, a key with several
@@ -39,7 +41,7 @@ import {
 } from "@synap/database";
 import { grants as grantRows } from "@synap/database/schema";
 import {
-  AI_INSIDE_VERBS,
+  AI_PRESET_WIDENINGS,
   agentKeyGrantPermissions,
   aiDefaultCapabilities,
   normalizeGrantPermissions,
@@ -47,10 +49,19 @@ import {
 } from "@synap-core/types/grants";
 import { clipHostedAgentGrants } from "./key-grant.js";
 
-/** The AI preset as minted before the inside class joined it (to v1.2.11). */
-export function previousAiPreset(): string[] {
-  const added = new Set(normalizeGrantPermissions([...AI_INSIDE_VERBS]));
-  return aiDefaultCapabilities().filter((p) => !added.has(p));
+/**
+ * Every EARLIER version of the AI preset, oldest first: the current one
+ * without what each widening from that one on added (`AI_PRESET_WIDENINGS`).
+ * [0] is the preset as minted before the inside class (to v1.2.11).
+ */
+export function previousAiPresets(): string[][] {
+  const current = aiDefaultCapabilities();
+  return AI_PRESET_WIDENINGS.map((_, from) => {
+    const added = new Set(
+      normalizeGrantPermissions(AI_PRESET_WIDENINGS.slice(from).flat())
+    );
+    return current.filter((p) => !added.has(p));
+  });
 }
 
 /**
@@ -83,12 +94,17 @@ export interface AiPresetUpgradeResult {
 }
 
 export async function upgradeUntouchedAiPreset(): Promise<AiPresetUpgradeResult> {
-  const previous = previousAiPreset();
   const current = aiDefaultCapabilities();
-  // Nothing was added (a build whose preset equals the previous one): no-op.
-  if (sameSet(previous, current)) return { agents: 0, keys: 0 };
-  const previousKey = agentKeyGrantPermissions(previous).permissions;
+  // A version equal to the current one (a widening that added nothing new)
+  // moves nothing.
+  const previous = previousAiPresets().filter((v) => !sameSet(v, current));
+  if (previous.length === 0) return { agents: 0, keys: 0 };
+  const previousKey = previous.map(
+    (v) => agentKeyGrantPermissions(v).permissions
+  );
   const currentKey = agentKeyGrantPermissions(current).permissions;
+  const isEarlier = (perms: readonly string[], versions: string[][]) =>
+    versions.some((v) => sameSet(perms, v));
 
   let agents = 0;
   const agentRows = await db
@@ -100,7 +116,7 @@ export async function upgradeUntouchedAiPreset(): Promise<AiPresetUpgradeResult>
       ?.capabilities;
     if (!Array.isArray(caps) || !caps.every((c) => typeof c === "string"))
       continue;
-    if (!sameSet(caps as string[], previous)) continue;
+    if (!isEarlier(caps as string[], previous)) continue;
     await db
       .update(users)
       .set({
@@ -127,9 +143,9 @@ export async function upgradeUntouchedAiPreset(): Promise<AiPresetUpgradeResult>
     if (rows.length !== 1) continue;
     const row = rows[0]!;
     if (!unlimited(row)) continue;
-    const next = sameSet(row.permissions, previous)
+    const next = isEarlier(row.permissions, previous)
       ? current
-      : sameSet(row.permissions, previousKey)
+      : isEarlier(row.permissions, previousKey)
         ? currentKey
         : null;
     if (!next) continue;
