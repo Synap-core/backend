@@ -86,6 +86,15 @@ const FIXTURES: Record<keyof typeof PROPOSE_REASON, AgentPolicyInput> = {
     forcePropose: true,
     forcedForMemberReason: "WITHDRAWS_PERSONS_ASK",
   },
+  // An agent releasing a blocker that is not its own: the link door's own
+  // reason, carried with its force (the release is judged as the session's
+  // update, `releasesSessionBlocker`).
+  RELEASES_BLOCKER_NOT_ITS_OWN: {
+    subjectType: "focus_session",
+    action: "update",
+    forcePropose: true,
+    forcedForMemberReason: "RELEASES_BLOCKER_NOT_ITS_OWN",
+  },
   CRITERIA_CHANGE: {
     subjectType: "focus_session",
     action: "update",

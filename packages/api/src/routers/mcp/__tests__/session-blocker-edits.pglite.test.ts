@@ -316,7 +316,10 @@ describe("synap_update_session — blockers on a running session", () => {
         subjectType: "link",
         action: "delete",
         agentUserId: AGENT,
-        releasesSessionBlocker: { sessionId: work, workspaceId: null },
+        releasesSessionBlocker: { sessionId: work, grantWorkspaceId: null },
+        // This agent is not on the session's roster: not its own, it asks.
+        forcePropose: true,
+        forcedForMemberReason: "RELEASES_BLOCKER_NOT_ITS_OWN",
         data: expect.objectContaining({
           reason: "Re-planned: the deploy moved",
         }),

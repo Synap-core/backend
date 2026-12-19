@@ -177,6 +177,7 @@ import {
 } from "../services/cells/cell-live-rule.js";
 import {
   grantWriteDenial,
+  type GrantWriteInput,
   type NamedGrantPermission,
 } from "./grant-write-check.js";
 import {
@@ -1087,11 +1088,15 @@ export async function resolveChannelCapabilities(
 
 /**
  * A waiting session's blocker RELEASE (`releasesSessionBlocker` below): the
- * session whose blocker stops holding, and the space it lives in.
+ * session whose blocker stops holding, and the space the key's grant is
+ * checked in for it (`grantWorkspaceId`): the session update door's own,
+ * `sessionGrantWorkspaceId` (a project-only session counts in its project's
+ * spaces; one it does not count in leaves its own space, null, which a key
+ * pinned to spaces never covers).
  */
 export interface SessionBlockerRelease {
   sessionId: string;
-  workspaceId: string | null;
+  grantWorkspaceId: string | null;
 }
 
 /**
@@ -1106,7 +1111,8 @@ function judgedWriteOf(opts: {
 }): {
   subjectType: string;
   action: string;
-  namedPermission?: NamedGrantPermission;
+  /** Rung 0's write for a release: the session update door's, exactly. */
+  grantWrite?: GrantWriteInput;
   subjectEntityId?: string;
 } {
   const release = opts.releasesSessionBlocker;
@@ -1114,10 +1120,11 @@ function judgedWriteOf(opts: {
   return {
     subjectType: "focus_session",
     action: "update",
-    namedPermission: {
-      subject: "session",
+    grantWrite: {
+      subjectType: "focus_session",
       action: "update",
-      workspaceId: release.workspaceId,
+      workspaceId: release.grantWorkspaceId,
+      data: { id: release.sessionId },
     },
     subjectEntityId: release.sessionId,
   };
@@ -1181,8 +1188,8 @@ export interface PermissionCheckBaseOpts {
    * A release is a write of the waiting SESSION, never a delete (founder,
    * round 2, 18 Dec 2026: an agent re-plans its own blockers), so EVERY rung
    * that judges the write reads it as that session's update:
-   *   - rung 0, the key's grant: `session.update` in the session's space
-   *     permits it (the named permission), as `link.delete` does;
+   *   - rung 0, the key's grant: the session update door's own check
+   *     (`focus_session.update` of that session, in `grantWorkspaceId`);
    *   - the workspace role: `write`, not `delete`;
    *   - the agent ladder (its capability limit, floors, rules, auto-approve
    *     list, ceiling): `focus_session.update` of that session, so the
@@ -1854,19 +1861,25 @@ async function evaluatePermission(
   // The one exception is a door that asks for it (`proposeBeyondGrant`, a
   // template update) on an AGENT's write: it goes on to RBAC, then is filed
   // as a pending proposal below (`beyondGrant`) — never executed.
-  const grantDenied = await grantWriteDenial({
-    subjectType,
-    action,
-    workspaceId:
-      opts.grantWorkspaceId !== undefined ? opts.grantWorkspaceId : workspaceId,
-    projectId,
-    data: data as Record<string, unknown> | undefined,
-    namedPermission: opts.grantNamedPermission ?? judged.namedPermission,
-    ...(opts.grantFilesIntoProject ? { filesIntoProject: true } : {}),
-    ...(opts.grantProjectIdIsStored
-      ? { storedProjectIds: projectId ? [projectId] : null }
-      : {}),
-  });
+  // A blocker release is checked as the session update door checks it
+  // (`judged.grantWrite`); every other write as its own door.
+  const grantDenied = await grantWriteDenial(
+    judged.grantWrite ?? {
+      subjectType,
+      action,
+      workspaceId:
+        opts.grantWorkspaceId !== undefined
+          ? opts.grantWorkspaceId
+          : workspaceId,
+      projectId,
+      data: data as Record<string, unknown> | undefined,
+      namedPermission: opts.grantNamedPermission,
+      ...(opts.grantFilesIntoProject ? { filesIntoProject: true } : {}),
+      ...(opts.grantProjectIdIsStored
+        ? { storedProjectIds: projectId ? [projectId] : null }
+        : {}),
+    }
+  );
   const beyondGrant =
     !!grantDenied && !!opts.proposeBeyondGrant && !!agentUserId;
   if (grantDenied && !beyondGrant) {
@@ -2747,7 +2760,7 @@ async function evaluatePermission(
             data: data ?? {},
             autoApproved: {
               matchedPattern: findMatchingPattern(
-                `${subjectType}.${action}`,
+                `${judged.subjectType}.${judged.action}`,
                 (gov.decision === "execute"
                   ? gov.explicitAutoApproveFor
                   : undefined) ?? DEFAULT_AUTO_APPROVE
@@ -3147,7 +3160,8 @@ async function evaluatePermission(
             autoApproved: {
               principal: "anonymous",
               matchedPattern: findMatchingPattern(
-                eventKey,
+                // The key the ladder judged (a release: its session's update).
+                `${judged.subjectType}.${judged.action}`,
                 DEFAULT_AUTO_APPROVE
               ),
               ...(gov.verdict === "execute" && gov.governanceRuleId
@@ -3201,7 +3215,9 @@ async function evaluatePermission(
                   // Present only when rung 8 matched; absent when the legacy
                   // `aiAutoApprove` toggle is what granted the write.
                   matchedPattern: findMatchingPattern(
-                    eventKey,
+                    // The key the ladder judged (a release: its session's
+                    // update), as the agent path's receipt names it.
+                    `${judged.subjectType}.${judged.action}`,
                     DEFAULT_AUTO_APPROVE
                   ),
                   // Rung 2.8's rule, when it (not rung 8 / the toggle) decided.
