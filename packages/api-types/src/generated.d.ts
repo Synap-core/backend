@@ -21326,6 +21326,60 @@ declare const OperationalEventTypes: {
 		readonly type: "notification.created.completed";
 		readonly waitable: false;
 	};
+	readonly OBSERVATION_CI: {
+		readonly class: "fact";
+		readonly description: "A continuous integration system reported something that happened: one type per fact (ci.started, ci.finished...).";
+		readonly domain: "Observations";
+		readonly filterKeys: [
+			"sessionId",
+			"sessionIds",
+			"subjectRef",
+			"workspaceId"
+		];
+		readonly label: "CI fact";
+		readonly payload: import("zod").ZodObject<{
+			ingestedAt: import("zod").ZodOptional<import("zod").ZodString>;
+			sessionId: import("zod").ZodOptional<import("zod").ZodString>;
+			sessionIds: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodString>>;
+			subjectRef: import("zod").ZodString;
+			workspaceId: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "observation:ci";
+		readonly subject: {
+			readonly id: "what the producer named (`data.subjectRef`), hashed to a uuid";
+			readonly type: "observation";
+		};
+		readonly type: "ci.*";
+		readonly waitable: true;
+	};
+	readonly OBSERVATION_DEV: {
+		readonly class: "fact";
+		readonly description: "A development tool reported something that happened: one type per fact (dev.commit, dev.deployed...).";
+		readonly domain: "Observations";
+		readonly filterKeys: [
+			"sessionId",
+			"sessionIds",
+			"subjectRef",
+			"workspaceId"
+		];
+		readonly label: "Development fact";
+		readonly payload: import("zod").ZodObject<{
+			ingestedAt: import("zod").ZodOptional<import("zod").ZodString>;
+			sessionId: import("zod").ZodOptional<import("zod").ZodString>;
+			sessionIds: import("zod").ZodOptional<import("zod").ZodArray<import("zod").ZodString>>;
+			subjectRef: import("zod").ZodString;
+			workspaceId: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "fan-out";
+		readonly source: "observation:dev";
+		readonly subject: {
+			readonly id: "what the producer named (`data.subjectRef`), hashed to a uuid";
+			readonly type: "observation";
+		};
+		readonly type: "dev.*";
+		readonly waitable: true;
+	};
 	readonly PACKAGE_UPDATED: {
 		readonly class: "fact";
 		readonly description: "An installed package took an update.";
@@ -24659,9 +24713,20 @@ declare const FAILURE_ERROR_CLASSES: readonly [
 	"kind_missing",
 	"not_connected",
 	"do_not_contact",
+	"rate_limited",
+	"provider_setup",
 	"unknown"
 ];
 export type FailureErrorClass = (typeof FAILURE_ERROR_CLASSES)[number];
+declare const SOURCE_REMEDIES: readonly [
+	"reconnect",
+	"provider_setup",
+	"permission",
+	"rate_limit",
+	"temporary",
+	"our_bug"
+];
+export type SourceRemedy = (typeof SOURCE_REMEDIES)[number];
 /**
  * The complete created-rows record. Extends the shared
  * `ProposalMaterializedRecord` (`@synap-core/types`, which carries every id
@@ -33810,6 +33875,10 @@ export type ExecuteCapabilityResult = {
 	 * `validate-verb-parameters.ts`.
 	 */
 	repair?: ParameterRepair;
+	/** A `rate_limited` provider failure: when it said to try again (ISO). */
+	retryAt?: string;
+	/** A `provider_setup` provider failure: its own fix link (on its domain). */
+	setupUrl?: string;
 } | {
 	/**
 	 * LIMIT moment: no capability by that name here, so the pod can grow:
@@ -36666,6 +36735,11 @@ export type SyncCounts = {
 	 * skipped anything.
 	 */
 	skippedByRule?: Record<string, number>;
+	/**
+	 * Records a steady run read again that changed nothing (no fact owed):
+	 * checked, not merged. Absent when none (and on state written before it).
+	 */
+	unchanged?: number;
 };
 /** One record of a dry run: its id in the provider and what it would become. */
 export interface IntakeTrialItem {
@@ -36673,6 +36747,8 @@ export interface IntakeTrialItem {
 	outcome: "in" | "mapping" | "rule";
 	ruleKey?: string;
 }
+/** What the person decided on a connection's last import (`lastImport.decision`). */
+export type ImportDecision = "approved" | "declined";
 declare const SOURCE_FEED_OUTCOMES: readonly [
 	"created",
 	"updated",
@@ -36705,6 +36781,14 @@ export interface FeedLanding {
 	workspaceId: string | null;
 	/** The record is no longer in the pod (deleted, or not visible to you). */
 	gone?: true;
+	/**
+	 * The record is a recurring series landed as ONE record (Sources wave
+	 * 9783abbc, defect 9): `next` = its next occurrence (ISO), null when none
+	 * is known. Absent for a record that does not repeat.
+	 */
+	repeats?: {
+		next: string | null;
+	};
 }
 export interface SourceFeedRow {
 	/** The event, proposal or sample id: with `at`, the row's place in the feed. */
@@ -36731,9 +36815,22 @@ export interface SourceFeedRow {
 }
 export interface SourceFeedKindSummary {
 	kind: string;
+	/** Read from the decision it points at, when it points at one (`effectivePhase`). */
 	phase: string | null;
 	lastRunAt: string | null;
+	/** The raw error: the detail behind `failure.remedy`, never the headline. */
 	error: string | null;
+	/** What the person does about the error: ONE remedy (`SOURCE_REMEDIES`); null without one. */
+	failure: {
+		remedy: SourceRemedy;
+		retryAt?: string;
+		setupUrl?: string;
+	} | null;
+	/** The decision on the import this kind last waited on, once decided. */
+	lastImport?: {
+		decision: ImportDecision;
+		proposalId: string;
+	};
 	/** The import waiting for review, if any. */
 	proposalId: string | null;
 	/** The last run's skips, per reason (counts without rows). */
@@ -36762,6 +36859,17 @@ export interface KindIntake {
 	error?: string;
 	/** Why the author's suggestions cannot be read (only the offer fails). */
 	suggestedError?: string;
+}
+/** The failure a connection row shows: its remedy and that remedy's one action. */
+export interface ConnectionRowFailure {
+	remedy: SourceRemedy;
+	next?: {
+		hint: string;
+		kind: string;
+		url?: string;
+	};
+	retryAt?: string;
+	setupUrl?: string;
 }
 declare const PUSH_CATEGORIES: readonly [
 	"blocking-ask",
@@ -43589,7 +43697,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				id: any;
+				id: string;
 				key: string;
 				keyPrefix: string;
 				message: string;
@@ -43899,7 +44007,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				proposalId: string;
 				status: "proposed";
 			} | {
-				id: any;
+				id: string;
 				key: string;
 				keyPrefix: string;
 				message: string;
@@ -51315,22 +51423,33 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		allConnections: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
-			output: {
+			output: ({
 				accountEmail: null;
 				capabilityId: string | null;
 				capabilityName: string | null;
 				connectionId: string;
 				createdAt: Date;
+				failure: ConnectionRowFailure | null;
 				lastSyncedAt: Date | null;
+				orphan: boolean;
+				ownedByCaller: boolean;
+				ownerId: string;
 				providerId: string;
 				registryConnectionId: string;
 				scopes: string[] | null;
 				scopesReadAt: Date | null;
 				scopesSource: string | null;
-				status: string;
+				sourceName: string;
+				status: "active" | "error" | "needs_reauth";
 				workspaceId: string | null;
 				workspaceName: string | null;
-			}[];
+			} & {
+				registryConnectionIds: string[];
+				spaces: Array<{
+					workspaceId: string | null;
+					workspaceName: string | null;
+				}>;
+			})[];
 		}>;
 		autodiscover: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
@@ -51540,6 +51659,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					displayName: string;
 					id: string;
 					provider: string;
+					sourceName: string;
 					syncKinds: ProviderSyncKind[] | undefined;
 				} & {
 					pendingInstall: {
@@ -51547,6 +51667,19 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | null;
 				})[];
 				tier: string;
+			};
+		}>;
+		rereadKind: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				connectionId: string;
+				kind: string;
+				since: string;
+			};
+			meta: object;
+			output: {
+				kind: string;
+				queued: boolean;
+				since: string;
 			};
 		}>;
 		saveEnrichmentKeys: import("@trpc/server").TRPCMutationProcedure<{
@@ -51731,19 +51864,27 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					merged: number;
 					skipped: number;
 					skippedByRule?: Record<string, number> | undefined;
+					unchanged?: number | undefined;
 				} & SyncCounts) | undefined;
 				enabled: boolean;
 				entityCount: number;
 				error?: string | undefined;
 				failure?: {
 					enableProposalId?: string | undefined;
-					errorClass: "auth" | "conflict" | "do_not_contact" | "kind_missing" | "missing_field" | "no_connection" | "not_connected" | "permission" | "provider" | "target_missing" | "transient" | "unknown" | "validation";
+					errorClass: "auth" | "conflict" | "do_not_contact" | "kind_missing" | "missing_field" | "no_connection" | "not_connected" | "permission" | "provider" | "provider_setup" | "rate_limited" | "target_missing" | "transient" | "unknown" | "validation";
 					next?: {
 						hint: string;
 						kind: "add" | "connect" | "enable" | "none" | "run" | "update";
 						url?: string | undefined;
 					} | undefined;
+					remedy?: "our_bug" | "permission" | "provider_setup" | "rate_limit" | "reconnect" | "temporary" | undefined;
 					resolved?: true | undefined;
+					retryAt?: string | undefined;
+					setupUrl?: string | undefined;
+				} | undefined;
+				firstImportTruncated?: {
+					itemLimit: number;
+					windowDays: number;
 				} | undefined;
 				keepSyncing: {
 					available: boolean;
@@ -51751,6 +51892,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					ruleId?: string | undefined;
 				};
 				kind: string;
+				landsScope?: "channel" | "pod" | "workspace" | undefined;
+				lastImport?: {
+					decision: "approved" | "declined";
+					proposalId: string;
+				} | undefined;
 				lastRunAt?: string | undefined;
 				lastSyncedAt: Date | null;
 				openableProfileSlugs: string[];
@@ -51758,6 +51904,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				profileSlugs: string[];
 				proposalId?: string | undefined;
 				provider: string;
+				sourceName: string;
 				workspaceId: string | null;
 			}[];
 		}>;

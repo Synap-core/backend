@@ -41,6 +41,13 @@
  * Each of those is an ANSWER (`lost` or `not_yet`), never a throw: only a transient fault
  * throws, and the Wait stays waiting (the Waits contract).
  *
+ * A RELEASE WAKES THE DEPENDENT (wave "One wake door", D1a step 4): in the
+ * same transaction, a release here binds a `wake_session` Wait on an ACTIVE
+ * dependent session (`bindBlockerReleasedWake`, `session-wake-waits.ts`),
+ * so its holder learns what it was blocked by is done. A planned dependent
+ * keeps its status move (`wakePlannedSession`, the unblock reactor); a
+ * release by the dependent's own re-plan wakes nobody (it made it).
+ *
  * A link dropped by its dependent first ({@link endBlockedByWaits}, called by
  * the drop door in the same transaction) cancels its Wait: nothing is left
  * waiting on a blocker the dependent no longer waits on.
@@ -96,6 +103,7 @@ import {
   readDependencyState,
   type DependencyReader,
 } from "./dependency-links.js";
+import { bindBlockerReleasedWake } from "../focus-sessions/session-wake-waits.js";
 
 const logger = createLogger({ module: "blocked-by-waits" });
 
@@ -304,21 +312,33 @@ async function stillHolds(
  */
 export const releaseLinkWaitEffect: WaitEffectInTransaction = {
   origins: [BLOCKED_BY_WAIT_ORIGIN],
-  async apply(tx, { wait, target, met, cause }): Promise<WaitEffectResult> {
+  async apply(
+    tx,
+    { wait, target, met, cause, now }
+  ): Promise<WaitEffectResult> {
     // No lapse is declared; a lapse would never release.
     if (!met) return { status: "lost", outcomeCode: "no_lapse" };
     const release = async (
-      linkId: string,
+      link: {
+        id: string;
+        fromType: string;
+        fromId: string;
+        toType: string;
+        toId: string;
+      },
       reason: string
     ): Promise<WaitEffectResult> => {
       const write = await releaseLinks(
         tx as unknown as LinkTransaction,
-        { ids: [linkId] },
+        { ids: [link.id] },
         { actor: { userId: wait.userId }, reason, cause }
       );
       if (write.rows.length === 0) {
         return { status: "lost", outcomeCode: "released_already" };
       }
+      // Its dependent's holder is woken (wave "One wake door"): the wake's
+      // Wait commits with the release, or neither does.
+      await bindBlockerReleasedWake(tx, link, { reason, cause, now });
       return { status: "applied", afterCommit: write.afterCommit };
     };
     if (target.subjectType !== "link") {
@@ -356,7 +376,7 @@ export const releaseLinkWaitEffect: WaitEffectInTransaction = {
         return { status: "lost", outcomeCode: CLOSED_UNMERGED };
       }
       if (end !== "merged") return { status: "not_yet", outcomeCode: "open" };
-      return release(row.id, DEPENDENCY_MERGED_REASON);
+      return release(row, DEPENDENCY_MERGED_REASON);
     }
     const holds = await stillHolds(
       row,
@@ -369,7 +389,7 @@ export const releaseLinkWaitEffect: WaitEffectInTransaction = {
     // Ended undelivered, or open again: the link holds and its Wait waits on.
     if (holds) return { status: "not_yet", outcomeCode: holds };
     return release(
-      row.id,
+      row,
       DELIVERED_REASON[row.toType] ?? "The blocker it waited on delivered"
     );
   },

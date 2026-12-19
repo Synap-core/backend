@@ -29,11 +29,11 @@ import {
   DropdownItem,
   DropdownMenu,
   DropdownTrigger,
+  Input,
   addToast,
 } from "@heroui/react";
 import { MoreHorizontal, Plug } from "lucide-react";
 import {
-  resolveActionLabel,
   resolveObjectNoun,
   resolveObjectNounPlural,
   resolveStatusLabel,
@@ -41,11 +41,14 @@ import {
 import { resolveServiceName } from "@synap-core/types/service-marks";
 import { DAY_MS } from "@synap-core/types/time";
 import type { TFunction } from "@synap-core/types/i18n";
+import type { SourceRemedy } from "@synap-core/types/failures";
 import { trpc } from "../../../../lib/trpc";
 import { navHref, navLabel } from "../../../../lib/console-nav";
 import { formatDate, formatRelative } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { useReauthOnUnauthorized } from "../../../_lib/object/use-reauth";
+import { useConsoleRole } from "../../components/side-nav-role";
+import { FormModal } from "../../components/form-modal";
 import { ObjectPage } from "../../../_lib/object/object-page";
 import { FactsGrid } from "../../../_lib/object/facts-grid";
 import { objectPage } from "../../../_lib/object/content/markdown-model";
@@ -64,15 +67,23 @@ import { ReachDetail } from "./reach-view";
 import { SOURCE_CATALOGS } from "./source-copy";
 import {
   connectionRows,
+  landsIn,
+  localDate,
   outcomeTone,
+  rereadDefaultDate,
+  rereadInvitation,
+  rowsOfKind,
   ruleLabelMap,
   rulesOffered,
   skipParts,
   skipReasonLabel,
   skippedItemLabel,
   sourceState,
+  startOfLocalDate,
+  unchangedCount,
   type FeedRowInput,
   type KindIntakeInput,
+  type SourceFailureView,
   type SourceStateView,
   type SyncRowInput,
 } from "./source-page-model";
@@ -194,14 +205,15 @@ function SourceBody({
     rulesOffered: !!intake.data && rulesOffered(intakeKinds),
   });
 
-  const provider = rows[0]!.provider;
   const connection = facts.factsOf(connectionId);
-  const name = connection?.capabilityName ?? resolveServiceName(provider);
+  // The ONE name of the source: the service, never the broker (defect 6).
+  const name = rows[0]!.sourceName;
+  const isAdmin = useConsoleRole() === "admin";
   const spaceName = (id: string | null) =>
     id
       ? ((spaces.data ?? []).find((s) => s.id === id)?.name ??
         resolveObjectNoun("workspace"))
-      : t("in.noSpace");
+      : t("space.pod");
   const skipReason = (reason: string) =>
     skipReasonLabel(reason, labels, t("trial.byMapping"));
 
@@ -295,7 +307,7 @@ function SourceBody({
         header={{
           kind: "source",
           title: name,
-          summary: stateSummary(state, t),
+          summary: stateSummary(state, t, { service: name, isAdmin }),
           status: {
             kind: state.tone,
             label: resolveStatusLabel(state.phase),
@@ -303,6 +315,8 @@ function SourceBody({
           primaryAction: (
             <PrimaryMove
               state={state}
+              service={name}
+              isAdmin={isAdmin}
               editing={side.type === "rules"}
               onChoose={() => {
                 // Open on the first kind its tool suggests rules for.
@@ -355,6 +369,9 @@ function SourceBody({
         rail={rail}
         railLabel={name}
       >
+        {state.failure?.detail && (
+          <FailureDetails detail={state.failure.detail} />
+        )}
         {kinds.length > 1 && (
           <SegmentedChoice
             radio
@@ -372,6 +389,7 @@ function SourceBody({
           row={rows.find((r) => r.kind === kind)!}
           intake={intake}
           kindIntake={kindIntake}
+          connectionId={connectionId}
           toolName={name}
           spaceName={spaceName}
           offersChoose={state.primary.kind === "choose"}
@@ -385,6 +403,7 @@ function SourceBody({
             key={kind}
             connectionId={connectionId}
             kind={kind}
+            unchanged={unchangedCount(rows.find((r) => r.kind === kind))}
             waiting={state.phase === "review_ready"}
             selectedId={side.type === "trail" ? side.row.id : null}
             onSelect={(row) => setSide({ type: "trail", row })}
@@ -399,28 +418,109 @@ function SourceBody({
 
 type T = TFunction<typeof SOURCE_CATALOGS.en>;
 
-function stateSummary(state: SourceStateView, t: T): string {
+function stateSummary(
+  state: SourceStateView,
+  t: T,
+  who: { service: string; isAdmin: boolean }
+): string {
+  if (state.failure) return failureSentence(state.failure, t, who);
   switch (state.phase) {
     case "synced":
       return state.lastRunAt
         ? t("summary.synced", { when: formatRelative(state.lastRunAt) })
         : t("summary.synced.never");
+    case "needs_reauth":
     case "failed":
-      return state.error ?? t("summary.failed");
+      // A failure always carries its remedy (above).
+      return t("failure.our_bug");
     default:
       return t(`summary.${state.phase}`);
   }
 }
 
+/** ONE sentence per remedy, never the raw error (Sources wave 9783abbc, defect 5). */
+export function failureSentence(
+  failure: SourceFailureView,
+  t: T,
+  who: { service: string; isAdmin: boolean }
+): string {
+  const service = who.service;
+  switch (failure.remedy) {
+    case "provider_setup":
+      return t(
+        who.isAdmin
+          ? "failure.provider_setup"
+          : "failure.provider_setup.member",
+        { service }
+      );
+    case "rate_limit":
+      return failure.retryAt
+        ? t("failure.rate_limit.until", {
+            service,
+            when: formatRelative(failure.retryAt),
+          })
+        : t("failure.rate_limit", { service });
+    case "reconnect":
+      return t("failure.reconnect", { service });
+    case "permission":
+      return t("failure.permission");
+    case "temporary":
+      return t("failure.temporary");
+    case "our_bug":
+      return t("failure.our_bug");
+  }
+}
+
+/** A failure's remedy in a few words, for a row of a list. */
+export function remedyShort(
+  remedy: SourceRemedy,
+  t: T,
+  service: string
+): string {
+  switch (remedy) {
+    case "reconnect":
+      return t("remedy.reconnect");
+    case "provider_setup":
+      return t("remedy.provider_setup", { service });
+    case "permission":
+      return t("remedy.permission");
+    case "rate_limit":
+      return t("remedy.rate_limit", { service });
+    case "temporary":
+      return t("remedy.temporary");
+    case "our_bug":
+      return t("remedy.our_bug");
+  }
+}
+
+/** The raw error of a failure: behind "Details", never the headline. */
+function FailureDetails({ detail }: { detail: string }) {
+  const t = useT(SOURCE_CATALOGS);
+  return (
+    <details className="text-[12.5px]">
+      <summary className="min-h-11 cursor-pointer select-none py-2.5 font-medium text-foreground/70">
+        {t("failure.details")}
+      </summary>
+      <pre className="whitespace-pre-wrap break-words rounded-md bg-foreground/[0.04] p-2 font-mono text-[11.5px] text-foreground/80">
+        {detail}
+      </pre>
+    </details>
+  );
+}
+
 /** The header's next move: ONE filled button, or nothing. */
 function PrimaryMove({
   state,
+  service,
+  isAdmin,
   editing,
   onChoose,
   onSync,
   syncing,
 }: {
   state: SourceStateView;
+  service: string;
+  isAdmin: boolean;
   editing: boolean;
   onChoose: () => void;
   onSync: () => void;
@@ -449,23 +549,15 @@ function PrimaryMove({
             : t("primary.reviewMany", { n: p.proposalIds.length })}
         </Button>
       );
-    case "fix":
+    case "remedy":
       return (
-        <Button as={Link} size="sm" radius="md" color="primary" href={p.href}>
-          {resolveActionLabel(p.action, "imperative")}
-        </Button>
-      );
-    case "sync":
-      return (
-        <Button
-          size="sm"
-          radius="md"
-          color="primary"
-          isLoading={syncing}
-          onPress={onSync}
-        >
-          {t("primary.syncAgain")}
-        </Button>
+        <RemedyAction
+          failure={p.failure}
+          service={service}
+          isAdmin={isAdmin}
+          onSync={onSync}
+          syncing={syncing}
+        />
       );
     case "choose":
       return (
@@ -478,9 +570,87 @@ function PrimaryMove({
   }
 }
 
+/**
+ * The ONE action of a failure's remedy; nothing when the remedy has none the
+ * viewer can take (a member before a provider setup: the sentence asks them
+ * to ask their pod admin; a reconnect with no known door: the sentence says
+ * where).
+ */
+function RemedyAction({
+  failure,
+  service,
+  isAdmin,
+  onSync,
+  syncing,
+}: {
+  failure: SourceFailureView;
+  service: string;
+  isAdmin: boolean;
+  onSync: () => void;
+  syncing: boolean;
+}) {
+  const t = useT(SOURCE_CATALOGS);
+  const a = failure.action;
+  switch (a.kind) {
+    case "reconnect":
+      return a.href ? (
+        <Button as={Link} size="sm" radius="md" color="primary" href={a.href}>
+          {t("action.reconnect")}
+        </Button>
+      ) : null;
+    case "provider_setup":
+      return isAdmin && a.href ? (
+        <Button
+          as="a"
+          size="sm"
+          radius="md"
+          color="primary"
+          href={a.href}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {t("action.provider_setup", { service })}
+        </Button>
+      ) : null;
+    case "permission":
+      return a.proposalId || a.href ? (
+        <Button
+          as={Link}
+          size="sm"
+          radius="md"
+          color="primary"
+          href={
+            a.proposalId
+              ? navHref("review", { focus: a.proposalId })
+              : (a.href as string)
+          }
+        >
+          {t("action.permission")}
+        </Button>
+      ) : null;
+    case "sync": {
+      // A rate limit: the provider named when; the button waits until then.
+      const waits = !!a.notBefore && Date.parse(a.notBefore) > Date.now();
+      return (
+        <Button
+          size="sm"
+          radius="md"
+          color="primary"
+          isLoading={syncing}
+          isDisabled={waits}
+          onPress={onSync}
+        >
+          {t("primary.syncAgain")}
+        </Button>
+      );
+    }
+  }
+}
+
 // ─── What comes in ──────────────────────────────────────────────────
 
 function IntakeSection({
+  connectionId,
   kind,
   row,
   intake,
@@ -491,6 +661,7 @@ function IntakeSection({
   editing,
   onEdit,
 }: {
+  connectionId: string;
   kind: string;
   row: SyncRowInput;
   intake: { isLoading: boolean; isError: boolean; refetch: () => unknown };
@@ -504,22 +675,53 @@ function IntakeSection({
   onEdit: () => void;
 }) {
   const t = useT(SOURCE_CATALOGS);
+  const [rereading, setRereading] = useState(false);
+  const lands = landsIn(row);
   const space =
-    !editing && row.workspaceId
-      ? objectPage("workspace", row.workspaceId)
+    !editing && lands.kind === "space"
+      ? objectPage("workspace", lands.workspaceId)
       : null;
   const exclude = kindIntake?.exclude ?? [];
   const suggested = kindIntake?.suggested ?? [];
+  const kinds = resolveObjectNounPlural(kind).toLowerCase();
+  const invitation = rereadInvitation(row);
+  // Bringing a kind in again moves its run: only for a kind that runs.
+  const mayReread = row.enabled && !editing;
 
   return (
     <SectionCard
       title={t("in.title", { kind: resolveObjectNounPlural(kind) })}
       actions={
-        kindIntake && !kindIntake.error && !offersChoose && !editing ? (
-          <Button size="sm" variant="light" radius="md" onPress={onEdit}>
-            {t("in.edit")}
-          </Button>
-        ) : undefined
+        editing ? undefined : (
+          <span className="flex items-center gap-1">
+            {kindIntake && !kindIntake.error && !offersChoose && (
+              <Button size="sm" variant="light" radius="md" onPress={onEdit}>
+                {t("in.edit")}
+              </Button>
+            )}
+            {mayReread && (
+              <Dropdown placement="bottom-end">
+                <DropdownTrigger>
+                  <Button
+                    isIconOnly
+                    size="sm"
+                    variant="light"
+                    radius="md"
+                    aria-label={t("in.more")}
+                    title={t("in.more")}
+                  >
+                    <MoreHorizontal className="h-4 w-4" aria-hidden />
+                  </Button>
+                </DropdownTrigger>
+                <DropdownMenu aria-label={t("in.more")}>
+                  <DropdownItem key="reread" onPress={() => setRereading(true)}>
+                    {t("reread.open")}
+                  </DropdownItem>
+                </DropdownMenu>
+              </Dropdown>
+            )}
+          </span>
+        )
       }
     >
       <dl className="grid grid-cols-[minmax(6rem,auto)_1fr] gap-x-4 gap-y-3 text-[12.5px]">
@@ -569,16 +771,22 @@ function IntakeSection({
 
         <dt className="text-foreground/65">{t("in.landsIn")}</dt>
         <dd className="min-w-0">
-          {space ? (
+          {lands.kind === "pod" ? (
+            <span className="text-foreground/85">{t("in.pod", { kinds })}</span>
+          ) : lands.kind === "channel" ? (
+            <span className="text-foreground/85">{t("in.channel")}</span>
+          ) : lands.kind === "unknown" ? (
+            <span className="text-foreground/85">{t("in.unknown")}</span>
+          ) : space ? (
             <Link
               href={space}
               className="font-medium text-foreground underline-offset-2 hover:underline"
             >
-              {spaceName(row.workspaceId)}
+              {spaceName(lands.workspaceId)}
             </Link>
           ) : (
             <span className="text-foreground/85">
-              {spaceName(row.workspaceId)}
+              {spaceName(lands.workspaceId)}
             </span>
           )}
         </dd>
@@ -588,7 +796,120 @@ function IntakeSection({
           {t(row.keepSyncing.enabled ? "in.asks.no" : "in.asks.yes")}
         </dd>
       </dl>
+
+      {/* What the person decided, and what a run did not bring: said once,
+          each with its one door. */}
+      {row.lastImport?.decision === "declined" && (
+        <p className="mt-3 text-[12.5px] text-foreground/65">
+          {t("in.lastImportDeclined")}{" "}
+          <Link
+            href={navHref("review", { focus: row.lastImport.proposalId })}
+            className="font-medium text-primary underline-offset-2 hover:underline"
+          >
+            {t("in.lastImportOpen")}
+          </Link>
+        </p>
+      )}
+      {invitation && mayReread && (
+        <p className="mt-3 flex flex-wrap items-center gap-x-2 text-[12.5px] text-foreground/65">
+          <span>
+            {invitation.reason === "truncated"
+              ? t("in.truncated", {
+                  itemLimit: invitation.itemLimit,
+                  kinds,
+                  windowDays: invitation.windowDays,
+                })
+              : t("in.rateLimited", { service: toolName })}
+          </span>
+          <Button
+            size="sm"
+            variant="light"
+            radius="md"
+            className="-my-1"
+            onPress={() => setRereading(true)}
+          >
+            {t("reread.open")}
+          </Button>
+        </p>
+      )}
+      {rereading && (
+        <RereadModal
+          connectionId={connectionId}
+          kind={kind}
+          defaultDate={rereadDefaultDate(invitation)}
+          onClose={() => setRereading(false)}
+        />
+      )}
     </SectionCard>
+  );
+}
+
+/**
+ * "Bring in again from…": the date to read the kind from
+ * (`connectors.rereadKind`). The pod bounds it by the kind's window and says
+ * so when it refuses; what is already in the pod is matched, never duplicated.
+ */
+function RereadModal({
+  connectionId,
+  kind,
+  defaultDate,
+  onClose,
+}: {
+  connectionId: string;
+  kind: string;
+  defaultDate: string | null;
+  onClose: () => void;
+}) {
+  const t = useT(SOURCE_CATALOGS);
+  const utils = trpc.useUtils();
+  const reread = trpc.connectors.rereadKind.useMutation();
+  const [date, setDate] = useState(defaultDate ?? "");
+  const since = startOfLocalDate(date);
+  const kinds = resolveObjectNounPlural(kind).toLowerCase();
+
+  return (
+    <FormModal
+      title={t("reread.title", { kinds })}
+      submitLabel={t("reread.submit")}
+      isPending={reread.isPending}
+      canSubmit={since !== null}
+      error={reread.error?.message ?? null}
+      onClose={onClose}
+      onSubmit={() => {
+        if (!since) return;
+        reread.mutate(
+          { connectionId, kind, since },
+          {
+            onSuccess: () => {
+              addToast({
+                title: t("reread.done", { kinds, date: formatDate(since) }),
+                color: "default",
+              });
+              void utils.connectors.syncStatus.invalidate();
+              void utils.connectors.sourceFeed.invalidate({ connectionId });
+              onClose();
+            },
+          }
+        );
+      }}
+    >
+      <p className="text-[12.5px] text-foreground/70">
+        {t("reread.body", { kinds })}
+      </p>
+      <Input
+        type="date"
+        size="sm"
+        radius="md"
+        label={t("reread.date")}
+        labelPlacement="outside"
+        value={date}
+        max={localDate(Date.now())}
+        onValueChange={(v) => {
+          setDate(v);
+          reread.reset();
+        }}
+      />
+    </FormModal>
   );
 }
 
@@ -609,6 +930,7 @@ function feedRowTitle(row: FeedRowInput, t: T): string {
 function FeedSection({
   connectionId,
   kind,
+  unchanged,
   waiting,
   selectedId,
   onSelect,
@@ -617,6 +939,8 @@ function FeedSection({
 }: {
   connectionId: string;
   kind: string;
+  /** Records its last run read again that changed nothing (`counts.unchanged`). */
+  unchanged: number;
   /** What it found waits for review: an empty feed explains that. */
   waiting: boolean;
   selectedId: string | null;
@@ -640,7 +964,11 @@ function FeedSection({
     }
   );
   const pages = feed.data?.pages ?? [];
-  const rows: FeedRowInput[] = pages.flatMap((p) => p.rows);
+  // The tab trusts each row's own kind (the pod stamps it per item).
+  const rows: FeedRowInput[] = rowsOfKind(
+    pages.flatMap((p) => p.rows),
+    kind
+  );
   const first = pages[0];
   const days = first
     ? Math.max(1, Math.round((Date.now() - Date.parse(first.since)) / DAY_MS))
@@ -685,12 +1013,23 @@ function FeedSection({
                 />
               }
             />
-            {lastSkipped > 0 && (
+            {(lastSkipped > 0 || unchanged > 0) && (
               <p className="mb-2 text-[12px] text-foreground/65">
-                {t("feed.lastRunSkipped", {
-                  n: lastSkipped,
-                  parts: lastSkips.map((p) => `${p.n} ${p.label}`).join(", "),
-                })}
+                {[
+                  ...(unchanged > 0
+                    ? [t("feed.unchanged", { n: unchanged })]
+                    : []),
+                  ...(lastSkipped > 0
+                    ? [
+                        t("feed.lastRunSkipped", {
+                          n: lastSkipped,
+                          parts: lastSkips
+                            .map((p) => `${p.n} ${p.label}`)
+                            .join(", "),
+                        }),
+                      ]
+                    : []),
+                ].join(" · ")}
               </p>
             )}
           </>
@@ -781,12 +1120,21 @@ function FeedRowLine({
     );
   }
   if (!row.landed) return <span>{when}</span>;
+  const repeats = row.landed.repeats;
   return (
     <span>
       {t("feed.landedIn", {
         noun: resolveObjectNoun(row.landed.profileSlug ?? row.landed.type),
         space: spaceName(row.landed.workspaceId),
       })}
+      {repeats
+        ? ` · ${
+            repeats.next
+              ? t("feed.repeats", { date: formatDate(repeats.next) })
+              : t("feed.repeatsNoNext")
+          }`
+        : ""}
+      {row.via === "first_import" ? ` · ${t("trail.via.first_import")}` : ""}
       {row.extractedFrom ? ` · ${t("feed.extracted")}` : ""}
       {row.landed.gone ? ` · ${t("feed.gone")}` : ""}
       {` · ${when}`}

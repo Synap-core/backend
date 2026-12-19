@@ -440,6 +440,11 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // `focus_session.closed`, this reactor derives whether the last open
       // blocker just went away and files ONE `session.unblocked` notification.
       api.registerSessionUnblockReactor();
+      // The owed run end and close of a session: its lead is woken when a
+      // lane's run ends blocked or failed or the lane ends, and a run that
+      // ended blocked on its person waits for the answer to wake it, each
+      // through a `wake_session` Wait (plan "One wake door", D1a, D4a).
+      api.registerSessionWakeReactor();
       // (A child run working a step of another run settles that step on its
       // own Wait now, `settle_stage_child`, registered with the Waits'
       // effects below: W5a.)
@@ -472,6 +477,10 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
       // A proposal's move that leaves an import run with every proposal
       // declined closes that run at once (`import-run-declined-reactor.ts`).
       api.registerImportRunDeclinedReactor();
+      // An observation (`dev.*`, `ci.*`) owed by its door: its automation
+      // trigger (rate-limited) and the pod's own sweep of what it acts on.
+      // Only reactors that opt in hear an observation (plan c9b5b7ac D5a).
+      api.registerObservationReactors();
       // The reactors @synap/jobs owns: they only enqueue (the worker runs
       // their jobs), and they must see the moves the API makes. Last, as
       // when the pg-boss workers starter registered them, so `all` keeps its

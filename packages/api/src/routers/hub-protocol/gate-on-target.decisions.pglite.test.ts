@@ -82,6 +82,11 @@ vi.mock("@synap/events", async (importOriginal) => ({
   emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
+// An observation is OWED and delivered after commit (plan c9b5b7ac D5a): its
+// reactors enqueue through the global pg-boss, a no-op here too.
+(globalThis as Record<string, unknown>).__synap_pg_boss__ = {
+  send: async () => null,
+};
 vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
   emitChatEvent: () => undefined,
 }));

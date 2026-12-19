@@ -2612,6 +2612,24 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "parked_at",
     addedBy: "0502_event_outbox.sql",
   },
+  // The events log's projections (0548, design 4bf699b6 L1). Absence means
+  // every insert into `events` fails (its triggers write them), and the
+  // release, watcher and liveness reads that join them fail.
+  {
+    table: "repo_state",
+    column: "event_at",
+    addedBy: "0548_event_projections.sql",
+  },
+  {
+    table: "session_activity",
+    column: "event_at",
+    addedBy: "0548_event_projections.sql",
+  },
+  {
+    table: "session_activity",
+    column: "subject_key",
+    addedBy: "0548_event_projections.sql",
+  },
   // The scheduled jobs' run ledger (0532). Absence never fails a job (the
   // write is best-effort and logged), but the pod health tick then cannot
   // say that a scheduled job keeps failing.

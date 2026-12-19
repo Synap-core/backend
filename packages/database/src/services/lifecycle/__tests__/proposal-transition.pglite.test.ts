@@ -35,6 +35,8 @@ beforeAll(async () => {
     schema.focusSessions,
     schema.proposals,
     schema.lifecycleTransitionOutbox,
+    // A review owes its fact here, in the move's statement (E-β2).
+    schema.eventOutbox,
     // A session's end fences its worker runs (0510, `fenceSessionRuns`).
     schema.sessionRunners,
   ]) {

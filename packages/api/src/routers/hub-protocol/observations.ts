@@ -159,6 +159,9 @@ const RESERVED_SUBJECT_TYPES = new Set([
   "ai_decision",
   "ai_correction",
   "focus_session",
+  // A session's slot: its events are keyed `<session uuid>/<slot key>`, which
+  // an observation's subject never is, and the slot readers would read it.
+  "slot",
   "entity",
   "entity_facet",
   "agentRun",

@@ -10,7 +10,6 @@
     "packages/api/src/services/decisions/decision-timeout.ts",
     "packages/api/src/services/dev-loop/pod-deployed.ts",
     "packages/api/src/services/dev-loop/pr-state.ts",
-    "packages/api/src/services/dev-loop/work-release.ts",
     "packages/api/src/services/diagnose/index.ts",
     "packages/api/src/services/diagnose/resolve-object-kind.ts",
     "packages/api/src/services/event-sync/source-feed.ts",

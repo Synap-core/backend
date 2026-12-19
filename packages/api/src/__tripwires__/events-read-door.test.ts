@@ -117,7 +117,7 @@ describe("events-read-door", () => {
       );
     // The size the list was taken at (allowlist.json "taken"): it may only
     // go down. Lower it when you remove entries; never raise it to add one.
-    expect(ALLOWLIST.files.length).toBeLessThanOrEqual(51);
+    expect(ALLOWLIST.files.length).toBeLessThanOrEqual(50);
   });
 
   it("EVENTS_EPOCH is used only under a read-guard reason", () => {
