@@ -218,7 +218,7 @@ function OutlineRow({
       return (
         <p className={branch}>
           {line.label
-            ? t("outline.if", { condition: line.label })
+            ? t("outline.if", { condition: midSentence(line.label) })
             : t("outline.ifUnnamed")}
         </p>
       );
@@ -230,7 +230,9 @@ function OutlineRow({
       );
     case "case":
       return (
-        <p className={branch}>{t("outline.case", { case: line.label })}</p>
+        <p className={branch}>
+          {t("outline.case", { case: midSentence(line.label) })}
+        </p>
       );
     case "nothing":
       return (
@@ -256,6 +258,18 @@ function OutlineRow({
 }
 
 type Translate = TFunction<typeof CATALOGS.en>;
+
+/**
+ * A label set after "If" / "When": its first word lowered when it is a plain
+ * capitalised word ("It merged" → "If it merged"); a name or an acronym
+ * ("GitHub", "CI") is kept as written.
+ */
+function midSentence(label: string): string {
+  return /^[A-Z](?=[a-z]+\b(?![A-Z])|\s|$)/.test(label) &&
+    !/^[A-Z][a-z]*[A-Z]/.test(label)
+    ? label.charAt(0).toLowerCase() + label.slice(1)
+    : label;
+}
 
 /** A step's words: a process it starts but cannot name says why. */
 function stepWords(

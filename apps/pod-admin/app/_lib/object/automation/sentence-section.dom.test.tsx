@@ -18,6 +18,7 @@ import {
   COLLECTER_PLAYBOOK_NAME,
   COLLECTER_SOIREES,
   DAILY_DIGEST,
+  MERGED_PR_SETTLES,
   PR_MOVES,
 } from "./sentence.fixture";
 import type { ProcessNames } from "./sentence-model";
@@ -226,6 +227,15 @@ describe("the sentence, edited in place", () => {
     expect(text).not.toContain("Open the map");
     // A webhook When and a branched step are shown, never offered to change.
     expect(buttons()).toHaveLength(0);
+  });
+
+  it("a branch reads as a sentence: a label after If / When starts lower case, a name keeps its capitals", () => {
+    draw(MERGED_PR_SETTLES, false);
+    const text = host.textContent ?? "";
+    expect(text).toContain("A pull request merged");
+    expect(text).toContain("If it merged into the default branch");
+    expect(text).toContain("If its change is not Merged yet");
+    expect(text).not.toContain("If It");
   });
 
   it("a step that starts a process names it, and the name is the door to the process", () => {
