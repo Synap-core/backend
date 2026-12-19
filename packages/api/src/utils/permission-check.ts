@@ -3737,6 +3737,12 @@ export function buildProposalSummary(
   action: string,
   data: Record<string, unknown>
 ): string {
+  // An AI's request to delete for good (`entity/purge`, founder decision 3):
+  // the words say it is final, never the door's bare "Purge".
+  if (subjectType === "entity" && action === "purge") {
+    const name = payloadName(data.title);
+    return name ? `Delete "${name}" for good` : "Delete a record for good";
+  }
   // A capability asked for one of the person's computers: "Add ffmpeg and
   // install it on Mac", never the door's "Request Installation". Stored, so
   // activity, session titles and notifications read the same words as the

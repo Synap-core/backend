@@ -475,6 +475,9 @@ export const entityHandlers = {
     const badId = fullUuidError(toolName, "entityId", entityId);
     if (badId) return badId;
     const reasoning = readReasoning(args);
+    // Delete for good (founder decision 3): the same door files an
+    // `entity/purge` request instead, always a proposal.
+    const permanent = args.permanent === true;
     let result: { status: string } & Record<string, unknown>;
     try {
       result = (await lensCaller.entities.deleteEntity({
@@ -482,6 +485,7 @@ export const entityHandlers = {
         userId,
         ...(agentUserId ? { agentUserId } : {}),
         ...(reasoning ? { reasoning } : {}),
+        ...(permanent ? { permanent: true } : {}),
       })) as { status: string } & Record<string, unknown>;
     } catch (err) {
       if (err instanceof TRPCError && err.code === "NOT_FOUND") {
@@ -493,6 +497,14 @@ export const entityHandlers = {
         );
       }
       throw err;
+    }
+    if (permanent) {
+      return ok({
+        entityId,
+        ...result,
+        landed:
+          "Nothing is deleted yet. If the person approves, the entity and its documents are deleted for good: there is no undo.",
+      });
     }
     const supersedeHint = await supersedeHintFor(entityId, userId, agentUserId);
     // Say what landed: a proposal deleted nothing yet; a completed call (only

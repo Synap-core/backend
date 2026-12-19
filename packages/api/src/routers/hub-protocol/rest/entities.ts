@@ -3795,7 +3795,8 @@ export function registerEntitiesRoutes(app: HubHono): void {
     description:
       "Deletes an entity by id via the canonical entities.delete procedure. For " +
       "agent keys this is proposal-gated (returns { status: 'proposed', proposalId }); " +
-      "auto-approved contexts complete inline. Acting identity is bound to the principal.",
+      "auto-approved contexts complete inline. Acting identity is bound to the principal. " +
+      "To delete it FOR GOOD, ask with POST /entities/{entityId}/purge-request.",
     request: {
       params: z.object({ entityId: uuidPathParam }),
       query: z.object({
@@ -3898,6 +3899,156 @@ export function registerEntitiesRoutes(app: HubHono): void {
       logger.error({ err, entityId }, "deleteEntity failed");
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
+        httpStatusForTrpcError(err)
+      );
+    }
+  });
+
+  // ── POST /entities/:entityId/purge-request ──────────────────────────────
+  // ASK to delete an entity FOR GOOD (founder decision 3, 19 Dec 2026). Its
+  // own route, never a flag on DELETE: an older pod would strip an unknown
+  // flag and file a soft delete instead, while this path answers a plain 404
+  // there. It never deletes: it files one `entity/purge` proposal (hub
+  // `entities.deleteEntity` with `permanent` → `entities.requestPurge`),
+  // whoever calls, whatever the pod mode or rules; approving it (a pod admin)
+  // removes the record and its documents with no undo. Not a teardown door
+  // (`GRANT_DESTRUCTIVE_REST_WRITES`): nothing is removed here, and the path
+  // has no `purge` segment of its own.
+  const purgeRequestRoute = createRoute({
+    method: "post",
+    path: "/entities/{entityId}/purge-request",
+    tags: ["Entities"],
+    summary: "Ask to delete an entity for good",
+    description:
+      "Files a request to delete the entity permanently (no undo once approved). Always " +
+      "`{ status: 'proposed', proposalId, reviewUrl }` for every caller, whatever the pod's " +
+      "mode or rules: nothing is deleted until a pod admin approves it. Works on a record " +
+      "already in the trash. 404 `{ error, code: 'NOT_FOUND' }` when no record the caller may " +
+      "write has this id.",
+    request: {
+      params: z.object({ entityId: uuidPathParam }),
+      body: {
+        required: false,
+        content: {
+          "application/json": {
+            schema: z.object({
+              reasoning: z.string().max(2000).optional(),
+              workspaceId: z.string().uuid().optional(),
+              userId: z.string().optional(),
+              agentUserId: z.string().optional(),
+            }),
+          },
+        },
+      },
+    },
+    responses: {
+      ...trpcErrorResponses,
+      200: {
+        description: "The request, filed",
+        content: { "application/json": { schema: z.object({}).passthrough() } },
+      },
+      400: {
+        description: "Bad request",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+      403: {
+        description: "Forbidden",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+      404: {
+        description: "No such record",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+      500: {
+        description: "Internal error",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
+    },
+  });
+
+  app.openapi(purgeRequestRoute, async (c): Promise<any> => {
+    if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
+      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+    }
+    const { entityId } = c.req.valid("param");
+    const body = (c.req.valid("json") ?? {}) as {
+      reasoning?: string;
+      workspaceId?: string;
+      userId?: string;
+      agentUserId?: string;
+    };
+    const authUserId = c.get("userId") as string | undefined;
+    if (!authUserId) return c.json({ error: "Unauthenticated" }, 403);
+    const userId = actingUserIdFor(c, body.userId);
+    if (!userId) {
+      return c.json(
+        { error: "userId does not match the authenticated session" },
+        403
+      );
+    }
+    const notFound = () =>
+      c.json(
+        {
+          error: `Entity not found: ${entityId}. It does not exist, was already deleted for good, or is not visible to this key.`,
+          code: "NOT_FOUND",
+        },
+        404
+      );
+    try {
+      // The same write-target floor as DELETE, a trashed record included.
+      const target = await db.query.entities.findFirst({
+        where: and(
+          eq(entities.id, entityId),
+          accessScopeWhere({
+            workspaceIdColumn: entities.workspaceId,
+            entityIdColumn: entities.id,
+            ownerColumn: entities.userId,
+            userId,
+          })
+        ),
+        columns: { id: true, workspaceId: true },
+      });
+      if (!target) return notFound();
+      const effectiveWorkspaceId = target.workspaceId ?? null;
+      if (body.workspaceId && body.workspaceId !== effectiveWorkspaceId) {
+        return c.json(
+          { error: "workspaceId does not match the entity's workspace" },
+          400
+        );
+      }
+      if (
+        effectiveWorkspaceId &&
+        !(await verifyWorkspaceReadAccess(userId, effectiveWorkspaceId))
+      ) {
+        return c.json({ error: "Access denied to entity's workspace" }, 403);
+      }
+      const ctxAgentUserId = c.get("agentUserId") as string | undefined;
+      const resolvedAgentUserId = body.agentUserId ?? ctxAgentUserId;
+      const actorResolution = await resolveActorId(resolvedAgentUserId, userId);
+      if ("error" in actorResolution)
+        return c.json({ error: actorResolution.error }, 400);
+
+      const caller = await getCaller(c, {
+        workspaceId: effectiveWorkspaceId,
+        userId,
+      });
+      const result = await caller.entities.deleteEntity({
+        entityId,
+        userId,
+        permanent: true,
+        ...(resolvedAgentUserId ? { agentUserId: resolvedAgentUserId } : {}),
+        ...(body.reasoning ? { reasoning: body.reasoning } : {}),
+      });
+      return jsonGoverned(c, result);
+    } catch (err) {
+      const code = (err as { code?: unknown })?.code;
+      if (code === "NOT_FOUND") return notFound();
+      logger.error({ err, entityId }, "purge request failed");
+      return c.json(
+        {
+          error: err instanceof Error ? err.message : "Unknown error",
+          ...(typeof code === "string" ? { code } : {}),
+        },
         httpStatusForTrpcError(err)
       );
     }
