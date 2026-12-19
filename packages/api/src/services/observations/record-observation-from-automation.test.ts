@@ -28,7 +28,10 @@ const sends: Array<[string, any]> = [];
 /** The owner's `users` row the door reads (its `userType`). */
 /** The observation keys table: key → event id (null = claimed, in flight). */
 const factKeys = new Map<string, string | null>();
-/** The next owe's transaction throws this, once (the fact is not owed). */
+/**
+ * The next owe's transaction throws this, once, before its first statement:
+ * the claim, the owe and the settle share it, so nothing is claimed or owed.
+ */
 let oweError: Error | null = null;
 /** The next delivery's `events` append throws this, once (the fact stays owed). */
 let appendError: Error | null = null;
@@ -76,9 +79,6 @@ vi.mock("@synap/database", async (importOriginal) => {
     },
     settleObservationKey: async (_db: unknown, key: string, id: string) => {
       factKeys.set(key, id);
-    },
-    releaseObservationKey: async (_db: unknown, key: string) => {
-      if (factKeys.get(key) === null) factKeys.delete(key);
     },
   };
 });

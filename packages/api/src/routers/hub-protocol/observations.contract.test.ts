@@ -60,7 +60,6 @@ vi.mock("@synap/database", async (importOriginal) => {
     // appends the same PR afresh.
     claimObservationKey: async () => ({ owned: true }),
     settleObservationKey: async () => {},
-    releaseObservationKey: async () => {},
   };
 });
 

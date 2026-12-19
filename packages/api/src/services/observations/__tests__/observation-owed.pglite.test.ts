@@ -6,9 +6,9 @@
  * (the trigger hop and the sweep, the holds', the Waits'), registered as
  * every process role registers them:
  *
- *  (a) the fact is owed IN the door's transaction: an owe that fails after
- *      its row is written leaves nothing owed and gives the fact key back (the
- *      retry records it). Negative control: owe on the pool outside the
+ *  (a) the fact is owed IN the door's transaction, with its fact key's claim
+ *      and settle: an owe that fails after its row is written rolls back the
+ *      row AND the claim (the retry records it, not a duplicate). Negative control: owe on the pool outside the
  *      transaction, and the row stays. A crash between the commit and the
  *      dispatch leaves it owed; the sweep delivers its ONE `events` row with
  *      the type, subject, data, occurrence time, space and correlation id;
@@ -237,7 +237,7 @@ const sentTo = (name: string, eventId?: string) =>
   );
 
 describe("(a) the fact is owed in the door's transaction", () => {
-  it("an owe that fails after its row leaves nothing owed and gives the key back: the retry records it", async () => {
+  it("an owe that fails after its row rolls back the row and the key's claim: the retry records it", async () => {
     h.failAfterOwe = true;
     await expect(observe("dev.pr_merged", merged(50))).rejects.toThrow(
       /owe failed/

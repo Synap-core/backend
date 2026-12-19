@@ -34,7 +34,6 @@ import {
   claimObservationKey,
   db,
   getRequestGrant,
-  releaseObservationKey,
   settleObservationKey,
 } from "@synap/database";
 import {
@@ -205,18 +204,23 @@ const IN_FLIGHT_WAIT_MS = [100, 200, 400, 800];
 
 /**
  * ONE FACT, ONE EVENT (pipeline-health W1). Claims the fact's key
- * (`observationFactKey`) before anything is written. `null` = this call owns
- * the fact (or it has no key) and records it; otherwise the first copy's event
- * id. A copy that arrives while the first is still being written waits for it
- * briefly, then throws (the producer retries; the fact is never lost).
+ * (`observationFactKey`) in the transaction that owes the fact, so a failed
+ * owe rolls the claim back with it. `null` = this call owns the fact and
+ * records it; otherwise the first copy's event id. A copy that arrives while
+ * the first is still being written waits on its row until that transaction
+ * ends; one claimed with no event yet (a lease) is waited for briefly, then
+ * it throws (the producer retries; the fact is never lost).
  */
-async function priorCopyOf(key: string): Promise<string | null> {
-  let claim = await claimObservationKey(db, key);
+async function priorCopyOf(
+  tx: Parameters<typeof claimObservationKey>[0],
+  key: string
+): Promise<string | null> {
+  let claim = await claimObservationKey(tx, key);
   for (const ms of IN_FLIGHT_WAIT_MS) {
     if (claim.owned) return null;
     if (claim.eventId) return claim.eventId;
     await new Promise((r) => setTimeout(r, ms));
-    claim = await claimObservationKey(db, key);
+    claim = await claimObservationKey(tx, key);
   }
   if (claim.owned) return null;
   if (claim.eventId) return claim.eventId;
@@ -334,25 +338,19 @@ export async function recordObservation(
   // then parked with its key held.
   const subjectId = eventSubjectIdOf(input, data);
 
-  // Claimed right before the write, so nothing that can throw sits between
-  // the claim and the release below.
-  if (factKey) {
-    const prior = await priorCopyOf(factKey);
-    if (prior) {
-      logger.info(
-        { type: input.type, subjectRef: input.subjectRef, eventId: prior },
-        "observation: the same fact is already recorded — nothing written"
-      );
-      return { id: prior, duplicate: true };
-    }
-  }
   // The posting key's grant, recorded on the row: the sweep it starts runs
   // after the request is gone, and re-enters it (founder F1).
   const grant = getRequestGrant();
-  let owed: OwedEvent;
-  try {
-    owed = await db.transaction((tx) =>
-      oweObservation(tx, {
+  // ONE transaction: the fact key's claim, the owe and the key's settle. A
+  // failed owe rolls the claim back, so a retry records the fact; a copy of
+  // the same fact gets the first one's event id.
+  const recorded = await db.transaction(
+    async (tx): Promise<{ prior: string } | { owed: OwedEvent }> => {
+      if (factKey) {
+        const prior = await priorCopyOf(tx, factKey);
+        if (prior) return { prior };
+      }
+      const owed = await oweObservation(tx, {
         type: input.type,
         subjectType: input.subjectType,
         subjectId,
@@ -386,32 +384,23 @@ export async function recordObservation(
         // The fact's key in the one `until` spelling (a Wait's `until_ref`):
         // a pause or a Wait on `pr:` / `main:` / `job:` wakes on it.
         waitRef: holdDevFactOf(input.type, data),
-      })
+      });
+      if (factKey) await settleObservationKey(tx, factKey, owed.id);
+      return { owed };
+    }
+  );
+  if ("prior" in recorded) {
+    logger.info(
+      {
+        type: input.type,
+        subjectRef: input.subjectRef,
+        eventId: recorded.prior,
+      },
+      "observation: the same fact is already recorded — nothing written"
     );
-  } catch (err) {
-    // Give the key back: the fact is NOT recorded, so a retry must record it.
-    if (factKey) {
-      await releaseObservationKey(db, factKey).catch((releaseErr) =>
-        logger.error(
-          { err: releaseErr, key: factKey },
-          "observation: releasing the fact key after a failed write failed — a retry waits for the lease"
-        )
-      );
-    }
-    throw err;
+    return { id: recorded.prior, duplicate: true };
   }
-  if (factKey) {
-    try {
-      await settleObservationKey(db, factKey, owed.id);
-    } catch (err) {
-      // The fact IS recorded; only its key lacks the event id. Past the
-      // lease a second copy would be recorded too, so it is said loudly.
-      logger.error(
-        { err, key: factKey, eventId: owed.id },
-        "observation: recorded, but its fact key was not settled — a later copy may be recorded twice"
-      );
-    }
-  }
+  const { owed } = recorded;
   // After commit; never throws (what fails stays owed for the sweeper).
   await dispatchOwed(owed);
   return { id: owed.id };
