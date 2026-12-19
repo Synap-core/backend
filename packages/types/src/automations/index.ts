@@ -166,6 +166,15 @@ export type {
   SpaceFacts,
 } from "./space-relevance.js";
 
+// ── A parent run's error once a process it started failed: written by the
+// jobs' parent settle, read back by every surface that shows the failure ────
+export {
+  childFailureMessage,
+  childBudgetStopMessage,
+  readChildFailure,
+} from "./child-failure.js";
+export type { ChildFailure } from "./child-failure.js";
+
 // ── Rule health: "silent too long", derived from run history ───────────────
 export {
   ruleSilence,
@@ -307,6 +316,8 @@ export {
   actionPhrase,
   ruleWhenWords,
   ruleThenWords,
+  storedLabelWords,
+  storedTriggerLabel,
 } from "./stored-rule-words.js";
 export type { RuleWhenWords, RuleThenWords } from "./stored-rule-words.js";
 

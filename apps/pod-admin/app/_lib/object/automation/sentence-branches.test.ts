@@ -98,8 +98,20 @@ const json = (v: unknown) => JSON.stringify(v);
 describe("A pull request moves its change: the sentence never loses a branch", () => {
   const read = readAutomationSentence(PR_MOVES);
 
-  it("shows only its one plain line, says it has branches, and holds every stored step", () => {
-    expect(read.partial).toBe("branches");
+  it("edits only its one plain line, draws every branch read-only, and holds every stored step", () => {
+    // Every case and arm is drawn within the cap: nothing is left to the map.
+    expect(read.partial).toBeNull();
+    const drawn = new Set(
+      read.outline.flatMap((l) => ("nodeId" in l ? [l.nodeId] : []))
+    );
+    for (const node of stored.nodes) {
+      if (node.id !== "t") expect(drawn).toContain(node.id);
+    }
+    expect(
+      read.outline.flatMap((l) =>
+        l.kind === "step" && l.edit ? [l.nodeId] : []
+      )
+    ).toEqual(["tell"]);
     expect(read.then.map((l) => l.nodeId)).toEqual(["tell"]);
     expect(read.canRemoveSteps).toBe(false);
     expect(read.actions).toHaveLength(stored.nodes.length - 1);
@@ -133,7 +145,7 @@ describe("A pull request moves its change: the sentence never loses a branch", (
         value: "CI went red: look at it",
       }),
     ]);
-    expect(again.partial).toBe("branches");
+    expect(again.partial).toBeNull();
     expect(json(again.actions.filter((a) => a.beyond))).toBe(
       json(read.actions.filter((a) => a.beyond))
     );
