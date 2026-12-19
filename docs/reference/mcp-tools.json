@@ -8,7 +8,7 @@
     "group": "Which listing group the tool belongs to: 'entry' tools are listed to every key; other groups are listed to an entry-profile key once unlocked with synap_load_skill('tools:<group>'). A group narrows listing only and is not a permission.",
     "scopes": "Tool definitions declare no required API key scopes. Scope checks (mcp.read / mcp.write) run inside the handlers when a tool is called."
   },
-  "toolCount": 139,
+  "toolCount": 140,
   "entryTools": [
     "synap_ask",
     "synap_orient",
@@ -65,6 +65,7 @@
       "synap_delete_entity",
       "synap_create_document",
       "synap_update_document",
+      "synap_propose_release",
       "synap_request_upload",
       "synap_store_file",
       "synap_remember_fact",
@@ -2221,6 +2222,74 @@
           }
         },
         "required": ["documentId", "ops"]
+      }
+    },
+    {
+      "name": "synap_propose_release",
+      "title": "Propose a release",
+      "group": "data",
+      "annotations": {
+        "title": "Propose a release",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "Ask the person to make a saved version of a document its next RELEASE: the agreed text people and links read, numbered 1, 2, 3. You never release it yourself: this files ONE proposal, drawn on the document's page; only a person who manages its space approves it, and approving gives it the next number. `proposed` is success, never retry. Without `versionId` it is the last saved version (read the text first with synap_get_document). Asking again for the same document replaces your earlier ask. Refused (`status: refused`, `code`, `error`): a version already released, a version of another document, or a document you may not edit.",
+      "parameters": [
+        {
+          "name": "documentId",
+          "type": "string",
+          "required": true,
+          "description": "Document UUID"
+        },
+        {
+          "name": "versionId",
+          "type": "string",
+          "required": false,
+          "description": "A saved version of it (UUID). Default: the last saved."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": false,
+          "description": "Shown beside the number, e.g. 'Pricing agreed'."
+        },
+        {
+          "name": "reasoning",
+          "type": "string",
+          "required": false,
+          "description": "Why it is ready, shown to the reviewer. One line."
+        },
+        {
+          "name": "sessionId",
+          "type": "string",
+          "required": false,
+          "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error."
+        }
+      ],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "documentId": { "type": "string", "description": "Document UUID" },
+          "versionId": {
+            "description": "A saved version of it (UUID). Default: the last saved.",
+            "type": "string"
+          },
+          "label": {
+            "description": "Shown beside the number, e.g. 'Pricing agreed'.",
+            "type": "string",
+            "maxLength": 200
+          },
+          "reasoning": {
+            "description": "Why it is ready, shown to the reviewer. One line.",
+            "type": "string"
+          },
+          "sessionId": {
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "type": "string"
+          }
+        },
+        "required": ["documentId"]
       }
     },
     {

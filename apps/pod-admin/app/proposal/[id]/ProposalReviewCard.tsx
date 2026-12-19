@@ -785,7 +785,8 @@ export function ProposalReviewBody({
   const { appConnect, heading } = reading.heading;
   /* An agent's ask to release a document version: one line, "Release this
      version?", and the bar's verbs named for it ("Release" / "Not now"). */
-  const releaseAsk = reading.body.kind === "release" ? reading.body.release : null;
+  const releaseAsk =
+    reading.body.kind === "release" ? reading.body.release : null;
   const releaseVerbs = useReleaseAskVerbs();
   /* Writes kept for later (a held-writes pack, a join's deferred writes): one
      row per write, never the payload drawn as a record ("Untitled", its day,

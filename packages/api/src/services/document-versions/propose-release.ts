@@ -105,7 +105,10 @@ export async function proposeDocumentRelease(
         .select(columns)
         .from(documentVersions)
         .where(eq(documentVersions.documentId, input.documentId))
-        .orderBy(desc(documentVersions.version), desc(documentVersions.createdAt))
+        .orderBy(
+          desc(documentVersions.version),
+          desc(documentVersions.createdAt)
+        )
         .limit(1);
   if (!row) {
     throw new DocumentReleaseError(

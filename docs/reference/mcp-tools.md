@@ -2,7 +2,7 @@
 
 # MCP tools
 
-The pod's MCP server lists 139 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
+The pod's MCP server lists 140 tools. A new agent key lists the `entry` tools; the others arrive by group when an agent calls `synap_load_skill` with `tools:<group>` (or `tools:builder` for every group). A group narrows what is listed; it is not a permission. A call still runs under the key's scopes and the pod's governance.
 
 | Tool                                                                      | Title                             | Group        | Read-only |
 | ------------------------------------------------------------------------- | --------------------------------- | ------------ | --------- |
@@ -27,6 +27,7 @@ The pod's MCP server lists 139 tools. A new agent key lists the `entry` tools; t
 | [`synap_delete_entity`](#synap_delete_entity)                             | Delete entity                     | data         | no        |
 | [`synap_create_document`](#synap_create_document)                         | Create document                   | data         | no        |
 | [`synap_update_document`](#synap_update_document)                         | Update document                   | data         | no        |
+| [`synap_propose_release`](#synap_propose_release)                         | Propose a release                 | data         | no        |
 | [`synap_request_upload`](#synap_request_upload)                           | Request upload                    | data         | no        |
 | [`synap_store_file`](#synap_store_file)                                   | Store file                        | data         | no        |
 | [`synap_remember_fact`](#synap_remember_fact)                             | Remember fact                     | data         | no        |
@@ -477,6 +478,20 @@ Edit a document with ops — a section, a passage, an addition — instead of re
 | `allow_removing_embeds` | boolean       | no       | Set true ONLY when removing an embed (synap-entity/view/cell) is the point of the edit; otherwise such an edit is refused.                                                                                                                                                                                                                                |
 | `reasoning`             | string        | no       | Why you are making this write, in the person's words — shown to the human who reviews it. One line.                                                                                                                                                                                                                                                       |
 | `sessionId`             | string        | no       | Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error. |
+
+## synap_propose_release
+
+**Propose a release** · Group: `data` · readOnlyHint: false · destructiveHint: false · openWorldHint: false
+
+Ask the person to make a saved version of a document its next RELEASE: the agreed text people and links read, numbered 1, 2, 3. You never release it yourself: this files ONE proposal, drawn on the document's page; only a person who manages its space approves it, and approving gives it the next number. `proposed` is success, never retry. Without `versionId` it is the last saved version (read the text first with synap_get_document). Asking again for the same document replaces your earlier ask. Refused (`status: refused`, `code`, `error`): a version already released, a version of another document, or a document you may not edit.
+
+| Parameter    | Type   | Required | Description                                                                                                                                                                                                                                                                                                                                               |
+| ------------ | ------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `documentId` | string | yes      | Document UUID                                                                                                                                                                                                                                                                                                                                             |
+| `versionId`  | string | no       | A saved version of it (UUID). Default: the last saved.                                                                                                                                                                                                                                                                                                    |
+| `label`      | string | no       | Shown beside the number, e.g. 'Pricing agreed'.                                                                                                                                                                                                                                                                                                           |
+| `reasoning`  | string | no       | Why it is ready, shown to the reviewer. One line.                                                                                                                                                                                                                                                                                                         |
+| `sessionId`  | string | no       | Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error. |
 
 ## synap_request_upload
 
