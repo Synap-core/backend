@@ -50,6 +50,8 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   getApiKeyStatus: vi.fn(),
+  /** Principals the stubbed guest check answers "guest" for. */
+  guests: new Set<string>(),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -64,7 +66,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("../../../access/guest-containment.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  isGuestPrincipal: vi.fn(async () => false),
+  isGuestPrincipal: vi.fn(async (userId: string) => h.guests.has(userId)),
 }));
 vi.mock("../../../services/api-keys.js", () => ({
   apiKeyService: {
@@ -601,4 +603,43 @@ describe("D4 through GET /relations and GET /entities?includeRelations=true", ()
     );
     expect(own.map((r) => r.id)).toContain(KNOWS_LOST);
   });
+});
+
+/**
+ * A GUEST (invité: a guest project role, no pod participation) and the graph
+ * doors. The hub refuses a guest principal on EVERY route at its auth door
+ * (`refuseGuestPrincipal`, _middleware/auth.ts, GUEST_REFUSED_BODY): a guest
+ * reads only what was shared with them, through the app. So `includeEnds`
+ * never names an end to a guest through the hub, and an end-naming parity row
+ * for a guest cannot be made non-vacuous here (it would assert parity over an
+ * empty answer). What IS guarded: the refusal itself, on the doors that name
+ * ends.
+ */
+describe("a guest and the graph doors", () => {
+  it("is refused at the hub door before any end is named (GET /relations?includeEnds, /entities?includeRelations)", async () => {
+    // Whichever principal the door judges (the key's person after the
+    // identity remap, or the key's own user), it is the guest here.
+    h.guests.add(OWNER);
+    h.guests.add(AGENT);
+    try {
+      for (const path of [
+        `/api/hub/relations?workspaceId=${CRM}&sourceIds=${JEANLUC}&targetIds=${JEANLUC}&includeEnds=true`,
+        `/api/hub/entities?workspaceId=${CRM}&profileSlug=person&includeRelations=true`,
+      ]) {
+        const res = await app().request(path, {
+          headers: { authorization: "Bearer synap_crm" },
+        });
+        const text = await res.text();
+        expect(res.status, `${path} → ${text}`).toBe(403);
+        expect(JSON.parse(text)).toMatchObject({ code: "FORBIDDEN" });
+        expect(text).not.toContain(JEANLUC);
+      }
+    } finally {
+      h.guests.clear();
+    }
+  });
+
+  it.todo(
+    "includeEnds end-naming parity for a guest with shared items: unreachable through the hub (guests are refused at its auth door); belongs to the app's own guest door if one ever serves graph ends"
+  );
 });
