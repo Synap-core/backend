@@ -2873,15 +2873,19 @@ describe("a kind brought in again from a date (connectors.rereadKind, Sources wa
     };
     // A run the item limit stopped left a page to resume; then the person
     // asked to bring the kind in again from SINCE (the store's own rule).
-    h.state.event = rereadState(
-      {
-        phase: "synced",
-        cursor: CURSOR,
-        runStartedAt: CURSOR,
-        pageToken: "cal-p2",
-      },
-      SINCE
-    );
+    // Spread: the in-memory store holds plain records (an interface such as
+    // `KindSyncState` has no index signature; its spread copy does).
+    h.state.event = {
+      ...rereadState(
+        {
+          phase: "synced",
+          cursor: CURSOR,
+          runStartedAt: CURSOR,
+          pageToken: "cal-p2",
+        },
+        SINCE
+      ),
+    };
     h.decision.mockResolvedValue({
       verdict: "auto",
       source: "rule",
