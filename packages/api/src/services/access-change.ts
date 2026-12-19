@@ -5,9 +5,11 @@
  * level" into each writer's own input and routes:
  *
  *   key      → `replaceKeyGrants` (the writer behind `apiKeys.setGrants`);
- *   agent    → its limits (the `agent/updateCapabilities` governance check,
- *              then `applyAgentCapabilities`, as `agentUsers.update` does),
- *              then each live key it holds (`replaceKeyGrants`);
+ *   agent    → each live key it holds (`replaceKeyGrants`): its key grant is
+ *              its one limit (decision 5, `readAgentLimit`). Only an agent
+ *              still held by its stored capabilities has them written first
+ *              (the `agent/updateCapabilities` governance check, then
+ *              `applyAgentCapabilities`, as `agentUsers.update` does);
  *   computer / device → each live key of the machine (`replaceKeyGrants`);
  *   app      → refused here: an app's access is changed on its page
  *              (`apps.updateAccess`, within what it asked; its proof of
@@ -33,6 +35,7 @@
 import { TRPCError } from "@trpc/server";
 import { db, drizzleSql, eq, GrantRepository } from "@synap/database";
 import { apiKeys, users } from "@synap/database/schema";
+import { readAgentLimit } from "@synap/database/agent-governance";
 import {
   agentCapabilitiesToDraft,
   areaLevelsOfPermissions,
@@ -437,13 +440,23 @@ export async function changeHolderAccess(args: {
       const caps = (
         (target.agent.agentMetadata ?? {}) as { capabilities?: string[] }
       ).capabilities;
+      // One limit per AI (decision 5): an agent whose limit is its key grant
+      // is changed by writing its keys below, nothing else. Only an agent
+      // still held by its stored capabilities has that list written too.
+      const heldByCapabilities =
+        (
+          await readAgentLimit(db, target.agent.id, {
+            capabilities: caps ?? undefined,
+          })
+        ).source === "capabilities";
       const draft = agentCapabilitiesToDraft(caps ?? null);
       const nextCaps = draftToAgentCapabilities({
         permissions: setAreaLevels(draft.permissions, change.levels),
       });
       const capsChanged =
+        heldByCapabilities &&
         JSON.stringify([...(caps ?? [])].sort()) !==
-        JSON.stringify([...nextCaps].sort());
+          JSON.stringify([...nextCaps].sort());
       if (capsChanged) {
         const proposed = await agentLimitGate(
           actorId,
