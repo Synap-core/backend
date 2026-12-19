@@ -121,6 +121,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { dispatchDueOwedEvents } from "@synap/events";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { registerEventsRoutes } from "./events.js";
+import { guardHubWrites } from "../_middleware/guarded-write.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const M0502 = readFileSync(
@@ -134,7 +135,8 @@ const TYPE = "agentRun.create.completed";
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params).then((r) => r.rows);
 
-function buildApp() {
+/** `guarded`: behind the Hub write wrapper, as `hub-protocol-rest.ts` serves it. */
+function buildApp(guarded = false) {
   const app = new OpenAPIHono();
   app.use("*", async (c, next) => {
     c.set("scopes" as never, ["hub-protocol.write"] as never);
@@ -144,17 +146,25 @@ function buildApp() {
     if (apiKey) c.set("apiKeyId" as never, apiKey as never);
     await next();
   });
+  if (guarded) guardHubWrites(app);
   registerEventsRoutes(app as never);
   return app;
 }
 const app = buildApp();
+const servedApp = buildApp(true);
 
 /** A run report, as a satellite sends it; `key` in the header, `bodyKey` in the body. */
 async function report(
   run: Record<string, unknown>,
-  opts: { key?: string; bodyKey?: string; apiKey?: string } = {}
+  opts: {
+    key?: string;
+    bodyKey?: string;
+    apiKey?: string;
+    /** Through the Hub write wrapper (`servedApp`). */
+    served?: boolean;
+  } = {}
 ) {
-  const res = await app.request("/agent-runs", {
+  const res = await (opts.served ? servedApp : app).request("/agent-runs", {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -398,5 +408,58 @@ describe("POST /agent-runs: the telemetry lands on the run's ONE events row", ()
     expect(rows[0]!.id).toBe(res.body.eventId);
     expect(Number(rows[0]!.cost_usd)).toBeCloseTo(0.0163);
     expect(rows[0]!.correlation_id).toBe(r.correlationId);
+  });
+});
+
+describe("POST /agent-runs as served (behind the Hub write wrapper): the route's key is the truth (#2127)", () => {
+  beforeAll(async () => {
+    // The REAL write receipts (0531 + 0543): their claim index included.
+    await h.client!.exec(`DROP TABLE IF EXISTS "write_receipts"`);
+    for (const m of [
+      "0531_write_receipts.sql",
+      "0543_write_receipts_operations.sql",
+    ])
+      await h.client!.exec(
+        readFileSync(
+          resolve(HERE, `../../../../../database/migrations/${m}`),
+          "utf8"
+        )
+      );
+  });
+
+  it("the same HEADER key twice: the retry says duplicate:true, as the body key does, and names the first run", async () => {
+    const r = run();
+    const key = `served-${randomUUID()}`;
+    const first = await report(r, { key, served: true });
+    const retry = await report(r, { key, served: true });
+    expect(first.status).toBe(200);
+    expect(retry.status).toBe(200);
+    expect(first.body.duplicate).toBeUndefined();
+    expect(retry.body.duplicate).toBe(true);
+    expect(retry.body.runId).toBe(first.body.runId);
+    expect(await owedRows(r.summary)).toHaveLength(1);
+    expect(await eventRows(r.summary)).toHaveLength(1);
+  });
+
+  it("ONE length rule: a 1-character header key is the route's to accept (1-256), never the wrapper's 400", async () => {
+    const r = run();
+    const key = `${randomUUID().slice(0, 1)}`;
+    const first = await report(r, {
+      key,
+      served: true,
+      apiKey: `k-${key}-${randomUUID()}`,
+    });
+    expect(first.status).toBe(200);
+    const big = await report(run(), { key: "k".repeat(257), served: true });
+    expect(big.status).toBe(400);
+  });
+
+  it("two different header keys for the same body: two runs, never collapsed", async () => {
+    const r = run();
+    const a = await report(r, { key: `a-${randomUUID()}`, served: true });
+    const b = await report(r, { key: `b-${randomUUID()}`, served: true });
+    expect(b.body.duplicate).toBeUndefined();
+    expect(b.body.runId).not.toBe(a.body.runId);
+    expect(await owedRows(r.summary)).toHaveLength(2);
   });
 });
