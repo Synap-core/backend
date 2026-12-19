@@ -5588,6 +5588,7 @@ CREATE TABLE IF NOT EXISTS "realtime_room_tickets" (
   "for_cell"     text,
   "kratos_session_id"  text,
   "session_expires_at" timestamptz,
+  "channel_id"   uuid,
   "expires_at"   timestamptz NOT NULL,
   "consumed_at"  timestamptz,
   "created_at"   timestamptz NOT NULL DEFAULT now(),
@@ -5601,10 +5602,15 @@ CREATE TABLE IF NOT EXISTS "realtime_room_tickets" (
     ),
   CONSTRAINT "realtime_room_tickets_kind_check"
     CHECK (
-      ("kind" = 'room' AND "document_id" IS NOT NULL)
-      OR ("kind" = 'presence' AND "document_id" IS NULL AND "api_key_id" IS NULL
-          AND "for_cell" IS NULL AND "kratos_session_id" IS NOT NULL
-          AND "access" = 'read')
+      ("kind" = 'room' AND "document_id" IS NOT NULL AND "channel_id" IS NULL)
+      OR ("kind" = 'presence' AND "document_id" IS NULL AND "for_cell" IS NULL
+          AND "access" = 'read'
+          AND (
+            ("api_key_id" IS NULL AND "kratos_session_id" IS NOT NULL
+             AND "channel_id" IS NULL)
+            OR ("api_key_id" IS NOT NULL AND "kratos_session_id" IS NULL
+                AND "channel_id" IS NOT NULL)
+          ))
     )
 );
 CREATE INDEX IF NOT EXISTS "realtime_room_tickets_expires_idx"

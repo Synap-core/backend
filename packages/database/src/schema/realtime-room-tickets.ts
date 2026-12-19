@@ -23,6 +23,11 @@
  * tRPC `realtime.presenceTicket`, decision 9e1e17fb): no document, no cell,
  * read only; the `/presence` gate admits it to the person's OWN `user:<id>`
  * room and nothing else, so pod admin hears its needs-you count change.
+ *
+ * 0552: a pod APP's presence ticket (`POST /api/hub/realtime/presence-ticket`,
+ * the room package): held by the connection's key (`apiKeyId`, no Kratos
+ * session) and naming ONE channel (`channelId`); the `/presence` gate admits
+ * it to that channel's room only, never its person's own `user:<id>` room.
  */
 import { pgTable, text, timestamp, uuid, index } from "drizzle-orm/pg-core";
 
@@ -75,6 +80,12 @@ export const realtimeRoomTickets = pgTable(
       mode: "date",
       withTimezone: true,
     }),
+    /**
+     * 0552: the ONE channel a pod app's presence ticket opens (its room,
+     * `channel:<id>`). Set exactly on a presence ticket held by a key; NULL
+     * on a session's presence ticket and on every room ticket.
+     */
+    channelId: uuid("channel_id"),
     expiresAt: timestamp("expires_at", {
       mode: "date",
       withTimezone: true,

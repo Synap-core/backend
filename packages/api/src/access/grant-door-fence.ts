@@ -1687,6 +1687,12 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
   // view), and edit needs the grant's `document.update` / `view.update_content`
   // (`grantDeniedKey`, services/realtime/room-ticket.ts).
   [/^\/realtime\/room-ticket\/?$/, SEAMED],
+  // A pod app's presence ticket for ONE channel (0552, the room package).
+  // Writes no pod data (the ticket row only): the channel is judged by
+  // `canRead` of its `channel:` room with the key's grant and binding
+  // (`services/realtime/presence-ticket.ts`), the rule the `/presence` gate
+  // asks again as the key.
+  [/^\/realtime\/presence-ticket\/?$/, SEAMED],
   [/^\/rules\/classify\/?$/, SEAMED],
   [/^\/capture\/cluster-tabs\/?$/, SEAMED],
   // Writes nothing: reads one file entity through `scopedDb` (grant ANDed,
