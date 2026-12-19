@@ -29706,11 +29706,6 @@ export interface HolderRunner {
 	exitCode: string | null;
 	verdict: string | null;
 	/**
-	 * Why, with the verdict (0537, `X-Synap-Run-Reason`): the run's own
-	 * one-line reason, as it wrote it. `null` = it said none, or no verdict.
-	 */
-	verdictReason: string | null;
-	/**
 	 * This run TOOK OVER from an earlier run of the session that was replaced
 	 * by its claim (0510, the run fence): its own epoch, and where the replaced
 	 * run ran and when it was last heard from. Absent = it replaced no run.

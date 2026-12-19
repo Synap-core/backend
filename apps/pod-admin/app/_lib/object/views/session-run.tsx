@@ -17,11 +17,7 @@
  *     "Details");
  *   • nobody runs it (`agent_not_running`): ONE line, the mark, why its
  *     agent can't start (the reason's words, never a second mark) and the
- *     agent; under it what really ran: its last run's verdict, when and the
- *     run's own reason ("Last run · Blocked · 5 min ago · …"), or, only when
- *     no run of it ever was and no fix sentence says more, "Nothing has
- *     picked it up" (finding 86dca58d);
- *     for the owner the fix as one sentence and ONE filled act: hand
+ *     agent; for the owner the fix as one sentence and ONE filled act: hand
  *     it to another agent that takes the person's work AND this session's
  *     (`agentUsers.roster` `allowedWork` ∋ `sessionWorkProtocol`) through
  *     `focusSessions.attachAgent` with `removeAgentId` (one act, with Undo),
@@ -85,7 +81,6 @@ import {
   noTakerDoor,
   notRunningActs,
   notRunningFixOf,
-  type LastRun,
   type NotRunningAct,
   type WakeFixDoorKind,
   type RosterAgentLike,
@@ -198,7 +193,7 @@ export function SessionRunSection({
       ) : (
         <div className="flex flex-col gap-2" data-run="not-running">
           <NotRunningLine view={view} why={null} locale={locale} />
-          <SinceHanded view={view} locale={locale} />
+          <p className="text-[12.5px] text-foreground/65">{t("run.nobody")}</p>
         </div>
       );
       break;
@@ -264,62 +259,6 @@ function NotRunningLine({
   );
 }
 
-/**
- * "Last run · Blocked · 5 min ago · <its reason>": how a run ended, its
- * verdict the mark, the run's own reason as it wrote it (content, never
- * translated).
- */
-function LastRunWords({ run, locale }: { run: LastRun; locale: Locale }) {
-  const t = objectViewsT();
-  const pill = statusPillFor(run.verdict ?? "ended");
-  const when = run.endedAt
-    ? formatRelative(run.endedAt, Date.now(), { locale })
-    : "";
-  return (
-    <>
-      <span>{t("run.lastRun")}</span>
-      {pill && <StatusPill kind={pill.kind} label={pill.label} />}
-      {when && (
-        <time dateTime={run.endedAt ?? undefined} className="tabular-nums">
-          {when}
-        </time>
-      )}
-      {run.reason && (
-        <>
-          <Sep />
-          <span>{run.reason}</span>
-        </>
-      )}
-    </>
-  );
-}
-
-/**
- * Under a not-running line, what happened since the hand-over: its agent's
- * last run when one ran, else "Nothing has picked it up".
- */
-function SinceHanded({
-  view,
-  locale,
-}: {
-  view: Extract<SessionRunView, { kind: "not_running" }>;
-  locale: Locale;
-}) {
-  const t = objectViewsT();
-  if (!view.lastRun)
-    return (
-      <p className="text-[12.5px] text-foreground/65">{t("run.nobody")}</p>
-    );
-  return (
-    <p
-      className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12.5px] text-foreground/65"
-      data-run="last-run"
-    >
-      <LastRunWords run={view.lastRun} locale={locale} />
-    </p>
-  );
-}
-
 /** An ended run: its verdict is the mark; who ran it and its exit code one rung down. */
 function EndedRun({
   view,
@@ -329,10 +268,20 @@ function EndedRun({
   locale: Locale;
 }) {
   const t = objectViewsT();
+  const pill = statusPillFor(view.verdict ?? "ended");
+  const when = view.endedAt
+    ? formatRelative(view.endedAt, Date.now(), { locale })
+    : "";
   return (
     <details className="text-[12.5px] text-foreground/65" data-run="ended">
-      <summary className="flex cursor-pointer select-none flex-wrap items-center gap-1.5 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
-        <LastRunWords run={view} locale={locale} />
+      <summary className="flex cursor-pointer select-none items-center gap-1.5 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+        <span>{t("run.lastRun")}</span>
+        {pill && <StatusPill kind={pill.kind} label={pill.label} />}
+        {when && (
+          <time dateTime={view.endedAt ?? undefined} className="tabular-nums">
+            {when}
+          </time>
+        )}
       </summary>
       <div className="mt-1.5 flex flex-col gap-1 pl-3">
         <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
@@ -692,7 +641,6 @@ function NotRunning({
     return (
       <div className="flex flex-col items-start gap-2" data-run="explain">
         <NotRunningLine view={view} why={why} locale={locale} />
-        {view.lastRun && <SinceHanded view={view} locale={locale} />}
         {fix && <p className="text-[12.5px] text-foreground/65">{fix}</p>}
         <p className="text-[12.5px] text-foreground/75">
           {t("run.noTaker", {
@@ -723,9 +671,9 @@ function NotRunning({
   return (
     <div className="flex flex-col gap-2" data-run="not-running">
       <NotRunningLine view={view} why={why} locale={locale} />
-      {/* What ran, then what to do; "nothing picked it up" only without a fix. */}
-      {(view.lastRun || !fix) && <SinceHanded view={view} locale={locale} />}
-      {fix && <p className="text-[12.5px] text-foreground/65">{fix}</p>}
+      <p className="text-[12.5px] text-foreground/65">
+        {fix ?? t("run.nobody")}
+      </p>
       {refusalNode}
       <div className="flex flex-wrap items-center gap-2">
         {act(acts.primary, !quiet)}

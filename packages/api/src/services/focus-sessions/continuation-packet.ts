@@ -4006,7 +4006,7 @@ async function packetHolder(
         await withNobodyRunning(
           new Map([[row.id, derived]]),
           new Map([[row.id, row.userId]]),
-          { now: new Date(s.now), runners: new Map([[row.id, s.runners]]) }
+          { now: new Date(s.now) }
         )
       ).get(row.id) ?? derived;
     const agents = verdict.agentUserId

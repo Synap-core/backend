@@ -155,8 +155,7 @@ export async function agentsWithLiveRun(
  * The named agent's newest run on the session FINISHED its work since it was
  * handed (plan 25a50ba4 L2, finding 78c71db2): its newest runner row there
  * said `ended` with the verdict `done` (`RUN_VERDICTS`), was not replaced
- * (`fenced_at`), and its last word (seen, or its end report) came at or
- * after the hand. Nobody runs it
+ * (`fenced_at`), and was last heard at or after the hand. Nobody runs it
  * because the work is done: the person reviews it, never "Agent not
  * running". A newer hand (the person handed it again) is a new run owed.
  * Pure.
@@ -349,20 +348,16 @@ export async function listSessionsNobodyRuns(q: {
   const handedAt = sessionHandedAtSql(namedAgent);
   // The named agent's NEWEST run on the session, whatever it says: whether it
   // finished its work ({@link finishedSinceHanded}). Qualified ids, as above.
-  // Its clock is its LAST WORD: the end report stamps `state_reported_at`,
-  // not `last_seen_at` (`reportRunnerState`), so a run that said `done` after
-  // its last call is dated by that end, never before a hand made in between.
-  const lastWord = drizzleSql`greatest(last_sr.last_seen_at, last_sr.state_reported_at)`;
   const lastRun = drizzleSql<Record<string, unknown> | null>`(
     SELECT json_build_object(
       'state', last_sr.state,
       'verdict', last_sr.verdict,
       'fenced', last_sr.fenced_at IS NOT NULL,
-      'at', ${lastWord})
+      'at', last_sr.last_seen_at)
     FROM session_runners last_sr
     WHERE last_sr.session_id = ${outer(focusSessions.id)}
       AND last_sr.agent_user_id = ${namedAgent}
-    ORDER BY ${lastWord} DESC
+    ORDER BY last_sr.last_seen_at DESC
     LIMIT 1)`;
 
   // 3. The handed candidates' facts, in ONE read.
