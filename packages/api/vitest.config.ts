@@ -14,6 +14,9 @@ export default defineConfig(({ mode }) => {
       // this package's root so it's usually out of scope already; exclude it
       // explicitly so the invariant holds no matter where vitest is invoked.
       exclude: ["**/node_modules/**", "**/dist/**", "**/.claude/worktrees/**"],
+      // A bare `new PGlite()` boots from a template data dir, not initdb
+      // (SYNAP_PGLITE_TEMPLATE=0 turns it off): see the file.
+      setupFiles: ["./src/__tests__/pglite-template.setup.ts"],
       env: {
         DATABASE_URL: (
           process.env.DATABASE_URL ||
