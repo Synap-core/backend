@@ -22,7 +22,8 @@
  *     and its plan is the confirm's impact preview; `replace`
  *     (revert-then-rerun) stays in the app.
  *   • Revert — undo what this session applied. Secondary: in the danger zone.
- * The Intake Room (`?view=room`) is the app's; links to it keep bouncing.
+ * A door asking for the session's room (`?view=room`, `objectDoorExit`)
+ * opens its room beside the session on arrival (`useOpenBesideOnArrival`).
  *
  * Layout A (founder, 2026-10-28): the body at a document's width with a rail
  * beside it, in both frames (`ObjectPage`'s `rail`). The main column, top →
@@ -162,6 +163,7 @@ import {
   BesideFirstLink,
   ObjectPageLink,
   useOpenBesideFirst,
+  useOpenBesideOnArrival,
 } from "../../beside/beside-door";
 import { HandBackCard, useSessionHandBack } from "./hand-back-card";
 import { firstMadePage, MadePage, MadeRow } from "./session-made";
@@ -219,7 +221,16 @@ const MOVE_ICON: Record<SessionMoveKey, LucideIcon> = {
   cancel: Ban,
 };
 
-export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
+export function SessionBody({
+  id,
+  frame,
+  openRoom = false,
+}: {
+  id: string;
+  frame: ObjectFrame;
+  /** The page was asked for its room (`?view=room`): open it beside on arrival. */
+  openRoom?: boolean;
+}) {
   const router = useRouter();
   const t = objectViewsT();
   const utils = trpc.useUtils();
@@ -256,6 +267,12 @@ export function SessionBody({ id, frame }: { id: string; frame: ObjectFrame }) {
   const channel = trpc.chat.getChannel.useQuery(
     { channelId: channelId ?? "", includeContext: false },
     { enabled: !!channelId, retry: false }
+  );
+  useOpenBesideOnArrival(
+    openRoom,
+    "channel",
+    channelId,
+    channelId ? objectPage("channel", channelId) : null
   );
   // A revert changes the session, the lists it sits in and what the pod says
   // needs attention.

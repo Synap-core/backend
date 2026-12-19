@@ -776,7 +776,7 @@ describe("isRemoval", () => {
 });
 
 describe("exitOf — an ask's door opens the object's page here", () => {
-  it("a capture's Intake Room door opens the session's page (the row keeps the view it named)", () => {
+  it("a capture's room door opens the session's page asking for its room (finding fe236a17)", () => {
     const [row] = reviewRows(
       [
         sig({
@@ -797,7 +797,16 @@ describe("exitOf — an ask's door opens the object's page here", () => {
         kind: "open",
         door: { kind: "session", id: "s9", view: "room" },
       }).href
-    ).toBe("/open/session/s9");
+    ).toBe("/open/session/s9?view=room");
+  });
+
+  it("a view that does not apply to the kind is dropped (only a session has a room)", () => {
+    expect(
+      exitOf({
+        kind: "open",
+        door: { kind: "entity", id: "e1", view: "room" },
+      }).href
+    ).toBe("/open/entity/e1");
   });
 
   it("a session door with no view stays on the web page", () => {

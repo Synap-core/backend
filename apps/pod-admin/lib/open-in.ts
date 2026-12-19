@@ -20,6 +20,7 @@ import {
   type ConsoleAudience,
   type ConsoleTarget,
 } from "@synap-core/types/console";
+import { objectNavViewApplies } from "@synap-core/types/navigation";
 import { NAV_ITEMS } from "./console-nav";
 
 /**
@@ -192,6 +193,29 @@ export function openIn(target: ExitTarget): Exit {
     case "guide":
       return web(`${WEB_BASE}/guides/${encodeURIComponent(target.slug)}`);
   }
+}
+
+/**
+ * The exit of an object-nav address (`{ kind, id, view? }`, a lens door, a
+ * signal's target): its page here, with the `view` it asks for when that view
+ * applies to its kind (`objectNavViewApplies`, the one allowlist): a
+ * session's `room` reads `/open/session/<id>?view=room`, and the session page
+ * opens its room beside on arrival (finding fe236a17: it opened the session
+ * page only). An unknown view is dropped, never forwarded raw.
+ */
+export function objectDoorExit(door: {
+  kind: string;
+  id: string;
+  view?: string;
+}): Exit {
+  return openIn({
+    kind: "object",
+    objectKind: door.kind,
+    id: door.id,
+    ...(objectNavViewApplies(door.kind, door.view)
+      ? { params: { view: door.view! } }
+      : {}),
+  });
 }
 
 /**

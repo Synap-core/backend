@@ -21,7 +21,13 @@
  * Writing the context it already has is no change and passes.
  */
 import { TRPCError } from "@trpc/server";
-import { db, eq, getWorkspaceMembership } from "@synap/database";
+import {
+  db,
+  eq,
+  getWorkspaceMembership,
+  isUniqueViolation,
+  uniqueViolationConstraint,
+} from "@synap/database";
 import {
   ChannelType,
   documents,
@@ -50,6 +56,35 @@ export const REBIND_NOT_OWNER =
 /** What a caller reads when the object is not there or not theirs to read. */
 export const REBIND_TARGET_NOT_FOUND =
   "That item was not found, or you cannot read it.";
+/** What a caller reads when the page or record already has its own room. */
+export const OBJECT_ALREADY_HAS_ROOM =
+  "That item already has its own room: open it there.";
+
+/**
+ * The index that keeps ONE active room per page or record per lens
+ * (migration 0279): a group bound to an item that already has its room breaks
+ * it, which `objectRoomTakenRefusal` turns into a refusal.
+ */
+const OBJECT_ROOM_INDEX = "channels_object_room_lens_uniq";
+
+/**
+ * The refusal for a bind that would give an item a second room (finding
+ * f2aedbed: it was a 500), or null when `err` is something else. The index is
+ * the arbiter (two binds racing both pass any check before it); a driver that
+ * names no constraint is read as this index only when the write set a context.
+ */
+export function objectRoomTakenRefusal(
+  err: unknown,
+  change: ContextChange
+): TRPCError | null {
+  if (!isUniqueViolation(err) || !change.contextObjectId) return null;
+  const constraint = uniqueViolationConstraint(err);
+  if (constraint !== undefined && constraint !== OBJECT_ROOM_INDEX) return null;
+  return new TRPCError({
+    code: "CONFLICT",
+    message: OBJECT_ALREADY_HAS_ROOM,
+  });
+}
 
 /** Each bindable kind: its table (its visibility rule) and its id column. */
 const TABLE_OF = {

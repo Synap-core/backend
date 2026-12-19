@@ -8,6 +8,9 @@
  * kind is the profile slug its payload carries (`profileSlug`, else `type`).
  * A surface proposal is about what the reviewer will get, never the plumbing
  * word "surface": a create's body (a document, a view…), an attach's surface.
+ * A package install (`capability.install`, every `market.install`) is about
+ * the package it installs: its kind is the package's (a renderer pack, an
+ * automation…), never the plumbing `capability` ("Install Tool").
  * Anything else keeps its `targetType`.
  */
 
@@ -55,9 +58,14 @@ export function proposalSubjectKind(
      * (`targetProfileSlug`): an update's payload names no kind.
      */
     targetProfileSlug?: string | null;
+    /** The row's `proposalType`: a package install names its package's kind. */
+    proposalType?: string | null;
   },
   payload: unknown
 ): string {
+  if (isPackageInstall(p)) {
+    return packageInstallField(payload, "kind") ?? p.targetType;
+  }
   if (p.targetType === "entity") {
     return (
       proposalProfileSlug(payload) ??
@@ -76,6 +84,27 @@ function nonEmpty(value: unknown): string | null {
 }
 
 /**
+ * A package install request: `market.install` files it as `capability` +
+ * `capability.install` whatever the package's kind (`marketplace-install.ts`).
+ */
+export function isPackageInstall(p: {
+  targetType?: string | null;
+  proposalType?: string | null;
+}): boolean {
+  return (
+    p.targetType === "capability" &&
+    (p.proposalType === "capability.install" || p.proposalType === "install")
+  );
+}
+
+/** A string field of a package install's payload (`slug`, `kind`), or null. */
+function packageInstallField(payload: unknown, key: "slug" | "kind") {
+  return payload && typeof payload === "object"
+    ? nonEmpty((payload as Record<string, unknown>)[key])
+    : null;
+}
+
+/**
  * The name of the object a proposal is about, said once on the page (its
  * title), or null when nothing names it.
  *
@@ -90,6 +119,9 @@ function nonEmpty(value: unknown): string | null {
  *  4. Last, the payload's own `title` / `name`: what a create names the thing
  *     it makes when the row stored no name. Last, because an update's patch
  *     carries the NEW name, and the row's name is the one a reader knows.
+ *     A package install stores no name when its catalog row has none (a
+ *     renderer pack): its `slug` is the package's name, as the catalog
+ *     spells it.
  */
 export function proposalSubjectName(
   p: {
@@ -98,6 +130,8 @@ export function proposalSubjectName(
     targetName?: string | null;
     /** The pod's resolved refs (`proposals.get`'s `objectRefs`), unparsed. */
     objectRefs?: unknown;
+    /** The row's `proposalType`: a package install is named by its slug. */
+    proposalType?: string | null;
   },
   payload: unknown
 ): string | null {
@@ -116,6 +150,7 @@ export function proposalSubjectName(
       }
     }
   }
+  if (isPackageInstall(p)) return packageInstallField(payload, "slug");
   if (payload && typeof payload === "object") {
     const { title, name } = payload as { title?: unknown; name?: unknown };
     return nonEmpty(title) ?? nonEmpty(name);
