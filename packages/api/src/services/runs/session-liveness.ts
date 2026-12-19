@@ -333,26 +333,6 @@ async function readWorkAfterEnd(
 }
 
 /**
- * Liveness for each session, keyed by id. Every id in `sessions` is present:
- * the facts, or `null` when the read failed.
- *
- * `since` BOUNDS the activity sources to `>= since` (index-backed range scans
- * instead of each session's whole history) — for a caller that only asks
- * "working now" (`signals` Happening, with `since = now − window`). The
- * `isSessionWorkingNow` answer is unchanged by it; `lastAt` is then null for
- * a session with no activity since then (an owed slot's hand-back, read off
- * the row, still counts). The running-turn fact is never bounded.
- *
- * With no `since`, the events read (a hypertable: unbounded, it plans every
- * chunk) still takes a constant floor, the earliest session's creation less
- * {@link SESSION_ACTIVITY_LEAD_MS} ({@link eventsFloor}). `lastAt` is
- * unchanged by it as long as no event is recorded under a session more than
- * that long before the session was created (an import that backdates events
- * into an existing session would be cut). The other sources take no floor: a
- * session can borrow an existing room (`channelId` on start), whose agent
- * messages are its notes however old, as the activity read counts them.
- */
-/**
  * The newest visible activity of each session, off `session_activity`
  * (0548: the newest activity per session, writer, space and focus-session
  * subject, the columns the floor reads; its trigger applies the activity
@@ -412,6 +392,26 @@ async function readActivityAt(
   );
 }
 
+/**
+ * Liveness for each session, keyed by id. Every id in `sessions` is present:
+ * the facts, or `null` when the read failed.
+ *
+ * `since` BOUNDS the activity sources to `>= since` (index-backed range scans
+ * instead of each session's whole history) — for a caller that only asks
+ * "working now" (`signals` Happening, with `since = now − window`). The
+ * `isSessionWorkingNow` answer is unchanged by it; `lastAt` is then null for
+ * a session with no activity since then (an owed slot's hand-back, read off
+ * the row, still counts). The running-turn fact is never bounded.
+ *
+ * With no `since`, the events read (a hypertable: unbounded, it plans every
+ * chunk) still takes a constant floor, the earliest session's creation less
+ * {@link SESSION_ACTIVITY_LEAD_MS} ({@link eventsFloor}). `lastAt` is
+ * unchanged by it as long as no event is recorded under a session more than
+ * that long before the session was created (an import that backdates events
+ * into an existing session would be cut). The other sources take no floor: a
+ * session can borrow an existing room (`channelId` on start), whose agent
+ * messages are its notes however old, as the activity read counts them.
+ */
 export async function loadSessionLiveness(
   reader: LivenessReader,
   sessions: readonly LivenessSession[],
