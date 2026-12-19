@@ -36,7 +36,9 @@ function handlerOf(method: string, path: string) {
   return hits.map(({ file, src }) => {
     const start = src.indexOf(open);
     const rest = src.slice(start + open.length);
-    const next = rest.search(/\n\s*app\.(get|post|put|patch|delete|on|openapi)\(/);
+    const next = rest.search(
+      /\n\s*app\.(get|post|put|patch|delete|on|openapi)\(/
+    );
     return { file, body: next === -1 ? rest : rest.slice(0, next) };
   });
 }
