@@ -8,8 +8,17 @@
  * `flowToSentenceActions`, `toFlowDefinition(actions, base)`, `toBackendTrigger`,
  * `ruleWhenWords`, `ruleThenWords`, `cronWords`). This file only picks what
  * the page shows and builds the ONE update the governed door takes
- * (`automations.update`). A step the sentence cannot show is never claimed: the
- * page shows the part that fits and ONE line that says the rest is on the map.
+ * (`automations.update`).
+ *
+ * Its Then is the whole graph, read-only, as an outline (`outline`): each
+ * condition an "If" with its "Otherwise", each switch one line per case, each
+ * followed by its steps one level in, as deep as the graph goes within a cap
+ * (`OUTLINE_MAX_DEPTH`, `OUTLINE_MAX_LINES`). Past the cap, or for a step no
+ * path from the trigger reaches, the page says so in ONE line with a door to
+ * the map, never claims it. A step that starts a process names it, through the
+ * shared THEN rule (`ruleThenWords`) fed the names the page read: a stored
+ * label ("Run process") never stands in for the name. Only the steps that are
+ * one straight line (`then`) are edited in place; a branch never is.
  *
  * Pure: no React, no tRPC.
  */
@@ -23,6 +32,8 @@ import {
   ruleThenWords,
   ruleWhenWords,
   sentenceFit,
+  storedLabelWords,
+  storedTriggerLabel,
   toBackendTrigger,
   toFlowDefinition,
   triggerToSentence,
@@ -69,8 +80,62 @@ export interface ScheduleChoice {
   dayOfMonth: number;
 }
 
-/** Why part of the automation is only on the map. */
-export type SentencePartial = "branches" | "steps";
+/**
+ * Why part of the automation is only on the map: the outline stopped at its
+ * cap (`deeper`), or a step no path from the trigger reaches (`steps`).
+ */
+export type SentencePartial = "deeper" | "steps";
+
+/**
+ * The names of the processes the steps start, as the page read them: one
+ * batched read, never one per step. A failed read is not an empty one.
+ */
+export type ProcessNames =
+  | { state: "loading" }
+  | { state: "failed" }
+  | { state: "ready"; byId: ReadonlyMap<string, string> };
+
+/** The process a step starts, and whether its name could be read. */
+export interface StepProcess {
+  id: string | null;
+  /** Its name; null when it is not known (see `state`). */
+  name: string | null;
+  /**
+   * `named`: read; `gone`: the read went through and no process the reader
+   * can open has this id; `unread`: the names read failed; `loading`.
+   */
+  state: "named" | "gone" | "unread" | "loading";
+}
+
+/** One line of the Then outline, `depth` levels in. */
+export type OutlineLine =
+  | {
+      kind: "step";
+      depth: number;
+      nodeId: string;
+      /** Through the one THEN rule; with a process, its verb and name. */
+      words: string;
+      process: StepProcess | null;
+      /** The step as the sentence edits it; null when it is not editable. */
+      edit: ThenLine | null;
+    }
+  /** A condition: "If <label>"; its yes steps follow one level in. */
+  | { kind: "if"; depth: number; nodeId: string; label: string | null }
+  /** The condition's no steps follow one level in. */
+  | { kind: "otherwise"; depth: number; nodeId: string }
+  /** A switch: what it looks at; its cases follow at the same level. */
+  | { kind: "switch"; depth: number; nodeId: string; label: string | null }
+  /** One case of a switch: "When <label>"; its steps follow one level in. */
+  | { kind: "case"; depth: number; nodeId: string; label: string }
+  /** An arm with no step. */
+  | { kind: "nothing"; depth: number }
+  /** A step reached again (two arms meet): drawn once, named here. */
+  | { kind: "again"; depth: number; nodeId: string; words: string };
+
+/** How many levels in the outline goes before the map takes over. */
+export const OUTLINE_MAX_DEPTH = 6;
+/** How many lines the outline draws before the map takes over. */
+export const OUTLINE_MAX_LINES = 40;
 
 export interface AutomationSentence {
   when: {
@@ -80,8 +145,10 @@ export interface AutomationSentence {
   };
   /** The trigger's narrowing, in words; read-only in this slice. */
   onlyIf: string[];
-  /** The Then steps the sentence shows, in line order. */
+  /** The Then steps the sentence edits in place, in line order. */
   then: ThenLine[];
+  /** The whole Then, read-only, as the outline the page draws. */
+  outline: OutlineLine[];
   /**
    * Set when the stored steps hold more than the sentence shows: the page
    * says so in ONE line with a door to the map, never hides it.
@@ -161,44 +228,243 @@ function fieldsOf(action: SentenceAction): ThenField[] {
   return fields;
 }
 
-/** A raw token (`notification`, `entity_create`): a stored label that is not words. */
-const MACHINE_TOKEN = /^[a-z][a-z0-9]*([_.:-][a-z0-9]+)*$/;
-
 /**
  * A step's words: the one THEN wording rule (`ruleThenWords`), its stored
  * label as the prose only when the label is words (a step written by the
  * sentence is labelled with its raw output type), and the title it gives
  * what it makes, when it gives one ("Notification “Your morning digest”").
  */
-function thenWordsOf(node: {
-  type: string;
-  data: Record<string, unknown>;
-}): string {
-  const label =
-    typeof node.data?.label === "string" ? node.data.label.trim() : "";
+function thenWordsOf(
+  node: { type: string; data: Record<string, unknown> },
+  names: ReadonlyMap<string, string> = NO_NAMES
+): { text: string; playbookId: string | null; isPlaybook: boolean } {
   const words = ruleThenWords(
     { nodes: [node] },
-    new Map(),
-    label && !MACHINE_TOKEN.test(label) ? label : null
+    names,
+    storedLabelWords(node.data?.label)
   );
+  if (words.kind === "playbook") {
+    return {
+      text: words.text,
+      playbookId: words.playbookId,
+      isPlaybook: true,
+    };
+  }
   const config = node.data?.config;
   const title =
     config && typeof config === "object" && !Array.isArray(config)
       ? (config as Record<string, unknown>).title
       : undefined;
-  return words.kind === "other" && typeof title === "string" && title.trim()
-    ? `${words.text} “${title.trim()}”`
-    : words.text;
+  return {
+    text:
+      words.kind === "other" && typeof title === "string" && title.trim()
+        ? `${words.text} “${title.trim()}”`
+        : words.text,
+    playbookId: null,
+    isPlaybook: false,
+  };
+}
+
+const NO_NAMES: ReadonlyMap<string, string> = new Map();
+
+/**
+ * A step's words and the process it starts. The shared rule names the process
+ * only from `names` or a name stored on the step, never from its label.
+ */
+function stepOf(
+  node: { type: string; data: Record<string, unknown> },
+  names: ProcessNames
+): { words: string; process: StepProcess | null } {
+  const byId = names.state === "ready" ? names.byId : NO_NAMES;
+  const words = thenWordsOf(node, byId);
+  if (!words.isPlaybook) return { words: words.text, process: null };
+  const id = words.playbookId;
+  const name = id ? (byId.get(id) ?? null) : null;
+  const stored =
+    typeof node.data?.playbookName === "string" && node.data.playbookName.trim()
+      ? node.data.playbookName.trim()
+      : null;
+  const state: StepProcess["state"] =
+    name || (!id && stored)
+      ? "named"
+      : names.state === "ready"
+        ? "gone"
+        : names.state === "failed"
+          ? "unread"
+          : "loading";
+  if (state === "named") {
+    return {
+      words: words.text,
+      process: { id, name: name ?? stored, state },
+    };
+  }
+  // Not named: the rule's verb alone ("Run"), never a name stored on the step
+  // that the read did not confirm.
+  const verb = ruleThenWords(
+    { nodes: [{ ...node, data: { ...node.data, playbookName: null } }] },
+    NO_NAMES
+  ).text;
+  return { words: verb, process: { id, name: null, state } };
+}
+
+/** The label a condition or a switch carries, as words, or null. */
+function labelOf(data: Record<string, unknown> | undefined): string | null {
+  return storedLabelWords(data?.label);
+}
+
+/** A switch's cases as stored: a value and, when given, its label. */
+function casesOf(
+  data: Record<string, unknown> | undefined
+): { value: string; label: string }[] {
+  const raw = Array.isArray(data?.cases) ? (data!.cases as unknown[]) : [];
+  const out: { value: string; label: string }[] = [];
+  for (const c of raw) {
+    if (!c || typeof c !== "object") continue;
+    const { value, label } = c as { value?: unknown; label?: unknown };
+    if (typeof value !== "string") continue;
+    out.push({
+      value,
+      label:
+        typeof label === "string" && label.trim() ? label.trim() : `“${value}”`,
+    });
+  }
+  return out;
+}
+
+/**
+ * The Then as an outline: a walk from the trigger along the stored edges, the
+ * way the executor takes them (a condition leaves on `yes` / `no`, a switch on
+ * its case's value, any other exit always). A step two arms reach is drawn
+ * once, then named where it is reached again. Read-only: nothing here writes.
+ */
+function outlineOf(
+  flow: RuleFlowDefinition,
+  names: ProcessNames,
+  editable: ReadonlyMap<string, ThenLine>
+): { lines: OutlineLine[]; cut: boolean; unreached: boolean } {
+  const byId = new Map(flow.nodes.map((n) => [n.id, n]));
+  const outgoing = new Map<string, RuleFlowDefinition["edges"]>();
+  const incoming = new Set<string>();
+  for (const edge of flow.edges) {
+    if (!byId.has(edge.source) || !byId.has(edge.target)) continue;
+    outgoing.set(edge.source, [...(outgoing.get(edge.source) ?? []), edge]);
+    incoming.add(edge.target);
+  }
+  const lines: OutlineLine[] = [];
+  const drawn = new Set<string>();
+  let cut = false;
+
+  const room = (depth: number) => {
+    if (depth > OUTLINE_MAX_DEPTH || lines.length >= OUTLINE_MAX_LINES) {
+      cut = true;
+      return false;
+    }
+    return true;
+  };
+
+  const walk = (nodeId: string, depth: number): void => {
+    const node = byId.get(nodeId);
+    if (!node || !room(depth)) return;
+    const data = (node.data ?? {}) as Record<string, unknown>;
+    if (drawn.has(nodeId)) {
+      lines.push({
+        kind: "again",
+        depth,
+        nodeId,
+        words:
+          node.type === "condition" || node.type === "switch"
+            ? (labelOf(data) ?? stepOf(node, names).words)
+            : stepOf(node, names).words,
+      });
+      return;
+    }
+    drawn.add(nodeId);
+    const outs = outgoing.get(nodeId) ?? [];
+    const arm = (edges: typeof outs, at: number) => {
+      if (edges.length === 0) {
+        if (room(at)) lines.push({ kind: "nothing", depth: at });
+        return;
+      }
+      for (const edge of edges) walk(edge.target, at);
+    };
+
+    if (node.type === "condition") {
+      lines.push({ kind: "if", depth, nodeId, label: labelOf(data) });
+      arm(
+        outs.filter((e) => e.sourceHandle === "yes"),
+        depth + 1
+      );
+      const no = outs.filter((e) => e.sourceHandle === "no");
+      if (no.length > 0 && room(depth)) {
+        lines.push({ kind: "otherwise", depth, nodeId });
+        arm(no, depth + 1);
+      }
+      // An exit with no arm runs either way: it goes on at this level.
+      for (const edge of outs) {
+        if (edge.sourceHandle !== "yes" && edge.sourceHandle !== "no")
+          walk(edge.target, depth);
+      }
+      return;
+    }
+
+    if (node.type === "switch") {
+      lines.push({ kind: "switch", depth, nodeId, label: labelOf(data) });
+      const cases = casesOf(data);
+      const values = new Set(cases.map((c) => c.value));
+      for (const c of cases) {
+        const edges = outs.filter((e) => e.sourceHandle === c.value);
+        // A case with no step does nothing: it is not a line.
+        if (edges.length === 0 || !room(depth)) continue;
+        lines.push({ kind: "case", depth, nodeId, label: c.label });
+        arm(edges, depth + 1);
+      }
+      for (const edge of outs) {
+        if (!edge.sourceHandle || !values.has(edge.sourceHandle))
+          walk(edge.target, depth);
+      }
+      return;
+    }
+
+    const step = stepOf(node, names);
+    lines.push({
+      kind: "step",
+      depth,
+      nodeId,
+      words: step.words,
+      process: step.process,
+      edit: editable.get(nodeId) ?? null,
+    });
+    for (const edge of outs) walk(edge.target, depth);
+  };
+
+  const triggers = flow.nodes.filter((n) => n.type === "trigger");
+  const roots =
+    triggers.length > 0
+      ? triggers.flatMap((t) => (outgoing.get(t.id) ?? []).map((e) => e.target))
+      : flow.nodes.filter((n) => !incoming.has(n.id)).map((n) => n.id);
+  for (const t of triggers) drawn.add(t.id);
+  for (const root of roots) walk(root, 0);
+
+  const unreached = flow.nodes.some((n) => !drawn.has(n.id));
+  return { lines, cut, unreached };
 }
 
 /** The automation as the sentence shows it. */
 export function readAutomationSentence(
-  source: AutomationSentenceSource
+  source: AutomationSentenceSource,
+  names: ProcessNames = { state: "loading" }
 ): AutomationSentence {
   const config = source.triggerConfig ?? {};
   const flow = flowOf(source);
   const fit = sentenceFit(flow, source.triggerType);
-  const when = ruleWhenWords(source.triggerType, config, source.description);
+  // An outside fact reads as the trigger's own label ("A pull request
+  // merged"), through the one WHEN rule.
+  const when = ruleWhenWords(
+    source.triggerType,
+    config,
+    source.description,
+    storedTriggerLabel(flow)
+  );
   const actions = flowToSentenceActions(flow);
   const byId = new Map(flow.nodes.map((n) => [n.id, n]));
   const then: ThenLine[] = [];
@@ -208,12 +474,14 @@ export function readAutomationSentence(
     if (!node) continue;
     then.push({
       nodeId: action.nodeId,
-      words: thenWordsOf(node),
+      words: stepOf(node, names).words,
       fields: fieldsOf(action),
     });
   }
-  const branched = fit.beyond.some(
-    (s) => s.reason === "branch" || s.reason === "join"
+  const outline = outlineOf(
+    flow,
+    names,
+    new Map(then.map((line) => [line.nodeId, line]))
   );
   return {
     when: {
@@ -222,7 +490,8 @@ export function readAutomationSentence(
     },
     onlyIf: when.onlyIf,
     then,
-    partial: fit.beyond.length === 0 ? null : branched ? "branches" : "steps",
+    outline: outline.lines,
+    partial: outline.cut ? "deeper" : outline.unreached ? "steps" : null,
     canRemoveSteps: fit.stepsFit,
     actions,
   };
