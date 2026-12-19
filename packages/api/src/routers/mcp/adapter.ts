@@ -65,6 +65,7 @@ import { accessHandlers } from "./handlers/access.js";
 import { packageUpdateHandlers } from "./handlers/package-updates.js";
 import { fileHandlers } from "./handlers/files.js";
 import { devApprovalHandlers } from "./handlers/dev-approval.js";
+import { documentReleaseHandlers } from "./handlers/document-release.js";
 import { askPersonHandlers } from "./handlers/ask-person.js";
 import { parseJsonObject, withUiStructuredContent } from "./ui-tools.js";
 import { withReviewSet, writeReviewSet } from "./review-set.js";
@@ -101,6 +102,7 @@ export const TOOL_HANDLERS = {
   ...packageUpdateHandlers,
   ...fileHandlers,
   ...devApprovalHandlers,
+  ...documentReleaseHandlers,
   ...askPersonHandlers,
   // `synap_load_skill` and `synap_call_tool` are answered by the door itself
   // (`tools.execute`, `mcp/index.ts`), never dispatched here.

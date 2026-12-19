@@ -175,6 +175,10 @@ import {
 import { VaultNext, VaultStepBody, VaultStepIndicator } from "./VaultSteps";
 import { dutyRequestRecord } from "./duty-request-model";
 import {
+  ReleaseAsk,
+  useReleaseAskVerbs,
+} from "../../_lib/object/time/release-ask";
+import {
   MOVE_SAYS_REASON,
   SESSION_UPDATE_KEYS,
   proposalProfileSlug,
@@ -779,6 +783,10 @@ export function ProposalReviewBody({
      title, and its body when the pod projected what it reads. */
   const reading = readProposal(p);
   const { appConnect, heading } = reading.heading;
+  /* An agent's ask to release a document version: one line, "Release this
+     version?", and the bar's verbs named for it ("Release" / "Not now"). */
+  const releaseAsk = reading.body.kind === "release" ? reading.body.release : null;
+  const releaseVerbs = useReleaseAskVerbs();
   /* Writes kept for later (a held-writes pack, a join's deferred writes): one
      row per write, never the payload drawn as a record ("Untitled", its day,
      its outcome ids). They sit at the top of the row's own `data`. */
@@ -924,7 +932,13 @@ export function ProposalReviewBody({
   // An action on the outside world: drawn as a flow, from the reading.
   const outbound = reading.body.kind === "outbound" ? reading.body.flow : null;
   const drafted: ProposedRecord[] =
-    appConnect || docChanges || itemList || toolRun || move || outbound
+    appConnect ||
+    docChanges ||
+    itemList ||
+    toolRun ||
+    move ||
+    outbound ||
+    releaseAsk
       ? []
       : dutyAsk
         ? [dutyRequestRecord(dutyAsk)]
@@ -1476,9 +1490,11 @@ export function ProposalReviewBody({
     !!move ||
     !!toolRun ||
     !!outbound ||
+    !!releaseAsk ||
     records.length > 0;
   const changeView = (
     <>
+      {releaseAsk && <ReleaseAsk release={releaseAsk} />}
       {sessionUpdate &&
         (sessionLayerId ? (
           <ProposedSession
@@ -1787,6 +1803,7 @@ export function ProposalReviewBody({
                   setupBlock={status === "pending" ? setupBlock : null}
                   toolEdits={status === "pending" ? toolEdits : null}
                   hunks={status === "pending" ? hunks : null}
+                  verbs={releaseAsk ? releaseVerbs : null}
                   // On the object the page draws its own line ("Approved by
                   // you · Undo") where the bar was: no toast saying it twice.
                   quietReceipt={place === "object"}

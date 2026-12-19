@@ -3742,6 +3742,13 @@ export const DIRECT_PROPOSAL_DOORS = {
   "capability/capability.run": "direct",
   "capability/run": "direct",
   "document/user_edit": "direct",
+  // An agent's ask that a version become the document's next release
+  // (versions plan b24e4f1a: an agent PROPOSES a release, only a person
+  // promotes). Filed by `services/document-versions/propose-release.ts`
+  // (MCP `synap_propose_release`), never gated: an agent's release is always
+  // a proposal. Approved by `routers/proposals/executors/document.ts`, which
+  // runs the person's promote core as the approving person.
+  "document/release": "direct",
   // Server-side dev loop human gates. Filed directly by
   // `createDevApprovalProposal` (packages/api/src/services/proposals/dev-approval.ts);
   // approved by the executors in `routers/proposals/executors/dev-approval.ts`,

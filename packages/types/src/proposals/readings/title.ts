@@ -151,7 +151,14 @@ export function proposalHeading(
           status: move.to.label,
         })
       : null;
-  const read = special ?? saves?.heading ?? imported ?? moveTitle;
+  // A release names the document it releases ("Release a version of
+  // "Plan""): the generic verb would humanize the bare token, in English only.
+  const releaseTitle =
+    !special && name && readingKindOf(p) === "release"
+      ? proposalsT()("proposals.reading.release.heading", { name })
+      : null;
+  const read =
+    special ?? saves?.heading ?? imported ?? moveTitle ?? releaseTitle;
   const heading =
     read ??
     buildObjectActionTitle({
@@ -168,6 +175,7 @@ export function proposalHeading(
       saves?.title ??
       imported ??
       moveTitle ??
+      releaseTitle ??
       (name ? buildObjectActionTitle({ action, objectName: name }) : heading),
   };
 }

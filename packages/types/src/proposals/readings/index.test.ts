@@ -98,6 +98,20 @@ const FIXTURES: Record<ReadingKind, ProposalReadingRow> = {
     data: SEND,
     review: { outbound: OUTBOUND },
   },
+  release: {
+    targetType: "document",
+    targetId: "00000000-0000-4000-8000-0000000000d1",
+    targetName: "Pricing plan",
+    proposalType: "release",
+    data: {
+      changeType: "release",
+      release: {
+        versionId: "00000000-0000-4000-8000-0000000000e1",
+        savedAt: "2026-12-18T10:00:00.000Z",
+        label: "Pricing agreed",
+      },
+    },
+  },
 };
 
 /** A kind read under several keys: one real-shaped row per extra key. */
