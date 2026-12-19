@@ -857,6 +857,12 @@ export const entitiesRouter = router({
         agentUserId: z.string().uuid().optional(),
         /** The proposing agent's own rationale, surfaced in the proposal inbox. */
         reasoning: z.string().optional(),
+        /**
+         * Delete for GOOD instead of to the trash (founder decision 3, 19 Dec
+         * 2026). Never applies here: it files an `entity/purge` request
+         * (`entities.requestPurge`) that only the person's approval runs.
+         */
+        permanent: z.boolean().optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -872,6 +878,34 @@ export const entitiesRouter = router({
         agentUserId
       );
       const caller = regularEntitiesRouter.createCaller(callerContext);
+
+      if (input.permanent === true) {
+        // Always a pending proposal (or a refusal): never a delete here.
+        const purge = await caller.requestPurge({
+          id: input.entityId,
+          ...(input.reasoning ? { reasoning: input.reasoning } : {}),
+          ...(agentUserId ? { agentUserId } : {}),
+        });
+        const { buildProposalResponseFields } =
+          await import("../../utils/permission-check.js");
+        const envelope = buildProposalResponseFields({
+          proposalId: purge.proposalId,
+          subjectType: "entity",
+          action: "purge",
+          data: { id: input.entityId },
+        });
+        return {
+          status: purge.status,
+          message: purge.message,
+          proposalId: purge.proposalId,
+          proposalType: purge.proposalType,
+          permanent: true as const,
+          summary: envelope.summary,
+          reasoning: envelope.reasoning,
+          reviewPath: envelope.reviewPath,
+          reviewUrl: purge.reviewUrl ?? envelope.reviewUrl,
+        };
+      }
 
       const result = await caller.delete({
         id: input.entityId,

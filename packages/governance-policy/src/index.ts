@@ -2803,6 +2803,8 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "document/update": "reversible", // version history restores it
   "entity/create": "reversible",
   "entity/delete": "disruptive", // destroy
+  // Delete for good (founder decision 3, 19 Dec 2026): no row is left to undo.
+  "entity/purge": "disruptive", // destroy, permanent
   "entity/renderer.set": "reversible", // one record's view
   // Undoing a restore is a delete, which an agent can only propose: not
   // cheaply reversible by the actor, so an agent's restore proposes, as its
@@ -3023,6 +3025,9 @@ export const GATE_DOOR_REACH = {
   "document/update": "internal",
   "entity/create": "internal",
   "entity/delete": "destroy-soft", // soft delete, restorable until purge
+  // The purge itself: the row and its documents are gone. Never yields to the
+  // optimistic pod's `@internal` row (`isSoftDestroyWrite` reads soft only).
+  "entity/purge": "destroy-hard",
   "entity/renderer.set": "internal",
   "entity/restore": "internal",
   "entity/update": "internal",
@@ -3495,6 +3500,12 @@ export const GATE_WRITE_DOORS = {
   "document/update": "gate",
   "entity/create": "gate+automation",
   "entity/delete": "gate",
+  // Delete for good, by approval only (founder decision 3, 19 Dec 2026): an
+  // AI asks (`entities.requestPurge`, reached through the delete door with
+  // `permanent`); the door files a pending proposal whoever calls it, and
+  // approving it runs the pod admin's permanent delete (`purgeEntityForGood`)
+  // as the approver. Executor: `entity/purge`.
+  "entity/purge": "gate",
   "entity/renderer.set": "gate",
   // `entities.restore`, the undo of `entity/delete`. Executor: `entity/restore`.
   "entity/restore": "gate",
