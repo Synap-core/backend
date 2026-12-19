@@ -16,7 +16,10 @@
  *      flow (`AddProviderModal`, prefilled) or given a key on its page;
  *   3. a tool that writes down audio on the person's computer, found by the
  *      `transcribe_media` intent (`knowledge.find`, its marketplace arm,
- *      which matches packages by their declared `provides`).
+ *      which matches packages by their declared `provides`). That arm is the
+ *      CATALOG: it never says whether the tool is already on a computer, so
+ *      where it stands is read from the person's installations
+ *      (`installations.list`, keyed by the same slug).
  *
  * Dictation itself goes ONLY through the AI service (`media-transcribe.ts`
  * calls `client.transcribe`), so a computer tool does not give this input a
@@ -26,6 +29,7 @@
 import {
   aiProviderHref,
   intelligenceHref,
+  myComputerHref,
   navHref,
 } from "../../../lib/console-nav";
 import type { VoiceSetupCopyKey } from "./voice-setup-copy";
@@ -126,7 +130,70 @@ export interface FindAnswerLike {
   marketplace?: { matches: ReadonlyArray<ToolMatchLike> } | { error: string };
 }
 
+/** `installations.list` (the viewer's own computers), the fields this reads. */
+export interface ComputerInstallLike {
+  computerId: string;
+  computerName: string;
+  /** The capability's catalog slug: the find's `slug`. */
+  capabilityKey: string;
+  status: string;
+}
+
+/** Where a computer tool stands on the viewer's computers. */
+export type ToolMark = "connected" | "installing" | "failed";
+
+const MARK_OF: Readonly<Record<string, ToolMark>> = {
+  installed: "connected",
+  planned: "installing",
+  installing: "installing",
+  updating: "installing",
+  failed: "failed",
+};
+
+/** What a marked tool's row says next, naming its computer. */
+const MARK_NEXT: Readonly<Record<ToolMark, VoiceSetupCopyKey>> = {
+  connected: "option.tool.connected",
+  installing: "option.tool.installing",
+  failed: "option.tool.failed",
+};
+
+/** Most usable first: one computer that has it outweighs one on its way. */
+const MARK_ORDER: readonly ToolMark[] = ["connected", "installing", "failed"];
+
+/**
+ * The tool on the viewer's computers: the most usable of its installations
+ * (`installed` first, then on its way, then failed); null when it is on
+ * none of them (a row being removed does not count).
+ */
+export function toolOnComputers(
+  slug: string,
+  installs: readonly ComputerInstallLike[]
+): { mark: ToolMark; computerId: string; computerName: string } | null {
+  let best: {
+    mark: ToolMark;
+    computerId: string;
+    computerName: string;
+  } | null = null;
+  for (const row of installs) {
+    const mark = row.capabilityKey === slug ? MARK_OF[row.status] : undefined;
+    if (!mark) continue;
+    if (!best || MARK_ORDER.indexOf(mark) < MARK_ORDER.indexOf(best.mark))
+      best = {
+        mark,
+        computerId: row.computerId,
+        computerName: row.computerName,
+      };
+  }
+  return best;
+}
+
 // ── The view ────────────────────────────────────────────────────────────
+
+/**
+ * How long the list waits for a read before it says it could not read, with
+ * Try again (a read that lands later still replaces that).
+ */
+export const SETUP_READ_TIMEOUT_MS = 8_000;
 
 export type Read<T> =
   { state: "loading" } | { state: "failed" } | { state: "read"; value: T };
@@ -149,6 +216,8 @@ export interface SetupOption {
   privacy: SetupWords;
   /** A limit the person must know before choosing it. */
   caveat?: SetupWords;
+  /** Where a computer tool stands on the viewer's computers, as a mark. */
+  mark?: ToolMark;
   action: SetupAction;
 }
 
@@ -157,7 +226,12 @@ export type VoiceSetupView =
   | { state: "failed" }
   /** Nothing this viewer can press: say so, and the one door to add one. */
   | { state: "none"; installHref: string }
-  | { state: "options"; options: SetupOption[] };
+  | {
+      state: "options";
+      options: SetupOption[];
+      /** The computer tools are still being read: the options stand meanwhile. */
+      toolsPending: boolean;
+    };
 
 const cloudPrivacy = (name: string): SetupWords => ({
   key: "privacy.cloud",
@@ -211,17 +285,35 @@ export function computerTools(answer: FindAnswerLike): ToolMatchLike[] {
   );
 }
 
-function toolOption(tool: ToolMatchLike): SetupOption {
+function toolOption(
+  tool: ToolMatchLike,
+  installs: readonly ComputerInstallLike[]
+): SetupOption {
+  const base = {
+    id: `tool:${tool.slug}`,
+    engine: "computer-tool",
+    title: { key: "option.tool", vars: { name: tool.name } },
+    privacy: { key: "privacy.computer" },
+    // Said even once it is connected: the microphone still goes through the
+    // AI service only (`media-transcribe.ts`).
+    caveat: { key: "option.tool.notDictation" },
+  } as const;
+  // Already on one of the viewer's computers: that computer is its door,
+  // never the Marketplace entry it came from.
+  const on = toolOnComputers(tool.slug, installs);
+  if (on)
+    return {
+      ...base,
+      mark: on.mark,
+      next: { key: MARK_NEXT[on.mark], vars: { computer: on.computerName } },
+      action: { kind: "open", href: myComputerHref(on.computerId) },
+    };
   // `computers` is listed for a capability that runs on one: none of them
   // can take it means the package page will say why.
   const somewhere = (tool.computers ?? []).some((c) => c.canInstall);
   return {
-    id: `tool:${tool.slug}`,
-    engine: "computer-tool",
-    title: { key: "option.tool", vars: { name: tool.name } },
+    ...base,
     next: { key: somewhere ? "option.tool.install" : "option.tool.noComputer" },
-    privacy: { key: "privacy.computer" },
-    caveat: { key: "option.tool.notDictation" },
     action: {
       kind: "open",
       href: `${navHref("marketplace")}/${encodeURIComponent(tool.slug)}`,
@@ -233,7 +325,9 @@ function toolOption(tool: ToolMatchLike): SetupOption {
  * What the setup door offers this viewer: the provider options for one who
  * manages providers (an admin), then the computer tools anyone can ask for.
  * A read still in flight waits; a failed read is said, never shown as
- * "nothing" (rule ui-composition §2).
+ * "nothing" (rule ui-composition §2). An admin's provider options do not
+ * wait for the tools (a find over the whole registry, the slow read): they
+ * are drawn at once, with the tools marked pending until they land.
  */
 export function voiceSetupView(input: {
   /**
@@ -245,16 +339,36 @@ export function voiceSetupView(input: {
   providers: Read<readonly SetupProviderLike[]>;
   /** `knowledge.find` for the transcription intent. */
   tools: Read<FindAnswerLike>;
+  /** `installations.list`: where those tools already are. */
+  installs: Read<readonly ComputerInstallLike[]>;
 }): VoiceSetupView {
-  const { managesProviders, providers, tools } = input;
-  if (managesProviders && providers.state === "loading")
-    return { state: "loading" };
-  if (tools.state === "loading") return { state: "loading" };
-  // A viewer without providers has only the tools to read: their failure is
-  // the whole answer. An admin's provider options stand without the tools.
-  if (managesProviders && providers.state === "failed")
-    return { state: "failed" };
-  if (!managesProviders && tools.state === "failed") return { state: "failed" };
+  const { managesProviders, providers } = input;
+  // The tools are known once both the find and the installations are.
+  const tools: Read<{
+    answer: FindAnswerLike;
+    installs: readonly ComputerInstallLike[];
+  }> =
+    input.tools.state === "failed" || input.installs.state === "failed"
+      ? { state: "failed" }
+      : input.tools.state === "read" && input.installs.state === "read"
+        ? {
+            state: "read",
+            value: {
+              answer: input.tools.value,
+              installs: input.installs.value,
+            },
+          }
+        : { state: "loading" };
+  if (managesProviders) {
+    if (providers.state === "loading") return { state: "loading" };
+    // An admin's provider options stand without the tools.
+    if (providers.state === "failed") return { state: "failed" };
+  } else {
+    // A viewer without providers has only the tools to read: their
+    // failure is the whole answer.
+    if (tools.state === "loading") return { state: "loading" };
+    if (tools.state === "failed") return { state: "failed" };
+  }
 
   const options: SetupOption[] = [];
   if (managesProviders && providers.state === "read") {
@@ -276,10 +390,13 @@ export function voiceSetupView(input: {
     }
   }
   if (tools.state === "read")
-    for (const tool of computerTools(tools.value))
-      options.push(toolOption(tool));
+    for (const tool of computerTools(tools.value.answer))
+      options.push(toolOption(tool, tools.value.installs));
 
+  const toolsPending = tools.state === "loading";
   if (options.length === 0)
-    return { state: "none", installHref: navHref("marketplace") };
-  return { state: "options", options };
+    return toolsPending
+      ? { state: "loading" }
+      : { state: "none", installHref: navHref("marketplace") };
+  return { state: "options", options, toolsPending };
 }

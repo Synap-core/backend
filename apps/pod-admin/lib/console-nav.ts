@@ -657,6 +657,11 @@ export function computerHref(id: string): string {
   return `${navHref("computers")}/${encodeURIComponent(id)}`;
 }
 
+/** One of the viewer's OWN computers, on its page for its person (any role). */
+export function myComputerHref(id: string): string {
+  return `/my-devices/${encodeURIComponent(id)}`;
+}
+
 /**
  * One agent's page in the console — the ONE spelling of "open this agent",
  * for every console surface that names one (Agents, Agents & work, a

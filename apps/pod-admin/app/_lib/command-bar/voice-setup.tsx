@@ -11,8 +11,11 @@
  * Nothing is read until it opens. A provider option opens that provider's
  * page; an add option opens the existing add form, prefilled
  * (`AddProviderModal`); a computer tool opens its Marketplace page, where
- * it is installed or asked for. Once a provider is added, the status is
- * asked again, so the microphone appears without a reload.
+ * it is installed or asked for, or, once it is on one of the viewer's
+ * computers, that computer's page. Once a provider is added, the status is
+ * asked again, so the microphone appears without a reload. A read that has
+ * not answered within `SETUP_READ_TIMEOUT_MS` is said as failed, with Try
+ * again: the list never waits without end.
  */
 
 import {
@@ -26,28 +29,65 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { Cpu, Laptop, Mic, Plus, type LucideIcon } from "lucide-react";
 import Link from "next/link";
-import { type DOMAttributes, useRef, useState } from "react";
+import { type DOMAttributes, useEffect, useRef, useState } from "react";
 
 import { useT } from "../../../lib/i18n/locale-provider";
 import { trpc } from "../../../lib/trpc";
 import { useConsoleGate } from "../../(admin)/components/side-nav-role";
 import { AddProviderModal } from "../../(admin)/intelligence/_lib/add-provider-modal";
+import {
+  StatusPill,
+  type StatusKind,
+} from "../../(admin)/components/status-pill";
 import { ICON_TIP, returnFocus } from "./command-bar-model";
 import { VOICE_DOOR_QUERY_KEY } from "./voice-door";
-import { VOICE_SETUP_CATALOGS } from "./voice-setup-copy";
 import {
+  VOICE_SETUP_CATALOGS,
+  type VoiceSetupCopyKey,
+} from "./voice-setup-copy";
+import {
+  SETUP_READ_TIMEOUT_MS,
   TRANSCRIBE_FIND,
   voiceSetupView,
   type Read,
   type SetupOption,
   type SetupWords,
+  type ToolMark,
   type TranscribingPreset,
   type VoiceSetupView,
 } from "./voice-setup-model";
 
-function readOf<T>(q: { data: T | undefined; isError: boolean }): Read<T> {
+interface QueryLike<T> {
+  data: T | undefined;
+  isError: boolean;
+  isFetching: boolean;
+}
+
+/**
+ * A query as the view reads it. A read past its time is failed; a read
+ * asked again after a failure is loading (Try again shows it working); an
+ * answer, even a late one, always wins.
+ */
+function readOf<T>(q: QueryLike<T>, timedOut: boolean): Read<T> {
   if (q.data !== undefined) return { state: "read", value: q.data };
+  if (timedOut) return { state: "failed" };
+  if (q.isFetching) return { state: "loading" };
   return q.isError ? { state: "failed" } : { state: "loading" };
+}
+
+const waiting = (q: QueryLike<unknown>) =>
+  q.data === undefined && (q.isFetching || !q.isError);
+
+/** True once `pending` has lasted `SETUP_READ_TIMEOUT_MS`; each attempt starts again. */
+function useTimedOut(pending: boolean, attempt: number): boolean {
+  const [out, setOut] = useState(false);
+  useEffect(() => {
+    setOut(false);
+    if (!pending) return;
+    const timer = setTimeout(() => setOut(true), SETUP_READ_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [pending, attempt]);
+  return out && pending;
 }
 
 /** The engines this viewer can reach; read only while the list is open. */
@@ -67,18 +107,42 @@ function useVoiceSetup(open: boolean) {
     },
     { enabled: open, staleTime: 5 * 60_000, retry: 0 }
   );
+  // Where those tools already are: the find reads the catalog only. Asked
+  // again at every opening, so a tool installed since shows at once.
+  const installs = trpc.installations.list.useQuery(
+    {},
+    { enabled: open, staleTime: 0, retry: 0 }
+  );
+  const [attempt, setAttempt] = useState(0);
+  const timedOut = useTimedOut(
+    open &&
+      ((managesProviders && waiting(providers)) ||
+        waiting(tools) ||
+        waiting(installs)),
+    attempt
+  );
   return {
     view: voiceSetupView({
       managesProviders,
-      providers: readOf(providers),
-      tools: readOf(tools),
+      providers: readOf(providers, timedOut),
+      tools: readOf(tools, timedOut),
+      installs: readOf(installs, timedOut),
     }),
     retry: () => {
+      setAttempt((n) => n + 1);
       if (managesProviders) void providers.refetch();
       void tools.refetch();
+      void installs.refetch();
     },
   };
 }
+
+/** A computer tool's mark (rule ui-composition §1: state is a mark). */
+const MARK: Record<ToolMark, { kind: StatusKind; label: VoiceSetupCopyKey }> = {
+  connected: { kind: "healthy", label: "mark.connected" },
+  installing: { kind: "stale", label: "mark.installing" },
+  failed: { kind: "down", label: "mark.failed" },
+};
 
 const ENGINE_ICON: Record<SetupOption["engine"], LucideIcon> = {
   "your-provider": Cpu,
@@ -251,18 +315,26 @@ function SetupList({
           </Button>
         </div>
       ) : (
-        <ul className="-mx-1 flex flex-col divide-y divide-foreground/[0.05]">
-          {view.options.map((option) => (
-            <li key={option.id}>
-              <OptionDoor
-                option={option}
-                say={say}
-                onAdd={onAdd}
-                onLeave={onLeave}
-              />
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul className="-mx-1 flex flex-col divide-y divide-foreground/[0.05]">
+            {view.options.map((option) => (
+              <li key={option.id}>
+                <OptionDoor
+                  option={option}
+                  say={say}
+                  onAdd={onAdd}
+                  onLeave={onLeave}
+                />
+              </li>
+            ))}
+          </ul>
+          {view.toolsPending ? (
+            <p className="flex items-center gap-2 px-1 text-[12px] text-foreground/65">
+              <Spinner size="sm" color="current" />
+              {t("setup.toolsPending")}
+            </p>
+          ) : null}
+        </>
       )}
     </div>
   );
@@ -295,8 +367,16 @@ function OptionDoor({
         aria-hidden
       />
       <span className="flex min-w-0 flex-col gap-1">
-        <span className="text-[13px] font-medium text-foreground">
-          {say(option.title)}
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="text-[13px] font-medium text-foreground">
+            {say(option.title)}
+          </span>
+          {option.mark ? (
+            <StatusPill
+              kind={MARK[option.mark].kind}
+              label={say({ key: MARK[option.mark].label })}
+            />
+          ) : null}
         </span>
         <span className="text-[12px] text-foreground/80">
           {say(option.next)}
