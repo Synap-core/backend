@@ -44,6 +44,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTheme } from "next-themes";
 import { trpc } from "../../../lib/trpc";
 import { useConsoleLocale } from "../../../lib/i18n/locale-provider";
+import { personThemeFrameCss } from "../../../lib/theme-frame";
 import { moduleCellSource } from "../object/content/markdown-model";
 import { useHostModules } from "../object/content/use-host-modules";
 import {
@@ -163,6 +164,8 @@ export function CommandBarFrame({
             theme: themeRef.current,
             externalHosts: source.externalHosts ?? [],
             hostModules: ready.modules,
+            // The person's theme over the host's tokens (`frameTokensWithBrand`).
+            themeCss: personThemeFrameCss(),
             // Its ⌘K closes the bar (`closesCommandBar`).
             hotkeys: true,
           })

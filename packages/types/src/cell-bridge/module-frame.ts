@@ -401,6 +401,8 @@ export interface CellModuleFrameInput {
   hostModules: CellFrameModuleInputs;
   /** The project's brand CSS (`SurfaceContext.brand.css`), written after the host's tokens. */
   brandCss?: string | null;
+  /** The person's theme CSS (`themeFrameCss`), written between the host's tokens and the brand. */
+  themeCss?: string | null;
   /**
    * Hand the command bar's chord (⌘K / Ctrl+K) to the host (`synap:hotkey`,
    * `frame-hotkeys.ts`). Off by default: only a host that opens its bar on
@@ -496,8 +498,13 @@ export function buildCellModuleFrameSrcdoc(
     input.review ? [] : (input.externalHosts ?? [])
   );
   const htmlAttributes = input.themeAttributes ?? `data-theme="${theme}"`;
-  // The host's tokens, then the brand's (`<\/` cannot end the element).
-  const tokens = frameTokensWithBrand(hostModules.tokensCss, input.brandCss);
+  // The host's tokens, the person's theme, then the brand's
+  // (`frameTokensWithBrand`; `<\/` cannot end the element).
+  const tokens = frameTokensWithBrand(
+    hostModules.tokensCss,
+    input.brandCss,
+    input.themeCss
+  );
 
   return `<!DOCTYPE html>
 <html ${htmlAttributes}>

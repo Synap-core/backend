@@ -57,6 +57,8 @@ describe("the console hands its tokens in (the browser)", () => {
     vi.stubGlobal("document", {
       styleSheets: [{ cssRules: [{ style: Object.keys(DARK) }] }],
       body: {},
+      // No theme file: the console wears its own look (`lib/theme-frame.ts`).
+      getElementById: () => null,
     });
     vi.stubGlobal("getComputedStyle", () => ({
       getPropertyValue: (name: string) => DARK[name] ?? "",
