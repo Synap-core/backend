@@ -19,7 +19,7 @@ import { resolveChannelLinkedObject } from "./linked-object.js";
 import { resolveChannelPlace } from "./place.js";
 import {
   assertContextChangeAllowed,
-  objectRoomTakenRefusal,
+  rethrowObjectRoomTaken,
 } from "./context-rebind.js";
 import { rosterReadFor } from "../../access/session-visibility.js";
 
@@ -1277,36 +1277,28 @@ export const crudProcedures = {
         ctx
       );
 
-      try {
-        await db
-          .update(channels)
-          .set({
-            title: input.title,
-            assignedAgentId: input.assignedAgentId,
-            agentConfig: input.agentConfig,
-            ...(input.mcpServerIds !== undefined && {
-              mcpServerIds: input.mcpServerIds,
-            }),
-            ...(input.aiReactionMode !== undefined && {
-              aiReactionMode: input.aiReactionMode,
-            }),
-            ...(input.contextObjectType !== undefined && {
-              contextObjectType: input.contextObjectType,
-            }),
-            ...(input.contextObjectId !== undefined && {
-              contextObjectId: input.contextObjectId,
-            }),
-            updatedAt: new Date(),
-          })
-          .where(eq(channels.id, input.channelId));
-      } catch (err) {
-        // A group bound to a page or record that already has its room.
-        throw (
-          objectRoomTakenRefusal(err, {
+      await db
+        .update(channels)
+        .set({
+          title: input.title,
+          assignedAgentId: input.assignedAgentId,
+          agentConfig: input.agentConfig,
+          ...(input.mcpServerIds !== undefined && {
+            mcpServerIds: input.mcpServerIds,
+          }),
+          ...(input.aiReactionMode !== undefined && {
+            aiReactionMode: input.aiReactionMode,
+          }),
+          ...(input.contextObjectType !== undefined && {
+            contextObjectType: input.contextObjectType,
+          }),
+          ...(input.contextObjectId !== undefined && {
             contextObjectId: input.contextObjectId,
-          }) ?? err
-        );
-      }
+          }),
+          updatedAt: new Date(),
+        })
+        .where(eq(channels.id, input.channelId))
+        .catch(rethrowObjectRoomTaken(input));
 
       // FIREWALL role via the ONE door — client-comms is immutable (the door
       // throws, the DB trigger is the floor). Written separately from the .set()

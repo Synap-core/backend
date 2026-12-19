@@ -43,6 +43,8 @@ vi.mock("@synap/database", async (importOriginal) => {
       schema: {
         focusSessions: actual.focusSessions as never,
         playbookRuns: actual.playbookRuns as never,
+        // `sessions.ask` names a slot's ref through the entity rule (`scopedDb`).
+        entities: actual.entities as never,
       },
     }),
     getDb: async () =>

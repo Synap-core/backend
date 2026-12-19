@@ -86,6 +86,18 @@ export function objectRoomTakenRefusal(
   });
 }
 
+/**
+ * The write's `.catch`: a second room for a page or record becomes its
+ * refusal (`objectRoomTakenRefusal`); anything else is thrown as it came.
+ */
+export function rethrowObjectRoomTaken(
+  change: ContextChange
+): (err: unknown) => never {
+  return (err) => {
+    throw objectRoomTakenRefusal(err, change) ?? err;
+  };
+}
+
 /** Each bindable kind: its table (its visibility rule) and its id column. */
 const TABLE_OF = {
   entity: { table: entities, id: entities.id },
