@@ -196,7 +196,15 @@ export const en = {
   "holdResume.asked":
     "You asked to switch it off. It stays on until the pod’s own check passes.",
   "holdResume.off": "Off",
-  "holdResume.why": "The pod’s check: {reason}",
+  "holdResume.why.not_asked": "You haven’t asked to switch it off.",
+  "holdResume.why.too_young":
+    "The pod hasn’t counted paused work without a Wait for {days, plural, one {# day} other {# days}} yet.",
+  "holdResume.why.gap":
+    "A daily count was missed in the last {days, plural, one {# day} other {# days}}, and a missing count is not a clean one.",
+  "holdResume.why.not_zero":
+    "Some paused work lacked a Wait in the last {days, plural, one {# day} other {# days}}.",
+  "holdResume.why.clean":
+    "No paused work lacked a Wait for {days, plural, one {# day} other {# days}}.",
   "holdResume.switchedOff": "Asked to switch the old check off",
   "holdResume.switchedOn": "The old check stays on",
   "holdResume.notChanged": "Couldn’t change this setting",
@@ -424,7 +432,15 @@ export const fr: Catalog<typeof en> = {
   "holdResume.asked":
     "Vous avez demandé de l’arrêter. Elle reste active tant que la vérification du pod ne passe pas.",
   "holdResume.off": "Arrêtée",
-  "holdResume.why": "Vérification du pod : {reason}",
+  "holdResume.why.not_asked": "Vous n’avez pas demandé de l’arrêter.",
+  "holdResume.why.too_young":
+    "Le pod n’a pas encore compté le travail en pause sans Attente pendant {days, plural, one {# jour} other {# jours}}.",
+  "holdResume.why.gap":
+    "Un comptage quotidien a manqué au cours {days, plural, one {du dernier jour} other {des # derniers jours}}, et un comptage manquant n’est pas un comptage propre.",
+  "holdResume.why.not_zero":
+    "Du travail en pause a manqué d’Attente au cours {days, plural, one {du dernier jour} other {des # derniers jours}}.",
+  "holdResume.why.clean":
+    "Aucun travail en pause n’a manqué d’Attente pendant {days, plural, one {# jour} other {# jours}}.",
   "holdResume.switchedOff": "Arrêt de l’ancienne vérification demandé",
   "holdResume.switchedOn": "L’ancienne vérification reste active",
   "holdResume.notChanged": "Impossible de modifier ce réglage",

@@ -4,8 +4,9 @@
  * person's grant `agent_github_push` had a person-only door
  * (`preferences.setAgentGithubPush`) and no screen. Each state rendered
  * (react-dom/server), then the card in a real DOM (jsdom) with tRPC stubbed:
- * its switch reaches the door with the repositories typed, and withdraws the
- * grant with `null`. Nothing here reaches a pod.
+ * Allow and Change send the repositories typed (Change without a withdraw
+ * first), more than the door takes is refused in the field, Withdraw sends
+ * `null`. Nothing here reaches a pod.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, type ReactElement } from "react";
@@ -45,6 +46,7 @@ vi.mock("@heroui/react", async (importOriginal) => ({
   addToast: () => undefined,
 }));
 
+import { GITHUB_GRANT_MAX_REPOSITORIES } from "@synap-core/types/preferences/model";
 import {
   AgentGithubPushCard,
   AgentGithubPushView,
@@ -97,8 +99,31 @@ const ready = (repositories: string[] | null): AgentGithubPushState => ({
 });
 const render = (state: AgentGithubPushState) =>
   renderToStaticMarkup(<AgentGithubPushView state={state} />);
-const toggle = () =>
-  document.querySelector<HTMLInputElement>('input[role="switch"]')!;
+/** A button of the card, by its exact words. */
+const button = (words: string) =>
+  [...document.querySelectorAll("button")].find(
+    (b) => b.textContent?.trim() === words
+  );
+const field = () =>
+  document.querySelector<HTMLInputElement>(
+    '[data-testid="agent-github-push"] form input'
+  );
+function type(text: string) {
+  act(() => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value"
+    )!.set!.call(field(), text);
+    field()!.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+function submit() {
+  act(() => {
+    document
+      .querySelector("form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+}
 
 describe("GitHub pushes by your AIs: each state", () => {
   it("says what the grant allows, in one line", () => {
@@ -115,19 +140,21 @@ describe("GitHub pushes by your AIs: each state", () => {
     expect(out).not.toContain("Not allowed");
   });
 
-  it("not granted: one switch, off; the repositories field is one rung away", () => {
+  // Catches: a control that reads "on" beside the words "Not allowed".
+  it("not granted: one door, Allow…; no switch, and the field one rung away", () => {
     const out = render(ready(null));
     expect(out).toContain("Not allowed");
-    expect((out.match(/role="switch"/g) ?? []).length).toBe(1);
+    expect(out).toContain(">Allow…<");
+    expect(out).not.toContain('role="switch"');
     expect(out).not.toContain("Repositories");
   });
 
-  it("granted: the switch is on and names the repositories", () => {
+  it("granted: names the repositories, with Change repositories and Withdraw", () => {
     const out = render(ready(["acme/api", "acme/web"]));
     expect(out).toContain("Allowed: acme/api, acme/web");
-    expect(out).toMatch(
-      /role="switch"[^>]*checked=""|checked=""[^>]*role="switch"/
-    );
+    expect(out).toContain(">Change repositories<");
+    expect(out).toContain(">Withdraw<");
+    expect(out).not.toContain("Not allowed");
   });
 
   it("reads repositories separated by commas or spaces", () => {
@@ -139,36 +166,50 @@ describe("GitHub pushes by your AIs: each state", () => {
   });
 });
 
-describe("GitHub pushes by your AIs: the switch reaches the person-only door", () => {
-  it("switching on asks for repositories, and Allow sends them", () => {
+describe("GitHub pushes by your AIs: each verb reaches the person-only door", () => {
+  it("Allow… opens the field, and Allow sends what was typed", () => {
     mount(<AgentGithubPushCard />);
-    act(() => toggle().click());
-    const field = document.querySelector<HTMLInputElement>(
-      '[data-testid="agent-github-push"] form input'
-    );
-    expect(field).not.toBeNull();
-    act(() => {
-      Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
-        "value"
-      )!.set!.call(field, "acme/api, acme/web");
-      field!.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    act(() => {
-      document
-        .querySelector("form")!
-        .dispatchEvent(
-          new Event("submit", { bubbles: true, cancelable: true })
-        );
-    });
+    expect(field()).toBeNull();
+    act(() => button("Allow…")!.click());
+    type("acme/api, acme/web");
+    submit();
     expect(h.sent).toEqual([{ repositories: ["acme/api", "acme/web"] }]);
   });
 
-  it("switching off withdraws the grant (null)", () => {
+  // Catches: changing the list only by withdraw + allow, which cuts live runs.
+  it("Change repositories re-sends the whole list through the same door, never null first", () => {
     h.grant = { repositories: ["acme/api"], grantedAt: "2026-12-19T00:00:00Z" };
     mount(<AgentGithubPushCard />);
-    expect(toggle().checked).toBe(true);
-    act(() => toggle().click());
+    act(() => button("Change repositories")!.click());
+    expect(field()!.value).toBe("acme/api");
+    type("acme/api, acme/web");
+    submit();
+    expect(h.sent).toEqual([{ repositories: ["acme/api", "acme/web"] }]);
+  });
+
+  it("more repositories than the door takes: said in the field, nothing sent", () => {
+    mount(<AgentGithubPushCard />);
+    act(() => button("Allow…")!.click());
+    const many = Array.from(
+      { length: GITHUB_GRANT_MAX_REPOSITORIES + 1 },
+      (_, i) => `acme/r${i}`
+    );
+    type(many.join(", "));
+    expect(document.body.textContent).toContain(
+      `Name at most ${GITHUB_GRANT_MAX_REPOSITORIES} repositories.`
+    );
+    submit();
+    expect(h.sent).toEqual([]);
+    // At the limit, it goes.
+    type(many.slice(1).join(", "));
+    submit();
+    expect(h.sent).toEqual([{ repositories: many.slice(1) }]);
+  });
+
+  it("Withdraw sends null", () => {
+    h.grant = { repositories: ["acme/api"], grantedAt: "2026-12-19T00:00:00Z" };
+    mount(<AgentGithubPushCard />);
+    act(() => button("Withdraw")!.click());
     expect(h.sent).toEqual([{ repositories: null }]);
   });
 });

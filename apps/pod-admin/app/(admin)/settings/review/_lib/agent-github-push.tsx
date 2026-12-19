@@ -4,19 +4,23 @@
  * "GitHub pushes by your AIs" — the person's grant `agent_github_push` (0539,
  * design 2763e190 G2b; plan ee2121e6 C): whether their AIs' code runs may push
  * branches and open pull requests, and to which repositories, through a token
- * the pod hands to one live run (`POST /focus-sessions/:id/github-pass`).
+ * handed to one live run (`POST /focus-sessions/:id/github-pass`).
  * Read through `preferences.agentGithubPush`, written only through the
  * person-only door `preferences.setAgentGithubPush` (it refuses every key, an
  * agent's included).
  *
- * At rest: one switch and the current state. Switching it on opens the
- * repositories field and Allow (one rung away); switching it off withdraws the
- * grant. `AgentGithubPushView` answers each state from props, so a render
- * test pins it; the reads and the write live in `AgentGithubPushCard`.
+ * At rest: the current grant and its verbs. Not allowed: "Allow…" opens the
+ * repositories field (one rung away). Allowed: "Change repositories" opens it
+ * filled, and saving re-sends the whole list through the same door (no
+ * withdraw in between, so live runs keep their pass); "Withdraw" sends null.
+ * The field refuses more than `GITHUB_GRANT_MAX_REPOSITORIES` before sending.
+ * `AgentGithubPushView` answers each state from props, so a render test pins
+ * it; the reads and the write live in `AgentGithubPushCard`.
  */
 
 import { useEffect, useState } from "react";
-import { Button, Input, Switch, addToast } from "@heroui/react";
+import { Button, Input, addToast } from "@heroui/react";
+import { GITHUB_GRANT_MAX_REPOSITORIES } from "@synap-core/types/preferences/model";
 import { TRPCClientError } from "@trpc/client";
 import { trpc } from "../../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
@@ -53,8 +57,17 @@ export function AgentGithubPushView({
   state: AgentGithubPushState;
 }) {
   const t = useT(CATALOGS);
-  const [drafting, setDrafting] = useState(false);
-  const [text, setText] = useState("");
+  const granted = state.kind === "ready" ? state.repositories : null;
+  const grantedKey = granted?.join(",") ?? "";
+  // The repositories field, open to allow or to change them; null = closed.
+  // It belongs to the grant it was opened on: a grant that changed (saved,
+  // or withdrawn) closes it; a refused save leaves it open as typed.
+  const [opened, setOpened] = useState<{ on: string; text: string } | null>(
+    null
+  );
+  const draft = opened && opened.on === grantedKey ? opened.text : null;
+  const setDraft = (text: string | null) =>
+    setOpened(text === null ? null : { on: grantedKey, text });
 
   let body;
   if (state.kind === "loading") {
@@ -68,58 +81,87 @@ export function AgentGithubPushView({
       />
     );
   } else {
-    const granted = state.repositories;
-    const repositories = parseRepositories(text);
+    const repositories = parseRepositories(draft ?? "");
+    const tooMany = repositories.length > GITHUB_GRANT_MAX_REPOSITORIES;
     body = (
       <div className="flex flex-col gap-3">
-        <div className="flex min-h-12 items-center gap-3">
+        <div className="flex min-h-12 flex-wrap items-center gap-3">
           <span className="min-w-0 flex-1 text-[13px] text-foreground/80">
             {granted
               ? t("githubPush.on", { repositories: granted.join(", ") })
               : t("githubPush.off")}
           </span>
-          <Switch
-            size="sm"
-            isSelected={granted !== null || drafting}
-            isDisabled={state.pending}
-            onValueChange={(next) => {
-              if (granted) {
-                if (!next) {
-                  setDrafting(false);
-                  state.onWithdraw();
-                }
-              } else {
-                setDrafting(next);
-              }
-            }}
-            aria-label={t("githubPush.aria")}
-          />
+          {draft === null &&
+            (granted ? (
+              <>
+                <Button
+                  size="sm"
+                  variant="light"
+                  isDisabled={state.pending}
+                  onPress={() => setDraft(granted.join(", "))}
+                >
+                  {t("githubPush.change")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="light"
+                  color="danger"
+                  isDisabled={state.pending}
+                  onPress={state.onWithdraw}
+                >
+                  {t("githubPush.withdraw")}
+                </Button>
+              </>
+            ) : (
+              <Button
+                size="sm"
+                variant="light"
+                isDisabled={state.pending}
+                onPress={() => setDraft("")}
+              >
+                {t("githubPush.allowOpen")}
+              </Button>
+            ))}
         </div>
-        {!granted && drafting && (
+        {draft !== null && (
           <form
-            className="flex flex-wrap items-end gap-2"
+            className="flex flex-wrap items-start gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              if (repositories.length > 0) state.onAllow(repositories);
+              if (repositories.length > 0 && !tooMany)
+                state.onAllow(repositories);
             }}
           >
             <Input
               size="sm"
               className="min-w-0 flex-1"
               label={t("githubPush.repositories")}
-              description={t("githubPush.repositoriesHint")}
-              value={text}
-              onValueChange={setText}
+              description={t("githubPush.repositoriesHint", {
+                max: GITHUB_GRANT_MAX_REPOSITORIES,
+              })}
+              value={draft}
+              onValueChange={setDraft}
+              isInvalid={tooMany}
+              errorMessage={
+                tooMany
+                  ? t("githubPush.tooMany", {
+                      max: GITHUB_GRANT_MAX_REPOSITORIES,
+                    })
+                  : undefined
+              }
             />
             <Button
               size="sm"
               type="submit"
               color="primary"
               variant="flat"
-              isDisabled={repositories.length === 0}
+              isDisabled={repositories.length === 0 || tooMany}
               isLoading={state.pending}
             >
-              {t("githubPush.allow")}
+              {granted ? t("githubPush.save") : t("githubPush.allow")}
+            </Button>
+            <Button size="sm" variant="light" onPress={() => setDraft(null)}>
+              {t("githubPush.cancel")}
             </Button>
           </form>
         )}

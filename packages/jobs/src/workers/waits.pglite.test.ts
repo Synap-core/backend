@@ -1815,7 +1815,10 @@ describe("W-off: hold-resume's evaluation switched off, only once its rule is me
   it("asked, but the rule is not met: stays on (fail closed: too young a record, a gap, a reading not 0, a reading not measured)", async () => {
     const asked = "off";
     // No record at all.
-    expect((await holdResumeSwitch(new Date(), asked)).off).toBe(false);
+    expect(await holdResumeSwitch(new Date(), asked)).toMatchObject({
+      off: false,
+      code: "too_young",
+    });
     // Read daily for 3 days only: nothing before the window.
     for (let d = 0; d < 3; d++) await reading(d + 0.01, 0);
     expect((await holdResumeSwitch(new Date(), asked)).off).toBe(false);
@@ -1825,6 +1828,7 @@ describe("W-off: hold-resume's evaluation switched off, only once its rule is me
     await reading(2.5, 1);
     expect(await holdResumeSwitch(new Date(), asked)).toMatchObject({
       off: false,
+      code: "not_zero",
       reason: expect.stringContaining("not 0"),
     });
     // ...or could not be measured.
@@ -1839,6 +1843,7 @@ describe("W-off: hold-resume's evaluation switched off, only once its rule is me
     }
     expect(await holdResumeSwitch(new Date(), asked)).toMatchObject({
       off: false,
+      code: "gap",
       reason: expect.stringContaining("a gap is not a 0"),
     });
     // The tick stopped: the newest reading is 2 days old.
@@ -1850,7 +1855,10 @@ describe("W-off: hold-resume's evaluation switched off, only once its rule is me
     // The rule met.
     await q(`delete from health_snapshots`);
     await cleanWeek();
-    expect((await holdResumeSwitch(new Date(), asked)).off).toBe(true);
+    expect(await holdResumeSwitch(new Date(), asked)).toMatchObject({
+      off: true,
+      code: "clean",
+    });
   });
 
   it("asked before its rule is met, hold-resume still resumes a hold", async () => {
@@ -2122,6 +2130,7 @@ describe("W-off: hold-resume's evaluation switched off, only once its rule is me
     await ask(null);
     expect(await holdResumeSwitch()).toMatchObject({
       off: false,
+      code: "not_asked",
       reason: "the switch-off was not asked",
     });
     for (const v of [true, 0, { off: true }, "on"]) {

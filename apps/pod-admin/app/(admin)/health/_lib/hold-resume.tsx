@@ -11,12 +11,15 @@
  * Asking `off` is not being off: the worker switches it off only once
  * `work.holds_without_wait` read 0 every day for the clean window. The row
  * shows the ask on its switch and, when off was asked, the pod's own
- * judgement (`reason`, the worker's words); this page reads no count of its
- * own, so it never draws one. `HoldResumeView` answers each state from
+ * judgement as its code (`code`), worded by this page's catalog in the
+ * person's language (the worker's English `reason` stays for logs and
+ * agents); this page reads no count of its own, so it never draws one. `HoldResumeView` answers each state from
  * props; the read and the write live in `HoldResumeCard`.
  */
 
 import { Switch, addToast } from "@heroui/react";
+import type { AppRouter } from "@synap-core/api-types";
+import type { inferRouterOutputs } from "@trpc/server";
 import { DURATIONS } from "@synap-core/types/time";
 import { TRPCClientError } from "@trpc/client";
 import { useEffect } from "react";
@@ -31,6 +34,9 @@ import { SectionCard } from "../../components/section-card";
 import { HEALTH_CATALOGS } from "./copy";
 
 export type HoldResumeChoice = "on" | "off";
+/** Why the switch is where it is: the door's code, worded by this catalog. */
+export type HoldResumeCode =
+  inferRouterOutputs<AppRouter>["podHealth"]["holdResumeEvaluation"]["code"];
 
 export type HoldResumeState =
   | { kind: "loading" }
@@ -41,11 +47,31 @@ export type HoldResumeState =
       asked: HoldResumeChoice;
       /** Whether the evaluation IS off (the ask AND the clean window). */
       off: boolean;
-      /** The worker's own reason. */
-      reason: string;
+      /** Why, as the worker's code (worded here, never its English reason). */
+      code: HoldResumeCode;
       pending: boolean;
       onChoose: (choice: HoldResumeChoice) => void;
     };
+
+/** The pod's judgement, in the person's language: one line per code. */
+function whyLine(
+  t: ReturnType<typeof useT<typeof HEALTH_CATALOGS.en>>,
+  code: HoldResumeCode
+): string {
+  const days = DURATIONS.holdResumeOffClean.days;
+  switch (code) {
+    case "not_asked":
+      return t("holdResume.why.not_asked");
+    case "too_young":
+      return t("holdResume.why.too_young", { days });
+    case "gap":
+      return t("holdResume.why.gap", { days });
+    case "not_zero":
+      return t("holdResume.why.not_zero", { days });
+    case "clean":
+      return t("holdResume.why.clean", { days });
+  }
+}
 
 export function HoldResumeView({ state }: { state: HoldResumeState }) {
   const t = useT(HEALTH_CATALOGS);
@@ -82,7 +108,7 @@ export function HoldResumeView({ state }: { state: HoldResumeState }) {
         </div>
         {state.asked === "off" && (
           <p className="text-[12px] text-foreground/65">
-            {t("holdResume.why", { reason: state.reason })}
+            {whyLine(t, state.code)}
           </p>
         )}
       </div>
@@ -138,7 +164,7 @@ export function HoldResumeCard() {
           kind: "ready",
           asked: read.data.asked,
           off: read.data.off,
-          reason: read.data.reason,
+          code: read.data.code,
           pending: set.isPending,
           onChoose: (choice) => set.mutate({ choice }),
         };
