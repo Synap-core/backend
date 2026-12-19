@@ -21,3 +21,41 @@ export async function installEventProjections(
   );
   await exec(EVENT_PROJECTIONS_SQL);
 }
+
+/**
+ * The live test's probe of a TimescaleDB fact 0548 relies on: a row trigger
+ * fires for an insert into a COMPRESSED chunk. A scratch hypertable `ev` in
+ * its own schema (not a copy of `events`: four columns, one compressed
+ * chunk), then a row trigger on it writing to `seen`. Kept here, outside the
+ * test files, as the pglite-ddl-ratchet's path rule allows: it is a probe
+ * rig, not the pod's schema.
+ */
+export const compressedProbeTableSql = (schema: string): string => `
+      CREATE SCHEMA ${schema};
+      CREATE TABLE ${schema}.ev (
+        "timestamp" timestamptz NOT NULL,
+        user_id text NOT NULL,
+        subject_type text NOT NULL,
+        type text NOT NULL
+      );
+      SELECT create_hypertable('${schema}.ev', 'timestamp', chunk_time_interval => INTERVAL '7 days');
+      ALTER TABLE ${schema}.ev SET (
+        timescaledb.compress,
+        timescaledb.compress_segmentby = 'user_id, subject_type',
+        timescaledb.compress_orderby = 'timestamp DESC'
+      );
+      INSERT INTO ${schema}.ev VALUES
+        ('2026-01-05', 'u1', 'entity', 'entity.create.completed');
+    `;
+
+export const compressedProbeTriggerSql = (schema: string): string => `
+      CREATE TABLE ${schema}.seen (id text PRIMARY KEY);
+      CREATE FUNCTION ${schema}.note() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        INSERT INTO ${schema}.seen VALUES (NEW.type || '@' || NEW."timestamp"::text);
+        RETURN NULL;
+      END $$;
+      CREATE TRIGGER seen AFTER INSERT ON ${schema}.ev
+        FOR EACH ROW WHEN (NEW.subject_type = 'ci_run')
+        EXECUTE FUNCTION ${schema}.note();
+    `;

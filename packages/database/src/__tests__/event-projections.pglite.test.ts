@@ -3,7 +3,7 @@
  * `session_activity`, written by triggers on `events` in the event's own
  * transaction. The events are written through the REAL writer every door
  * reaches in the end (`EventRepository.append`: the outbox drain and the
- * observations door), on the baseline's `events` table with 0548 applied.
+ * observations door), on `events` drawn from the drizzle schema with 0548 applied.
  * PGlite has no TimescaleDB: the trigger on a compressed chunk is
  * `events-timescale.live.test.ts`'s.
  */
@@ -15,11 +15,13 @@ import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import type { SynapEvent } from "@synap-core/core";
 import { EventRepository } from "../repositories/event-repository.js";
+import { events } from "../schema/index.js";
+import { ddlFor } from "../services/lifecycle/__tests__/lifecycle-pglite.js";
+import type { PgTable } from "drizzle-orm/pg-core";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string) =>
   readFileSync(resolve(HERE, "../../migrations", f), "utf8");
-const BASELINE = read("0000_baseline_schema.sql");
 const M0548 = read("0548_event_projections.sql");
 
 let pg: PGlite;
@@ -62,10 +64,10 @@ const before = {
 };
 
 beforeAll(async () => {
-  const start = BASELINE.indexOf('CREATE TABLE IF NOT EXISTS "events" (');
-  expect(start).toBeGreaterThan(-1);
   pg = new PGlite();
-  await pg.exec(BASELINE.slice(start, BASELINE.indexOf("\n);", start) + 3));
+  // `events` drawn from the drizzle schema (pglite-ddl-ratchet: no
+  // hand-built DDL in tests); 0548 itself comes from its migration file.
+  await pg.exec(ddlFor(events as unknown as PgTable));
   repo = new EventRepository({
     unsafe: async (sql: string, params: unknown[]) =>
       (await pg.query(sql, params)).rows,

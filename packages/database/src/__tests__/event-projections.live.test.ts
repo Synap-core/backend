@@ -14,6 +14,10 @@
  */
 import { afterAll, describe, expect, it } from "vitest";
 import { sql } from "../client-pg.js";
+import {
+  compressedProbeTableSql,
+  compressedProbeTriggerSql,
+} from "../testing/event-projections.js";
 
 async function probe(): Promise<{ db: boolean; timescale: boolean }> {
   if (!process.env.DATABASE_URL) return { db: false, timescale: false };
@@ -42,23 +46,7 @@ afterAll(async () => {
 
 describe.skipIf(!env.timescale)("event projections (live)", () => {
   it("a row trigger fires for an insert into a compressed chunk", async () => {
-    await sql.unsafe(`
-      CREATE SCHEMA ${SCHEMA};
-      CREATE TABLE ${SCHEMA}.ev (
-        "timestamp" timestamptz NOT NULL,
-        user_id text NOT NULL,
-        subject_type text NOT NULL,
-        type text NOT NULL
-      );
-      SELECT create_hypertable('${SCHEMA}.ev', 'timestamp', chunk_time_interval => INTERVAL '7 days');
-      ALTER TABLE ${SCHEMA}.ev SET (
-        timescaledb.compress,
-        timescaledb.compress_segmentby = 'user_id, subject_type',
-        timescaledb.compress_orderby = 'timestamp DESC'
-      );
-      INSERT INTO ${SCHEMA}.ev VALUES
-        ('2026-01-05', 'u1', 'entity', 'entity.create.completed');
-    `);
+    await sql.unsafe(compressedProbeTableSql(SCHEMA));
     const chunks = await sql<{ c: string }[]>`
       SELECT format('%I.%I', chunk_schema, chunk_name) AS c
       FROM timescaledb_information.chunks
@@ -66,17 +54,7 @@ describe.skipIf(!env.timescale)("event projections (live)", () => {
     expect(chunks).toHaveLength(1);
     await sql`SELECT compress_chunk(${chunks[0]!.c}::regclass)`;
 
-    await sql.unsafe(`
-      CREATE TABLE ${SCHEMA}.seen (id text PRIMARY KEY);
-      CREATE FUNCTION ${SCHEMA}.note() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN
-        INSERT INTO ${SCHEMA}.seen VALUES (NEW.type || '@' || NEW."timestamp"::text);
-        RETURN NULL;
-      END $$;
-      CREATE TRIGGER seen AFTER INSERT ON ${SCHEMA}.ev
-        FOR EACH ROW WHEN (NEW.subject_type = 'ci_run')
-        EXECUTE FUNCTION ${SCHEMA}.note();
-    `);
+    await sql.unsafe(compressedProbeTriggerSql(SCHEMA));
     const compressed = await sql<{ c: string }[]>`
       SELECT format('%I.%I', chunk_schema, chunk_name) AS c
       FROM timescaledb_information.chunks
