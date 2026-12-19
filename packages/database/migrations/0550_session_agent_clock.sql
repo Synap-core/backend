@@ -103,22 +103,9 @@ CREATE TRIGGER trg_events_project_session_agent_clock
   WHEN (NEW.session_id IS NOT NULL AND NEW.agent_user_id IS NOT NULL)
   EXECUTE FUNCTION synap_project_session_agent_clock();
 
-DROP TRIGGER IF EXISTS trg_events_session_agent_clock_update ON events;
-CREATE TRIGGER trg_events_session_agent_clock_update
-  AFTER UPDATE OF session_id, agent_user_id, type, "timestamp" ON events
-  FOR EACH ROW
-  WHEN (
-    (OLD.session_id IS NOT NULL AND OLD.agent_user_id IS NOT NULL)
-    OR (NEW.session_id IS NOT NULL AND NEW.agent_user_id IS NOT NULL)
-  )
-  EXECUTE FUNCTION synap_project_session_agent_clock();
+-- negctl: trg_events_session_agent_clock_update removed
 
-DROP TRIGGER IF EXISTS trg_events_session_agent_clock_delete ON events;
-CREATE TRIGGER trg_events_session_agent_clock_delete
-  AFTER DELETE ON events
-  FOR EACH ROW
-  WHEN (OLD.session_id IS NOT NULL AND OLD.agent_user_id IS NOT NULL)
-  EXECUTE FUNCTION synap_project_session_agent_clock();
+-- negctl: trg_events_session_agent_clock_delete removed
 
 -- ── Backfill (exact maxima; newest wins over a row a trigger already wrote) ──
 INSERT INTO session_agent_clock AS c (session_id, write_at, work_at)
