@@ -304,32 +304,52 @@ export function deriveSessionHolder(
   const { runner: from, ...verdict } = deriveHolderWord({ ...f, runners });
   // Where it runs: the runner the word came from, else the agent's newest
   // (the runners are read most recently seen first).
-  const runner =
-    from ??
-    (verdict.agentUserId
-      ? runners.find((r) => r.agentUserId === verdict.agentUserId)
-      : undefined);
-  if (!runner) return { ...verdict, runner: null };
-  // The run it replaced by its claim, the most recently seen (0510).
+  return {
+    ...verdict,
+    runner: from
+      ? holderRunnerIn(from, runners)
+      : agentRunnerOf(runners, verdict.agentUserId),
+  };
+}
+
+/**
+ * Where an agent runs: its most recently seen runner on the session (the
+ * runners are read most recently seen first; a subagent's never counts),
+ * else none.
+ */
+function agentRunnerOf(
+  runners: ReadonlyArray<HolderFactRunner>,
+  agentUserId: string | null
+): HolderRunner | null {
+  const own = runners.filter((r) => !isSubagentHarness(r.harness));
+  const runner = agentUserId
+    ? own.find((r) => r.agentUserId === agentUserId)
+    : undefined;
+  return runner ? holderRunnerIn(runner, own) : null;
+}
+
+/** The {@link HolderRunner} of one runner, with the run it replaced by its claim (0510). */
+function holderRunnerIn(
+  runner: HolderFactRunner,
+  runners: ReadonlyArray<HolderFactRunner>
+): HolderRunner {
+  // The run it replaced by its claim, the most recently seen.
   const replaced = runner.processId
     ? runners.find((r) => r.fenced?.by === runner.processId)
     : undefined;
   return {
-    ...verdict,
-    runner: {
-      ...holderRunnerOf(runner),
-      ...(replaced
-        ? {
-            tookOver: {
-              epoch: runner.epoch ?? null,
-              from: {
-                computer: replaced.computer ?? null,
-                lastSeenAt: replaced.lastSeenAt,
-              },
+    ...holderRunnerOf(runner),
+    ...(replaced
+      ? {
+          tookOver: {
+            epoch: runner.epoch ?? null,
+            from: {
+              computer: replaced.computer ?? null,
+              lastSeenAt: replaced.lastSeenAt,
             },
-          }
-        : {}),
-    },
+          },
+        }
+      : {}),
   };
 }
 
@@ -547,7 +567,9 @@ export function nameHolder(
  * the agent THE rule names: the latest handed agent that could be waited on,
  * which is the one Needs-you names. The derivation's roster agent may be
  * another one (the starter, or a later hand that cannot be waited on); its
- * runner is then dropped: it is not where the named agent runs. Only those
+ * runner is then replaced by the NAMED agent's newest runner on the session
+ * (`ctx.runners`, the rows the derivation read), so a run that agent did
+ * finish is still told (finding 86dca58d), or none when it never ran. Only those
  * rows are read, per owner; a verdict the rule leaves is kept as derived.
  * THROWS on a failed read: the caller makes those rows `unavailable`, never
  * "stopped".
@@ -555,7 +577,12 @@ export function nameHolder(
 export async function withNobodyRunning(
   verdicts: ReadonlyMap<string, SessionHolderVerdict>,
   ownerOf: ReadonlyMap<string, string>,
-  ctx: { now: Date; database?: typeof db }
+  ctx: {
+    now: Date;
+    /** Each session's runners, as the derivation read them (most recently seen first). */
+    runners: ReadonlyMap<string, ReadonlyArray<HolderFactRunner>>;
+    database?: typeof db;
+  }
 ): Promise<Map<string, SessionHolderVerdict>> {
   const out = new Map(verdicts);
   const byOwner = new Map<string, string[]>();
@@ -586,7 +613,10 @@ export async function withNobodyRunning(
       if (!v) continue;
       out.set(s.id, {
         ...v,
-        runner: v.agentUserId === s.agentUserId ? v.runner : null,
+        runner:
+          v.agentUserId === s.agentUserId
+            ? v.runner
+            : agentRunnerOf(ctx.runners.get(s.id) ?? [], s.agentUserId),
         kind: "person",
         waitKind: "agent_not_running",
         agentUserId: s.agentUserId,
@@ -765,7 +795,7 @@ export async function readSessionHolders(
     const moved = await withNobodyRunning(
       verdicts,
       new Map(open.map((r) => [r.id, r.userId])),
-      { now, database }
+      { now, database, runners: facts.runners }
     );
     for (const [id, v] of moved) verdicts.set(id, v);
   } catch (err) {

@@ -470,6 +470,33 @@ describe("SessionRunSection", () => {
     }
   );
 
+  it("a start fix or no taker leads: the last run is still told, one line, no control (review of #2197)", () => {
+    // A fix sentence leads (its computer is offline), a hand-over is the act.
+    roster(
+      rosterAgent({
+        agentUserId: A,
+        name: "Claude",
+        live: false,
+        wake: { state: "cant_wake", why: "computer_offline", how: null },
+      }),
+      rosterAgent({})
+    );
+    const blocked = ranThenStopped("blocked", "a writable sandbox is needed");
+    let html = render({ holder: blocked });
+    expect(html).toContain('data-run="last-run"');
+    expect(text(html)).toContain(
+      "Its computer is offline. Turn it on, or start Synap on it."
+    );
+    expect(filled(html)).toBe(1);
+    // No agent takes the work: EXPLAIN, with the last run above it.
+    roster(rosterAgent({ allowedWork: ["code"], computer: null }));
+    html = render({ holder: blocked, work: "work-folder" });
+    expect(html).toContain('data-run="explain"');
+    expect(html).toContain('data-run="last-run"');
+    expect(text(html)).not.toContain("Nothing has picked it up");
+    expect(filled(html)).toBe(1);
+  });
+
   it("nobody runs it and no run of it ever was: handed, not started yet", () => {
     roster(rosterAgent({ agentUserId: A, name: "Claude" }), rosterAgent({}));
     for (const owner of [false, true]) {

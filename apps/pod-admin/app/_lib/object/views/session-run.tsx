@@ -19,7 +19,8 @@
  *     agent can't start (the reason's words, never a second mark) and the
  *     agent; under it what really ran: its last run's verdict, when and the
  *     run's own reason ("Last run · Blocked · 5 min ago · …"), or, only when
- *     no run of it ever was, "Nothing has picked it up" (finding 86dca58d);
+ *     no run of it ever was and no fix sentence says more, "Nothing has
+ *     picked it up" (finding 86dca58d);
  *     for the owner the fix as one sentence and ONE filled act: hand
  *     it to another agent that takes the person's work AND this session's
  *     (`agentUsers.roster` `allowedWork` ∋ `sessionWorkProtocol`) through
@@ -691,6 +692,7 @@ function NotRunning({
     return (
       <div className="flex flex-col items-start gap-2" data-run="explain">
         <NotRunningLine view={view} why={why} locale={locale} />
+        {view.lastRun && <SinceHanded view={view} locale={locale} />}
         {fix && <p className="text-[12.5px] text-foreground/65">{fix}</p>}
         <p className="text-[12.5px] text-foreground/75">
           {t("run.noTaker", {
@@ -721,11 +723,9 @@ function NotRunning({
   return (
     <div className="flex flex-col gap-2" data-run="not-running">
       <NotRunningLine view={view} why={why} locale={locale} />
-      {fix ? (
-        <p className="text-[12.5px] text-foreground/65">{fix}</p>
-      ) : (
-        <SinceHanded view={view} locale={locale} />
-      )}
+      {/* What ran, then what to do; "nothing picked it up" only without a fix. */}
+      {(view.lastRun || !fix) && <SinceHanded view={view} locale={locale} />}
+      {fix && <p className="text-[12.5px] text-foreground/65">{fix}</p>}
       {refusalNode}
       <div className="flex flex-wrap items-center gap-2">
         {act(acts.primary, !quiet)}
