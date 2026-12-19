@@ -19,11 +19,11 @@ export const en = {
   "sentence.change": "Change: {what}",
   "partial.deeper": "It goes further than the sentence shows.",
   "partial.steps": "Has steps the sentence can’t show.",
-  "outline.if": "If {condition}",
-  "outline.ifUnnamed": "If its condition holds",
+  "outline.if": "If",
+  "outline.conditionUnnamed": "its condition holds",
   "outline.otherwise": "Otherwise",
   "outline.switchUnnamed": "Depending on what came in",
-  "outline.case": "When {case}",
+  "outline.case": "When",
   "outline.nothing": "Nothing",
   "outline.again": "Goes on to “{step}”",
   "step.processGone":
@@ -58,6 +58,7 @@ export const en = {
   "runs.failed": "Its runs couldn’t be loaded.",
   "runs.tryAgain": "Try again",
   "runs.tally": "{ok} of the latest {n} went through",
+  "runs.failedTally": "{failed} of the latest {n} failed",
   "runs.lastRun": "Last run {when}",
   "runs.nextRun": "Next run {when}",
   "focus.stopped": "Turned off after failing",
@@ -75,8 +76,6 @@ export const en = {
   "reason.budgetNoCause":
     "The process it started stopped at its budget before finishing.",
   "focus.failsOften": "Fails often",
-  "focus.failsOftenHint":
-    "{failed} of the latest {n} runs failed. Look at the failures below to see why.",
   "focus.silent": "Quiet for longer than usual",
   "focus.silentHint":
     "No run since {when}. What sets it off may have stopped: check its trigger.",
@@ -100,11 +99,11 @@ export const fr: Catalog<typeof en> = {
   "sentence.change": "Modifier : {what}",
   "partial.deeper": "Elle va plus loin que ce que la phrase montre.",
   "partial.steps": "A des étapes que la phrase ne peut pas montrer.",
-  "outline.if": "Si {condition}",
-  "outline.ifUnnamed": "Si sa condition est remplie",
+  "outline.if": "Si",
+  "outline.conditionUnnamed": "sa condition est remplie",
   "outline.otherwise": "Sinon",
   "outline.switchUnnamed": "Selon ce qui arrive",
-  "outline.case": "Quand {case}",
+  "outline.case": "Quand",
   "outline.nothing": "Rien",
   "outline.again": "Continue avec « {step} »",
   "step.processGone":
@@ -141,6 +140,7 @@ export const fr: Catalog<typeof en> = {
   "runs.failed": "Ses exécutions n’ont pas pu être chargées.",
   "runs.tryAgain": "Réessayer",
   "runs.tally": "{ok} des {n} dernières ont abouti",
+  "runs.failedTally": "{failed} des {n} dernières ont échoué",
   "runs.lastRun": "Dernière exécution {when}",
   "runs.nextRun": "Prochaine exécution {when}",
   "focus.stopped": "Arrêtée après des échecs",
@@ -159,8 +159,6 @@ export const fr: Catalog<typeof en> = {
   "reason.budgetNoCause":
     "Le processus qu’elle a lancé s’est arrêté à son budget avant de finir.",
   "focus.failsOften": "Échoue souvent",
-  "focus.failsOftenHint":
-    "{failed} des {n} dernières exécutions ont échoué. Les échecs ci-dessous disent pourquoi.",
   "focus.silent": "Silencieuse plus longtemps que d’habitude",
   "focus.silentHint":
     "Aucune exécution depuis {when}. Ce qui la déclenche s’est peut-être arrêté : vérifiez son déclencheur.",

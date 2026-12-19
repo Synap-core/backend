@@ -79,10 +79,8 @@ export function RunsColumn({
             ? {
                 pill: { kind: "stale" as const, label: t("focus.failsOften") },
                 Icon: CircleAlert,
-                text: t("focus.failsOftenHint", {
-                  failed: focus.failed,
-                  n: focus.shown,
-                }),
+                // The count line below says how many failed: one line, not two.
+                text: null,
               }
             : focus.kind === "silent"
               ? {
@@ -135,7 +133,15 @@ export function RunsColumn({
           )}
           {summary.shown > 0 && (
             <p className="text-[12.5px] text-foreground/65">
-              {t("runs.tally", { ok: summary.wentThrough, n: summary.shown })}
+              {focus.kind === "fails_often"
+                ? t("runs.failedTally", {
+                    failed: focus.failed,
+                    n: focus.shown,
+                  })
+                : t("runs.tally", {
+                    ok: summary.wentThrough,
+                    n: summary.shown,
+                  })}
               {" · "}
               {t("runs.lastRun", {
                 when: formatRelative(summary.latest?.startedAt ?? null),

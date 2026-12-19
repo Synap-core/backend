@@ -212,28 +212,23 @@ function OutlineRow({
   onChange?: () => void;
 }) {
   const t = useT(CATALOGS);
-  const branch = "text-[13px] font-medium text-foreground/70";
+  const branch = "text-[13px] text-foreground/70";
   switch (line.kind) {
     case "if":
       return (
-        <p className={branch}>
-          {line.label
-            ? t("outline.if", { condition: midSentence(line.label) })
-            : t("outline.ifUnnamed")}
-        </p>
+        <Branch
+          keyword={t("outline.if")}
+          label={line.label ?? t("outline.conditionUnnamed")}
+        />
       );
     case "otherwise":
-      return <p className={branch}>{t("outline.otherwise")}</p>;
+      return <Branch keyword={t("outline.otherwise")} />;
     case "switch":
       return (
         <p className={branch}>{line.label ?? t("outline.switchUnnamed")}</p>
       );
     case "case":
-      return (
-        <p className={branch}>
-          {t("outline.case", { case: midSentence(line.label) })}
-        </p>
-      );
+      return <Branch keyword={t("outline.case")} label={line.label} />;
     case "nothing":
       return (
         <p className="text-[13px] text-foreground/55">{t("outline.nothing")}</p>
@@ -260,15 +255,27 @@ function OutlineRow({
 type Translate = TFunction<typeof CATALOGS.en>;
 
 /**
- * A label set after "If" / "When": its first word lowered when it is a plain
- * capitalised word ("It merged" → "If it merged"); a name or an acronym
- * ("GitHub", "CI") is kept as written.
+ * A branch line: its keyword (If, Otherwise, When) small and muted like the
+ * clause words, then the author's label exactly as written (a name such as
+ * Bordeaux or GitHub keeps its capitals): never re-cased into a sentence.
  */
-function midSentence(label: string): string {
-  return /^[A-Z](?=[a-z]+\b(?![A-Z])|\s|$)/.test(label) &&
-    !/^[A-Z][a-z]*[A-Z]/.test(label)
-    ? label.charAt(0).toLowerCase() + label.slice(1)
-    : label;
+function Branch({ keyword, label }: { keyword: string; label?: string }) {
+  return (
+    <p className="flex items-baseline gap-1.5 text-[13px] text-foreground/75">
+      <span
+        data-outline-keyword=""
+        className="shrink-0 text-[11px] font-semibold uppercase tracking-wide text-foreground/55"
+      >
+        {keyword}
+      </span>
+      {label !== undefined && (
+        <>
+          {" "}
+          <span className="min-w-0">{label}</span>
+        </>
+      )}
+    </p>
+  );
 }
 
 /** A step's words: a process it starts but cannot name says why. */

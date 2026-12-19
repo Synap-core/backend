@@ -229,13 +229,29 @@ describe("the sentence, edited in place", () => {
     expect(buttons()).toHaveLength(0);
   });
 
-  it("a branch reads as a sentence: a label after If / When starts lower case, a name keeps its capitals", () => {
+  it("a branch line is its keyword as its own element, then the author's label exactly as written", () => {
     draw(MERGED_PR_SETTLES, false);
     const text = host.textContent ?? "";
     expect(text).toContain("A pull request merged");
-    expect(text).toContain("If it merged into the default branch");
-    expect(text).toContain("If its change is not Merged yet");
-    expect(text).not.toContain("If It");
+    const keywords = [...host.querySelectorAll("[data-outline-keyword]")];
+    expect(keywords.map((k) => k.textContent)).toEqual(["If", "If", "If"]);
+    // The label is never re-cased: a name keeps its capitals.
+    expect(keywords.map((k) => k.nextElementSibling?.textContent)).toEqual([
+      "It merged into the default branch",
+      "It has a change",
+      "Its change is not Merged yet",
+    ]);
+  });
+
+  it("a switch's cases read When + the case's label, an Otherwise its keyword alone", () => {
+    draw(PR_MOVES, false);
+    const cases = [...host.querySelectorAll("[data-outline-keyword]")].map(
+      (k) => [k.textContent, k.nextElementSibling?.textContent ?? null]
+    );
+    expect(cases).toEqual([
+      ["When", "“opened:false”"],
+      ["When", "“closed:true”"],
+    ]);
   });
 
   it("a step that starts a process names it, and the name is the door to the process", () => {
