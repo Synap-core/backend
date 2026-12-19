@@ -12,6 +12,8 @@ import {
   afterCreateHref,
   cellAllowed,
   defaultTemplateId,
+  draftForHolder,
+  holderMayNeverExpire,
   keyMintCall,
   keyPageParams,
   keyRequestOutcome,
@@ -143,13 +145,16 @@ describe("under a CLI request's ceiling: narrow, never widen", () => {
   });
 
   it("lifetimes stop at the request's own, and never is not offered", () => {
-    expect(lifetimeChoices(ceiling)).toEqual([1, 30, 90]);
-    expect(lifetimeChoices(undefined)).toContain(null);
+    expect(lifetimeChoices(ceiling, true)).toEqual([1, 30, 90]);
+    expect(lifetimeChoices(undefined, true)).toContain(null);
     expect(
-      lifetimeChoices({
-        ...ceiling,
-        grant: { ...poster.grant, expiresInDays: 7 },
-      })
+      lifetimeChoices(
+        {
+          ...ceiling,
+          grant: { ...poster.grant, expiresInDays: 7 },
+        },
+        true
+      )
     ).toEqual([1, 7]);
   });
 });
@@ -164,5 +169,43 @@ describe("keyRequestOutcome", () => {
     expect(keyRequestOutcome("approved", "Antoine's laptop").body).toContain(
       "Antoine's laptop"
     );
+  });
+});
+
+// Founder, 19 Dec 2026: "never expires" only for a person's own key, never an
+// AI's or an app's. A system key (automation, scripts) and a service key (an
+// outside service) are an app's; the mint doors refuse never for them too.
+describe("never expires: only the person's own key", () => {
+  const never = setKeyGrant(
+    fromPoster,
+    setGrantLifetime(fromPoster.grant, null)
+  );
+
+  it("is offered for the person's own key only", () => {
+    expect(holderMayNeverExpire("person")).toBe(true);
+    expect(holderMayNeverExpire("system")).toBe(false);
+    expect(holderMayNeverExpire("service")).toBe(false);
+    expect(lifetimeChoices(undefined, true)).toContain(null);
+    expect(lifetimeChoices(undefined, false)).not.toContain(null);
+    // The bounded choices stay, whoever holds the key.
+    expect(lifetimeChoices(undefined, false).length).toBeGreaterThan(0);
+  });
+
+  it("a system or service key never mints a never-expiring draft", () => {
+    for (const holder of ["system", "service"] as const) {
+      const fitted = draftForHolder(never, holder);
+      // The door's default (omitted = 90 days), not null.
+      expect(keyMintCall(holder, fitted, WS).input).not.toHaveProperty(
+        "expiresInDays"
+      );
+    }
+  });
+
+  it("the person's own key keeps the never they chose", () => {
+    expect(draftForHolder(never, "person")).toBe(never);
+    expect(
+      keyMintCall("person", draftForHolder(never, "person"), WS).input
+        .expiresInDays
+    ).toBeNull();
   });
 });

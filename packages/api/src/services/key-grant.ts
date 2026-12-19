@@ -34,11 +34,14 @@ import {
   holderOfGrant,
   KEY_USES,
   MAX_GRANT_PERMISSIONS,
+  mayNeverExpire,
   meetScope,
+  NEVER_EXPIRES_PERSON_ONLY,
   parsePlace,
   PlaceError,
   pinningWithin,
   scopesForKey,
+  type KeyLifetimeHolder,
   type KeyUseId,
 } from "@synap-core/types/grants";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
@@ -96,6 +99,31 @@ export const ExpiresInDaysSchema = z
   .max(36_500)
   .nullable()
   .optional();
+
+/**
+ * The lifetime rule every mint door applies before it resolves an expiry:
+ * `null` ("never expires") only for a person's own key (founder, 19 Dec
+ * 2026). An AI's or an app's key asking for it is refused, never quietly
+ * given the default: the caller learns it was not given what it asked for.
+ * Returns the refusal sentence, or null when the lifetime is allowed.
+ */
+export function keyLifetimeRefusal(
+  holder: KeyLifetimeHolder,
+  expiresInDays: number | null | undefined
+): string | null {
+  return expiresInDays === null && !mayNeverExpire(holder)
+    ? NEVER_EXPIRES_PERSON_ONLY
+    : null;
+}
+
+/** `keyLifetimeRefusal` as a tRPC BAD_REQUEST. */
+export function assertKeyLifetime(
+  holder: KeyLifetimeHolder,
+  expiresInDays: number | null | undefined
+): void {
+  const refusal = keyLifetimeRefusal(holder, expiresInDays);
+  if (refusal) throw new TRPCError({ code: "BAD_REQUEST", message: refusal });
+}
 
 /**
  * `uses` on a person's mint: where the key is used (`KEY_USES` ids). The door

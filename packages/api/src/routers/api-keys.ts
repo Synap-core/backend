@@ -51,8 +51,10 @@ import {
   pinGrantToWorkspace,
   FULL_ACCESS_GRANT_LABEL,
   attachGrantOrRevoke,
+  assertKeyLifetime,
   type GrantInput,
 } from "../services/key-grant.js";
+import { isAgentCaller } from "../services/library/agent-door.js";
 import {
   apiKeys,
   workspaceMembers,
@@ -555,6 +557,12 @@ export const apiKeysRouter = router({
     .mutation(async ({ input, ctx }) => {
       const id = randomUUID();
       assertGrantInput(input.grant);
+      // A person's own key may never expire; an AI calling this door may not
+      // make one that does (founder, 19 Dec 2026).
+      assertKeyLifetime(
+        isAgentCaller(ctx) ? "ai" : "person",
+        input.expiresInDays
+      );
       const grant = pinGrantToWorkspace(input.grant, input.workspaceId);
       const scope = input.uses
         ? deriveKeyScopes(input.uses, grant)
@@ -1159,6 +1167,9 @@ export const apiKeysRouter = router({
     .use(requireFreshAuthentication)
     .input(ServiceKeyInputSchema.refine(scopeOrUses, SCOPE_OR_USES))
     .mutation(async ({ input, ctx }) => {
+      // A system key serves automation and scripts: an app's key, so it
+      // always expires (founder, 19 Dec 2026).
+      assertKeyLifetime("app", input.expiresInDays);
       const { scope, grant } = serviceKeyAccess(input);
       const keyPrefix =
         process.env.NODE_ENV === "production"
@@ -1225,6 +1236,9 @@ export const apiKeysRouter = router({
       )
     )
     .mutation(async ({ input, ctx }) => {
+      // A service key is an outside service's (n8n, a site's backend): an
+      // app's key, so it always expires (founder, 19 Dec 2026).
+      assertKeyLifetime("app", input.expiresInDays);
       const { scope, grant } = serviceKeyAccess(input, input.workspaceId);
       const keyPrefix =
         process.env.NODE_ENV === "production"
@@ -1806,6 +1820,10 @@ export const apiKeysRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       assertGrantInput(input.grant);
+      assertKeyLifetime(
+        isAgentCaller(ctx) ? "ai" : "person",
+        input.expiresAt ? undefined : input.expiresInDays
+      );
       const scope = input.uses
         ? deriveKeyScopes(input.uses, input.grant)
         : input.scopes!;

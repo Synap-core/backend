@@ -37,7 +37,9 @@ import {
 import {
   afterCreateHref,
   defaultTemplateId,
+  draftForHolder,
   holderChoices,
+  holderMayNeverExpire,
   keyMintCall,
   keyPageParams,
   keyTemplates,
@@ -103,7 +105,7 @@ export function KeyCreateForm() {
 
   const templateFor = (id: string | null) =>
     id ? templates.find((t) => t.id === id) : undefined;
-  const [draft, setDraft] = useState<KeyDraft>(() => {
+  const [heldDraft, setDraft] = useState<KeyDraft>(() => {
     const t = templateFor(
       params.templateId ?? defaultTemplateId(params.holder)
     );
@@ -139,6 +141,9 @@ export function KeyCreateForm() {
   const createSystem = useCreateSystemKey();
   const createService = useCreateServiceKey();
 
+  // The draft as this holder may mint it: only the person's own key may
+  // never expire (a system or service key falls back to the default).
+  const draft = draftForHolder(heldDraft, holder);
   const validation = validateKeyDraft(draft);
 
   async function submit() {
@@ -224,6 +229,7 @@ export function KeyCreateForm() {
           projects={projects}
           placesFailed={placesFailed}
           pinnedSpace={pinnedSpace}
+          allowNever={holderMayNeverExpire(holder)}
           holderSlot={
             <div className="flex flex-col gap-1.5">
               <span className="text-[12px] font-medium text-foreground/85">

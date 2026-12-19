@@ -356,6 +356,10 @@ export function KeyRequestReview({
                   : null
               }
               ceiling={ceiling}
+              // The key a CLI asks for is the person's own (it acts as
+              // them, approved with their presence): "never" stays theirs to
+              // choose, within the request's ceiling.
+              allowNever
             />
           </AccordionItem>
         </Accordion>

@@ -18,6 +18,7 @@ import {
   attachGrantOrRevoke,
   attachGrantsOrRevoke,
   earlierEnd,
+  keyLifetimeRefusal,
   grantWithinLive,
   liveGrantsOfKey,
   scopesWithinLive,
@@ -1653,7 +1654,8 @@ export function registerSetupRoutes(app: HubHono): void {
         : undefined;
 
     // ── W1: optional grant (pinned to this workspace) + lifetime ─────────────
-    // Lifetime: omitted → 90 days, a number → that many, null → never.
+    // Lifetime: omitted → 90 days, a number → that many; null (never) is
+    // refused below.
     const parsedGrant =
       body.grant === undefined
         ? undefined
@@ -1680,6 +1682,10 @@ export function registerSetupRoutes(app: HubHono): void {
         400
       );
     }
+    // A service key is an app's: it always expires (founder, 19 Dec 2026).
+    // Any active hub-protocol.write key can call this door, an AI's included.
+    const lifetimeRefusal = keyLifetimeRefusal("app", parsedTtl.data);
+    if (lifetimeRefusal) return c.json({ error: lifetimeRefusal }, 400);
     const expiresAt = resolveKeyExpiry(parsedTtl.data);
 
     // ── Scopes: caller-declared, validated; default MINIMAL (never the agent bundle) ──

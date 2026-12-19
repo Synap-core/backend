@@ -14,6 +14,9 @@ import {
   KEY_TEMPLATES,
   grantLifetime,
   isGranted,
+  mayNeverExpire,
+  setGrantLifetime,
+  setKeyGrant,
   toKeyMintInput,
   type GrantCell,
   type GrantRole,
@@ -217,11 +220,38 @@ export function keyUseAllowed(
   return !ceiling || ceiling.uses.includes(use);
 }
 
-/** The lifetime choices (days, then "never"), capped by a ceiling's own lifetime. */
+/**
+ * May this holder's key never expire? Only the person's own key: a system key
+ * (automation, scripts) and a service key (an outside service) are an app's,
+ * and an app's key always expires (founder, 19 Dec 2026). The mint doors
+ * refuse it too; this keeps the page from offering it.
+ */
+export function holderMayNeverExpire(holder: KeyHolder): boolean {
+  return mayNeverExpire(holder === "person" ? "person" : "app");
+}
+
+/**
+ * The draft as this holder may mint it: a "never" it cannot have becomes the
+ * default lifetime (90 days), so switching the holder, or a template that
+ * never expires, never leaves a choice the door would refuse.
+ */
+export function draftForHolder(draft: KeyDraft, holder: KeyHolder): KeyDraft {
+  if (holderMayNeverExpire(holder)) return draft;
+  if (grantLifetime(draft.grant).kind !== "never") return draft;
+  return setKeyGrant(draft, setGrantLifetime(draft.grant, undefined));
+}
+
+/**
+ * The lifetime choices (days, then "never" when `allowNever`), capped by a
+ * ceiling's own lifetime.
+ */
 export function lifetimeChoices(
-  ceiling: KeyCeiling | undefined
+  ceiling: KeyCeiling | undefined,
+  allowNever: boolean
 ): readonly (number | null)[] {
-  const all: (number | null)[] = [...KEY_LIFETIME_CHOICES, null];
+  const all: (number | null)[] = allowNever
+    ? [...KEY_LIFETIME_CHOICES, null]
+    : [...KEY_LIFETIME_CHOICES];
   if (!ceiling) return all;
   const cap = grantLifetime(ceiling.grant);
   if (cap.kind === "never") return all;

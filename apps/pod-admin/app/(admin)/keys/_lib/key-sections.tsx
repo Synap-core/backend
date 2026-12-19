@@ -173,6 +173,12 @@ export interface KeySectionsProps {
   readonly pinnedSpace?: KeyPlace | null;
   /** A CLI request's ceiling: narrow, never widen. */
   readonly ceiling?: KeyCeiling;
+  /**
+   * "Never" is offered as a lifetime: only for a person's own key
+   * (`holderMayNeverExpire`). Default false: an AI's or an app's key always
+   * expires.
+   */
+  readonly allowNever?: boolean;
   /** Rendered at the end of "Name and note" (who holds the key). */
   readonly holderSlot?: ReactNode;
   /** Only these sections are drawn (default: all). */
@@ -199,6 +205,7 @@ function KeySectionsBody(props: KeySectionsProps) {
     placesFailed,
     pinnedSpace,
     ceiling,
+    allowNever = false,
     holderSlot,
   } = props;
   const grant = draft.grant;
@@ -509,6 +516,7 @@ function KeySectionsBody(props: KeySectionsProps) {
         <LifetimePicker
           draft={draft}
           ceiling={ceiling}
+          allowNever={allowNever}
           onChange={(days) => setGrant(setGrantLifetime(grant, days))}
         />
         {grantLifetime(grant).kind === "never" ? (
@@ -568,13 +576,15 @@ function PlacePicker({
 function LifetimePicker({
   draft,
   ceiling,
+  allowNever,
   onChange,
 }: {
   draft: KeyDraft;
   ceiling?: KeyCeiling;
+  allowNever: boolean;
   onChange: (days: number | null) => void;
 }) {
-  const choices = lifetimeChoices(ceiling);
+  const choices = lifetimeChoices(ceiling, allowNever);
   const life = grantLifetime(draft.grant);
   const current = life.kind === "never" ? null : life.days;
   const isChoice = choices.includes(current);

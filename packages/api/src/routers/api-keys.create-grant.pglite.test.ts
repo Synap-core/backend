@@ -1,6 +1,8 @@
 /**
  * W1f — `apiKeys.create` mints a key WITH a grant, and the lifetime is
- * 90 days by default, any custom number of days, or never.
+ * 90 days by default, any custom number of days, or never. "Never" is only
+ * for a person's own key (founder, 19 Dec 2026): a system or service key (an
+ * app's), or a key an AI asks for, is refused it.
  *
  * Through the REAL procedure on PGlite (every @synap/database table). Stubbed:
  * the db handle and the governance gate (a human minting their own key is
@@ -59,6 +61,7 @@ import { is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { GrantRepository } from "@synap/database";
+import { NEVER_EXPIRES_PERSON_ONLY } from "@synap-core/types/grants";
 import { apiKeysRouter } from "./api-keys.js";
 
 const HUMAN = "human-mint";
@@ -199,6 +202,31 @@ describe("key lifetime — 90 days by default, custom, or never", () => {
       expiresInDays: null,
     });
     expect((await keyRow(res.id)).expires_at).toBeNull();
+  });
+
+  it("an AI calling the door cannot make a key that never expires", async () => {
+    const agentCaller = apiKeysRouter.createCaller({
+      db: h.db,
+      authenticated: true,
+      userId: HUMAN,
+      agentUserId: "agent-of-human",
+      keyType: "user_pat",
+    } as never);
+    await expect(
+      agentCaller.create({
+        keyName: "ai never",
+        scope: ["hub-protocol.read"],
+        grant: FULL,
+        expiresInDays: null,
+      })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: NEVER_EXPIRES_PERSON_ONLY,
+    });
+    const minted = await h.client!.query(
+      `select id from api_keys where key_name = 'ai never'`
+    );
+    expect(minted.rows).toHaveLength(0);
   });
 });
 
@@ -361,7 +389,7 @@ describe("system and service keys: a grant (D-2) and one lifetime rule (D-4)", (
       )
     ).rows[0].scope;
 
-  it("an omitted lifetime is 90 days, null is never, as on a person's key", async () => {
+  it("an omitted lifetime is 90 days, and never is refused: a system or service key is an app's", async () => {
     const sys = await caller().createSystemKey({
       keyName: "sys default",
       uses: ["hub"],
@@ -375,12 +403,31 @@ describe("system and service keys: a grant (D-2) and one lifetime rule (D-4)", (
       const exp = new Date((await keyRow(id)).expires_at!).getTime();
       expect(Math.abs(exp - (Date.now() + 90 * DAY))).toBeLessThan(60_000);
     }
-    const never = await caller().createSystemKey({
-      keyName: "sys never",
-      uses: ["hub"],
-      expiresInDays: null,
+    await expect(
+      caller().createSystemKey({
+        keyName: "sys never",
+        uses: ["hub"],
+        expiresInDays: null,
+      })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: NEVER_EXPIRES_PERSON_ONLY,
     });
-    expect((await keyRow(never.id)).expires_at).toBeNull();
+    await expect(
+      caller().adminCreateServiceKey({
+        keyName: "svc never",
+        uses: ["hub"],
+        workspaceId: randomUUID(),
+        expiresInDays: null,
+      })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: NEVER_EXPIRES_PERSON_ONLY,
+    });
+    const minted = await h.client!.query(
+      `select id from api_keys where key_name in ('sys never', 'svc never')`
+    );
+    expect(minted.rows).toHaveLength(0);
   });
 
   it("a grant given is the grant it holds, pinned to the service key's space", async () => {

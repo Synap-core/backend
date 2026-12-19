@@ -339,3 +339,23 @@ export function resolveKeyExpiry(
   const days = expiresInDays ?? DEFAULT_KEY_TTL_DAYS;
   return new Date(now + days * 86_400_000);
 }
+
+/**
+ * Whose key a lifetime rule reads: a person's OWN key (they hold it, it acts
+ * as them), or a key an AI or an app holds (an agent, a computer, a system or
+ * service key, a pipeline).
+ */
+export type KeyLifetimeHolder = "person" | "ai" | "app";
+
+/**
+ * "Never expires" is only for a person's own key, never an AI's or an app's
+ * (founder, 19 Dec 2026). Every other key gets a bounded lifetime: the door's
+ * default when none is asked for.
+ */
+export function mayNeverExpire(holder: KeyLifetimeHolder): boolean {
+  return holder === "person";
+}
+
+/** Why a "never expires" request is refused for an AI's or an app's key. */
+export const NEVER_EXPIRES_PERSON_ONLY =
+  "Only your own key can be set to never expire. A key for an AI or an app needs an end date.";
