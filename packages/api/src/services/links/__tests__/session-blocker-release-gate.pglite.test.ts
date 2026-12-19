@@ -66,7 +66,15 @@ const h = vi.hoisted(() => {
         const schema = await import("@synap/database/schema");
         const client = new PGlite();
         state.client = client as unknown as typeof state.client;
-        state.db = drizzle(client, { schema });
+        const db = drizzle(client, { schema });
+        // PGlite is ONE connection: a transaction whose body reads the module
+        // `db` (the proposal filing does) waits on itself forever. Run the
+        // body on the same handle; atomicity is not under test (as
+        // status-move-grant.pglite.test.ts).
+        (db as unknown as { transaction: unknown }).transaction = async (
+          fn: (tx: unknown) => Promise<unknown>
+        ) => fn(db);
+        state.db = db;
       }
       return state.db;
     },
@@ -572,7 +580,7 @@ describe("every rung reads the cover, and only a release has one", () => {
       fromId: entity,
       toType: "session",
       toId: blocker,
-      linkType: "blocked_by",
+      linkType: "blocked_by" as const,
     };
     expect(sessionBlockerRelease(edge, "delete")).toBeNull();
 
