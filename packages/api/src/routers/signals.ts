@@ -1543,18 +1543,15 @@ async function readLensPage(
           }
         )
       : undefined;
-  const blockingClass = lensClass(blocking, caps.blocking, {
-    // THE needs-you number (`countNeedsYou`), the same the badge shows.
-    total: counts.needsYou,
-    truncated: counts.truncated,
-    byRow: true,
-    failures: attention.failures.blocking,
-  });
   return {
     ...(picks ? { picks } : {}),
-    // The goal and the picture, as the needs-you lens stamps them: read once
-    // for the drawn page rows only (finding 589b8778).
-    blocking: { ...blockingClass, rows: await withGoals(blockingClass.rows) },
+    blocking: lensClass(blocking, caps.blocking, {
+      // THE needs-you number (`countNeedsYou`), the same the badge shows.
+      total: counts.needsYou,
+      truncated: counts.truncated,
+      byRow: true,
+      failures: attention.failures.blocking,
+    }),
     proposed: lensClass(proposed, caps.proposed, {
       truncated: counts.draftsTruncated || attention.notificationsTruncated,
       byRow: true,
