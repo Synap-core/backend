@@ -54,6 +54,11 @@ export const en = {
   "renderer.failed.detail.status": "HTTP status",
   "renderer.failed.detail.message": "Its message",
   "renderer.failed.detail.attempts": "Tries",
+  // Which renderer failed and what it was opened on (lane H, 19 Dec 2026):
+  // the cell's type key and the object's kind and id, so it can be named.
+  "renderer.failed.detail.renderer": "Renderer",
+  "renderer.failed.detail.on": "Opened on",
+  "renderer.failed.detail.onNothing": "nothing",
   "renderer.failed.detail.unusable":
     "The pod answered, but not in a shape this page can use.",
   "renderer.declined.line": "This renderer doesn’t draw this.",
@@ -126,6 +131,9 @@ export const fr: Catalog<typeof en> = {
   "renderer.failed.detail.status": "Statut HTTP",
   "renderer.failed.detail.message": "Son message",
   "renderer.failed.detail.attempts": "Essais",
+  "renderer.failed.detail.renderer": "Moteur d’affichage",
+  "renderer.failed.detail.on": "Ouvert sur",
+  "renderer.failed.detail.onNothing": "rien",
   "renderer.failed.detail.unusable":
     "Le pod a répondu, mais sous une forme que cette page ne peut pas utiliser.",
   "renderer.declined.line": "Ce moteur d’affichage ne dessine pas cet élément.",
