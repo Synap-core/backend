@@ -27,7 +27,10 @@ import { z } from "@hono/zod-openapi";
 import { getRequestGrant } from "@synap/database";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import { INTENT_SLUG_RE } from "@synap/database/schema";
-import { isFencedGrant } from "../../../access/grant-door-fence.js";
+import {
+  FENCED_RAW_VERBS,
+  isFencedGrant,
+} from "../../../access/grant-door-fence.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { assertUserRateLimit } from "../../../middleware/ai-rate-limit.js";
 import {
@@ -39,6 +42,23 @@ import { errCode, resolveActingContext } from "./_shared.js";
 /** Is this request's key bounded by the fence (so it takes the intent form)? */
 export function takesIntentForm(): boolean {
   return isFencedGrant(getRequestGrant());
+}
+
+/**
+ * The marketplace verb a fenced key asks for BY NAME (`FENCED_RAW_VERBS`:
+ * `market.search`, `market.install`), or null. Only a plain `{ verbId, … }`
+ * body: one that also names a skill, a tool or an intent action is not one.
+ * The route still checks the key holds that permission (`grantWriteDenial`).
+ */
+export function fencedRawVerb(raw: unknown): string | null {
+  if (!takesIntentForm() || typeof raw !== "object" || raw === null)
+    return null;
+  const body = raw as Record<string, unknown>;
+  if ("actionId" in body || "skillId" in body || "toolId" in body) return null;
+  return typeof body.verbId === "string" &&
+    FENCED_RAW_VERBS.includes(body.verbId)
+    ? body.verbId
+    : null;
 }
 
 /** One action as a pod app reads it (`IntentActionView`). */
