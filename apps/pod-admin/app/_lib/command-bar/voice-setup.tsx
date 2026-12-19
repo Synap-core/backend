@@ -21,16 +21,18 @@ import {
   PopoverContent,
   PopoverTrigger,
   Spinner,
+  Tooltip,
 } from "@heroui/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Cpu, Laptop, Mic, Plus, type LucideIcon } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useT } from "../../../lib/i18n/locale-provider";
 import { trpc } from "../../../lib/trpc";
-import { useConsoleRole } from "../../(admin)/components/side-nav-role";
+import { useConsoleGate } from "../../(admin)/components/side-nav-role";
 import { AddProviderModal } from "../../(admin)/intelligence/_lib/add-provider-modal";
+import { ICON_TIP, returnFocus } from "./command-bar-model";
 import { VOICE_DOOR_QUERY_KEY } from "./voice-door";
 import { VOICE_SETUP_CATALOGS } from "./voice-setup-copy";
 import {
@@ -50,7 +52,9 @@ function readOf<T>(q: { data: T | undefined; isError: boolean }): Read<T> {
 
 /** The engines this viewer can reach; read only while the list is open. */
 function useVoiceSetup(open: boolean) {
-  const managesProviders = useConsoleRole() === "admin";
+  // What the viewer may open (`useConsoleGate`), not the console they are
+  // shown: an owner with operations off keeps the provider pages and doors.
+  const managesProviders = useConsoleGate() === "admin";
   const providers = trpc.aiProviders.list.useQuery(undefined, {
     enabled: open && managesProviders,
     staleTime: 30_000,
@@ -98,38 +102,52 @@ export function VoiceSetupPopover({
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState<TranscribingPreset | null>(null);
   const setup = useVoiceSetup(open);
+  const door = useRef<HTMLButtonElement | null>(null);
+  // The add form opened as the list closed: the element focus came from is
+  // gone, so its close gives focus back to the door, after the modal's own
+  // restore (as the ⌘K bar does). Once a provider is added the door may give
+  // way to the microphone; `returnFocus` then does nothing.
+  const closeAdding = () => {
+    setAdding(null);
+    requestAnimationFrame(() => returnFocus(door.current));
+  };
 
-  return (
-    <>
-      <Popover placement="bottom-end" isOpen={open} onOpenChange={setOpen}>
-        <PopoverTrigger>
-          {variant === "icon" ? (
-            <Button
-              isIconOnly
-              radius="full"
-              variant="light"
-              size={size}
-              aria-label={t("setup.door")}
-              data-voice-control="setup"
-              isDisabled={isDisabled}
-              className="shrink-0 text-foreground/45"
-            >
-              <Mic className="h-4 w-4" strokeWidth={2} aria-hidden />
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              radius="md"
-              color="primary"
-              data-voice-control="setup"
-              startContent={<Mic className="h-3.5 w-3.5" aria-hidden />}
-            >
-              {t("setup.door")}
-            </Button>
-          )}
-        </PopoverTrigger>
-        <PopoverContent className="w-[min(24rem,calc(100vw-2rem))] items-stretch p-3">
+  const popover = (
+    <Popover placement="bottom-end" isOpen={open} onOpenChange={setOpen}>
+      <PopoverTrigger>
+        {variant === "icon" ? (
+          <Button
+            ref={door}
+            isIconOnly
+            radius="full"
+            variant="light"
+            size={size}
+            aria-label={t("setup.door")}
+            data-voice-control="setup"
+            isDisabled={isDisabled}
+            className="shrink-0 text-foreground/45"
+          >
+            <Mic className="h-4 w-4" strokeWidth={2} aria-hidden />
+          </Button>
+        ) : (
+          // A section's action: quiet, the page's one filled button is
+          // its own (rule ui-composition §0.3, §7).
+          <Button
+            ref={door}
+            size="sm"
+            radius="md"
+            variant="flat"
+            data-voice-control="setup"
+            startContent={<Mic className="h-3.5 w-3.5" aria-hidden />}
+          >
+            {t("setup.door")}
+          </Button>
+        )}
+      </PopoverTrigger>
+      <PopoverContent className="w-[min(24rem,calc(100vw-2rem))] items-stretch p-3">
+        {(titleProps) => (
           <SetupList
+            titleId={titleProps.id}
             view={setup.view}
             onRetry={setup.retry}
             onAdd={(preset) => {
@@ -138,14 +156,33 @@ export function VoiceSetupPopover({
             }}
             onLeave={() => setOpen(false)}
           />
-        </PopoverContent>
-      </Popover>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+
+  return (
+    <>
+      {variant === "icon" ? (
+        // Named in a tooltip like the input's other icon controls (rule
+        // ui-composition §10). On a wrapper: the popover's trigger takes the
+        // button's ref, so a tooltip on the button would have no anchor.
+        <Tooltip
+          content={t("setup.door")}
+          {...ICON_TIP}
+          isDisabled={open || isDisabled}
+        >
+          <span className="inline-flex shrink-0">{popover}</span>
+        </Tooltip>
+      ) : (
+        popover
+      )}
       {adding ? (
         <AddProviderModal
           preset={adding}
-          onClose={() => setAdding(null)}
+          onClose={closeAdding}
           onAdded={() => {
-            setAdding(null);
+            closeAdding();
             void queryClient.invalidateQueries({
               queryKey: VOICE_DOOR_QUERY_KEY,
             });
@@ -157,11 +194,14 @@ export function VoiceSetupPopover({
 }
 
 function SetupList({
+  titleId,
   view,
   onRetry,
   onAdd,
   onLeave,
 }: {
+  /** The popover's title id: its dialog is named by the title. */
+  titleId?: string;
   view: VoiceSetupView;
   onRetry: () => void;
   onAdd: (preset: TranscribingPreset) => void;
@@ -173,7 +213,7 @@ function SetupList({
   return (
     <div className="flex flex-col gap-3" data-voice-setup={view.state}>
       <div className="flex flex-col gap-0.5 px-1">
-        <p className="text-[13.5px] font-medium text-foreground">
+        <p id={titleId} className="text-[13.5px] font-medium text-foreground">
           {t("setup.title")}
         </p>
         <p className="text-[12px] text-foreground/65">{t("setup.lead")}</p>
@@ -185,7 +225,10 @@ function SetupList({
         </p>
       ) : view.state === "failed" ? (
         <div className="flex flex-wrap items-center gap-2 px-1">
-          <p className="text-[12.5px] text-status-down">{t("setup.failed")}</p>
+          {/* Announced when it appears, as `ResourceRowError` does. */}
+          <p role="alert" className="text-[12.5px] text-status-down">
+            {t("setup.failed")}
+          </p>
           <Button size="sm" variant="light" radius="md" onPress={onRetry}>
             {t("setup.retry")}
           </Button>
