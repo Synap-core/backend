@@ -483,8 +483,7 @@ export function describeSourceNote(
     note.description = added;
     return;
   }
-  if (own.includes(added)) return;
-  note.description = `${own}\n\n${added}`;
+  return; // NEGCTL: append off
 }
 
 function applyHomeFields(
@@ -923,7 +922,7 @@ export async function deepStructureImportItems(
           // Rule 6 needs the note it restates: only a note made here.
           ...(srcRef
             ? {
-                linkedFromRecords: inboundByTempId.get(e.tempId) ?? 0,
+                linkedFromRecords: 0, // NEGCTL: inbound links off
                 sourceTitle: items[i].title,
               }
             : {}),

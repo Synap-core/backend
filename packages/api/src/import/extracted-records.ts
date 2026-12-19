@@ -1021,7 +1021,7 @@ export function reviewExtractedRecord(
     if (!isOrganisationName(record.title)) {
       // A loosely written name is still one when its text says it is an
       // organisation (finding 4007fd28).
-      if (!(isLooseName(record.title) && evidence())) retype("note");
+      retype("note"); // NEGCTL: rule 1 loose-name escape off
     } else if (!evidence()) {
       const product = hasProductEvidence(record.title, text(), source)
         ? productKindOf(context.kinds, validSlugs)
@@ -1085,6 +1085,7 @@ export function reviewExtractedRecord(
   // 6. The note itself restated: not made, its links and description go to
   // the note (`import-deep.ts`).
   if (
+    false && // NEGCTL: rule 6 off
     restatesSourceNote({
       slug,
       title: record.title,
