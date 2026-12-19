@@ -7,10 +7,7 @@
  * an AI), so "what to fix" is the honest version: the latest failure's reason
  * and a door to that run, or the automation's own error when the pod turned
  * it off. Run states come from the shared declaration
- * (`AUTOMATION_RUN_STATUS_DECLARATION`), never a local list. "Fails often" is
- * the Engine map's own rule (`engineAttentionOf`, the "N fail often" count of
- * its river), applied to the runs read here so the verdict agrees with the
- * tally drawn under it: never a second threshold.
+ * (`AUTOMATION_RUN_STATUS_DECLARATION`), never a local list.
  *
  * Pure: no React, no tRPC.
  */
@@ -18,10 +15,7 @@ import {
   AUTOMATION_RUN_STATUS_DECLARATION,
   type AutomationRunStatusValue,
 } from "@synap-core/types/units";
-import { readChildFailure, ruleSilence } from "@synap-core/types/automations";
-import type { TFunction } from "@synap-core/types/i18n";
-import type { CATALOGS } from "./copy";
-import { engineAttentionOf } from "@synap-core/types/cell-bridge";
+import { ruleSilence } from "@synap-core/types/automations";
 
 /** A run as `automations.listRuns` returns it (only what is read here). */
 export interface RunRow {
@@ -43,14 +37,9 @@ export interface RunsSubject {
 /** What the column leads with: the one thing to look at, or that all is well. */
 export type RunsFocus =
   /** The pod turned it off after failures: its error, and Turn on in the header. */
-  | { kind: "stopped"; reason: FailureReason | null }
+  | { kind: "stopped"; reason: string | null }
   /** The newest finished run failed: its reason and a door to it. */
-  | { kind: "latest_failed"; run: RunRow; reason: FailureReason | null }
-  /**
-   * Among the runs read, enough failed that the Engine map's rule calls it
-   * "fails often" (`engineAttentionOf`), though the newest one went through.
-   */
-  | { kind: "fails_often"; failed: number; shown: number }
+  | { kind: "latest_failed"; run: RunRow; reason: string | null }
   /** It usually runs and has been quiet far longer than usual. */
   | { kind: "silent"; quietForMs: number }
   /** The runs read went through: nothing to fix. */
@@ -80,71 +69,14 @@ function categoryOf(status: string) {
     : null;
 }
 
-/**
- * Why a run failed: its own error, or the processes it started that failed
- * (`readChildFailure`, the one rule the parent settle writes them with), led
- * by the first one's own error. Null when it left no reason.
- */
-export type FailureReason =
-  | { kind: "own"; text: string }
-  | {
-      kind: "child";
-      /** Every failed process stopped at its budget. */
-      budget: boolean;
-      failed: number;
-      total: number;
-      /** The first failed process's own error, whole; null when it left none. */
-      cause: string | null;
-    };
-
-/** One line, cut long. */
-function oneLine(text: string): string {
-  const line = text.split("\n")[0]!.trim();
-  return line.length > 200 ? `${line.slice(0, 199)}…` : line;
-}
-
-/** A failed run's reason (see `FailureReason`), or null when it left none. */
+/** A failed run's reason: its error, one line, or null when it left none. */
 export function failureReason(run: {
   errorMessage?: string | null;
-}): FailureReason | null {
+}): string | null {
   const text = run.errorMessage?.trim();
   if (!text) return null;
-  const child = readChildFailure(text);
-  if (child) {
-    return {
-      kind: "child",
-      budget: child.kind === "budget",
-      failed: child.failed,
-      total: child.total,
-      // In full: the page wraps it, the run holds the rest.
-      cause: child.cause ? child.cause.replace(/\s+/g, " ") : null,
-    };
-  }
-  return { kind: "own", text: oneLine(text) };
-}
-
-/**
- * A failure's reason in words: its own error, or the process it started that
- * failed, led by that process's own error. Null when it left none.
- */
-export function reasonWords(
-  reason: FailureReason | null,
-  t: TFunction<typeof CATALOGS.en>
-): string | null {
-  if (!reason) return null;
-  if (reason.kind === "own") return reason.text;
-  const { cause, failed, total } = reason;
-  if (reason.budget) {
-    return cause
-      ? t("reason.budgetCause", { cause })
-      : t("reason.budgetNoCause");
-  }
-  if (total > 1) {
-    return cause
-      ? t("reason.childrenCause", { failed, total, cause })
-      : t("reason.childrenNoCause", { failed, total });
-  }
-  return cause ? t("reason.childCause", { cause }) : t("reason.childNoCause");
+  const line = text.split("\n")[0]!.trim();
+  return line.length > 200 ? `${line.slice(0, 199)}…` : line;
 }
 
 function startedAtMs(run: RunRow): number {
@@ -191,22 +123,6 @@ export function runsSummary(
   }
   if (sorted.length === 0) {
     return { ...summary, focus: { kind: "never_ran" } };
-  }
-  if (
-    engineAttentionOf({
-      status: subject.status,
-      health: null,
-      runs: { total: sorted.length, failed: failures.length, lastAt: null },
-    }) === "warning"
-  ) {
-    return {
-      ...summary,
-      focus: {
-        kind: "fails_often",
-        failed: failures.length,
-        shown: sorted.length,
-      },
-    };
   }
   const silence = ruleSilence({
     status: subject.status,

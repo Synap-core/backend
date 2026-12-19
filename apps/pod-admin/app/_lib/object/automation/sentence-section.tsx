@@ -11,13 +11,8 @@
  * change applies at once and says what changed (the way to act "do it and
  * show me"); an agent's key gets "proposed", said as sent for review.
  *
- * The Then is the whole graph as an outline, read-only: "If" / "Otherwise",
- * one line per case, each followed by its steps one level in
- * (`readAutomationSentence`'s `outline`). A step that starts a process names
- * it, and the name is the door to the process. Only the steps of one straight
- * line are changed in place, as before. What the outline cannot show (past
- * its cap, or a step nothing reaches) is never hidden: ONE line says so, with
- * a door to the Map tab (`?tab=map`).
+ * What the sentence cannot show is never hidden: ONE line says so, with a door
+ * to the Map tab (`?tab=map`).
  */
 
 import {
@@ -28,7 +23,6 @@ import {
   SelectItem,
   Textarea,
 } from "@heroui/react";
-import type { TFunction } from "@synap-core/types/i18n";
 import { GitBranch, Pencil } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
@@ -36,7 +30,6 @@ import { useMemo, useState, type ReactNode } from "react";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
 import { ErrorNote } from "../../copy-button";
-import { objectPage } from "../content/markdown-model";
 import { OBJECT_TAB_PARAM } from "../object-page";
 import { CATALOGS } from "./copy";
 import {
@@ -49,12 +42,8 @@ import {
   withField,
   withoutStep,
   type AutomationSentenceSource,
-  type OutlineLine,
-  type ProcessNames,
   type ScheduleChoice,
-  type SentencePartial,
   type SentenceSave,
-  type StepProcess,
   type ThenLine,
 } from "./sentence-model";
 
@@ -67,19 +56,16 @@ export function SentenceSection({
   id,
   automation,
   editable,
-  processNames,
 }: {
   id: string;
   automation: AutomationSentenceSource;
   /** The console's own page: the person may change it in place. */
   editable: boolean;
-  /** The names of the processes its steps start (one read for the page). */
-  processNames: ProcessNames;
 }) {
   const t = useT(CATALOGS);
   const sentence = useMemo(
-    () => readAutomationSentence(automation, processNames),
-    [automation, processNames]
+    () => readAutomationSentence(automation),
+    [automation]
   );
   const [open, setOpen] = useState<Open>(null);
   const timezone =
@@ -127,53 +113,37 @@ export function SentenceSection({
           </Clause>
         )}
         <Clause word={t("sentence.then")}>
-          <div className="flex flex-col gap-1.5">
-            {sentence.outline.length === 0 && !sentence.partial && (
+          <div className="flex flex-col gap-2">
+            {sentence.then.length === 0 && !sentence.partial && (
               <p className="text-[13px] text-foreground/65">
                 {t("sentence.thenNone")}
               </p>
             )}
-            {sentence.outline.map((line, index) => {
-              const edit = line.kind === "step" ? line.edit : null;
-              return (
-                <div
-                  key={`${line.kind}:${"nodeId" in line ? line.nodeId : ""}:${index}`}
-                  style={{ marginInlineStart: `${line.depth * 1.25}rem` }}
-                  className={
-                    line.depth > 0
-                      ? "border-l border-foreground/[0.1] pl-3"
+            {sentence.then.map((line) =>
+              open?.kind === "step" && open.nodeId === line.nodeId ? (
+                <StepEdit
+                  key={line.nodeId}
+                  id={id}
+                  automation={automation}
+                  line={line}
+                  canRemove={
+                    sentence.canRemoveSteps && sentence.then.length > 1
+                  }
+                  actions={sentence.actions}
+                  onDone={() => setOpen(null)}
+                />
+              ) : (
+                <Line
+                  key={line.nodeId}
+                  words={line.words}
+                  onChange={
+                    editable && open === null && stepIsEditable(line, sentence)
+                      ? () => setOpen({ kind: "step", nodeId: line.nodeId })
                       : undefined
                   }
-                >
-                  {edit &&
-                  open?.kind === "step" &&
-                  open.nodeId === edit.nodeId ? (
-                    <StepEdit
-                      id={id}
-                      automation={automation}
-                      line={edit}
-                      canRemove={
-                        sentence.canRemoveSteps && sentence.then.length > 1
-                      }
-                      actions={sentence.actions}
-                      onDone={() => setOpen(null)}
-                    />
-                  ) : (
-                    <OutlineRow
-                      line={line}
-                      onChange={
-                        edit &&
-                        editable &&
-                        open === null &&
-                        stepIsEditable(edit, sentence)
-                          ? () => setOpen({ kind: "step", nodeId: edit.nodeId })
-                          : undefined
-                      }
-                    />
-                  )}
-                </div>
-              );
-            })}
+                />
+              )
+            )}
             {sentence.partial && <PartialLine partial={sentence.partial} />}
           </div>
         </Clause>
@@ -203,133 +173,11 @@ function Clause({ word, children }: { word: string; children: ReactNode }) {
   );
 }
 
-/** One line of the Then outline. */
-function OutlineRow({
-  line,
-  onChange,
-}: {
-  line: OutlineLine;
-  onChange?: () => void;
-}) {
-  const t = useT(CATALOGS);
-  const branch = "text-[13px] font-medium text-foreground/70";
-  switch (line.kind) {
-    case "if":
-      return (
-        <p className={branch}>
-          {line.label
-            ? t("outline.if", { condition: line.label })
-            : t("outline.ifUnnamed")}
-        </p>
-      );
-    case "otherwise":
-      return <p className={branch}>{t("outline.otherwise")}</p>;
-    case "switch":
-      return (
-        <p className={branch}>{line.label ?? t("outline.switchUnnamed")}</p>
-      );
-    case "case":
-      return (
-        <p className={branch}>{t("outline.case", { case: line.label })}</p>
-      );
-    case "nothing":
-      return (
-        <p className="text-[13px] text-foreground/55">{t("outline.nothing")}</p>
-      );
-    case "again":
-      return (
-        <p className="text-[13px] text-foreground/65">
-          {t("outline.again", { step: line.words })}
-        </p>
-      );
-    case "step": {
-      const words = stepWords(line.words, line.process, t);
-      return (
-        <Line
-          words={words}
-          content={processDoor(words, line.process)}
-          onChange={onChange}
-        />
-      );
-    }
-  }
-}
-
-type Translate = TFunction<typeof CATALOGS.en>;
-
-/** A step's words: a process it starts but cannot name says why. */
-function stepWords(
-  words: string,
-  process: StepProcess | null,
-  t: Translate
-): string {
-  if (!process || process.state === "named") return words;
-  return t(
-    process.state === "gone"
-      ? "step.processGone"
-      : process.state === "unread"
-        ? "step.processUnread"
-        : "step.processLoading",
-    { verb: words }
-  );
-}
-
-/** The words with the process's name as the door to its page, or null. */
-function processDoor(
-  words: string,
-  process: StepProcess | null
-): ReactNode | null {
-  if (process?.state !== "named" || !process.name || !process.id) return null;
-  const href = objectPage("playbook", process.id);
-  const quoted = `“${process.name}”`;
-  const at = words.lastIndexOf(quoted);
-  if (!href || at < 0) return null;
-  return (
-    <>
-      {words.slice(0, at)}“
-      <Link
-        href={href}
-        className="font-medium text-primary underline-offset-4 hover:underline"
-      >
-        {process.name}
-      </Link>
-      ”{words.slice(at + quoted.length)}
-    </>
-  );
-}
-
 /** A clause's words; the door to change it when the person may. */
-function Line({
-  words,
-  content,
-  onChange,
-}: {
-  words: string;
-  /** The words with a door inside (a process's name); else the plain words. */
-  content?: ReactNode | null;
-  onChange?: () => void;
-}) {
+function Line({ words, onChange }: { words: string; onChange?: () => void }) {
   const t = useT(CATALOGS);
   if (!onChange) {
-    return <p className="text-[13.5px] text-foreground">{content ?? words}</p>;
-  }
-  if (content) {
-    // A door inside the words: the change door is its own button beside them.
-    return (
-      <div className="flex items-start gap-2">
-        <p className="min-w-0 flex-1 text-[13.5px] text-foreground">
-          {content}
-        </p>
-        <button
-          type="button"
-          onClick={onChange}
-          aria-label={t("sentence.change", { what: words })}
-          className="rounded-small p-0.5 text-foreground/40 outline-none hover:bg-foreground/[0.05] hover:text-foreground/70 focus-visible:ring-2 focus-visible:ring-primary"
-        >
-          <Pencil aria-hidden className="h-3.5 w-3.5" />
-        </button>
-      </div>
-    );
+    return <p className="text-[13.5px] text-foreground">{words}</p>;
   }
   return (
     <button
@@ -350,7 +198,7 @@ function Line({
 }
 
 /** The one line that says the rest is on the map, and its door. */
-function PartialLine({ partial }: { partial: SentencePartial }) {
+function PartialLine({ partial }: { partial: "branches" | "steps" }) {
   const t = useT(CATALOGS);
   const pathname = usePathname();
   const search = useSearchParams();
@@ -366,7 +214,7 @@ function PartialLine({ partial }: { partial: SentencePartial }) {
         className="h-3.5 w-3.5 shrink-0 text-foreground/50"
       />
       <span>
-        {t(partial === "deeper" ? "partial.deeper" : "partial.steps")}
+        {t(partial === "branches" ? "partial.branches" : "partial.steps")}
       </span>
       <Link
         href={href}

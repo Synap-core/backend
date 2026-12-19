@@ -223,7 +223,7 @@ export function ruleWhenWords(
 ): RuleWhenWords {
   const config = triggerConfig ?? {};
   const none = { noun: null, service: null, watches: [], onlyIf: [] };
-  const authored = storedLabelWords(triggerLabel);
+  void triggerLabel;
   if (triggerType === "manual") return { text: "When you run it", ...none };
   if (triggerType === "webhook")
     return { text: "When a webhook arrives", ...none };
@@ -241,7 +241,7 @@ export function ruleWhenWords(
   }
   if (triggerType !== "event") {
     return {
-      text: authored ?? (fallback?.trim() || humanizeToken(triggerType)),
+      text: fallback?.trim() || humanizeToken(triggerType),
       ...none,
     };
   }
@@ -259,7 +259,6 @@ export function ruleWhenWords(
   if (!firstParty) {
     return {
       text:
-        authored ??
         (pattern
           ? `${humanizeToken(pattern.replace(/\./g, "_"))} is recorded`
           : "An event happens"),
