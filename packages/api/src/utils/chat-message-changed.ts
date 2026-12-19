@@ -45,3 +45,35 @@ export function emitChatMessageChanged(input: {
 }): void {
   emitChatEvent(chatMessageChangedBroadcast(input));
 }
+
+/**
+ * The broadcast of a change the POD wrote on a message (a question's answer
+ * stamp, a route choice settled, a relay dropped): no person acted on the
+ * channel, so the channel is named EXPLICITLY (the server wrote the row it
+ * names, nothing caller-shaped reaches it) and the broadcast door fans it out
+ * to the channel's readers. Content-free, like every message change.
+ */
+export function podMessageChangedBroadcast(input: {
+  channelId: string;
+  messageId: string;
+  change: FrameRoomMessageChange;
+}): ChatBroadcastOptions {
+  return {
+    event: SERVER_CONVERSATION_EVENTS.CHAT_MESSAGE_CHANGED,
+    data: {
+      channelId: input.channelId,
+      messageId: input.messageId,
+      change: input.change,
+    },
+    channelId: input.channelId,
+  };
+}
+
+/** Tell the channel's readers the pod changed one of its messages (fire and forget). */
+export function emitPodMessageChanged(input: {
+  channelId: string;
+  messageId: string;
+  change: FrameRoomMessageChange;
+}): void {
+  emitChatEvent(podMessageChangedBroadcast(input));
+}

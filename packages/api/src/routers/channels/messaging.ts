@@ -495,9 +495,18 @@ export const messagingProcedures = {
             })
           );
         }
-        return facts;
+        return { facts, ids: deleted.map((row) => row.id) };
       });
-      await dispatchOwed(owed);
+      await dispatchOwed(owed.facts);
+      // The room's live readers drop each message it deleted.
+      for (const messageId of owed.ids) {
+        emitChatMessageChanged({
+          channelId: input.channelId,
+          messageId,
+          change: "deleted",
+          userId: ctx.userId,
+        });
+      }
 
       return { ok: true };
     }),
@@ -586,6 +595,14 @@ export const messagingProcedures = {
         .update(messages)
         .set({ metadata: merged as any })
         .where(eq(messages.id, input.messageId));
+      // A metadata change re-reads the message (`edited`: the room's
+      // `message-changed` kinds name no metadata change of their own).
+      emitChatMessageChanged({
+        channelId: input.channelId,
+        messageId: input.messageId,
+        change: "edited",
+        userId: ctx.userId,
+      });
 
       return { ok: true };
     }),
@@ -782,12 +799,11 @@ export const messagingProcedures = {
    * Unlike `patchMessageMetadata` (owner-only, for personal feed actions), a pin
    * belongs to the SHARED channel surface: Rooms are multi-party `agent_collab`
    * channels where any workspace member — not just the creator — may pin. Authz
-   * therefore MIRRORS the READ gate in `listPinnedMessages`: after loading the
-   * message we load its channel through the canonical `channelVisibilityWhere`
-   * predicate and reject (NOT_FOUND / access denied) if it isn't visible — the
-   * same gate `getMessages` / `getTimeline` use. Soft-deleted messages are
-   * rejected. The `metadata.pinned` flag is MERGED into the existing JSONB (the
-   * same technique `patchMessageMetadata` uses) so sibling keys are preserved.
+   * therefore MIRRORS the READ gate in `listPinnedMessages`: the message goes
+   * through `readableMessageOrThrow` (its channel through the canonical
+   * `channelVisibilityWhere` predicate), else NOT_FOUND. Soft-deleted
+   * messages are rejected. The `metadata.pinned` flag is written in place
+   * (`jsonb_set`), so sibling keys are preserved even under a concurrent write.
    */
   setMessagePinned: protectedProcedure
     .input(
@@ -797,39 +813,18 @@ export const messagingProcedures = {
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const msg = await db.query.messages.findFirst({
-        where: eq(messages.id, input.messageId),
-      });
-      if (!msg || msg.deletedAt) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Message not found",
-        });
-      }
+      // A live message of a room the caller reads (the read gate every
+      // write on ONE message goes through), else NOT_FOUND.
+      const msg = await readableMessageOrThrow(ctx.userId, input.messageId);
 
-      const channel = await db.query.channels.findFirst({
-        where: and(
-          eq(channels.id, msg.channelId),
-          channelVisibilityWhere(ctx.userId)
-        ),
-      });
-      if (!channel) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Channel not found or access denied",
-        });
-      }
-
-      const existing = (msg.metadata ?? {}) as Record<string, unknown>;
-      const merged: Record<string, unknown> = {};
-      for (const k of Object.keys(existing)) {
-        merged[k] = existing[k];
-      }
-      merged.pinned = input.pinned;
-
+      // ONE key written in place (`jsonb_set`), never a read-merge-write of
+      // the whole metadata: a concurrent stamp on a sibling key (a reaction's,
+      // a question's answer) is never written back over.
       const [updated] = await db
         .update(messages)
-        .set({ metadata: merged as any })
+        .set({
+          metadata: drizzleSql`jsonb_set(coalesce(${messages.metadata}, '{}'::jsonb), '{pinned}', ${input.pinned ? drizzleSql`'true'::jsonb` : drizzleSql`'false'::jsonb`}, true)`,
+        })
         .where(eq(messages.id, input.messageId))
         .returning();
       emitChatMessageChanged({
@@ -843,8 +838,13 @@ export const messagingProcedures = {
     }),
 
   /**
-   * Toggle an emoji reaction on a message. Idempotent: reacting again removes
-   * the reaction. Returns the new state so optimistic UI can verify.
+   * Toggle an emoji reaction on a message, or set it (`on`). With `on` the
+   * door is IDEMPOTENT: `on: true` twice is one reaction, `on: false` twice
+   * none, so a double send or a race neither undoes it nor fails. Without
+   * `on` (older clients) reacting again removes the reaction, as before.
+   * Two concurrent adds never fail on the unique (message, person, emoji):
+   * the second is a no-op (`onConflictDoNothing`). Returns the state reached
+   * so optimistic UI can verify.
    *
    * Only on a message the caller may read: a live message of a channel the
    * canonical `channelVisibilityWhere` predicate lets them see (the read gate
@@ -857,41 +857,51 @@ export const messagingProcedures = {
       z.object({
         messageId: z.string().uuid(),
         emoji: z.string().min(1).max(12),
+        /** The state wanted: true = reacted, false = not. Absent: toggle. */
+        on: z.boolean().optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
       const msg = await readableMessageOrThrow(ctx.userId, input.messageId);
-      const existing = await db.query.messageReactions.findFirst({
-        where: and(
-          eq(messageReactions.messageId, input.messageId),
-          eq(messageReactions.userId, ctx.userId),
-          eq(messageReactions.emoji, input.emoji)
-        ),
-      });
+      const mine = and(
+        eq(messageReactions.messageId, input.messageId),
+        eq(messageReactions.userId, ctx.userId),
+        eq(messageReactions.emoji, input.emoji)
+      );
+      const wanted =
+        input.on ??
+        !(await db.query.messageReactions.findFirst({
+          where: mine,
+          columns: { id: true },
+        }));
       // The room hears the change (its readers only: the broadcast door
-      // fans out only when this person reads the message's channel).
-      // The channel is the one the readership check read.
-      const changed = async () => {
+      // fans out only when this person reads the message's channel), and
+      // only when something changed.
+      const changed = () =>
         emitChatMessageChanged({
           channelId: msg.channelId,
           messageId: input.messageId,
           change: "reaction",
           userId: ctx.userId,
         });
-      };
-      if (existing) {
-        await db
+      if (!wanted) {
+        const removed = await db
           .delete(messageReactions)
-          .where(eq(messageReactions.id, existing.id));
-        await changed();
+          .where(mine)
+          .returning({ id: messageReactions.id });
+        if (removed.length > 0) changed();
         return { action: "removed" as const };
       }
-      await db.insert(messageReactions).values({
-        messageId: input.messageId,
-        userId: ctx.userId,
-        emoji: input.emoji,
-      });
-      await changed();
+      const added = await db
+        .insert(messageReactions)
+        .values({
+          messageId: input.messageId,
+          userId: ctx.userId,
+          emoji: input.emoji,
+        })
+        .onConflictDoNothing()
+        .returning({ id: messageReactions.id });
+      if (added.length > 0) changed();
       return { action: "added" as const };
     }),
 
