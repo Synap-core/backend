@@ -27,10 +27,6 @@ import {
   podDocumentScopeFloor,
   resolveDocumentScopeFields,
 } from "../../../services/document-scope/document-scope.js";
-import {
-  DocumentReleaseError,
-  promoteDocumentVersion,
-} from "../../../services/document-versions/promote-release.js";
 import { releaseRequestView } from "@synap-core/types/proposals/readings";
 
 /** The `metadata.reads` an approved html page stores, re-checked. */
@@ -293,6 +289,11 @@ export function registerDocumentExecutors(): void {
             "This release request names no version, so nothing was released.",
         });
       }
+      // Loaded here, not at module load: the promote core pulls in the
+      // access layer and the schema, which this module (every document
+      // executor) does not need until a release is approved.
+      const { DocumentReleaseError, promoteDocumentVersion } =
+        await import("../../../services/document-versions/promote-release.js");
       let promoted: Awaited<ReturnType<typeof promoteDocumentVersion>>;
       try {
         promoted = await promoteDocumentVersion({
