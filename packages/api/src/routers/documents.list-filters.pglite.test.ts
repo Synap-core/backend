@@ -44,21 +44,9 @@ vi.mock("../utils/split-brain-service.js", async (importOriginal) => {
   return { ...actual, isPodReadOnly: async () => false };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { documentsRouter } from "./documents.js";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
 const OWNER = "user-docs-owner";
@@ -169,11 +157,8 @@ const DOCS: Doc[] = [
 const VIEWER_READS = DOCS.filter((d) => d.ws === WS_A).map((d) => d.title);
 
 beforeAll(async () => {
-  const tables = (Object.values(schema) as unknown[]).filter(
-    (v): v is PgTable =>
-      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
-  );
-  for (const t of tables) await h.client!.exec(ddlFor(t));
+  // Every schema table, derived from the Drizzle schema (the shared helper).
+  await h.client!.exec(pgliteAllTablesDdl());
 
   for (const u of [OWNER, VIEWER, STRANGER, MEMBER]) {
     await q(`insert into users (id, user_type) values ($1, 'human')`, [u]);
