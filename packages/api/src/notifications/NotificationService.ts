@@ -184,6 +184,15 @@ export interface CreateNotificationInput {
   groupKey?: string;
   expiresAt?: Date;
   /**
+   * WHOSE ACTION RAISED THE NOTICE: the `notification.created` fact's actor
+   * and the session it belongs to. The recipient (`userId`) owns the row and
+   * the fact (its read floor) and is named in the fact's data
+   * (`recipientUserId`); it is never the actor of an agent's notice. Absent:
+   * the request's acting agent, no session.
+   */
+  cause?: { agentUserId?: string | null; sessionId?: string | null };
+
+  /**
    * The row's level when the PRODUCER derived one (a needs-you ask's P-level,
    * `NEEDS_YOU_PRIORITY_NOTIFICATION_LEVEL`); else the registry's. Stored on
    * `notifications.priority` and sent to the bell; no push decision reads it.
@@ -835,7 +844,15 @@ export const NotificationService = {
               notificationId: written.id,
               notificationType: input.type,
               category: def.category,
+              recipientUserId: input.userId,
             },
+            // The cause's actor and session (`cause`), never the recipient:
+            // an agent's proposal raised its notice inside the agent's
+            // session, and the fact named the person told, with no session.
+            ...(input.cause?.agentUserId
+              ? { agentUserId: input.cause.agentUserId }
+              : {}),
+            sessionId: input.cause?.sessionId ?? null,
             source: "system",
             delivery: "full",
           }),
@@ -1216,6 +1233,8 @@ export const NotificationService = {
     proposalType: string;
     description?: string;
     agentUserId?: string;
+    /** The session the proposal was filed in (its cause's). */
+    sessionId?: string | null;
     workspaceUrl?: string;
   }): Promise<void> {
     await NotificationService.create({
@@ -1233,6 +1252,7 @@ export const NotificationService = {
       groupKey: opts.agentUserId
         ? `${opts.workspaceId}:proposal.created:${opts.agentUserId}`
         : undefined,
+      cause: { agentUserId: opts.agentUserId, sessionId: opts.sessionId },
     });
   },
 
@@ -1252,6 +1272,8 @@ export const NotificationService = {
     proposalType: string;
     description?: string;
     agentUserId?: string;
+    /** The session the proposal was filed in (its cause's). */
+    sessionId?: string | null;
   }): Promise<void> {
     for (const userId of opts.recipientUserIds) {
       await NotificationService.create({
@@ -1271,6 +1293,7 @@ export const NotificationService = {
         groupKey: opts.agentUserId
           ? `pod:proposal.created:${opts.agentUserId}`
           : undefined,
+        cause: { agentUserId: opts.agentUserId, sessionId: opts.sessionId },
       });
     }
   },

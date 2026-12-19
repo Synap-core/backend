@@ -1127,3 +1127,127 @@ describe("a link let go joins the session's timeline (round 2: released links ar
     ]);
   });
 });
+
+describe("a session's own records, and who started it (live findings, wave 3)", () => {
+  /** An agent's session, stamped as the start doors stamp it. */
+  async function agentSession(id: string) {
+    await q(
+      `insert into focus_sessions (id, user_id, title, goal, status, origin, expected_outputs, metadata, started_at, created_at, updated_at)
+       values ($1, $2, 'Write the plan', 'g', 'active', 'agent', '[]'::jsonb, $3::jsonb, $4, $4, $4)`,
+      [id, USER, JSON.stringify({ startedByAgentId: AGENT }), at(-60)]
+    );
+  }
+  /** An entity fact's ONE row, as the entity doors leave it. */
+  async function entityFact(
+    type: string,
+    sessionId: string,
+    entityId: string,
+    min: number,
+    data: Record<string, unknown>,
+    agent: string | null
+  ) {
+    await q(
+      `insert into events (id, type, user_id, subject_id, subject_type, data, timestamp, session_id, agent_user_id, is_agent)
+       values ($1, $2, $3, $4, 'entity', $5::jsonb, $6, $7, $8, $9)`,
+      [
+        randomUUID(),
+        type,
+        USER,
+        entityId,
+        JSON.stringify(data),
+        at(min),
+        sessionId,
+        agent,
+        agent ? true : null,
+      ]
+    );
+  }
+
+  it("the entity facts whose row carries the session join its timeline, by who wrote them; another session's and one older than it stay out", async () => {
+    const sessionId = randomUUID();
+    await agentSession(sessionId);
+    const plan = randomUUID();
+    await entityFact(
+      "entity.create.completed",
+      sessionId,
+      plan,
+      -9,
+      { title: "Launch plan" },
+      AGENT
+    );
+    await entityFact(
+      "entity.update.completed",
+      sessionId,
+      plan,
+      -8,
+      { title: "Launch plan v2" },
+      AGENT
+    );
+    // The person deleted it inside the session; the audit row carries no title.
+    await entityFact("entity.delete.completed", sessionId, plan, -7, {}, null);
+    // Another session's write, and a row older than the session (bounded).
+    const other = randomUUID();
+    await agentSession(other);
+    await entityFact(
+      "entity.update.completed",
+      other,
+      plan,
+      -6,
+      { title: "Not here" },
+      AGENT
+    );
+    await entityFact(
+      "entity.update.completed",
+      sessionId,
+      plan,
+      -120,
+      { title: "Before it began" },
+      AGENT
+    );
+
+    const t = await readTimeline(
+      { kind: "session", id: sessionId },
+      { userId: USER, isHubProtocol: true }
+    );
+    const written = t!.events.filter(
+      (e) => e.kind === "entity_written"
+    ) as Array<Extract<DevTimelineEvent, { kind: "entity_written" }>>;
+    expect(written.map((e) => e.action)).toEqual([
+      "delete",
+      "update",
+      "create",
+    ]);
+    expect(written[2]).toMatchObject({
+      at: at(-9).toISOString(),
+      entity: { id: plan, title: "Launch plan" },
+      refs: { sessionId, entityId: plan },
+      actor: { kind: "agent", id: AGENT },
+    });
+    expect(written[1]!.entity.title).toBe("Launch plan v2");
+    expect(written[0]).toMatchObject({
+      entity: { id: plan, title: null },
+      actor: { kind: "human", id: USER },
+    });
+
+    // A key that reads sessions only: the records are withheld, and named.
+    const narrowed = await readTimeline(
+      { kind: "session", id: sessionId },
+      { userId: USER, isHubProtocol: true, withhold: ["records"] }
+    );
+    expect(narrowed!.events.some((e) => e.kind === "entity_written")).toBe(
+      false
+    );
+    expect(narrowed).toMatchObject({ withheld: ["records"] });
+  });
+
+  it("an agent's session_started names the agent that started it (its `startedByAgentId` stamp)", async () => {
+    const sessionId = randomUUID();
+    await agentSession(sessionId);
+    const t = await readTimeline(
+      { kind: "session", id: sessionId },
+      { userId: USER, isHubProtocol: true }
+    );
+    const started = t!.events.find((e) => e.kind === "session_started")!;
+    expect(started.actor).toMatchObject({ kind: "agent", id: AGENT });
+  });
+});

@@ -222,6 +222,22 @@ export const GUARDED_FENCE_READ_ROUTES: readonly string[] = [
   "POST /capabilities/execute",
 ];
 
+/**
+ * Hub write routes whose OWN durable key is the truth (finding #2127): the
+ * route reads the `Idempotency-Key` header (or a body key) itself, bounds it
+ * itself, and dedupes on it in the write's own transaction, so its retry
+ * answers the FIRST result marked `duplicate: true`. The wrapper never takes
+ * that header as its explicit key there: it would replay its stored first
+ * answer before the route ran (no `duplicate`), and refuse a 1-7 character
+ * key the route accepts (two length rules for one key). Still guarded: a
+ * twin sent while the first runs gets 409, a timeout answers `pending`, and
+ * an answer never delivered is replayed to the retry. The header is folded
+ * into the request's fingerprint, so two different keys are never collapsed.
+ *
+ * `POST /agent-runs`: the run's `event_outbox` dedupe key (E-delta1).
+ */
+export const ROUTE_KEYED_HUB_WRITES: readonly string[] = ["POST /agent-runs"];
+
 const PARAM_ID = "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8";
 
 /** `/files/:entityId/url` → a path the fence's patterns can be asked about. */
@@ -346,6 +362,7 @@ export function guardedHubWrite(
   const m = method.toUpperCase();
   const external = EXTERNAL_HUB_WRITE_ROUTES.includes(`${m} ${path}`);
   const upload = classifyHubRestRequest(m, concreteHubPath(path)) === "upload";
+  const routeKeyed = ROUTE_KEYED_HUB_WRITES.includes(`${m} ${path}`);
   const guarded = async (c: HubContext, next: Next): Promise<Response> => {
     const run = async () => (await handler(c, next)) as Response;
     const principal = hubWritePrincipal(c);
@@ -353,11 +370,20 @@ export function guardedHubWrite(
     insideGuard.add(c);
     const raw =
       c.req.header("idempotency-key") ?? c.req.header("Idempotency-Key");
-    const key = raw?.trim() ? raw.trim() : null;
+    const header = raw?.trim() ? raw.trim() : null;
+    // A route that owns its key (`ROUTE_KEYED_HUB_WRITES`) bounds and
+    // honours it itself.
+    const key = routeKeyed ? null : header;
     if (key && (key.length < 8 || key.length > 256)) {
       return json({ error: "Idempotency-Key must be 8-256 chars" }, 400);
     }
-    const content = upload ? null : await requestHash(c);
+    const body = upload ? null : await requestHash(c);
+    const content =
+      body !== null && routeKeyed && header
+        ? createHash("sha256")
+            .update(`${body}\nidempotency-key:${header}`)
+            .digest("hex")
+        : body;
     return runWriteRequest(
       {
         principal,
