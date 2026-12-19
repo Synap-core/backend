@@ -72,6 +72,13 @@ import { withConnectionFacts } from "./sync-status-facts.js";
 import { readableRunState } from "./sync-phase.js";
 import { withLandsScope } from "./sync-lands-scope.js";
 import { mergeSkipSamples, type SkipSamples } from "./skip-samples.js";
+import {
+  paceAfterCleanRun,
+  paceAfterRateLimit,
+  paceOf,
+  samePace,
+  type SyncPace,
+} from "./sync-pacing.js";
 import { dispatchOwed, getBoss, oweEvent, type OwedEvent } from "@synap/events";
 import {
   humanizeToken,
@@ -294,6 +301,11 @@ export function classifyKindFailure(err: unknown): {
  * kind after it is HELD (it releases its lease and keeps its state, its
  * position and its phase), and the next tick runs it. The held kind is not
  * a failure: nothing it holds was read.
+ *
+ * A held kind gets the next turn ({@link longestWaitingFirst}): a kind
+ * rate-limited every tick can never starve the kinds behind it (live, 19 Dec
+ * 2026: mail hit 429 each tick before contacts, which had not run for nine
+ * hours).
  */
 class ConnectionQuota {
   readonly held = new Set<KindRun>();
@@ -311,6 +323,28 @@ class ConnectionQuota {
   note(run: KindRun): void {
     if (run.failure?.errorClass === "rate_limited") this.limited = true;
   }
+}
+
+/**
+ * When a kind last had its turn: its last run's end (`lastRunAt`, stamped
+ * whatever the run's outcome), 0 when it never ran. A kind HELD by the
+ * connection's quota, or left alone while it waits for a retry, keeps its
+ * older time.
+ */
+function lastTurn(run: KindRun): number {
+  const at = run.state.lastRunAt ? Date.parse(run.state.lastRunAt) : 0;
+  return Number.isNaN(at) ? 0 : at;
+}
+
+/**
+ * The order the kinds of one connection read in within a tick: the kind that
+ * waited longest first (the kinds' own order breaks a tie). A kind the
+ * connection's quota held, or one rate-limited every tick, cannot keep the
+ * others behind it: the rate-limited kind ran last, so it goes after them
+ * next time (Sources dogfood round 3, 19 Dec 2026).
+ */
+function longestWaitingFirst(runs: readonly KindRun[]): KindRun[] {
+  return [...runs].sort((a, b) => lastTurn(a) - lastTurn(b));
 }
 
 /** The connection was removed while its run was reading: stop, record nothing. */
@@ -384,13 +418,26 @@ class KindRun {
     if (!(await renewLease(this.ctx))) throw new ConnectionGoneError();
   }
 
-  /** Terminal phase: stamp lastRunAt, release the lease. */
+  /**
+   * Terminal phase: stamp lastRunAt, release the lease. A run that did not
+   * fail paces its provider back up (`paceAfterCleanRun`): its rate-limit
+   * streak resets, one more full-content read at once.
+   */
   async finish(phase: SyncPhase, patch: KindSyncState = {}): Promise<void> {
+    const pace = phase === "failed" ? undefined : this.cleanPace();
     await this.advance(phase, {
       ...patch,
+      ...(pace ? { pace } : {}),
       lastRunAt: new Date().toISOString(),
       leaseUntil: null,
     });
+  }
+
+  /** The pace a clean run leaves; undefined when it is unchanged. */
+  private cleanPace(): SyncPace | undefined {
+    const was = paceOf(this.state);
+    const next = paceAfterCleanRun(was);
+    return samePace(was, next) ? undefined : next;
   }
 
   async fail(err: unknown): Promise<void> {
@@ -410,6 +457,21 @@ class KindRun {
       return;
     }
     const { message, failure } = classifyKindFailure(err);
+    // A rate limit paces the kind (`sync-pacing.ts`): it waits before its next
+    // run, until the provider's own time or, when it named none (Google's 429
+    // carries no Retry-After), a backoff that doubles per rate-limited run in
+    // a row; and it reads fewer at once. The wait is the failure's `retryAt`:
+    // the scheduler honours it, the page says it.
+    let pace: SyncPace | undefined;
+    if (failure.errorClass === "rate_limited") {
+      const paced = paceAfterRateLimit(
+        paceOf(this.state),
+        Date.now(),
+        failure.retryAt
+      );
+      pace = paced.pace;
+      failure.retryAt = paced.retryAt;
+    }
     this.error = message;
     this.failure = failure;
     logger.warn(
@@ -422,7 +484,11 @@ class KindRun {
       "connection sync: kind run failed"
     );
     // pageToken + cursor are left as they were, so the next run resumes.
-    await this.finish("failed", { error: message, failure });
+    await this.finish("failed", {
+      error: message,
+      failure,
+      ...(pace ? { pace } : {}),
+    });
     if (this.handler.brokered !== false) {
       await reportSyncFailure(this.ctx, failure, message, this.state);
     }
@@ -1938,13 +2004,19 @@ export async function runConnectionSync(opts: {
     }
 
     // The provider's quota is the connection's, shared by its kinds: once
-    // one is rate-limited, the rest of this tick waits for the next one.
+    // one is rate-limited, the rest of this tick waits for the next one. The
+    // kind that waited longest reads first, whichever group it is in, so the
+    // kinds of a connection take turns (`longestWaitingFirst`).
     const quota = new ConnectionQuota();
-    if (initial.length > 0) {
-      await runGroupedProposal(initial, "initial", quota);
-    }
-
-    if (steady.length > 0) {
+    const initialTurn = longestWaitingFirst(initial);
+    const steadyTurn = longestWaitingFirst(steady);
+    const runInitial = async () => {
+      if (initialTurn.length > 0) {
+        await runGroupedProposal(initialTurn, "initial", quota);
+      }
+    };
+    const runSteady = async () => {
+      if (steadyTurn.length === 0) return;
       // The connection's rule. Approving the first import mints it for BOTH
       // workspace-scoped and pod-wide proposals (the proposal approval door), so a
       // steady run only reads it — it never mints one itself.
@@ -1956,7 +2028,7 @@ export async function runConnectionSync(opts: {
         connectionId: conn.id,
       });
       if (decision.verdict === "auto") {
-        for (const run of steady) {
+        for (const run of steadyTurn) {
           if (await quota.holds(run)) continue;
           try {
             await runAuto(run);
@@ -1966,8 +2038,19 @@ export async function runConnectionSync(opts: {
           quota.note(run);
         }
       } else {
-        await runGroupedProposal(steady, "steady", quota);
+        await runGroupedProposal(steadyTurn, "steady", quota);
       }
+    };
+    const steadyFirst =
+      steadyTurn.length > 0 &&
+      initialTurn.length > 0 &&
+      lastTurn(steadyTurn[0]!) < lastTurn(initialTurn[0]!);
+    if (steadyFirst) {
+      await runSteady();
+      await runInitial();
+    } else {
+      await runInitial();
+      await runSteady();
     }
 
     for (const run of quota.held) {

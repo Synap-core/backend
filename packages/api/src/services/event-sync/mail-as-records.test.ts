@@ -434,3 +434,81 @@ describe("a rate limit on the full-content reads is the kind's, never one thread
     expect(most).toBe(DETAIL_CONCURRENCY);
   });
 });
+
+/**
+ * Sources dogfood round 3 (19 Dec 2026): Google refused four reads at once on
+ * every run. The width comes from the kind's stored pace (halved by each run
+ * the provider rate-limited), and a wave that met a rate limit, even one waited
+ * out, halves the waves after it.
+ */
+describe("how many full-content reads run at once follows the kind's pace", () => {
+  const many = Array.from({ length: 12 }, (_, i) => `p${i}`);
+
+  /** Reads every thread; `refuse` answers a rate limit once for that id. */
+  function script(refuse: string | null = null) {
+    let inFlight = 0;
+    const widths: number[] = [];
+    let refused = false;
+    h.executeCapability.mockImplementation(
+      async ({
+        verbId,
+        parameters,
+      }: {
+        verbId: string;
+        parameters: { id?: string };
+      }) => {
+        if (verbId === "gmail_list_threads") {
+          return run({
+            threads: many.map((id) => listed(id)),
+            nextPageToken: null,
+          });
+        }
+        inFlight += 1;
+        widths.push(inFlight);
+        await new Promise((r) => setTimeout(r, 1));
+        inFlight -= 1;
+        if (parameters.id === refuse && !refused) {
+          refused = true;
+          return {
+            kind: "error",
+            message: "callProvider failed: provider call failed (status 429)",
+          };
+        }
+        return run(full(String(parameters.id)));
+      }
+    );
+    return widths;
+  }
+
+  function paced(detailConcurrency: number): SyncKindContext {
+    const c = ctx();
+    return {
+      ...c,
+      connectionSync: {
+        state: { pace: { rateLimitStreak: 2, detailConcurrency } },
+        intake: { exclude: [] },
+      },
+    };
+  }
+
+  beforeEach(() => {
+    vi.spyOn(detailReadClock, "wait").mockResolvedValue();
+  });
+
+  it("a kind paced down to one read at once never reads two together", async () => {
+    const widths = script();
+    await threadHandler().fetchPage(paced(1), { ...STEADY, records: true });
+    expect(widths).toHaveLength(many.length);
+    expect(Math.max(...widths)).toBe(1);
+  });
+
+  it("a rate limit waited out in the first wave halves the waves after it", async () => {
+    const widths = script("p0");
+    await threadHandler().fetchPage(ctx(), { ...STEADY, records: true });
+    // The first wave ran four at once; after its rate limit, two at most.
+    expect(Math.max(...widths.slice(0, 4))).toBe(DETAIL_CONCURRENCY);
+    expect(Math.max(...widths.slice(5))).toBeLessThanOrEqual(
+      DETAIL_CONCURRENCY / 2
+    );
+  });
+});

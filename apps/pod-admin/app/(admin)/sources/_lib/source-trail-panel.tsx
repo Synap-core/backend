@@ -27,7 +27,13 @@ import {
 } from "../../components/resource-row";
 import { StatusDot } from "../../components/status-pill";
 import { SOURCE_CATALOGS } from "./source-copy";
-import { hasTrail, outcomeTone, type FeedRowInput } from "./source-page-model";
+import {
+  hasTrail,
+  outcomeTone,
+  skipWhyWords,
+  type FeedRowInput,
+  type SkipWhy,
+} from "./source-page-model";
 
 type Landed = NonNullable<FeedRowInput["landed"]>;
 
@@ -71,8 +77,8 @@ export function SourceTrailPanel({
   row: FeedRowInput;
   /** The row's title, as the feed shows it. */
   title: string;
-  /** A skip reason, in words. */
-  skipReason: (reason: string) => string;
+  /** Why an item was skipped (`skipWhy`). */
+  skipReason: (reason: string) => SkipWhy;
   spaceName: (workspaceId: string | null) => string;
   onClose: () => void;
 }) {
@@ -129,7 +135,7 @@ export function SourceTrailPanel({
         >
           {row.outcome === "skipped" ? (
             row.reason ? (
-              t("feed.byRule", { rule: skipReason(row.reason) })
+              skipWhyWords(skipReason(row.reason), t)
             ) : null
           ) : row.outcome === "waiting" ? (
             <span className="flex flex-col items-start gap-1">

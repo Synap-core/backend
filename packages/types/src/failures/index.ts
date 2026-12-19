@@ -168,3 +168,31 @@ export function remedyOf(
   if (errorClass === "permission" && !opts.hasDoor) return "our_bug";
   return REMEDY_OF_CLASS[errorClass];
 }
+
+/**
+ * remedy → whether it clears by itself, TOTAL over `SourceRemedy`: a remedy
+ * added above and not placed here stops the build.
+ */
+const REMEDY_WAITS: Readonly<Record<SourceRemedy, boolean>> = {
+  // The provider asked to wait; the pod retries after it.
+  rate_limit: true,
+  // A temporary problem; the pod retries on its own.
+  temporary: true,
+  // A person must act, or the fault is ours to fix: it is a failure.
+  reconnect: false,
+  provider_setup: false,
+  permission: false,
+  our_bug: false,
+};
+
+/**
+ * Whether a source failing with this remedy is WAITING rather than failed:
+ * the failure clears by itself (a rate limit, a temporary problem) while the
+ * source keeps progressing. The ONE derivation of the source's state word
+ * ("Waiting", neutral) against "Failed" (Sources dogfood round 3, 19 Dec 2026:
+ * a rate-limited source that was still bringing records in showed a red
+ * "Failed"). Read by the Source page's state and the Sources grid alike.
+ */
+export function remedyWaits(remedy: SourceRemedy): boolean {
+  return REMEDY_WAITS[remedy];
+}
