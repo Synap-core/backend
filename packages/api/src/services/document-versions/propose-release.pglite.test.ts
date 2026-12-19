@@ -108,11 +108,11 @@ vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
     const { insertPendingProposal } = await import("@synap/database");
     const { proposal } = await insertPendingProposal(
       {
-        ...(input as never),
+        ...input,
         createdBy:
           (input.agentUserId as string | null) ?? (input.userId as string),
         subjectUserId: input.userId as string,
-      },
+      } as never,
       h.db as never
     );
     return proposal;
