@@ -391,7 +391,9 @@ describe("ask-one-door — every question goes through one door", () => {
 
   it("the files building a person's slot are the allowance", () => {
     const found: Record<string, number> = {};
-    for (const s of spelling("human")) {
+    // `owner: "human"`: the key, its colon, and the literal are all spelled.
+    const OWNER_KEY = /owner["']?\s*:/;
+    for (const s of spelling("human").filter((x) => OWNER_KEY.test(x.src))) {
       const n = humanOwnerLiterals(s.sf);
       if (n > 0) found[s.file] = n;
     }

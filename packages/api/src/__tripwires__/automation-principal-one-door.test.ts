@@ -246,8 +246,9 @@ describe("tripwire: one resolver decides whose rights judge an automation run", 
   });
 
   it("A: no automation row's agent is read outside the resolver", () => {
+    // A flagged read is `agentUserId` off a name that contains "automation".
     const offenders = spelling(/agentUserId/)
-      .filter((f) => f.rel !== RESOLVER)
+      .filter((f) => f.rel !== RESOLVER && /automation/i.test(f.src))
       .flatMap((f) => rawAutomationAgentReads(f.rel, f.src));
     expect(
       offenders,
