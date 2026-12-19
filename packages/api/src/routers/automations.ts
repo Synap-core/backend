@@ -919,9 +919,11 @@ async function proposeAgentActivation(
   userId: Parameters<typeof checkPermissionOrPropose>[0]["userId"],
   automation: AutomationDefinitionRow,
   update?: Record<string, unknown>,
-  reasoning?: string
+  reasoning?: string,
+  /** The agent the caller already resolved (create); else the request scope. */
+  knownAgentUserId?: string | null
 ): Promise<{ status: "proposed"; proposalId: string; message: string } | null> {
-  const agentUserId = getActingAgentUserId();
+  const agentUserId = knownAgentUserId ?? getActingAgentUserId();
   if (!agentUserId) return null;
   const perm = await checkPermissionOrPropose({
     userId,
@@ -2876,6 +2878,34 @@ export const automationsRouter = router({
       );
       const automationId = inserted?.id ?? null;
 
+      // B2a: an agent's create is born draft and could never run until a
+      // person switched it on, with no card telling them so. File the
+      // existing `automation/activate` proposal (the same door `activate`
+      // uses) so it reaches Needs-you. An explicit `draft` request is the
+      // agent's "prepare, do not run": no card.
+      const activation =
+        agentUserId &&
+        automationId &&
+        inserted?.status === "draft" &&
+        input.status !== "draft"
+          ? await proposeAgentActivation(
+              ctx.userId!,
+              {
+                id: automationId,
+                workspaceId: input.workspaceId ?? null,
+                createdBy: owner.ownerId,
+                flowDefinition: input.flowDefinition,
+                triggerType: input.triggerType,
+                triggerConfig: input.triggerConfig,
+                approvedByUserId: null,
+                approvedDefinitionHash: null,
+              },
+              undefined,
+              input.reasoning,
+              agentUserId
+            )
+          : null;
+
       // The source it listens to, so the caller can point the sender at it —
       // or, when the space has none yet, what binds it. Never a secret: a
       // source is a person's credential (inbound-source.ts).
@@ -2894,8 +2924,13 @@ export const automationsRouter = router({
       return {
         status: "created" as const,
         id: automationId,
-        message: `Automation "${input.name}" created as ${inserted?.status ?? "draft"}${placedNote}`,
+        message: `Automation "${input.name}" created as ${inserted?.status ?? "draft"}${placedNote}${
+          activation
+            ? "; activation proposed for review (it runs once a person approves)"
+            : ""
+        }`,
         proposalId: null as string | null,
+        ...(activation ? { activationProposalId: activation.proposalId } : {}),
         ...(source
           ? {
               webhookSource: {
@@ -2913,7 +2948,7 @@ export const automationsRouter = router({
                 webhookSource: {
                   bound: false as const,
                   name: declared.name,
-                  next: `This space has no webhook source named "${declared.name}" yet: a person creates it in the pod-admin app (space Connections, Webhook sources), and this automation binds to it then.`,
+                  next: `This space has no webhook source named "${declared.name}" yet: a person creates it in the pod-admin app (space Connections, Webhook sources), and this automation binds to it then. To have the pod mint it and set its URL and secret in the site's host, file inbound_source.connect (name "${declared.name}", workspaceId, host project, urlEnvKey, secretEnvKey): a person approves it on the console.`,
                 },
               }
             : {}),
