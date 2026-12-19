@@ -185,6 +185,10 @@ import {
   WAIT_MAX_SECONDS,
 } from "../../../services/focus-sessions/wait-for-answers.js";
 import { SESSION_CHANGE_KINDS } from "../../../services/focus-sessions/session-changes.js";
+import {
+  NEEDS_YOU_DETAILS,
+  NEEDS_YOU_FOLD_KEYS,
+} from "../../../services/signals/needs-you-page.js";
 import { REVIEW_PACKAGES } from "@synap-core/types/proposals/review-package";
 import { TRACK_PARTICIPANT_ACTIONS } from "../handlers/track-participants.js";
 import { REMOVE_AS } from "../../../services/focus-sessions/child-run-acts.js";
@@ -3842,13 +3846,15 @@ export function toolDefinitions() {
       name: "synap_needs_you",
       group: "sessions",
       access: fence.READS(...fence.NEEDS_YOU_SUBJECTS),
+      narrow:
+        "Read one fold at a time: `fold` (needs_you first) with `detail: 'lean'`, then `offset: paging.nextOffset`; or only one session with `sessionId`.",
       annotations: {
         title: "What needs the person",
         readOnlyHint: true,
         openWorldHint: false,
       },
       description:
-        "What REALLY needs the person right now, classified by the pod's one needs-you rule — read-only. `rows.needs_you` is the headline: a real asker on live work no agent is on, under 7 days old, a commitment, or blocking an open PR. The rest sits in named folds, never dropped: `working` (an agent is on it), `stopped` (no agent moved it for 7 days, or the agent's own question on ended work), `review_later` (over 7 days, or any other ask on ended work unless it blocks an open PR), `from_system` (no real asker: status and automation notices, package `heads-up`), `changes_to_review` (pending proposals nothing waits on). `count` carries the numbers, `count.folds` per fold. `count.decisions` is pending proposals only: a `proposed` decision you create asks as an owed-slot row (`waitKind: 'decide'`, in `count.blocked`). Read this instead of re-deriving 'needs you' from session reads; point the person at the headline first.",
+        "What REALLY needs the person right now, classified by the pod's one needs-you rule — read-only. `rows.needs_you` is the headline: a real asker on live work no agent is on, under 7 days old, a commitment, or blocking an open PR. The rest sits in named folds, never dropped: `working` (an agent is on it), `stopped` (no agent moved it for 7 days, or the agent's own question on ended work), `review_later` (over 7 days, or any other ask on ended work unless it blocks an open PR), `from_system` (no real asker: status and automation notices, package `heads-up`), `changes_to_review` (pending proposals nothing waits on). `count` carries the numbers, `count.folds` per fold. `count.decisions` is pending proposals only: a `proposed` decision you create asks as an owed-slot row (`waitKind: 'decide'`, in `count.blocked`). Read this instead of re-deriving 'needs you' from session reads; point the person at the headline first. Over the reply cap: `fold` pages one fold (`rows` is its list, `paging.nextOffset` the next `offset`), `detail: 'lean'` shrinks rows; each page re-reads the attention, so the queue can move.",
       input: z.object({
         workspaceId: z
           .string()
@@ -3869,7 +3875,23 @@ export function toolDefinitions() {
         limit: z
           .number()
           .optional()
-          .describe("Rows per fold (default 100, max 200)."),
+          .describe(
+            "Rows per fold (default 100, max 200); per page with fold."
+          ),
+        fold: z
+          .enum(NEEDS_YOU_FOLD_KEYS)
+          .optional()
+          .describe(
+            "Optional: read ONE fold as a page (`rows` becomes its list, plus `paging`). Omit: every fold."
+          ),
+        offset: z
+          .number()
+          .optional()
+          .describe("With `fold`: start row (`paging.nextOffset`)."),
+        detail: z
+          .enum(NEEDS_YOU_DETAILS)
+          .optional()
+          .describe("`lean`: triage fields only, far more rows per page."),
       }),
     }),
     defineTool({
