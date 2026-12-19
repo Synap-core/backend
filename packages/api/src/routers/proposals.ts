@@ -153,6 +153,7 @@ import {
 import { createLogger } from "@synap-core/core";
 import { documentsRouter } from "./documents.js";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import { dispatchProposalMoves } from "../services/proposals/dispatch-proposal-moves.js";
 import { paginatedInput, buildPaginatedResponse } from "../utils/pagination.js";
 import {
   collapseProposalsToClusters,
@@ -624,6 +625,7 @@ export async function withdrawOwnProposal(
   // the door's default (the reviewer, else the request's acting agent)
   // then stamped `ended.by: person` for an agent's withdrawal.
   const actor = workUnitActorOf(userId, actingAgentUserId);
+  const movedSince = new Date(Date.now() - 60_000);
   const withdrawn = await transitionProposal(db, {
     to: ProposalStatus.WITHDRAWN,
     // The status it was read and authorized in: a proposal decided, or
@@ -657,6 +659,9 @@ export async function withdrawOwnProposal(
         "This proposal was decided while you were withdrawing it, so it was left as it is.",
     });
   }
+  // Committed (the move ran on the pod's db, outside any transaction): its
+  // owed transition is delivered now, not at the sweeper's next pass.
+  await dispatchProposalMoves([proposalId], movedSince);
 
   // WITHDRAWN is terminal — so no reject can ever follow to clean up
   // after it. A staged source blob left here is orphaned
