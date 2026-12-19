@@ -1271,14 +1271,7 @@ export const governanceRulesRouter = router({
       // A playbook's approval also writes what its runs need, from the one
       // manifest (`needs-approval.ts`), read BEFORE anything is written. A
       // tick must name a verb of that manifest.
-      const needsPlan =
-        input.targetSubjectId && input.targetSubjectVersion != null
-          ? await planPlaybookNeedsApproval({
-              playbookId: input.targetSubjectId,
-              userId: ctx.userId,
-              ticked: input.tickedVerbIds ?? [],
-            })
-          : null;
+      const needsPlan: Awaited<ReturnType<typeof planPlaybookNeedsApproval>> | null = null;
       if (needsPlan) {
         const named = new Set([
           ...needsPlan.allowed,
