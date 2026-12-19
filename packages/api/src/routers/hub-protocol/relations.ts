@@ -29,13 +29,13 @@ function rejectEntityOffset(offset: number): void {
   }
 }
 
-/** `sourceIds` narrows the edge list; one entity's neighbours already are one. */
-function rejectEntitySourceIds(sourceIds: string[] | undefined): void {
-  if (sourceIds) {
+/** `sourceIds` / `targetIds` narrow the edge list; one entity's neighbours already are one. */
+function rejectEntitySourceIds(ids: string[] | undefined): void {
+  if (ids) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message:
-        "sourceIds narrows the edge list; drop entityId to use it (or drop sourceIds to read one entity's neighbours)",
+        "sourceIds and targetIds narrow the edge list; drop entityId to use them (or drop them to read one entity's neighbours)",
     });
   }
 }
@@ -58,6 +58,12 @@ export const hubRelationsRouter = router({
           .min(1)
           .max(RELATIONS_LIST_MAX_SOURCE_IDS)
           .optional(),
+        /** Only the edges whose target is one of these (not with `entityId`). */
+        targetIds: z
+          .array(z.string().uuid())
+          .min(1)
+          .max(RELATIONS_LIST_MAX_SOURCE_IDS)
+          .optional(),
         limit: z.number().min(1).max(200).default(100),
         /** Pages the workspace-wide list; an `entityId` read has no offset. */
         offset: z.number().int().min(0).default(0),
@@ -74,7 +80,7 @@ export const hubRelationsRouter = router({
 
       if (input.entityId) {
         rejectEntityOffset(input.offset);
-        rejectEntitySourceIds(input.sourceIds);
+        rejectEntitySourceIds(input.sourceIds ?? input.targetIds);
         // getRelated returns related entities for a specific entity
         const result = await caller.getRelated({
           entityId: input.entityId,
@@ -89,6 +95,7 @@ export const hubRelationsRouter = router({
       const result = await caller.list({
         type: input.type,
         ...(input.sourceIds ? { sourceIds: input.sourceIds } : {}),
+        ...(input.targetIds ? { targetIds: input.targetIds } : {}),
         limit: input.limit,
         offset: input.offset,
       });
@@ -117,6 +124,12 @@ export const hubRelationsRouter = router({
           .min(1)
           .max(RELATIONS_LIST_MAX_SOURCE_IDS)
           .optional(),
+        /** Only the edges whose target is one of these (not with `entityId`). */
+        targetIds: z
+          .array(z.string().uuid())
+          .min(1)
+          .max(RELATIONS_LIST_MAX_SOURCE_IDS)
+          .optional(),
         limit: z.number().min(1).max(200).default(100),
         /** Pages the workspace-wide list; an `entityId` read has no offset. */
         offset: z.number().int().min(0).default(0),
@@ -136,7 +149,7 @@ export const hubRelationsRouter = router({
 
       if (input.entityId) {
         rejectEntityOffset(input.offset);
-        rejectEntitySourceIds(input.sourceIds);
+        rejectEntitySourceIds(input.sourceIds ?? input.targetIds);
         return caller.getRelated({
           entityId: input.entityId,
           type: input.type,
@@ -148,6 +161,7 @@ export const hubRelationsRouter = router({
       return caller.list({
         type: input.type,
         ...(input.sourceIds ? { sourceIds: input.sourceIds } : {}),
+        ...(input.targetIds ? { targetIds: input.targetIds } : {}),
         limit: input.limit,
         offset: input.offset,
       });

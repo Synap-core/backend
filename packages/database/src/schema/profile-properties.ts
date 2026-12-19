@@ -21,6 +21,7 @@ import { profiles } from "./profiles.js";
 import { propertyDefs } from "./property-defs.js";
 import { createInsertSchema, createSelectSchema } from "drizzle-zod";
 import type { TemporalRole } from "../utils/temporal-role.js";
+import type { SemanticRole } from "../utils/property-role.js";
 
 export const profileProperties = pgTable(
   "profile_properties",
@@ -53,6 +54,14 @@ export const profileProperties = pgTable(
     // `profile_properties_one_temporal_role_uniq`. Declared through
     // `declareTemporalRole` (`services/temporal/declare-temporal-role.ts`).
     temporalRole: text("temporal_role").$type<TemporalRole>(),
+
+    // PROPERTY ROLE, semantic half (0551, founder decision D1): this property
+    // is the profile's `amount | reference | title | identifier`
+    // (`utils/property-role.ts`; the temporal roles stay above, `status` is
+    // `isLifecycle`). Null = none. At most one property per role per profile —
+    // `profile_properties_one_semantic_role_uniq`. Declared through
+    // `declarePropertyRole` (`services/properties/declare-property-role.ts`).
+    semanticRole: text("semantic_role").$type<SemanticRole>(),
   },
   (table) => ({
     pk: primaryKey({ columns: [table.profileId, table.propertyDefId] }),
@@ -68,6 +77,11 @@ export const profileProperties = pgTable(
     )
       .on(table.profileId, table.temporalRole)
       .where(sql`${table.temporalRole} IS NOT NULL`),
+    oneSemanticRoleUniq: uniqueIndex(
+      "profile_properties_one_semantic_role_uniq"
+    )
+      .on(table.profileId, table.semanticRole)
+      .where(sql`${table.semanticRole} IS NOT NULL`),
   })
 );
 

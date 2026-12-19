@@ -127,6 +127,27 @@ export const REFUSED = (reason: string): FencedReadDoor => ({
 export const FLOW_OF = NARROWED("entity", []);
 
 /**
+ * THE SCHEMA DOOR (`GET /discover`, founder decision D3, pod session
+ * 171ed5f8): the kinds with their schemas, roles and links, the relation
+ * vocabulary, and each kind's usage counted over the person's floor. It is a
+ * `NARROWED` door like `/flow`: admitted when one live scope grants
+ * `entity.<some kind>.read`, pinned or not, and the ROUTE narrows itself
+ * (`discoverGrantReach`): a key that reads every kind unbounded gets the whole
+ * answer as before; any other fenced key gets only what its counting scopes
+ * read: in the space it names (its spaces scopes there, and its pod-wide
+ * reads beside them), or with no space the base lens (its pod-wide reads):
+ * those kinds (`entity.<kind>.read`; `facet.read` for a role; never the
+ * person's own `user` kinds through `entity.read`), no slug of another kind
+ * (targets, a role's kinds, links, origin groups), the relation vocabulary only
+ * with `relation.read` or `relation_def.read`, and counts read through the
+ * entity floor that ANDs its grant (`ownerPrivateVisibleWhere` → the grant
+ * hook). Every refusal is one constant answer (`DISCOVER_GRANT_REFUSAL`).
+ */
+export const DISCOVER = NARROWED("entity", ["entity", "relation_def"], "read", {
+  orReadsFull: true,
+});
+
+/**
  * THE DIAGNOSE DOOR (Hub `POST /diagnose`, MCP `synap_diagnose`): a MIXED door,
  * refused for some arguments and answered for others, so the fence cannot
  * decide it from the route alone. It is a `NARROWED` door like `flow.of`: the
@@ -435,6 +456,87 @@ export function grantReadsInSpace(
 }
 
 /**
+ * What a fenced key reads of the SCHEMA (`GET /discover`, founder decision
+ * D3) in space `workspaceId`, or with `null` at the base lens (no space).
+ *
+ * Which scopes count (security review S3):
+ *  - a scope pinned to SPACES counts for a space it names, never at the base
+ *    lens;
+ *  - an app's POD-WIDE read (`place: pod`: named kinds, no space) never reaches
+ *    a space BY ITSELF: it counts in a space only beside a spaces scope that
+ *    reaches it (an app granted that space), and at the base lens;
+ *  - an unbounded scope (a key's, no pin) counts everywhere;
+ *  - a scope pinned to projects or objects, a deny-all scope or one whose
+ *    place does not parse never counts (fail closed, as `grantReadsInSpace`:
+ *    a kind's schema and its counts are space-wide).
+ *
+ *  - `reachesSpace`: one counting scope exists (else the door refuses);
+ *  - `kinds`: the kinds they read (`entity.<kind>.read`; `all` for
+ *    `entity.read` / `*`), the union;
+ *  - `roles`: they read roles (`facet.read`);
+ *  - `relations`: they read the relation vocabulary (`relation.read` or
+ *    `relation_def.read`).
+ */
+export function discoverGrantReach(
+  grant: KeyGrant,
+  workspaceId: string | null
+): {
+  reachesSpace: boolean;
+  kinds: "all" | ReadonlySet<string>;
+  roles: boolean;
+  relations: boolean;
+} {
+  const holder = holderOfGrant(grant);
+  const placed = grant.scopes.flatMap((scope) => {
+    if (scope.permissions.length === 0) return [];
+    if (scope.projectIds || scope.entityIds) return [];
+    try {
+      return [{ scope, place: parsePlace(scope, holder) }];
+    } catch {
+      return []; // not a place (PlaceError): it reaches nothing
+    }
+  });
+  const spacesReach = placed.some(
+    ({ place }) =>
+      place.kind === "spaces" &&
+      workspaceId !== null &&
+      place.ids.includes(workspaceId)
+  );
+  const reaching = placed
+    .filter(({ place }) =>
+      place.kind === "unbounded"
+        ? true
+        : place.kind === "pod"
+          ? workspaceId === null || spacesReach
+          : place.kind === "spaces" &&
+            workspaceId !== null &&
+            place.ids.includes(workspaceId)
+    )
+    .map(({ scope }) => scope);
+  let kinds: "all" | Set<string> = new Set<string>();
+  for (const scope of reaching) {
+    const allowed = allowedQualifiers(scope, "entity", "read");
+    if (allowed === "all") {
+      kinds = "all";
+      break;
+    }
+    for (const k of allowed) kinds.add(k);
+  }
+  const reads = (subject: string) =>
+    reaching.some((scope) =>
+      scope.permissions.some((p) =>
+        patternMatches(p, { subject, action: "read" })
+      )
+    );
+  return {
+    reachesSpace: reaching.length > 0,
+    kinds,
+    roles: reads("facet"),
+    relations: reads("relation") || reads("relation_def"),
+  };
+}
+
+/**
  * What an entity LIST (`GET /entities`, `GET /users/:id/entities`) asks of a
  * fenced grant that NO scope of it can answer, or `null` when one scope
  * might return a row. The list reads through the entity floor with the grant
@@ -665,6 +767,10 @@ export const GRANT_SAFE_REST_READS: readonly RegExp[] = [
   // grant (`withinGrantSearchHits`, services/retrieval/). `filters` are
   // ANDed inside that floor (only narrow); `includeWorkspace` names only the
   // spaces of the rows returned (entities.filters-space-names.pglite.test.ts).
+  // `includeRelations` reads each row's edges through `scopedDb(relations)`
+  // and names the other end only through the `GET /entities/{id}` floor,
+  // both with the grant ANDed (services/links/relation-ends.ts;
+  // graph-reads.pglite.test.ts).
   /^\/entities\/?$/,
   // The count door (`entities.countEntities` → `entities.count`): the SAME
   // WHERE as the list (`entityListConditions`: the seamed floor, the grant
@@ -696,6 +802,10 @@ export const GRANT_SAFE_REST_READS: readonly RegExp[] = [
   // reads the entity through `scopedDb` (grant ANDed), then only the document
   // that entity's OWNER owns — no row beyond the granted entity is reached.
   route("/files/:id/url"),
+  // `relations.list` (`scopedDb(relations)` + `readDependencyRelations`);
+  // `sourceIds` / `targetIds` only narrow it, and `includeEnds` names an end
+  // only through the `GET /entities/{id}` floor, the grant ANDed
+  // (services/links/relation-ends.ts).
   /^\/relations\/?$/,
   route("/projects/:id/outputs"),
   /^\/tracks\/?$/,
@@ -1482,9 +1592,9 @@ export const GRANT_REST_GET_READS: ReadonlyArray<
   // session bootstrap): the kinds and roles with their property schemas
   // (`profiles.listProfiles`), the relation types of the lens
   // (`listEffectiveRelationTypes`) and each kind's usage, counted over its
-  // entities (`loadProfileFill`). The same rule as MCP `synap_list_profiles`,
-  // plus the relation vocabulary.
-  [/^\/discover\/?$/, READS("entity", "relation_def")],
+  // entities (`loadProfileFill`). Narrowed by the route for a key that does
+  // not read every kind unbounded: see `DISCOVER` (founder decision D3).
+  [/^\/discover\/?$/, DISCOVER],
   // Find by words (`findForCaller`): the same door as MCP `synap_find` (FIND).
   [/^\/find\/?$/, FIND],
   // Full-text recall of remembered facts: the twin of POST /memory/search.
@@ -2187,8 +2297,9 @@ export function restDoorAllowed(
  *    vocabulary), admitted when the grant reads every kind unbounded
  *    (`READS("entity")`), because the summary tier counts each kind's
  *    records over the person's floor: with every kind readable those counts
- *    are within the grant; a grant pinned to a space or limited to some kinds
- *    stays refused (`READS("entity", "relation_def")` below).
+ *    are within the grant. A turn's grant pinned to a space or limited to
+ *    some kinds stays refused HERE; the fence's own door (`DISCOVER`, for a
+ *    key) narrows such a grant instead.
  *  - `GET /sessions/active` and `GET /compacted-states/latest` when their
  *    `?channelId=` is the turn's channel: the conversation's own memory (the
  *    AI service's session rows and their compacted summaries, keyed by that

@@ -62,6 +62,9 @@ export type {
   HubSingleResponse,
   // Relations & Graph
   HubRelation,
+  HubRelationEnd,
+  HubEntityRowLink,
+  HubEntityRowRelations,
   HubConfigLink,
   HubEntityNeighbours,
   HubGraphNode,
@@ -75,6 +78,8 @@ export type {
   HubDiscoverResult,
   HubDiscoverProfile,
   HubDiscoverProperty,
+  HubPropertyRole,
+  HubDiscoverKindLink,
   HubDiscoverOptions,
   HubOrientScope,
   HubOrientDetail,
