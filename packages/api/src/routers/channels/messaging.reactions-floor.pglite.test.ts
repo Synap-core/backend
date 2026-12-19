@@ -53,34 +53,10 @@ vi.mock("@synap/database", (importOriginal) =>
 
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { SQL } from "drizzle-orm";
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { router } from "../../trpc.js";
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { messagingProcedures } from "./messaging.js";
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const columns = cfg.columns.map((c) => {
-    let type = c.getSQLType();
-    if (/vector/.test(type) || c.columnType === "PgEnumColumn") type = "text";
-    let def = "";
-    const d = c.default as unknown;
-    if (d !== undefined && !(d instanceof SQL)) {
-      if (typeof d === "string") def = ` default '${d.replace(/'/g, "''")}'`;
-      else if (typeof d === "number" || typeof d === "boolean")
-        def = ` default ${d}`;
-      else if (type.endsWith("[]")) def = ` default '{}'`;
-      else def = ` default '${JSON.stringify(d).replace(/'/g, "''")}'::jsonb`;
-    } else if (type.startsWith("timestamp") && c.hasDefault) {
-      def = " default now()";
-    } else if (c.primary && type === "uuid") {
-      def = " default gen_random_uuid()";
-    }
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def}`;
-  });
-  return `create table "${cfg.name}" (${columns.join(", ")});`;
-}
 
 let client: PGlite;
 let room: string;
@@ -106,12 +82,9 @@ async function reactionRows(): Promise<number> {
 
 beforeEach(async () => {
   client = new PGlite();
-  const tables = (Object.values(schema) as unknown[]).filter(
-    (v): v is PgTable =>
-      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
-  );
-  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await client.exec(ddlFor(t));
+  // Every table, derived from the schema (the channel read rule reads
+  // several of them).
+  await client.exec(pgliteAllTablesDdl());
   holder.db = drizzle(client, { schema });
   await client.exec(`
     insert into users (id, email, name, user_type) values
