@@ -21,11 +21,21 @@
  *      as `expectedRevision`, so a request revised meanwhile is refused
  *      (stale), never approved unseen.
  *
+ * The fold from `proposals.get`'s answer to the card's
+ * ({@link proposalCardAnswer}) lives here too, so the pod's door and a
+ * preview's sample world answer the read with ONE rule.
+ *
  * No React, no Intl, no I/O.
  */
 import { isProposalUndecided } from "./attention.js";
-import type { PageOnlyReason } from "./page-only.js";
-import type { ProposalActorRole } from "./requester.js";
+import { proposalWho } from "./ended.js";
+import {
+  proposalNeedsInput,
+  proposalPageOnlyReason,
+  type PageOnlyReason,
+} from "./page-only.js";
+import { proposalHeading } from "./readings/title.js";
+import { proposalRequesterParts, type ProposalActorRole } from "./requester.js";
 
 /**
  * The lean answer of the frame read `proposals.get`: what one card draws.
@@ -123,6 +133,103 @@ export function cardText(v: unknown): string | null {
   return typeof v === "string" && v.trim() ? v : null;
 }
 const str = cardText;
+
+function isoOf(v: unknown): string | null {
+  if (v instanceof Date)
+    return Number.isNaN(v.getTime()) ? null : v.toISOString();
+  return str(v);
+}
+
+/**
+ * A decider's name as the card may show it: a display name only. The pod's
+ * display-name fallback (`displayNameForUser`) answers a nameless person's
+ * email, which never reaches a frame.
+ */
+function shownName(name: string | null | undefined): string | null {
+  const n = str(name);
+  return n && !n.includes("@") ? n : null;
+}
+
+/**
+ * Who decided it and when, once it is decided: a person's decision or a
+ * withdrawal names who (`proposalWho`); a standing rule's approval, an
+ * expiry or an undecided request names nobody.
+ */
+function decision(p: Record<string, unknown>): {
+  decidedBy: string | null;
+  decidedAt: string | null;
+} {
+  if (isProposalUndecided(str(p.status)))
+    return { decidedBy: null, decidedAt: null };
+  const who = proposalWho(p as Parameters<typeof proposalWho>[0]);
+  return {
+    decidedBy:
+      who && (who.kind === "decided" || who.kind === "withdrawn")
+        ? shownName(who.name)
+        : null,
+    decidedAt: isoOf(p.reviewedAt),
+  };
+}
+
+/**
+ * Who asked, through the ONE requester reader (a guest's public-form
+ * submission reads as the guest, never as AI work), shown as a name only.
+ */
+function asker(
+  p: Record<string, unknown>,
+  viewerUserId: string | null
+): { askedBy: string | null; askedByRole: ProposalCardAnswer["askedByRole"] } {
+  const { actor } = proposalRequesterParts(
+    p as Parameters<typeof proposalRequesterParts>[0],
+    { viewerUserId }
+  );
+  const name = actor ? shownName(actor.name) : null;
+  return name && actor
+    ? { askedBy: name, askedByRole: actor.role }
+    : { askedBy: null, askedByRole: null };
+}
+
+/**
+ * `proposals.get`'s answer → the card's: the ONE fold of the frame read
+ * `proposals.get`. The pod's door runs it on the viewer's own `get`
+ * (`card-read.ts` in the api); a preview's sample world runs it on its own
+ * `proposals.get` handler, so both draw the same card from the same row.
+ * Pure: tested on the procedure's real answer (the seam), never on a
+ * hand-built one alone.
+ */
+export function proposalCardAnswer(
+  row: unknown,
+  viewerUserId: string | null = null
+): ProposalCardAnswer {
+  const p = (row ?? {}) as Record<string, unknown> & {
+    request?: { data?: unknown; summary?: string | null } | null;
+  };
+  // What the ONE page-only rule reads (`page-only.ts`), off the stored row.
+  const facts = {
+    proposalType: String(p.proposalType ?? ""),
+    targetType: String(p.targetType ?? ""),
+    data: p.data,
+  };
+  const heading = proposalHeading(
+    p as Parameters<typeof proposalHeading>[0],
+    p.request?.data ?? p.data
+  );
+  return {
+    id: String(p.id),
+    status: String(p.status),
+    heading: heading.heading,
+    title: heading.title,
+    ...asker(p, viewerUserId),
+    createdAt: isoOf(p.createdAt),
+    revision: Array.isArray(p.revisionHistory) ? p.revisionHistory.length : 0,
+    ...decision(p),
+    viewerCanReview: p.viewerCanReview === true,
+    viewerCanReviewReason:
+      p.viewerCanReview === true ? null : str(p.viewerCanReviewReason),
+    needsInput: proposalNeedsInput(facts),
+    pageOnly: proposalPageOnlyReason(facts),
+  };
+}
 
 const PAGE_ONLY_REASONS = [
   "identity_choice",
