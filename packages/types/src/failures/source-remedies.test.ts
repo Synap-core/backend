@@ -10,6 +10,7 @@ import {
   SOURCE_REMEDIES,
   isSourceRemedy,
   remedyOf,
+  remedyWaits,
 } from "./index.js";
 
 describe("remedyOf", () => {
@@ -53,5 +54,18 @@ describe("remedyOf", () => {
   it("refuses a value that is not a remedy", () => {
     expect(isSourceRemedy("retry")).toBe(false);
     expect(isSourceRemedy(undefined)).toBe(false);
+  });
+});
+
+describe("remedyWaits", () => {
+  it("a wait the pod clears by itself is waiting; a remedy someone must act on is a failure", () => {
+    expect(SOURCE_REMEDIES.filter(remedyWaits)).toEqual([
+      "rate_limit",
+      "temporary",
+    ]);
+    expect(remedyWaits("reconnect")).toBe(false);
+    expect(remedyWaits("provider_setup")).toBe(false);
+    expect(remedyWaits("permission")).toBe(false);
+    expect(remedyWaits("our_bug")).toBe(false);
   });
 });

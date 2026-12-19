@@ -116,7 +116,11 @@ export const en = {
   "feed.emptyWaiting":
     "Nothing yet. What it found waits for your review; once you approve it, each item shows here with what it became.",
   "feed.emptyFiltered": "Nothing with this outcome in the last {days} days.",
-  "feed.lastRunSkipped": "Its last run skipped {n}: {parts}",
+  "feed.lastRunSkipped":
+    "{n, plural, one {Its last run skipped # item: {parts}} other {Its last run skipped # items: {parts}}}",
+  // One part of that line: a record its provider could not read is not a rule.
+  "feed.skipPart.unreadable": "{n} couldn’t be read",
+  "feed.skipPart.rule": "{n} by {rule}",
   "feed.unchanged": "Checked {n}, nothing changed",
   "feed.repeats": "Repeats · next {date}",
   "feed.repeatsNoNext": "Repeats",
@@ -124,6 +128,7 @@ export const en = {
   "feed.waitingItems":
     "{n, plural, one {# item waits} other {# items wait}} for your review",
   "feed.byRule": "by {rule}",
+  "feed.unreadable": "couldn’t be read",
   "feed.anItem": "An item",
   "feed.itemId": "Its id in {service}: {id}",
   "feed.from": "from {sender}",
@@ -284,7 +289,11 @@ export const fr: Catalog<typeof en> = {
   "feed.emptyWaiting":
     "Rien pour l’instant. Ce qu’elle a trouvé attend votre revue ; une fois approuvé, chaque élément s’affiche ici avec ce qu’il est devenu.",
   "feed.emptyFiltered": "Rien avec ce résultat ces {days} derniers jours.",
-  "feed.lastRunSkipped": "Son dernier passage en a ignoré {n} : {parts}",
+  "feed.lastRunSkipped":
+    "{n, plural, one {Son dernier passage a ignoré # élément : {parts}} other {Son dernier passage a ignoré # éléments : {parts}}}",
+  "feed.skipPart.unreadable":
+    "{n, plural, one {# illisible} other {# illisibles}}",
+  "feed.skipPart.rule": "{n} par {rule}",
   "feed.unchanged": "{n} relus, rien n’a changé",
   "feed.repeats": "Se répète · prochaine le {date}",
   "feed.repeatsNoNext": "Se répète",
@@ -292,6 +301,7 @@ export const fr: Catalog<typeof en> = {
   "feed.waitingItems":
     "{n, plural, one {# élément attend} other {# éléments attendent}} votre revue",
   "feed.byRule": "par {rule}",
+  "feed.unreadable": "illisible",
   "feed.anItem": "Un élément",
   "feed.itemId": "Son identifiant dans {service} : {id}",
   "feed.from": "de {sender}",

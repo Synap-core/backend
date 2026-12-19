@@ -372,3 +372,34 @@ describe("the run's focus session reaches the proposal an in-skill write files (
     expect(h.proposals[0]!.sessionId).toBeNull();
   });
 });
+
+describe("an in-skill call the provider rate-limits keeps the provider's time to try again (Sources dogfood round 3)", () => {
+  // The seam: the provider's 429 + Retry-After → the dispatcher reads the
+  // header (`dispatchFailureDetail`) → the callProvider bridge's sink → the
+  // skill's failure envelope → `kind:"error"`. Before, the sink carried only
+  // the class: a code skill's rate limit reached the sync with no `retryAt`,
+  // so the scheduler could not wait as the provider asked.
+  it("a 429 with Retry-After: the error carries rate_limited and retryAt", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        fetchCalls.push(String(url));
+        return new Response("{}", {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "120" },
+        });
+      })
+    );
+    const before = Date.now();
+    const out = await runSkill(
+      "const r = await callProvider('vendor_api', 'GET', '/v1/things');\nreturn r;"
+    );
+    expect(out.kind, JSON.stringify(out)).toBe("error");
+    if (out.kind !== "error") throw new Error("expected kind:error");
+    expect(out.errorClass).toBe("rate_limited");
+    expect(out.retryAt, JSON.stringify(out)).toBeDefined();
+    const wait = Date.parse(out.retryAt!) - before;
+    expect(wait).toBeGreaterThanOrEqual(119_000);
+    expect(wait).toBeLessThanOrEqual(125_000);
+  });
+});

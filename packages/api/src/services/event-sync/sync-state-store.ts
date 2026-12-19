@@ -36,6 +36,7 @@ import { SYNC_LEASE_MS } from "./sync-phase.js";
 import { DAY_MS } from "@synap-core/types/time";
 import type { IntakeRules } from "./sync-mapping.js";
 import type { SkipSamples } from "./skip-samples.js";
+import type { SyncPace } from "./sync-pacing.js";
 import type {
   SyncCounts,
   SyncFailure,
@@ -104,6 +105,12 @@ export interface KindSyncState {
    * run stopped (`interruptedRun`).
    */
   queuedAt?: string | null;
+  /**
+   * How the kind paces its provider (`sync-pacing.ts`): rate-limited runs in a
+   * row and how many full-content reads run at once. Kept across runs (an
+   * enqueue never clears it); absent = the initial pace.
+   */
+  pace?: SyncPace | null;
 }
 
 export interface KindStateKey {

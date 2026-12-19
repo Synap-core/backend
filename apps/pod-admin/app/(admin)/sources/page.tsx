@@ -501,8 +501,8 @@ function PerWorkspaceGridSection() {
                           <Td>
                             <span className="flex flex-col items-start gap-0.5">
                               <StatusPill
-                                kind={feedStatusKind(row.status)}
-                                label={resolveStatusLabel(row.status)}
+                                kind={feedStatusKind(view.status)}
+                                label={resolveStatusLabel(view.status)}
                               />
                               {/* An error always says why (defect 8). */}
                               {view.remedy && (
