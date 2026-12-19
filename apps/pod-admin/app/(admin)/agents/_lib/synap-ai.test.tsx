@@ -853,6 +853,8 @@ describe("Agents, review round 3", () => {
       agentUserId: h.id,
       grants: [],
     });
+    // The chooser reads how its writes land before it offers Connect.
+    h.answers.set("agentUsers.governance", { postures: { pod: null } });
     const html = renderToStaticMarkup(<AgentPage />);
     const head = text(html.slice(0, html.indexOf("</header>")));
     expect(head).not.toMatch(/\bConnect\b/);

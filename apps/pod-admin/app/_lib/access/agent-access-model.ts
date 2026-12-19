@@ -26,7 +26,10 @@ import {
   agentAccessPreset,
   agentAccessPresetOf,
   normalizeGrantPermissions,
+  parsePlace,
+  PlaceError,
   type AgentAccessPresetId,
+  type Place,
 } from "@synap-core/types/grants";
 import type { PodGovernanceMode } from "@synap-core/types/governance-rules";
 
@@ -97,10 +100,23 @@ export function draftOfPick(pick: AccessPick, where: AccessWhere): AccessDraft {
   };
 }
 
-/** Where a live scope acts. */
-function whereOf(scope: LiveGrant): AccessWhere {
-  const ids = scope.workspaceIds ?? null;
-  return ids && ids.length > 0 ? { kind: "spaces", ids: [...ids] } : ALL_SPACES;
+/**
+ * Where a live scope acts, read through THE reach parse (`parsePlace`, as a
+ * key's: no space = every space), or null when no preset can say it (a
+ * project or record pin, or a reach that is no place).
+ */
+function whereOf(scope: LiveGrant): AccessWhere | null {
+  if ((scope.entityIds?.length ?? 0) > 0) return null;
+  let place: Place;
+  try {
+    place = parsePlace(scope, "key");
+  } catch (e) {
+    if (!(e instanceof PlaceError)) throw e;
+    return null;
+  }
+  if (place.kind === "spaces") return { kind: "spaces", ids: [...place.ids] };
+  if (place.kind === "unbounded") return ALL_SPACES;
+  return null;
 }
 
 /**
@@ -121,18 +137,14 @@ export function chooserStart(
       posture,
       firstConnect: true,
     };
-  const [scope] = live;
-  const simple =
-    live.length === 1 &&
-    !(scope!.projectIds && scope!.projectIds.length > 0) &&
-    !(scope!.entityIds && scope!.entityIds.length > 0);
+  const where = live.length === 1 ? whereOf(live[0]!) : null;
   return {
     permissions: normalizeGrantPermissions(
       live.flatMap((g) => [...g.permissions])
     ),
     posture,
-    where: simple ? whereOf(scope!) : ALL_SPACES,
-    custom: !simple,
+    where: where ?? ALL_SPACES,
+    custom: where === null,
     firstConnect: false,
   };
 }
