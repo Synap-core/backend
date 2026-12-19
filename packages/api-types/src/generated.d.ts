@@ -24625,9 +24625,20 @@ declare const FAILURE_ERROR_CLASSES: readonly [
 	"kind_missing",
 	"not_connected",
 	"do_not_contact",
+	"rate_limited",
+	"provider_setup",
 	"unknown"
 ];
 export type FailureErrorClass = (typeof FAILURE_ERROR_CLASSES)[number];
+declare const SOURCE_REMEDIES: readonly [
+	"reconnect",
+	"provider_setup",
+	"permission",
+	"rate_limit",
+	"temporary",
+	"our_bug"
+];
+export type SourceRemedy = (typeof SOURCE_REMEDIES)[number];
 /**
  * The complete created-rows record. Extends the shared
  * `ProposalMaterializedRecord` (`@synap-core/types`, which carries every id
@@ -33776,6 +33787,10 @@ export type ExecuteCapabilityResult = {
 	 * `validate-verb-parameters.ts`.
 	 */
 	repair?: ParameterRepair;
+	/** A `rate_limited` provider failure: when it said to try again (ISO). */
+	retryAt?: string;
+	/** A `provider_setup` provider failure: its own fix link (on its domain). */
+	setupUrl?: string;
 } | {
 	/**
 	 * LIMIT moment: no capability by that name here, so the pod can grow:
@@ -36632,6 +36647,11 @@ export type SyncCounts = {
 	 * skipped anything.
 	 */
 	skippedByRule?: Record<string, number>;
+	/**
+	 * Records a steady run read again that changed nothing (no fact owed):
+	 * checked, not merged. Absent when none (and on state written before it).
+	 */
+	unchanged?: number;
 };
 /** One record of a dry run: its id in the provider and what it would become. */
 export interface IntakeTrialItem {
@@ -36639,6 +36659,8 @@ export interface IntakeTrialItem {
 	outcome: "in" | "mapping" | "rule";
 	ruleKey?: string;
 }
+/** What the person decided on a connection's last import (`lastImport.decision`). */
+export type ImportDecision = "approved" | "declined";
 declare const SOURCE_FEED_OUTCOMES: readonly [
 	"created",
 	"updated",
@@ -36697,9 +36719,22 @@ export interface SourceFeedRow {
 }
 export interface SourceFeedKindSummary {
 	kind: string;
+	/** Read from the decision it points at, when it points at one (`effectivePhase`). */
 	phase: string | null;
 	lastRunAt: string | null;
+	/** The raw error: the detail behind `failure.remedy`, never the headline. */
 	error: string | null;
+	/** What the person does about the error: ONE remedy (`SOURCE_REMEDIES`); null without one. */
+	failure: {
+		remedy: SourceRemedy;
+		retryAt?: string;
+		setupUrl?: string;
+	} | null;
+	/** The decision on the import this kind last waited on, once decided. */
+	lastImport?: {
+		decision: ImportDecision;
+		proposalId: string;
+	};
 	/** The import waiting for review, if any. */
 	proposalId: string | null;
 	/** The last run's skips, per reason (counts without rows). */
@@ -36728,6 +36763,17 @@ export interface KindIntake {
 	error?: string;
 	/** Why the author's suggestions cannot be read (only the offer fails). */
 	suggestedError?: string;
+}
+/** The failure a connection row shows: its remedy and that remedy's one action. */
+export interface ConnectionRowFailure {
+	remedy: SourceRemedy;
+	next?: {
+		hint: string;
+		kind: string;
+		url?: string;
+	};
+	retryAt?: string;
+	setupUrl?: string;
 }
 declare const PUSH_CATEGORIES: readonly [
 	"blocking-ask",
@@ -51281,22 +51327,33 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		allConnections: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
-			output: {
+			output: ({
 				accountEmail: null;
 				capabilityId: string | null;
 				capabilityName: string | null;
 				connectionId: string;
 				createdAt: Date;
+				failure: ConnectionRowFailure | null;
 				lastSyncedAt: Date | null;
+				orphan: boolean;
+				ownedByCaller: boolean;
+				ownerId: string;
 				providerId: string;
 				registryConnectionId: string;
 				scopes: string[] | null;
 				scopesReadAt: Date | null;
 				scopesSource: string | null;
-				status: string;
+				sourceName: string;
+				status: "active" | "error" | "needs_reauth";
 				workspaceId: string | null;
 				workspaceName: string | null;
-			}[];
+			} & {
+				registryConnectionIds: string[];
+				spaces: Array<{
+					workspaceId: string | null;
+					workspaceName: string | null;
+				}>;
+			})[];
 		}>;
 		autodiscover: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
@@ -51506,6 +51563,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					displayName: string;
 					id: string;
 					provider: string;
+					sourceName: string;
 					syncKinds: ProviderSyncKind[] | undefined;
 				} & {
 					pendingInstall: {
@@ -51697,19 +51755,27 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					merged: number;
 					skipped: number;
 					skippedByRule?: Record<string, number> | undefined;
+					unchanged?: number | undefined;
 				} & SyncCounts) | undefined;
 				enabled: boolean;
 				entityCount: number;
 				error?: string | undefined;
 				failure?: {
 					enableProposalId?: string | undefined;
-					errorClass: "auth" | "conflict" | "do_not_contact" | "kind_missing" | "missing_field" | "no_connection" | "not_connected" | "permission" | "provider" | "target_missing" | "transient" | "unknown" | "validation";
+					errorClass: "auth" | "conflict" | "do_not_contact" | "kind_missing" | "missing_field" | "no_connection" | "not_connected" | "permission" | "provider" | "provider_setup" | "rate_limited" | "target_missing" | "transient" | "unknown" | "validation";
 					next?: {
 						hint: string;
 						kind: "add" | "connect" | "enable" | "none" | "run" | "update";
 						url?: string | undefined;
 					} | undefined;
+					remedy?: "our_bug" | "permission" | "provider_setup" | "rate_limit" | "reconnect" | "temporary" | undefined;
 					resolved?: true | undefined;
+					retryAt?: string | undefined;
+					setupUrl?: string | undefined;
+				} | undefined;
+				firstImportTruncated?: {
+					itemLimit: number;
+					windowDays: number;
 				} | undefined;
 				keepSyncing: {
 					available: boolean;
@@ -51717,6 +51783,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					ruleId?: string | undefined;
 				};
 				kind: string;
+				landsScope?: "channel" | "pod" | "workspace" | undefined;
+				lastImport?: {
+					decision: "approved" | "declined";
+					proposalId: string;
+				} | undefined;
 				lastRunAt?: string | undefined;
 				lastSyncedAt: Date | null;
 				openableProfileSlugs: string[];
@@ -51724,6 +51795,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				profileSlugs: string[];
 				proposalId?: string | undefined;
 				provider: string;
+				sourceName: string;
 				workspaceId: string | null;
 			}[];
 		}>;

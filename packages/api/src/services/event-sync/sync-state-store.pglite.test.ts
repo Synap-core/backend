@@ -51,6 +51,7 @@ import {
   patchKindState,
   readConnectionSync,
   readToolKindStates,
+  renewLease,
   setKindIntake,
 } from "./sync-state-store.js";
 
@@ -269,6 +270,26 @@ describe("run state", () => {
       undefined
     );
     expect(await toolMetadata(toolId)).toEqual(CONFIG);
+  });
+
+  it("a connection removed mid-run: its state is cleared, and a late write brings no ghost row back (Sources wave 9783abbc, A7)", async () => {
+    const toolId = await tool(CONFIG);
+    const conn = await connection();
+    const key = { toolId, kind: "event", connectionId: conn };
+    await expect(patchKindState(key, { phase: "fetching" })).resolves.toBe(
+      true
+    );
+    // The disconnect: run state cleared, then the registry row soft-deleted.
+    await clearConnectionSyncState([conn]);
+    await client.query(`update secrets set deleted_at = now() where id = $1`, [
+      conn,
+    ]);
+    // The run, still reading, advances and renews: nothing is written.
+    await expect(patchKindState(key, { phase: "mapping" })).resolves.toBe(
+      false
+    );
+    await expect(renewLease(key)).resolves.toBe(false);
+    expect(await records()).toEqual([]);
   });
 
   it("the lease is taken once, held, taken over once expired, and hands over the record", async () => {

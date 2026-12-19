@@ -28,6 +28,7 @@ import {
   type SyncKindHandler,
 } from "./sync-kind-registry.js";
 import { readKindMapping, syncKindMappingSchema } from "./sync-mapping.js";
+import { DETAIL_CONCURRENCY, detailReadClock } from "./declared-sync-kind.js";
 import { GOOGLE_THREAD_MAPPING } from "./google-sync-mappings.js";
 
 function threadHandler(): SyncKindHandler {
@@ -282,5 +283,154 @@ describe("a page costs one full-content read per thread let in, only on a run th
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SyncReadError);
     expect((err as SyncReadError).failure.errorClass).toBe("permission");
+  });
+});
+
+/**
+ * Sources wave 9783abbc, live finding of 18 Dec 2026: a page of 100 threads,
+ * 17 bodies read, then Google answered 429 and the other 83 were counted as
+ * skipped (`skip_when:detail.error`), sampled, and passed by the checkpoint.
+ * A rate limit is never one thread's failure.
+ */
+describe("a rate limit on the full-content reads is the kind's, never one thread's", () => {
+  const ids = ["t1", "t2", "t3", "t4", "t5", "t6"];
+  const page = () =>
+    run({ threads: ids.map((id) => listed(id)), nextPageToken: null });
+  // The live shape: a code skill's in-skill provider call, no class on it.
+  const LIVE_429 = {
+    kind: "error",
+    message: "callProvider failed: provider call failed (status 429)",
+  };
+  let waits: number[];
+
+  beforeEach(() => {
+    waits = [];
+    vi.spyOn(detailReadClock, "wait").mockImplementation(async (ms) => {
+      waits.push(ms);
+    });
+  });
+
+  it("a 429 on thread 3 of 6: the page fails rate_limited, no later read starts, nothing is skipped", async () => {
+    const reads: string[] = [];
+    h.executeCapability.mockImplementation(
+      async ({
+        verbId,
+        parameters,
+      }: {
+        verbId: string;
+        parameters: { id?: string };
+      }) => {
+        if (verbId === "gmail_list_threads") return page();
+        reads.push(String(parameters.id));
+        return parameters.id === "t3"
+          ? LIVE_429
+          : run(full(String(parameters.id)));
+      }
+    );
+    const err = await threadHandler()
+      .fetchPage(ctx(), { ...STEADY, records: true })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SyncReadError);
+    expect((err as SyncReadError).failure.errorClass).toBe("rate_limited");
+    // Waited out twice inside the run, then stopped.
+    expect(reads.filter((id) => id === "t3")).toHaveLength(3);
+    expect(waits).toEqual([2_000, 8_000]);
+    // No read started after the limit: t5 and t6 were never asked for.
+    expect(reads).not.toContain("t5");
+    expect(reads).not.toContain("t6");
+  });
+
+  it("a short Retry-After is waited out inside the run, and the read goes on", async () => {
+    let refused = false;
+    h.executeCapability.mockImplementation(
+      async ({
+        verbId,
+        parameters,
+      }: {
+        verbId: string;
+        parameters: { id?: string };
+      }) => {
+        if (verbId === "gmail_list_threads") return page();
+        if (parameters.id === "t2" && !refused) {
+          refused = true;
+          return {
+            kind: "error",
+            message: "rate limit exceeded",
+            errorClass: "rate_limited",
+            retryAt: new Date(detailReadClock.now() + 3_000).toISOString(),
+          };
+        }
+        return run(full(String(parameters.id)));
+      }
+    );
+    const read = await threadHandler().fetchPage(ctx(), {
+      ...STEADY,
+      records: true,
+    });
+    expect(waits).toHaveLength(1);
+    expect(waits[0]).toBeGreaterThan(2_000);
+    expect(waits[0]).toBeLessThanOrEqual(3_000);
+    const mapped = threadHandler().mapItems(read.items, ctx());
+    expect(mapped.skippedBy ?? {}).toEqual({});
+    expect(mapped.graph.records).toHaveLength(ids.length);
+  });
+
+  it("a thread the provider says is gone (404) is still that thread's: skipped under the mapping's rule", async () => {
+    h.executeCapability.mockImplementation(
+      async ({
+        verbId,
+        parameters,
+      }: {
+        verbId: string;
+        parameters: { id?: string };
+      }) =>
+        verbId === "gmail_list_threads"
+          ? page()
+          : parameters.id === "t4"
+            ? {
+                kind: "error",
+                message:
+                  "callProvider failed: provider call failed (status 404)",
+              }
+            : run(full(String(parameters.id)))
+    );
+    const read = await threadHandler().fetchPage(ctx(), {
+      ...STEADY,
+      records: true,
+    });
+    const mapped = threadHandler().mapItems(read.items, ctx());
+    expect(mapped.skippedBy).toEqual({ "skip_when:detail.error": 1 });
+    expect(mapped.graph.records).toHaveLength(ids.length - 1);
+    expect(waits).toEqual([]);
+  });
+
+  it(`never more than ${DETAIL_CONCURRENCY} full-content reads at once`, async () => {
+    const many = Array.from({ length: 12 }, (_, i) => `m${i}`);
+    let inFlight = 0;
+    let most = 0;
+    h.executeCapability.mockImplementation(
+      async ({
+        verbId,
+        parameters,
+      }: {
+        verbId: string;
+        parameters: { id?: string };
+      }) => {
+        if (verbId === "gmail_list_threads") {
+          return run({
+            threads: many.map((id) => listed(id)),
+            nextPageToken: null,
+          });
+        }
+        inFlight += 1;
+        most = Math.max(most, inFlight);
+        await new Promise((r) => setTimeout(r, 1));
+        inFlight -= 1;
+        return run(full(String(parameters.id)));
+      }
+    );
+    await threadHandler().fetchPage(ctx(), { ...STEADY, records: true });
+    expect(DETAIL_CONCURRENCY).toBe(4);
+    expect(most).toBe(DETAIL_CONCURRENCY);
   });
 });

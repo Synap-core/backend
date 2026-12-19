@@ -336,6 +336,7 @@ async function feedConnection(
 ): Promise<FeedConnection | null> {
   const owned = await ownedSyncConnection(userId, connectionId);
   if (!owned) return null;
+  const handlers = getSyncKinds(owned.provider);
   return {
     connectionId: owned.connectionId,
     userId,
@@ -343,8 +344,31 @@ async function feedConnection(
     states: new Map(
       [...owned.records].map(([kind, record]) => [kind, record.state] as const)
     ),
-    kinds: getSyncKinds(owned.provider).map((h) => h.kind),
+    kinds: handlers.map((h) => h.kind),
+    kindOfProfile: kindOfProfile(handlers),
   };
+}
+
+/**
+ * Each profile slug ONE kind writes → that kind (a slug two kinds write names
+ * none): how a feed names the kind of an item an older import did not record.
+ */
+export function kindOfProfile(
+  handlers: ReadonlyArray<{ kind: string; profileSlugs: string[] }>
+): Record<string, string> {
+  const writers = new Map<string, Set<string>>();
+  for (const h of handlers) {
+    for (const slug of h.profileSlugs) {
+      const kinds = writers.get(slug) ?? new Set<string>();
+      kinds.add(h.kind);
+      writers.set(slug, kinds);
+    }
+  }
+  const out: Record<string, string> = {};
+  for (const [slug, kinds] of writers) {
+    if (kinds.size === 1) out[slug] = [...kinds][0]!;
+  }
+  return out;
 }
 
 /**

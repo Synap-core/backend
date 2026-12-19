@@ -31,6 +31,8 @@ import {
 } from "@synap/database";
 import { connectionSyncState } from "@synap/database/schema";
 import { resolveTool } from "../tools/resolve-tool.js";
+import { rowsOf } from "../../utils/execute-rows.js";
+import { SYNC_LEASE_MS } from "./sync-phase.js";
 import type { IntakeRules } from "./sync-mapping.js";
 import type { SkipSamples } from "./skip-samples.js";
 import type {
@@ -39,7 +41,7 @@ import type {
   SyncPhase,
 } from "./sync-kind-registry.js";
 
-const LEASE_MS = 15 * 60_000;
+const LEASE_MS = SYNC_LEASE_MS;
 
 /** Per-connection run state for one kind. */
 export interface KindSyncState {
@@ -89,6 +91,18 @@ export interface KindSyncState {
    * feed"). Kept across runs; absent until a run skipped an item.
    */
   skipSamples?: SkipSamples | null;
+  /**
+   * The first import stopped at the item limit: its window was not covered
+   * (Sources wave 9783abbc, A7). Set by the first import, kept until a later
+   * first import of the same kind covers its window (null).
+   */
+  firstImportTruncated?: { itemLimit: number; windowDays: number } | null;
+  /**
+   * When an enqueue marked the kind `fetching` for its job (ISO), before any
+   * run holds its lease: a status read tells a queued kind from one whose
+   * run stopped (`interruptedRun`).
+   */
+  queuedAt?: string | null;
 }
 
 export interface KindStateKey {
@@ -187,24 +201,34 @@ const mergedState = (patch: KindSyncState) =>
 /**
  * Merge `patch` over one connection's run state for a kind, creating its
  * record when there is none. Keys the patch does not name are kept.
+ *
+ * Only for a LIVE connection (its registry row is not deleted): a run that
+ * outlives its connection (removed mid-read, its state cleared) must not
+ * write the state back as a ghost row (Sources wave 9783abbc, A7). One
+ * statement: the insert reads the connection in the same snapshot. Returns
+ * false when nothing was written because the connection is gone.
  */
 export async function patchKindState(
   key: KindStateKey,
   patch: KindSyncState
-): Promise<void> {
+): Promise<boolean> {
   const normalized = normalizeKindStatePatch(patch);
-  await db
-    .insert(S)
-    .values({
-      toolId: key.toolId,
-      kind: key.kind,
-      connectionId: key.connectionId,
-      state: normalized as unknown as Record<string, unknown>,
-    })
-    .onConflictDoUpdate({
-      target: [S.toolId, S.kind, S.connectionId],
-      set: { state: mergedState(normalized), updatedAt: new Date() },
-    });
+  const json = JSON.stringify(normalized);
+  const written = rowsOf<{ connectionId: string }>(
+    await db.execute(drizzleSql`
+      INSERT INTO ${S} (tool_id, kind, connection_id, state, updated_at)
+      SELECT ${key.toolId}::uuid, ${key.kind}, ${key.connectionId}::uuid, ${json}::jsonb, now()
+       WHERE EXISTS (
+         SELECT 1 FROM ${secrets}
+          WHERE ${secrets.id} = ${key.connectionId}::uuid
+            AND ${secrets.deletedAt} IS NULL
+       )
+      ON CONFLICT (tool_id, kind, connection_id) DO UPDATE
+        SET state = COALESCE(${S}.state, '{}'::jsonb) || EXCLUDED.state,
+            updated_at = now()
+      RETURNING connection_id AS "connectionId"`)
+  );
+  return written.length > 0;
 }
 
 /**
@@ -273,9 +297,12 @@ export async function acquireLease(
   };
 }
 
-/** Extend a held lease, so a long run is not taken over while it is still working. */
-export async function renewLease(key: KindStateKey): Promise<void> {
-  await patchKindState(key, {
+/**
+ * Extend a held lease, so a long run is not taken over while it is still
+ * working. False = the connection is gone (nothing written): stop the run.
+ */
+export async function renewLease(key: KindStateKey): Promise<boolean> {
+  return patchKindState(key, {
     leaseUntil: new Date(Date.now() + LEASE_MS).toISOString(),
   });
 }

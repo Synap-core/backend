@@ -15,7 +15,7 @@
  * The access layer's predicates are the caller's (`feedVisibility`); here the
  * reads run with none, so what is proven is the feed's own floor.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
@@ -323,18 +323,30 @@ beforeAll(async () => {
     },
   });
 
-  // The approved first import: its events carry no data.sync, they name the
-  // proposal.
+  // The approved first import: what each item became is on the proposal
+  // itself (`materialized.byOp`), read in SQL; its row's time is the decision.
   await q(
-    `insert into proposals (id, proposal_type, status, data, created_at)
-     values ($1, 'capture.graph', 'approved', $2::jsonb, $3),
-            ($4, 'capture.graph', 'pending', $5::jsonb, $6),
-            ($7, 'capture.graph', 'pending', $8::jsonb, $6)`,
+    `insert into proposals (id, proposal_type, status, data, created_at, reviewed_at)
+     values ($1, 'capture.graph', 'approved', $2::jsonb, $3, $9),
+            ($4, 'capture.graph', 'pending', $5::jsonb, $6, null),
+            ($7, 'capture.graph', 'pending', $8::jsonb, $6, null)`,
     [
       P_APPROVED,
       JSON.stringify({
         connectionSync: { connectionId: CONN, kinds: ["contact"] },
-        operations: [{ op: "create_entity" }],
+        operations: [
+          {
+            op: "create_entity",
+            ref: "person:eve@acme.io",
+            profileSlug: "person",
+            externalLinks: [{ provider: "google", externalId: "p-1" }],
+          },
+        ],
+        materialized: {
+          byOp: {
+            "person:eve@acme.io": { op: "create_entity", entityId: ENT.E },
+          },
+        },
       }),
       ago(3 * DAY).toISOString(),
       P_WAITING,
@@ -352,19 +364,19 @@ beforeAll(async () => {
         connectionSync: { connectionId: OTHER_CONN, kinds: ["email.thread"] },
         operations: [{ op: "create_entity" }],
       }),
+      ago(2 * DAY).toISOString(),
     ]
   );
-  await event({
-    id: EV.firstImport,
-    type: "entity.create.completed",
-    at: ago(2 * DAY),
-    subjectId: ENT.E,
-    proposalId: P_APPROVED,
-    data: { profileSlug: "person" },
-  });
 });
 
 const ids = (rows: SourceFeedRow[]) => rows.map((r) => r.id);
+
+/** The id of an approved import's item row: derived from (proposal, ref), as the SQL derives it. */
+function importRowId(proposalId: string, ref: string): string {
+  const h = createHash("md5").update(`${proposalId}:${ref}`).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
+}
+const FIRST_IMPORT_ROW = importRowId(P_APPROVED, "person:eve@acme.io");
 
 async function feed(
   over: Parameters<typeof readSourceFeed>[0] extends infer T
@@ -388,7 +400,7 @@ describe("the feed: one row per incoming item, newest first", () => {
       EV.merged,
       EV.head,
       P_WAITING,
-      EV.firstImport,
+      FIRST_IMPORT_ROW,
     ]);
     expect(page.nextCursor).toBeNull();
     const byId = new Map(page.rows.map((r) => [r.id, r]));
@@ -451,7 +463,8 @@ describe("the feed: one row per incoming item, newest first", () => {
       proposalId: P_WAITING,
       waitingItems: 2,
     });
-    expect(byId.get(EV.firstImport)).toMatchObject({
+    expect(byId.get(FIRST_IMPORT_ROW)).toMatchObject({
+      at: ago(2 * DAY).toISOString(),
       outcome: "created",
       via: "first_import",
       kind: "contact",
@@ -486,6 +499,7 @@ describe("the feed: one row per incoming item, newest first", () => {
         phase: "synced",
         lastRunAt: ago(15 * MIN).toISOString(),
         error: null,
+        failure: null,
         proposalId: null,
         skippedBy: { "intake_rule:promotions": 3 },
       },
@@ -506,7 +520,7 @@ describe("the feed: one row per incoming item, newest first", () => {
       EV.orphan,
       EV.message,
       EV.head,
-      EV.firstImport,
+      FIRST_IMPORT_ROW,
     ]);
   });
 
@@ -577,5 +591,265 @@ describe("a row's trail: the item's record, then what was extracted from it", ()
         at: ago(2 * MIN),
       })
     ).toMatchObject({ ok: false, reason: "not_found" });
+  });
+});
+
+/**
+ * Sources wave 9783abbc, defects 1-3: a connection whose first import covered
+ * two kinds. Each approved item is a row once, under the kind the sync door
+ * recorded for it, as created or merged; a waiting import counts only a
+ * kind's own items; a kind's phase is read from the decision it points at.
+ */
+describe("an approved multi-kind import: each item once, under its own kind", () => {
+  const CONN2 = randomUUID();
+  const P_MULTI = randomUUID();
+  const P_OLD = randomUUID();
+  const P_PENDING2 = randomUUID();
+  const P_REJECTED = randomUUID();
+  const NEW_EVENT = randomUUID();
+  const KNOWN_PERSON = randomUUID();
+  const NEW_PERSON = randomUUID();
+  const OLD_EVENT = randomUUID();
+  const OLD_PERSON = randomUUID();
+  const CONNECTION2: FeedConnection = {
+    connectionId: CONN2,
+    userId: OWNER,
+    provider: "google",
+    kinds: ["event", "contact"],
+    // `person` is written by both kinds: it names none.
+    kindOfProfile: { event: "event" },
+    states: new Map<string, KindSyncState>([
+      ["event", { phase: "review_ready", proposalId: P_MULTI }],
+      [
+        "contact",
+        {
+          phase: "failed",
+          error: "This code skill may not run here.",
+          // A refusal with no door to fix it.
+          failure: { errorClass: "permission" },
+        },
+      ],
+    ]),
+  };
+  const link = (externalId: string) => [{ provider: "google", externalId }];
+
+  beforeAll(async () => {
+    for (const [entityId, title] of [
+      [NEW_EVENT, "Kickoff"],
+      [KNOWN_PERSON, "Ana (already in the pod)"],
+      [NEW_PERSON, "Bo"],
+      [OLD_EVENT, "Old event"],
+      [OLD_PERSON, "Old person"],
+    ] as const) {
+      await q(
+        `insert into entities (id, user_id, title, workspace_id) values ($1, $2, $3, null)`,
+        [entityId, OWNER, title]
+      );
+    }
+    await q(
+      `insert into proposals (id, proposal_type, status, data, created_at, reviewed_at)
+       values ($1, 'capture.graph', 'approved', $2::jsonb, $3, $4),
+              ($5, 'capture.graph', 'approved', $6::jsonb, $3, $7),
+              ($8, 'capture.graph', 'pending', $9::jsonb, $10, null),
+              ($11, 'capture.graph', 'rejected', $12::jsonb, $3, $4)`,
+      [
+        P_MULTI,
+        JSON.stringify({
+          connectionSync: {
+            connectionId: CONN2,
+            kinds: ["event", "contact"],
+            kindByRef: {
+              "event:g-9": "event",
+              "person:ana@acme.io": "contact",
+              "person:bo@acme.io": "event",
+            },
+          },
+          operations: [
+            {
+              op: "create_entity",
+              ref: "event:g-9",
+              profileSlug: "event",
+              externalLinks: link("g-9"),
+            },
+            // Matched to a record already in the pod: approval linked it.
+            {
+              op: "create_entity",
+              ref: "person:ana@acme.io",
+              profileSlug: "person",
+              externalLinks: link("people/c7"),
+              existingEntityId: KNOWN_PERSON,
+            },
+            {
+              op: "create_entity",
+              ref: "person:bo@acme.io",
+              profileSlug: "person",
+              externalLinks: [{ provider: "email", externalId: "bo@acme.io" }],
+            },
+            {
+              op: "create_relation",
+              sourceRef: "event:g-9",
+              targetRef: "person:bo@acme.io",
+              type: "attended_by",
+            },
+          ],
+          materialized: {
+            byOp: {
+              "event:g-9": { op: "create_entity", entityId: NEW_EVENT },
+              "person:ana@acme.io": {
+                op: "create_entity",
+                entityId: KNOWN_PERSON,
+                linked: true,
+              },
+              "person:bo@acme.io": {
+                op: "create_entity",
+                entityId: NEW_PERSON,
+              },
+            },
+          },
+        }),
+        ago(4 * DAY).toISOString(),
+        ago(3 * DAY).toISOString(),
+        // Filed before items' kinds were recorded: two kinds, no kindByRef.
+        P_OLD,
+        JSON.stringify({
+          connectionSync: { connectionId: CONN2, kinds: ["event", "contact"] },
+          operations: [
+            {
+              op: "create_entity",
+              ref: "event:g-1",
+              profileSlug: "event",
+              externalLinks: link("g-1"),
+            },
+            {
+              op: "create_entity",
+              ref: "person:old@acme.io",
+              profileSlug: "person",
+              externalLinks: link("people/c1"),
+            },
+          ],
+          materialized: {
+            byOp: {
+              "event:g-1": { op: "create_entity", entityId: OLD_EVENT },
+              "person:old@acme.io": {
+                op: "create_entity",
+                entityId: OLD_PERSON,
+              },
+            },
+          },
+        }),
+        ago(3 * DAY + HOUR).toISOString(),
+        P_PENDING2,
+        JSON.stringify({
+          connectionSync: {
+            connectionId: CONN2,
+            kinds: ["event", "contact"],
+            kindByRef: {
+              "event:a": "event",
+              "event:b": "event",
+              "person:c": "contact",
+            },
+          },
+          operations: [
+            { op: "create_entity", ref: "event:a" },
+            { op: "create_entity", ref: "event:b" },
+            { op: "create_entity", ref: "person:c" },
+          ],
+        }),
+        ago(HOUR).toISOString(),
+        // A declined import of this connection: never a row.
+        P_REJECTED,
+        JSON.stringify({
+          connectionSync: { connectionId: CONN2, kinds: ["event"] },
+          operations: [
+            { op: "create_entity", ref: "event:x", profileSlug: "event" },
+          ],
+          materialized: { byOp: { "event:x": { entityId: NEW_EVENT } } },
+        }),
+      ]
+    );
+  });
+
+  async function feed2(
+    over: { kind?: string; outcome?: "created" | "merged" } = {}
+  ) {
+    const out = await readSourceFeed({ conn: CONNECTION2, now: NOW, ...over });
+    if (!out.ok) throw new Error(out.error);
+    return out;
+  }
+  const approvedRows = (rows: SourceFeedRow[]) =>
+    rows.filter((r) => r.via === "first_import");
+
+  it("kind=contact reads only the contact's items; kind=event only the event's", async () => {
+    const contact = approvedRows((await feed2({ kind: "contact" })).rows);
+    expect(contact.map((r) => r.landed?.id)).toEqual([KNOWN_PERSON]);
+    expect(contact.every((r) => r.kind === "contact")).toBe(true);
+    const event = approvedRows((await feed2({ kind: "event" })).rows);
+    // The new event and its attendee (event's), and the old proposal's event
+    // (its profile names one kind); never the contact.
+    expect(new Set(event.map((r) => r.landed?.id))).toEqual(
+      new Set([NEW_EVENT, NEW_PERSON, OLD_EVENT])
+    );
+    expect(event.every((r) => r.kind === "event")).toBe(true);
+  });
+
+  it("a matched item is a row too: merged onto the record already in the pod", async () => {
+    const rows = approvedRows((await feed2()).rows);
+    const ana = rows.find((r) => r.landed?.id === KNOWN_PERSON)!;
+    expect(ana).toMatchObject({
+      id: importRowId(P_MULTI, "person:ana@acme.io"),
+      outcome: "merged",
+      via: "first_import",
+      kind: "contact",
+      proposalId: P_MULTI,
+      at: ago(3 * DAY).toISOString(),
+      item: { provider: "google", externalId: "people/c7" },
+      landed: { id: KNOWN_PERSON, title: "Ana (already in the pod)" },
+    });
+    const kickoff = rows.find((r) => r.landed?.id === NEW_EVENT)!;
+    expect(kickoff).toMatchObject({ outcome: "created", kind: "event" });
+    expect(
+      ids(approvedRows((await feed2({ outcome: "merged" })).rows))
+    ).toEqual([importRowId(P_MULTI, "person:ana@acme.io")]);
+    // Every approved item once; a declined import's item never.
+    expect(rows).toHaveLength(5);
+  });
+
+  it("an older multi-kind import whose item's profile two kinds write names no kind, and stays out of a kind's feed", async () => {
+    const all = approvedRows((await feed2()).rows);
+    expect(all.find((r) => r.landed?.id === OLD_PERSON)).toMatchObject({
+      kind: null,
+    });
+    for (const kind of ["event", "contact"]) {
+      const rows = approvedRows((await feed2({ kind })).rows);
+      expect(rows.map((r) => r.landed?.id)).not.toContain(OLD_PERSON);
+    }
+  });
+
+  it("a waiting import counts only the kind's own items", async () => {
+    const waiting = (rows: SourceFeedRow[]) =>
+      rows.find((r) => r.outcome === "waiting");
+    expect(waiting((await feed2({ kind: "event" })).rows)).toMatchObject({
+      proposalId: P_PENDING2,
+      waitingItems: 2,
+    });
+    expect(waiting((await feed2({ kind: "contact" })).rows)).toMatchObject({
+      waitingItems: 1,
+    });
+    expect(waiting((await feed2()).rows)).toMatchObject({ waitingItems: 3 });
+  });
+
+  it("a kind's phase is read from its decision; its error has one remedy", async () => {
+    const page = await feed2();
+    const byKind = new Map(page.kinds.map((k) => [k.kind, k]));
+    expect(byKind.get("event")).toMatchObject({
+      phase: "synced",
+      lastImport: { proposalId: P_MULTI, decision: "approved" },
+      failure: null,
+    });
+    expect(byKind.get("contact")).toMatchObject({
+      phase: "failed",
+      error: "This code skill may not run here.",
+      failure: { remedy: "our_bug" },
+    });
   });
 });
