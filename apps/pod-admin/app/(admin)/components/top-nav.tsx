@@ -65,7 +65,7 @@ const PERSONAL_LINKS: { href: string; label: ShellKey }[] = [
   { href: "/my-connections", label: "user.connections" },
   { href: "/my-devices", label: "user.devices" },
   { href: "/my-notifications", label: "user.notifications" },
-  { href: "/my-vault", label: "user.vault" },
+  { href: "/accounts", label: "user.vault" },
   // How you review (grouping, layouts, always-allow rules): yours, so it
   // sits with your account, not in the pod's sidebar (decision 8ec6b558).
   { href: "/settings/review", label: "user.review" },

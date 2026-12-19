@@ -216,7 +216,7 @@ export function SecretObject({
           await remove.mutateAsync({ id });
           addToast({ title: t("danger.delete.done"), color: "default" });
           await utils.secretsVault.list.invalidate();
-          router.push("/my-vault");
+          router.push("/accounts#secrets");
         } catch (err) {
           addToast({
             title: t("danger.delete.failed"),

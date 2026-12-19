@@ -69,6 +69,14 @@ export function isSelfService(path: string): boolean {
     // reach — it only stops `pod_admin` being required to manage secrets that
     // are already yours.
     path === "/my-vault" ||
+    // Your OWN accounts and secrets (`/accounts`) and the landing every
+    // "connect your <service>" ends on (`/accounts/connect`). `connectors.*`
+    // run as the signed-in person (their own connections), `secretsVault.*`
+    // are scoped to `ctx.userId`, and `proposals.get`/`.approve` re-check the
+    // reviewer, so this grants no reach — it only stops a member being 403'd
+    // on connecting their own Gmail from Synap AI's ask.
+    path === "/accounts" ||
+    path === "/accounts/connect" ||
     // The page of ONE of your secrets: `secretsVault.getDetailBundle`,
     // `revokeGrant` and `markCompromised` all filter on `ctx.userId` (a
     // secret that is not yours is NOT_FOUND), so the sub-path grants no reach.
