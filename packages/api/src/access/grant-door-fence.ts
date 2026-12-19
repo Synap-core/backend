@@ -48,11 +48,7 @@ import {
   WORK_RELEASE_SOURCE_STATES,
   type WorkReleasePart,
 } from "@synap-core/types/work-release";
-import {
-  AI_MARKET_VERBS,
-  holderOfGrant,
-  parsePlace,
-} from "@synap-core/types/grants";
+import { holderOfGrant, parsePlace } from "@synap-core/types/grants";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { UNCLASSIFIED_WRITE_ROUTES } from "./grant-door-write-baseline.js";
 
@@ -72,14 +68,6 @@ export type FencedReadDoor =
        * narrowed for one that holds `<subject>.<action>` only.
        */
       readonly orReadsFull?: boolean;
-      /**
-       * Also admit a key holding one of these NAMED permissions
-       * (`<subject>.<action>`, an unqualified subject): a door whose route
-       * answers that key a narrower request of its own, checked there
-       * against the same permission (`/capabilities/execute` and the
-       * marketplace verbs, `FENCED_RAW_VERBS`).
-       */
-      readonly orHolds?: readonly string[];
     }
   | { readonly bound: "refused"; readonly reason: string };
 
@@ -117,28 +105,14 @@ export const NARROWED = (
   subject: string,
   full: readonly string[],
   action = "read",
-  opts: { orReadsFull?: boolean; orHolds?: readonly string[] } = {}
+  opts: { orReadsFull?: boolean } = {}
 ): FencedReadDoor => ({
   bound: "narrowed",
   subject,
   full,
   action,
   ...(opts.orReadsFull ? { orReadsFull: true } : {}),
-  ...(opts.orHolds?.length ? { orHolds: opts.orHolds } : {}),
 });
-/**
- * The capability verbs a key the fence bounds may still ask for BY NAME at
- * `POST /capabilities/execute`, outside the intent form (F2, permission wave
- * 19 Dec 2026: "Synap AI agents ask for permission instead of saying I
- * can't"): `market.search` (a read of the catalog) and `market.install` (an
- * agent's install ALWAYS files a `capability.install` proposal,
- * `runMarketInstall`). The permission IS the verb id: the AI preset holds
- * both (`AI_GATE_VERBS`), and the route checks it through the write gate's
- * grant rung (`grantWriteDenial`), which files the key's access request when
- * it is missing. Every other verb stays intent-only for such a key.
- */
-export const FENCED_RAW_VERBS: readonly string[] = AI_MARKET_VERBS;
-
 export const REFUSED = (reason: string): FencedReadDoor => ({
   bound: "refused",
   reason,
@@ -585,15 +559,7 @@ export function grantBoundsDoor(
       grantHoldsAction(grant, door.subject, door.action) ||
       (door.orReadsFull === true &&
         door.full.length > 0 &&
-        grantBoundsDoor(READS(...door.full), grant)) ||
-      (door.orHolds ?? []).some((permission) => {
-        const dot = permission.indexOf(".");
-        return grantHoldsAction(
-          grant,
-          permission.slice(0, dot),
-          permission.slice(dot + 1)
-        );
-      })
+        grantBoundsDoor(READS(...door.full), grant))
     );
   // A deny-all scope (`permissions: []`) reads nothing — `every` over a door
   // that declares no subject would otherwise let it through.
@@ -1809,15 +1775,8 @@ export const GRANT_REST_POST_READS: ReadonlyArray<
   // (decision 3A, 2026-10-28): the route refuses any other body for it, checks
   // `capability.<intent>.run` on the verb's own intent in the named space, and
   // an app's outward run always files a proposal (the capability gate). So it
-  // is admitted for a key holding some `capability … run`, or one of the
-  // marketplace verbs it may ask for by name (F2, 19 Dec 2026): searching
-  // the marketplace (a read of the public catalog) and installing from it
-  // (an agent's install is ALWAYS a proposal, `runMarketInstall`). The route
-  // checks that named permission again (`fencedRawVerb`).
-  [
-    /^\/capabilities\/execute\/?$/,
-    NARROWED("capability", [], "run", { orHolds: FENCED_RAW_VERBS }),
-  ],
+  // is admitted only for a key holding some `capability … run`.
+  [/^\/capabilities\/execute\/?$/, NARROWED("capability", [], "run")],
   // Measure one person's LinkedIn reach (`readLinkedinReach`, services/
   // channels/linkedin-reach-read.ts, finding 491ba787). It writes, but only
   // machine-written system facts no editor or agent writes (the reach fact,
@@ -2013,21 +1972,6 @@ export const GRANT_OWNER_WIDE_REST_WRITES: readonly RegExp[] = [
   /^\/knowledge\/(?!(?:search|ask|answer)\/?$)[^/]+\/?$/,
 ];
 
-/**
- * Owner-wide writes whose ROUTE answers a limited key itself, and acts on
- * nothing for it: starting a connection (`POST /connectors/connect`, `POST
- * /connectors/session`). Connecting an account is the PERSON's act (they
- * sign in to the provider in their own session), so an agent or a limited
- * key is answered `needs_person` with a pod-admin link and a
- * provide-a-connection ask, and no OAuth session is minted for it
- * (`connectors/connect-needs-person.ts`, permission wave 19 Dec 2026:
- * "Synap AI agents ask for permission instead of saying I can't"). They stay
- * owner-wide (`hubRouteClass`): the fence admits them so the route can ask.
- */
-export const GRANT_OWNER_WIDE_ASK_WRITES: readonly RegExp[] = [
-  /^\/connectors\/(?:connect|session)\/?$/,
-];
-
 export const GRANT_OWNER_WIDE_UNSUPPORTED =
   "This door acts on everything you own (it cannot be limited to a space, project or kind), so no permission opens it to a scoped key (there is nothing to ask for). Ask the person to do it themselves, or do it through a door that is limited to a space.";
 
@@ -2186,14 +2130,7 @@ export function ownerWideDoorAllowed(
 ): boolean {
   if (!grant) return true;
   if (hubRouteClass(method ?? "POST", path) !== "owner-wide") return true;
-  if (isUnboundedFullAccess(grant)) return true;
-  // The connect doors answer a limited key with an ask, minting nothing.
-  const m = (method ?? "POST").toUpperCase();
-  return (
-    m !== "GET" &&
-    m !== "HEAD" &&
-    GRANT_OWNER_WIDE_ASK_WRITES.some((r) => r.test(path))
-  );
+  return isUnboundedFullAccess(grant);
 }
 
 /** Hub REST: may a scoped key use `method path` (path relative to /api/hub)? */
@@ -2608,3 +2545,8 @@ export function trpcRefusalMessage(type: string, path: string): string {
     ? GRANT_OWNER_WIDE_UNSUPPORTED
     : GRANT_WRITE_DOOR_UNSUPPORTED;
 }
+
+// NEGCTL: the surface of the fix, not wired (the fence refuses as on main).
+export const GRANT_OWNER_WIDE_ASK_WRITES: readonly RegExp[] = [
+  /^\/connectors\/(?:connect|session)\/?$/,
+];

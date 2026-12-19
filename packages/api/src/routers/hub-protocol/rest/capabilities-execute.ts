@@ -35,9 +35,7 @@ import {
   type IntentRequestRecord,
 } from "../../../services/capabilities/intent-actions.js";
 import {
-  admitFencedRawVerb,
   admitIntent,
-  fencedRawVerb,
   intentRunRateLimit,
   IntentRunRequestSchema,
   takesIntentForm,
@@ -132,10 +130,6 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
       "entity id the key may read (else 403 SUBJECT_NOT_READABLE); the pod " +
       "finds their address for the action's account at run time (none on " +
       "file: 400 RECIPIENT_UNREACHABLE with `why`), and the proposal names them. " +
-      "Such a key may also name `market.search` or `market.install` as a " +
-      "plain { verbId, parameters, workspaceId? } body when its grant holds " +
-      "that permission (the AI preset does): an agent's install always " +
-      "files a proposal. " +
       "Any other key (an agent drafting for the person) may send the same " +
       "intent body (it is told apart by `actionId`): it is resolved the same " +
       "way, and an outward intent files a proposal for it too.",
@@ -188,16 +182,12 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
     // A pod app (a key the grant fence bounds) asks for an INTENT action and
     // nothing else: the action is resolved, its input checked and mapped
     // onto the verb's parameters here (`capabilities-intent.ts`), then it
-    // runs through the same core below. Any other body is refused for it,
-    // except the marketplace verbs it may ask for by name (`fencedRawVerb`,
-    // F2): a search, and an install that files a proposal for an agent.
+    // runs through the same core below. Any other body is refused for it.
     // Any other key asks for one by sending its `actionId` (an agent
     // drafting for the person); a raw body never carries one.
-    const rawVerb = fencedRawVerb(raw);
     const asIntent =
-      !rawVerb &&
-      (takesIntentForm() ||
-        (typeof raw === "object" && raw !== null && "actionId" in raw));
+      takesIntentForm() ||
+      (typeof raw === "object" && raw !== null && "actionId" in raw);
     let body: z.infer<typeof ExecuteCapabilityRequestSchema>;
     let intentRequest: IntentRequestRecord | null = null;
     let lens: { userId: string; workspaceId: string | null };
@@ -330,13 +320,6 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
         workspaceId: body.workspaceId,
       });
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-      // A fenced key's marketplace verb: its grant must name it, in the space
-      // it asked about (`admitFencedRawVerb`, as `admitIntent` checks an
-      // intent's run); a missing one files the key's access request.
-      if (rawVerb) {
-        const denial = await admitFencedRawVerb(rawVerb, acting.workspaceId);
-        if (denial) return c.json({ error: denial }, 403);
-      }
       lens = acting;
     }
 

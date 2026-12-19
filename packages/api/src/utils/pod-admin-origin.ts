@@ -101,49 +101,6 @@ export function podAdminUrl(path: string): string | null {
   }
 }
 
-/** An owed provide-a-connection ask the landing answers when it connects. */
-export interface AccountsConnectAsk {
-  readonly sessionId: string;
-  readonly expectedLabel: string;
-  readonly askFingerprint: string;
-}
-
-/**
- * ONE link to the pod-admin Accounts landing for one service
- * (`/accounts/connect?service=<id>`): where the person connects an account
- * themselves, the page every "connect your <service>" ends on. NOT `/connect`
- * (that page mints integration keys) and not `/sources`. The query names are
- * the landing's own (`accountsConnectPath`, pod-admin
- * `app/accounts/connect/_lib/landing-model.ts`): `service`; `session`,
- * `label`, `fp` for an owed ask; `proposal` for an install still to approve;
- * `return` for Back, a same-site path only (anything else is dropped, as the
- * landing would drop it). Null when the pod has no public URL.
- */
-export function accountsConnectUrl(p: {
-  service: string;
-  ask?: AccountsConnectAsk | null;
-  proposalId?: string | null;
-  returnTo?: string | null;
-}): string | null {
-  const q = new URLSearchParams({ service: p.service });
-  if (p.ask) {
-    q.set("session", p.ask.sessionId);
-    q.set("label", p.ask.expectedLabel);
-    q.set("fp", p.ask.askFingerprint);
-  }
-  if (p.proposalId) q.set("proposal", p.proposalId);
-  const back = p.returnTo;
-  if (
-    back &&
-    back.startsWith("/") &&
-    !back.startsWith("//") &&
-    !back.startsWith("/\\") &&
-    !/[\u0000-\u001f]/.test(back)
-  )
-    q.set("return", back);
-  return podAdminUrl(`/accounts/connect?${q.toString()}`);
-}
-
 /**
  * Is `origin` (a request's `Origin` header) the pod-admin app of THIS pod?
  * The pages that call the Kratos-cookie decision routes (approve / reject a
@@ -179,4 +136,19 @@ export function isPodAdminOrigin(
   const configured = configuredPodAdminBase();
   if (configured.ok) allowed.add(configured.base.origin);
   return allowed.has(presented);
+}
+
+// NEGCTL: the surface of the fix, its behaviour reverted (the old /sources link).
+export interface AccountsConnectAsk {
+  readonly sessionId: string;
+  readonly expectedLabel: string;
+  readonly askFingerprint: string;
+}
+export function accountsConnectUrl(p: {
+  service: string;
+  ask?: AccountsConnectAsk | null;
+  proposalId?: string | null;
+  returnTo?: string | null;
+}): string | null {
+  return podAdminUrl(`/sources?connect=${encodeURIComponent(p.service)}`);
 }

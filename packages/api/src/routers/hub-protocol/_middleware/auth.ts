@@ -27,6 +27,7 @@ import {
   destructiveDoorAllowed,
   isDelegationDoorAllowed,
   isDelegationDoorRefusal,
+  GRANT_DOOR_UNSUPPORTED,
   GRANT_OWNER_WIDE_UNSUPPORTED,
   hubRouteClass,
   isFencedGrant,
@@ -100,7 +101,6 @@ import {
 } from "../../../utils/device-session.js";
 import type { HubVariables } from "../rest/_shared.js";
 import { hubAuthSkipped, hubRelativePath } from "./auth-skip.js";
-import { keyFenceRefusal } from "./fence-refusal.js";
 
 const logger = createLogger({ module: "hub-protocol-auth" });
 
@@ -775,19 +775,10 @@ export const hubAuthMiddleware = async (
     // W1 fence: a scoped key may only READ through doors whose reads are
     // bounded by its grant (access/grant-door-fence.ts). Fail closed.
     // `rel` (computed above) is the path with the mount stripped — both mounts.
-    // A refusal names what the door needs and files the key's access request
-    // for it (`keyFenceRefusal`), as the MCP fence does: the agent hands the
-    // person one link instead of "I can't". A door no permission opens keeps
-    // the typed "nothing to ask for".
     if (isFencedGrant(keyIdentity.grant)) {
       if (!restDoorAllowed(c.req.method, rel, keyIdentity.grant!)) {
         return c.json(
-          await keyFenceRefusal({
-            method: c.req.method,
-            path: rel,
-            grant: keyIdentity.grant!,
-            keyId: keyRecord.id,
-          }),
+          { error: GRANT_DOOR_UNSUPPORTED, code: "GRANT_DOOR_UNSUPPORTED" },
           403
         );
       }
