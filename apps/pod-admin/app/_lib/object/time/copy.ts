@@ -238,7 +238,8 @@ export const fr: Catalog<typeof en> = {
   "release.cancel": "Annuler",
   "release.made": "Version {n} publiée",
   "release.refused": "Vous ne pouvez pas publier de version sur ce document.",
-  "release.failed": "La version n’a pas pu être publiée. Aucune version publiée n’a été créée.",
+  "release.failed":
+    "La version n’a pas pu être publiée. Aucune version publiée n’a été créée.",
   "release.retry": "Réessayer",
   "badge.released": "Version publiée : {n}",
   "badge.newer": "révisions plus récentes",
@@ -246,7 +247,8 @@ export const fr: Catalog<typeof en> = {
   "badge.titleNewer":
     "Lire la version publiée {n}. Des révisions plus récentes que la version publiée {n} existent.",
   "reading.label": "Version que vous lisez",
-  "reading.release": "Vous lisez la version publiée {n}, pas la dernière version.",
+  "reading.release":
+    "Vous lisez la version publiée {n}, pas la dernière version.",
   "reading.releaseLabel":
     "Vous lisez la version publiée {n} ({label}), pas la dernière version.",
   "reading.draft":
