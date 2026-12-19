@@ -43,6 +43,7 @@ import {
   focusSessions,
   proposals,
   sessionEvaluations,
+  sessionStarterAgentIdSql,
 } from "@synap/database";
 import {
   OPEN_SESSION_STATUSES,
@@ -202,9 +203,7 @@ export async function readTrackHistory(
         updatedAt: focusSessions.updatedAt,
         criteria: focusSessions.criteria,
         ownerId: focusSessions.userId,
-        agentId: drizzleSql<
-          string | null
-        >`(${focusSessions.metadata}->>'agentUserId')`,
+        agentId: sessionStarterAgentIdSql(),
         origin: focusSessions.origin,
       })
       .from(focusSessions)

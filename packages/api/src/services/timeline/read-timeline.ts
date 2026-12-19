@@ -83,6 +83,7 @@ import {
   sessionRunners,
   workspaceLensWhere,
   type SQL,
+  sessionStarterAgentIdSql,
 } from "@synap/database";
 import {
   DEV_LOOP_EVENT_TYPES,
@@ -485,6 +486,46 @@ async function readEntityTimeline(
   };
 }
 
+/** An entity fact's type → the action a record written in a session names. */
+const ENTITY_WRITTEN_ACTION: Readonly<
+  Record<string, "create" | "update" | "delete" | "restore">
+> = {
+  "entity.create.completed": "create",
+  "entity.update.completed": "update",
+  "entity.delete.completed": "delete",
+  "entity.restore.completed": "restore",
+};
+const ENTITY_WRITTEN_TYPES = Object.keys(ENTITY_WRITTEN_ACTION);
+
+/** A record written in a session (its entity fact's row), as a timeline event. */
+function entityWrittenEvent(
+  r: {
+    id: string;
+    type: string;
+    timestamp: Date | string;
+    entityId: string;
+    title: string | null;
+    userId: string;
+    agentUserId: string | null;
+  },
+  sessionId: string
+): Pending | null {
+  const action = ENTITY_WRITTEN_ACTION[r.type];
+  if (!action) return null;
+  return {
+    event: {
+      id: `event:${r.id}`,
+      kind: "entity_written",
+      at: iso(r.timestamp),
+      refs: { sessionId, entityId: r.entityId },
+      action,
+      entity: { id: r.entityId, title: str(r.title) },
+    },
+    actorId: r.agentUserId ?? r.userId,
+    isAgent: Boolean(r.agentUserId),
+  };
+}
+
 /** A slot history row's type → its timeline kind (`lifecycle-events.ts`). */
 const SLOT_EVENT_KIND: Readonly<
   Record<
@@ -718,9 +759,7 @@ export async function readSessionTimelines(
       goal: focusSessions.goal,
       userId: focusSessions.userId,
       origin: focusSessions.origin,
-      agentId: drizzleSql<
-        string | null
-      >`(${focusSessions.metadata}->>'agentUserId')`,
+      agentId: sessionStarterAgentIdSql(),
       startedAt: focusSessions.startedAt,
       createdAt: focusSessions.createdAt,
       expectedOutputs: focusSessions.expectedOutputs,
@@ -858,6 +897,47 @@ export async function readSessionTimelines(
 
   // ── The session CHAIN (decision D3): spawns, runners, room posts ──────
   const floor = { userId: actor.userId, lens: actor.lens };
+
+  // Records written in the session: an entity fact whose ONE `events` row
+  // carries the session (`session_id`, stamped from the write's receipt).
+  // By that uuid column against the uuid ids (never a key cast to text, on
+  // its partial index), from the first of these sessions' creation (bounded
+  // in time: a fact recorded in a session is never older than it), under
+  // the events floor.
+  const recordsSince = new Date(
+    Math.min(...sessions.map((s) => new Date(s.createdAt).getTime()))
+  );
+  const recordsRanked = db
+    .select({
+      id: events.id,
+      type: events.type,
+      timestamp: events.timestamp,
+      entityId: events.subjectId,
+      title: drizzleSql<string | null>`${events.data}->>'title'`.as(
+        "record_title"
+      ),
+      userId: events.userId,
+      agentUserId: events.agentUserId,
+      owner: drizzleSql<string>`${events.sessionId}::text`.as("owner"),
+      rank: rankIn(
+        drizzleSql`${events.sessionId}`,
+        drizzleSql`${events.timestamp}`
+      ).as("rank"),
+    })
+    .from(events)
+    .where(
+      and(
+        inArray(events.sessionId, readable),
+        inArray(events.type, ENTITY_WRITTEN_TYPES),
+        gte(events.timestamp, recordsSince),
+        eventVisibleWhere({
+          userId: actor.userId,
+          roster: false,
+          lens: actor.lens,
+        })
+      )
+    )
+    .as("records_ranked");
 
   // Spawned children: `child --spawned_from--> parent` (`session-spawn.ts`),
   // each child under the reader's own session floor.
@@ -1079,6 +1159,7 @@ export async function readSessionTimelines(
     sentPosts,
     releasedOut,
     releasedIn,
+    records,
   ] = await Promise.all([
     db.select().from(movesRanked).where(lte(movesRanked.rank, limit)),
     skip.has("dev_facts")
@@ -1106,6 +1187,9 @@ export async function readSessionTimelines(
       .from(releasedOutRanked)
       .where(lte(releasedOutRanked.rank, limit)),
     db.select().from(releasedInRanked).where(lte(releasedInRanked.rank, limit)),
+    skip.has("records")
+      ? []
+      : db.select().from(recordsRanked).where(lte(recordsRanked.rank, limit)),
   ]);
 
   const pending = new Map<string, Pending[]>();
@@ -1161,6 +1245,9 @@ export async function readSessionTimelines(
   }
   for (const r of slotRows) {
     if (keep(r)) push(r.owner, slotEvent(r, r.owner));
+  }
+  for (const r of records) {
+    if (keep(r)) push(r.owner, entityWrittenEvent(r, r.owner));
   }
   for (const s of sessions) {
     // The stage ledger rides on the row: its newest `perSource` entries.

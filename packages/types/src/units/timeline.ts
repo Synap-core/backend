@@ -11,7 +11,9 @@
  *                 facts of its PRs and devbox jobs (`dev.pr_*`, `ci.finished`),
  *                 the decisions filed in it, and what happened to its slots'
  *                 asks (asked, answered, attested, a relay corrected, a
- *                 question withdrawn: the `focus_session.slot_*` history rows);
+ *                 question withdrawn: the `focus_session.slot_*` history rows),
+ *                 and the records written in it (an entity fact whose row
+ *                 carries the session: `entity_written`);
  *   pull_request  the dev facts about it (`dev.pr_*`, the CI runs on its
  *                 heads);
  *   entity        a thing's status moves and its visible roles' (the
@@ -52,6 +54,7 @@ export const SESSION_CHAIN_EVENT_KINDS = [
   "runner_seen",
   "room_post",
   "link_released",
+  "entity_written",
 ] as const;
 export type SessionChainEventKind = (typeof SESSION_CHAIN_EVENT_KINDS)[number];
 
@@ -88,6 +91,8 @@ export interface DevTimelineRefs {
   channelId?: string;
   /** A runner: `<harness>:<conversation id>`, the conversation it is. */
   runnerId?: string;
+  /** A record written in the session: the entity it is (its page). */
+  entityId?: string;
 }
 
 /** Characters of a room post's one line; longer text ends in "…". */
@@ -309,6 +314,17 @@ export type DevTimelineEvent = DevTimelineEventBase &
         /** {@link linkReleasedLine}. */
         line: string;
       }
+    | {
+        /**
+         * A record written in this session: an entity fact (`entity.<action>
+         * .completed`) whose `events` row carries the session id, by the
+         * session's own work. `refs.entityId` opens the record.
+         */
+        kind: "entity_written";
+        action: "create" | "update" | "delete" | "restore";
+        /** The title the fact recorded; null when it recorded none. */
+        entity: { id: string; title: string | null };
+      }
   );
 
 /**
@@ -347,6 +363,7 @@ export const TIMELINE_WITHHELD_SOURCES = [
   "decisions",
   "runners",
   "room_posts",
+  "records",
 ] as const;
 export type TimelineWithheldSource = (typeof TIMELINE_WITHHELD_SOURCES)[number];
 
@@ -367,8 +384,8 @@ export type TimelineWire =
        * grant), so their events are absent, never "nothing happened":
        * `dev_facts` (PR and CI facts, devbox jobs), `decisions` (proposals
        * filed in the session), `runners` (who worked it, on which computer),
-       * `room_posts` (its room's posts and the ones it sent). Absent when
-       * every source was read.
+       * `room_posts` (its room's posts and the ones it sent), `records` (the
+       * records written in it). Absent when every source was read.
        */
       withheld?: TimelineWithheldSource[];
     }

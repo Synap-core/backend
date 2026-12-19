@@ -97,3 +97,29 @@ export function homeSpaceInSpacesWhere(
     inArray(homeWorkspaceIdColumn, [...spaces])
   )!;
 }
+
+/**
+ * THE SPACE AN ENTITY'S FACT NAMES (finding #2126). Every door that owes an
+ * entity fact (create, update, delete, restore, and a status move) stamps
+ * its `events.workspace_id` with THIS, from the row as the write leaves it:
+ *   1. the row's space (`workspace_id`);
+ *   2. else its HOME space (`home_workspace_id`): a pod-wide record filed for
+ *      a space is read in that space (the lens companion above), so its
+ *      facts are too. A space-scoped events read filters on the fact's
+ *      space (`eventVisibleWhere`'s lens), never on the entity's;
+ *   3. else the caller's lens, for an un-homed pod-wide row only: the
+ *      workspace-scoped trigger hop still routes it as before.
+ * Before, each door chose its own (the caller's lens on create and update,
+ * the row's space on delete and restore, the role's space then the lens on a
+ * move), so one homed record's create named its space and its next update
+ * named none: a space timeline showed half its history.
+ */
+export function entityFactWorkspaceId(
+  row:
+    | { workspaceId?: string | null; homeWorkspaceId?: string | null }
+    | null
+    | undefined,
+  lensWorkspaceId?: string | null
+): string | null {
+  return row?.workspaceId ?? row?.homeWorkspaceId ?? lensWorkspaceId ?? null;
+}

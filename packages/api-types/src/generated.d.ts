@@ -2197,6 +2197,8 @@ export interface DevTimelineRefs {
 	channelId?: string;
 	/** A runner: `<harness>:<conversation id>`, the conversation it is. */
 	runnerId?: string;
+	/** A record written in the session: the entity it is (its page). */
+	entityId?: string;
 }
 export interface DevTimelineEventBase {
 	/** Stable across reads — a client may key rows by it. */
@@ -2383,12 +2385,26 @@ export type DevTimelineEvent = DevTimelineEventBase & ({
 		/** The link type (`blocked_by`, `serves`, …). */
 		type: string;
 	};
+} | {
+	action: "create" | "delete" | "restore" | "update";
+	/** The title the fact recorded; null when it recorded none. */
+	entity: {
+		id: string;
+		title: string | null;
+	};
+	/**
+	 * A record written in this session: an entity fact (`entity.<action>
+	 * .completed`) whose `events` row carries the session id, by the
+	 * session's own work. `refs.entityId` opens the record.
+	 */
+	kind: "entity_written";
 });
 declare const TIMELINE_WITHHELD_SOURCES: readonly [
 	"dev_facts",
 	"decisions",
 	"runners",
-	"room_posts"
+	"room_posts",
+	"records"
 ];
 export type TimelineWithheldSource = (typeof TIMELINE_WITHHELD_SOURCES)[number];
 /** The `GET /timeline` read. Newest first. */
@@ -2413,8 +2429,8 @@ export type TimelineWire = {
 	 * grant), so their events are absent, never "nothing happened":
 	 * `dev_facts` (PR and CI facts, devbox jobs), `decisions` (proposals
 	 * filed in the session), `runners` (who worked it, on which computer),
-	 * `room_posts` (its room's posts and the ones it sent). Absent when
-	 * every source was read.
+	 * `room_posts` (its room's posts and the ones it sent), `records` (the
+	 * records written in it). Absent when every source was read.
 	 */
 	withheld?: TimelineWithheldSource[];
 } | {

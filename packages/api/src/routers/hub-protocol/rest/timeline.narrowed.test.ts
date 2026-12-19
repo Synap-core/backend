@@ -63,13 +63,14 @@ describe("Hub REST GET /timeline — a key narrowed by its grant", () => {
     expect(res.status).toBe(200);
     expect(withholdOf(0)).toEqual([
       "dev_facts",
+      "records",
       "decisions",
       "runners",
       "room_posts",
     ]);
   });
 
-  it("unpinned proposal and channel reads and agent.read bring their sources back, never the dev facts", async () => {
+  it("unpinned proposal and channel reads and agent.read bring their sources back, never the dev facts or the records", async () => {
     const res = await send(
       `/timeline?sessionId=${SESSION}`,
       grant({
@@ -82,7 +83,7 @@ describe("Hub REST GET /timeline — a key narrowed by its grant", () => {
       })
     );
     expect(res.status).toBe(200);
-    expect(withholdOf(0)).toEqual(["dev_facts"]);
+    expect(withholdOf(0)).toEqual(["dev_facts", "records"]);
   });
 
   it("a goal's or a PR's timeline is a 403 for it, and nothing is read", async () => {

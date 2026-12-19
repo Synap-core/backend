@@ -27,6 +27,7 @@ import {
   ProfileResolutionService,
   assertNoUnfiledAskDefinition,
   getActingAgentUserId,
+  entityFactWorkspaceId,
 } from "@synap/database";
 import { unchangedAskBlocks } from "@synap-core/markdown-core/embeds";
 import {
@@ -778,8 +779,24 @@ export const mutateProcs = {
       // agent key's update counts toward the daily write ceiling.
       const actingAgentUserId =
         input.agentUserId ?? ctx.agentUserId ?? getActingAgentUserId();
+      // The space the fact names (THE rule, `entityFactWorkspaceId`, as its
+      // create's), from the row as this write leaves it: a row in a space
+      // keeps naming it (`global` moves it out, homed in that same space); a
+      // pod-wide row names its home, the one this write sets if it sets one.
+      // Never the caller's lens alone: a homed record updated from another
+      // lens (or none) named that lens, so its space's timeline missed it.
+      const factWorkspaceId = entityFactWorkspaceId(
+        {
+          workspaceId: existing.workspaceId,
+          homeWorkspaceId:
+            input.homeWorkspaceId !== undefined
+              ? input.homeWorkspaceId
+              : existing.homeWorkspaceId,
+        },
+        governanceWorkspaceId
+      );
       const fact = entityFactReceipt({
-        workspaceId: governanceWorkspaceId,
+        workspaceId: factWorkspaceId,
         sessionId: ctx.sessionId ?? null,
         agentUserId: actingAgentUserId,
         proposalId: factProposalId,
@@ -878,7 +895,7 @@ export const mutateProcs = {
           action: "update",
           subjectId: input.id,
           userId: ctx.userId,
-          workspaceId: governanceWorkspaceId ?? null,
+          workspaceId: factWorkspaceId,
           ...(factOrigin ? { origin: factOrigin } : {}),
           data: {
             profileSlug: input.profileSlug ?? oldEntity?.type ?? undefined,
@@ -1091,7 +1108,12 @@ export const mutateProcs = {
           isNull(entities.deletedAt),
           entityWriteVisibleWhere(ctx.userId)
         ),
-        columns: { id: true, workspaceId: true, correlationId: true },
+        columns: {
+          id: true,
+          workspaceId: true,
+          homeWorkspaceId: true,
+          correlationId: true,
+        },
       });
       if (!existing) {
         throw new TRPCError({
@@ -1100,6 +1122,12 @@ export const mutateProcs = {
         });
       }
       const governanceWorkspaceId = existing.workspaceId ?? null;
+      // The space the fact names: THE rule (`entityFactWorkspaceId`), as its
+      // create and updates, so a homed record's delete reads in its home.
+      const factWorkspaceId = entityFactWorkspaceId(
+        existing,
+        ctx.workspaceId ?? null
+      );
 
       // Resolve framed-view trust SERVER-SIDE (never from the request body).
       const issuer = input.viewContext
@@ -1202,7 +1230,7 @@ export const mutateProcs = {
           action: "delete",
           subjectId: input.id,
           userId: ctx.userId,
-          workspaceId: governanceWorkspaceId ?? null,
+          workspaceId: factWorkspaceId,
           agentUserId: deleteAgentUserId ?? null,
           sessionId: ctx.sessionId ?? null,
           ...(deleteOrigin ? { origin: deleteOrigin } : {}),
@@ -1221,7 +1249,7 @@ export const mutateProcs = {
         subjectId: input.id,
         userId: ctx.userId,
         agentUserId: deleteAgentUserId ?? undefined,
-        workspaceId: governanceWorkspaceId,
+        workspaceId: factWorkspaceId,
         correlationId,
         sessionId: ctx.sessionId ?? null,
         proposalId: ctx.governanceProposalId,
@@ -1301,7 +1329,13 @@ export const mutateProcs = {
           eq(entities.id, input.id),
           entityWriteVisibleWhere(ctx.userId)
         ),
-        columns: { id: true, workspaceId: true, deletedAt: true, type: true },
+        columns: {
+          id: true,
+          workspaceId: true,
+          homeWorkspaceId: true,
+          deletedAt: true,
+          type: true,
+        },
       });
       if (!existing) {
         throw new TRPCError({
@@ -1318,6 +1352,11 @@ export const mutateProcs = {
         });
       }
       const governanceWorkspaceId = existing.workspaceId ?? null;
+      // The space the fact names: THE rule, as `delete` (above).
+      const factWorkspaceId = entityFactWorkspaceId(
+        existing,
+        ctx.workspaceId ?? null
+      );
 
       const issuer = input.viewContext
         ? await resolveViewTrust(
@@ -1399,7 +1438,7 @@ export const mutateProcs = {
             action: "restore",
             subjectId: input.id,
             userId: ctx.userId,
-            workspaceId: governanceWorkspaceId ?? null,
+            workspaceId: factWorkspaceId,
             agentUserId: restoreAgentUserId ?? null,
             sessionId: ctx.sessionId ?? null,
             ...(restoreOrigin ? { origin: restoreOrigin } : {}),
@@ -1426,7 +1465,7 @@ export const mutateProcs = {
         subjectId: input.id,
         userId: ctx.userId,
         agentUserId: restoreAgentUserId ?? undefined,
-        workspaceId: governanceWorkspaceId,
+        workspaceId: factWorkspaceId,
         correlationId,
         sessionId: ctx.sessionId ?? null,
         proposalId: ctx.governanceProposalId,
