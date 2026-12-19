@@ -7,26 +7,12 @@
  * REST `POST /threads/:id/messages` path uses a different hash input + pg-boss
  * autoRespond trigger, so it is intentionally NOT unified here.)
  *
- * ACKNOWLEDGMENT INTEGRITY (C1): a client-perceived failure while the insert LANDED
- * makes an agent re-emit the same post → a duplicate line, and — worse — a SECOND
- * agent turn. Two idempotency modes close this (see `write-door-idempotency.ts`):
- *   - EXPLICIT `idempotencyKey` → the message id is derived from it, so a retry
- *     collapses on the PRIMARY KEY (`ON CONFLICT DO NOTHING`). Caller-owned,
- *     window-less.
- *   - NO key → a short-window CONTENT-equality lookup ((channel, role, content,
- *     user) within `MESSAGE_DEDUP_WINDOW_MS`) catches the fast retry. Deliberately
- *     NARROW: identical message TEXT is a legitimate recurring event (an agent may
- *     honestly post "Done." twice), so this is a tight-window retry guard, NOT a
- *     forever content-hash. The window is why a legit repeat next hour is untouched.
- * On a duplicate hit the AI turn is NOT re-triggered (at-most-once external effect).
- * Both lookups are best-effort — a lookup hiccup degrades to a normal insert.
- *
- * TRIGGER-AI EXEMPTION: a post that TURNS THE AI ON (`triggerAI`) SKIPS the no-key
- * content lookup. Content-dedup cannot tell a landed-but-un-acked retry from a
- * genuinely-distinct turn (two "yes" answers to two agent questions inside the
- * window), and silently dropping a real turn is the worse, un-mitigable harm. Retry
- * safety for a triggering post therefore lives ONLY on the explicit `idempotencyKey`
- * path — a caller that needs at-most-once turn semantics passes a key.
+ * RETRIES: a tool call's retry is held by the write wrapper every MCP tool passes
+ * (`routers/mcp/write-receipt.ts`, `write_receipts`). What stays here is the
+ * EXPLICIT `idempotencyKey` → the message id is derived from it, so a retry
+ * collapses on the PRIMARY KEY (`ON CONFLICT DO NOTHING`); internal callers
+ * (seed-once, comments, process rooms) depend on it. On a duplicate hit the AI turn
+ * is NOT re-triggered (at-most-once external effect).
  */
 
 import {
@@ -54,16 +40,12 @@ import {
   oweMessageEvent,
   and,
   eq,
-  isNull,
-  desc,
-  drizzleSql,
   focusSessions,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import {
   type WriteAckState,
   deterministicUuidFromKey,
-  idempotencyWindowSeconds,
 } from "../../utils/write-door-idempotency.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
 import { notifyRoomPost } from "./notify-room-post.js";
@@ -74,14 +56,6 @@ import {
 } from "./room-post-kind.js";
 
 const logger = createLogger({ module: "post-message" });
-
-/**
- * Retry window for the no-explicit-key content dedup. Short on purpose: a "failed"
- * call is retried within seconds, while a genuinely-repeated identical message
- * arrives much later — so a narrow window catches the retry without collapsing a
- * legitimate repeat.
- */
-export const MESSAGE_DEDUP_WINDOW_MS = 90 * 1000; // 90 seconds
 
 export interface PostChannelMessageParams {
   channelId: string;
@@ -441,63 +415,13 @@ export async function postChannelMessage(
       ? params.idempotencyKey.trim()
       : undefined;
 
-  // ── Idempotency: resolve the message id + detect a prior write ──────────────
-  // Explicit key → deterministic id (PK-level idempotency). No key → best-effort
-  // short-window content lookup. A lookup failure must never block a real insert.
-  let msgId: string;
-  if (explicitKey) {
-    msgId = postedMessageIdFor(channelId, explicitKey);
-  } else if (triggerAI) {
-    // An AI-triggering post is a DELIBERATE invocation, not an accidental retry
-    // — never suppress it as a content-duplicate (a same-text message that turns
-    // the AI on would otherwise be swallowed and the turn dropped). Explicit-key
-    // idempotency still applies above; only the content-window guard is skipped.
-    msgId = randomUUID();
-  } else if (params.comment) {
-    // A COMMENT is keyed by its thread, which the content window cannot see:
-    // "Agreed" on two threads of one document within the window is two
-    // comments, not a retry (every thread shares the object room). Retry
-    // safety for a comment lives on the explicit `idempotencyKey` only.
-    msgId = randomUUID();
-  } else {
-    msgId = randomUUID();
-    try {
-      const [prior] = await db
-        .select({ id: messages.id })
-        .from(messages)
-        .where(
-          and(
-            eq(messages.channelId, channelId),
-            eq(messages.userId, userId),
-            eq(messages.role, roleEnum),
-            eq(messages.content, content),
-            isNull(messages.deletedAt),
-            // In-DB cutoff — a bound JS Date crashes postgres.js 3.4.8 on the pod
-            // image, and this lookup is best-effort so that would silently degrade
-            // to a duplicate insert. Compute the window in SQL instead.
-            drizzleSql`${messages.timestamp} >= now() - (${idempotencyWindowSeconds(MESSAGE_DEDUP_WINDOW_MS)}::int * interval '1 second')`
-          )
-        )
-        .orderBy(desc(messages.timestamp))
-        .limit(1);
-      if (prior) {
-        // A replayed question still files on its slot: the first post may have
-        // named a slot that did not exist yet, and dedup must not swallow the
-        // EFFECT along with the duplicate row. Filing is a re-stamp, so safe.
-        const slot = await fileSlotQuestion(params, prior.id);
-        return {
-          ...duplicateReceipt(prior.id, channelId),
-          ...(slot ? { slot } : {}),
-        };
-      }
-    } catch (err) {
-      // Best-effort — degrade to a normal insert rather than block a real write.
-      logger.warn(
-        { err, channelId },
-        "message dedup lookup failed — inserting"
-      );
-    }
-  }
+  // ── Idempotency: an EXPLICIT key derives the message id (PK-level, so a retry
+  // collapses on ON CONFLICT DO NOTHING; internal callers rely on it). A tool
+  // call's own retry is held by the write wrapper (`routers/mcp/write-receipt.ts`);
+  // this door keeps no content lookup of its own.
+  const msgId = explicitKey
+    ? postedMessageIdFor(channelId, explicitKey)
+    : randomUUID();
 
   const hash = computeMessageHash(msgId, content);
 
