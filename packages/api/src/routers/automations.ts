@@ -3613,6 +3613,7 @@ export const automationsRouter = router({
         subjectType: "automation",
         action: "update",
         workspaceId: existing.workspaceId,
+        stopsOnly: true,
       });
 
       const paused = await setAutomationStatus(database, {

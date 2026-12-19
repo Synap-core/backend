@@ -1208,10 +1208,22 @@ export const readHandlers = {
     // stamps, owner-only on this agent door (decision D1).
     const { resolveProposalWaits, proposalWaitsFields } =
       await import("../../../services/proposals/proposal-waits.js");
-    const waits = await resolveProposalWaits(rawRows, { userId });
-    const rows = (rawRows as Record<string, unknown>[]).map((row) => ({
-      ...withProposalSetup(row, setups),
+    // FATE with what only this door reads: what waits on it and the newest
+    // Later (the end clock, `unansweredEndsAt`); both views forward it.
+    const { newestSetAsideUntil, proposalFateFields } =
+      await import("../../../services/proposals/proposal-fate.js");
+    const [waits, later] = await Promise.all([
+      resolveProposalWaits(rawRows, { userId }),
+      newestSetAsideUntil(rawRows.map((row) => row.id)),
+    ]);
+    const rows = rawRows.map((row) => ({
+      ...withProposalSetup(row as Record<string, unknown>, setups),
       ...proposalWaitsFields(row.id, waits),
+      ...proposalFateFields({
+        ...row,
+        waits: waits.get(String(row.id))?.waits ?? null,
+        lastSetAsideUntil: later.get(String(row.id)) ?? null,
+      }),
     }));
     // ONE definition of each view, shared verbatim with the Hub REST
     // `GET /proposals` doors — a second hand-rolled projection here is how
