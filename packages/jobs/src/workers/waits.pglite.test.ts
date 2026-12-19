@@ -121,6 +121,7 @@ import {
   type WaitsJobData,
 } from "./waits.js";
 import { wakeWaits } from "./waits-wake.js";
+import { installEventProjections } from "@synap/database/testing/event-projections";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const M0499 = readFileSync(
@@ -304,6 +305,9 @@ beforeAll(async () => {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
   await h.client!.exec(M0499);
+  // The events log's projections (0548): a main wait reads its newest
+  // snapshot off `repo_state`.
+  await installEventProjections((s) => h.client!.exec(s));
 }, 120_000);
 
 beforeEach(() => {
