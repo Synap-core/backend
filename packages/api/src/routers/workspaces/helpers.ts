@@ -5,6 +5,7 @@
  */
 
 import { config, createLogger } from "@synap-core/core";
+import { DAY_MS } from "@synap-core/types/time";
 import {
   db,
   eq,
@@ -280,7 +281,7 @@ export async function sendCpInviteEmail(
 }
 
 /** How long an invite link stays open: one rule for every invite type. */
-export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const INVITE_TTL_MS = 7 * DAY_MS;
 
 /**
  * Email ONE invite through the Control Plane: the one body builder behind

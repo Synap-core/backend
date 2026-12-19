@@ -109,8 +109,7 @@ vi.mock("@synap/auth", async (importOriginal) => ({
   },
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { entities } from "@synap/database/schema";
 import { ProjectRepository } from "@synap/database";
 import { config } from "@synap-core/core";
@@ -149,29 +148,6 @@ const cp = {
 };
 const emails = () =>
   cp.calls.filter((c) => c.path === "/internal/invite-email");
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def =
-      !c.primary && c.hasDefault
-        ? type.startsWith("timestamp")
-          ? " default now()"
-          : type === "uuid"
-            ? " default gen_random_uuid()"
-            : ""
-        : "";
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -226,12 +202,8 @@ const shareDocWith = (email: string, by = A) =>
   });
 
 beforeAll(async () => {
-  const tables = (Object.values(schema) as unknown[]).filter(
-    (v): v is PgTable =>
-      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
-  );
-  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  // Every schema table, derived from the Drizzle schema (the shared helper).
+  await h.client!.exec(pgliteAllTablesDdl());
   const here = path.dirname(fileURLToPath(import.meta.url));
   for (const file of [
     "0276_exposure_substrate.sql",
