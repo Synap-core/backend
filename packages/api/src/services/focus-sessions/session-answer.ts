@@ -1926,8 +1926,7 @@ export async function notMineSessionSlot(p: {
         triggerAI: false,
         userId: p.userId,
         // No key: a key holding the time never dedups, and a key without it
-        // would swallow a later, real hand-back of the same slot. The post
-        // door's short content window guards a fast retry.
+        // would swallow a later, real hand-back of the same slot.
       });
     } catch (err) {
       logger.warn(
