@@ -2630,6 +2630,14 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "subject_key",
     addedBy: "0548_event_projections.sql",
   },
+  // The needs-you agent clock's projection (0550). Absence means every insert
+  // into `events` by an agent in a session fails (its trigger writes it), and
+  // the runs feed's and liveness card's agent clock reads fail.
+  {
+    table: "session_agent_clock",
+    column: "work_at",
+    addedBy: "0550_session_agent_clock.sql",
+  },
   // The scheduled jobs' run ledger (0532). Absence never fails a job (the
   // write is best-effort and logged), but the pod health tick then cannot
   // say that a scheduled job keeps failing.
@@ -4030,6 +4038,25 @@ export async function validateSchemaCoherence(): Promise<void> {
         "'entities_property_index_insert' / 'entities_property_index_update' " +
         "are missing (migration 0479_property_index_by_database.sql). Every " +
         "entity write would leave entity_property_index stale; the pod refuses to start."
+    );
+  }
+
+  // Agent clock floor (0550): the database keeps session_agent_clock. Without
+  // these triggers the runs feed and the liveness card read an agent's clock
+  // that stopped moving, and no error says so.
+  const clockTriggers = await sql<Array<{ tgname: string }>>`
+    SELECT tgname FROM pg_trigger
+     WHERE tgname IN (${"trg_events_project_session_agent_clock"}, ${"trg_events_session_agent_clock_update"}, ${"trg_events_session_agent_clock_delete"})
+       AND NOT tgisinternal
+  `;
+  if (new Set(clockTriggers.map((t) => t.tgname)).size < 3) {
+    throw new Error(
+      "SCHEMA COHERENCE CHECK FAILED — the agent clock triggers " +
+        "'trg_events_project_session_agent_clock' / " +
+        "'trg_events_session_agent_clock_update' / " +
+        "'trg_events_session_agent_clock_delete' are missing (migration " +
+        "0550_session_agent_clock.sql). The agent clock would stop moving; " +
+        "the pod refuses to start."
     );
   }
 

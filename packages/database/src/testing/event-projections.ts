@@ -1,9 +1,10 @@
 /**
  * For tests whose tables are drawn from the drizzle schema (no triggers, no
- * composite keys): put the event projections of 0548 in place as a pod has
- * them (`repo_state`, `session_activity`, their triggers on `events`), from
- * the migration file itself, so a test never runs a hand-copied twin of it.
- * Call it once `events` exists; rows already in `events` are backfilled.
+ * composite keys): put the event projections of 0548 and 0550 in place as a
+ * pod has them (`repo_state`, `session_activity`, `session_agent_clock`,
+ * their triggers on `events`), from the migration files themselves, so a
+ * test never runs a hand-copied twin of them. Call it once `events` exists;
+ * rows already in `events` are backfilled.
  */
 import { readFileSync } from "node:fs";
 
@@ -13,13 +14,20 @@ export const EVENT_PROJECTIONS_SQL = readFileSync(
   "utf8"
 );
 
+/** The text of 0550: the needs-you agent clock per session. */
+export const SESSION_AGENT_CLOCK_SQL = readFileSync(
+  new URL("../../migrations/0550_session_agent_clock.sql", import.meta.url),
+  "utf8"
+);
+
 export async function installEventProjections(
   exec: (sql: string) => Promise<unknown>
 ): Promise<void> {
   await exec(
-    "DROP TABLE IF EXISTS repo_state; DROP TABLE IF EXISTS session_activity;"
+    "DROP TABLE IF EXISTS repo_state; DROP TABLE IF EXISTS session_activity; DROP TABLE IF EXISTS session_agent_clock;"
   );
   await exec(EVENT_PROJECTIONS_SQL);
+  await exec(SESSION_AGENT_CLOCK_SQL);
 }
 
 /**
