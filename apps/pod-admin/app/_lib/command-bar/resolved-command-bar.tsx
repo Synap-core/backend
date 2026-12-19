@@ -5,8 +5,9 @@
  * a renderer cell in the warm overlay frame (`CommandBarFrame`, mounted
  * hidden as soon as the bar exists), else pod admin's own bar
  * (`SearchModal`). Pod admin's bar is also what opens while the cell is not
- * ready yet (⌘K never waits for a boot) and once it failed (a failed boot is
- * never an empty bar). Words handed to an opening (Home's pill) go to
+ * ready yet (⌘K never waits for a boot) and once it failed to start (a failed
+ * boot is never an empty bar); when that bar closes, the cell is started
+ * again, warm, so the next ⌘K tries it again. Words handed to an opening (Home's pill) go to
  * whichever bar it shows: the cell as its show message's `query`, pod
  * admin's bar as `initialQuery`. The cell is also told pod admin's own pages
  * the viewer may open from this page (`useHostPages`, frame contract 41).
@@ -14,6 +15,7 @@
 
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -142,6 +144,17 @@ export function ResolvedCommandBar({
     (state: CommandBarFrameState) => setFrame({ cellKey, state }),
     [cellKey]
   );
+
+  // A failed start is retried when the bar closes (never while it is closed:
+  // a cell that never starts would boot in a loop): the next ⌘K tries the
+  // cell again, warm, and still opens pod admin's bar if it is not ready.
+  const wasOpen = useRef(isOpen);
+  useEffect(() => {
+    const closed = wasOpen.current && !isOpen;
+    wasOpen.current = isOpen;
+    if (closed && cellKey !== null && frameState === "failed")
+      setFrame({ cellKey, state: "starting" });
+  }, [isOpen, cellKey, frameState]);
 
   // Which bar this opening shows, decided at ⌘K and kept until it closes.
   const opening = useRef<"cell" | "builtin" | null>(null);

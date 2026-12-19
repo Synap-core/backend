@@ -1362,12 +1362,23 @@ export async function frameRead(
     // The command bar's reads on a project's page (wave 6f5b924c): the
     // project's scope, read once, in the op's own shape.
     if (op === "find.things") {
+      // The runnables and skills are a space's: the page's, or on a project
+      // with no home space the first of its spaces the caller reads, never
+      // the caller's whole floor (as `ask.answer` for a limited caller).
+      const lens = surface.workspaceId ?? projectSpaces.ids[0] ?? null;
+      if (!lens) {
+        throw new FrameReadError(
+          403,
+          "FRAME_SPACE_FORBIDDEN",
+          "You read none of this project's spaces."
+        );
+      }
       return readProjectFindThings(
         ctx,
         input.projectId,
         projectSpaces.ids,
         limited,
-        surface.workspaceId,
+        lens,
         params
       );
     }
@@ -1400,6 +1411,7 @@ export async function frameRead(
         ctx,
         input.projectId,
         projectSpaces.ids,
+        limited,
         params
       );
     }
