@@ -14174,7 +14174,8 @@
                         "reimport": {
                           "type": "object",
                           "additionalProperties": {}
-                        }
+                        },
+                        "deduplicated": { "type": "boolean", "enum": [true] }
                       }
                     },
                     "sessionId": { "type": ["string", "null"] },
