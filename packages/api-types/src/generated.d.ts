@@ -17315,6 +17315,26 @@ export interface PropertyRelationResolutionReport {
 		reason: PropertyRelationRefusedReason;
 	}>;
 }
+export interface TemplatePropertyRolesReport {
+	declared: Array<{
+		profile: string;
+		property: string;
+		role: string;
+	}>;
+	refused: Array<{
+		profile: string;
+		property: string;
+		reason: string;
+		role: string;
+	}>;
+	/** A reused profile kept a role a person (or another template) set. */
+	kept: Array<{
+		existing: string;
+		profile: string;
+		property: string;
+		role: string;
+	}>;
+}
 declare const SPACE_BRIEF_SEEDED_FIELDS: readonly [
 	"purpose",
 	"goal",
@@ -17407,26 +17427,6 @@ export interface InstallLayerReport {
 	status: "applied" | "failed";
 	/** Operator-facing failure detail. Present only for `failed`. */
 	message?: string;
-}
-export interface TemplatePropertyRolesReport {
-	declared: Array<{
-		profile: string;
-		property: string;
-		role: string;
-	}>;
-	/** A reused profile kept a role a person (or another template) set. */
-	kept: Array<{
-		existing: string;
-		profile: string;
-		property: string;
-		role: string;
-	}>;
-	refused: Array<{
-		profile: string;
-		property: string;
-		reason: string;
-		role: string;
-	}>;
 }
 export interface ReconcileReport {
 	workspaceId: string;
