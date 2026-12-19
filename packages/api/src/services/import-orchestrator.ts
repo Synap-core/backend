@@ -2280,6 +2280,7 @@ export class ImportOrchestrator {
       "section-copy": 0,
       "no-own-content": 0,
       "over-note-cap": 0,
+      "restates-note": 0,
     };
     let sectionCopiesRemoved = 0;
     const kindCorrected: Record<string, number> = {};
