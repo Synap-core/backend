@@ -2357,6 +2357,32 @@ export type DevTimelineEvent = DevTimelineEventBase & ({
 		/** The post holds more than its line. */
 		truncated: boolean;
 	};
+} | {
+	/**
+	 * A link of this session was let go (`released`) or found never true
+	 * (`voided`). The row is kept (a link is never deleted to express a
+	 * change): who, when and why come from it.
+	 */
+	kind: "link_released";
+	/** {@link linkReleasedLine}. */
+	line: string;
+	link: {
+		/** `out`: this session's own link; `in`: another's link to it. */
+		direction: "in" | "out";
+		id: string;
+		/** The other end; `title` null when the reader may not see it. */
+		other: {
+			id: string;
+			kind: string;
+			title: string | null;
+		};
+		reason: string | null;
+		/** The link that replaces it. */
+		replacedBy: string | null;
+		state: "released" | "voided";
+		/** The link type (`blocked_by`, `serves`, …). */
+		type: string;
+	};
 });
 declare const TIMELINE_WITHHELD_SOURCES: readonly [
 	"dev_facts",
@@ -6500,6 +6526,8 @@ export interface WorkspaceSettings {
 		localTerminalEnabled?: boolean;
 	};
 }
+/** What an invite admits to: one space, the whole pod, or one project as a guest. */
+export type InviteType = "pod" | "project" | "workspace";
 declare const REVIEW_PACKAGES: readonly [
 	"questions",
 	"access",
@@ -17903,6 +17931,12 @@ export interface CurrentHold extends Required<HoldSubjectRef> {
 	/** The person the paused thing's move was attributed to. */
 	userId: string;
 	workspaceId: string | null;
+	/**
+	 * When a dated hold resumes, as an instant (ISO): the start of its day in
+	 * the owner's zone (THE TRIGGER rule, `holdResumesAt`), a time at its
+	 * instant. Null when nothing resumes it on a date.
+	 */
+	resumesAt: string | null;
 	/** `until.date` has come: the resume sweep resumes it. */
 	resumeDue: boolean;
 	/** `reviewBy` has passed: a signal for the watcher, never a move. */
@@ -29706,6 +29740,11 @@ export interface HolderRunner {
 	exitCode: string | null;
 	verdict: string | null;
 	/**
+	 * Why, with the verdict (0537, `X-Synap-Run-Reason`): the run's own
+	 * one-line reason, as it wrote it. `null` = it said none, or no verdict.
+	 */
+	verdictReason: string | null;
+	/**
 	 * This run TOOK OVER from an earlier run of the session that was replaced
 	 * by its claim (0510, the run fence): its own epoch, and where the replaced
 	 * run ran and when it was last heard from. Absent = it replaced no run.
@@ -34085,6 +34124,8 @@ export type ShareResult = {
 } | {
 	anchorProjectId: string;
 	audience: ShareAudience;
+	/** The person invited, for a share with `inviteEmail`. */
+	invite?: PersonInvite;
 	resourceId: string;
 	resourceType: Target["kind"];
 	/** Rows the write statements reported (0 when everything existed). */
@@ -34095,6 +34136,50 @@ export type ShareResult = {
 	/** Plaintext link token — present ONCE, on a human's fresh link only. */
 	token?: string;
 };
+/**
+ * What a share with `inviteEmail` did about the person. `invited` = a new
+ * project invite, emailed (or not: `emailSent` false WITH `emailError`, the
+ * invite still made and its link copyable); `already_invited` = an open
+ * invite to this project and address exists (no new email: "Copy a new link"
+ * is `workspaces.regenerateInvite`); `already_member` = an account with this
+ * email already holds a seat on the project (it sees the record now).
+ */
+export interface PersonInvite {
+	status: "already_invited" | "already_member" | "invited";
+	email: string;
+	/** The invite row (`invited`, `already_invited`), else null. */
+	inviteId: string | null;
+	expiresAt: Date | null;
+	/** Did the invite email go? False when no email was attempted. */
+	emailSent: boolean;
+	/** Why the email of a NEW invite did not go; null when it went or none was attempted. */
+	emailError: string | null;
+	/**
+	 * The invite link's token — present ONCE, on a signed-in person's fresh
+	 * invite only (never for an agent's approved share or an API key), so the
+	 * owner can copy the link when no email went.
+	 */
+	token?: string;
+}
+/** One person a project's shares reach (`ShareListing.people`). */
+export interface SharePerson {
+	/** `joined`: holds a guest seat. `invited`: an open invite, not yet accepted. */
+	status: "invited" | "joined";
+	/** The seated person (`joined`); null for an invite. What `removeGuest({userId})` takes. */
+	userId: string | null;
+	/** The open invite (`invited`); null for a seat. What `removeGuest({inviteId})` takes. */
+	inviteId: string | null;
+	/** Their name, else their email. */
+	displayName: string;
+	email: string | null;
+	/** Up to two letters for an avatar. */
+	initials: string;
+	role: "guest";
+	/** When the seat was given (`joined`) or the invite sent (`invited`). */
+	invitedAt: Date;
+	/** When an open invite stops working; null for a seat. */
+	expiresAt: Date | null;
+}
 export interface ShareListing {
 	exposures: Array<{
 		anchorProjectId: string;
@@ -34159,6 +34244,17 @@ export interface ShareListing {
 	 * so there is no single number; ask the anchor listing of each project.
 	 */
 	guestCount: number | null;
+	/**
+	 * WHO this project's shares reach, for its owner/admin to manage: its GUEST
+	 * members ("joined", however they came: an invite or a link) and the open
+	 * person invites to it ("invited", not yet accepted, unexpired). Newest
+	 * first, each half capped at {@link LIST_SHARES_CAP} (`truncated`). Only on
+	 * an ANCHOR listing, whose caller administers the anchor
+	 * ({@link assertAnchorAdmin}): a guest, or a person who only writes a
+	 * record, never reads who else it reaches. `null` on a resource listing
+	 * (a record can be exposed to several projects: ask each anchor's listing).
+	 */
+	people: SharePerson[] | null;
 	/**
 	 * Does this pod hand out a page people read a publication on
 	 * (`sharePageBase`: a showcase site, `SYNAP_SHARE_PAGE_URL`; or, for a
@@ -34722,6 +34818,17 @@ export type InviteAccepted = {
 	status: "accepted";
 	type: "pod";
 	workspacesJoined: number;
+} | {
+	projectId: string;
+	/** The record the share named: where the person lands. */
+	resource: {
+		id: string;
+		type: "document" | "entity" | "view";
+	} | null;
+	/** False when the person already held a seat on the project. */
+	seated: boolean;
+	status: "accepted";
+	type: "project";
 };
 /**
  * Standard paginated response envelope.
@@ -38120,6 +38227,8 @@ export interface WorkGraphHold {
 	sessionId: string;
 	status: string;
 	hold: CurrentHold["hold"];
+	/** When it resumes on its date, as an instant in the owner's zone; null = no date. */
+	resumesAt: string | null;
 	/** `until.date` has come: the hourly sweep resumes it. */
 	resumeDue: boolean;
 	/** `reviewBy` has passed. */
@@ -38182,6 +38291,14 @@ export interface WorkGraphDecision {
 	askSessionId: string | null;
 	/** The session the decision came from, when stamped. */
 	sourceSessionId: string | null;
+	/** When it should be answered, as written (`answerBy`). Absent = none. */
+	answerBy?: string;
+	/**
+	 * When `answerBy` falls due, as an instant: the END of a whole day in the
+	 * decision owner's zone (THE DEADLINE rule, `dueAtIn`, the timeout sweep's
+	 * own), a time at its instant. Absent with no valid `answerBy`.
+	 */
+	dueAt?: string;
 }
 /**
  * A thing a node is ABOUT (its subject) or waits on that is not a decision:
@@ -38321,6 +38438,11 @@ export type WorkGraphNode = Awaited<ReturnType<typeof projectSessionRows>>[numbe
 	 * closed step as done, as `deriveStepReadiness` does).
 	 */
 	closedAs?: SessionClosedAs;
+	/**
+	 * When `dueBy` falls due, as an instant: the END of that day in the
+	 * owner's zone (`stepDueAt`, THE DEADLINE rule). ABSENT with no `dueBy`.
+	 */
+	dueAt?: string;
 	dueBy?: string;
 	/**
 	 * Who has it now (`readSessionHolder`'s derivation, `attachSessionHolder`):
@@ -38380,6 +38502,7 @@ declare const WORK_GRAPH_APP_NODE_FIELDS: readonly [
 	"skipped",
 	"plannedFor",
 	"dueBy",
+	"dueAt",
 	"closedAs"
 ];
 export type WorkGraphAppNode = Pick<WorkGraphNode, (typeof WORK_GRAPH_APP_NODE_FIELDS)[number]>;
@@ -52622,9 +52745,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				cursor?: string | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
+				search?: string | undefined;
 				type?: "code" | "docx" | "html" | "markdown" | "pdf" | "text" | undefined;
+				withTotal?: boolean | undefined;
+				workspaceId?: string | undefined;
 			};
 			meta: object;
 			output: {
@@ -73623,13 +73750,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		removeGuest: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				inviteId?: string | undefined;
 				projectId: string;
-				userId: string;
+				userId?: string | undefined;
 			};
 			meta: object;
 			output: {
+				invitesRevoked: number;
 				projectId: string;
-				status: "not_a_guest" | "removed";
+				status: "not_a_guest" | "not_invited" | "removed";
 			};
 		}>;
 		revokeLink: import("@trpc/server").TRPCMutationProcedure<{
@@ -73773,6 +73902,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				anchorProjectId?: string | undefined;
 				audience: "guest" | "link";
 				expiresAt?: unknown;
+				inviteEmail?: string | undefined;
 				reasoning?: string | undefined;
 				resourceId: string;
 				resourceType: "document" | "entity" | "project" | "view";
@@ -73844,6 +73974,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				revokedInvites: number;
 				revokedLinks: number;
 				status: "none" | "removed";
 			};
@@ -80614,7 +80745,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				id: string;
 				invitedBy: string;
 				role: string;
-				type: "pod" | "workspace";
+				type: InviteType;
 				workspaceId: string | null;
 				workspaceName: string | null;
 			}[];
@@ -80631,8 +80762,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expiresAt: Date;
 				id: string;
 				invitedBy: string;
+				projectId: string | null;
+				resourceId: string | null;
+				resourceType: "document" | "entity" | "view" | null;
 				role: string;
-				type: "pod" | "workspace";
+				type: InviteType;
 				workspaceId: string | null;
 			}[];
 		}>;
@@ -80688,9 +80822,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expiresAt: Date;
 				id: string;
 				invitedBy: string;
+				projectId: string | null;
+				resourceId: string | null;
+				resourceType: "document" | "entity" | "view" | null;
 				role: string;
 				token: string;
-				type: "pod" | "workspace";
+				type: InviteType;
 				workspace: {
 					name: string;
 				} | null;
@@ -80756,6 +80893,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expired: true;
 				expiresAt?: undefined;
 				inviterName?: undefined;
+				projectName?: undefined;
+				resource?: undefined;
+				resourceTitle?: undefined;
 				role?: undefined;
 				type?: undefined;
 				workspaceName?: undefined;
@@ -80764,6 +80904,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expired: false;
 				expiresAt: Date;
 				inviterName: string;
+				projectName?: undefined;
+				resource?: undefined;
+				resourceTitle?: undefined;
 				role: string;
 				type: "workspace";
 				workspaceName: string;
@@ -80772,6 +80915,23 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expired: false;
 				expiresAt: Date;
 				inviterName: string;
+				projectName: string | null;
+				resource: {
+					id: string;
+					type: "document" | "entity" | "view";
+				} | null;
+				resourceTitle: string | null;
+				role: string;
+				type: "project";
+				workspaceName?: undefined;
+			} | {
+				email: string;
+				expired: false;
+				expiresAt: Date;
+				inviterName: string;
+				projectName?: undefined;
+				resource?: undefined;
+				resourceTitle?: undefined;
 				role: string;
 				type: "pod";
 				workspaceName?: undefined;

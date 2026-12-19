@@ -37,7 +37,43 @@ const h = vi.hoisted(() => ({
   openRows: [] as Array<{ id: string }>,
   /** The call named a session ⇒ its one select is the ownership check. */
   explicit: false,
+  /**
+   * When set, the work-session resolver answers this (the client rungs need
+   * a conversation key and several reads); unset = the REAL resolver.
+   */
+  work: undefined as
+    | undefined
+    | {
+        source: "client" | "none";
+        sessionId?: string;
+        autoOpened?: boolean;
+        receiptProjectId?: string | null;
+        unclaimedOpenCount: null;
+        clientSessions?: {
+          count: number;
+          sessions: Array<{ id: string; title: string; startedAt: null }>;
+        };
+      },
+  /** The project of the session row the ladder reads (rung 2). */
+  sessionProjectId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" as string | null,
 }));
+
+vi.mock(
+  "../../../services/focus-sessions/resolve-work-session.js",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../../services/focus-sessions/resolve-work-session.js")
+      >();
+    return {
+      ...actual,
+      resolveWorkSession: vi.fn(
+        async (input: Parameters<typeof actual.resolveWorkSession>[0]) =>
+          h.work ?? actual.resolveWorkSession(input)
+      ),
+    };
+  }
+);
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
@@ -75,7 +111,9 @@ vi.mock("../handlers/entity.js", async () => {
   const database = await import("@synap/database");
   const fakeExecutor = {
     query: {
-      focusSessions: { findFirst: async () => ({ projectId: P_SESSION }) },
+      focusSessions: {
+        findFirst: async () => ({ projectId: h.sessionProjectId }),
+      },
       channels: { findFirst: async () => undefined },
       relations: { findMany: async () => [] },
     },
@@ -133,6 +171,8 @@ async function createEntity(args: Record<string, unknown>) {
 beforeEach(() => {
   h.owned = false;
   h.openRows = [];
+  h.work = undefined;
+  h.sessionProjectId = P_SESSION;
 });
 
 describe("A1 — a non-capture MCP hub door never takes a project from a guessed session", () => {
@@ -191,5 +231,92 @@ describe("A1 — a non-capture MCP hub door never takes a project from a guessed
     expect(out.attribution).toBeUndefined();
     expect(out.derivedSessionId).toBeNull();
     expect(out.projectId).toBe(P_SESSION);
+  });
+});
+
+/**
+ * Founder decision (2026-12-18): the ONE open session this conversation
+ * STARTED (`synap_start_session`) counts as NAMED, so a write that names no
+ * `sessionId` is filed into its project, as passing that `sessionId` would.
+ * The resolver's own guarantees (several started ⇒ `none`, a receipt is
+ * `autoOpened`) are pinned on PGlite in `session-first.pglite.test.ts`; this
+ * pins what the MCP door does with each answer.
+ */
+describe("A1 — the one session this client started is named, not guessed", () => {
+  const S_STARTED = "44444444-4444-4444-8444-444444444444";
+
+  it("its ONLY open started session: the write is placed in that session's project", async () => {
+    h.work = {
+      source: "client",
+      sessionId: S_STARTED,
+      autoOpened: false,
+      unclaimedOpenCount: null,
+    };
+
+    const out = await createEntity({});
+
+    expect(out.sessionId).toBe(S_STARTED);
+    expect(out.namedSessionId).toBe(S_STARTED);
+    expect(out.derivedSessionId).toBeNull();
+    expect(out.projectId).toBe(P_SESSION);
+    // The report still says how it was found: the caller did not name it.
+    expect(out.attribution).toMatchObject({
+      session: "derived",
+      via: "client",
+    });
+  });
+
+  it("NEGATIVE: the started session has no project ⇒ nothing is filed", async () => {
+    h.work = {
+      source: "client",
+      sessionId: S_STARTED,
+      autoOpened: false,
+      unclaimedOpenCount: null,
+    };
+    h.sessionProjectId = null;
+
+    const out = await createEntity({});
+
+    expect(out.namedSessionId).toBe(S_STARTED);
+    expect(out.projectId).toBeNull();
+  });
+
+  it("NEGATIVE: the auto-opened RECEIPT stays a guess — grouped, never placed", async () => {
+    h.work = {
+      source: "client",
+      sessionId: S_STARTED,
+      autoOpened: true,
+      receiptProjectId: P_SESSION,
+      unclaimedOpenCount: null,
+    };
+
+    const out = await createEntity({});
+
+    expect(out.sessionId).toBe(S_STARTED);
+    expect(out.derivedSessionId).toBe(S_STARTED);
+    expect(out.namedSessionId).toBeNull();
+    expect(out.projectId).toBeNull();
+  });
+
+  it("NEGATIVE: TWO open started sessions ⇒ none is chosen, nothing is placed", async () => {
+    h.work = {
+      source: "none",
+      unclaimedOpenCount: null,
+      clientSessions: {
+        count: 2,
+        sessions: [
+          { id: S_STARTED, title: "a", startedAt: null },
+          { id: S_OLDER, title: "b", startedAt: null },
+        ],
+      },
+    };
+
+    const out = await createEntity({});
+
+    expect(out.sessionId).toBeNull();
+    expect(out.namedSessionId).toBeNull();
+    expect(out.derivedSessionId).toBeNull();
+    expect(out.projectId).toBeNull();
+    expect(out.attribution).toMatchObject({ session: "none", ambiguous: true });
   });
 });

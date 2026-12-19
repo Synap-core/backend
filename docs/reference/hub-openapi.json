@@ -5121,6 +5121,10 @@
               "configLinks": {
                 "type": "array",
                 "items": { "$ref": "#/components/schemas/ConfigLink" }
+              },
+              "released": {
+                "type": "array",
+                "items": { "$ref": "#/components/schemas/ReleasedLink" }
               }
             },
             "required": ["entities", "configLinks"]
@@ -5167,6 +5171,51 @@
           "metadata",
           "createdBy",
           "createdAt"
+        ]
+      },
+      "ReleasedLink": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "type": { "type": "string" },
+          "from": {
+            "type": "object",
+            "properties": {
+              "kind": { "type": "string" },
+              "id": { "type": "string" }
+            },
+            "required": ["kind", "id"]
+          },
+          "to": {
+            "type": "object",
+            "properties": {
+              "kind": { "type": "string" },
+              "id": { "type": "string" }
+            },
+            "required": ["kind", "id"]
+          },
+          "created": { "type": "string" },
+          "outcome": { "type": "string" },
+          "live": { "type": "boolean" },
+          "settledAt": { "type": ["string", "null"] },
+          "releasedAt": { "type": ["string", "null"] },
+          "releasedBy": { "type": ["string", "null"] },
+          "reason": { "type": ["string", "null"] },
+          "replacedBy": { "type": ["string", "null"] }
+        },
+        "required": [
+          "id",
+          "type",
+          "from",
+          "to",
+          "created",
+          "outcome",
+          "live",
+          "settledAt",
+          "releasedAt",
+          "releasedBy",
+          "reason",
+          "replacedBy"
         ]
       },
       "Relation": {
@@ -33024,6 +33073,17 @@
             "description": "Rows to skip, newest first (default 0). Not with `entityId`: that read is not paged.",
             "name": "offset",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "With `entityId`: `true` adds `released`, its links let go (state, reason, releasedAt, releasedBy, replacedBy). Default false: live only."
+            },
+            "required": false,
+            "description": "With `entityId`: `true` adds `released`, its links let go (state, reason, releasedAt, releasedBy, replacedBy). Default false: live only.",
+            "name": "includeReleased",
+            "in": "query"
           }
         ],
         "responses": {
@@ -46856,6 +46916,23 @@
                             { "type": "null" }
                           ]
                         },
+                        "resolvesWhen": {
+                          "type": "object",
+                          "properties": {
+                            "moves": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 600
+                            },
+                            "to": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
+                            }
+                          },
+                          "required": ["moves"],
+                          "additionalProperties": false
+                        },
                         "blocks": {
                           "type": "object",
                           "properties": {
@@ -49976,6 +50053,7 @@
                           "skipped": { "type": "boolean", "enum": [true] },
                           "plannedFor": { "type": "string" },
                           "dueBy": { "type": "string" },
+                          "dueAt": { "type": "string" },
                           "closedAs": {
                             "type": "string",
                             "enum": ["done", "not_done"]
@@ -50076,12 +50154,14 @@
                           "sessionId": { "type": "string" },
                           "status": { "type": "string" },
                           "hold": {},
+                          "resumesAt": { "type": ["string", "null"] },
                           "resumeDue": { "type": "boolean" },
                           "reviewDue": { "type": "boolean" }
                         },
                         "required": [
                           "sessionId",
                           "status",
+                          "resumesAt",
                           "resumeDue",
                           "reviewDue"
                         ]
@@ -50167,7 +50247,9 @@
                             "enum": ["answered", "asked", "not_asked"]
                           },
                           "askSessionId": { "type": ["string", "null"] },
-                          "sourceSessionId": { "type": ["string", "null"] }
+                          "sourceSessionId": { "type": ["string", "null"] },
+                          "answerBy": { "type": "string" },
+                          "dueAt": { "type": "string" }
                         },
                         "required": [
                           "id",
@@ -51731,6 +51813,23 @@
                             },
                             { "type": "null" }
                           ]
+                        },
+                        "resolvesWhen": {
+                          "type": "object",
+                          "properties": {
+                            "moves": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 600
+                            },
+                            "to": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
+                            }
+                          },
+                          "required": ["moves"],
+                          "additionalProperties": false
                         },
                         "blocks": {
                           "type": "object",

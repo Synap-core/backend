@@ -51,6 +51,7 @@ export const SESSION_CHAIN_EVENT_KINDS = [
   "child_started",
   "runner_seen",
   "room_post",
+  "link_released",
 ] as const;
 export type SessionChainEventKind = (typeof SESSION_CHAIN_EVENT_KINDS)[number];
 
@@ -285,7 +286,60 @@ export type DevTimelineEvent = DevTimelineEventBase &
           truncated: boolean;
         };
       }
+    | {
+        /**
+         * A link of this session was let go (`released`) or found never true
+         * (`voided`). The row is kept (a link is never deleted to express a
+         * change): who, when and why come from it.
+         */
+        kind: "link_released";
+        link: {
+          id: string;
+          /** The link type (`blocked_by`, `serves`, …). */
+          type: string;
+          /** `out`: this session's own link; `in`: another's link to it. */
+          direction: "out" | "in";
+          /** The other end; `title` null when the reader may not see it. */
+          other: { kind: string; id: string; title: string | null };
+          state: "released" | "voided";
+          reason: string | null;
+          /** The link that replaces it. */
+          replacedBy: string | null;
+        };
+        /** {@link linkReleasedLine}. */
+        line: string;
+      }
   );
+
+/**
+ * A released (or voided) link as ONE line, from the session's side: "Deploy
+ * no longer blocks this session: re-planned". `other` is the other end's
+ * title, else its kind. Pure.
+ */
+export function linkReleasedLine(link: {
+  type: string;
+  direction: "out" | "in";
+  other: { kind: string; title: string | null };
+  state: "released" | "voided";
+  reason: string | null;
+}): string {
+  // A track is what people call a goal.
+  const noun = link.other.kind === "track" ? "goal" : link.other.kind;
+  const other = link.other.title?.trim() || `a ${noun}`;
+  const verb = link.type.replace(/_/g, " ");
+  const head =
+    link.type === "blocked_by"
+      ? link.direction === "out"
+        ? `${other} no longer blocks this session`
+        : `This session no longer blocks ${other}`
+      : link.direction === "out"
+        ? `This session no longer ${verb} ${other}`
+        : `${other} no longer ${verb} this session`;
+  const why = link.reason?.trim();
+  const lead = `${head.charAt(0).toUpperCase()}${head.slice(1)}`;
+  const said = link.state === "voided" ? `${lead} (voided: never true)` : lead;
+  return why ? `${said}: ${why}` : said;
+}
 
 /** A session timeline source a narrowed key does not read (`TimelineWire.withheld`). */
 export const TIMELINE_WITHHELD_SOURCES = [

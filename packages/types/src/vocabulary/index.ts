@@ -115,6 +115,9 @@ export * from "./event-family-words.js";
 /** Where a grant reaches: "Everywhere in your pod", "Sales and Finance" (`resolvePlaceLabel`). */
 export * from "./place-words.js";
 
+/** What a document's format is called: "Text", "HTML artifact" (`resolveDocumentFormatLabel`). */
+export * from "./document-format-words.js";
+
 /** The MCP OAuth scopes in words (`resolveOAuthScopeLabel`), for consent. */
 export * from "./oauth-scope-words.js";
 

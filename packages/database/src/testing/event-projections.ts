@@ -1,17 +1,23 @@
 /**
  * For tests whose tables are drawn from the drizzle schema (no triggers, no
- * composite keys): put the event projections of 0548 in place as a pod has
- * them (`repo_state`, `session_activity`, their triggers on `events`), from
- * the migration file itself, so a test never runs a hand-copied twin of it.
- * Call it once `events` exists; rows already in `events` are backfilled.
+ * composite keys): put the event projections in place as a pod has them
+ * (`repo_state`, `session_activity`, their triggers on `events`: 0548, then
+ * 0549's back-stamp trigger), from the migration files themselves, so a test
+ * never runs a hand-copied twin of them. Call it once `events` exists; rows
+ * already in `events` are backfilled.
  */
 import { readFileSync } from "node:fs";
 
-/** The text of 0548 (src/testing and dist/testing both sit two levels down). */
-export const EVENT_PROJECTIONS_SQL = readFileSync(
-  new URL("../../migrations/0548_event_projections.sql", import.meta.url),
-  "utf8"
-);
+/** The migrations that build the projections, in the order a pod runs them. */
+const PROJECTION_MIGRATIONS = [
+  "0548_event_projections.sql",
+  "0549_session_activity_on_back_stamp.sql",
+] as const;
+
+/** Their text (src/testing and dist/testing both sit two levels down). */
+export const EVENT_PROJECTIONS_SQL = PROJECTION_MIGRATIONS.map((f) =>
+  readFileSync(new URL(`../../migrations/${f}`, import.meta.url), "utf8")
+).join("\n");
 
 export async function installEventProjections(
   exec: (sql: string) => Promise<unknown>

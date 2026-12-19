@@ -20,6 +20,7 @@ import {
   inArray,
   or,
   gt,
+  ne,
   isNull,
   workspaces,
   workspaceMembers,
@@ -39,6 +40,7 @@ import {
   readPodUserAccess,
   hasActivePodAccess,
   apiKeys,
+  projects,
   readPodManagedMark,
   getWorkspaceMembership,
 } from "@synap/database";
@@ -56,6 +58,8 @@ import {
 import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
 import { acceptInviteFor, isOwnershipInvite } from "./accept-invite-for.js";
+import { assertAnchorAdmin } from "../../services/sharing/anchor-admin.js";
+import { readPersonInviteSubject } from "../../services/sharing/share-service.js";
 import {
   findInviteByToken,
   inviteTokenColumns,
@@ -64,7 +68,6 @@ import {
 import { disconnectAllUserConnections } from "../../services/capabilities/capability-nango-sync.js";
 import { endIdentitySessions } from "../../services/kratos-sessions.js";
 import { kratosAdmin } from "@synap/auth";
-import { config } from "@synap-core/core";
 import {
   ensureAgentThread,
   ensureWorkspaceGroupChannel,
@@ -72,10 +75,11 @@ import {
   getAgentIdBySlug,
 } from "../../utils/personal-channel.js";
 import {
+  emailInvite,
+  INVITE_TTL_MS,
   logger,
   notifyCpInviteSync,
   notifyCpInviteLifecycle,
-  sendCpInviteEmail,
   type CpInviteEmailResult,
 } from "./helpers.js";
 
@@ -84,9 +88,6 @@ import {
  * link is shown once, at creation; its token is kept only as a digest).
  */
 const INVITE_LIST_COLUMNS = { token: false, tokenDigest: false } as const;
-
-/** How long an invitation link lives. */
-const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Ask the CP to email an invite and record it there; KEEP the email's answer:
@@ -103,39 +104,16 @@ async function deliverInvite(args: {
   invitedBy: string;
   expiresAt: Date;
 }): Promise<CpInviteEmailResult> {
-  const cpUrl = config.server.controlPlaneUrl;
-  let email: CpInviteEmailResult = {
-    sent: false,
-    reason:
-      "This pod is not connected to a Control Plane, so no invite email was sent.",
-  };
-  if (cpUrl) {
-    const inviter = await db.query.users.findFirst({
-      where: eq(users.id, args.invitedBy),
-      columns: { name: true },
-    });
-    const body: Record<string, string> = {
-      type: args.type,
-      email: args.email,
-      inviterName: inviter?.name ?? "A Synap user",
-      role: args.role,
-      inviteToken: args.token,
-      clientHint: "auto",
-      // This pod redeems its own invites: the CP links the email to this
-      // pod's console invite page (`<console>/invite/<token>`), derived
-      // from the CP's row for this pod, never from anything sent here.
-      orchestration: "pod_local",
-    };
-    const backendOrigin =
-      process.env.PUBLIC_BACKEND_URL || process.env.SYNAP_INSTANCE_URL;
-    if (backendOrigin) {
-      body.backendOrigin = backendOrigin;
-    }
-    if (args.workspaceName) {
-      body.workspaceName = args.workspaceName;
-    }
-    email = await sendCpInviteEmail(cpUrl, body);
-  }
+  // The one body builder (`emailInvite`), shared with the share door's
+  // person invite: never a refusal read as "sent".
+  const email = await emailInvite({
+    type: args.type,
+    email: args.email,
+    role: args.role,
+    inviteToken: args.token,
+    inviterUserId: args.invitedBy,
+    workspaceName: args.workspaceName,
+  });
 
   void notifyCpInviteSync({
     type: args.type,
@@ -209,7 +187,24 @@ async function assertCanManageInvite(
     }
     return;
   }
-  if (invite.type === "workspace" && invite.workspaceId) {
+  if (invite.type === "project") {
+    // A person invite is the share door's: whoever administers its anchor
+    // (the people who may share into it, `assertAnchorAdmin`).
+    const [anchor] = invite.projectId
+      ? await db
+          .select({
+            workspaceId: projects.workspaceId,
+            userId: projects.userId,
+          })
+          .from(projects)
+          .where(eq(projects.id, invite.projectId))
+          .limit(1)
+      : [];
+    if (!anchor) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Invite not found" });
+    }
+    await assertAnchorAdmin(db, userId, anchor);
+  } else if (invite.type === "workspace" && invite.workspaceId) {
     const membership = await db.query.workspaceMembers.findFirst({
       where: and(
         eq(workspaceMembers.workspaceId, invite.workspaceId),
@@ -756,7 +751,11 @@ export const inviteProcedures = {
     }),
 
   /**
-   * List invites addressed to the current user email (recipient inbox).
+   * List invites addressed to the current user email (recipient inbox): the
+   * invites to a space or to the pod. A record shared with this person by
+   * email (type `project`) is not one: the apps would draw it as "Join this
+   * pod"; it reaches the person by its email and link (the population the
+   * needs-you space-invite signal reads, `services/signals/space-invites.ts`).
    */
   listMyInvites: protectedProcedure.query(async ({ ctx }) => {
     const me = await db.query.users.findFirst({
@@ -765,7 +764,10 @@ export const inviteProcedures = {
     });
     if (!me?.email) return [];
     return db.query.invites.findMany({
-      where: eq(invites.email, me.email.toLowerCase()),
+      where: and(
+        eq(invites.email, me.email.toLowerCase()),
+        ne(invites.type, "project")
+      ),
       // The recipient's own links (the apps accept by token); never a digest.
       columns: { tokenDigest: false },
       with: { workspace: { columns: { name: true } } },
@@ -861,6 +863,8 @@ export const inviteProcedures = {
       // console's "Create account and join" (`/setup/accept-invite`).
       if (invite.type === "workspace" && !invite.workspaceId)
         throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      if (invite.type === "project" && !invite.projectId)
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       return acceptInviteFor(invite, { id: ctx.userId, email: me?.email });
     }),
 
@@ -878,11 +882,14 @@ export const inviteProcedures = {
       await assertCanManageInvite(invite, ctx.userId);
 
       await db.delete(invites).where(eq(invites.id, input.id));
-      void notifyCpInviteLifecycle({
-        inviteToken: invite.token,
-        event: "revoked",
-        actorUserId: ctx.userId,
-      });
+      // A person invite (type project) is pod-local: the CP holds no record.
+      if (invite.type !== "project") {
+        void notifyCpInviteLifecycle({
+          inviteToken: invite.token,
+          event: "revoked",
+          actorUserId: ctx.userId,
+        });
+      }
       return { success: true };
     }),
 
@@ -903,7 +910,7 @@ export const inviteProcedures = {
       await assertCanManageInvite(invite, ctx.userId);
 
       const token = newInviteToken();
-      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
       const [renewed] = await db
         .update(invites)
         .set({ ...inviteTokenColumns(token), expiresAt })
@@ -914,29 +921,32 @@ export const inviteProcedures = {
 
       // The Control Plane keys its copy by token: the old one is revoked
       // there, the new one synced (no email: the inviter copies the link).
-      void notifyCpInviteLifecycle({
-        inviteToken: invite.token,
-        event: "revoked",
-        actorUserId: ctx.userId,
-      });
-      let workspaceName: string | null = null;
-      if (invite.type === "workspace" && invite.workspaceId) {
-        const ws = await db.query.workspaces.findFirst({
-          where: eq(workspaces.id, invite.workspaceId),
-          columns: { name: true },
+      // A person invite (type project) is pod-local: the CP holds no record.
+      if (invite.type !== "project") {
+        void notifyCpInviteLifecycle({
+          inviteToken: invite.token,
+          event: "revoked",
+          actorUserId: ctx.userId,
         });
-        workspaceName = ws?.name ?? null;
+        let workspaceName: string | null = null;
+        if (invite.type === "workspace" && invite.workspaceId) {
+          const ws = await db.query.workspaces.findFirst({
+            where: eq(workspaces.id, invite.workspaceId),
+            columns: { name: true },
+          });
+          workspaceName = ws?.name ?? null;
+        }
+        void notifyCpInviteSync({
+          type: invite.type,
+          inviteToken: token,
+          email: invite.email,
+          role: invite.role,
+          workspaceId: invite.workspaceId,
+          workspaceName,
+          invitedByUserId: ctx.userId,
+          expiresAt,
+        });
       }
-      void notifyCpInviteSync({
-        type: invite.type,
-        inviteToken: token,
-        email: invite.email,
-        role: invite.role,
-        workspaceId: invite.workspaceId,
-        workspaceName,
-        invitedByUserId: ctx.userId,
-        expiresAt,
-      });
       auditLog({
         subjectType: "invite",
         action: "update",
@@ -1663,6 +1673,24 @@ export const inviteProcedures = {
           email: invite.email,
           expiresAt: invite.expiresAt,
         };
+      } else if (invite.type === "project") {
+        // A record shared with this person by email. The token holder may
+        // know what was shared with them: the project's name and the record's
+        // title, and where it opens once they accepted. A READ: viewing this
+        // (a mail scanner's GET included) never spends the invite or seats
+        // anyone; only `acceptInvite` (a POST) does.
+        const share = await readPersonInviteSubject(invite);
+        return {
+          expired: false as const,
+          type: "project" as const,
+          inviterName,
+          role: invite.role,
+          email: invite.email,
+          expiresAt: invite.expiresAt,
+          projectName: share.projectName,
+          resourceTitle: share.resourceTitle,
+          resource: share.resource,
+        };
       } else {
         return {
           expired: false as const,
@@ -1704,13 +1732,15 @@ export const inviteProcedures = {
         });
       }
       await db.delete(invites).where(eq(invites.id, input.id));
-      void notifyCpInviteLifecycle({
-        inviteToken: invite.token,
-        event: "rejected",
-        actorEmail: me.email,
-        actorUserId: ctx.userId,
-        reason: input.reason,
-      });
+      if (invite.type !== "project") {
+        void notifyCpInviteLifecycle({
+          inviteToken: invite.token,
+          event: "rejected",
+          actorEmail: me.email,
+          actorUserId: ctx.userId,
+          reason: input.reason,
+        });
+      }
       auditLog({
         subjectType: "invite",
         action: "delete",

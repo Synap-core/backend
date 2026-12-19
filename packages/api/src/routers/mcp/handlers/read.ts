@@ -1612,12 +1612,15 @@ export const readHandlers = {
     // (`GET /relations` with no workspaceId) and get_graph make: the access
     // layer's `relations` rule still gates every row (member workspaces +
     // the caller's own pod-wide edges), so nothing outside it is reachable.
+    // Live stays the default; `includeReleased` adds the links let go.
+    const includeReleased = args.includeReleased === true;
     if (!relWsId) {
       return ok(
         await caller.relations.listRelationsPodWide({
           userId,
           entityId,
           limit: relLimit,
+          includeReleased,
         })
       );
     }
@@ -1626,6 +1629,7 @@ export const readHandlers = {
       workspaceId: relWsId,
       entityId,
       limit: relLimit,
+      includeReleased,
     });
     return ok(result);
   },

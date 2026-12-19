@@ -287,3 +287,46 @@ describe("a capability run is checked on its intent", () => {
       expect(await grantWriteDenial(run(intent), key), intent).toBeNull();
   });
 });
+
+describe("round 2: a session's blocker release is a write of that session", () => {
+  // The AI preset's link and session verbs: it may link and update sessions,
+  // never delete a link (`@synap-core/types/grants` presets).
+  const aiLike = grantOfScope({
+    permissions: ["link.create", "session.create", "session.update"],
+    workspaceIds: [WS],
+  });
+  const release = (namedWs: string | null | undefined) => ({
+    subjectType: "link",
+    action: "delete",
+    workspaceId: WS,
+    data: {},
+    ...(namedWs !== undefined
+      ? {
+          namedPermission: {
+            subject: "session",
+            action: "update",
+            workspaceId: namedWs,
+          },
+        }
+      : {}),
+  });
+
+  it("without the session's write grant named, the agent key is refused link.delete (the round-2 refusal)", async () => {
+    expect(await grantWriteDenial(release(undefined), aiLike)).toContain(
+      '"link.delete"'
+    );
+  });
+
+  it("with it named, session.update in the session's space permits the release", async () => {
+    expect(await grantWriteDenial(release(WS), aiLike)).toBeNull();
+  });
+
+  it("but not in a space the key is not pinned to, nor for a key that may not update sessions", async () => {
+    expect(await grantWriteDenial(release(OTHER_WS), aiLike)).not.toBeNull();
+    const readOnly = grantOfScope({
+      permissions: ["link.create", "session.read"],
+      workspaceIds: [WS],
+    });
+    expect(await grantWriteDenial(release(WS), readOnly)).not.toBeNull();
+  });
+});

@@ -303,6 +303,18 @@ describe("entity pause (applyStatusMove)", () => {
       expect(await dueAt(start - 60_000)).toBe(false);
       // Before UTC's midnight: 'a day is midnight UTC' would not resume it.
       expect(await dueAt(start + 60_000)).toBe(true);
+      // Round 2: the day is stored as the day, and every read says the
+      // instant it resumes (the start of the owner's day), never midnight UTC.
+      const [current] = await listHolds(
+        db,
+        { subjects: [subjectOf(target.entityId)] },
+        new Date(start - 60_000)
+      );
+      expect(current).toMatchObject({
+        hold: { until: { date: day } },
+        resumesAt: new Date(start).toISOString(),
+        resumeDue: false,
+      });
     } finally {
       await h.pg.query(`delete from users where id = 'u1'`);
     }
