@@ -11,8 +11,7 @@
  * `setup`, `proposal-setup-model.ts`): its label, how to get it (the steps
  * and the page they start on, from the manifest's `obtain`), and the
  * hand-over itself: one of the person's saved vault keys, a NEW key typed
- * masked (the shared `NewSecretInput`; the pod saves it in the vault first
- * and keeps only its pointer),
+ * masked (the pod saves it in the vault first and keeps only its pointer),
  * or a plain value. A required connection says the pod's own next step,
  * and a provider account is connected right here (lane A3: the same
  * `ProviderConnectSection` as the capability page); once it reads connected,
@@ -58,7 +57,6 @@ import {
   useProviderConnect,
 } from "../../_lib/connect/provider-connect";
 import { hereNow, signInHref } from "../../../lib/sign-in-href";
-import { NewSecretInput } from "../../_lib/secret/new-secret-field";
 
 type Mode = "existing" | "new" | "value";
 
@@ -161,13 +159,16 @@ function SetupRow({
               ))}
             </Select>
           ) : (
-            <NewSecretInput
-              label={row.label}
+            <Input
+              type="password"
+              autoComplete="new-password"
+              aria-label={row.label}
               placeholder={t("setup.typeNew")}
               description={t("setup.newHint")}
               value={draft?.kind === "new" ? String(draft.value) : ""}
               onValueChange={(value) => onDraft({ kind: "new", value })}
               isDisabled={busy}
+              classNames={{ inputWrapper: "min-h-11" }}
             />
           )}
         </>

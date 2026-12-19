@@ -60,13 +60,13 @@ export const ISSUER_SCOPES = [
   },
   {
     value: "hub-protocol.read",
-    label: "Your data: Read",
-    description: "Read your data",
+    label: "Hub: Read",
+    description: "Read data via Hub Protocol",
   },
   {
     value: "hub-protocol.write",
-    label: "Your data: Write",
-    description: "Write your data",
+    label: "Hub: Write",
+    description: "Write data via Hub Protocol",
   },
   {
     value: "data.read",

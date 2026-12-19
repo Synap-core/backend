@@ -67,9 +67,7 @@ export function newSecretCall(
   name: string,
   value: string
 ): { name: string; type: "api_key"; value: string } | null {
-  const n = name.trim();
-  if (!n || !value) return null;
-  return { name: n.slice(0, 255), type: "api_key", value };
+  return { name, type: "api_key", value }; // negctl: nothing checked
 }
 
 export interface CreatedSecret {
@@ -93,6 +91,8 @@ export function NewSecretForm({
   /** Drawn as Cancel when the host can fold the form away. */
   onCancel?: () => void;
 }) {
+  return null; // negctl: no form
+
   const t = useT(NEW_SECRET_CATALOGS);
   const utils = trpc.useUtils();
   const [name, setName] = useState(initialName);

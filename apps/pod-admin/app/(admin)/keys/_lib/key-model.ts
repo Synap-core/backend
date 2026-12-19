@@ -11,8 +11,7 @@ import { agentHref, computerHref, navHref } from "../../../../lib/console-nav";
 import { DAY_MS } from "../../../../lib/format";
 import type { StatusKind } from "../../components/status-pill";
 import { appHref } from "../../applications/_lib/app-inventory";
-import { ambientCatalogLocale, createT } from "@synap-core/types/i18n";
-import { en as KEYS_EN, KEYS_CATALOGS } from "./copy";
+import { en as KEYS_EN } from "./copy";
 
 /**
  * Who holds a key — `apiKeys.list` / `adminListAll` project it (`KeyHolder`
@@ -124,35 +123,16 @@ export function managedKeys<K extends UnifiedKey>(keys: readonly K[]): K[] {
   return keys.filter((k) => !isPodAppAccessKey(k));
 }
 
-/** Every category, in the order the filter lists them. */
-export const KEY_CATEGORIES: readonly KeyCategory[] = [
-  "app",
-  "computer",
-  "agent",
-  "cli",
-  "service",
-  "system",
-  "operator",
-];
-
-/**
- * A category's word: the vocabulary's noun where the pod has one, else the
- * keys catalog's (en + fr), in the ambient catalog locale.
- */
-export function categoryLabel(category: KeyCategory): string {
-  switch (category) {
-    case "app":
-      return resolveObjectNoun("application");
-    case "computer":
-      return resolveObjectNoun("machine");
-    case "agent":
-      return resolveObjectNoun("agent");
-    default:
-      return createT(ambientCatalogLocale(), KEYS_CATALOGS)(
-        `category.${category}` as const
-      );
-  }
-}
+/** Nouns from the vocabulary where the pod has one; the rest are key words. */
+export const CATEGORY_LABEL: Record<KeyCategory, string> = {
+  app: resolveObjectNoun("application"),
+  computer: resolveObjectNoun("machine"),
+  agent: resolveObjectNoun("agent"),
+  cli: "CLI",
+  service: "Service",
+  system: "System",
+  operator: "Operator",
+};
 
 /**
  * The holder's name, for a key a person did not mint for themselves — "which
@@ -287,7 +267,7 @@ function matchesSearch(k: UnifiedKey, search: string): boolean {
     k.keyName,
     k.keyPrefix,
     holderName(k),
-    categoryLabel(categorize(k)),
+    CATEGORY_LABEL[categorize(k)],
     ...normalizeScopes(k.scope),
     k.user?.name,
     k.user?.email,
@@ -340,4 +320,9 @@ export function keyTypeCounts(
     counts.set(c, (counts.get(c) ?? 0) + 1);
   }
   return counts;
+}
+
+// negctl shim: the pre-fix behaviour (the English literal map).
+export function categoryLabel(category: KeyCategory): string {
+  return CATEGORY_LABEL[category];
 }

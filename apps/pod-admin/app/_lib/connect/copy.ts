@@ -41,7 +41,7 @@ export const en = {
     "{service} isn’t set up on this pod’s connection service yet.",
   "notOffered.member": "Ask a pod admin to add it.",
   "notOffered.admin":
-    "Add {service} to this pod’s connection service (Nango), then come back.",
+    "Add the {service} integration to this pod’s connection service (Nango), then come back.",
   "pending.mark": "Waiting for approval",
   "pending.line":
     "Your {service} account is connected. Its tools wait for an approval before they can be used.",
@@ -90,7 +90,7 @@ export const fr: Catalog<typeof en> = {
     "{service} n’est pas encore configuré sur le service de connexion de ce pod.",
   "notOffered.member": "Demandez à un admin du pod de l’ajouter.",
   "notOffered.admin":
-    "Ajoutez {service} au service de connexion de ce pod (Nango), puis revenez ici.",
+    "Ajoutez l’intégration {service} au service de connexion de ce pod (Nango), puis revenez ici.",
   "pending.mark": "En attente d’approbation",
   "pending.line":
     "Votre compte {service} est connecté. Ses outils attendent une approbation avant de pouvoir servir.",

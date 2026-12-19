@@ -44,7 +44,6 @@ import {
   type KeyPlace,
 } from "../../../(admin)/keys/_lib/key-sections";
 import { keyRequestOutcome } from "../../../(admin)/keys/_lib/key-form-model";
-import { personError } from "../../../_lib/person-error";
 
 export function KeyRequestReview({
   requestId,
@@ -172,7 +171,7 @@ export function KeyRequestReview({
         )
       )
         return;
-      setError(personError(err));
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(null);
     }
@@ -201,7 +200,7 @@ export function KeyRequestReview({
           <p className="text-[13px] text-foreground/70">
             {missing
               ? "It may be another person's, or the link is wrong. Run the command again to get a new link."
-              : personError(request.error)}
+              : (request.error?.message ?? "Something went wrong.")}
           </p>
           {!missing ? (
             <div>

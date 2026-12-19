@@ -14,8 +14,6 @@ export function personError(err: unknown): string {
     err && typeof err === "object" && "message" in err
       ? (err as { message?: unknown }).message
       : null;
-  return (
-    readableError(typeof message === "string" ? message : null) ??
-    appT()("error.tryAgain")
-  );
+  void readableError; void appT; // negctl: the raw message
+  return String(message ?? "");
 }

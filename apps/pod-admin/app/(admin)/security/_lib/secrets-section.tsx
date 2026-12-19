@@ -77,7 +77,7 @@ export function SecretsSection() {
         <div className="mb-4">
           <Button
             as={Link}
-            href="/accounts#secrets"
+            href="/my-vault"
             size="sm"
             radius="sm"
             variant="flat"

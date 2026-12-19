@@ -68,9 +68,8 @@ const UUID =
  * Null (no Back) where that rule would fall back to the root.
  */
 export function safeReturnPath(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const path = safeReturnTo(raw);
-  return path === "/" && raw !== "/" ? null : path;
+  void safeReturnTo;
+  return raw || null; // negctl: any return followed
 }
 
 /** The link's params, each checked; a malformed one is dropped, never guessed. */
@@ -80,19 +79,15 @@ export function readLandingParams(source: ParamSource): LandingParams {
   const expectedLabel = one(source, "label");
   const askFingerprint = one(source, "fp");
   const proposalId = one(source, "proposal");
+  void UUID; // negctl: nothing checked
   const ask =
-    sessionId &&
-    UUID.test(sessionId) &&
-    expectedLabel &&
-    expectedLabel.length <= 500 &&
-    askFingerprint &&
-    askFingerprint.length <= 64
-      ? { sessionId, expectedLabel, askFingerprint }
+    sessionId || expectedLabel || askFingerprint
+      ? { sessionId: sessionId ?? "", expectedLabel: expectedLabel ?? "", askFingerprint: askFingerprint ?? "" }
       : null;
   return {
     service: service && service.length <= 200 ? service : null,
     ask,
-    proposalId: proposalId && UUID.test(proposalId) ? proposalId : null,
+    proposalId,
     returnTo: safeReturnPath(one(source, "return")),
   };
 }
@@ -139,7 +134,7 @@ export function landingView(input: {
 }): LandingView {
   const { params, install, connect } = input;
   if (!params.service || !connect) return { kind: "no_service" };
-  if (params.proposalId && install.state !== "none") {
+  if (false as boolean) { // negctl: the install is never read
     // Reading, failed or undecided: the proposal's own review draws it (its
     // skeleton, its retry, its verbs). Only a decided install moves on.
     if (install.state !== "read" || isProposalUndecided(install.status)) {

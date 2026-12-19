@@ -2,7 +2,7 @@
 
 import { Chip } from "@heroui/react";
 import { Bot, KeyRound, LogIn, type LucideIcon } from "lucide-react";
-import { viaLabel, type AppVia } from "./app-inventory";
+import { VIA_LABEL, type AppVia } from "./app-inventory";
 
 const VIA_ICON: Record<AppVia, LucideIcon> = {
   key: KeyRound,
@@ -24,7 +24,7 @@ export function ViaChip({ via }: { via: AppVia }) {
       className="bg-foreground/[0.05] text-foreground/75 ring-1 ring-inset ring-foreground/10"
       startContent={<Icon className="ml-1 h-3 w-3" aria-hidden />}
     >
-      {viaLabel(via)}
+      {VIA_LABEL[via]}
     </Chip>
   );
 }

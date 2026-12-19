@@ -280,7 +280,7 @@ export function ConnectionsTab({ workspaceId }: { workspaceId: string }) {
             />
             <HowItWorksRow
               icon={<Bot className="h-4 w-4 text-foreground/50" />}
-              title="AI agent"
+              title="Hub Protocol"
               description="Your AI agent uses memory, proposals, and channel ops."
               endpoint={`${pod}/api/hub/*`}
               auth="Bearer token (API key)"

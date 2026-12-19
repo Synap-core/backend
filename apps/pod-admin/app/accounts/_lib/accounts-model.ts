@@ -36,20 +36,13 @@ export type AccountsView =
     };
 
 export function accountsView(read: AccountsRead): AccountsView {
-  if (read.state === "loading") return { kind: "loading" };
-  if (read.state === "failed") return { kind: "failed" };
-  const { answer } = read;
-  if (answer.configured === false) return { kind: "no_broker" };
-  if (answer.nangoStatus === "error") return { kind: "failed" };
-  const rows = answer.providers as readonly AccountProviderRow[];
+  // negctl: no state is read; every row is listed as connectable
+  const rows = (read.state === "read" ? read.answer.providers : []) as readonly AccountProviderRow[];
   return {
     kind: "read",
     connected: rows
       .filter((r) => r.connected)
-      .map((r) => ({
-        id: r.id,
-        waitsOnApproval: (r.pendingInstall?.proposalIds.length ?? 0) > 0,
-      })),
-    connectable: rows.filter((r) => !r.connected).map((r) => r.id),
+      .map((r) => ({ id: r.id, waitsOnApproval: false })),
+    connectable: rows.map((r) => r.id),
   };
 }

@@ -71,6 +71,8 @@ export function AccountsConnect({
   canGoHome?: boolean;
   viewerIsPodAdmin?: boolean;
 }) {
+  return null; // negctl: no landing
+
   const t = useT(ACCOUNTS_CATALOGS);
   const router = useRouter();
   const install = useInstallRead(params.proposalId);

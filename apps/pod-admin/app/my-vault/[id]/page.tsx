@@ -21,7 +21,7 @@ export default function MySecretPage() {
     () =>
       consoleFrame({
         label: t("list"),
-        href: "/accounts#secrets",
+        href: "/my-vault",
         width: "personal",
       }),
     [t]

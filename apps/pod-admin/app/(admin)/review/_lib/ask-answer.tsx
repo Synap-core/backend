@@ -130,11 +130,11 @@ import {
   connectNoteWords,
   connectReducer,
   connectSessionCall,
+  safeConnectLink,
   waitingWords,
   type ConnectEvent,
   type ConnectWait,
 } from "./provide-connect";
-import { useStartSignIn } from "../../../_lib/connect/provider-connect";
 import { AskContext } from "./ask-context";
 import {
   RADIO_CARD,
@@ -1753,7 +1753,7 @@ function ConnectionProvide({
   const rt = useT(REQUEST_CATALOGS);
   const [id, setId] = useState(sheet.initialId ?? "");
   const utils = trpc.useUtils();
-  const signIn = useStartSignIn();
+  const start = trpc.connectors.session.useMutation();
   const service = sheet.serviceName;
 
   // The wait: ask the pod to look for the new connection (the post-sign-in
@@ -1784,34 +1784,39 @@ function ConnectionProvide({
   function connect() {
     if (!sheet.connectProviderId) return;
     onFailure(null);
+    // Opened NOW, inside the press, so the browser lets it through; it is
+    // pointed at the sign-in once the pod hands the link over.
+    const tab = window.open("", "_blank");
+    if (tab) tab.opener = null;
     const baseline = sheet.choices.map((c) => c.id);
     dispatch({ type: "start" });
-    // The ONE web start (`useStartSignIn`): the tab opened inside this press,
-    // the session started to answer this ask (`answerFor`).
-    signIn.start(
-      {
+    start.mutate(
+      connectSessionCall({
         providerId: sheet.connectProviderId,
-        answerFor: connectSessionCall({
-          providerId: sheet.connectProviderId,
-          sessionId: slot.sessionId,
-          expectedLabel: slotRefOf(slot),
-          askFingerprint: askFingerprint(slot.ask),
-        }).answerFor,
-      },
+        sessionId: slot.sessionId,
+        expectedLabel: slotRefOf(slot),
+        askFingerprint: askFingerprint(slot.ask),
+      }),
       {
-        opened: ({ link, blocked }) =>
+        onSuccess: (data) => {
+          const link = safeConnectLink(data.connectLink);
+          if (!link) {
+            tab?.close();
+            dispatch({ type: "start_failed" });
+            onFailure(`Couldn't open the ${service} sign-in. Try again.`);
+            return;
+          }
+          if (tab && !tab.closed) tab.location.href = link;
           dispatch({
             type: "started",
             now: Date.now(),
             link,
-            blocked,
+            blocked: !tab || tab.closed,
             baseline,
-          }),
-        noLink: () => {
-          dispatch({ type: "start_failed" });
-          onFailure(rt("ask.signInUnopened", { service }));
+          });
         },
-        refused: (err) => {
+        onError: (err) => {
+          tab?.close();
           dispatch({ type: "start_failed" });
           onStale(err);
         },
@@ -1840,7 +1845,7 @@ function ConnectionProvide({
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1 self-start rounded-sm text-[13px] rq-ink underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
-            {rt("ask.signInOpen", { service })}
+            Open the {service} sign-in
             <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
           </a>
         )}
@@ -1850,7 +1855,7 @@ function ConnectionProvide({
             variant="flat"
             onPress={() => dispatch({ type: "cancel" })}
           >
-            {rt("ask.stopWaiting")}
+            Stop waiting
           </Button>
         </div>
       </div>
@@ -1921,7 +1926,7 @@ function ConnectionProvide({
             onPress={connect}
           >
             {has
-              ? rt("ask.connectAnother", { service })
+              ? `Connect another ${service} account`
               : ASK_COPY.provideConnect(service)}
           </Button>
         </div>

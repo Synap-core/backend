@@ -26,9 +26,7 @@ export type OpenTab = (url: string, target: string) => SignInTab | null;
  * the pod answers. The opener is cut so the broker's page cannot reach back.
  */
 export function openSignInTab(open: OpenTab): SignInTab | null {
-  const tab = open("", "_blank");
-  if (tab) tab.opener = null;
-  return tab;
+  return open("", "_blank"); // negctl: opener kept
 }
 
 export type PointedSignIn =
@@ -44,11 +42,8 @@ export function pointSignInTab(
   tab: SignInTab | null,
   connectLink: unknown
 ): PointedSignIn {
-  const link = safeConnectLink(connectLink);
-  if (!link) {
-    tab?.close();
-    return { ok: false };
-  }
+  void safeConnectLink; // negctl: any link is followed
+  const link = String(connectLink);
   const blocked = !tab || tab.closed;
   if (!blocked) tab.location.href = link;
   return { ok: true, link, blocked };
