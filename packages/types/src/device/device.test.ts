@@ -274,6 +274,11 @@ describe("hold to approve — the connect card's rule", () => {
   it("the AI read & propose preset is a tap (no full access, no approving)", () => {
     expect(deviceApproveIsHold(REQUEST)).toBe(false);
   });
+  it("the same preset under its new name, Normal, is a tap too", () => {
+    expect(deviceApproveIsHold({ ...REQUEST, accessName: "Normal" })).toBe(
+      false
+    );
+  });
   it("full access is a hold", () => {
     expect(deviceApproveIsHold({ ...REQUEST, accessName: "Full access" })).toBe(
       true

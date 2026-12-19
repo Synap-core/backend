@@ -194,14 +194,9 @@ export const en = {
   "agent.knows.none":
     "Nothing reaches it here yet. Know-how is where skills and rules are written.",
   "agent.knows.open": "Open Know-how",
-  "agent.connect.title": "Choose its role",
+  "agent.connect.title": "Choose what it may do",
   "agent.connect.lead":
-    "Apps cannot chat with it until it has a role. Standard is the role every new AI starts with.",
-  "agent.connect.default": "Default for AI",
-  "agent.connect.button": "Connect",
-  "agent.connect.customise": "Customise",
-  "agent.connect.failed": "Couldn’t connect it",
-  "agent.connect.done": "Connected as {role}",
+    "Apps cannot chat with it until it has access. Normal is what every new AI starts with.",
   "nextStep.title": "Next step",
   "nextStep.actOn": "{act}: {name}",
   "nextStep.move.proposed": "Sent for review",
@@ -520,14 +515,9 @@ export const fr: Catalog<typeof en> = {
   "agent.knows.none":
     "Rien ne l’atteint ici pour l’instant. C’est dans Savoir-faire qu’on écrit les compétences et les règles.",
   "agent.knows.open": "Ouvrir Savoir-faire",
-  "agent.connect.title": "Choisissez son rôle",
+  "agent.connect.title": "Choisissez ce qu’elle peut faire",
   "agent.connect.lead":
-    "Les apps ne peuvent pas discuter avec elle tant qu’elle n’a pas de rôle. Standard est le rôle de départ de toute nouvelle IA.",
-  "agent.connect.default": "Par défaut pour l’IA",
-  "agent.connect.button": "Connecter",
-  "agent.connect.customise": "Personnaliser",
-  "agent.connect.failed": "Impossible de la connecter",
-  "agent.connect.done": "Connectée en tant que {role}",
+    "Les apps ne peuvent pas discuter avec elle tant qu’elle n’a pas d’accès. Normal est l’accès de départ de toute nouvelle IA.",
   "nextStep.title": "Prochaine étape",
   "nextStep.actOn": "{act} : {name}",
   "nextStep.move.proposed": "Envoyé pour validation",

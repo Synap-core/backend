@@ -1,0 +1,153 @@
+/**
+ * The words of the ONE access chooser (`AgentAccessChooser`), as catalogs
+ * (`@synap-core/types/i18n`): English is the source and the type. The
+ * presets' names are the product's words (founder, 19 Dec 2026, decision 1):
+ * Normal, Ask first, Read & suggest; Full access for a person's own key.
+ *
+ * Not here, on purpose: the area names and level words (`copy.ts`), the
+ * write modes' names and lines (`AGENT_WRITE_MODE_CHOICES`), the pod mode's
+ * name (`podModeWords`).
+ *
+ * DRAFT French ("vous"), awaiting the founder's review.
+ */
+import type { Catalog } from "@synap-core/types/i18n";
+
+export const en = {
+  "chooser.title": "What {name} may do",
+  "chooser.who": "Acts for {person}",
+  "chooser.who.you": "Acts for you",
+
+  "chooser.howMuch": "How much",
+  "chooser.recommended": "Recommended",
+  "chooser.preset.normal.name": "Normal",
+  "chooser.preset.normal.line":
+    "Does the work inside your pod, each change listed with Undo. Your pod’s mode decides what asks you first.",
+  "chooser.preset.ask-first.name": "Ask first",
+  "chooser.preset.ask-first.line":
+    "The same reach as Normal, and every change asks you first.",
+  "chooser.preset.read-suggest.name": "Read & suggest",
+  "chooser.preset.read-suggest.line":
+    "Reads everything and suggests changes. Each one waits for your approval.",
+  "chooser.preset.full-access.name": "Full access",
+  "chooser.preset.full-access.line":
+    "Everything you can do yourself, deleting and approving included.",
+  "chooser.custom":
+    "Set under Customise. Pick one above to replace it, or keep it as it is.",
+
+  "chooser.where": "Where",
+  "chooser.where.all": "All spaces",
+  "chooser.where.only": "{spaces} only",
+  "chooser.where.count": "{n, plural, one {# space} other {# spaces}}",
+  "chooser.where.menu": "Where it may act",
+  "chooser.where.failed": "Couldn’t load your spaces.",
+
+  "chooser.asks": "Always asks you",
+  "chooser.asks.outside": "Sending anything outside your pod",
+  "chooser.asks.purge": "Deleting for good",
+  "chooser.asks.connect": "Connecting accounts and apps",
+  "chooser.asks.members-keys": "Members, sharing and keys",
+  "chooser.asks.every-change": "Every change it makes",
+  "chooser.asks.structure":
+    "Kinds, automations, processes, rules and archiving (your pod is Careful)",
+  "chooser.asks.mode": "Your pod’s mode: {mode}",
+  "chooser.asks.modeUnread": "Your pod’s mode",
+
+  "chooser.change.none": "Nothing changes yet.",
+  "chooser.change.preset": "{name} will have {preset} access in {where}.",
+  "chooser.change.custom": "{name} will have the access you set, in {where}.",
+  "chooser.change.posture": "{name}’s changes will land as: {mode}.",
+  "chooser.change.allSpaces": "all spaces",
+
+  "chooser.customise": "Customise",
+  "chooser.customise.hide": "Hide Customise",
+  "chooser.customise.areas": "By area…",
+  "chooser.customise.areas.line":
+    "None, See, Change or Full for each area. Saved at once.",
+  "chooser.customise.byKind": "By kind…",
+  "chooser.customise.byKind.line":
+    "Read, create and edit, kind by kind. Saved at once.",
+  "chooser.customise.posture": "How its changes land",
+
+  "chooser.save": "Save",
+  "chooser.connect": "Connect",
+  "chooser.cancel": "Cancel",
+  "chooser.saved": "{name} now has the access you chose.",
+  "chooser.failed": "Nothing was changed. Try again.",
+  "chooser.postureFailed":
+    "Its access was saved, but how its changes land was not. Try again.",
+  "chooser.loading": "Reading what it may do",
+  "chooser.loadFailed": "Couldn’t read what it may do now.",
+  "chooser.retry": "Try again",
+} as const;
+
+export const fr: Catalog<typeof en> = {
+  "chooser.title": "Ce que {name} peut faire",
+  "chooser.who": "Agit pour {person}",
+  "chooser.who.you": "Agit pour vous",
+
+  "chooser.howMuch": "Dans quelle mesure",
+  "chooser.recommended": "Recommandé",
+  "chooser.preset.normal.name": "Normal",
+  "chooser.preset.normal.line":
+    "Fait le travail dans votre pod, chaque modification listée avec annulation. Le mode de votre pod décide de ce qui vous est demandé d’abord.",
+  "chooser.preset.ask-first.name": "Demander d’abord",
+  "chooser.preset.ask-first.line":
+    "La même portée que Normal, et chaque modification vous est demandée d’abord.",
+  "chooser.preset.read-suggest.name": "Lecture et suggestions",
+  "chooser.preset.read-suggest.line":
+    "Lit tout et suggère des modifications. Chacune attend votre approbation.",
+  "chooser.preset.full-access.name": "Accès total",
+  "chooser.preset.full-access.line":
+    "Tout ce que vous pouvez faire vous-même, suppression et approbation comprises.",
+  "chooser.custom":
+    "Réglé dans Personnaliser. Choisissez-en un ci-dessus pour le remplacer, ou gardez-le tel quel.",
+
+  "chooser.where": "Où",
+  "chooser.where.all": "Tous les espaces",
+  "chooser.where.only": "{spaces} seulement",
+  "chooser.where.count": "{n, plural, one {# espace} other {# espaces}}",
+  "chooser.where.menu": "Où elle peut agir",
+  "chooser.where.failed": "Impossible de charger vos espaces.",
+
+  "chooser.asks": "Vous est toujours demandé",
+  "chooser.asks.outside": "Envoyer quoi que ce soit hors de votre pod",
+  "chooser.asks.purge": "Supprimer définitivement",
+  "chooser.asks.connect": "Connecter des comptes et des apps",
+  "chooser.asks.members-keys": "Membres, partage et clés",
+  "chooser.asks.every-change": "Chaque modification qu’elle fait",
+  "chooser.asks.structure":
+    "Types, automatisations, processus, règles et archivage (votre pod est Prudent)",
+  "chooser.asks.mode": "Mode de votre pod : {mode}",
+  "chooser.asks.modeUnread": "Mode de votre pod",
+
+  "chooser.change.none": "Rien ne change pour l’instant.",
+  "chooser.change.preset": "{name} aura l’accès {preset} dans {where}.",
+  "chooser.change.custom":
+    "{name} aura l’accès que vous avez réglé, dans {where}.",
+  "chooser.change.posture":
+    "Les modifications de {name} s’appliqueront ainsi : {mode}.",
+  "chooser.change.allSpaces": "tous les espaces",
+
+  "chooser.customise": "Personnaliser",
+  "chooser.customise.hide": "Masquer Personnaliser",
+  "chooser.customise.areas": "Par domaine…",
+  "chooser.customise.areas.line":
+    "Aucun, Voir, Modifier ou Total pour chaque domaine. Enregistré aussitôt.",
+  "chooser.customise.byKind": "Par type…",
+  "chooser.customise.byKind.line":
+    "Lire, créer et modifier, type par type. Enregistré aussitôt.",
+  "chooser.customise.posture": "Comment ses modifications s’appliquent",
+
+  "chooser.save": "Enregistrer",
+  "chooser.connect": "Connecter",
+  "chooser.cancel": "Annuler",
+  "chooser.saved": "{name} a maintenant l’accès que vous avez choisi.",
+  "chooser.failed": "Rien n’a été modifié. Réessayez.",
+  "chooser.postureFailed":
+    "Son accès a été enregistré, mais pas la façon dont ses modifications s’appliquent. Réessayez.",
+  "chooser.loading": "Lecture de ce qu’elle peut faire",
+  "chooser.loadFailed": "Impossible de lire ce qu’elle peut faire.",
+  "chooser.retry": "Réessayer",
+};
+
+export const AGENT_ACCESS_CATALOGS = { en, fr };

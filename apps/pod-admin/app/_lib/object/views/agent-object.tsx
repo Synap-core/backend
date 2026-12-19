@@ -1372,7 +1372,10 @@ export function AgentObject({
         content: (
           <div className="flex flex-col gap-5">
             {synapAi && !synapAi.connected ? (
-              <SynapAiConnect keyId={synapAi.keyId} />
+              <SynapAiConnect
+                keyId={synapAi.keyId}
+                agentUserId={synapAi.agentUserId}
+              />
             ) : (
               accessSection(
                 roleFace.kind === "none"

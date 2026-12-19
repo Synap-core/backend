@@ -4,27 +4,28 @@
  * "Your Synap AI has no access yet" — the one banner of Permissions' home,
  * drawn only when the viewer's own Synap AI is not connected (`synapAi.status`,
  * the chat gate's own read: a failed or loading read draws nothing here, the
- * agent's page says it). Its action gives the AI's key the Standard role
- * (the preset every new agent starts with) through the one key-grant writer
- * (`apiKeys.setGrants`, with the proof of presence); Customise opens its page
- * in Agents, where what it may do is chosen area by area.
+ * agent's page says it). Its action gives the AI's key Normal (the preset
+ * every new AI starts with, the chooser's own default: `defaultConnectGrants`)
+ * through the one key-grant writer (`apiKeys.setGrants`, with the proof of
+ * presence); Customise opens the ONE access chooser (`AgentAccessChooser`).
  */
 
 import { addToast, Button } from "@heroui/react";
 import { Sparkles } from "lucide-react";
-import Link from "next/link";
-import { aiDefaultCapabilities } from "@synap-core/types/grants";
-import { agentHref } from "../../../../lib/console-nav";
+import { useState } from "react";
 import { readableError } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { trpc } from "../../../../lib/trpc";
 import { useSetKeyGrants } from "../../../_lib/presence/use-sensitive-actions";
+import { AgentAccessChooser } from "../../../_lib/access/agent-access-chooser";
+import { defaultConnectGrants } from "../../../_lib/access/agent-access-model";
 import { PERMISSIONS_CATALOGS } from "./copy";
 
 export function SynapAiBanner() {
   const t = useT(PERMISSIONS_CATALOGS);
   const utils = trpc.useUtils();
+  const [choosing, setChoosing] = useState(false);
   const status = trpc.synapAi.status.useQuery(undefined, { staleTime: 30_000 });
   const connect = useSetKeyGrants({
     onSuccess: () => {
@@ -70,22 +71,30 @@ export function SynapAiBanner() {
           onPress={() =>
             connect.mutate({
               keyId: s.keyId,
-              grants: [{ permissions: aiDefaultCapabilities() }],
+              grants: defaultConnectGrants(),
             })
           }
         >
           {t("banner.connect")}
         </Button>
         <Button
-          as={Link}
-          href={agentHref(s.agentUserId)}
           size="sm"
           radius="md"
           variant="light"
+          onPress={() => setChoosing(true)}
         >
           {t("banner.customise")}
         </Button>
       </div>
+      <AgentAccessChooser
+        isOpen={choosing}
+        keyId={s.keyId}
+        agentUserId={s.agentUserId}
+        name="Synap AI"
+        grants={s.grants}
+        onClose={() => setChoosing(false)}
+        onSaved={() => void utils.access.list.invalidate()}
+      />
     </div>
   );
 }
