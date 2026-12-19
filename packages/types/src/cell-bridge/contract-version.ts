@@ -338,7 +338,8 @@
  *      recorded shape is 42's.
  *  44  (lane E of the room wave, the room's orchestration cards) and
  *  45  (lane R1, the room's doors through the frame): numbers held for those
- *      lanes (plan 6491f645); each records its own entry when it lands.
+ *      lanes (plan 6491f645), never released: 46 landed first, so each lane
+ *      takes the next free number when it lands (lane E: 49, lane R1: 50).
  *  46  the live room in a frame (room wave lane R2, plan 6491f645, gap 2):
  *      the host relays what happens in the channel its page shows to the
  *      room cell's frame as ONE host message, `synap:room-event`
@@ -352,5 +353,57 @@
  *      46: a pod on 45 sends nothing (the room is live only on the frame's
  *      own turns, as before). From 46 the shape also holds the room-event
  *      message, its version and its kinds (`roomEvent`).
+ *  48  the BASE KIT through the module door (lane room-r5 of the room wave
+ *      9efd9627): a frame may ask for `kit` (`FRAME_MODULE_BASE_KIT`,
+ *      `isFrameModuleName`) besides a `kit:<layer>`. The document and room
+ *      frames carry no kit (their layers are self-contained); a
+ *      `:::synap-view` or `:::synap-cell` in a document or a message loads
+ *      it on demand and draws the view or the cell live. A bundle built for
+ *      48 asks for it; a pod on an older contract drops the ask (the embed
+ *      shows its failed state after the module timeout), so it holds the
+ *      bundle. The shared frame host (`createCellFrameHost`) stamps
+ *      `hostContract` (this version) on every `synap:init`, so a frame
+ *      reads whether its host serves the kit before it asks (absent = a
+ *      host before 48: the embed says the pod must be updated, at once).
+ *      From 48 the shape also holds the base kit's module name, its first
+ *      contract and the init field.
+ *      (47 was never released: it was held for lane E of the wave,
+ *      #2075, which landed after 48 and takes 49.)
+ *  49  a session's room carries its orchestration (lane E of the channel
+ *      wave, founder 16 Dec 2026, plan b70cb81c; `session-room/index.ts`):
+ *      the read `sessions.room` (`channelId`: `focusSessions.room`'s answer,
+ *      `SessionRoomAnswer`, the cards of the session that channel belongs
+ *      to, from `roomCards`: a plan to approve, the child work, the results,
+ *      the other proposals; read only by a renderer bundle from Synap,
+ *      `CELL_BRIDGE_SYNAP_ONLY_READ_OPS`), and the block action
+ *      `stop-session` (`focusSessions.detachAgent` with `removeAs: "stop"`,
+ *      bound to the agent the child card showed). A bundle that declares the
+ *      read, or sends the action, needs 49; a pod on 48 would refuse both, so
+ *      it holds the bundle.
+ *  50  the room's doors (founder, 18 Dec 2026, the room wave, plan
+ *      6491f645, lane R1; `room-doors.ts`): pod admin's room frame makes
+ *      every door the browser's room makes. The reads `chat.reactions`
+ *      (`messageIds`, a list param: `chat.getChannelReactions`' answer),
+ *      `chat.branches` (`channelId`: `chat.getBranchTree`'s answer),
+ *      `chat.pins` (`channelId`: `chat.listPinnedMessages`' answer),
+ *      `chat.proposals` (`channelId`, `status`, `limit`: `proposals.list` of
+ *      that one channel), `chat.slashables` (`limit`: the `/` menu,
+ *      `chatSlashablesAnswer`), `users.me` (`usersMeAnswer`) and
+ *      `files.image` (`id`: one stored image's bytes, `FileImageAnswer`, its
+ *      own answer cap), `sessions.outputs` (`id`: `focusSessions.outputs`'
+ *      answer) and `chat.memberCandidates` (`channelId`:
+ *      `chat.listRoomMemberCandidates`' answer), all read only by a renderer bundle from Synap
+ *      (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`); `chat.channel` takes
+ *      `includeBranches`; the room's block actions (`react-to-message`,
+ *      `pin-message`, `unpin-message`, `edit-message`, `delete-message`,
+ *      `start-thread`, `answer-route-choice`, `settle-relayed-answer`,
+ *      `trigger-automation`, `add-room-member`, `remove-room-member`,
+ *      `bind-room`), `reject-proposal` takes `reasonCode`, an applied act's `data.id` (the thread or run
+ *      it made); and the person-gesture write `attach_file` (`fileName`,
+ *      `mimeType`, `data` under the field rule `base64!`), stored through
+ *      the pod's upload door; a frame may open a `run` or an `agent`
+ *      (`FRAME_OPEN_KINDS`); the block action `attest-ask`
+ *      (`focusSessions.attestOutput`, an `act` ask's "I did this"). A bundle
+ *      that reads, sends or declares any of these needs 50; a pod on 49 refuses them, so it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 46;
+export const CELL_BRIDGE_CONTRACT_VERSION = 50;

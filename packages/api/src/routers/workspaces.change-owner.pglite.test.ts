@@ -262,6 +262,10 @@ const emailCalls = () =>
   (vi.mocked(fetch).mock.calls as Array<[string, RequestInit]>)
     .filter(([url]) => String(url).endsWith("/internal/invite-email"))
     .map(([, init]) => JSON.parse(String(init.body)));
+const lifecycleCalls = () =>
+  (vi.mocked(fetch).mock.calls as Array<[string, RequestInit]>)
+    .filter(([url]) => String(url).endsWith("/internal/invites/lifecycle"))
+    .map(([, init]) => JSON.parse(String(init.body)));
 
 describe("changeOwner: only the owner starts it", () => {
   it("a pod admin who is not the owner is refused, and no invite is made", async () => {
@@ -420,6 +424,28 @@ describe("accepting it: the pod changes hands at once", () => {
       expect.objectContaining({ oldOwnerUserId: OPERATOR }),
     ]);
 
+    // The CP is told who owns the pod now (access model I1): the "accepted"
+    // event carries the pod's own projection of the new owner and of the old
+    // one, read after the hand-over committed. The CP finds the new owner by
+    // the invite's email on its side; the old owner by this email.
+    await vi.waitFor(() => expect(lifecycleCalls()).toHaveLength(1));
+    const [told] = lifecycleCalls();
+    expect(told).toMatchObject({ inviteToken: token, event: "accepted" });
+    expect(told.ownership.ownerAccess).toMatchObject({
+      podRole: "owner",
+      workspaceScopes: [{ workspaceId: STUDIO, role: "owner" }],
+    });
+    expect(told.ownership.previousOwner).toEqual({
+      email: "operator@agency.test",
+      access: expect.objectContaining({ podRole: "admin" }),
+    });
+    expect(told.ownership.previousOwner.access.workspaceScopes).toEqual(
+      expect.arrayContaining([
+        { workspaceId: STUDIO, role: "admin" },
+        { workspaceId: PRIVATE, role: "owner" },
+      ])
+    );
+
     // The old owner now reads it as an admin, managed by them.
     await expect(as(OPERATOR).ownerChange()).resolves.toMatchObject({
       isOwner: false,
@@ -462,6 +488,9 @@ describe("accepting it: the pod changes hands at once", () => {
       code: "PRECONDITION_FAILED",
     });
     expect(await ownersOf(POD_ADMIN)).toEqual([STAFF]);
+    // Nothing changed hands, so the CP is told nothing.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(lifecycleCalls()).toEqual([]);
   });
 });
 

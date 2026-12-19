@@ -158,7 +158,8 @@ export function writeBesideOn(
 
 /**
  * Whether an open asked for by a page goes beside: the person lets it, the
- * window is wide enough for a page and a panel (`wide`: at least 1024 px),
+ * window fits a panel (`wide`: at least 640 px; under 1024 px the panel lies
+ * over the page, founder 18 Dec 2026: side panel by default, always),
  * and the kind opens beside. Otherwise the caller opens the page, as before.
  */
 export function opensBeside(

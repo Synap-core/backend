@@ -160,16 +160,75 @@ const DETAIL_FAILS_THE_KIND = new Set<FailureErrorClass>([
   "target_missing",
   "kind_missing",
   "transient",
+  "rate_limited",
+  "provider_setup",
 ]);
 
-/** How many full-content reads run at once (the list verb's expand uses 5). */
-const DETAIL_CONCURRENCY = 5;
+/**
+ * How many full-content reads run at once. A page holds up to a hundred
+ * records and the provider's quota is shared by every kind of the connection:
+ * a burst is what makes it answer 429 (Sources wave 9783abbc, live finding of
+ * 18 Dec 2026: 100 thread reads, 83 refused).
+ */
+export const DETAIL_CONCURRENCY = 4;
+
+/** Waits made on a rate limit or a temporary failure inside one run, before the run stops. */
+const DETAIL_RETRY_WAITS_MS = [2_000, 8_000] as const;
+/** The longest a run waits for a provider's Retry-After; longer, it stops and the scheduler waits. */
+const DETAIL_MAX_WAIT_MS = 20_000;
+
+/** The clock a detail read waits on (a seam: tests replace it). */
+export const detailReadClock = {
+  wait: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  now: () => Date.now(),
+};
+
+/**
+ * ONE record's full-content read. A rate limit or a temporary failure is
+ * waited out inside the run (the provider's Retry-After when it names one
+ * and it is short, else a short backoff), at most twice; then it is thrown,
+ * and the kind fails where the person sees it.
+ */
+async function readDetailWithRetry(
+  ctx: SyncKindContext,
+  verb: string,
+  params: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await readVerbPage(ctx, verb, params);
+    } catch (err) {
+      const waitable =
+        err instanceof SyncReadError &&
+        (err.failure.errorClass === "rate_limited" ||
+          err.failure.errorClass === "transient");
+      if (!waitable || attempt >= DETAIL_RETRY_WAITS_MS.length) throw err;
+      const retryAt = err.failure.retryAt
+        ? Date.parse(err.failure.retryAt) - detailReadClock.now()
+        : Number.NaN;
+      const wait = Number.isNaN(retryAt)
+        ? DETAIL_RETRY_WAITS_MS[attempt]!
+        : Math.max(0, retryAt);
+      if (wait > DETAIL_MAX_WAIT_MS) throw err;
+      await detailReadClock.wait(wait);
+    }
+  }
+}
 
 /**
  * Each record's full-content read (`read.detail`), for the records the
  * mapping's `skipWhen` and the person's intake rules let in: a skipped record
  * costs no read. Returns the page's records with the result set under
- * `detail.into` (`{ error }` for a record whose own read failed).
+ * `detail.into` (`{ error }` for a record whose OWN read failed: gone,
+ * invalid, refused for that record).
+ *
+ * The reads run in waves of {@link DETAIL_CONCURRENCY}: a wave starts only
+ * once the one before it settled. A failure no record would escape
+ * (`DETAIL_FAILS_THE_KIND`: a rate limit, a temporary failure, a dead
+ * connection…) is never one record's: once it is seen, no further wave
+ * starts and the page fails as a whole. Nothing of it is skipped or sampled,
+ * the run keeps its position (its last checkpoint is before this page) and
+ * the next run reads the page again.
  */
 export async function readRecordDetails(
   ctx: SyncKindContext,
@@ -185,34 +244,39 @@ export async function readRecordDetails(
     if (intakeSkip(mapping, item, exclude)) return;
     if (readText(item, mapping.record.id)) todo.push(i);
   });
-  let next = 0;
-  const worker = async () => {
-    while (next < todo.length) {
-      const i = todo[next++]!;
-      const item = items[i] as Record<string, unknown>;
-      const id = readText(item, mapping.record.id)!;
-      let result: unknown;
-      try {
-        result = await readVerbPage(
+  for (let start = 0; start < todo.length; start += DETAIL_CONCURRENCY) {
+    const wave = todo.slice(start, start + DETAIL_CONCURRENCY);
+    const settled = await Promise.allSettled(
+      wave.map((i) =>
+        readDetailWithRetry(
           ctx,
           detail.verb,
-          fillParams(detail.params, { id })
-        );
-      } catch (err) {
-        if (
-          !(err instanceof SyncReadError) ||
-          DETAIL_FAILS_THE_KIND.has(err.failure.errorClass)
-        ) {
-          throw err;
-        }
-        result = { error: err.message };
+          fillParams(detail.params, {
+            id: readText(items[i], mapping.record.id)!,
+          })
+        )
+      )
+    );
+    let fatal: unknown = null;
+    settled.forEach((outcome, j) => {
+      const i = wave[j]!;
+      const item = items[i] as Record<string, unknown>;
+      if (outcome.status === "fulfilled") {
+        out[i] = { ...item, [detail.into]: outcome.value };
+        return;
       }
-      out[i] = { ...item, [detail.into]: result };
-    }
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(DETAIL_CONCURRENCY, todo.length) }, worker)
-  );
+      const err: unknown = outcome.reason;
+      if (
+        !(err instanceof SyncReadError) ||
+        DETAIL_FAILS_THE_KIND.has(err.failure.errorClass)
+      ) {
+        fatal ??= err;
+        return;
+      }
+      out[i] = { ...item, [detail.into]: { error: err.message } };
+    });
+    if (fatal !== null) throw fatal;
+  }
   return out;
 }
 

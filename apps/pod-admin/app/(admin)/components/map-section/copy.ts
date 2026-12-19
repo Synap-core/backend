@@ -89,17 +89,11 @@ export const en = {
   "group.more": "{n, plural, one {# more} other {# more}}",
   "river.automations": "Automations",
   "river.count": "{n, plural, one {# automation} other {# automations}}",
-  "river.person":
-    "{n, plural, one {# process a person starts} other {# processes a person starts}}",
   "river.errors": "{n, plural, one {# in error} other {# in error}}",
   "river.warnings": "{n, plural, one {# fails often} other {# fail often}}",
   "river.copies": "{n, plural, one {# copy} other {# copies}}",
   "river.showAll": "Show all {n}",
   "river.showFewer": "Show fewer",
-  "river.personTitle": "Started by a person",
-  "river.personBody": "No automation in between: a person starts each one.",
-  "river.personDoor": "Open the processes",
-  "river.skip": "A person starts it → A process run",
   "runs.title": "Recent runs",
   "runs.failed": "Couldn’t read its runs.",
   "runs.none": "No run yet",
@@ -190,19 +184,12 @@ export const fr: Catalog<typeof en> = {
   "river.automations": "Automatisations",
   "river.count":
     "{n, plural, one {# automatisation} other {# automatisations}}",
-  "river.person":
-    "{n, plural, one {# processus lancé par une personne} other {# processus lancés par une personne}}",
   "river.errors": "{n, plural, one {# en erreur} other {# en erreur}}",
   "river.warnings":
     "{n, plural, one {# échoue souvent} other {# échouent souvent}}",
   "river.copies": "{n, plural, one {# copie} other {# copies}}",
   "river.showAll": "Tout afficher ({n})",
   "river.showFewer": "Afficher moins",
-  "river.personTitle": "Lancés par une personne",
-  "river.personBody":
-    "Aucune automatisation entre les deux : une personne lance chacun.",
-  "river.personDoor": "Ouvrir les processus",
-  "river.skip": "Une personne le lance → Un processus lancé",
   "runs.title": "Exécutions récentes",
   "runs.failed": "Impossible de lire ses exécutions.",
   "runs.none": "Aucune exécution pour l’instant",

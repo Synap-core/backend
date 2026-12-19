@@ -112,3 +112,30 @@ export function captureOwedFacts(
     },
   };
 }
+
+/**
+ * For a suite that is NOT about events and stubs `@synap/events`: the owe and
+ * the delivery as no-ops (an entity door owes its fact in its transaction,
+ * durable events E-gamma; the fact itself is not under test there). The
+ * owed fact keeps its grammar's type; nothing is written.
+ */
+export function stubOwedFacts(): {
+  oweEvent: (
+    tx: unknown,
+    fact: Record<string, unknown>
+  ) => Promise<{ id: string; at: Date; type: string; duplicate: false }>;
+  dispatchOwed: () => Promise<number>;
+} {
+  return {
+    oweEvent: async (_tx, f) => ({
+      id: globalThis.crypto.randomUUID(),
+      at: new Date(),
+      type:
+        typeof f.type === "string"
+          ? f.type
+          : `${String(f.subjectType)}.${String(f.action)}.completed`,
+      duplicate: false,
+    }),
+    dispatchOwed: async () => 0,
+  };
+}

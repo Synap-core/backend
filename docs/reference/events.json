@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 183,
+  "eventCount": 187,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -1600,7 +1600,7 @@
       "description": "Fires after a command finishes execution.",
       "subject": {
         "type": "command",
-        "id": "the command run (`cmd-<time>` when it has no id)"
+        "id": "the command run (a fresh id, a UUID, per execution)"
       },
       "source": "pod",
       "class": "fact",
@@ -2557,6 +2557,94 @@
       }
     },
     {
+      "key": "FOCUS_SESSION_AGENT_HANDED",
+      "type": "focus_session.agent_handed.completed",
+      "label": "Handed to an agent",
+      "domain": "Focus sessions",
+      "description": "A session was handed to an agent: put on its agents, or handed again in another role.",
+      "subject": { "type": "focus_session", "id": "the session" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": [
+        "agentUserId",
+        "handedAt",
+        "rehanded",
+        "role",
+        "sessionId",
+        "viaProposalId"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": { "type": "string" },
+          "agentUserId": { "type": "string" },
+          "role": { "type": ["string", "null"] },
+          "rehanded": { "type": "boolean" },
+          "viaProposalId": { "type": ["string", "null"] },
+          "handedAt": { "type": "string" }
+        },
+        "required": [
+          "sessionId",
+          "agentUserId",
+          "role",
+          "rehanded",
+          "viaProposalId",
+          "handedAt"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "FOCUS_SESSION_RUN_ENDED",
+      "type": "focus_session.run_ended.completed",
+      "label": "Run ended",
+      "domain": "Focus sessions",
+      "description": "A worker's run on a session ended and said how: its verdict, its reason and its exit.",
+      "subject": { "type": "focus_session", "id": "the session" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": [
+        "agentUserId",
+        "endedAt",
+        "exitCode",
+        "launchedBy",
+        "personAskOpen",
+        "reason",
+        "sessionId",
+        "verdict"
+      ],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": { "type": "string" },
+          "agentUserId": { "type": ["string", "null"] },
+          "verdict": { "type": ["string", "null"] },
+          "reason": { "type": ["string", "null"] },
+          "exitCode": { "type": ["string", "null"] },
+          "launchedBy": { "type": ["string", "null"] },
+          "personAskOpen": { "type": "boolean" },
+          "endedAt": { "type": "string" }
+        },
+        "required": [
+          "sessionId",
+          "agentUserId",
+          "verdict",
+          "reason",
+          "exitCode",
+          "launchedBy",
+          "personAskOpen",
+          "endedAt"
+        ],
+        "additionalProperties": {}
+      }
+    },
+    {
       "key": "TRACK_CREATED",
       "type": "track.create.completed",
       "label": "Goal created",
@@ -3328,6 +3416,64 @@
       "payloadSchema": { "type": "object", "properties": {} }
     },
     {
+      "key": "OBSERVATION_DEV",
+      "type": "dev.*",
+      "label": "Development fact",
+      "domain": "Observations",
+      "description": "A development tool reported something that happened: one type per fact (dev.commit, dev.deployed...).",
+      "subject": {
+        "type": "observation",
+        "id": "what the producer named (`data.subjectRef`), hashed to a uuid"
+      },
+      "source": "observation:dev",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": ["sessionId", "sessionIds", "subjectRef", "workspaceId"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "subjectRef": { "type": "string" },
+          "ingestedAt": { "type": "string" },
+          "workspaceId": { "type": "string" },
+          "sessionId": { "type": "string" },
+          "sessionIds": { "type": "array", "items": { "type": "string" } }
+        },
+        "required": ["subjectRef"],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "OBSERVATION_CI",
+      "type": "ci.*",
+      "label": "CI fact",
+      "domain": "Observations",
+      "description": "A continuous integration system reported something that happened: one type per fact (ci.started, ci.finished...).",
+      "subject": {
+        "type": "observation",
+        "id": "what the producer named (`data.subjectRef`), hashed to a uuid"
+      },
+      "source": "observation:ci",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": ["sessionId", "sessionIds", "subjectRef", "workspaceId"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "subjectRef": { "type": "string" },
+          "ingestedAt": { "type": "string" },
+          "workspaceId": { "type": "string" },
+          "sessionId": { "type": "string" },
+          "sessionIds": { "type": "array", "items": { "type": "string" } }
+        },
+        "required": ["subjectRef"],
+        "additionalProperties": {}
+      }
+    },
+    {
       "key": "AGENT_RUN_RECORDED",
       "type": "agentRun.create.completed",
       "label": "Agent run recorded",
@@ -3465,8 +3611,11 @@
       "type": "ai.nudge.posted",
       "label": "AI nudge posted",
       "domain": "Intelligence",
-      "description": "The intelligence service posted a nudge through the proactive door.",
-      "subject": { "type": "ai", "id": "the nudge" },
+      "description": "The intelligence service posted a nudge through the proactive door. Owed in the transaction of the message it wrote (feed or chat); a nudge delivered only to a notification or an outside connector has no message: its fact is owed alone after the send, about that notification or send, with no channel.",
+      "subject": {
+        "type": "message",
+        "id": "the message the nudge posted (the notification, or the outside send, when it wrote no message)"
+      },
       "source": "pod",
       "class": "fact",
       "reach": "log",

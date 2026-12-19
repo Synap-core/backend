@@ -27,7 +27,7 @@ const ID = "11111111-1111-4111-8111-111111111111";
 const ID2 = "22222222-2222-4222-8222-222222222222";
 
 describe("the write table", () => {
-  it("is the four governed writes, the one block action, the two governed runs and the palette's three writes, nothing more", () => {
+  it("is the four governed writes, the one block action, the two governed runs, the palette's three writes and a room's attachment, nothing more", () => {
     expect([...CELL_BRIDGE_WRITE_OP_NAMES].sort()).toEqual(
       [
         "act",
@@ -42,10 +42,16 @@ describe("the write table", () => {
         "start_session",
         "create_rule",
         "run_command",
+        // Frame contract 50: a file attached in a room.
+        "attach_file",
       ].sort()
     );
-    // The only person-gesture op is the block action.
-    expect([...CELL_BRIDGE_PERSON_WRITE_OPS]).toEqual([CELL_BRIDGE_ACT_OP]);
+    // The person-gesture ops: the block action and, from frame contract 50,
+    // a room's attachment.
+    expect([...CELL_BRIDGE_PERSON_WRITE_OPS]).toEqual([
+      CELL_BRIDGE_ACT_OP,
+      "attach_file",
+    ]);
     for (const op of ["entities.create", "toString", "__proto__", "", 1, null])
       expect(isCellBridgeWriteOp(op)).toBe(false);
   });

@@ -137,14 +137,21 @@ export function writeEventShape(
     };
   });
 
-  const ref = eventShapeRef(externalId);
+  // An occurrence of a series lands as the SERIES (defect 9): identified by
+  // the series id, so every occurrence folds into one record by ref
+  // (`mergeSyncGraph` keeps the next upcoming one, `foldSeriesOccurrence`).
+  const seriesId = r.series ? readText(item, r.series.id) : undefined;
+  const recurrence =
+    seriesId && r.series?.rule ? readText(item, r.series.rule) : undefined;
+  const recordId = seriesId ?? externalId;
+  const ref = eventShapeRef(recordId);
   const graph = emptySyncGraph();
   graph.entities.push({
     ref,
     profileSlug: "event",
     title,
     properties: {
-      ...(r.idProperty ? { [r.idProperty]: externalId } : {}),
+      ...(r.idProperty ? { [r.idProperty]: recordId } : {}),
       source: provider,
       startDate,
       ...(endDate ? { endDate } : {}),
@@ -153,8 +160,16 @@ export function writeEventShape(
       ...(description ? { description } : {}),
       ...(attendeeSummary.length > 0 ? { attendees: attendeeSummary } : {}),
       isAllDay,
+      ...(seriesId
+        ? {
+            recurring: true,
+            seriesId,
+            nextOccurrence: startDate,
+            ...(recurrence ? { recurrence } : {}),
+          }
+        : {}),
     },
-    identity: { source: provider, externalId, url: url ?? null },
+    identity: { source: provider, externalId: recordId, url: url ?? null },
   });
 
   mergeSyncGraph(
@@ -174,8 +189,8 @@ export function writeEventShape(
 
   // The event is the item's own record; its people and companies are
   // extracted from it.
-  markExtracted(graph, { source: provider, externalId }, ref);
-  return { externalId, ref, graph, isAllDay };
+  markExtracted(graph, { source: provider, externalId: recordId }, ref);
+  return { externalId: recordId, ref, graph, isAllDay };
 }
 
 // ── person / contact ────────────────────────────────────────────────────────────

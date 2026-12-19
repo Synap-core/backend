@@ -153,6 +153,12 @@ const CorpusJobOutputSchema = z
      * of the changed, moved, deleted and missing files. Absent otherwise.
      */
     reimport: z.record(z.string(), z.unknown()).optional(),
+    /**
+     * True when the run filed nothing because the same read already waits
+     * for review: `proposalId` is that proposal, and no file was read again
+     * (no counts). Absent otherwise.
+     */
+    deduplicated: z.literal(true).optional(),
   })
   .nullable();
 

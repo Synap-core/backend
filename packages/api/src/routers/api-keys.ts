@@ -37,7 +37,11 @@ import {
 } from "@synap/database";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import { resolveKeyExpiry } from "@synap/governance-policy/grants";
-import { generateApiKey, mintPersonKey } from "../services/person-key-mint.js";
+import {
+  createKeyOwingFact,
+  generateApiKey,
+  mintPersonKey,
+} from "../services/person-key-mint.js";
 import {
   ExpiresInDaysSchema,
   GrantInputSchema,
@@ -1229,12 +1233,9 @@ export const apiKeysRouter = router({
       const key = generateApiKey(keyPrefix);
       const expiresAt = resolveKeyExpiry(input.expiresInDays);
 
-      const database = await getDb();
-      const eventRepo = new EventRepository(sql);
-      const apiKeyRepo = new ApiKeyRepository(database, eventRepo);
-
-      const apiKey = await apiKeyRepo.create(
-        {
+      // The key and its fact commit together (durable events W-d, E-β2).
+      const { apiKey, owed } = await createKeyOwingFact({
+        data: {
           keyName: input.keyName,
           keyPrefix,
           key,
@@ -1245,8 +1246,9 @@ export const apiKeysRouter = router({
           workspaceId: input.workspaceId,
           ...(input.note ? { description: input.note } : {}),
         },
-        ctx.userId
-      );
+        actingUserId: ctx.userId,
+        workspaceId: input.workspaceId,
+      });
       await attachGrantOrRevoke({
         apiKeyId: apiKey.id,
         principalUserId: ctx.userId,
@@ -1256,7 +1258,8 @@ export const apiKeysRouter = router({
         createdBy: ctx.userId,
       });
 
-      auditLog({
+      // The audit row IS the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "apiKey",
         action: "create",
         phase: "completed",
@@ -1264,15 +1267,10 @@ export const apiKeysRouter = router({
         userId: ctx.userId,
         workspaceId: input.workspaceId,
         data: { keyName: input.keyName, keyPrefix, keyType: "hub_inbound" },
+        id: owed.id,
+        timestamp: owed.at,
       });
-
-      emitSideEffects({
-        subjectType: "apiKey",
-        action: "create",
-        subjectId: apiKey.id,
-        userId: ctx.userId,
-        workspaceId: input.workspaceId,
-      });
+      await dispatchOwed(owed);
 
       return {
         id: apiKey.id,
@@ -1851,12 +1849,9 @@ export const apiKeysRouter = router({
         input.expiresAt ?? resolveKeyExpiry(input.expiresInDays);
       const key = generateApiKey(keyPrefix);
 
-      const database = await getDb();
-      const eventRepo = new EventRepository(sql);
-      const apiKeyRepo = new ApiKeyRepository(database, eventRepo);
-
-      const apiKey = await apiKeyRepo.create(
-        {
+      // The key and its fact commit together (durable events W-d, E-β2).
+      const { apiKey, owed } = await createKeyOwingFact({
+        data: {
           keyName: input.name,
           keyPrefix,
           key,
@@ -1867,8 +1862,9 @@ export const apiKeysRouter = router({
           workspaceId: ctx.workspaceId,
           ...(input.note ? { description: input.note } : {}),
         },
-        ctx.userId
-      );
+        actingUserId: ctx.userId,
+        workspaceId: ctx.workspaceId,
+      });
 
       await attachGrantOrRevoke({
         apiKeyId: apiKey.id,
@@ -1880,7 +1876,8 @@ export const apiKeysRouter = router({
         createdBy: ctx.userId,
       });
 
-      auditLog({
+      // The audit row IS the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "apiKey",
         action: "create",
         phase: "completed",
@@ -1893,15 +1890,10 @@ export const apiKeysRouter = router({
           scope: "workspace",
           ...(input.templateId ? { templateId: input.templateId } : {}),
         },
+        id: owed.id,
+        timestamp: owed.at,
       });
-
-      emitSideEffects({
-        subjectType: "apiKey",
-        action: "create",
-        subjectId: apiKey.id,
-        userId: ctx.userId,
-        workspaceId: ctx.workspaceId,
-      });
+      await dispatchOwed(owed);
 
       return {
         id: apiKey.id,
